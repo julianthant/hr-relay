@@ -59,7 +59,10 @@ function useInitialStepScroll([scroller, list, headings]: ScrollRefs, visual: re
   const skip = () => { settled.current = true; };
   const open = () => {
     if (settled.current || initialStepId === null) return;
-    if (initialStepId === undefined) { skip(); return; }
+    if (initialStepId === undefined) {
+      skip();
+      return;
+    }
     const root = scroller.current;
     if (!root) return;
     if (windowed) {
@@ -75,8 +78,14 @@ function useInitialStepScroll([scroller, list, headings]: ScrollRefs, visual: re
     skip();
     placeViewport(root, section);
   };
-  useEffect(() => { if (!windowed) listHeight.current = 0; open(); });
-  const heightChanged = (height: number) => { listHeight.current = height; open(); };
+  useEffect(() => {
+    if (!windowed) listHeight.current = 0;
+    open();
+  });
+  const heightChanged = (height: number) => {
+    listHeight.current = height;
+    open();
+  };
   return { heightChanged, skip };
 }
 
@@ -108,8 +117,17 @@ export function useLogScroll(visual: readonly LogStep[], windowed: boolean, init
     list.current?.scrollToIndex({ index: "LAST", align: "end" });
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "instant" });
   };
-  const jump = (stepId: string, entryId?: string) => { opening.skip(); startJump(refs, visual, stepId, entryId); };
-  const onScroll = () => { if (scroller.current?.scrollTop) opening.skip(); measureEnd(); };
-  const listHeightChanged = (height: number) => { opening.heightChanged(height); measureEnd(); };
+  const jump = (stepId: string, entryId?: string) => {
+    opening.skip();
+    startJump(refs, visual, stepId, entryId);
+  };
+  const onScroll = () => {
+    if (scroller.current?.scrollTop) opening.skip();
+    measureEnd();
+  };
+  const listHeightChanged = (height: number) => {
+    opening.heightChanged(height);
+    measureEnd();
+  };
   return { scroller, list, headings, entryTargets, viewport, atEnd, attachScroller, onScroll, listHeightChanged, skipOpening: opening.skip, reveal, goLatest, jump };
 }

@@ -7,15 +7,29 @@ import { LogFeed, type LogTools } from "../../../../../src/dashboard/surfaces/ru
 import type { LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { RUN_DECISIONS } from "../../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
 
-const list = vi.hoisted(() => ({ heightChanged: undefined as ((height: number) => void) | undefined, scrollToIndex: vi.fn(), initialIndex: undefined as number | undefined, initialTop: undefined as number | undefined }));
-vi.mock("react-virtuoso", () => ({ Virtuoso: (props: { totalListHeightChanged?: (height: number) => void; initialTopMostItemIndex?: number; initialScrollTop?: number; ref?: React.Ref<{ scrollToIndex: typeof list.scrollToIndex }> }) => {
+const list = vi.hoisted(() => ({
+  heightChanged: undefined as ((height: number) => void) | undefined,
+  scrollToIndex: vi.fn(),
+  initialIndex: undefined as number | undefined,
+  initialTop: undefined as number | undefined,
+}));
+vi.mock("react-virtuoso", () => ({ Virtuoso: (props: {
+  totalListHeightChanged?: (height: number) => void;
+  initialTopMostItemIndex?: number;
+  initialScrollTop?: number;
+  ref?: React.Ref<{ scrollToIndex: typeof list.scrollToIndex }>;
+}) => {
   useImperativeHandle(props.ref, () => ({ scrollToIndex: list.scrollToIndex }));
   list.heightChanged = props.totalListHeightChanged;
   list.initialIndex = props.initialTopMostItemIndex;
   list.initialTop = props.initialScrollTop;
   return null;
 } }));
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); list.scrollToIndex.mockClear(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  list.scrollToIndex.mockClear();
+});
 
 it("opens a long log at its pending decision, behind explicit destinations and ahead of later records", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -85,7 +99,10 @@ it("does not reapply a decision anchor when the log grows or search closes", asy
   const host = document.createElement("div");
   const root = createRoot(host);
   let tools: LogTools | undefined;
-  const navigation = (_jump: unknown, next: LogTools) => { tools = next; return null; };
+  const navigation = (_jump: unknown, next: LogTools) => {
+    tools = next;
+    return null;
+  };
   try {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       return new DOMRect(0, this.tagName === "SECTION" ? 150 : 0, 100, 100);
@@ -93,7 +110,10 @@ it("does not reapply a decision anchor when the log grows or search closes", asy
     await act(async () => root.render(createElement(LogFeed, { steps: pendingSteps(200), navigation })));
     const region = host.querySelector<HTMLElement>('[role="region"]')!;
     expect(region.scrollTop).toBe(150);
-    await act(async () => { region.scrollTop = 50; region.dispatchEvent(new Event("scroll")); });
+    await act(async () => {
+      region.scrollTop = 50;
+      region.dispatchEvent(new Event("scroll"));
+    });
     await act(async () => root.render(createElement(LogFeed, { steps: pendingSteps(201), navigation })));
     expect(list.initialIndex).toBeUndefined();
     expect(list.initialTop).toBe(50);
@@ -114,12 +134,18 @@ it.each(["scroll", "search"] as const)("keeps the operator's %s of retained logs
   const host = document.createElement("div");
   const root = createRoot(host);
   let tools: LogTools | undefined;
-  const navigation = (_jump: unknown, next: LogTools) => { tools = next; return null; };
+  const navigation = (_jump: unknown, next: LogTools) => {
+    tools = next;
+    return null;
+  };
   try {
     await act(async () => root.render(createElement(LogFeed, { steps: stale, openingReady: false, navigation })));
     if (interaction === "scroll") {
       const region = host.querySelector<HTMLElement>('[role="region"]')!;
-      await act(async () => { region.scrollTop = 50; region.dispatchEvent(new Event("scroll")); });
+      await act(async () => {
+        region.scrollTop = 50;
+        region.dispatchEvent(new Event("scroll"));
+      });
     } else {
       await act(async () => tools?.setQuery("Read"));
       await act(async () => tools?.setQuery(""));
