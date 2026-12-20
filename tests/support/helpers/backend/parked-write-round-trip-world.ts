@@ -1,3 +1,5 @@
+import { eligibilityRead, sourceBoundReadStores } from "../../fixtures/source-bound-read-fixtures.js";
+import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
@@ -16,7 +18,7 @@ import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/w
 import { createWriteSequencer, type WriteSequencerHooks } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { LOCAL_OPERATOR_ACTOR_ID, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
-import { type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import {
@@ -135,7 +137,12 @@ function fixtureResources() {
 function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<ReturnType<typeof fixtureResources>["open"]>>,
   resolutionDescriptor: AnyWorkflowDescriptor, resolutionHooks?: WriteSequencerHooks, commit?: Parameters<typeof buildWriteFixtureRegistry>[1]) {
   const world = createWriteFixtureWorld();
-  const stores = buildWriteFixtureRegistry(world, commit);
+  const writes = buildWriteFixtureRegistry(world, commit);
+  const reads = sourceBoundReadStores(world, undefined, undefined, eligibilityRead);
+  const stores = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === eligibilityRead)
+    ? defineTaskStoreRegistry([...reads.stores, ...writes.stores], {
+      scenarioIds: [...reads.corpus.scenarioIds, ...writes.corpus.scenarioIds], tasks: [...reads.corpus.tasks, ...writes.corpus.tasks],
+    }) : writes;
   const sessions = writeFixtureSessions(world);
   const scheduler = new ManualScheduler(clock);
   const ids = sequentialIdFactory("c");
