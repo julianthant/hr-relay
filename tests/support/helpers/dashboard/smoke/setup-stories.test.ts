@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { it } from "vitest";
 import { operatorFailureSentence } from "../../../../../src/models/failures/error-catalog.js";
 import { sceneStubPort } from "../../../fixtures/dashboard/sign-in-story-fixtures.js";
@@ -30,4 +32,39 @@ it("keeps gallery actions pending except for declared refusals and lost replies"
 it("lists General, Account and Keyboard as the Settings section stories", () => {
   const ids = SETTINGS_STORIES.map(entry => entry.id).filter(id => id.startsWith("settings/section/"));
   assert.deepEqual(ids, ["settings/section/general", "settings/section/account", "settings/section/keyboard"]);
+});
+
+it("runs every passing gallery story before recorded breaks in each viewport", () => {
+  const file = new URL("../../../../smoke/dashboard-states.gallery.ts", import.meta.url);
+  const source = ts.createSourceFile(file.pathname, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+  const viewports = source.statements.filter(ts.isForOfStatement)
+    .find(loop => loop.expression.getText(source) === "DESKTOP_VIEWPORTS");
+  assert.ok(viewports && ts.isBlock(viewports.statement));
+  const [registration] = viewports.statement.statements;
+  assert.ok(registration && ts.isExpressionStatement(registration) && ts.isCallExpression(registration.expression));
+  assert.equal(registration.expression.expression.getText(source), "test.describe");
+  const suite = registration.expression.arguments[1];
+  assert.ok(suite && ts.isArrowFunction(suite) && ts.isBlock(suite.body));
+  const [configure] = suite.body.statements;
+  assert.ok(configure && ts.isExpressionStatement(configure) && ts.isCallExpression(configure.expression));
+  assert.equal(configure.expression.expression.getText(source), "test.describe.configure");
+  const options = configure.expression.arguments[0];
+  assert.ok(options && ts.isObjectLiteralExpression(options));
+  const [mode] = options.properties;
+  assert.ok(mode && ts.isPropertyAssignment(mode) && ts.isStringLiteral(mode.initializer));
+  assert.equal(mode.name.getText(source), "mode");
+  assert.equal(mode.initializer.text, "default");
+
+  const storyPasses = suite.body.statements.filter(ts.isForOfStatement).map(loop => {
+    assert.equal(loop.expression.getText(source), "CATALOGUE");
+    assert.ok(ts.isBlock(loop.statement));
+    return loop.statement.statements.filter(ts.isExpressionStatement).flatMap(({ expression }) => {
+      if (!ts.isCallExpression(expression) || expression.expression.getText(source) !== "test") return [];
+      return [expression.arguments[0]?.getText(source)];
+    });
+  });
+  assert.deepEqual(storyPasses, [
+    ['`${id} passes the state rules`'],
+    ['`${id} has its recorded breaks`'],
+  ]);
 });
