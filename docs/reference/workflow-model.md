@@ -762,7 +762,8 @@ and exact reads. `src/backend/storage/sqlite/run-continuation.ts` restricts sour
 and fresh restart reads to this run's own attempt rows. Authenticated continuation prefers its own
 rows and then reads only its exact retained source coordinates. Ordinary recovery can use the item's
 latest compatible row. Workbook reference evidence instead uses the current attempt or an authenticated
-continuation. The workbook producers follow the same rule, so a fresh Retry re-reads the captured
+continuation. The shared workbook reference producers and their directly dependent derived tasks
+without providers or artifact publication follow the same rule, so a fresh Retry re-reads the captured
 roster and does not inherit a worksheet-choice gate from an unrelated attempt. `loadCheckpoint` returns `{ found: true, ... }` or `{ found: false, reason }`, validating
 version, fingerprints, schema hash, and payload. A mismatch refuses rather than selecting a
 plausible output with an equal schema. `src/backend/storage/sqlite/migrations.ts` makes checkpoint

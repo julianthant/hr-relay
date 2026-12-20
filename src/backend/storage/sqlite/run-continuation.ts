@@ -117,7 +117,7 @@ function ownRunCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoi
     .filter(row => row.runId === envelope.runId).at(-1);
 }
 
-export function readAttemptOrContinuationCheckpoint(repositories: AuthorityRepositories, envelope: RunEnvelope, nodeId: string) {
+export function readAttemptOrContinuationCheckpoint(repositories: Parameters<typeof readRunCheckpoint>[0], envelope: RunEnvelope, nodeId: string) {
   return envelope.continuation === undefined ? ownRunCheckpoint(repositories, envelope, nodeId)
     : readRunCheckpoint(repositories, envelope, nodeId, true);
 }

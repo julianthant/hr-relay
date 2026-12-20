@@ -1,10 +1,10 @@
 import { readAttemptOrContinuationCheckpoint, readRunCheckpoint, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { ReadWorkbookReference } from "../../../models/processing/workbooks/read-reference.js";
-import { ReadCrmDocumentRows } from "../../../models/workflows/crm-doc-download/read-document-rows.js";
 import { CompareReferenceFields } from "../../../models/processing/workbooks/reference-fields.js";
 import { auditCheckpointFreshness, loadCheckpoint, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { applyCheckpointPatches } from "../checkpoints/checkpoint-patch.js";
+import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import type { TaskRuntimeNode } from "./run-execution-contract.js";
 import type { Planning } from "./run-plan-context.js";
@@ -116,15 +116,26 @@ function skipTask(p: Planning, node: TaskRuntimeNode) {
   return false;
 }
 
+function readsWorkbookReference(node: RuntimeFlowNode): boolean {
+  return node.kind === "task" && (node.uses === CompareReferenceFields || node.uses === ReadWorkbookReference);
+}
+
+export function requiresAttemptWorkbookEvidence(node: RuntimeFlowNode, nodes: readonly RuntimeFlowNode[]): boolean {
+  if (readsWorkbookReference(node)) return true;
+  return node.kind === "task" && node.uses.provenance.default === "derived" && node.uses.subject.kind === "none"
+    && (node.uses.providers?.length ?? 0) === 0 && node.uses.artifacts === undefined && node.dryRun === undefined
+    && nodes.some(dependency => node.dependsOn.includes(dependency.id) && readsWorkbookReference(dependency));
+}
+
 function taskCheckpoint(p: Planning, node: TaskRuntimeNode, flags: ReplayFlags) {
-  const { deps, envelope, runId } = p.context;
+  const { deps, envelope, runId, nodes } = p.context;
   const { payPathRecheckInputs, postWriteReview, reviewCheckpoint } = p;
   const { retainedAccounting, recheckAncestor } = flags;
   if (postWriteReview !== undefined) return reviewCheckpoint(node);
   if (recheckAncestor) return payPathRecheckInputs?.get(node.id);
   if (retainedAccounting) return deps.authority.authority.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, node.id, envelope.attempt)
     .filter(record => record.runId === runId).at(-1);
-  if (node.uses === CompareReferenceFields || node.uses === ReadWorkbookReference || node.uses === ReadCrmDocumentRows) {
+  if (requiresAttemptWorkbookEvidence(node, nodes)) {
     return readAttemptOrContinuationCheckpoint(deps.authority.authority, envelope, String(node.id));
   }
   return readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true,
