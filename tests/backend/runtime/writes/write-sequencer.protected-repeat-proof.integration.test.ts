@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { previewRerunWarnings, RerunRefusedError } from "../../../../src/backend/runs/start/rerun.js";
 import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
@@ -158,7 +158,9 @@ it.each(["committed", "observed-present"] as const)("checks the current request 
   const proof = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
   h.world.probeResults.push(status === "committed" ? absentProbeEvidence(WRITE_FIXTURE_NOW) : { state: "present", proof });
   h.world.commitOutput = proof;
+  const leases = vi.spyOn(h.manager, "withDriver");
   const first = await h.execute(context);
+  assert.equal(leases.mock.calls[0]?.[0].access, "read");
   const retained = intentByKey(h.database);
   assert.equal(retained?.status, status);
   h.world.events.length = 0;

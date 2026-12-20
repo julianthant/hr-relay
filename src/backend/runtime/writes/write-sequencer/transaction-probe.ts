@@ -36,7 +36,6 @@ type PrewriteProbeInput = ProbeInput & Readonly<{
 
 type RetainedProbeInput = ProbeInput & Readonly<{ durable: WriteIntentRecord }>;
 
-/** Beat ① live probe on a separate read lease. */
 async function runLiveProbe(
   deps: ProbeReadDeps,
   services: ProbeServices,
@@ -121,6 +120,17 @@ async function requireHistoricalContactPresent(
   });
   if (verdict.state === "absent") {
     throw new TaskError(commitContract.id, "WRITE_COMMITTED_EFFECT_ABSENT", ERROR_CATALOG.WRITE_COMMITTED_EFFECT_ABSENT.text);
+  }
+}
+
+export function requireMatchingRetainedProof(
+  { commitContract, commitInput }: Pick<ProbeInput, "commitContract" | "commitInput">,
+  durable: WriteIntentRecord,
+  proof: unknown,
+): void {
+  const matches = commitContract.writeSafety.matchesRetainedProof;
+  if (matches !== undefined && (durable.taskId !== commitContract.id || Reflect.apply(matches, undefined, [commitInput, proof]) !== true)) {
+    throw new Error(`${commitContract.id} retained proof does not match the current request`);
   }
 }
 
