@@ -8,8 +8,8 @@ export const SctUsDate = z.string().regex(/^\d{2}\/\d{2}\/\d{4}$/u).refine(value
 });
 export const SCT_STAGED_STATE = PageStateIdSchema.parse("ucpath.salary-cost-transfer.staged");
 export const SCT_DISPLAYED_NAME = z.literal("ucpath.salary-cost-transfer.displayed-name").brand<"ObservationId">().parse("ucpath.salary-cost-transfer.displayed-name");
-export const SctPhase = z.enum(["draft", "run", "validate", "submit"]);
-export const SctId = z.string().regex(/^SCT\d+$/u);
+const SctPhase = z.enum(["draft", "run", "validate", "submit"]);
+const SctId = z.string().regex(/^SCT\d+$/u);
 export const SctPayrollRow = z.strictObject({ rowId: z.string().regex(/^\d+$/u), positionNumber: z.string().regex(/^\d{8}$/u),
   payEndDate: SctUsDate, disabled: z.boolean(), selected: z.boolean() });
 export const SctPayrollSnapshot = z.strictObject({ request: SalaryCostTransferRequest, fromDate: SctUsDate, thruDate: SctUsDate,
@@ -29,10 +29,10 @@ export const SctValidationProof = z.strictObject({ phase: z.literal("validate"),
 export const SctSubmissionProof = z.strictObject({ phase: z.literal("submit"), validation: SctValidationProof,
   transactionId: SctId, status: z.literal("Submitted"), approval: z.literal("Pending"), observedAt: IsoInstantSchema,
 }).refine(value => value.transactionId === value.validation.run.draft.draftId);
-export const SctDraftTarget = z.strictObject({ phase: z.literal("draft"), selection: SctSelection });
-export const SctRunTarget = z.strictObject({ phase: z.literal("run"), draft: SctDraftProof });
-export const SctValidationTarget = z.strictObject({ phase: z.literal("validate"), run: SctRunProof, comments: z.string().min(1).max(254), reasonCode: z.literal("Other (Specify in Comments)") });
-export const SctSubmissionTarget = z.strictObject({ phase: z.literal("submit"), validation: SctValidationProof });
+const SctDraftTarget = z.strictObject({ phase: z.literal("draft"), selection: SctSelection });
+const SctRunTarget = z.strictObject({ phase: z.literal("run"), draft: SctDraftProof });
+const SctValidationTarget = z.strictObject({ phase: z.literal("validate"), run: SctRunProof, comments: z.string().min(1).max(254), reasonCode: z.literal("Other (Specify in Comments)") });
+const SctSubmissionTarget = z.strictObject({ phase: z.literal("submit"), validation: SctValidationProof });
 export const SctTarget = z.discriminatedUnion("phase", [SctDraftTarget, SctRunTarget, SctValidationTarget, SctSubmissionTarget]);
 export const SctProof = z.discriminatedUnion("phase", [SctDraftProof, SctRunProof, SctValidationProof, SctSubmissionProof]);
 export const SctStaged = z.strictObject({ stagedPageState: z.literal(SCT_STAGED_STATE), phase: SctPhase, targetDigest: FingerprintSchema });

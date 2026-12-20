@@ -12,6 +12,29 @@ import { defineStep, defineStepEntries, inheritStepProof, type WorkflowAuthor, t
 
 const group = { key: "transfer", label: "Salary Cost Transfer", system: "ucpath",
   description: "Select all eligible payroll rows. Saving is blocked. If a transfer is uncertain, inspect Review Salary Cost Transfer in UCPath. Do not retry from an empty form.",
+  review: {
+    pages: [{
+      id: "payroll", title: "Payroll Accounting Data", mode: "Read only", nodeIds: ["job", "payroll", "preview", "selection"],
+      lines: [
+        { id: "position", kind: "check", text: "Match one employment record to the position in Job Summary and the payroll lookup.", nodeIds: ["job", "payroll"] },
+        { id: "rows", kind: "read", text: "Check all selected pay periods against the position and date range before Save.", nodeIds: ["preview", "selection"] },
+      ],
+      fields: [
+        { id: "position", label: "Position number", inputField: "positionNumber", example: "00012345",
+          source: { origin: "Start run", detail: "The eight-digit position from the transfer request.", chain: [] } },
+        { id: "from", label: "From date", taskFields: [{ nodeId: "payroll", kind: "output", fieldPath: "fromDate" }],
+          source: { origin: "UCPath", detail: "The first eligible earnings end date.", chain: [] } },
+        { id: "through", label: "Thru date", taskFields: [{ nodeId: "payroll", kind: "output", fieldPath: "thruDate" }],
+          source: { origin: "UCPath", detail: "The last eligible earnings end date.", chain: [] } },
+      ],
+    }],
+    branches: [{ nodeId: "route", label: "Transfer mode", initial: "preview" }],
+    branchLabels: [{ nodeId: "route", outcome: "preview", label: "Dry Run" }, { nodeId: "route", outcome: "live", label: "Live run" }],
+    outcomes: [
+      { nodeId: "route", value: "preview", then: "Stops after checking the payroll selection without saving a draft." },
+      { nodeId: "route", value: "live", then: "Stops before Save because Relay cannot independently verify the employee or reopen the draft.", stops: true },
+    ],
+  },
   operatorFields: [
     { label: "Employee", visibility: "logs", sources: [{ nodeId: "job", kind: "output", fieldPath: "displayedName" }] },
     { label: "Employment record", visibility: "logs", sources: [{ nodeId: "payroll", kind: "output", fieldPath: "emplRecord" }] },
