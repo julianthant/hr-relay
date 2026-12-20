@@ -69,16 +69,23 @@ it("discards a delayed credential read when the replacement check reports an out
   const props = { settingsFix: { duoNotSetUp: true, open: onFixCheck } };
   let report = combined;
   const editableSettings = vi.fn(() => pending.promise);
-  const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => report, editableSettings }));
+  const readPreflight = vi.fn(async () => report);
+  const dialog = await h.openDialog(h.stubClient({ readPreflight, editableSettings }));
   await dialog.rerender(props);
   await dialog.type(h.TYPED);
   await dialog.press("Next");
+  assert.equal(readPreflight.mock.calls.length, 1);
   assert.equal(editableSettings.mock.calls.length, 1);
+  assert.equal(await dialog.enter({ on: document.body }), false);
   assert.equal(dialog.disabled("Start run"), true);
   await dialog.rerender({ ...props, hidden: true });
   report = h.readiness([outage]);
   await dialog.rerender(props);
+  assert.match(dialog.text(), /reach CRM/u);
   await act(async () => pending.resolve(await settings.client.editableSettings()));
+  assert.equal(readPreflight.mock.calls.length, 2);
+  assert.equal(editableSettings.mock.calls.length, 1);
+  assert.deepEqual(h.closed, []);
   assert.equal(onFixCheck.mock.calls.length, 0);
   assert.match(dialog.text(), /reach CRM/u);
   assert.equal(dialog.disabled("Start run"), true);
@@ -144,9 +151,9 @@ it.each([false, true])("identifies an unavailable settings read and requires exp
       state: "error", code: "SYNTHETIC_SETTINGS_FAILURE", message: "Synthetic internal error", retryable: true,
     }, { status: 503 });
   });
-  const { editableSettings } = createSettingsQueries(createDashboardTransport({ baseUrl: "http://relay.test", fetchImpl }));
+  const queries = createSettingsQueries(createDashboardTransport({ baseUrl: "http://relay.test", fetchImpl }));
   const dialog = await h.openDialog(h.stubClient({
-    editableSettings, rerunPreflight, submitStartPlan: planned, executeCommand: executed,
+    editableSettings: options => queries.editableSettings(options), rerunPreflight, submitStartPlan: planned, executeCommand: executed,
     readPreflight: async () => recovered ? h.READY : combined,
     preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
     rerunValues: async () => ({ state: "available", snapshot }),
@@ -205,7 +212,8 @@ it("leaves passing and local workflows alone without reading protected settings"
 
 it("does not offer to fix Duo when its setup status is unknown", async () => {
   const open = vi.fn();
-  const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => h.readiness([duo]) }));
+  const readPreflight = vi.fn(async () => h.readiness([duo]));
+  const dialog = await h.openDialog(h.stubClient({ readPreflight }));
   await dialog.rerender({ settingsFix: { open } });
   await dialog.type(h.TYPED);
   await dialog.press("Next");
@@ -215,4 +223,12 @@ it("does not offer to fix Duo when its setup status is unknown", async () => {
   assert.equal(dialog.disabled("Start run"), true);
   assert.equal(await dialog.enter({ on: document.body }), false);
   assert.deepEqual(open.mock.calls, []);
+  await dialog.rerender({ settingsFix: { open, duoNotSetUp: true } });
+  assert.deepEqual(open.mock.calls, [["account", "security.duo"]]);
+  await dialog.rerender({ settingsFix: { open, duoNotSetUp: false } });
+  assert.ok(document.querySelector("[data-run-check-fix]") === null);
+  assert.equal(readPreflight.mock.calls.length, 1);
+  assert.equal(open.mock.calls.length, 1);
+  assert.equal(dialog.disabled("Start run"), true);
+  assert.deepEqual(h.closed, []);
 });

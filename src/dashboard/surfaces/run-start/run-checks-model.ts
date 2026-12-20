@@ -10,7 +10,7 @@ import type { ChatGptAccountQueries } from "../../client/queries/chatgpt-account
 import { useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { CHECK_COPY } from "../settings/preflight/preflight-check-copy.js";
-import { resolveRunAccess, UNIVERSITY_CHECK_DESCRIPTIONS } from "./run-access-model.js";
+import { resolveRunAccess, UNIVERSITY_CHECK_DESCRIPTIONS, withDuoSetup } from "./run-access-model.js";
 import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";
 
 export type RunCheckVerdict = "pass" | "warning" | "fail";
@@ -63,7 +63,6 @@ interface RunChecksScope {
 }
 
 interface ReadInput {
-  readonly duoNotSetUp: boolean | undefined;
   readonly client: RunChecksClient;
   readonly workflowId: string;
   readonly actorId: string | undefined;
@@ -127,7 +126,7 @@ async function readRunChecks(input: ReadInput, signal: AbortSignal): Promise<Run
     if (readiness === undefined) return;
     const [wire, ready] = await Promise.all([readiness, readOcrAvailability(input, signal)]);
     if (wire === undefined || signal.aborted) return;
-    return await resolveRunAccess(runCheckRows(wire, ready), input.client, input.duoNotSetUp, signal);
+    return await resolveRunAccess(runCheckRows(wire, ready), input.client, signal);
   } catch (error: unknown) {
     return { state: "unavailable", message: runCheckFailure(error, failure.message) };
   }
@@ -154,10 +153,11 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
   writable.current = eligible;
   const actorId = binding?.scope.actorId;
   const authority = binding?.authority.epoch;
-  const scope = useMemo(() => ({ client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoNotSetUp }),
-    [client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoNotSetUp]);
+  const scope = useMemo(() => ({ client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason }),
+    [client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason]);
   const [read, setRead] = useState<Readonly<{ scope: typeof scope; state: RunChecksState }>>();
-  const state: RunChecksState = read?.scope === scope ? read.state : { state: "checking" };
+  const result: RunChecksState = read?.scope === scope ? read.state : { state: "checking" };
+  const state = withDuoSetup(result, eligible, duoNotSetUp);
   const [rerun, setRerun] = useState<Readonly<{ workflowId: string; n: number }>>();
   const handled = useRef(0);
   const [held, setHeld] = useState<string>();
@@ -178,11 +178,11 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
     ask(held);
   }
   useEffect(() => {
-    const { active, workflowId, client, duoNotSetUp, actorId, requiresOcr } = scope;
+    const { active, workflowId, client, actorId, requiresOcr } = scope;
     if (!active || workflowId === undefined) return;
     const posting = writable.current && rerun !== undefined && rerun.workflowId === workflowId && rerun.n > handled.current;
     if (rerun !== undefined) handled.current = Math.max(handled.current, rerun.n);
-    return beginRead({ client, duoNotSetUp, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow, writable, hold: setHeld },
+    return beginRead({ client, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow, writable, hold: setHeld },
       next => setRead({ scope, state: next }));
   }, [scope, rerun]);
   const recheck = useCallback(() => {

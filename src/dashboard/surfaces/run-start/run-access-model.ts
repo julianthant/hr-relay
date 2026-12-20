@@ -27,27 +27,25 @@ function setupRow(row: RunCheckRow, missing: keyof typeof MISSING_DESCRIPTION): 
 export async function resolveRunAccess(
   state: RunChecksState,
   client: Pick<SettingsQueries, "editableSettings">,
-  duoNotSetUp: boolean | undefined,
   signal: AbortSignal,
 ): Promise<RunChecksState> {
   if (state.state !== "ready") return state;
-  let missing: "username" | "password" | undefined;
-  if (state.rows.some(row => row.check === SSO && row.verdict === "fail")) {
-    const settings = await readWithDeadline(abort => client.editableSettings({ signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", undefined, signal);
-    if (settings.runtimeStatus.state !== "current" || settings.protectedSettings.state !== "available") {
-      return { state: "unavailable", message: "Relay couldn’t verify UCSD sign-in settings. Check again." };
-    }
-    const { ucpathUserId, ucpathPassword } = settings.protectedSettings.readback.entries;
-    if (!ucpathUserId.present) missing = "username";
-    else if (!ucpathPassword.present) missing = "password";
+  if (!state.rows.some(row => row.check === SSO && row.verdict === "fail")) return state;
+  const settings = await readWithDeadline(abort => client.editableSettings({ signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", undefined, signal);
+  if (settings.runtimeStatus.state !== "current" || settings.protectedSettings.state !== "available") {
+    return { state: "unavailable", message: "Relay couldn’t verify UCSD sign-in settings. Check again." };
   }
-  const rows = state.rows.map(row => {
-    if (row.verdict !== "fail") return row;
-    if (row.check === SSO && missing !== undefined) return setupRow(row, missing);
-    if (row.check === DUO && duoNotSetUp === true) return setupRow(row, "duo");
-    return row;
-  });
-  return { state: "ready", rows };
+  const { ucpathUserId, ucpathPassword } = settings.protectedSettings.readback.entries;
+  if (ucpathUserId.present && ucpathPassword.present) return state;
+  const field = ucpathUserId.present ? "password" : "username";
+  return { state: "ready", rows: state.rows.map(row =>
+    row.verdict === "fail" && row.check === SSO ? setupRow(row, field) : row) };
+}
+
+export function withDuoSetup(state: RunChecksState, eligible: boolean, duoNotSetUp: boolean | undefined): RunChecksState {
+  if (!eligible || duoNotSetUp !== true || state.state !== "ready") return state;
+  return { state: "ready", rows: state.rows.map(row =>
+    row.verdict === "fail" && row.check === DUO ? setupRow(row, "duo") : row) };
 }
 
 export function firstRunSetup(state: RunChecksState): RunCheckRow | undefined {
