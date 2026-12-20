@@ -118,7 +118,7 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   }),
     [setupProblem, content, searchNotes, shownStepId, findings, runId, checking, onUcpathDecision, lastStepId, preview, duoWait, shown.waitStepId, updatedAt]);
   return <><LogPanel title={snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={commands.steps} timeline={shown.timeline}
-    onDecision={resource.onDecision === undefined ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
+    onDecision={resource.onDecision === undefined && !commands.navigationDecision ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
     {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }}
       subject={selection.workflowLabel}>
       <RunReview selection={selection} focus={reviewFocus} />

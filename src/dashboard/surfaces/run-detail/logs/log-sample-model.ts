@@ -82,6 +82,11 @@ function failureRerun(failure: RunResource["failure"], selection: LogSelection, 
   return rerunAction(selection, onAction);
 }
 
+function disableCommands(steps: readonly LogStep[], navigationId: string | undefined): readonly LogStep[] {
+  return steps.map(step => ({ ...step, entries: step.entries.map(entry =>
+    entry.kind === "decision" && entry.id !== navigationId ? { ...entry, disabled: true } : entry) }));
+}
+
 function disableRetry(steps: readonly LogStep[], id: string | undefined): readonly LogStep[] {
   if (id === undefined) return steps;
   return steps.map(step => step.id !== id ? step : { ...step, entries: step.entries.map(entry =>
@@ -92,6 +97,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   selection: LogSelection; resource: RunResource; binding: Binding; onAction?: DashboardActionHandler; steps: readonly LogStep[];
 }) {
   const { row } = selection;
+  const writable = binding?.scope.readOnlyReason === undefined;
   const target = useMemo(() => ({ runId: row.runId, expectedVersion: row.rowRevision }), [row.runId, row.rowRevision]);
   const retry = retryActionOf(row, resource);
   const cancel = row.actions.find(action => action.kind === "command" && action.command === "cancel");
@@ -99,23 +105,24 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const failure = row.parent === null && batchRetry === undefined && resource.failure?.decision?.type === "failed-retryable" ? resource.failure : undefined;
   const rerun = useMemo(() => failureRerun(failure, selection, onAction), [failure, selection, onAction]);
   const blocked = rerun === undefined ? failure?.failureId : undefined;
-  const visibleSteps = useMemo(() => disableRetry(steps, blocked), [steps, blocked]);
+  const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId), [steps, blocked, writable, rerun, failure?.failureId]);
   const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
     if (failure?.failureId === id) {
       if (option.send.via === "action" && option.send.actionKey === failure.retry?.key) rerun?.run();
       return;
     }
+    if (!writable) return;
     if (option.send.via !== "row-action") { resource.onDecision?.(id, option, answer); return; }
     const key = option.send.actionKey;
     const action = row.actions.find(candidate => candidate.key === key);
     if (action !== undefined) void onAction?.(isCancelOption(option) ? withoutConfirm(action) : action, target);
-  }, [failure, rerun, resource, row.actions, onAction, target]);
+  }, [failure, rerun, resource, row.actions, onAction, target, writable]);
   const retryRun = useCallback(() => {
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
-    decide, steps: visibleSteps, retry, retryRun, batchRetry, retryEnabled: retryEnabledOf(resource, binding, onAction),
-    cancelRun: cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
+    decide, navigationDecision: !writable && rerun !== undefined, steps: visibleSteps, retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
+    cancelRun: writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
   };
 }
 

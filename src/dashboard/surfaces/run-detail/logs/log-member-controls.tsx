@@ -1,3 +1,4 @@
+import { useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { History, Pause, Square } from "lucide-react";
 import type { RunDetailWire } from "../../../../models/dashboard/run-detail.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
@@ -9,12 +10,11 @@ import { queueRowTitle } from "../../queue/queue-model.js";
 import { LogActionButton, LogHeaderButton } from "./log-action-button.js";
 import type { LogSelection } from "./log-selection-model.js";
 
-/** A running batch member is paused or stopped from its own Logs, never from its queue row. Each shows only when the row serves it.
- * A filing Retry replacement shows only Stop, while its attempt history allows it. */
 export function MemberRunControls({ selection, onAction, filingAttempts, controlsReady }: {
   selection: LogSelection; onAction?: DashboardActionHandler; filingAttempts?: RunDetailWire["filingAttempts"]; controlsReady?: boolean;
 }) {
   const { row } = selection;
+  const disabled = useDashboardReadOnlyReason() !== undefined;
   if (row.parent === null) return null;
   if (row.parent.filing !== undefined && filingAttempts === undefined) return null;
   const target = { runId: row.runId, expectedVersion: row.rowRevision };
@@ -22,14 +22,14 @@ export function MemberRunControls({ selection, onAction, filingAttempts, control
   const run = (action: typeof stop) => { if (action !== undefined) void onAction?.(action, target); };
   if (filingAttempts?.currentRunId === row.runId && filingAttempts.stopAllowed !== undefined) {
     if (stop === undefined || !filingAttempts.stopAllowed || filingAttempts.attempts.at(-1)?.version !== row.rowRevision) return null;
-    return <LogHeaderButton label="Stop OnBase filing" disabled={!controlsReady} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />;
+    return <LogHeaderButton label="Stop OnBase filing" disabled={disabled || !controlsReady} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />;
   }
   if (row.status !== "running") return null;
   const title = queueRowTitle(row);
   const pause = row.actions.find(action => action.kind === "command" && action.command === "pause");
   return <>
-    {pause !== undefined && <LogHeaderButton label={`Pause ${title}`} icon={<Pause aria-hidden className="size-4" />} onClick={() => run(pause)} />}
-    {stop !== undefined && <LogHeaderButton label={`Stop ${title}`} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />}
+    {pause !== undefined && <LogHeaderButton disabled={disabled} label={`Pause ${title}`} icon={<Pause aria-hidden className="size-4" />} onClick={() => run(pause)} />}
+    {stop !== undefined && <LogHeaderButton disabled={disabled} label={`Stop ${title}`} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />}
   </>;
 }
 

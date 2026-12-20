@@ -1,3 +1,4 @@
+import { useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, RotateCcw, Trash2 } from "lucide-react";
 import { cn } from "../../../lib/class-names.js";
@@ -98,6 +99,7 @@ export function OutcomeActionButton({
   omitKeys?: readonly string[];
 }) {
   const action = outcomeAction(actions);
+  const reason = useDashboardReadOnlyReason();
   if (!action || omitKeys?.includes(action.key)) return null;
 
   if (action.key === "open-gate") {
@@ -133,6 +135,7 @@ export function OutcomeActionButton({
         e.stopPropagation();
         void onAction(action, target);
       }}
+      disabled={action.kind === "command" && reason !== undefined}
       className={cn(intentPill(action.intent, "sm"), "font-sans", className)}
     >
       {action.label}

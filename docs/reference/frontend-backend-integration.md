@@ -438,6 +438,7 @@ preflight report because no installation checks were observed. Installed bootstr
 report. Start and Rerun read readiness before requesting preparation or an OCR connection check,
 including when a previous check offered retry. The typed sample response displays its reason and
 suppresses those commands. An unknown workflow still fails the read.
+The environment also gates queue and Logs mutations, decision commands, notification changes and Assistant commands. A refused environment never dispatches these writes or records a new command attempt. Assistant History reads saved conversations without importing, creating or selecting on the server. The displayed selection is local while the dashboard is read-only.
 Network loss resumes using `lastEventId` and `lastProjectionGeneration`.
 Superseded stream completions cannot reconnect the new stream.
 An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapshots and browser aborts send no failed-read report.

@@ -60,7 +60,7 @@ export function reviewFresh({ page, runRevision, confirmed }: ReviewFreshness): 
 
 export function sendableDraft(client: DashboardClient, memory: ReviewMemory): SendableDraft | undefined {
   const { binding, page, draft } = memory, revision = page?.ocr?.revision.revision;
-  if (binding === undefined || binding.scope.client !== client || page === undefined || revision === undefined || !hasReviewDraft(draft) || memory.attempt !== undefined) return undefined;
+  if (binding === undefined || binding.scope.readOnlyReason !== undefined || binding.scope.client !== client || page === undefined || revision === undefined || !hasReviewDraft(draft) || memory.attempt !== undefined) return undefined;
   if (draft.revision !== revision) return undefined;
   const runRevision = binding.authority.dayState.queueRowRevision(memory.runId);
   return reviewFresh({ page, runRevision, confirmed: memory.confirmed }) ? { binding, page, draft, revision } : undefined;

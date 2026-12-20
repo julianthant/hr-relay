@@ -35,17 +35,17 @@ export function useCommandConfirmation({ commandScope: { scope, currentScope }, 
   const [rename, setRename] = useState<ScopedRename | null>(null);
   const pending = useRef({ command, rename });
   pending.current = { command, rename };
-  const confirmDecision = useCallback<RunWiringConfirm>((decision, onConfirmed) => setCommand({ ...decision, scope, onConfirmed }), [scope]);
+  const confirmDecision = useCallback<RunWiringConfirm>((decision, onConfirmed) => { if (scope.readOnlyReason === undefined) setCommand({ ...decision, scope, onConfirmed }); }, [scope]);
   const confirmCommand = (confirmed: PendingCommand): void => {
     const current = pending.current.command;
-    if (!currentCommandConfirmation(currentScope.current, current, confirmed)) return;
+    if (currentScope.current?.readOnlyReason !== undefined || !currentCommandConfirmation(currentScope.current, current, confirmed)) return;
     setCommand(null);
     if (current?.onConfirmed !== undefined) { current.onConfirmed(); return; }
     const { action, target, source, commandId, requestedAt } = confirmed;
     void dispatch(action, target, { source, commandId, requestedAt });
   };
   const confirmRename = (confirmed: PendingRename, renameAnswer: string): void => {
-    if (!currentCommandConfirmation(currentScope.current, pending.current.rename, confirmed)) return;
+    if (currentScope.current?.readOnlyReason !== undefined || !currentCommandConfirmation(currentScope.current, pending.current.rename, confirmed)) return;
     setRename(null);
     const { action, target, source, commandId, requestedAt } = confirmed;
     void dispatch(action, target, { renameAnswer, source, commandId, requestedAt });
@@ -125,20 +125,25 @@ function useTitleRename(served: WorkspaceDay["served"], dispatch: WorkspaceComma
 
 export function useRunActions(input: RunActionInput, confirmation: ReturnType<typeof useCommandConfirmation>) {
   const { commandScope, commands: { dispatch, execute }, dayView: { served, clock }, rows: { selectedRow }, toast } = input;
+  const { readOnlyReason } = commandScope.scope;
   const navigate = useNavigationAction(served, input.navigation.selectRun, input.launch.controller, toast);
   const requestConfirmation = useConfirmRequest(input, confirmation);
   const setBatchGrouping = useBatchGrouping(commandScope, execute, clock, toast);
   const renameTitle = useTitleRename(served, dispatch, toast);
   const run = useCallback((action: ActionDescriptorWire, target: ActionTarget, source: CommandSource): Promise<void | boolean> | void => {
     if (action.kind === "navigation") return navigate(action, target);
+    if (readOnlyReason !== undefined) {
+      toast({ tone: "warning", title: readOnlyReason });
+      return;
+    }
     if (action.command === "rename" || action.confirm !== undefined) return requestConfirmation(action, target, source);
     return dispatch(action, target, { source });
-  }, [navigate, requestConfirmation, dispatch]);
+  }, [navigate, requestConfirmation, dispatch, readOnlyReason, toast]);
   const runQueueAction = useCallback((action: ActionDescriptorWire, target: ActionTarget) => run(action, target, "queue"), [run]);
   const freshRunId = selectedRow?.runId;
   const runLogAction = useCallback((action: ActionDescriptorWire, target: ActionTarget) => {
     if (action.kind === "command" && (freshRunId === undefined || String(freshRunId) !== target.runId)) return;
     return run(action, target, "run-detail");
   }, [run, freshRunId]);
-  return { runQueueAction, logAction: selectedRow === undefined ? undefined : runLogAction, setBatchGrouping, renameTitle };
+  return { runQueueAction, logAction: selectedRow === undefined ? undefined : runLogAction, setBatchGrouping, renameTitle: readOnlyReason === undefined ? renameTitle : undefined };
 }

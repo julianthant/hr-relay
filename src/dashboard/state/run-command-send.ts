@@ -48,7 +48,7 @@ function sendableBinding(session: RunCommandSession, envelope: DashboardCommandR
   const live = session.live.current;
   const current = live?.session.binding;
   if (!mounted.current || live?.facts.workflowAvailable !== true || !ownsLiveRun(session)) return undefined;
-  if (binding === undefined || binding.scope.client !== client || current?.scope !== binding.scope || envelope.requestedBy !== binding.scope.actorId) return undefined;
+  if (binding === undefined || binding.scope.readOnlyReason !== undefined || binding.scope.client !== client || current?.scope !== binding.scope || envelope.requestedBy !== binding.scope.actorId) return undefined;
   return isRetry(envelope) && current.authority.dayState.day.state !== "loaded" ? undefined : binding;
 }
 

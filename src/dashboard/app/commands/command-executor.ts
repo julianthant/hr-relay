@@ -14,6 +14,7 @@ export interface CommandExecutionScope {
   readonly client: SharedCommands;
   readonly authority: object;
   readonly dayRequest: object;
+  readonly readOnlyReason?: string;
 }
 
 export type RetainedCommandRequest = DashboardCommandRequest | BulkRunCommandRequest;
@@ -52,6 +53,7 @@ export interface RetainedCommandAttempt {
   readonly outcome?: CommandOutcome;
 }
 
+const READ_ONLY_FAMILIES: ReadonlySet<RetainedCommandRequest["family"]> = new Set(["run", "gate", "workflow-batch", "notification", "ocr-review", "failure-resolution", "worker-browser", "assistant-model-preference"]);
 const RESOLVABLE: ReadonlySet<DashboardCommandRequest["family"]> = new Set(["settings", "assistant-model-preference", "worker-browser"]);
 type CheckOptions = CommandExecutionOptions & { readonly observe: (request: DashboardCommandRequest) => Promise<CommandResult | undefined> };
 
@@ -156,6 +158,7 @@ export class CommandExecutor {
   private async send(attempt: Attempt, input: CommandExecutionOptions, origin: "execute" | "replay"): Promise<CommandOutcome> {
     const options = { ...input, scope: Object.freeze({ ...input.scope }) };
     const request = attempt.request;
+    if (this.currentScope()?.readOnlyReason !== undefined && READ_ONLY_FAMILIES.has(request.family)) return this.publish(this.refuse(request.commandId, "not-attempted"), options);
     if (typeof options.readback !== "function") return this.publish({ kind: "failed", commandId: request.commandId, feedback: commandFeedback("COMMAND_DISPATCH_FAILED") }, options);
     const commands = commandsOf(request), keys = commands.map(lockKey);
     if (this.reservations.blocks(keys, attempt)) return this.publish(this.refuse(request.commandId, "locked"), options);
