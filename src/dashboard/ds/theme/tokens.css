@@ -240,7 +240,6 @@
   --ds-menu-fg: color-mix(in srgb, var(--ui-primary) 90%, #fff); /* menu item text: a touch dimmer than primary */
   --ds-fg-list: color-mix(in srgb, var(--ui-primary) 85%, var(--ui-canvas)); /* sidebar and list text, a step under primary (Codex rows 196 on 19) */
   --ds-sidebar-fg: color-mix(in srgb, var(--ui-primary) 85%, var(--ui-canvas)); /* sidebar text: workflow rail rows, notification titles (Codex 197) */
-  --ds-sidebar-grey: #6e6e6e; /* sidebar grey: group headings, previews, tags, row icons; AA on the light rail */
   --ds-card-bg: var(--ui-panel); /* light: the page fill, the card is drawn by its border */
   --ds-menu-item-h: 28px; /* one-line menu item; a two-line item grows to fit */
   --ds-row-head-h: 32px;
@@ -1009,6 +1008,7 @@ body[data-demo-theme="light"] {
 }
 .ds-menu-item[data-highlighted], .ds-menu-item[data-popup-open], .ds-menu-item[data-open] { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); color: var(--ds-menu-fg); }
 .ds-menu-item[data-disabled], .ds-menu-item[aria-disabled="true"] { pointer-events: none; opacity: 0.5; }
+.ds-menu-item:is([data-disabled], [aria-disabled="true"]):has(.ds-menu-copy > span + span) { opacity: 1; --ds-menu-fg: var(--ui-secondary); }
 .ds-menu-item > svg:not(.ds-menu-check) { width: 16px; height: 16px; flex: none; color: var(--ui-muted); }
 .ds-menu-item[data-selected] , .ds-menu-item[data-checked] { padding-right: 34px; }
 /* The check sits 12px from the menu's outer edge (1px border + 4px menu padding + 7px), centred on the item. */
@@ -1057,7 +1057,7 @@ body[data-demo-theme="light"] {
 .ds-segment {
   --ds-segment-track: color-mix(in srgb, var(--ds-fg) 5%, transparent);
   --ds-segment-thumb: color-mix(in srgb, var(--ds-fg) 10%, transparent);
-  --ds-segment-fg: color-mix(in srgb, var(--ds-fg) 50%, transparent);
+  --ds-segment-fg: var(--ds-fg-muted);
   background: var(--ds-segment-track);
 }
 [data-demo-theme="light"] .ds-segment { --ds-segment-thumb: color-mix(in srgb, var(--ds-fg) 12%, transparent); }
@@ -2072,7 +2072,7 @@ body[data-demo-theme],
 .ds-layer-toast-card { z-index: calc(var(--ds-layer-toast-card) - var(--toast-index)); }
 
 [data-demo-theme="light"] { --ds-card-bg: var(--ui-canvas); }
-[data-demo-theme="dark"] { --ds-menu-fg: #dcdcde; --ds-fg-list: #c4c4c6; --ds-sidebar-fg: #c5c5c7; --ds-sidebar-grey: #7c7c80; }
+[data-demo-theme="dark"] { --ds-menu-fg: #dcdcde; --ds-fg-list: #c4c4c6; --ds-sidebar-fg: #c5c5c7; }
 
 @media (max-width: 1099px) { :root { --ds-w-queue-column: 336px; } }
 

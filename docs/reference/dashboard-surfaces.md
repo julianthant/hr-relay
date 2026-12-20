@@ -320,6 +320,10 @@ unavailable rather than looking like a successful receipt.
 and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
 activation, and refusal/recovery stays visible inside the launcher.
 
+When a reference needs several fields, the References heading lists them once. The picker
+explains why a spreadsheet has no compatible worksheet. For a single required field, it names
+the field in that explanation. Unavailable spreadsheets cannot be selected.
+
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
 When every check passes it announces All checks passed, and the visible row says Ready to start. Rerun shows source outcomes and retains lineage while creating a
