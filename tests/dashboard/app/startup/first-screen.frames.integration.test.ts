@@ -21,11 +21,26 @@ afterEach(disposeHttpRouteHarness);
 
 const servedAnalytics: typeof MOCK_WORKFLOW_COMPOSITION = workflows => ({ ...MOCK_WORKFLOW_COMPOSITION(workflows), useActivityReport: undefined });
 
+async function focusWorkflowMenu(app: ParentNode, toolbar: HTMLElement): Promise<HTMLElement> {
+  const trigger = [...app.querySelectorAll("button")].find(button => button.textContent === "All workflows");
+  assert(trigger);
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowDown" }));
+  });
+  const item = document.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+  assert(item);
+  assert.equal(toolbar.contains(item), false);
+  await act(async () => item.focus());
+  return item;
+}
+
 it.each([
   ["HTTP 503 refusal", "results", 503],
   ["HTTP 503 refusal with moved focus", "outside", 503],
   ["HTTP 503 refusal with focus on Previous period", "toolbar", 503],
   ["malformed successful response", "results", 200],
+  ["HTTP 503 refusal with focus in the workflow menu", "menu", 503],
 ] as const)("reveals a cold Analytics Failed runs link and recovers on Retry after %s", async (_case, moveFocus, status) => {
   const selected = selection(undefined, "2026-08-04");
   assert.ok(selected.report.from > FIXTURE_DAY_WIRE.day);
@@ -77,8 +92,11 @@ it.each([
     assert.equal(region.getAttribute("aria-busy"), "true");
     const period = app.host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]');
     assert.ok(period);
-    const destination = { toolbar: period, outside, results: region }[moveFocus];
-    if (destination !== region) destination.focus();
+    const toolbar = period.closest<HTMLElement>(".ds-toolbar-row");
+    assert(toolbar);
+    const destination = moveFocus === "menu" ? await focusWorkflowMenu(app.host, toolbar)
+      : { toolbar: period, outside, results: region }[moveFocus];
+    if (moveFocus !== "menu" && destination !== region) destination.focus();
     assert.equal(document.activeElement === destination, true);
     await act(async () => retryResponse.resolve(Response.json(selected)));
     await vi.waitFor(() => {
@@ -91,6 +109,7 @@ it.each([
     assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
     assert.equal(parseRoute(window.location.search).settings, "activity");
     assert.equal(period.isConnected, false);
+    if (moveFocus === "menu") assert.equal(destination.isConnected, false);
     assert.equal(document.activeElement === (moveFocus === "outside" ? outside : region), true);
     assert.ok(region.matches('section[tabindex="-1"].ds-focus'));
     const search = region.querySelector<HTMLInputElement>('input[aria-label="Search runs"]');

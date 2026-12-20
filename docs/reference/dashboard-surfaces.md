@@ -714,10 +714,11 @@ Successful enqueue closes the takeover to the dashboard; navigation alone is not
 The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
-A selected Runs drilldown keeps its heading mounted during a browse retry. When a population retry
-first reveals a retained Runs selection, focus stays on any control that remains mounted.
-If breadcrumbs replace the focused period toolbar, focus moves to Analytics results. Tab then
-reaches Search runs.
+A selected Runs drilldown keeps focus on its heading during a keyboard browse retry. A repeated
+refusal returns focus to Retry if the same selection is still active and the heading still has focus.
+When a population retry first reveals a retained Runs selection, focus stays on any control that
+remains mounted. If breadcrumbs replace the toolbar while focus is on one of its controls or in its
+workflow menu, focus moves to Analytics results. Tab can reach Search runs once the browse settles.
 A cold link to a Runs selection reveals the Analytics failure and Retry when its population read
 fails. The dependent browse waits for a population snapshot and the selection remains in the route.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
