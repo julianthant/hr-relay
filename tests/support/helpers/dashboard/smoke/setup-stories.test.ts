@@ -5,6 +5,8 @@ import ts from "typescript";
 import { it } from "vitest";
 import { operatorFailureSentence } from "../../../../../src/models/failures/error-catalog.js";
 import { sceneStubPort } from "../../../fixtures/dashboard/sign-in-story-fixtures.js";
+import { DESKTOP_VIEWPORTS } from "./dashboard-page.js";
+import { CATALOGUE } from "./stories/catalogue.js";
 import { SETTINGS_STORIES } from "./stories/settings-stories.js";
 import { SIGN_IN_STORIES } from "./stories/sign-in-stories.js";
 import { storyOf } from "./story-catalogue.js";
@@ -67,4 +69,29 @@ it("runs every passing gallery story before recorded breaks in each viewport", (
     ['`${id} passes the state rules`'],
     ['`${id} has its recorded breaks`'],
   ]);
+});
+
+it("saves only frames at 1600 for the toggle boards and the Spreadsheets import, tags, pin and mapping states while the rules run at the desktop sizes", () => {
+  const file = new URL("../../../../smoke/dashboard-states.gallery.ts", import.meta.url);
+  const source = ts.createSourceFile(file.pathname, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
+  const frames = source.statements.filter(ts.isExpressionStatement).map(({ expression }) => expression)
+    .find((call): call is ts.CallExpression => ts.isCallExpression(call) && call.arguments[0]?.getText(source) === '"toggle frames at 1600"');
+  assert.ok(frames);
+  assert.equal(frames.expression.getText(source), "test.describe");
+  const body = frames.arguments[1]?.getText(source) ?? "";
+  assert.match(body, /const viewport = \{ width: 1600, height: 900 \};\s+test\.use\(\{ viewport \}\);/u);
+  assert.match(body, /await saveStateFrame\(page, id, viewport\.width\);/u);
+  assert.doesNotMatch(body, /checkRule|STATE_RULES|STATE_RULE_NAMES|knownFailures/u);
+  const pattern = /CATALOGUE\.filter\(entry => \/(.+)\/u\.test\(entry\.id\)\)/u.exec(body)?.[1];
+  assert.ok(pattern !== undefined);
+  const ids = CATALOGUE.map(({ id }) => id);
+  const framed = ids.filter(id => new RegExp(pattern, "u").test(id));
+  assert.deepEqual(framed, ids.filter(id => {
+    const [surface, state, member] = id.split("/");
+    return surface === "shell" && state === "toggle"
+      || surface === "spreadsheets" && (state === "import" || state === "detail" || state === "table" || state === "row" && (member === "tags" || member === "pin"));
+  }));
+  for (const id of ["shell/toggle/on", "spreadsheets/import/draft", "spreadsheets/row/tags", "spreadsheets/row/pin", "spreadsheets/detail/mapping-menu"]) assert.ok(framed.includes(id), id);
+  for (const id of ["spreadsheets/row/sync", "spreadsheets/catalog/loading", "sign-in/action/cancelling"]) assert.ok(!framed.includes(id), id);
+  assert.deepEqual(DESKTOP_VIEWPORTS.map(({ width }) => width), [1280, 1024]);
 });

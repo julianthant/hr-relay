@@ -126,6 +126,36 @@ describe("profile registry version 4 to 6 upgrade (security key only)", () => {
     for (const next of [abortedNext, openNext]) assert.deepEqual(witness.operations.find(row => row.operationId === next.operationId), { operationId: next.operationId, digest: sha256(next) });
   });
 
+  it("recovers an interrupted upgrade to security-key-only attempts and drops every retired Touch ID attempt", async () => {
+    let aborted: ReturnType<typeof reenrol> | undefined, open: ReturnType<typeof reenrol> | undefined;
+    const key = attempt("key", "complete", "fast-duo");
+    const machine = await versionFourMachine(profileId => {
+      aborted = reenrol(profileId, [attempt("touch", "pending", "chromium-platform"), attempt("touch", "complete", "chromium-platform"),
+        attempt("touch", "unknown", "fast-duo"), attempt("touch", "closed")], true);
+      open = reenrol(profileId, [attempt("touch", "closed"), key]);
+      return [aborted, open];
+    });
+    assert.ok(aborted !== undefined && open !== undefined);
+    const replace = privatePath.replacePrivateFile;
+    const crash = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, path) => {
+      if (path === machine.paths.registry) throw new Error("injected stop");
+      replace(stage, path);
+    });
+    assert.throws(() => startup(machine), /injected stop/u);
+    crash.mockRestore();
+    assert.equal(existsSync(machine.paths.intent), true);
+    assert.deepEqual(readJson(machine.paths.marker), { schemaVersion: 9 });
+    startup(machine);
+    assertUpgraded(machine);
+    const StoredAttempts = z.looseObject({ draft: z.looseObject({ attempts: z.array(z.looseObject({ attemptId: z.uuid(), method: z.string() })) }) });
+    const stored = [aborted, open].map(row => StoredAttempts.parse(readJson(join(machine.paths.operations, `${row.operationId}.json`))).draft.attempts);
+    assert.deepEqual(stored.map(rows => rows.map(row => row.method)), [[], ["key"]]);
+    assert.deepEqual(stored[1], [keyOnly(key)]);
+    const live = acquireEntrypointAdmission(machine.workspace, "shared", machine.lifetime);
+    try { assert.deepEqual(live.readProfileRegistry(), machine.expected); }
+    finally { live.release(); }
+  });
+
   it("refuses an open operation that still holds a live Touch ID attempt and leaves every file as it was", async () => {
     const machine = await versionFourMachine(profileId => [reenrol(profileId, [attempt("key", "complete", "fast-duo"), attempt("touch", "pending")])]);
     const files = [machine.paths.registry, machine.paths.control, machine.paths.marker].map(path => readFileSync(path));
