@@ -407,6 +407,9 @@ Stopped control admission converts document 5 at marker 10 before opening the wo
 It checks the registry and operation digests, installation, revision, generation and verifier
 membership. More than one ready person refuses with the count. A private authenticated
 `login-removal.json` backup binds the source documents and file witnesses before publication.
+If publication stops before the rename, stopped admission reconstructs the authenticated backup
+from the unchanged source. It publishes `.login-removal.stage` only when every byte matches.
+Conflicting journals, a second backup or a damaged stage stop recovery and preserve the evidence.
 Recovery accepts only a matching prefix of the planned changes. It removes local login fields
 from setup operations and registry rows, updates continuity evidence, moves the existing
 `profile-pepper` to `authority-seal-key` to preserve stopped-store seals, and removes
@@ -1382,8 +1385,11 @@ and the physical census uses the remaining exact membership. An uncertain resour
 its actual admission and lifetime.
 
 Empty registry publication reuses the exact prepared seal key and verifies every existing publication
-prefix. The completed registry digest remains in `flat-start-clean-complete.json`; normal bootstrap
-then uses current registry readers and an eligible state read creates a fresh workspace. Installation markers,
+prefix. A reset that already published marker 10 finishes its empty document 5, verifier file,
+key and continuity witness in that order. The reset retains the original registry digest in
+`flat-start-clean-complete.json` before stopped login removal begins. The receipt must match
+exactly one published key throughout the move from `profile-pepper` to `authority-seal-key`.
+Normal bootstrap then uses current registry readers and an eligible state read creates a fresh workspace. Installation markers,
 artifact-root identity and the empty fixed process-lock directory stay in place. Ordinary document
 and report roots outside the erased state are preserved.
 

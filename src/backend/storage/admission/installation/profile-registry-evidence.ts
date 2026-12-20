@@ -16,7 +16,7 @@ import type { InstallationLocator } from "./locator-records.js";
 import { ProfileContinuitySchema, StoppedRegistryV5Schema, StoppedOperationV5Schema, ProfileVerifierDocumentSchema, type StoppedProfileRegistryDocumentV3, type StoppedProfileRegistryDocumentV4 } from "./profile-control-formats.js";
 import { SqliteCompanionSuffixSchema } from "../../../../models/storage/storage-status.js";
 
-import { fsyncPath } from "../../private-path.js";
+import { fsyncPath, replacePrivateFile, writePrivateStage } from "../../private-path.js";
 import { assertLoginMembership, registryWithoutLogin } from "../../stopped-login-formats.js";
 export { assertLoginMembership, registryWithoutLogin };
 
@@ -188,7 +188,7 @@ function convertOperation(document: Backup["document"], operation: Backup["opera
 function files(control: string, root: string) {
   const machine = join(root, "machine");
   privateDirectory(machine);
-  return { root, control, machine, registry: join(machine, "profiles.json"), witness: join(control, "profile-registry.json"),
+  return { root, control, machine, stage: join(control, ".login-removal.stage"), registry: join(machine, "profiles.json"), witness: join(control, "profile-registry.json"),
     marker: join(machine, "profile-registry-version.json"), verifier: join(machine, "profile-verifiers.json"),
     pepper: join(machine, "profile-pepper"), seal: join(machine, "authority-seal-key"), intent: join(control, "login-removal.json") };
 }
@@ -198,6 +198,17 @@ function key(path: string) {
   const file = readPrivateFile(path, { label: "lock", maxBytes: 32 });
   if (file?.bytes.length !== 32) fail("profile-authority-seal-key-invalid");
   return file.bytes;
+}
+
+function publishBackup(paths: Files, intent: z.infer<typeof IntentSchema>) {
+  privateDirectory(paths.control);
+  const bytes = Buffer.from(canonicalJsonStringify(intent));
+  if (!lstatMaybe(paths.stage)) writePrivateStage(paths.stage, bytes);
+  const staged = readPrivateFile(paths.stage, { label: "lock", maxBytes: bytes.length });
+  if (!staged?.bytes.equals(bytes) || lstatMaybe(paths.intent)) fail("profile-login-upgrade-backup-changed");
+  fsyncPath(paths.stage);
+  replacePrivateFile(paths.stage, paths.intent);
+  fsyncPath(paths.control);
 }
 
 function verifiedBackup(paths: Files, installationId: string) {
@@ -211,7 +222,7 @@ function verifiedBackup(paths: Files, installationId: string) {
       witness: readStrict(paths.witness, ProfileContinuitySchema), operations: readProfileOperations(paths.root, StoppedOperationV5Schema),
       verifiers: readStrict(paths.verifier, ProfileVerifierDocumentSchema), verifierFile: controlUpgradeFile(paths.verifier), sealFile: controlUpgradeFile(seal) });
     converted(backup, installationId);
-    atomicJson(paths.intent, { backup, mac: mac(backup) });
+    publishBackup(paths, { backup, mac: mac(backup) });
   }
   let intent: z.infer<typeof IntentSchema>;
   try { intent = readStrict(paths.intent, IntentSchema); }
@@ -250,6 +261,7 @@ function publication(paths: Files, before: Backup, after: ReturnType<typeof conv
 export function publishStoppedLogin(control: string, locator: InstallationLocator, assertStopped: () => void): void {
   const paths = files(control, locator.stateRoot);
   const marker = readStrict(paths.marker, z.strictObject({ schemaVersion: z.number().int() }));
+  if (lstatMaybe(paths.stage) && (marker.schemaVersion !== 10 || lstatMaybe(paths.intent))) fail("profile-login-upgrade-backup-changed");
   if (!lstatMaybe(paths.intent) && marker.schemaVersion !== 10) {
     if (marker.schemaVersion === 11) {
       if (lstatMaybe(paths.verifier) || lstatMaybe(paths.pepper)) fail("profile-login-upgrade-obsolete-files");

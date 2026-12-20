@@ -593,6 +593,14 @@ admission, HTTP listeners, notification producers or account providers. The same
 retains stopped exclusive custody through source inspection, verified backup, migration and current
 readback. A person-specific upgrade refusal holds that profile while boot continues for other people. Unproved native closure or unavailable machine maintenance custody can stop startup.
 
+The application listener serves the installed public reads `GET /api/v1/environment` and
+`GET /api/v1/profile/state`. The seeded dashboard binds the same two reads on its own listener.
+Both use the shared local request guard. It requires a loopback Host on the bound backend port
+or the configured frontend port when one is registered, and an absent Origin or one that matches
+the Host's HTTP origin, including the port. The environment read reports the runtime profile
+and includes the scenario for seeded launches. It opens no workspace and issues no session
+credential.
+
 The dashboard reads `/api/v1/profile/state` on its own origin. An installed opening issues
 `x-relay-session` for protected requests. A reloaded tab checks its ending session and any
 saved draft before trying an uncredentialed read. Only a successful signed-out reply without

@@ -35,7 +35,8 @@ const staleSession = { state: "refused", code: "PROFILE_SESSION_STALE" };
 const twoPeople = { state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: "2 people are set up in this installation. Relay opens for only one." };
 
 async function installation(sharedMachine = true) {
-  const f = await createBoundProfileFixture({ sharedMachine }), clock = manualClock(new Date(at));
+  const f = await createBoundProfileFixture(sharedMachine ? { sharedMachine: true } : {});
+  const clock = manualClock(new Date(at));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, port = 0;
   const origin = () => `http://127.0.0.1:${String(port)}`;
@@ -384,7 +385,11 @@ it("treats every removed login route as unknown and requires current authority f
     const current = { "x-relay-session": session };
     assert.deepEqual(await (await world.post("delete-account", { ...confirmation, expectedEpoch: state.epoch + 1 }, current)).json(), staleSession);
     assert.deepEqual(world.machine().readProfileRegistry(), before);
-    using _query = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation((_cmd, args) => ({ pid: 0, output: [], stdout: args.includes("-axo") ? " 123 synthetic-worker\n" : "p123\nf1\ntREG\nn/dev/null\n", stderr: "", status: 0, signal: null }));
+    using _query = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(command => {
+      assert.ok(command === "/bin/ps" || command === "/usr/sbin/lsof");
+      return { pid: 0, output: [], stdout: command === "/bin/ps" ? " 123 synthetic-worker\n" : "p123\nf1\ntREG\nn/dev/null\n",
+        stderr: "", status: 0, signal: null };
+    });
     const erased = await world.post("delete-account", confirmation, current);
     if (process.platform !== "darwin") {
       assert.deepEqual([erased.status, await erased.json()], [409, { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" }]);

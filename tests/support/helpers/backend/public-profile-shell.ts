@@ -16,11 +16,13 @@ import { PublicProfileStateSchema } from "../../../../src/models/profiles/public
 const applications = new Map<number, { ctx: context.ProfileContext; draft: ReturnType<ReturnType<typeof captureHistoricalSession>["draft"]> }>();
 
 export async function composeDashboardApplication(input: Parameters<typeof compose>[0]) {
-  using session = captureHistoricalSession(input.admission);
+  const { admission } = input;
+  assert.ok(admission, "dashboard fixture requires an admitted machine");
+  using session = captureHistoricalSession(admission);
   const capture = vi.spyOn(context, "profileContext");
   try {
     const app = await compose(input);
-    const owner = capture.mock.results.findLast(result => result.type === "return" && result.value.machine === input.admission);
+    const owner = capture.mock.results.findLast(result => result.type === "return" && result.value.machine === admission);
     if (owner?.type !== "return") throw new Error("missing dashboard fixture owner");
     applications.set(app.port, { ctx: owner.value, draft: session.draft() });
     return { ...app, async stop() {

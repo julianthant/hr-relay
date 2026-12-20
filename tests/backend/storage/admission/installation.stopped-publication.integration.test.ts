@@ -246,3 +246,51 @@ it.each(["onboarding-finish", "incomplete-profile-draft"] as const)("holds marke
   assert.deepEqual(read(f.witness), prior);
   assert.equal(existsSync(f.intent), false);
 });
+
+it.each(["intact", "truncated", "changed-source", "conflicting-intent", "foreign"] as const)(
+  "checks the unpublished login backup on cold restart with %s evidence", async fault => {
+    const f = await cold(), replace = privatePath.replacePrivateFile;
+    const stage = join(dirname(f.intent), ".login-removal.stage");
+    const verifier = join(f.machine, "profile-verifiers.json");
+    const stop = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((source, path) => {
+      if (path === f.intent) throw new Error("synthetic backup stop");
+      replace(source, path);
+    });
+    try {
+      await assert.rejects(f.start(), /synthetic backup stop/u);
+    } finally {
+      stop.mockRestore();
+    }
+    assert.ok(existsSync(stage));
+    assert.equal(existsSync(f.intent), false);
+    const bytes = readFileSync(stage);
+    assert.deepEqual(read(f.marker), { schemaVersion: 10 });
+    assert.deepEqual(read(f.registry), f.document);
+    assert.deepEqual(read(f.witness), f.prior);
+    if (fault === "intact") {
+      const unrelated = join(dirname(stage), ".unrelated.tmp");
+      writeFileSync(unrelated, "unrelated", { mode: 0o600 });
+      await f.start(true);
+      const once = readFileSync(f.witness);
+      await f.start(true);
+      assert.deepEqual(readFileSync(f.witness), once);
+      assert.deepEqual(read(f.registry), f.current);
+      assert.deepEqual(read(f.marker), { schemaVersion: 11 });
+      assert.equal(readFileSync(unrelated, "utf8"), "unrelated");
+      for (const path of [stage, f.intent, verifier]) assert.equal(existsSync(path), false);
+      return;
+    }
+    if (fault === "truncated") writeFileSync(stage, bytes.subarray(0, bytes.length - 1));
+    if (fault === "changed-source") writeFileSync(verifier, Buffer.concat([readFileSync(verifier), Buffer.from("\n")]));
+    if (fault === "conflicting-intent") writeFileSync(f.intent, bytes, { mode: 0o600 });
+    if (fault === "foreign") {
+      const envelope = z.strictObject({ backup: z.record(z.string(), z.unknown()), mac: z.string().regex(/^[a-f0-9]{64}$/u) }).parse(read(stage));
+      write(stage, { ...envelope, mac: envelope.mac === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64) });
+    }
+    const snapshot = () => [stage, verifier, f.marker, f.registry, f.witness, join(f.machine, "profile-pepper"), f.intent]
+      .map(path => existsSync(path) ? readFileSync(path) : undefined);
+    const before = snapshot();
+    await assert.rejects(f.start(), /profile-login-upgrade-(backup-changed|conflicting-journals)/u);
+    await assert.rejects(f.start(), /profile-login-upgrade-(backup-changed|conflicting-journals)/u);
+    assert.deepEqual(snapshot(), before);
+  });

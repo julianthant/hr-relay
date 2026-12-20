@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { ProfileVerifierDocumentSchema, StoppedRegistryV5Schema } from "../../../../src/backend/storage/stopped-login-formats.js";
 import { stoppedLoginStore } from "../../../support/fixtures/storage/stopped-login.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { composeHistoricalRuntime } from "../../../support/helpers/backend/historical-runtime.js";
@@ -40,7 +40,7 @@ vi.mock("../../../../src/backend/app/composition/dashboard/notification-health.j
   return { ...actual, readNotificationHealth: vi.fn(actual.readNotificationHealth) };
 });
 
-async function installation(email = BOUND_FIXTURE_SIGN_IN.email) {
+async function installation(email: string = BOUND_FIXTURE_SIGN_IN.email) {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "account-deletion-")));
   let lifetime = await RuntimeLifetimeLock.acquire(0), machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
   mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
@@ -385,13 +385,13 @@ it.each(["captured", "changed"] as const)("checks the %s marker 10 verifier befo
     const plan = AccountDeletionSchema.parse(JSON.parse(readFileSync(journal, "utf8")));
     const root = f.machine.stateRoot, verifier = join(root, "machine", "profile-verifiers.json");
     const restart = f.restart(() => {
-      const paths = stoppedLoginStore(root, f.workspace);
-      const priorDocument = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(paths.registry, "utf8")));
-      const priorVerifiers = z.looseObject({ profiles: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(verifier, "utf8")));
+      const { prior: priorDocument } = stoppedLoginStore(root, f.workspace);
+      const document = StoppedRegistryV5Schema.parse({ ...plan.document, schemaVersion: 5 });
+      const priorVerifiers = ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(verifier, "utf8")));
+      const verifiers = ProfileVerifierDocumentSchema.parse({ schemaVersion: 1, profiles: [] });
       assert.equal(priorVerifiers.profiles.length, 1);
-      writeFileSync(journal, JSON.stringify({ ...plan, priorDocument, document: { ...plan.document, schemaVersion: 5 },
-        priorVerifiers, verifiers: { schemaVersion: 1, profiles: [] } }));
-      if (state === "changed") writeFileSync(verifier, JSON.stringify({ schemaVersion: 1, profiles: [] }));
+      writeFileSync(journal, JSON.stringify({ ...plan, priorDocument, document, priorVerifiers, verifiers }));
+      if (state === "changed") writeFileSync(verifier, JSON.stringify(verifiers));
     });
     if (state === "changed") {
       await assert.rejects(restart, error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-control-changed");

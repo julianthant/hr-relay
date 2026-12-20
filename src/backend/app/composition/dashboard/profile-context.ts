@@ -24,6 +24,7 @@ import { runtimeBranch } from "../../config/launch-workspace.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeProfileRuntime } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
+import { validLoopback } from "./local-request.js";
 import { PackageVersionSchema } from "./package-version.js";
 import { docsDemoRegistryBinding, type DashboardComposeInput, type DashboardRuntime } from "./runtime-contracts.js";
 import { retainPublicFailureCustody } from "./shutdown-custody.js";
@@ -148,13 +149,6 @@ function sessionProofs(machine: Environment["machine"], sessions: ProfileSession
   return { carries, uncredentialed, issue, credential, sessionHeader };
 }
 
-function validLoopback(request: Request, host: string, allowedPorts: number[]) {
-  const url = new URL(`http://${host}`);
-  return (url.hostname === "127.0.0.1" || url.hostname === "localhost") && allowedPorts.includes(Number(url.port || 80))
-    && url.pathname === "/" && url.search === "" && url.hash === "" && url.username === "" && url.password === ""
-    && (request.headers.get("origin") === null || request.headers.get("origin") === url.origin);
-}
-
 export function profileContext(environment: Environment, profileRuntime: Awaited<ReturnType<typeof openProfileRuntime>>, listener: () => DashboardHttpListener) {
   const { input, frontend, machine } = environment;
   const failures = profileFailures(environment);
@@ -162,11 +156,7 @@ export function profileContext(environment: Environment, profileRuntime: Awaited
   const proofs = sessionProofs(machine, sessions);
   const { carries, uncredentialed } = proofs;
   const frontendPort = input.frontendPortOverride || input.isolation.frontendPort;
-  const loopback = (request: Request): boolean => {
-    const host = request.headers.get("host");
-    if (host === null || !URL.canParse(`http://${host}`)) return false;
-    return validLoopback(request, host, frontend === "vite-dev" ? [sessions.registeredPort, frontendPort] : [sessions.registeredPort]);
-  };
+  const loopback = (request: Request) => validLoopback(request, sessions.registeredPort, frontend === "vite-dev" ? frontendPort : undefined);
   const authenticatedSelection = (request: Request): Selection => {
     if (!loopback(request) || sessions.transitioning || sessions.selection === undefined
       || !carries(request, sessions.selection.sessionId) && !(request.method === "GET" && new URL(request.url).pathname === "/api/v1/profile/state" && uncredentialed(request))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
