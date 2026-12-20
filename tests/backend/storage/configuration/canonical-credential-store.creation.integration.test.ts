@@ -39,7 +39,7 @@ it.skipIf(process.platform !== "linux")("refuses an adjacent high-ID credential 
 for (const target of ["credentials", "pepper", "database"] as const) it.skipIf(process.platform !== "linux")(`finishes signup with exact high-ID ${target} witnesses`, async () => {
   const f = await createBoundProfileFixture({ pending: "onboarding" });
   const machine = join(f.machine.stateRoot, "machine"), publicationPath = join(f.workspace, ".tracker", "control", "profile-publication.json");
-  const restore = forceExactFileMetadata(path => target === "pepper" ? path === join(machine, "profile-pepper")
+  const restore = forceExactFileMetadata(path => target === "pepper" ? path === join(machine, "authority-seal-key")
     : target === "database" ? path.startsWith(f.path) : path.startsWith(join(f.stateRoot, "credentials"))
       || path.startsWith(join(machine, "credential-keys")) || path.startsWith(join(machine, "duo-credentials")));
   const rename = fs.renameSync;

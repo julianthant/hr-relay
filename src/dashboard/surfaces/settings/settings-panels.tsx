@@ -132,10 +132,30 @@ export function SettingsNavHeader({ refreshMark, onClose }: { refreshMark: React
   return <header className="settings-nav-header"><h2>Settings</h2>{refreshMark}<IconButton label="Close settings" size="sm" icon={<X className={dsIcon.md} />} onClick={onClose} /></header>;
 }
 
+function credentialsReady(editor: Editor) {
+  const { protectedEditor: credentials } = editor;
+  if (editor.editor.state !== "loaded" || editor.locked || editor.refreshing || credentials.locked || credentials.dirtyCount > 0) return false;
+  const store = editor.editor.document.protectedSettings;
+  return store.state === "available" && store.readback.entries.ucpathUserId.present && store.readback.entries.ucpathPassword.present
+    && (credentials.save.state === "idle" || credentials.save.state === "applied");
+}
+
 function AccountSection({ page, editor }: { page: SettingsPageProps; editor: Editor }) {
   const { accountPage, profileName, deleteAccount } = page.profile;
   if (accountPage === undefined) return <SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} />;
-  return <AccountSettings page={accountPage} username={accountPage.values.username} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
+  const store = editor.editor.state === "loaded" ? editor.editor.document.protectedSettings : undefined;
+  const begin = accountPage.onDuoSetup;
+  const first = async (present = () => true) => {
+    try {
+      const fresh = (await editor.readCurrent()).protectedSettings;
+      if (fresh.state !== "available" || store?.state !== "available" || fresh.readback.revision !== store.readback.revision) {
+        return "UCSD sign-in changed. Check both fields before starting Duo setup.";
+      }
+    } catch { return "Could not verify UCSD sign-in. Reopen Account to try again."; }
+    return present() ? begin?.(present) : undefined;
+  };
+  const account = accountPage.duoNotSetUp && begin ? { ...accountPage, onDuoSetup: first } : accountPage;
+  return <AccountSettings page={account} credentialsReady={credentialsReady(editor)} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
     credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} /> : undefined}
     deleteAccount={deleteAccount ?? <DeleteAccountControl presentation={{ state: "unavailable" }} />} />;
 }

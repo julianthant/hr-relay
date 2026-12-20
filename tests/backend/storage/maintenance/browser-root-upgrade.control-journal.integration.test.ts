@@ -1,5 +1,6 @@
+import { stoppedLoginFiles } from "../../../support/fixtures/storage/stopped-login.js";
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -7,6 +8,7 @@ import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { controlUpgradeReceiptSchema } from "../../../../src/backend/storage/admission/installation.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { BrowserRootsSchema, StoppedBrowserRootsV1Schema } from "../../../../src/backend/storage/browser-root-contract.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
@@ -18,8 +20,7 @@ const probe = (input: { signal: AbortSignal }) => ({ signal: input.signal, async
 const read = (path: string) => z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(path, "utf8")));
 const write = (path: string, value: unknown) => writeFileSync(path, canonicalJsonStringify(value), { mode: 0o600 });
 
-for (const boundary of ["preparing", "browser", "registry", "control", "marker"] as const)
-it(`continues a captured V1 browser journal at cold stopped startup after ${boundary} publication`, async () => {
+async function recoverV1BrowserJournal(boundary: "preparing" | "browser" | "registry" | "control" | "marker") {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "predecessor-browser-journal-")));
   let lifetime = await RuntimeLifetimeLock.acquire(0);
   let stopped: RuntimeAdmission | undefined;
@@ -35,7 +36,7 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
   write(control, { ...initial, schemaVersion: 5, digest: createHash("sha256").update(canonicalJsonStringify(priorRegistry)).digest("hex"), completedRestores: [] });
   write(marker, { schemaVersion: 6 }); fs.unlinkSync(browsers);
   for (const name of ["credential-keys", "duo-credentials"]) mkdirSync(join(state, "machine", name), { recursive: true, mode: 0o700 });
-  if (!existsSync(join(state, "machine", "profile-pepper"))) writeFileSync(join(state, "machine", "profile-pepper"), randomBytes(32), { mode: 0o600 });
+  stoppedLoginFiles(join(state, "machine"), []);
   const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
     rename(source, target);
     const path = String(target);
@@ -62,6 +63,7 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
       old.browserStage = { ...z.record(z.string(), z.unknown()).parse(captured.browserStage), digest: createHash("sha256").update(readFileSync(path)).digest("hex") };
     }
     write(intent, old);
+    const legacyReceipt = read(intent);
     const saved = fs.readdirSync(archives).filter(name => name.endsWith(".before.json")).map(name => ({ name, bytes: readFileSync(join(archives, name)), inode: fs.lstatSync(join(archives, name)).ino }));
     assert.equal(saved.length, 3);
     await lifetime.close(); lifetime = await RuntimeLifetimeLock.acquire(0);
@@ -81,5 +83,21 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
     const currentMachine = RuntimeAdmission.issue.acquireMachine(workspace, "exclusive", lifetime);
     try { assert.deepEqual(currentMachine.readProfileRegistry().profiles, []); assert.equal(BrowserRootsSchema.parse(read(browsers)).schemaVersion, 3); }
     finally { currentMachine.release(); }
+    return { captured, legacyReceipt, result };
   } finally { fault.mockRestore(); syncBuiltinESMExports(); stopped?.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); }
+}
+
+for (const boundary of ["preparing", "browser", "registry", "control", "marker"] as const)
+it(`continues a captured V1 browser journal at cold stopped startup after ${boundary} publication`, async () => {
+  await recoverV1BrowserJournal(boundary);
+});
+
+it("reads back a stopped browser-roots v1 receipt and refuses it under the current format", async () => {
+  const { captured, legacyReceipt, result } = await recoverV1BrowserJournal("preparing");
+  const current = controlUpgradeReceiptSchema(BrowserRootsSchema);
+  assert.deepEqual(current.parse(captured), captured);
+  const legacy = current.safeParse(legacyReceipt);
+  assert.equal(legacy.success, false);
+  assert.ok(legacy.error?.issues.some(issue => issue.path.join(".") === "browsers.schemaVersion"));
+  assert.equal(result.receiptId, legacyReceipt.operationId);
 });

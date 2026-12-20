@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "vitest";
-import { createProfileSession } from "../../../src/backend/profiles/profile-session.js";
+import { createProfileSessionPorts } from "../../../src/backend/profiles/profile-session.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
@@ -19,7 +19,7 @@ for (const [inode, expected] of [[17n, 17], [high, "21110623253370482"]] as cons
     const restore = forceExactFileMetadata(path => path === f.path, (_path, info) => {
       info.dev = 4n; info.ino = substituted ? inode - 1n : inode;
     });
-    const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
+    const { session, settlement } = createProfileSessionPorts({ machineRoot: f.machine.stateRoot, admission: f.machine,
       activity: { hasUnquiescedWork: () => true },
       prepareLogout(_profileId, owner) {
         const opened = AuthorityDatabase.open(owner, { path: f.path, busyTimeoutMs: 250, migrationOwner: "exact-logout-source" },
@@ -36,12 +36,12 @@ for (const [inode, expected] of [[17n, 17], [high, "21110623253370482"]] as cons
     let lifetime: RuntimeLifetimeLock | undefined, cold: ReturnType<typeof acquireEntrypointAdmission> | undefined;
     try {
       if (inode === high) assert.equal(Number(inode), Number(inode - 1n));
-      const active = session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-11-04T12:00:00.000Z" });
+      const active = session.openInstallationPerson({ at: "2026-11-04T12:00:00.000Z" });
       assert.equal(active.state, "active"); assert.ok(active.state === "active");
       const paths = [join(f.stateRoot, "credentials", "protected.json"), join(f.stateRoot, "credentials", "chatgpt-account.json"),
         join(f.machine.stateRoot, "machine", "credential-keys", `${active.profileId}.json`), join(f.machine.stateRoot, "machine", "duo-credentials", `${active.profileId}.json`)];
       const credentials = paths.map(path => readFileSync(path));
-      const result = session.logOut(active.token, { at: "2026-11-04T12:01:00.000Z" });
+      const result = settlement.beginErasure(active.token, { at: "2026-11-04T12:01:00.000Z" });
       assert.equal(result.state, "cancelling"); assert.ok(result.state === "cancelling" && result.operationId !== undefined);
       const path = join(f.machine.stateRoot, "machine", "operations", `${result.operationId}.json`), journal = readFileSync(path);
       const operation = LogoutOperationSchema.parse(JSON.parse(journal.toString("utf8")));

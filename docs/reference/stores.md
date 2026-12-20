@@ -474,4 +474,4 @@ Start plans retain accepted run input and options without a worker count. Sessio
 additions to the standing pool.
 
 The startup flat-store backup and empty-profile migration are owned by storage admission; see
-[the backup contract](clock-config-secrets.md#private-onboarding-custody). No flat data is carried into sign-up.
+[the backup contract](clock-config-secrets.md#private-onboarding-custody). The first eligible state read opens the new workspace without importing flat data.

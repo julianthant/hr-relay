@@ -114,7 +114,7 @@ describe("composition-reads-no-environment-leaf", () => {
       const profile = composeProfileRuntime({ admission: f.machine, clock: profileClock, hostFacts: { primaryDisplay: null } });
       let context: ReturnType<typeof composeSelectedProfileStorage> | undefined;
       try {
-        const active = profile.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: profileClock.now().toISOString() });
+        const active = profile.storage.session.openInstallationPerson({ at: profileClock.now().toISOString() });
         if (active?.state !== "active") throw new Error("environment-profile-sign-in-required");
         context = profile.storage.selectedContext(active.token);
         for (const name of ["package.json", "package-lock.json"]) writeFileSync(join(f.workspace, name), readFileSync(join(REPO_ROOT, name)));

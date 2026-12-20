@@ -8,7 +8,7 @@ vi.mock("../../../scripts/bench/profile-clone.js", () => ({
   withBenchClone: (_profile: string, use: (workspace: string, retain: () => void,
     prepared: { stateRoot: string; activeProfileId: string }) => Promise<unknown>, observe?: () => void) => {
     observe?.();
-    return use("copy", vi.fn(), { stateRoot: "empty", activeProfileId: "signed-in" });
+    return use("copy", vi.fn(), { stateRoot: "empty", activeProfileId: "active" });
   },
 }));
 vi.mock("../../../scripts/bench/speed-profile-store.js", () => ({

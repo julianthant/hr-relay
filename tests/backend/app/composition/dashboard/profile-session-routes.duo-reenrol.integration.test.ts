@@ -1,10 +1,10 @@
+import { composeDashboardApplication } from "../../../../support/helpers/backend/public-profile-shell.js";
 import assert from "node:assert/strict";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import * as profileSession from "../../../../../src/backend/profiles/profile-session.js";
 import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
@@ -124,7 +124,7 @@ it("refuses every Duo re-enrolment route without the session credential or the m
   } finally { await started.stop(); }
 });
 
-it("closes an open Duo re-enrolment on logout and before a non-macOS account deletion refusal", async () => {
+it("closes an open Duo re-enrolment on cancellation and before a non-macOS account deletion refusal", async () => {
   const started = await boot();
   try {
     const { post, credential, state } = await signedIn(started.base);
@@ -132,10 +132,10 @@ it("closes an open Duo re-enrolment on logout and before a non-macOS account del
     assert.equal((await post("/api/v1/profile/duo/reenrol/start", { operationId: opened.operationId, method: "key" }, credential)).status, 200);
     const operation = join(started.f.machine.stateRoot, "machine", "operations", `${opened.operationId}.json`);
     assert.equal(existsSync(operation), true);
-    const loggedOut = PublicProfileStateSchema.parse(await (await post("/api/v1/profile/logout", {}, credential)).json());
-    assert.deepEqual(loggedOut, { state: "signed-out", signUpRequired: false });
+    const cancelled = await post("/api/v1/profile/duo/reenrol/cancel", { operationId: opened.operationId }, credential);
+    assert.equal(cancelled.status, 200);
     assert.equal(existsSync(operation), false);
-    const login = await post("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+    const login = await fetch(`${started.base}/api/v1/profile/state`);
     const again = PublicProfileStateSchema.parse(await login.json());
     assert.equal(again.state, "active");
     if (again.state !== "active") throw new Error("sign-in after logout required");
@@ -154,18 +154,18 @@ it("closes an open Duo re-enrolment on logout and before a non-macOS account del
   } finally { await started.stop(); }
 });
 
-it("leaves the session signed in when closing a re-enrolment for logout cannot prove the browser shut", async () => {
+it("keeps the workspace open when closing a re-enrolment for erasure cannot prove the browser shut", async () => {
   let uncertain = false;
   const synthetic = syntheticOnboardingDuo();
   const started = await boot({ ...synthetic, async closeBrowser(...args) {
     return uncertain ? { state: "uncertain" } : synthetic.closeBrowser(...args);
   } });
   try {
-    const { post, credential } = await signedIn(started.base);
+    const { post, credential, state } = await signedIn(started.base);
     const opened = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/begin", {}, credential)).json());
     assert.equal((await post("/api/v1/profile/duo/reenrol/browser", { operationId: opened.operationId }, credential)).status, 200);
     uncertain = true;
-    const logout = await post("/api/v1/profile/logout", {}, credential);
+    const logout = await post("/api/v1/profile/delete-account", { confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch }, credential);
     assert.deepEqual([logout.status, await logout.json()], [409, { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" }]);
     const still = PublicProfileStateSchema.parse(await (await fetch(`${started.base}/api/v1/profile/state`, { headers: { "x-relay-session": credential } })).json());
     assert.equal(still.state, "active");
@@ -182,7 +182,7 @@ it("leaves the session signed in when closing a re-enrolment for logout cannot p
 });
 
 it("serves a writer-lock commit refusal as the typed busy wait without a fault, while an unexpected failure still records one", async () => {
-  using sessions = vi.spyOn(profileSession, "createProfileSession");
+  using sessions = vi.spyOn(profileSession, "createProfileSessionPorts");
   let database: AuthorityDatabase | undefined;
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {

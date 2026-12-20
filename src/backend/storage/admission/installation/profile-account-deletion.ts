@@ -11,21 +11,23 @@ import { atomicJson, fail } from "./control-files.js";
 import type { InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
 import { dropProfileRegistryProof } from "./profile-registry-proof.js";
-import { profileOperationInventory, profileRegistryWitness, readProfilePublicationSource } from "./profile-registry-evidence.js";
+import { stoppedOperations, profileOperationInventory, profileRegistryWitness, readProfilePublicationSource, stoppedPublicationSource } from "./profile-registry-evidence.js";
 
-export function finishAccountDeletion(control: string, locator: InstallationLocator, assertHeld: () => void, stoppedForward = false): void {
+export function finishAccountDeletion(control: string, locator: InstallationLocator, assertHeld: () => void, stoppedForward: boolean | "login" = false): void {
   const journal = join(control, "account-deletion.json");
+  const read = stoppedForward === "login" ? stoppedPublicationSource : readProfilePublicationSource;
   try { resumeAccountDeletion(locator, journal, assertHeld, { registry: {
     validate(prior, next) {
-      const source = readProfilePublicationSource(control, locator);
+      const source = read(control, locator);
       const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
-      if (profileOperationInventory(locator.stateRoot).length !== 0 || lstatMaybe(join(control, "profile-publication.json"))
+      const operations = stoppedForward === "login" ? stoppedOperations(locator.stateRoot) : profileOperationInventory(locator.stateRoot);
+      if (operations.length !== 0 || lstatMaybe(join(control, "profile-publication.json"))
         || !same(source.document, prior) && !same(source.document, next)
         || !same(source.witness, profileRegistryWitness(locator.installationId, source.path, prior))
-          && !same(source.witness, profileRegistryWitness(locator.installationId, source.path, next))) fail("account-deletion-registry-changed");
+          && (!same(source.document, next) || !same(source.witness, profileRegistryWitness(locator.installationId, source.path, next)))) fail("account-deletion-registry-changed");
     },
     publish() {
-      const source = readProfilePublicationSource(control, locator);
+      const source = read(control, locator);
       atomicJson(source.witnessPath, profileRegistryWitness(locator.installationId, source.path, source.document));
       dropProfileRegistryProof(control, locator);
     },
