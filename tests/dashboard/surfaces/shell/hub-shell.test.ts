@@ -27,20 +27,26 @@ it("keeps the served assistant closed until requested and preserves its close an
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-      settingsOpen: false,
+      settingsOpen: false, onOpenSettings: () => {},
     })) })));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]'); assert.ok(launcher);
     let panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, true); assert.equal(panel.hasAttribute("inert"), true);
     assert.equal(launcher.getAttribute("aria-expanded"), "false");
+    await act(async () => launcher.focus());
     await act(async () => launcher.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, false); assert.equal(launcher.getAttribute("aria-expanded"), "true");
+    assert.equal(document.activeElement?.textContent, "Sign in");
     await act(async () => panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     assert.equal(panel.hidden, true); assert.equal(document.activeElement === launcher, true);
     await act(async () => launcher.click());
     assert.equal(panel.hidden, false);
+    assert.equal(document.activeElement?.textContent, "Sign in");
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Close assistant"]')?.click());
+    assert.ok(document.activeElement === launcher);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -119,8 +125,17 @@ it("reads an existing chat history and the model preference at load, and the mod
       })) }) })));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 0]);
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]')?.click());
+    const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]'); assert.ok(launcher);
+    await act(async () => launcher.focus());
+    await act(async () => launcher.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]'); assert.ok(composer);
+    assert.equal(composer.disabled, false);
+    assert.ok(document.activeElement === composer);
+    await act(async () => launcher.focus());
+    await act(async () => assistantNeeds.report(1));
+    assert.ok(document.activeElement === launcher);
+    await act(async () => assistantNeeds.report(0));
     assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 1]);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
