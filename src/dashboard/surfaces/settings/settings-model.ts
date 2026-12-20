@@ -85,7 +85,7 @@ export interface SettingsNavEntry {
 
 
 export interface SettingsNavGroup {
-  readonly id: "personal" | "advanced" | "data" | "status" | "help";
+  readonly id: "workspace" | "advanced" | "data" | "status" | "help";
   readonly heading: string;
   readonly entries: readonly SettingsNavEntry[];
 }
@@ -114,7 +114,7 @@ export function buildSettingsNav(
   editor?: EditableSettingsWire,
 ): readonly SettingsNavGroup[] {
   const groups: SettingsNavGroup[] = [];
-  groups.push({ id: "personal", heading: "Personal", entries: [
+  groups.push({ id: "workspace", heading: "Workspace", entries: [
     clientEntry("general", "General", "general"),
     clientEntry("account", "Account", "credentials"),
   ] });

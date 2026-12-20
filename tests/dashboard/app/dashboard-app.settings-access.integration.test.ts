@@ -199,7 +199,7 @@ it("closes an outstanding Settings read opened from Assistant and loads a fresh 
   const late = Promise.withResolvers<Response>();
   const reads: AbortSignal[] = [];
   const settingsReports: unknown[] = [];
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", surface: () => "settings", fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
     assert.notEqual(path, "/api/v1/settings/chatgpt-account/sign-in");
     if (path === "/api/v1/debug/errors") {
@@ -238,13 +238,19 @@ it("closes an outstanding Settings read opened from Assistant and loads a fresh 
   const close = document.querySelector<HTMLElement>('[aria-label="Close settings"]');
   assert.ok(close);
   await activate(close);
-  assert.equal(document.querySelector("#dashboard-settings-content"), null);
+  assert.equal(document.querySelector("#dashboard-settings-content") === null, true);
   assert.equal(reads[0]?.aborted, true);
   await activate(await openFromAssistant());
   const account = '[data-settings-path="chatgpt.account"]';
-  await vi.waitFor(() => assert.ok(settingsContent().querySelector(account)));
+  const preference = '[data-settings-path="preferences.preventSleepWhileRunning"] input';
+  await vi.waitFor(() => {
+    assert.equal(reads.length, 2);
+    assert.ok(settingsContent().querySelector(account));
+    assert.ok(settingsContent().querySelector(preference));
+  });
   await act(async () => late.resolve(Response.json({ state: "PRIVATE_LATE_RESPONSE" })));
   assert.ok(settingsContent().querySelector(account));
+  assert.ok(settingsContent().querySelector(preference));
   assert.equal(reads.length, 2);
   assert.equal(reads[1]?.aborted, false);
   assert.deepEqual(settingsReports, []);
