@@ -440,6 +440,9 @@ including when a previous check offered retry. Missing readiness with deferred p
 the OCR connection check until preparation starts. Both commands require a confirmed installed
 environment, even when the readiness read returns an installed report. The typed sample response
 displays its reason. An unknown workflow still fails the read.
+One-click Rerun requires installed access from the original click through submission.
+Losing access or opening Settings ends automatic launch. Returning to the dialog requires
+an explicit Start and a fresh provider check when the run needs OCR.
 The environment also gates Start and Rerun submission, readiness preparation, queue and Logs mutations, decision commands, notification changes and Assistant commands. A refused environment never dispatches these writes or records a new command attempt. Assistant History reads saved conversations without importing, creating or selecting on the server. The displayed selection is local while the dashboard is read-only.
 Network loss resumes using `lastEventId` and `lastProjectionGeneration`.
 Superseded stream completions cannot reconnect the new stream.
