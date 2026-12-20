@@ -16,10 +16,16 @@ type LoginChangeResult = { readonly state: "changed"; readonly durability?: "unc
 
 function upgradeEmail(ctx: SessionContext, row: ProfileRegistryRow, signIn?: SignIn): string | undefined {
   const store = storeFor(ctx, row.profileId);
+  const hasVerifier = ctx.verifiers.has(row.profileId), login = signIn?.login;
+  if (row.registration.onboardingCompletion?.loginFree) {
+    if (hasVerifier || row.relayEmail !== undefined || row.migratedFromLegacy || login !== undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+    store.read();
+    return undefined;
+  }
+  if (!hasVerifier) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
   if (row.relayEmail === undefined && signIn?.login !== undefined) restoreInterruptedLogin(ctx.verifiers, store, { profileId: row.profileId, proved: signIn.login, at: signIn.at });
   const record = store.read();
-  if (row.relayEmail !== undefined) return signIn?.login?.email ?? row.relayEmail;
-  if (signIn?.login === undefined && !ctx.verifiers.has(row.profileId)) return undefined;
+  if (row.relayEmail !== undefined) return login?.email ?? row.relayEmail;
   return verifiedEmail(ctx, row, record, signIn);
 }
 

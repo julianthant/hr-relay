@@ -1214,6 +1214,9 @@ settlement. Only the completed exact-person logout can authorize deletion; ordin
 continues to retain credentials. `maintenance/account-deletion.ts` owns the installation journal
 `account-deletion.json`, with exact file/directory membership, native key metadata, and prior/next
 registry, verifier and browser documents. Stopped custody and process closure precede erasure.
+Finish records `loginFree: true` in the registry completion only for setup without a Relay login.
+Deletion and restart require zero verifier rows and no Relay email for that person. Every unmarked
+person still requires exactly one verifier, including older people without a stored Relay email.
 Unresolved or parked writes refuse before erasure, preserving their UNKNOWN/no-retry evidence.
 The operation deletes the native key, the person's managed tree (including local backups, artifacts
 and browser profiles), and canonical machine credential files, then removes only that person's

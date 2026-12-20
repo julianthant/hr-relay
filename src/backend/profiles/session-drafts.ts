@@ -56,6 +56,7 @@ export function assertPublishedFinish(operation: SignUpOperation, registration: 
   const draft = operation.onboarding, completion = registration.onboardingCompletion;
   if (operation.phase !== "publishing" || draft?.finish === undefined || completion === undefined
     || registration.operationId !== operation.operationId || registration.commandId !== operation.commandId || registration.writeId !== operation.writeId
+    || (completion.loginFree === true) !== (operation.emailKey === null)
     || completion.generation !== draft.generation || completion.finishId !== draft.finish.finishId || completion.finishedAt !== draft.finish.finishedAt) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
   const receipt = draft.attempts.findLast(entry => entry.generation === draft.generation);
   if (createHash("sha256").update(canonicalJsonStringify(receipt)).digest("hex") !== completion.key.receiptDigest) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
