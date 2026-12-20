@@ -43,11 +43,15 @@ export async function publicProfileShellFixture(lifetime?: Parameters<typeof acq
   return { root, lifetime: controller, machine };
 }
 
-export async function signInHistoricalSecondPerson({ machine }: Awaited<ReturnType<typeof publicProfileShellFixture>>, origin: string) {
+export async function seedHistoricalPerson(machine: Awaited<ReturnType<typeof publicProfileShellFixture>>["machine"], login: { email: string; password: string }) {
   const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot });
   try {
-    const draft = session.signUp(withFixtureUcpath({ ...BOUND_FIXTURE_SIGN_IN, firstName: "Fixture", lastName: "Operator", createdAt: "2026-10-01T12:00:00.000Z" }));
+    const draft = session.signUp(withFixtureUcpath({ ...login, firstName: "Fixture", lastName: "Operator", createdAt: "2026-10-01T12:00:00.000Z" }));
     assert.equal((await finishProfileOnboarding(session, draft)).state, "active");
   } finally { await session.close(); }
+}
+
+export async function signInHistoricalSecondPerson({ machine }: Awaited<ReturnType<typeof publicProfileShellFixture>>, origin: string) {
+  await seedHistoricalPerson(machine, BOUND_FIXTURE_SIGN_IN);
   return fetch(`${origin}/api/v1/profile/sign-in`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(BOUND_FIXTURE_SIGN_IN) });
 }
