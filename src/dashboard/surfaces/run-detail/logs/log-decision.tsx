@@ -56,8 +56,9 @@ const confirmLabel = (choices: readonly DecisionOptionWire[], option: DecisionOp
   choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
 
 const frame = (decision: LogDecision, answeredKind: string | undefined, children: ReactNode) => <div className="flex min-w-0 flex-col gap-3" data-decision-state={decision.state} data-answered={answeredKind}>
-  {decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
+  {decision.state !== "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
   {children}
+  {decision.state === "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
 </div>;
 
 function ServedDecision({ decision, served, onAnswer, onCancel }: { decision: LogDecision; served: RunDecisionWire; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
