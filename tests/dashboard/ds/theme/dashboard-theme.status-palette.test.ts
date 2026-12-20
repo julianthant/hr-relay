@@ -63,4 +63,11 @@ describe("dashboard status palette", () => {
   it("makes faint text the muted step, never an alpha wash", () => {
     assert.doesNotMatch(tokens, /--ds-(?:body-)?fg-faint:\s*color-mix/u);
   });
+
+  it.each([
+    ["inactive segmented choices", tokens, /\.ds-segment\s*\{[^}]*--ds-segment-fg:\s*var\(--ds-fg-muted\);/u],
+    ["workflow group headings", readFileSync(resolve(THEME, "../../surfaces/shell/permanent-shell.css"), "utf8"), /\.workflow-rail h3\s*\{[^}]*color:\s*var\(--ds-fg-muted\);/u],
+  ])("uses opaque muted text for %s", (_label, css, rule) => {
+    assert.match(css, rule);
+  });
 });
