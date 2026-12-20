@@ -113,6 +113,33 @@ describe("profile session", () => {
     assert.deepEqual(verifier.profiles, []);
   });
 
+  it("recovers Finish without a verifier witness after the publication intent lands", async () => {
+    const root = await temp(), session = createProfileSession({ machineRoot: root });
+    const machine = machineAdmissions.get(root);
+    assert.ok(machine);
+    const draft = session.signUp({ firstName: "Alex", lastName: "Rivera", ucpathUsername: "alex-sso@ucsd.edu",
+      ucpathPassword: "ucpath-fixture-password", createdAt: "2026-09-06T12:00:00.000Z" });
+    assert.ok(draft.state === "onboarding");
+    await readyProfileOnboarding(session, draft);
+    const intentPath = join(dirname(root), "control", "profile-publication.json"), rename = fs.renameSync;
+    const fault = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      rename(from, to);
+      if (String(to) === intentPath && readFileSync(intentPath, "utf8").includes('"onboarding-finish"')) throw new Error("fixture stopped after Finish intent");
+    });
+    syncBuiltinESMExports();
+    try { await assert.rejects(session.completeOnboarding(draft.token, draft.operationId)); }
+    finally { fault.mockRestore(); syncBuiltinESMExports(); }
+    const intent = z.looseObject({ operation: SignUpOperationSchema }).parse(JSON.parse(readFileSync(intentPath, "utf8")));
+    assert.equal(intent.operation.emailKey, null);
+    assert.equal(intent.operation.relay, undefined);
+    for (const key of ["pepper", "priorVerifiers", "verifiers"]) assert.equal(Object.hasOwn(intent, key), false);
+    session.close();
+    await createProfileSession({ machineRoot: root }).recoverOnboarding();
+    assert.equal(existsSync(intentPath), false);
+    assert.equal(machine.readProfileRegistry().activeProfileId, draft.profileId);
+    assert.deepEqual(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(root, "machine", "profile-verifiers.json"), "utf8"))).profiles, []);
+  });
+
   it.each([false, true])("recovers a Finish interrupted after its verifier write (legacy=%s)", async legacy => {
     const root = await temp(), session = createProfileSession({ machineRoot: root });
     const machine = machineAdmissions.get(root);

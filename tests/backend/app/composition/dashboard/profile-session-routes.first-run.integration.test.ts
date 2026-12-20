@@ -6,6 +6,7 @@ import * as dashboardRunners from "../../../../../src/backend/app/preflight/dash
 import * as httpServer from "../../../../../src/backend/transports/http/http-server.js";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { ProfileRegistryDocumentSchema } from "../../../../../src/models/profiles/profile.js";
@@ -188,6 +189,11 @@ it("leaves unfinished Duo setup as an uncompleted refusal without a first-run re
     const refused = await postSignup(relayOnly);
     assert.deepEqual(await refused.json(), { state: "error", code: "SCHEMA_INVALID" });
     assert.equal(refused.headers.get("x-relay-session"), null);
+    for (const partial of [{ email: details.email }, { password: details.password }]) {
+      const response = await postSignup({ firstName: details.firstName, lastName: details.lastName,
+        ucpathUsername: details.ucpathUsername, ucpathPassword: details.ucpathPassword, ...partial });
+      assert.deepEqual(await response.json(), { state: "error", code: "SCHEMA_INVALID" });
+    }
     const signup = await postSignup(details);
     const draft = PublicProfileStateSchema.parse(await signup.json()); assert.equal(draft.state, "onboarding");
     if (draft.state !== "onboarding") throw new Error("unfinished draft required");
@@ -205,7 +211,7 @@ it("leaves unfinished Duo setup as an uncompleted refusal without a first-run re
 
 it("finishes setup without a Relay login and refuses another setup before and after Finish", async () => {
   const f = await fixture();
-  const start = () => composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation, repoRoot: f.root,
+  const start = (admission = f.machine) => composeDashboardApplication({ lifetimeLock: f.lifetime, admission, isolation: rebuildRuntimeIsolation, repoRoot: f.root,
     backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
   let runtime = await start();
   try {
@@ -230,7 +236,7 @@ it("finishes setup without a Relay login and refuses another setup before and af
     assert.equal(f.machine.readProfileRegistry().profiles[0]?.relayEmail, undefined);
     await duplicate();
     await runtime.stop();
-    runtime = await start();
+    runtime = await start(acquireEntrypointAdmission(f.root, "shared", f.lifetime));
     const reopened = PublicProfileStateSchema.parse(await (await fetch(`http://127.0.0.1:${runtime.port}/api/v1/profile/state`)).json());
     assert.ok(reopened.state === "active");
     assert.equal(reopened.profileId, active.profileId);
