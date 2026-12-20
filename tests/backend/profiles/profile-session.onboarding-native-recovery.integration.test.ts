@@ -234,7 +234,6 @@ for (const predecessor of [false, true]) for (const boundary of ["phase", "conti
 for (const boundary of ["verifier", "registry"] as const) {
   it(`replays the recorded legacy Finish across the ${boundary} write`, () => recoverFinishBoundary(boundary, { legacy: true }));
 }
-
 for (const predecessor of [false, true]) it(`retains pending onboarding alongside an existing ready profile, predecessor=${predecessor}`, async () => {
   const f = await readyFixture();
   const active = await f.profile.storage.session.completeOnboarding(f.draft.token, f.draft.operationId); assert.equal(active.state, "active");

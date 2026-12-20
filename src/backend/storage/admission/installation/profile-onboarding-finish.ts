@@ -22,7 +22,7 @@ import type { InstallationLocator } from "./locator-records.js";
 import type { createMachineRegistry, ProfilePublicationRead } from "./machine-registry.js";
 import { ProfileContinuitySchema } from "./profile-control-formats.js";
 import { ProfilePublicationSchema, profileRegistryWitness } from "./profile-registry-evidence.js";
-import { prepareRegistryWrite, type createRegistryPublication } from "./registry-publication.js";
+import { assertSetupAvailable, prepareRegistryWrite, type createRegistryPublication } from "./registry-publication.js";
 
 function profileOnboardingCompletion(operation: z.infer<typeof SignUpOperationSchema>) {
   assertFinishedProfileOnboarding(operation);
@@ -83,6 +83,7 @@ function assertOnboardingVerifierBinding(intent: Extract<FinishIntent, { pepper:
 export function assertOnboardingFinishPublicationDocument(locator: InstallationLocator, intent: FinishIntent): void {
   const { operation } = intent, added = onboardedProfileEntry(locator, intent);
   assertOnboardingRegistryDelta(locator, intent, added);
+  assertSetupAvailable(locator.stateRoot, intent.priorDocument, operation);
   assertOnboardingProfileFields(added, operation);
   const current = readProfileEvidence(join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`), SignUpOperationSchema);
   if (canonicalJsonStringify(current) !== canonicalJsonStringify(operation)) fail("profile-onboarding-finish-operation-changed");
@@ -220,6 +221,7 @@ function publishRegistration(context: FinishContext, before: ProfileRegistryDocu
     if (operation.emailKey === null) assertCapturedVerifier(context, captured, undefined);
     return;
   }
+  assertSetupAvailable(locator.stateRoot, before, operation);
   const { intent, binding } = prepareRegistrationIntent(context, before, captured);
   const revalidate = () => {
     const next = inspect();

@@ -372,16 +372,18 @@ it.each(["held", "released"] as const)("observes healthy profile evidence across
   if (primary !== undefined) throw primary.error;
 });
 
+function publishPendingReenrolment(f: Awaited<ReturnType<typeof fixture>>, profileId: string) {
+  f.machine.machine.publishProfileOperation({ schemaVersion: 1, kind: "duo-reenrol", operationId: randomUUID(), profileId,
+    createdAt: IsoInstantSchema.parse(f.fields.createdAt), draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
+}
+
 it("refuses actual pending profile operation publication crossing a healthy observation", async () => {
   const f = await fixture();
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.equal(active.state, "active");
     const profilesPath = join(f.machine.stateRoot, "machine", "profiles.json"); fs.utimesSync(profilesPath, new Date(), new Date());
-    const verifiers = createProfileVerifiers(f.machine.stateRoot);
-    const emailKey = verifiers.emailKeyFor("second@fixture-mail.example.org");
     const observed = changeDuringFirstOpen(profilesPath, () => {
-      f.machine.machine.beginProfileSignUp({ firstName: "Second", lastName: "Fixture", createdAt: IsoInstantSchema.parse(f.fields.createdAt),
-        emailKey, commandFingerprint: "b".repeat(64) });
+      publishPendingReenrolment(f, active.profileId);
     });
     assert.throws(() => f.machine.readProfileRegistry(), /profile-registry-observation-changed/u);
     assert.equal(observed.changed, true);
@@ -394,15 +396,13 @@ it("refuses profile publication crossing the captured operations listing", async
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.equal(active.state, "active");
     const directory = join(f.machine.stateRoot, "machine", "operations"); fs.utimesSync(join(f.machine.stateRoot, "machine", "profiles.json"), new Date(), new Date());
-    const emailKey = createProfileVerifiers(f.machine.stateRoot).emailKeyFor("second@fixture-mail.example.org");
     const read = fs.readdirSync;
     let changed = false;
     vi.spyOn(fs, "readdirSync").mockImplementation((path, options) => {
       const names = read(path, options);
       if (path === directory && !changed) {
         changed = true;
-        f.machine.machine.beginProfileSignUp({ firstName: "Second", lastName: "Fixture", createdAt: IsoInstantSchema.parse(f.fields.createdAt),
-          emailKey, commandFingerprint: "b".repeat(64) });
+        publishPendingReenrolment(f, active.profileId);
       }
       return names;
     });
@@ -533,13 +533,13 @@ it("binds stopped profile inspection to its selected epoch and exact native oper
 });
 
 it("repairs a stopped ready peer without granting runtime access or touching a pending signup", async () => {
+  const { seedHistoricalProfile } = await import("../../../support/helpers/backend/historical-profile.js");
   const f = await createBoundProfileFixture(), id = f.admission.profileBinding.profileId;
   let operation: ReturnType<RuntimeAdmission["machine"]["acquireOfflineMaintenance"]> | undefined;
   let repair: RuntimeAdmission | undefined;
   try {
     createProfileRegistry(f.machine).advanceSession(null);
-    const draft = f.machine.machine.beginProfileSignUp({ emailKey: "a".repeat(64), firstName: "Pending", lastName: "Peer",
-      createdAt: IsoInstantSchema.parse("2026-10-01T12:00:00.000Z"), commandFingerprint: "b".repeat(64) });
+    const draft = await seedHistoricalProfile(f.machine, { ...PROFILE_FIELDS, firstName: "Pending", lastName: "Peer" }, "pending");
     const pendingPath = join(f.machine.stateRoot, "machine", "operations", `${draft.operationId}.json`);
     const pending = readFileSync(pendingPath), before = readFileSync(f.path);
     assert.throws(() => f.machine.profiles.admitProfile(id), /profile-storage-claim-unavailable/u);
