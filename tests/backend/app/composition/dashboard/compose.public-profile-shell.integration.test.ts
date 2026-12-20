@@ -466,7 +466,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
   }
 });
 
-it.each([true, false])("aborts an unpublished draft before accepting changed Details (Relay login %s)", async login => {
+async function cancelAndReplaceDraft(login: boolean) {
   const f = await fixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
@@ -497,7 +497,10 @@ it.each([true, false])("aborts an unpublished draft before accepting changed Det
     assert.notEqual(replacement.profileId, draft.profileId); assert.notEqual(replacement.operationId, draft.operationId);
     assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
   } finally { await runtime?.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
-});
+}
+
+it("aborts an unpublished pre-enrollment draft through erasure before accepting changed Details", () => cancelAndReplaceDraft(true));
+it("erases a draft without a Relay login before accepting changed Details", () => cancelAndReplaceDraft(false));
 
 for (const scenario of ["idle-tab", "in-flight", "ordinary-500"] as const) it(`cleanly stops the public shell after ${scenario} while awaiting admitted cleanup`, async () => {
   const f = await fixture(), entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BOUND_FIXTURE_SIGN_IN, createSyntheticProfileSession, finishProfileOnboarding, withFixtureUcpath } from "../admission-fixture.js";
 import { runtimeLifetimeLock } from "./runtime-lifetime.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -40,4 +41,13 @@ export async function publicProfileShellFixture(lifetime?: Parameters<typeof acq
   const machine = acquireEntrypointAdmission(root, mode, controller);
   mkdirSync(join(root, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
   return { root, lifetime: controller, machine };
+}
+
+export async function signInHistoricalSecondPerson({ machine }: Awaited<ReturnType<typeof publicProfileShellFixture>>, origin: string) {
+  const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot });
+  try {
+    const draft = session.signUp(withFixtureUcpath({ ...BOUND_FIXTURE_SIGN_IN, firstName: "Fixture", lastName: "Operator", createdAt: "2026-10-01T12:00:00.000Z" }));
+    assert.equal((await finishProfileOnboarding(session, draft)).state, "active");
+  } finally { await session.close(); }
+  return fetch(`${origin}/api/v1/profile/sign-in`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(BOUND_FIXTURE_SIGN_IN) });
 }

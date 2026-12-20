@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { it, onTestFinished } from "vitest";
 import { BOUND_FIXTURE_SIGN_IN, readyProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../support/helpers/admission-fixture.js";
 import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
@@ -54,7 +55,7 @@ it.each(["Finish", "Cancel"] as const)("keeps sign-up unpublished and preserves 
   }
 });
 
-it("discards an abandoned setup without creating a verifier and allows a fresh setup", async () => {
+it("recovers an interrupted setup cancellation without creating a verifier and allows a fresh setup", async () => {
   const world = await createProfileSessionWorld();
   onTestFinished(world.close);
   const fields = { firstName: "Fixture", lastName: "Operator", createdAt: "2026-11-01T12:00:00.000Z",
@@ -62,6 +63,10 @@ it("discards an abandoned setup without creating a verifier and allows a fresh s
   const original = world.verifierBytes(), first = world.open();
   const draft = first.signUp(fields);
   assert.ok(draft.state === "onboarding");
+  const [operation] = world.machine.machine.readProfileOperations();
+  assert.ok(operation?.kind === "sign-up" && operation.onboarding !== undefined);
+  world.machine.machine.publishProfileOperation({ ...operation, onboarding: { ...operation.onboarding,
+    abort: { operationId: randomUUID(), generation: operation.credentials.generation + 1 } } });
   await first.close();
   const next = world.open();
   await next.recoverOnboarding();

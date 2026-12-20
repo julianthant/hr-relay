@@ -20,7 +20,7 @@ import { DuoReenrolStateSchema, PROFILE_PENDING_REPLIES, PublicProfileStateSchem
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
-import { publicProfileShellFixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
+import { publicProfileShellFixture, readyPublicSignUp, signInHistoricalSecondPerson } from "../../../../support/helpers/backend/public-profile-shell.js";
 import { start, tabStorage, verifyColdMount, verifyBrowserSettlement } from "./profile-session-cold-mount.js";
 
 vi.mock("../../../../../src/backend/app/composition/dashboard/runtime-startup.js", { spy: true });
@@ -286,7 +286,7 @@ it("tells a valid switch to another person why a busy pending logout still block
       headers: { origin, "content-type": "application/json", "x-relay-session": credential }, body: JSON.stringify(body) });
     const otherCredential = other.headers.get("x-relay-session") ?? undefined; assert.ok(otherCredential);
     assert.equal(PublicProfileStateSchema.parse(await (await post("/api/v1/profile/logout", {}, otherCredential)).json()).state, "signed-out");
-    const enrolled = await (await readyPublicSignUp(origin)).finish();
+    const enrolled = await signInHistoricalSecondPerson(fixture, origin);
     assert.equal(PublicProfileStateSchema.parse(await enrolled.json()).state, "active");
     const credential = enrolled.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
     busy = true;
@@ -422,7 +422,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     const other = await (await readyPublicSignUp(origin, "confirmed", "other@ucsd.edu")).finish();
     const otherCredential = other.headers.get("x-relay-session") ?? undefined; assert.ok(otherCredential);
     assert.equal(PublicProfileStateSchema.parse(await (await post("/api/v1/profile/logout", {}, otherCredential)).json()).state, "signed-out");
-    const enrolled = await (await readyPublicSignUp(origin)).finish();
+    const enrolled = await signInHistoricalSecondPerson(fixture, origin);
     const credential = enrolled.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
     assert.ok(profile && token && database);
     const store = database;
