@@ -95,6 +95,26 @@ async function mount(credentials: SettingsCredentials, outcome = "commit", at = 
   return { ...app, calls: duo.calls, story, late: duo.late, reveal };
 }
 
+it.each(["cancel", "commit"])("keeps the launch workspace mounted during first Duo %s", async outcome => {
+  const app = await mount("saved", outcome, "/?start=1&settings=account&settingsFrom=run");
+  try {
+    await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
+    const workspace = app.host.querySelector(".dashboard-shell");
+    assert.ok(workspace);
+    await click("Set up Duo");
+    assert.ok(app.host.querySelector(".hub-duo-setup"));
+    assert.equal(workspace.isConnected, true);
+    await click(outcome === "cancel" ? "Cancel setup" : "Use this key");
+    await vi.waitFor(() => assert.ok(button(outcome === "cancel" ? "Set up Duo" : "Rename Test key")));
+    assert.ok(app.host.querySelector(".dashboard-shell") === workspace);
+    await click("Close settings");
+    await vi.waitFor(() => assert.ok(document.querySelector(".launch-dialog")));
+    assert.equal(app.calls.length, 2);
+  } finally {
+    await app.stop();
+  }
+});
+
 it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds first Duo setup to the served operation through %s", async outcome => {
   const app = await mount("saved", outcome);
   try {
@@ -177,6 +197,30 @@ it.each(["commit", "cancel", "move"])("restores Duo focus only after the inert w
   }
 });
 
+function linkedDuoLayout() {
+  const rect = new DOMRect(0, 0, 10, 10);
+  const { value: getClientRects } = Object.getOwnPropertyDescriptors(Element.prototype).getClientRects;
+  assert.ok(getClientRects);
+  let visible = true;
+  const layout = vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
+    return visible && this.matches('[data-settings-path="security.duo"]')
+      ? Object.assign([rect], { item: (index: number) => index === 0 ? rect : null })
+      : getClientRects.call(this);
+  });
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(prefers-reduced-motion: reduce)", addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  return { setVisible: (next: boolean) => { visible = next; }, restore: () => { layout.mockRestore(); vi.unstubAllGlobals(); } };
+}
+
+function assertDuoReturn(row: HTMLElement, workspace: Element, keptLaunch: boolean) {
+  if (keptLaunch) {
+    assert.ok(row.closest(".dashboard-shell") === workspace);
+    assert.ok(row.closest("[inert]") === null);
+  } else assert.ok(row.closest("[inert]"));
+  assert.ok(document.activeElement !== row);
+}
+
 it.each([
   ["commit", "", true],
   ["cancel", "", true],
@@ -186,19 +230,7 @@ it.each([
   ["cancel", "&start=1&settingsFrom=run", false],
 ] as const)("resolves linked Duo focus after delayed %s (workflow suffix %j, focus moved %s)", async (outcome, route, moved) => {
   let app: Awaited<ReturnType<typeof mount>> | undefined;
-  const rect = new DOMRect(0, 0, 10, 10);
-  const descriptor: TypedPropertyDescriptor<(this: Element) => DOMRectList> | undefined =
-    Object.getOwnPropertyDescriptor(Element.prototype, "getClientRects");
-  const getClientRects = descriptor?.value;
-  assert.ok(getClientRects);
-  const layout = vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
-    return this.matches('[data-settings-path="security.duo"]')
-      ? Object.assign([rect], { item: (index: number) => index === 0 ? rect : null })
-      : getClientRects.call(this);
-  });
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(prefers-reduced-motion: reduce)", addEventListener: vi.fn(), removeEventListener: vi.fn(),
-  }));
+  const layout = linkedDuoLayout();
   const input = document.createElement("input");
   try {
     const mounted = await mount("saved", "delayed-" + outcome, "/?settings=account&settingsTarget=security.duo" + route);
@@ -207,32 +239,41 @@ it.each([
     await vi.waitFor(() => {
       assert.equal(button("Set up Duo").disabled, false);
       assert.ok(duoRow());
-      assert.equal(document.activeElement === duoRow(), true);
+      assert.equal(document.activeElement === (route ? button("Set up Duo") : duoRow()), true);
     });
     if (route) assert.equal(new URLSearchParams(location.search).get("settingsFrom"), "run");
+    const workspace = mounted.host.querySelector(".dashboard-shell");
+    assert.ok(workspace);
     const original = duoRow();
     await click("Set up Duo");
     assert.equal(original?.isConnected, false);
+    layout.setVisible(false);
     await click(outcome === "commit" ? "Use this key" : "Cancel setup");
     const returned = duoRow();
-    assert.ok(returned?.closest("[inert]"));
-    assert.equal(document.activeElement !== returned, true);
+    assert.ok(returned);
+    assertDuoReturn(returned, workspace, route.length > 0);
     if (moved) {
       document.body.append(input);
       input.focus();
       input.value = "keep this draft";
       assert.equal(document.activeElement === input, true);
     }
-    await act(async () => mounted.reveal.resolve());
-    await vi.waitFor(() => assert.equal(mounted.host.querySelector("[data-startup-loading]") === null, true));
+    await act(async () => {
+      layout.setVisible(true);
+      returned.setAttribute("data-state", "visible");
+      mounted.reveal.resolve();
+    });
+    await vi.waitFor(() => {
+      assert.equal(mounted.host.querySelector("[data-startup-loading]") === null, true);
+      assert.ok(button("Edit UCSD username"));
+    });
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     assert.equal(document.activeElement === (moved ? input : returned), true);
     if (moved) assert.equal(input.value, "keep this draft");
   } finally {
     app?.reveal.resolve();
     input.remove();
-    layout.mockRestore();
-    vi.unstubAllGlobals();
+    layout.restore();
     await app?.stop();
   }
 });
@@ -298,13 +339,15 @@ it("ignores a late first Duo operation after leaving Account", async () => {
 it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-lost", "interrupted-epoch", "interrupted-key", "interrupted-readback"])(
   "offers explicit cancellation only and requires same-workspace empty-key proof (%s)",
   async outcome => {
-    const app = await mount("saved", outcome);
-    const prefix = "/api/v1/profile/duo/reenrol/";
-    const operations = () => app.paths.filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    let mounted: Awaited<ReturnType<typeof mount>> | undefined;
     try {
+      const app = await mount("saved", outcome);
+      mounted = app;
+      const prefix = "/api/v1/profile/duo/reenrol/";
+      const operations = () => app.paths.filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length));
       await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
       assert.deepEqual(operations(), []);
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
       await click("Set up Duo");
       const heading = app.host.querySelector(".hub-duo-setup h1");
       assert.equal(heading?.textContent, "Interrupted Duo setup");
@@ -343,7 +386,7 @@ it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-
       assert.equal(app.host.querySelector(".hub-duo-setup h1")?.textContent, "Set up Duo");
     } finally {
       vi.useRealTimers();
-      await app.stop();
+      await mounted?.stop();
     }
   },
 );

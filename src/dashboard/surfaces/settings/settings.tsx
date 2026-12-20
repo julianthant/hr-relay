@@ -67,7 +67,9 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
 function SettingsNotices({ checkName, missingTarget, access }: { checkName: string | undefined; missingTarget: boolean; access: ReturnType<typeof useSettingsAccessNotice> }) {
   return <>
     {access.id !== undefined && <div id={access.id}><Banner tone="info" title={access.title}>{access.description}</Banner></div>}
-    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`} /></div>}
+    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`}>
+      This workflow needs this setting. Close Settings to review your run and check again.
+    </Banner></div>}
     {missingTarget && <Notice tone="warning" title="Setting unavailable" description="Not on the selected page." />}
   </>;
 }
@@ -83,6 +85,10 @@ function settingsDataSection(activeId: string | undefined, dataContent: ReactNod
   const isDataSection = activeId !== undefined && SETTINGS_DATA_SECTION_IDS.has(activeId);
   if (isDataSection && dataContent === undefined) throw new Error("SETTINGS_DATA_CONTENT_UNAVAILABLE");
   return isDataSection;
+}
+
+function showMissingTarget(searchTarget: string | undefined, document: EditableSettingsWire | undefined, target: string | undefined) {
+  return searchTarget !== undefined && document !== undefined && target === undefined;
 }
 
 export function SettingsPage(page: SettingsPageProps) {
@@ -115,7 +121,7 @@ export function SettingsPage(page: SettingsPageProps) {
       <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={access.id} tabIndex={-1} ref={content}
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>
         <SettingsSearchTargetContext.Provider value={searchContext}><DsBodyScope className={cn("settings-tab-body flex flex-col gap-[var(--ds-space-page)]")}>
-        <SettingsNotices access={access} checkName={check.name} missingTarget={searchTarget !== undefined && settingsDocument !== undefined && target === undefined} />
+        <SettingsNotices access={access} checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
         <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} />
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>

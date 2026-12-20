@@ -330,6 +330,13 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
 When every check passes it announces All checks passed, and the visible row says Ready to start.
+When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
+once at review for confirmed missing setup. The first missing username, password or Duo control
+receives focus. Closing Settings keeps the draft in the mounted workspace and reads readiness
+again. Even a one-click rerun now waits for an explicit launch. If setup is still missing, use
+the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
+confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
+
 Read-only sample readiness shows the served reason in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,

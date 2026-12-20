@@ -56,10 +56,17 @@ function profileOf(session: DashboardSession, onErased: () => void): WorkspaceIn
     deleteAccount: active !== undefined ? <DeleteAccount key={`${active.profileId}:${active.epoch}`} publicProfile={publicProfile} onErased={onErased} /> : undefined };
 }
 
+function keepRunForDuo(session: DashboardSession, route: DashboardScreenProps["navigation"]["route"]): boolean {
+  return session.boot !== undefined && route.start && route.settingsFrom === "run";
+}
+
 export function DashboardScreen({ session, ...workspace }: DashboardScreenProps) {
   const { publicProfile, duoReenrol, boot } = session, { route, setRoute } = workspace.navigation;
   const openDashboard = (): void => setRoute({ start: false });
-  switch (dashboardScreen(session, route)) {
+  const screen = dashboardScreen(session, route);
+  const keepLaunch = screen === "duo-reenrol" && keepRunForDuo(session, route);
+  const duoSetup = keepLaunch ? <OnboardingSetup page="fast" port={duoReenrol.port ?? publicProfile.port} /> : undefined;
+  switch (keepLaunch ? "workspace" : screen) {
     case "invalid-link":
       return <EmptyState title="Invalid navigation link" description="The view parameters are invalid. Open the dashboard to recover." action={<Button onClick={openDashboard}>Open dashboard</Button>} />;
     case "duo-reenrol": case "duo-setup":
@@ -76,7 +83,7 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
       return boot === undefined ? null : <StartupLoading startDeadline={session.owner?.startDeadline}>
         <ViewNavigationProvider route={route} setRoute={setRoute}>
           <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
-            <LoadedApp {...workspace} profile={profileOf(session, openDashboard)} boot={boot} />
+            <LoadedApp {...workspace} profile={{ ...profileOf(session, openDashboard), duoSetup }} boot={boot} />
           </DashboardPageBoundary>
         </ViewNavigationProvider>
       </StartupLoading>;

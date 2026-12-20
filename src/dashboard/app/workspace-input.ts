@@ -29,6 +29,7 @@ export interface WorkspaceInput {
     target?: DashboardAuthority["profileTarget"];
     deleteAccount?: ReactNode;
     accountPage?: AccountPage;
+    duoSetup?: ReactNode;
   }>;
   readonly preferences: PersonPreferencesOwner;
   readonly workflowComposition: ComposeWorkflows;

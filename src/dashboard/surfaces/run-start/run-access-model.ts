@@ -1,0 +1,54 @@
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import type { SettingsQueries } from "../../client/queries/settings-queries.js";
+import { readWithDeadline } from "../../client/read-deadline.js";
+import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";
+import type { RunCheckRow, RunChecksState } from "./run-checks-model.js";
+
+const SSO = "secrets.ucpath-sso";
+const DUO = "browser.duo-key";
+
+export const UNIVERSITY_CHECK_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
+  [SSO]: "Relay couldn’t verify UCSD sign-in.",
+  [DUO]: "Relay couldn’t verify the Duo security key.",
+});
+
+const MISSING_DESCRIPTION = {
+  username: "This workflow needs your UCSD username.",
+  password: "This workflow needs your UCSD password.",
+  duo: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text,
+};
+
+function setupRow(row: RunCheckRow, missing: keyof typeof MISSING_DESCRIPTION): RunCheckRow {
+  const fix = runCheckFix(row.check, missing);
+  if (fix === null) throw new Error("Missing Account destination");
+  return { check: row.check, title: row.title, verdict: row.verdict, description: MISSING_DESCRIPTION[missing], fix, setup: true };
+}
+
+export async function resolveRunAccess(
+  state: RunChecksState,
+  client: Pick<SettingsQueries, "editableSettings">,
+  signal: AbortSignal,
+): Promise<RunChecksState> {
+  if (state.state !== "ready") return state;
+  if (!state.rows.some(row => row.check === SSO && row.verdict === "fail")) return state;
+  const settings = await readWithDeadline(abort => client.editableSettings({ signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", undefined, signal);
+  if (settings.runtimeStatus.state !== "current" || settings.protectedSettings.state !== "available") {
+    return { state: "unavailable", message: "Relay couldn’t verify UCSD sign-in settings. Check again." };
+  }
+  const { ucpathUserId, ucpathPassword } = settings.protectedSettings.readback.entries;
+  if (ucpathUserId.present && ucpathPassword.present) return state;
+  const field = ucpathUserId.present ? "password" : "username";
+  return { state: "ready", rows: state.rows.map(row =>
+    row.verdict === "fail" && row.check === SSO ? setupRow(row, field) : row) };
+}
+
+export function withDuoSetup(state: RunChecksState, eligible: boolean, duoNotSetUp: boolean | undefined): RunChecksState {
+  if (!eligible || duoNotSetUp !== true || state.state !== "ready") return state;
+  return { state: "ready", rows: state.rows.map(row =>
+    row.verdict === "fail" && row.check === DUO ? setupRow(row, "duo") : row) };
+}
+
+export function firstRunSetup(state: RunChecksState): RunCheckRow | undefined {
+  if (state.state !== "ready") return;
+  return state.rows.find(row => row.setup && row.check === SSO) ?? state.rows.find(row => row.setup);
+}
