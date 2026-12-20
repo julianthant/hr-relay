@@ -52,10 +52,10 @@ function requestInit(context: TransportContext, accept: string, init: RequestIni
   };
 }
 
+const requestCancelled = (signal: AbortSignal | null | undefined, cause: unknown): boolean => signal?.aborted === true && (Object.is(cause, signal.reason) || cause instanceof DOMException && cause.name === "AbortError");
 function requestFailure(path: string, init: RequestInit | undefined, cause: unknown, status?: number): Error {
-  const reason: unknown = init?.signal?.reason;
-  const cancelled = init?.signal?.aborted && (Object.is(cause, reason) || cause instanceof DOMException && cause.name === "AbortError");
-  const failure = cancelled ? reason : cause;
+  const cancelled = requestCancelled(init?.signal, cause);
+  const failure: unknown = cancelled ? init?.signal?.reason : cause;
   if (failure instanceof Error && readDeadlineExpired(failure)) return failure;
   if (!cancelled && status !== undefined && cause instanceof SyntaxError) return httpError(status, { unparseable: String(cause) });
   const error = networkError(`${init?.method ?? "GET"} ${path}`, failure);
