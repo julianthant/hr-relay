@@ -12,10 +12,12 @@ import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import type { DashboardReadLanes } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { decodeLaneDay } from "../../src/backend/runs/projections/run-queue-projection.js";
+import { readQueueDay } from "../../src/backend/runs/projections/read-model/queue-view.js";
 import { RunIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 
 const SCAN_LIMIT_MS = 10;
+const STARTUP_DAY_TIMEOUT_MS = 10_000;
 const refreshKey = "relay.notification-scan.refresh";
 const CopyProfileSchema = z.enum(["staging", "development"]);
 const entry = process.argv[1];
@@ -63,21 +65,18 @@ async function measuredNotifications() {
 
 runReadLaneWorker(new Map<string, () => Promise<unknown>>([
   [import.meta.resolve("../../src/backend/runs/queries/bootstrap.js"), () => import("../../src/backend/runs/queries/bootstrap.js")],
-  [import.meta.resolve("../../src/backend/app/composition/dashboard/queue.js"), () => import("../../src/backend/app/composition/dashboard/queue.js")],
-]), {}, measuredNotifications);
+]), {}, measuredNotifications, async () => (await import("../../src/backend/app/composition/dashboard/queue.js")).createQueueView);
 
-async function readDashboardStartup(lanes: Pick<DashboardReadLanes, "read">): Promise<number> {
-  const [{ laneAuthorityMeta }, { queueDayRead }] = await Promise.all([
-    import("../../src/backend/runs/queries/bootstrap.js"),
-    import("../../src/backend/app/composition/dashboard/queue.js"),
-  ]);
+async function readDashboardStartup(lanes: Pick<DashboardReadLanes, "read" | "model">): Promise<number> {
+  const { laneAuthorityMeta } = await import("../../src/backend/runs/queries/bootstrap.js");
+  const { model } = lanes;
+  if (model === undefined) throw new Error("notification-scan-bench-model-required");
   const started = systemClock.monotonicMs();
   await laneAuthorityMeta(lanes)();
   const day = searchPartitionDay(systemClock.now());
-  const reply = await lanes.read(queueDayRead, queueDayRead.args.parse({ day }), {
-    initialSnapshot: true, processFacts: { revision: 1, facts: { workers: [], startupPending: [] } },
-  });
-  if (reply.cached) throw new Error("notification-scan-bench-cached-startup-day");
+  if (model.body(`queue-day:${day}`) !== undefined) throw new Error("notification-scan-bench-cached-startup-day");
+  const reply = await readQueueDay(model, day, { signal: AbortSignal.timeout(STARTUP_DAY_TIMEOUT_MS) },
+    { revision: 1, facts: { workers: [], startupPending: [] } });
   decodeLaneDay(reply.body);
   return systemClock.monotonicMs() - started;
 }

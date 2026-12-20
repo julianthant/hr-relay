@@ -46,19 +46,22 @@ it("validates five refused GETs before closing the hub, server and lane", async 
   }));
   vi.doMock("../../../src/backend/storage/admission/lifetime-lock.js", () => ({ acquireRuntimeLifetimeLock: () => ({ close: close("lock") }) }));
   vi.doMock("../../../scripts/bench/bench-store.js", () => ({ benchAuthority: () => ({ history: { dashboardHistory: () => history }, close: close("database") }),
-    benchLane: () => ({ history, native: { close: vi.fn() } }), benchAdmission: () => ({
+    benchLane: () => ({ history, native: { close: vi.fn(), changes: { capturedChangeKey: () => ({ changeLogSeq: 0 }) } } }), benchAdmission: () => ({
     readProfileRegistry: () => ({ activeProfileId: "fixture" }), profiles: { admitProfile: () => profile }, release: close("machine"),
   }) }));
   vi.doMock("../../../src/backend/storage/configuration/credential-store.js", () => ({ createCredentialStore: vi.fn() }));
-  vi.doMock("../../../src/backend/storage/sqlite/dashboard-read-host.js", () => ({ createDashboardReadHost: () => ({ close: close("lane") }) }));
+  vi.doMock("../../../src/backend/storage/sqlite/dashboard-read-host.js", () => ({ createDashboardReadHost: () => ({ close: close("lane"), model: { whenAt: vi.fn() } }) }));
   vi.doMock("../../../src/backend/app/composition/dashboard/queue.js", () => ({
     createOperatorProjection: () => ({ ingestAuthority: vi.fn(), ingestFromTimeline: vi.fn(), buildDashboardDayWire: () => today,
       requestDashboardDay: () => ({ facts: { position: 1, built: true } }), position: () => 1, stampDay: vi.fn() }),
-    queueDayRead: { args: { parse: vi.fn() }, run: () => ({}) },
+    createQueueView: () => () => ({ value: {} }),
+  }));
+  vi.doMock("../../../src/backend/storage/sqlite/read-model/model-entities.js", () => ({
+    startColdModel: () => ({ runs: new Map(), archived: new Map() }), readColdModelPage: () => ({ rows: [], archive: [], next: undefined }),
   }));
   vi.doMock("../../../src/backend/storage/sqlite/read-lane-admission.js", () => ({
-    admitReadLane: () => ({ admission: { release: vi.fn() }, withProvedSource: (read: () => unknown) => read() }),
-    prepareReadLaneStart: vi.fn(), readLaneLogSources: vi.fn(),
+    admitReadLane: () => ({ start: { stateRoot: "copy" }, admission: { release: vi.fn() }, withProvedSource: (read: () => unknown) => read() }),
+    prepareReadLaneStart: vi.fn(),
   }));
   vi.doMock("../../../src/backend/app/composition/dashboard/queue-summaries.js", () => ({ composeQueueSummaries: () => ({}) }));
   vi.doMock("../../../src/backend/app/composition/dashboard/notification-wiring.js", () => ({ composeNotificationReads: () => ({}) }));

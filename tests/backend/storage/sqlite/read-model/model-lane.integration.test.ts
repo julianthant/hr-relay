@@ -1,17 +1,17 @@
 import { once } from "node:events";
+import { claimRun, databaseOf, lane } from "../../../../support/helpers/backend/model-replica.js";
+import type { QueueView } from "../../../../../src/backend/storage/sqlite/read-model/model-views.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { createQueueView } from "../../../../../src/backend/app/composition/dashboard/queue.js";
+import { readQueueDay } from "../../../../../src/backend/runs/projections/read-model/queue-view.js";
 import * as backendEntry from "../../../../../src/backend/app/host/backend-entry.js";
 import { createApplicationLifecycle } from "../../../../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
-import { runClaim } from "../../../../../src/models/run/record.js";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import type { AuthorityDatabase as Database } from "../../../../../src/backend/storage/sqlite/authority-database.js";
-import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
-import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
-import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { testProcessImport } from "../../../../support/compiled-process.js";
 import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
@@ -139,30 +139,6 @@ it("advances the model generation after the authority generation resets", async 
   await vi.waitFor(() => expect(model.position()).toMatchObject({ generation: before.generation + 1, state: "live", seq: before.seq }));
 });
 
-function lane(database: Database, options: { history?: Database; limit?: number; clock?: { monotonicMs(): number } } = {}) {
-  const frames: ModelFrame[] = [];
-  const host = createReadModel(request => { replica.request(request); }, options.limit);
-  const replica = createModelReplica({ database, history: options.history ?? database, limit: options.limit, clock: options.clock,
-    emit: frame => { frames.push(frame); host.publish(frame); } });
-  const settle = () => {
-    for (let index = 0; index < 50; index += 1) if (!replica.step()) return;
-    throw new Error("fixture model did not settle");
-  };
-  return { frames, host, replica, settle };
-}
-
-function databaseOf(database: Database, replace: { before?: () => void; dashboard?: unknown; authority?: unknown }) {
-  return new Proxy(database, { get(target, property) {
-    const { before } = replace;
-    if (before !== undefined && property === "withAuthorityReadSnapshot") return <Result>(read: () => Result): Result => { before(); return target.withAuthorityReadSnapshot(read); };
-    if (replace.dashboard !== undefined && property === "dashboard") return replace.dashboard;
-    if (replace.authority !== undefined && property === "authority") return replace.authority;
-    const value: unknown = Reflect.get(target, property, target);
-    if (typeof value !== "function") return value;
-    return (...args: unknown[]): unknown => { const result: unknown = Reflect.apply(value, target, args); return result; };
-  } });
-}
-
 function countingAuthority(authority: Database["authority"], reads: string[]) {
   return new Proxy({}, { get(_, family) {
     const repository: unknown = Reflect.get(authority, family, authority);
@@ -178,18 +154,6 @@ function countingAuthority(authority: Database["authority"], reads: string[]) {
       };
     } });
   } });
-}
-
-function claimRun(database: Database, run: ReturnType<typeof runRecordOf>, now: string) {
-  const claimed = database.withAuthorityTransaction(repositories => {
-    const { workerId } = admitFixtureSlot(repositories, run.envelope.workflow, 1, now);
-    expect(repositories.runs.enqueue(run).state).toBe("inserted");
-    return repositories.runs.claimNext({ workflow: run.envelope.workflow, workerId, now });
-  });
-  if (claimed.state !== "claimed") throw new Error("fixture run was not claimed");
-  const claim = runClaim(claimed.run);
-  if (claim === undefined) throw new Error("fixture run has no claim");
-  return claim;
 }
 
 const nextTurn = () => new Promise<void>(resolve => { setImmediate(resolve); });
@@ -269,9 +233,9 @@ it("keeps a claimed run's body pinned in the lane and on main without an open", 
   expect(host.readModel.body(key)?.body).toBe(held?.body);
 });
 
-it("reports degraded when the rebuild's first publication cannot hold its pinned bodies", async () => {
+it("reports degraded when the host cannot hold the first publication admitted by the replica", async () => {
   const f = await fixture("read-model-first-publication");
-  const { frames, host, replica } = lane(f.database, { limit: 8 });
+  const { frames, host, replica } = lane(f.database, { hostLimit: 8 });
   const opened = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
   let steps = 0;
   while (replica.step() && steps < 50) steps += 1;
@@ -427,6 +391,150 @@ it("rereads only the run row for a heartbeat-only update", async () => {
   settle();
   expect(reads).toEqual(["runs.get"]);
   expect(JSON.parse(host.readModel.body(`run-detail:${run.envelope.runId}`)?.body ?? "null")).toMatchObject({ run: { version: renewed.state === "renewed" ? renewed.run.version : -1 } });
+});
+
+const queueDay = "2026-09-09";
+const queueKey = "queue-day:2026-09-09";
+const processInput = { revision: 1, facts: { workers: [], startupPending: [] } };
+
+it("keeps the Queue body position through release after an unrelated commit and refreshes for the newer minimum", async () => {
+  const f = await fixture("read-model-day-position");
+  const { host: { readModel }, settle } = lane(f.database, { queueView: createQueueView(f.database, f.stateRoot) });
+  const owner = new AbortController();
+  const opened = readModel.open(queueKey, owner.signal, { revision: 1, facts: JSON.stringify(processInput.facts) });
+  settle();
+  const first = readModel.position().seq;
+  const lifecycle = readModel.body("lifecycle");
+  expect(JSON.parse(await opened)).toMatchObject({ f: { position: first } });
+  const at = systemClock.now().toISOString();
+  f.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
+    occurrence: 1, observedAt: at, createdAt: at, samples: [] }));
+  settle();
+  const next = readModel.position().seq;
+  expect(next).toBeGreaterThan(first);
+  owner.abort();
+  settle();
+  expect(readModel.body(queueKey)?.seq).toBe(first);
+  const followup = readQueueDay(readModel, queueDay, { minimumSeq: next, monthCountsFollowup: true }, processInput);
+  settle();
+  expect(JSON.parse((await followup).body)).toMatchObject({ f: { position: next } });
+  expect(readModel.body(queueKey)?.seq).toBe(next);
+  expect(readModel.body("lifecycle")).toEqual(lifecycle);
+  expect(readModel.position().state).toBe("live");
+  settle();
+});
+
+it("retries a failed worker card beside a healthy sibling without a commit or process change", async () => {
+  const f = await fixture("read-model-day-card");
+  const at = systemClock.now().toISOString();
+  const [one, two] = f.database.withAuthorityTransaction(repos => [
+    admitFixtureSlot(repos, "person-lookup", 1, at), admitFixtureSlot(repos, "person-lookup", 2, at),
+  ] as const);
+  const { host: { readModel }, settle } = lane(f.database, { queueView: createQueueView(f.database, f.stateRoot) });
+  const leases = vi.spyOn(f.database.custody, "heldDuoLeases").mockImplementation(id => {
+    if (id === one.workerId) throw new Error("worker-card-unavailable");
+    return [];
+  });
+  const read = async () => {
+    const pending = readQueueDay(readModel, queueDay, {}, processInput);
+    settle();
+    const result = await pending;
+    settle();
+    expect(result.current()).toBe(true);
+    expect(result.processRevision).toBe(processInput.revision);
+    return z.object({ d: z.object({ workerCards: z.array(z.object({ workerId: z.string() })),
+      unavailableWorkerCards: z.array(z.object({ workerId: z.string() })).optional() }) }).parse(JSON.parse(result.body)).d;
+  };
+  const partial = await read();
+  expect(partial.workerCards).toEqual([{ workerId: two.workerId }]);
+  expect(partial.unavailableWorkerCards).toEqual([{ workerId: one.workerId }]);
+  const before = readModel.position();
+  const other = readModel.body("lifecycle");
+  expect(readModel.body(queueKey)).toBeUndefined();
+  leases.mockRestore();
+  const complete = await read();
+  expect(readModel.body("lifecycle")).toEqual(other);
+  expect(readModel.position().state).toBe("live");
+  expect(complete.unavailableWorkerCards).toBeUndefined();
+  expect(complete.workerCards.map(card => card.workerId).sort()).toEqual([one.workerId, two.workerId].sort());
+  expect(readModel.position()).toEqual(before);
+});
+
+it("refuses a Queue pin beyond the remaining bytes without dropping the active run or reopening the refused day", async () => {
+  const f = await fixture("read-model-queue-budget");
+  const run = runRecordOf({ seed: 73 });
+  claimRun(f.database, run, systemClock.now().toISOString());
+  const detail = `run-detail:${run.envelope.runId}` as const;
+  const panel = `run-panel:${run.envelope.runId}` as const;
+  const measured = lane(f.database);
+  measured.settle();
+  const protectedViews = [detail, panel, "lifecycle", "notifications"] as const;
+  const bytes = protectedViews.reduce((total, key) => total + Buffer.byteLength(measured.host.readModel.body(key)?.body ?? ""), 0);
+  const render = vi.fn(() => ({ value: "x".repeat(bytes) }));
+  const { host, settle, frames } = lane(f.database, { limit: bytes, queueView: render });
+  const owner = new AbortController();
+  const refused = expect(host.readModel.open(queueKey, owner.signal)).rejects.toMatchObject({ code: "DASHBOARD_READ_MODEL_UNAVAILABLE" });
+  const lifecycle = host.readModel.open("lifecycle", owner.signal);
+  settle();
+  await refused;
+  expect(await lifecycle).toBe(measured.host.readModel.body("lifecycle")?.body);
+  expect(host.readModel.body(queueKey)).toBeUndefined();
+  host.reopen();
+  settle();
+  expect(render).toHaveBeenCalledTimes(1);
+  for (const key of protectedViews) expect(host.readModel.body(key)).toEqual(measured.host.readModel.body(key));
+  expect(frames.every(frame => frame.state === "live")).toBe(true);
+  owner.abort();
+  settle();
+});
+
+it("read recorder migration #2835 — renders only the affected Queue days at a peer heartbeat and updates full month counts on insertion", async () => {
+  const f = await fixture("read-model-queue-dependencies");
+  const peer = AuthorityDatabase.open({ path: f.path, migrationOwner: "queue-dependency-peer", busyTimeoutMs: 250 });
+  cleanups.push(() => peer.close());
+  const run = runRecordOf({ seed: 74, enqueuedAt: "2026-09-09T12:00:00.000Z" });
+  const claim = claimRun(f.database, run, systemClock.now().toISOString());
+  const render = vi.fn<QueueView>(({ key, seq, dependencies }) => {
+    if (key === "queue-day:2026-08-10") dependencies?.add(`run:${run.envelope.runId}`);
+    return { value: { f: { position: seq } } };
+  });
+  const { host: { readModel }, frames, settle } = lane(f.database, { queueView: render });
+  const keys = [queueKey, "queue-day:2026-09-09:rows", "queue-day:2026-09-08", "queue-day:2026-09-08:rows",
+    "queue-day:2026-08-10", "queue-day:2026-08-10:rows"] as const;
+  const owner = new AbortController();
+  const opened = keys.map(key => readModel.open(key, owner.signal));
+  settle();
+  await Promise.all(opened);
+  const before = keys.map(key => readModel.body(key));
+  const priorSeq = readModel.position().seq;
+  render.mockClear();
+  const renewed = peer.authority.runs.renewClaim({ runId: run.envelope.runId,
+    claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: new Date(systemClock.nowMs() + 1_000).toISOString() });
+  expect(renewed.state).toBe("renewed");
+  const seq = peer.changes.capturedChangeKey().changeLogSeq;
+  const entries = peer.withAuthorityReadSnapshot(() => peer.changes.readChangePage(priorSeq));
+  expect(entries.map(entry => entry.table)).toEqual(expect.arrayContaining(["runs", "run_search"]));
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual(keys.slice(0, 2));
+  expect(readModel.body(queueKey)).toMatchObject({ seq, body: JSON.stringify({ f: { position: seq } }) });
+  expect(keys.slice(2).map(key => readModel.body(key))).toEqual(before.slice(2));
+  render.mockClear();
+  peer.authority.runs.enqueue(runRecordOf({ seed: 75, enqueuedAt: "2026-09-10T12:00:00.000Z" }));
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([keys[2], keys[0]]);
+  render.mockClear();
+  if (renewed.state !== "renewed") throw new Error("expected a renewed claim");
+  expect(peer.authority.runs.advanceRevision({ runId: run.envelope.runId, expectedVersion: renewed.run.version,
+    now: new Date(systemClock.nowMs() + 2_000).toISOString() }).state).toBe("applied");
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([keys[4], keys[0], keys[1]]);
+  render.mockClear();
+  peer.withAuthorityTransaction(repos => { admitFixtureSlot(repos, "person-lookup", 2, systemClock.now().toISOString()); });
+  settle();
+  expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([...keys].sort());
+  expect(frames.every(frame => frame.state === "live")).toBe(true);
+  owner.abort();
+  settle();
 });
 
 it("serves peer lease acquisition and release at their committed sequences without BFF activity reads", async () => {

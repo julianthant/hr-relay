@@ -1,22 +1,18 @@
 import { DashboardReadModelError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
-import type { ModelFrame, ModelRequest, ViewKey } from "./model-protocol.js";
+import type { ModelFrame, ModelRequest, QueueInput, ViewBody, ViewKey } from "./model-protocol.js";
 
 interface ModelPosition {
   readonly generation: number;
   readonly seq: number;
   readonly state: ModelFrame["state"];
 }
-interface ReadyBody {
-  readonly generation: number;
-  readonly seq: number;
-  readonly body: string;
-}
+type ReadyBody = Readonly<Omit<ViewBody, "key" | "pinned" | "bodySeq"> & { generation: number; seq: number }>;
 export interface ReadModel {
   position(): ModelPosition;
   body(view: ViewKey): ReadyBody | undefined;
   whenAt(seq: number, signal: AbortSignal): Promise<void>;
-  open(view: ViewKey, signal: AbortSignal): Promise<string>;
+  open(view: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string>;
 }
 
 const runFacts = new WeakMap<ReadModel, string>();
@@ -25,14 +21,16 @@ export function setRunViewFacts(model: ReadModel, facts: string): void {
   runFacts.set(model, facts);
 }
 
-type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-open" | "model-release"; readonly key: ViewKey };
+type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-release"; readonly key: ViewKey; readonly openId: number }
+  | { readonly kind: "model-open"; readonly reopen?: number; readonly key: ViewKey; readonly queue?: QueueInput };
 interface Host {
   position: ModelPosition;
+  queue?: QueueInput;
   issued: number;
   acknowledged: number;
   readonly bodies: ReturnType<typeof createModelBodyCache<ReadyBody>>;
-  readonly pending: Set<() => void>;
-  readonly opens: Map<ViewKey, number>;
+  readonly pending: Set<(refused?: ReadonlySet<number>) => void>;
+  readonly opens: Map<ViewKey, Map<number, number>>;
   readonly facts: () => string | undefined;
   readonly send: (request: ModelRequest) => void;
 }
@@ -59,13 +57,14 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
       finish();
       reject(new DashboardReadModelError(signal.reason));
     };
-    const settle = () => {
-      if (host.position.state === "degraded") {
+    const settle = (refused?: ReadonlySet<number>) => {
+      if (host.position.state === "degraded" || refused?.has(mine) === true) {
         finish();
         reject(new DashboardReadModelError());
         return;
       }
-      const value = read(mine);
+      const current = request.kind === "model-open" ? host.opens.get(request.key)?.get(mine) : mine;
+      const value = current === undefined ? undefined : read(current);
       if (value !== undefined) { finish(); resolve(value); }
     };
     if (signal.aborted) { abort(); return; }
@@ -80,26 +79,48 @@ function wait<Value>(host: Host, read: (request: number) => Value | undefined, s
   });
 }
 
-function release(host: Host, key: ViewKey): void {
-  const count = host.opens.get(key) ?? 0;
-  if (count > 1) host.opens.set(key, count - 1);
-  else host.opens.delete(key);
-  issue(host, { kind: "model-release", key });
+function release(host: Host, key: ViewKey, token: number): void {
+  const opens = host.opens.get(key);
+  if (!opens?.delete(token)) return;
+  if (opens.size === 0) host.opens.delete(key);
+  issue(host, { kind: "model-release", key, openId: token });
 }
 
-function openView(host: Host, key: ViewKey, signal: AbortSignal): Promise<string> {
+function openRequest(host: Host, key: ViewKey, reopen?: number): RequestBody {
+  const queue = key.startsWith("queue-day:") ? host.queue : undefined;
+  return { kind: "model-open", key, ...(reopen === undefined ? {} : { reopen }), ...(queue === undefined ? {} : { queue }) };
+}
+
+function openView(host: Host, key: ViewKey, signal: AbortSignal, queue?: QueueInput): Promise<string> {
   if (!signal.aborted && host.position.state !== "degraded") {
-    host.opens.set(key, (host.opens.get(key) ?? 0) + 1);
-    signal.addEventListener("abort", () => { release(host, key); }, { once: true });
+    if (queue !== undefined) host.queue = queue;
+    const token = host.issued + 1;
+    const opens = host.opens.get(key) ?? new Map<number, number>();
+    opens.set(token, token);
+    host.opens.set(key, opens);
+    signal.addEventListener("abort", () => { release(host, key, token); }, { once: true });
   }
-  return wait(host, request => host.acknowledged >= request ? bodyOf(host, key)?.body : undefined, signal, { kind: "model-open", key });
+  return wait(host, request => host.acknowledged >= request ? bodyOf(host, key)?.body : undefined, signal, openRequest(host, key));
+}
+
+function refuseOpens(host: Host, key: ViewKey, acknowledged: number, refused: Set<number>): void {
+  const opens = host.opens.get(key);
+  if (opens === undefined) return;
+  for (const [token, request] of opens) {
+    if (request > acknowledged) continue;
+    refused.add(token);
+    opens.delete(token);
+  }
+  if (opens.size === 0) host.opens.delete(key);
 }
 
 function publish(host: Host, frame: ModelFrame): void {
   const { generation, seq } = host.position;
+  const refused = new Set<number>();
   if (frame.state === "live") {
-    host.bodies.apply(frame.removed, frame.views.map(({ key, body, pinned }) => ({
-      key, pinned, value: Object.freeze({ generation, seq: frame.seq, body }),
+    for (const { key } of frame.failed ?? []) refuseOpens(host, key, frame.acknowledged, refused);
+    host.bodies.apply(frame.removed, frame.views.map(({ key, pinned, bodySeq, ...view }) => ({
+      key, pinned, value: Object.freeze({ generation, seq: bodySeq ?? frame.seq, ...view }),
     })));
     host.acknowledged = frame.acknowledged;
     host.position = Object.freeze({ generation, seq: frame.seq, state: "live" });
@@ -108,12 +129,12 @@ function publish(host: Host, frame: ModelFrame): void {
     host.acknowledged = 0;
     host.position = Object.freeze({ generation: generation + Number(frame.state === "rebuilding"), seq, state: frame.state });
   }
-  for (const settle of host.pending) settle();
+  for (const settle of host.pending) settle(refused);
 }
 
 function reopen(host: Host): void {
-  for (const [key, count] of host.opens) {
-    for (let index = 0; index < count; index += 1) issue(host, { kind: "model-open", key });
+  for (const [key, opens] of host.opens) {
+    for (const token of opens.keys()) opens.set(token, issue(host, openRequest(host, key, token)));
   }
 }
 
@@ -125,7 +146,7 @@ export function createReadModel(send: (request: ModelRequest) => void, maxBodyBy
     body: (view: ViewKey) => bodyOf(host, view),
     whenAt: (seq: number, signal: AbortSignal) => wait(host, () => host.position.state === "live" && host.position.seq >= seq ? true : undefined,
       signal, { kind: "model-tick" }).then(() => undefined),
-    open: (key: ViewKey, signal: AbortSignal) => openView(host, key, signal),
+    open: (key: ViewKey, signal: AbortSignal, queue?: QueueInput) => openView(host, key, signal, queue),
   });
   return { readModel, publish: (frame: ModelFrame) => { publish(host, frame); }, reopen: () => { reopen(host); }, tick: () => { issue(host, { kind: "model-tick" }); } };
 }
