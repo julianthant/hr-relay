@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
-import { queueDaySnapshotRun } from "../../../../../src/backend/app/composition/dashboard/queue.js";
+import { queueDaySnapshotRun } from "../../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/notifications/backfill-gap.js";
 import { createRunQueueProjection, type DashboardDayLane } from "../../../../../src/backend/runs/projections/run-queue-projection.js";
 import { createDashboardStreamHub, type DashboardStreamConnection, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
