@@ -92,6 +92,7 @@ it.each(["NONE", "CACH", "CT"])("kronos-pay-rule/election skips %s before any Kr
   assert.deepEqual(f.events, []);
   assert.deepEqual(result.intents, []);
   const runId = randomUUID();
+  assert.ok(result.started.runNumber !== undefined);
   const resumed = RunRecordSchema.parse({
     ...result.started, runNumber: result.started.runNumber + 1, envelope: { ...result.started.envelope, runId, attempt: 2, retryOf: result.runId,
       traceId: `${descriptor.code}-090000-${runId.slice(0, 4)}`, startAt: "election-route" },
