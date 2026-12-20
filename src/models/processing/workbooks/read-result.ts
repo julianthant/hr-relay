@@ -6,6 +6,7 @@ import { FingerprintSchema, taskId } from "../../../rules/identity/ids.js";
 export const WorkbookRowSubjectSchema = z.enum(["person", "record"]);
 export const WorkbookRowResolutionReasonSchema = z.enum(["row-missing", "row-ambiguous"]);
 
+export const MAX_WORKBOOK_TABLE_CELLS = 100_000;
 const text = z.string().min(1).refine(value => value.trim().length > 0);
 export const WorkbookTableSchema = z.strictObject({
   name: text, columns: z.array(text).min(1), rowSubject: WorkbookRowSubjectSchema.optional(),
@@ -13,7 +14,7 @@ export const WorkbookTableSchema = z.strictObject({
 }).superRefine((table, ctx) => {
   if (new Set(table.rows.map(row => row.id)).size !== table.rows.length
     || table.rows.some(row => row.values.length !== table.columns.length)
-    || (table.rows.length + 1) * table.columns.length > 100_000) ctx.addIssue({ code: "custom", message: "Invalid table row identity, width, or cell count" });
+    || (table.rows.length + 1) * table.columns.length > MAX_WORKBOOK_TABLE_CELLS) ctx.addIssue({ code: "custom", message: "Invalid table row identity, width, or cell count" });
 });
 export const WorkbookReferenceWriteSchema = z.strictObject({ kind: z.literal("patch-reference"),
   writeId: z.string().regex(/^[a-z][a-z\d-]{0,79}$/u), typeId: WorkbookIdSchema, referenceDigest: FingerprintSchema, key: z.string().min(1),

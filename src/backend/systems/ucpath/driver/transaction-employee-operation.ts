@@ -2,6 +2,8 @@ import type { Locator, Page } from "playwright";
 import { TransactionEmployeeInput, TransactionEmployeeResult } from "../../../../models/systems/ucpath/read-transaction-employee.js";
 import type { z } from "zod";
 import { EidSchema } from "../../../../rules/identity/ids.js";
+import { ensureCompleteFindingList } from "./transaction-findings-operation.js";
+import { NO_RESULTS_MARKER } from "./transaction-search.js";
 import { TRANSACTION_EMPLOYEE_RECIPES as recipes } from "./transaction-employee-recipes.js";
 
 const URL = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/EMPLOYEE/HRMS/c/UC_EXTENSIONS.UC_SS_TBH.GBL";
@@ -42,8 +44,9 @@ export async function readTransactionEmployeeOnPage(assertCurrent: () => void, p
   const search = page.locator(recipes.search);
   await search.waitFor({ state: "visible", timeout: BOUND });
   if (await search.count() !== 1) throw new Error("Process EID transaction search is ambiguous");
-  if (await page.locator(`${recipes.receipt}, ${recipes.resultRows}`).count()) throw new Error("Process EID search contains stale transaction evidence");
   await search.fill(transactionNumber);
+  const noResults = page.getByText(NO_RESULTS_MARKER);
+  if (await noResults.count() || await page.locator(`${recipes.receipt}, ${recipes.resultRows}`).count()) throw new Error("Process EID search contains stale transaction evidence");
   assertCurrent();
   await page.locator(recipes.searchButton).click();
   await page.waitForFunction(selectors => {
@@ -51,7 +54,6 @@ export async function readTransactionEmployeeOnPage(assertCurrent: () => void, p
     return visible(selectors.receipt) || visible(selectors.resultRows) || /No matching values were found/iu.test(document.body.innerText);
   }, recipes, { timeout: BOUND });
   assertCurrent();
-  const noResults = page.getByText(/No matching values were found/iu);
   if (await noResults.count()) {
     await oneVisible(noResults, assertCurrent);
     if (await page.locator(recipes.receipt).count() || await page.locator(recipes.resultRows).count()) throw new Error("Process EID search has conflicting result states");
@@ -59,8 +61,10 @@ export async function readTransactionEmployeeOnPage(assertCurrent: () => void, p
   }
   if (await page.locator(recipes.receipt).count() && await page.locator(recipes.resultRows).count()) throw new Error("Process EID search has conflicting detail and list states");
   if (!await page.locator(recipes.receipt).count()) {
+    await ensureCompleteFindingList(assertCurrent, page);
     const rows = page.locator(recipes.resultRows).filter({ hasText: new RegExp(`\\b${transactionNumber}\\b`, "u") });
     if (await rows.count() !== 1) throw new Error("Process EID search has no unique exact transaction row");
+    assertCurrent();
     await rows.click();
     await page.locator(recipes.receipt).waitFor({ state: "visible", timeout: BOUND });
   }

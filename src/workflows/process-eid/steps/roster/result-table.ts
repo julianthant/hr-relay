@@ -1,3 +1,4 @@
+import { PROCESS_EID_RESULT_COLUMNS } from "../../../../models/workflows/process-eid/roster.js";
 import type { z } from "zod";
 import { ReadWorkbookResult } from "../../../../models/processing/workbooks/read-result.js";
 import type { ProcessEidResult } from "../../../../models/workflows/process-eid/result.js";
@@ -24,5 +25,5 @@ export function processEidResultTable(input: Pick<z.output<typeof ProcessEidResu
   for (const row of roster.skipped) rows.push({ id: `${row.sourceDigest}:${row.sheetId}:${row.rowId}`, values: [row.workbookId, row.workbookVersion,
     row.sheet, row.rowId, row.sourceOrder, "", "", "", row.reason, "", "", "", "", "", ""] });
   return ReadWorkbookResult.input.parse({ name: "Process EID results", table: { name: "Employee IDs", rowSubject: "record",
-    columns: ["Source workbook", "Version", "Worksheet", "Source row ID", "Source order", "Lived name", "Legal name", "Transaction", "Result", "UCPath name", "Name match", "Matched spelling", "Employee ID", "Approval status", "Effective date"], rows: rows.toSorted((left, right) => Number(left.values[4]) - Number(right.values[4])) } });
+    columns: [...PROCESS_EID_RESULT_COLUMNS], rows: rows.toSorted((left, right) => Number(left.values[4]) - Number(right.values[4])) } });
 }

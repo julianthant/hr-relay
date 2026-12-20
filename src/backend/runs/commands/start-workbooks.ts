@@ -32,6 +32,7 @@ function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureR
   const refreshed = captureReference({
     kind: "selected-source", typeId: requirement.id, keyFieldId: requirement.keyFieldId,
     fields: descriptor.requiredWorkbookFields, writableFields: requirement.writableFields,
+    ...(requirement.optionalFields === undefined ? {} : { optionalFields: requirement.optionalFields }),
     mode: requirement.mode, keys: "mode" in reference.request ? [] : reference.request.keys,
     libraryId: snapshot.libraryId, sheetId: worksheet.sheetId,
     expectedVersion: snapshot.version,
