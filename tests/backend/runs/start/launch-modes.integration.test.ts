@@ -5,8 +5,9 @@ import { LaunchModesSchema } from "../../../../src/models/dashboard/bootstrap.js
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { oneTimeWriteDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
-import { WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { WRITE_FIXTURE_EID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { childWriteRecoveryRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
+import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
 import { UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
@@ -65,6 +66,18 @@ it("rechecks a reviewed live plan against a newly held commit before enqueue", a
     assert.equal(result.message, hold.reason);
     assert.equal(h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy, undefined);
     assert.deepEqual(h.database.authority.runs.listByWorkflow(h.descriptor.id), []);
+    assert.deepEqual(h.queueRoots, []);
+  } finally { await h.dispose(); }
+});
+
+it("refuses a live parent before enqueue when its registered child is preview-only", async () => {
+  const parent = compileWorkflow({ ...childWriteRecoveryRoot.definition }).descriptor;
+  const child = candidate(hold);
+  const h = await sourceBoundHarness(parent, undefined, undefined, { childDescriptors: [child] });
+  try {
+    assert.throws(() => h.planner.plan({ workflowId: parent.id, submissions: [{ eid: WRITE_FIXTURE_EID }], dryRun: false }), { message: hold.reason });
+    assert.deepEqual(h.planIds.minted(), []);
+    assert.deepEqual(h.database.authority.runs.listByWorkflow(parent.id), []);
     assert.deepEqual(h.queueRoots, []);
   } finally { await h.dispose(); }
 });

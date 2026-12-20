@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, it } from "vitest";
+import { readableWorkflowDescriptor } from "../../../src/backend/app/registries/workflow-descriptors.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
 import { authenticateOnboardingRosterExecution } from "../../../src/backend/runs/workbooks.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
@@ -9,7 +10,7 @@ import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_FIELDS } from "../../../src/models/workflows/onboarding/roster.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
-import type { AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
+import { bindWorkflowDelegationTargets, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.js";
 import { createProfileFixtureSet } from "../../support/helpers/admission-fixture.js";
 import { createCommandKernelTestWorld } from "../../support/helpers/backend/command-kernel-harness.js";
@@ -28,7 +29,10 @@ afterEach(async () => {
 const first = "hire@example.test", second = "second@example.test";
 
 async function fixture(workflow: AnyWorkflowDescriptor = descriptor) {
-  const h = await world.createHarness(undefined, { descriptors: [workflow] });
+  const lookup = readableWorkflowDescriptor("i9-lookup");
+  assert.ok(lookup);
+  bindWorkflowDelegationTargets([workflow, lookup]);
+  const h = await world.createHarness(undefined, { descriptors: [workflow, lookup] });
   const repository = h.database.authority.workbooks;
   const library = createWorkbookLibraryService({ repository, clock: h.clock, sync: unexpectedWorkbookSync });
   const sheet = (id: string, rows: readonly (readonly [string, string, string])[]) => ({

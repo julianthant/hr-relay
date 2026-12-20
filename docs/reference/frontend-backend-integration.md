@@ -64,7 +64,8 @@ use existing components. Served Explorer timelines come from registered backend 
 | `preview-only` | `supportsDryRun: true`, `reason`, `stopPoint` | Display the explanation and actual stop point. Require an explicit dry run choice, including for a previous live selection or Rerun. |
 | `unverified` | `supportsDryRun` (boolean), `reason` | Block both modes. The boolean describes graph support only. |
 
-The producer emits the field for every served workflow. The wire schema permits omission in
+The producer emits the field for every served workflow. The explanation and stop point come from
+sealed repository task declarations or fixed Relay copy. The wire schema permits omission in
 older fixtures. Consumers must treat missing availability as unverified and reject malformed wire
 data. Start, Rerun (including one-click Rerun) and Intake must consult the current workflow's
 entry, independently of sample read-only access and environment readiness. They must send the

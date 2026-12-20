@@ -1,7 +1,7 @@
 
 import { z } from "zod";
 import { flow } from "../../../src/workflow-kit/flow.js";
-import { defineWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
+import { bindWorkflowDelegationTargets, defineWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { defineTaskContract } from "../../../src/models/task/task-contract.js";
 import { ContractFieldPathSchema } from "../../../src/models/task/task-contract.js";
 import type { ItemId } from "../../../src/rules/identity/ids.js";
@@ -226,3 +226,5 @@ export const fixtureChildDescriptor = defineWorkflowDescriptor({
     .step("probe", FixtureReadReceipt, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ eid: input.eid }) })
     .build({ schema: FixtureChildResult, dependsOn: ["probe"], derive: ({ outputs }) => ({ acknowledged: outputs.probe.present }) }),
 });
+
+bindWorkflowDelegationTargets([fixtureDescriptor, fixtureChildDescriptor]);
