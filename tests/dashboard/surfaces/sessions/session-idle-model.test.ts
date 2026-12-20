@@ -33,6 +33,15 @@ it('waits five minutes, refreshes only idle ready sessions, and rearms only afte
   schedule.confirm(request, IDLE_REFRESH_MS * 11);
   assert.deepEqual(schedule.view(IDLE_REFRESH_MS * 11), {});
 });
+it("never schedules idle refreshes for read-only sample workers", () => {
+  const schedule = new IdleSessionSchedule();
+  const data = sessionsSample("idle");
+  assert.ok(data.state === "ready");
+  schedule.sync({ ...data, readOnlyReason: "Sample dashboard is read-only." }, 0);
+  assert.deepEqual(schedule.countdowns(), {});
+  assert.deepEqual(schedule.due(IDLE_REFRESH_MS * 10, () => false), []);
+});
+
 it('removes the ring on use, and discards countdowns for replaced or unavailable browser sessions', () => {
   const schedule = new IdleSessionSchedule(); const idle = sessionsSample('idle'); assert(idle.state === 'ready');
   schedule.sync(idle, 0);
