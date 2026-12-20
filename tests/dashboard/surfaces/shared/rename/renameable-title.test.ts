@@ -57,11 +57,11 @@ describe("RenameableTitle", () => {
     assert.ok(abandoned, "double-click opens the name field");
     await view.type(abandoned, "Abandoned name");
     await view.draw(false);
-    assert.equal(view.input(), null);
+    assert.ok(view.input() === null);
     assert.equal(view.title()?.textContent, "Jordan");
     assert.deepEqual(view.renamed, []);
     await view.draw(true);
-    assert.equal(view.input(), null, "the editor stays closed after access returns");
+    assert.ok(view.input() === null, "the editor stays closed after access returns");
     assert.equal(document.activeElement === abandoned, false);
     await act(async () => {
       abandoned.blur();
@@ -117,7 +117,7 @@ describe("RenameableTitle", () => {
     assert.equal(field.value, "Jordan");
     await view.type(field, "  April contacts  ");
     await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-    assert.equal(view.input(), null);
+    assert.ok(view.input() === null);
     await act(async () => { field.blur(); });
     assert.deepEqual(view.renamed, ["April contacts"]);
   });
@@ -131,7 +131,7 @@ describe("RenameableTitle", () => {
     await view.type(field, "Ignored");
     await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     await act(async () => { field.blur(); });
-    assert.equal(view.input(), null);
+    assert.ok(view.input() === null);
     assert.deepEqual(view.renamed, []);
   });
 });
