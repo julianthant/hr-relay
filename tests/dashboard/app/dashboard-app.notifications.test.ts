@@ -169,7 +169,7 @@ it("announces a failed run read in the modal and retries the focused unread row"
   let reads = 0;
   const commands: unknown[] = [];
   const { host, targetButton } = await mountInbox(false, false, undefined, (path, respond, init) => {
-    if (path === "/api/v1/commands") commands.push(JSON.parse(String(init?.body)));
+    if (path === "/api/v1/commands") commands.push(init?.body);
     return path === `/api/v1/runs/${runId}` && ++reads === 1 ? failed.promise : respond();
   });
   const panel = notificationsDialog(); assert(panel);
@@ -182,8 +182,8 @@ it("announces a failed run read in the modal and retries the focused unread row"
   assert.equal(status.textContent, "");
   await act(async () => failed.resolve(Response.json({}, { status: 503 })));
   assert.equal(status.textContent, OPEN_ERROR);
-  assert.equal(panel.querySelector('[role="status"]'), status);
-  assert.equal(document.activeElement, targetButton);
+  assert.equal(panel.querySelector('[role="status"]') === status, true);
+  assert.equal(document.activeElement === targetButton, true);
   assert.equal(targetButton.closest("li")?.dataset.unread, "true");
   assert.equal(unread.checked, true);
   assert(host.closest('[aria-hidden="true"]'));
@@ -202,9 +202,12 @@ it("announces a failed run read in the modal and retries the focused unread row"
 
   await act(async () => targetButton.click());
   assert.equal(new URLSearchParams(location.search).get("run"), runId);
-  assert.equal(notificationsDialog(), null);
+  assert.equal(notificationsDialog() === null, true);
   assert.equal(document.body.textContent?.includes(OPEN_ERROR), false);
-  assert.deepEqual(commands.map(command => NotificationCommandRequestSchema.parse(command).type), ["notification-read"]);
+  assert.deepEqual(commands.map(body => {
+    if (typeof body !== "string") throw new Error("command body must be JSON text");
+    return NotificationCommandRequestSchema.parse(JSON.parse(body)).type;
+  }), ["notification-read"]);
 });
 
 it.each(["ready", "refused"])("ignores a late %s run read after Escape and reopening Notifications", async outcome => {
@@ -222,12 +225,12 @@ it.each(["ready", "refused"])("ignores a late %s run read after Escape and reope
   await act(async () => targetButton.click());
   assert.equal(reads, 1);
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  assert.equal(notificationsDialog(), null);
-  await vi.waitFor(() => assert.equal(document.activeElement, bell));
+  assert.equal(notificationsDialog() === null, true);
+  await vi.waitFor(() => assert.equal(document.activeElement === bell, true));
   await act(async () => bell.click());
   const panel = notificationsDialog(); assert(panel);
   await act(async () => held.resolve());
-  assert.equal(notificationsDialog(), panel);
+  assert.equal(notificationsDialog() === panel, true);
   assert.equal(document.body.textContent?.includes(OPEN_ERROR), false);
   assert.equal(new URLSearchParams(location.search).get("run"), null);
   assert.equal(writes, 0);
