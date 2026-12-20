@@ -61,7 +61,8 @@ function settledGateWire(
     resolvedBy: stored.resolvedBy,
     resolvedAt: stored.resolvedAt,
     revision: 2,
-    ...(answer === undefined || (gateId !== "review-work-study-date" && gateId !== ONBOARDING_WRITE_REVIEW_GATE && referenceComparisonForGate(gateId) === undefined) ? {} : { answer: answer(stored.commandId, { id: arm.value, label: arm.label }, stored.resolvedAt) }),
+    ...(answer === undefined || (gateId !== "review-work-study-date" && gateId !== ONBOARDING_WRITE_REVIEW_GATE && referenceComparisonForGate(gateId) === undefined)
+      ? {} : { answer: answer(stored.commandId, { id: arm.value, label: arm.label }, stored.resolvedAt) }),
   };
 }
 

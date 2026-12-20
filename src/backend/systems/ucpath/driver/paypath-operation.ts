@@ -141,7 +141,8 @@ function payPathHeader({ assertCurrent, reached, textOf, shown }: Controls) {
 }
 
 const stagedKey = (input: UcpathPayPathWorkStudyTarget) =>
-  JSON.stringify([input.emplRecord, input.verifiedOn, input.originalDate, input.emplId, input.expectedName, input.positionNumber, input.effectiveDate, input.positionChangeReason, input.positionPool, input.comments]);
+  JSON.stringify([input.emplRecord, input.verifiedOn, input.originalDate, input.emplId, input.expectedName, input.positionNumber,
+    input.effectiveDate, input.positionChangeReason, input.positionPool, input.comments]);
 
 async function openRecord(controls: Controls, emplId: UcpathPayPathWorkStudyTarget["emplId"]) {
   const { assertCurrent, page, reached, click, shown, shownWithin, alertShown, textOf } = controls;

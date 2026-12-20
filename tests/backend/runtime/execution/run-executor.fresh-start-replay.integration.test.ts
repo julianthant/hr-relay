@@ -130,7 +130,6 @@ const leaf = { id: plan1Leaf.descriptor.id, input: Plan1Input, result: Plan1Outp
 const policy = { onChildFailed: "fail-parent" as const, cascadeCancel: "cascade" as const,
   afterChildRetry: "resume-parent" as const, visibility: "inline" as const };
 
-/** source (checkpoint) → delegated lookup → dependent (checkpoint) → review gate. */
 function freshStartRoot(version: number) {
   return compileWorkflow(defineWorkflow({ version, id: "fixture-fresh-start-replay", code: "ffs", label: "Fresh start replay",
     icon: "Search", category: "operations", input: Plan1Input, canonicalInput: Plan1CanonicalInput, inputSubject: "eid",
@@ -225,19 +224,21 @@ async function assertFreshStart(f: Fixture, a: RunRecord) {
   assert.deepEqual(rowsOf(f, b), ["dependent", "source"], "B executed every checkpoint step itself");
   assert.deepEqual(f.observed, ["source:b", "b", "b", "dependent:b/b"], "source, both child reads and the dependent all ran again");
   assert.equal(f.database.authority.runs.listChildren(b.envelope.runId).length, 1, "the delegation was issued again");
-  // B resumes after the delegation yield by replaying its own source row, and nothing else.
   assert.deepEqual(replayedFrom(f, b), [["source", b.envelope.runId]]);
   const explained = explainTimeline(f, b).filter(entry => entry.disposition === "replayed-from-checkpoint");
   assert.deepEqual(explained.map(entry => entry.nodeId), ["source"]);
   assert.ok(explained.every(entry => entry.detail.startsWith(`checkpoint written by run ${b.envelope.runId} `)));
+  return b;
 }
 
 it("a plain Start after a Cancel replays no checkpoint of the cancelled run", async () => {
   const f = await fixture([1, 1]);
-  await assertFreshStart(f, await cancelledRunA(f));
+  const b = await assertFreshStart(f, await cancelledRunA(f));
+  const replay = f.database.authority.timelineEvents.page({ runId: b.envelope.runId })
+    .find(event => event.payload.kind === "checkpoint-replayed")?.payload;
+  assert.ok(replay?.kind === "checkpoint-replayed" && replay.claimGeneration > replay.checkpoint.claimGeneration);
 });
 
-// The root's version guard already refuses the older rows; the unchanged leaf child is where the replay bit.
 it("a plain Start under the next descriptor version replays no checkpoint of the older version, in the root or its child", async () => {
   const f = await fixture([1, 2]);
   const a = await cancelledRunA(f);
@@ -257,7 +258,6 @@ it("a plain Start re-issues a delegation whose earlier child did not finish done
   assert.equal(b.envelope.itemId, a.envelope.itemId);
   assert.equal(b.envelope.retryOf, undefined);
   assert.equal(b.lifecycle.state, "parked-gate");
-  // A failed without a Cancel, so its source row stays a valid ancestor; the undone delegation does not.
   assert.deepEqual(rowsOf(f, b), ["dependent"], "B replays A's source and executes the dependent itself");
   assert.equal(f.database.authority.runs.listChildren(b.envelope.runId).length, 1, "the delegation was issued again");
   assert.deepEqual(f.observed, ["b", "b", "dependent:b/b"], "the child reads and the dependent ran again; source did not");

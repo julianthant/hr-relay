@@ -43,7 +43,6 @@ afterEach(async () => {
   for (const root of world.roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
 
-/** The typed-proposal owner over the real start planner, with `plannedInputs` read from the stored `StartPlanRecord` as composition supplies it. */
 async function fixture({ useKernel = false, withRoster = false } = {}) {
   const served = DESCRIPTORS.filter(descriptor => ["person-lookup", "emergency-contact", "separations", "work-study"].includes(descriptor.id));
   const resolve = (id: string) => served.find(descriptor => descriptor.id === id);

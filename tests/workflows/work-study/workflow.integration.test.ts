@@ -9,10 +9,9 @@ import { buildRunDetail } from "../../../src/backend/runs/queries/run-detail.js"
 import { buildRunLogsWhole } from "../../../src/backend/runs/queries/run-logs.js";
 import { createWriteResolutionExecutor } from "../../../src/backend/runtime/writes/write-recovery.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
-import { requireCurrentPermanentKey } from "../../../src/backend/runtime/writes/write-sequencer/transaction-admission.js";
 import { UcpathSubmitPayPathWorkStudy } from "../../../src/models/systems/ucpath/submit-paypath-work-study.js";
 import { workStudyTarget } from "../../../src/rules/work-study/plan.js";
-import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
+import { createWriteSequencer, requireCurrentPermanentKey } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { workStudyDrivers } from "../../support/fixtures/work-study-drivers.js";
