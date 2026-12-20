@@ -910,7 +910,9 @@ to a storage worker. The worker inherits the runtime listener and waits for perm
 admitting the selected profile. Cancellation before permission stops the worker immediately.
 If cancellation arrives during admission, the dashboard waits for the worker to release the
 witness lock and report readiness, then sends only a cancellation. The dashboard verifies
-child closure in either case.
+child closure in either case. If the worker exits after the grant without proving readiness,
+the observer retains the unproved admission release, refuses further health writes and fails
+shutdown even when the child process has closed.
 The worker writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
 The observer waits for witness settlement and worker closure before advancing its sample.
 A lost reply leaves the outcome unknown. The observer does not retry the transaction.

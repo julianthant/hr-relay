@@ -12,14 +12,13 @@ import * as logs from "../../../../../src/backend/storage/events/log-writer.js";
 import { openDashboardLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
-import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
 import { chatGptFixture, completedOcrStream } from "../../../../support/helpers/chatgpt-account-fixtures.js";
+import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { notificationFirstPasses } from "../../../../support/helpers/dashboard/notification-first-passes.js";
 import { faultAuthoritySnapshot, assertHttpFaultOnly, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
 
-function traceHealthWorker(lifetime: Awaited<ReturnType<typeof createBoundProfileFixture>>["lifetime"]) {
-  const start = performance.now();
-  const mark = (phase: string) => console.info("OCR health worker", phase, Math.round(performance.now() - start), "ms");
+function traceHealthWorker(lifetime: Awaited<ReturnType<typeof createBoundProfileFixture>>["lifetime"], mark: (phase: string) => void) {
   const share = lifetime.share.bind(lifetime);
   return vi.spyOn(lifetime, "share").mockImplementation(child => {
     if (!child.spawnargs.some(arg => arg.endsWith("witness-write-worker.ts"))) return share(child);
@@ -39,9 +38,25 @@ function traceHealthWorker(lifetime: Awaited<ReturnType<typeof createBoundProfil
   });
 }
 
+it("traces the OCR health write after readiness without counting admission as a write", async () => {
+  const f = await openBoundDatabaseFixture("ocr-health-trace", systemClock, {
+    profileFixture: () => createBoundProfileFixture({ sharedMachine: true }),
+  });
+  try {
+    const phases: string[] = [];
+    using _trace = traceHealthWorker(f.profile.lifetime, phase => phases.push(phase));
+    const at = systemClock.now().toISOString();
+    await f.database.dashboard.writeNotificationHealth([
+      { concern: "disk-space", active: false, occurrence: 0, observedAt: at, createdAt: at, samples: [] },
+    ]);
+    assert.deepEqual(phases, ["fork", "ready", "send", "close"]);
+  } finally { await f.close(); }
+});
+
 it("the actual selected dashboard Test OCR uses its account, fixed page and shared reader without a workflow execution", async () => {
   const profile = await createBoundProfileFixture({ sharedMachine: true }), transport = await chatGptFixture(profile.admission);
-  using _trace = traceHealthWorker(profile.lifetime);
+  const start = performance.now();
+  using _trace = traceHealthWorker(profile.lifetime, phase => console.info("OCR health worker", phase, Math.round(performance.now() - start), "ms"));
   for (const file of ["package.json", "package-lock.json"]) copyFileSync(file, join(profile.workspace, file));
   const createAccount = accounts.createChatGptAccountService;
   let account: accounts.ChatGptAccountService | undefined, app: DashboardApp | undefined;
