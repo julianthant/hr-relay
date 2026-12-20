@@ -15,10 +15,10 @@ import { sendKeyChange, useDuoKeyList, withPending, type DuoKeysPort, type Pendi
 
 export interface AccountValues {
   readonly ucpathUsername?: string;
-  readonly name: string;
-  readonly initials: string;
-  readonly timekeeper: string;
-  readonly timekeeperInitials: string;
+  readonly name?: string;
+  readonly initials?: string;
+  readonly timekeeper?: string;
+  readonly timekeeperInitials?: string;
   readonly lastSignedInAt: string;
   readonly username?: string | undefined;
 }
@@ -61,10 +61,10 @@ export function AccountSettings({ page, username, ucpath, credentialsNotice, del
     toast({ key: `account-details-${title}`, tone: "danger", title: `${title} not saved` });
     return undefined;
   };
-  const details = (label: string, shown: string, request: (next: string) => ProfileDetailsChangeRequest, settingsPath?: string) => {
+  const details = (label: string, shown: string | undefined, request: (next: string) => ProfileDetailsChangeRequest, settingsPath?: string) => {
     const thing = label.toLowerCase();
-    const row = <PencilRow label={label} shown={shown} pencilLabel={`Edit ${thing}`} title={`Edit ${thing}`}
-      Form={EditTextDialog} formProps={{ label, value: shown, onSave: (next: string) => save(request(next), label) }} />;
+    const row = <PencilRow label={label} shown={shown ?? "Not set"} pencilLabel={`Edit ${thing}`} title={`Edit ${thing}`}
+      Form={EditTextDialog} formProps={{ label, value: shown ?? "", onSave: (next: string) => save(request(next), label) }} />;
     return settingsPath === undefined ? row : <div data-settings-path={settingsPath}>{row}</div>;
   };
   return <section className="settings-compact-page settings-account-page">

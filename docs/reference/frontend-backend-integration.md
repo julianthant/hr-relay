@@ -672,7 +672,9 @@ dashboard keeps it in the tab's session storage for draft state reads and onboar
 `readProfileSession` carries current server method states. The onboarding Duo start, confirm and
 exact-attempt cancel routes operate only on the issued operation and attempt; closing a setup popup
 preserves the draft. Whole-draft cancellation returns signed-out only after canonical custody and
-erasure proof. Neither Details, Duo completion nor entering Ready publishes a saved account.
+erasure proof. Confirmed cancellation clears the cached startup refusal, permitting the next
+uncredentialed state read to open a workspace. Failed or uncertain cancellation retains the refusal.
+Neither Details, Duo completion nor entering Ready publishes a saved account.
 
 The Ready Finish callback invokes `completeProfileOnboarding({operationId})`. Backend receipts for
 the security key, proved provider closure and explicit Finish precede

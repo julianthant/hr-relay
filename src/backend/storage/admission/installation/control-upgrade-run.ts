@@ -75,7 +75,7 @@ function prepareRun(ports: UpgradeRunPorts, receiver: UpgradeRunReceiver, plan: 
     const pending = hasIntent ? readControlUpgradeReceipt(intentPath) : undefined;
     const priorDocument = pending?.priorDocument ?? (current ? undefined : readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema));
     const profiles = (priorDocument ?? readRegistry()).profiles;
-    const runtimeAccess = profiles.some(row => (row.registration.onboardingCompletion === undefined && !row.registration.workspace))
+    const runtimeAccess = profiles.some(row => (row.registration.onboardingCompletion === undefined && !("workspace" in row.registration && row.registration.workspace)))
       ? "onboarding-incomplete" as const : "unchanged" as const;
     if (priorDocument === undefined) return { state: "current" as const, runtimeAccess, profileCount: profiles.length };
     if (pending === undefined) {

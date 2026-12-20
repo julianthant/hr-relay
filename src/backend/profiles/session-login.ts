@@ -182,7 +182,7 @@ function admitWithoutPassword(ctx: SessionContext, row: ProfileRegistryRow, at: 
   return admitExistingProfile(ctx, row, at);
 }
 
-function createWorkspace(ctx: SessionContext, at: string) {
+function createWorkspace(ctx: SessionContext, at: ReturnType<typeof IsoInstantSchema.parse>) {
   const pending = readOperations(ctx).filter(entry => entry.kind !== "logout" || entry.phase !== "complete");
   const [prior] = pending;
   if (ctx.registry.read().activeProfileId !== null || pending.length > 1 || prior !== undefined && (prior.kind !== "sign-up" || !prior.workspace)) {
