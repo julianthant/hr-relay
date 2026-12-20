@@ -69,7 +69,7 @@ function describeLeaf(path: string, schema: z.core.$ZodType): ProofShapeField {
 const structuredFields = new WeakSet<z.core.$ZodType>();
 
 export function structuredProofField<T extends z.ZodObject | z.ZodArray>(schema: T): T {
-  const marked = z.core.util.clone(schema);
+  const marked = z.core.util.clone<T>(schema);
   structuredFields.add(marked);
   return marked;
 }
