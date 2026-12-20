@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { afterEach, it, vi } from "vitest";
+import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
+import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.js";
+import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
+import type { DashboardEnvironment } from "../../../src/models/dashboard/environment.js";
+import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
+import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
+import { createFixtureBff } from "../../support/helpers/dashboard/served-fixtures/fixture-bff.js";
+import { servedLogsComposition } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
+import { serveNotificationList, serveReadyNotificationStatus, streamingRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
+import { assistantHistoryServer } from "../../support/helpers/dashboard/assistant-history-server.js";
+import { assistantOpen } from "../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
+
+const mounted = createDashboardAppMount();
+const INSTALLED = { kind: "installed", profile: "development" } as const;
+
+afterEach(async () => {
+  await mounted.dispose();
+  assistantOpen.set(false);
+  vi.restoreAllMocks();
+});
+
+async function mount(environment: () => Promise<DashboardEnvironment>, history?: ReturnType<typeof assistantHistoryServer>) {
+  const { app } = createFixtureBff();
+  const writes: string[] = [];
+  const fixture = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+    if (["POST", "DELETE", "PATCH", "PUT"].includes(init?.method ?? "GET")) {
+      writes.push(new URL(url).pathname);
+      return Response.json({ code: "FIXTURE_UNAVAILABLE" }, { status: 503 });
+    }
+    return app.request(url, init);
+  } });
+  const client = { ...fixture, ...(history === undefined ? {} : {
+    assistantHistory: history.client.assistantHistory, assistantConversation: history.client.assistantConversation,
+    assistantHistoryWrite: async () => {
+      writes.push("/api/v1/assistant/history");
+      throw new Error("unexpected sample history write");
+    },
+    assistantModelPreference: async () => ({ ...await fixture.assistantModelPreference!(), profileId: history.profileId }),
+  }), environment, subscribeDay(input: Parameters<typeof fixture.subscribeDay>[0]) {
+    input.onDay(DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId !== FIXTURE_IDS.runningRun ? row : { ...row, actions: [...row.actions, { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: row.rowRevision, intent: "neutral", placement: ["footer"], icon: "pause" }] }) }));
+    serveNotificationList(input.rows, [NotificationWireSchema.parse({ kind: "notification", notificationId: "00000000-0000-4000-8000-000000000111", actorId: "local-operator", channel: "ping", count: 1, publicationId: "a".repeat(64), trigger: "failed", readState: "unread", state: "unread", severity: "error", title: "Synthetic notice", occurredAt: "2026-08-03T17:00:00Z", revision: 1, context: { state: "available", subject: "Synthetic subject", workflow: "Person Lookup" }, sourceEvent: { state: "available", kind: "run-failed" }, link: { kind: "run", runId: FIXTURE_IDS.runningRun } })]);
+    serveReadyNotificationStatus(input.rows);
+    input.onState({ state: "live" });
+    return streamingRunPanel(input, fixture);
+  }, notificationTarget: async () => ({ kind: "run" as const, runId: FIXTURE_IDS.runningRun, day: FIXTURE_DAY_WIRE.day }) };
+  window.history.replaceState(null, "", `?day=${FIXTURE_DAY_WIRE.day}`);
+  await mounted.mountSurface(client, createElement(EnvironmentLabel, null, createElement(DashboardApp, { workflowComposition: served => {
+    const composition = servedLogsComposition(served);
+    return { ...composition, harness: { ...composition.harness, useInbox: undefined } };
+  } })));
+  await loadLazyPages();
+  await vi.waitFor(() => assert.ok(document.querySelector(`[data-demo-row-id="${FIXTURE_IDS.runningRun}"]`)));
+  return writes;
+}
+
+function button(label: string): HTMLButtonElement {
+  const node = [...document.querySelectorAll("button")].find(node => node.getAttribute("aria-label") === label || node.textContent?.trim() === label);
+  assert.ok(node, label);
+  return node;
+}
+
+async function click(node: HTMLElement) {
+  await act(async () => node.click());
+}
+
+it("keeps queue and notification navigation local in a sample with all writes blocked", async () => {
+  const writes = await mount(async () => ({ ...INSTALLED, scenario: "everyday" }));
+  const row = document.querySelector(`[data-demo-row-id="${FIXTURE_IDS.runningRun}"]`);
+  assert.ok(row);
+  const pause = row.querySelector<HTMLButtonElement>('button[aria-label="Pause"]');
+  assert.ok(pause);
+  assert.ok(pause.disabled);
+  await click(pause);
+  assert.match(document.body.textContent ?? "", /Sample dashboard is read-only/u);
+  const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]');
+  assert.ok(bell);
+  await click(bell);
+  for (const label of ["Mark all read", "Mark as read", "Clear notification", "Clear all"]) {
+    const control = button(label);
+    assert.ok(control.disabled, label);
+    await click(control);
+  }
+  const notice = document.querySelector<HTMLButtonElement>("button.notice-main");
+  assert.ok(notice);
+  assert.equal(notice.disabled, false);
+  await click(notice);
+  await vi.waitFor(() => assert.match(window.location.search, new RegExp(FIXTURE_IDS.runningRun)));
+  assert.deepEqual(writes, []);
+});
+
+it("leaves queue controls blocked until an installed environment recovers", async () => {
+  const pending = Promise.withResolvers<DashboardEnvironment>();
+  let reads = 0;
+  const writes = await mount(() => ++reads === 1 ? pending.promise : Promise.resolve(INSTALLED));
+  const pause = () => {
+    const node = document.querySelector<HTMLButtonElement>(`[data-demo-row-id="${FIXTURE_IDS.runningRun}"] button[aria-label="Pause"]`);
+    assert.ok(node);
+    return node;
+  };
+  assert.ok(pause().disabled);
+  assert.equal(writes.length, 0);
+  await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
+  assert.ok(pause().disabled);
+  const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
+  assert.ok(alert);
+  const retry = alert.querySelector<HTMLButtonElement>("button");
+  assert.ok(retry);
+  await click(retry);
+  await vi.waitFor(() => assert.equal(pause().disabled, false));
+  await click(pause());
+  await vi.waitFor(() => assert.ok(writes.some(path => path.includes("command"))));
+});
+
+it("keeps existing Assistant history navigable without creating, selecting or editing durable history", async () => {
+  const history = assistantHistoryServer();
+  try {
+    const first = "11111111-1111-4111-8111-111111111111";
+    const second = "22222222-2222-4222-8222-222222222222";
+    await history.client.assistantHistoryWrite({ operation: "create", conversationId: first, title: "Synthetic first chat" });
+    await history.client.assistantHistoryWrite({ operation: "create", conversationId: second, title: "Synthetic second chat" });
+    const before = await history.client.assistantHistory();
+    const writes = await mount(async () => ({ ...INSTALLED, scenario: "everyday" }), history);
+    const launcher = document.querySelector<HTMLButtonElement>("[data-assistant-launcher]");
+    assert.ok(launcher);
+    await click(launcher);
+    await vi.waitFor(() => assert.ok(document.querySelector("#hub-panel-assistant textarea")));
+    assert.ok(button("New chat").disabled);
+    const composer = document.querySelector<HTMLTextAreaElement>("#hub-panel-assistant textarea");
+    assert.ok(composer?.disabled);
+    assert.match(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /Sample dashboard is read-only/u);
+    assert.ok(button("View connection settings"));
+    await click(button("History"));
+    const row = [...document.querySelectorAll<HTMLButtonElement>(".hub-chat-open")].find(node => node.textContent?.includes("Synthetic first chat"));
+    assert.ok(row);
+    assert.ok(button("Rename chat Synthetic first chat").disabled);
+    assert.ok(button("Delete chat Synthetic first chat").disabled);
+    await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    await click(row);
+    await vi.waitFor(() => assert.equal(document.querySelector(".hub-chat-title")?.textContent, "Synthetic first chat"));
+    assert.deepEqual(await history.client.assistantHistory(), before);
+    assert.deepEqual(writes, []);
+  } finally {
+    history.close();
+  }
+});
