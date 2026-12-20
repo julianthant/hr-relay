@@ -70,7 +70,7 @@ it("retries a failed member through the kernel and preserves its captured row bi
   await f.execute(run);
   assert.ok(f.database.authority.failures.listByRun(run.envelope.runId).length);
   const retried = f.retry(run);
-  assert.ok(retried.state === "applied" || retried.state === "applied-already");
+  assert.ok(retried.state === "applied" || retried.state === "already-applied");
   const replacement = appliedRunIds(retried).map(id => f.database.authority.runs.get(id)).find(candidate => candidate?.envelope.retryOf === run.envelope.runId);
   assert.ok(replacement);
   await f.execute(replacement);
@@ -85,7 +85,7 @@ it("cancels a queued roster through the kernel before any browser acquisition", 
   const f = await fixture();
   const run = f.start({ source: "roster" }, [f.sheet]);
   const cancelled = f.cancel(run);
-  assert.ok(cancelled.state === "applied" || cancelled.state === "applied-already");
+  assert.ok(cancelled.state === "applied" || cancelled.state === "already-applied");
   assert.equal(f.reads(), 0);
   assert.equal(f.sessions.opens(), 0);
 });

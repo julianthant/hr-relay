@@ -4,7 +4,7 @@ import { defineTask } from "../../../workflow-kit/task.js";
 
 export const matchEmployeeTask = defineTask(MatchProcessEidEmployee, {
   sessions: [],
-  run({ input: { row, lookup }, ctx }) {
+  async run({ input: { row, lookup }, ctx }) {
     ctx.signal.throwIfAborted();
     if (lookup.transactionNumber !== row.transactionNumber) return ctx.fail("PROCESS_EID_TRANSACTION_UNREADABLE", "UCPath returned a different transaction. No employee ID was assigned.");
     if (lookup.state === "not-found") {

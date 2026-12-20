@@ -7,7 +7,7 @@ export const processEidLookup = TransactionEmployeeResult.parse({ state: "found"
 export function processEidReference(options: { legal?: boolean; eid?: string; duplicate?: boolean } = {}) {
   const fields = ["livedName", "transactionNumber", "eid", ...(options.legal === false ? [] : ["fullName"])];
   const row = (rowId: string, values: Record<string, string>) => ({ key: `fixture-sheet#${rowId}`, state: "matched", matches: [{ sheetId: "fixture-sheet", rowId, values }] });
-  const name = options.legal === false ? {} : { fullName: "Jordan Legalname" };
+  const name: Record<string, string> = options.legal === false ? {} : { fullName: "Jordan Legalname" };
   const rows = [row("fixture-row", { livedName: "Jordan Sampleworker", transactionNumber: "T009000001", eid: options.eid ?? "Pending", ...name }),
     ...(options.duplicate ? [row("assigned-row", { livedName: "Another Person", transactionNumber: "T009000001", eid: "10000002", ...name })] : [])];
   return bindRunWorkbookReference({ typeId: "process-eid-roster", libraryId: "fixture-library", sheetId: "fixture-sheet", expectedVersion: 1, mode: "all", fields }, {

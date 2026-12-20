@@ -2,7 +2,7 @@ import { ReadProcessEidRoster } from "../../../models/workflows/process-eid/read
 import { defineTask } from "../../../workflow-kit/task.js";
 export const readRosterTask = defineTask(ReadProcessEidRoster, {
   sessions: [],
-  run({ input, ctx }) { ctx.signal.throwIfAborted();
+  async run({ input, ctx }) { ctx.signal.throwIfAborted();
     ctx.recordData(Object.entries(input.roster).map(([field, value]) => ({ direction: "read" as const, field, value })));
     return input.roster; },
 });

@@ -34,27 +34,27 @@ it.each(["found", "pending", "not-found"] as const)("retains exact row identity 
   expect(result).toMatchObject({ state, row: processEidRow, emplId: state === "found" ? "10000001" : null });
 });
 
-it("process-eid/mismatch — withholds mismatched names and rejects duplicate rows before UCPath", () => {
+it("process-eid/mismatch — withholds mismatched names and rejects duplicate rows before UCPath", async () => {
   const input = matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup: { ...processEidLookup, ucpathName: "Unrelated Differentperson" } });
-  expect(() => matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toThrow(/PROCESS_EID_NAME_MISMATCH/u);
-  expect(() => verifyRowTask.impl.run({ input: { ...processEidRow, conflictRows: [8] }, ctx: processEidContext() })).toThrow(/PROCESS_EID_ROSTER_CONFLICT/u);
+  await expect(matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).rejects.toThrow(/PROCESS_EID_NAME_MISMATCH/u);
+  await expect(verifyRowTask.impl.run({ input: { ...processEidRow, conflictRows: [8] }, ctx: processEidContext() })).rejects.toThrow(/PROCESS_EID_ROSTER_CONFLICT/u);
 });
 
-it("propagates cancellation without a lookup outcome", () => {
+it("propagates cancellation without a lookup outcome", async () => {
   const controller = new AbortController(); controller.abort(new Error("cancelled"));
-  expect(() => verifyRowTask.impl.run({ input: processEidRow, ctx: processEidContext(controller.signal) })).toThrow(/cancelled/u);
+  await expect(verifyRowTask.impl.run({ input: processEidRow, ctx: processEidContext(controller.signal) })).rejects.toThrow(/cancelled/u);
 });
 
-it("process-eid/duplicate — refuses a repeated transaction before any browser read", () => {
-  expect(() => verifyRowTask.impl.run({ input: { ...processEidRow, conflictRows: [2] }, ctx: processEidContext() })).toThrow(/PROCESS_EID_ROSTER_CONFLICT/u);
+it("process-eid/duplicate — refuses a repeated transaction before any browser read", async () => {
+  await expect(verifyRowTask.impl.run({ input: { ...processEidRow, conflictRows: [2] }, ctx: processEidContext() })).rejects.toThrow(/PROCESS_EID_ROSTER_CONFLICT/u);
 });
 it("process-eid/match — prefers the exact legal spelling over a similar lived name", async () => {
   const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName: "Jordan Stone", legalName: "Jordan Stoney" }, lookup: { ...processEidLookup, ucpathName: "Jordan Stoney" } });
   expect(await matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toMatchObject({ nameMatch: "same", matchedAgainst: "legal" });
 });
-it("process-eid/transaction — refuses a different transaction even when its person matches", () => {
+it("process-eid/transaction — refuses a different transaction even when its person matches", async () => {
   const input = matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup: { ...processEidLookup, transactionNumber: "T009000002" } });
-  expect(() => matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toThrow(/PROCESS_EID_TRANSACTION_UNREADABLE/u);
+  await expect(matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).rejects.toThrow(/PROCESS_EID_TRANSACTION_UNREADABLE/u);
 });
 
 it("publishes a separate result workbook with no ID for failed rows and preserves captured identities", async () => {
