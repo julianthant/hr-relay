@@ -384,8 +384,9 @@ it('announces a safe open error, focuses Retry and returns to the row after reco
   wiring.live = true;
   const { client } = sheetsStoryServer();
   const cause = new DashboardClientError({ kind: 'http', status: 503, message: '/private/synthetic-workbook read failed' });
-  const workbookOpen = vi.fn(client.workbookOpen).mockRejectedValueOnce(cause);
-  await render({ ...client, workbookOpen });
+  const served = { ...client };
+  const workbookOpen = vi.spyOn(served, 'workbookOpen').mockRejectedValueOnce(cause);
+  await render(served);
   await enterRow();
   await vi.waitFor(() => assert.match(host.querySelector('[role="alert"]')?.textContent ?? '', /This spreadsheet couldn't be opened\./u));
   assert.doesNotMatch(host.textContent ?? '', /private|synthetic-workbook/u);
@@ -408,13 +409,13 @@ it('announces a safe open error, focuses Retry and returns to the row after reco
 it('keeps worksheet selection and reads across access changes without dispatching sample edits', async () => {
   wiring.live = true;
   const { client } = sheetsStoryServer();
-  const workbookOpen = vi.fn(client.workbookOpen);
-  const workbookLibraryAction = vi.fn(client.workbookLibraryAction);
-  const workbookImport = vi.fn(client.workbookImport);
-  const workbookCopyMapping = vi.fn(client.workbookCopyMapping);
-  const workbookSave = vi.fn(client.workbookSave);
-  const workbookClone = vi.fn(client.workbookClone);
-  const served = { ...client, workbookOpen, workbookLibraryAction, workbookImport, workbookCopyMapping, workbookSave, workbookClone };
+  const served = { ...client };
+  const workbookOpen = vi.spyOn(served, 'workbookOpen');
+  const workbookLibraryAction = vi.spyOn(served, 'workbookLibraryAction');
+  const workbookImport = vi.spyOn(served, 'workbookImport');
+  const workbookCopyMapping = vi.spyOn(served, 'workbookCopyMapping');
+  const workbookSave = vi.spyOn(served, 'workbookSave');
+  const workbookClone = vi.spyOn(served, 'workbookClone');
   await render(served);
   await enterRow();
   await readyPreview();
@@ -491,13 +492,14 @@ it.each([false, true])('focuses Retry on a failed sample pointer open unless Bac
 it('keeps a sample library readable from the start without sending writes', async () => {
   wiring.live = true;
   const { client } = sheetsStoryServer();
-  const workbookOpen = vi.fn(client.workbookOpen);
-  const workbookLibraryAction = vi.fn(client.workbookLibraryAction);
-  const workbookImport = vi.fn(client.workbookImport);
-  const workbookCopyMapping = vi.fn(client.workbookCopyMapping);
-  const workbookSave = vi.fn(client.workbookSave);
-  const workbookClone = vi.fn(client.workbookClone);
-  await render({ ...client, workbookOpen, workbookLibraryAction, workbookImport, workbookCopyMapping, workbookSave, workbookClone }, 'sample');
+  const served = { ...client };
+  const workbookOpen = vi.spyOn(served, 'workbookOpen');
+  const workbookLibraryAction = vi.spyOn(served, 'workbookLibraryAction');
+  const workbookImport = vi.spyOn(served, 'workbookImport');
+  const workbookCopyMapping = vi.spyOn(served, 'workbookCopyMapping');
+  const workbookSave = vi.spyOn(served, 'workbookSave');
+  const workbookClone = vi.spyOn(served, 'workbookClone');
+  await render(served, 'sample');
   await readyLibrary();
   assert.match(host.textContent ?? '', /Sample dashboard is read-only/u);
   assert.equal(host.querySelector('input[type="file"], button[aria-label^="Pin "], button[aria-label^="Unpin "], button[aria-label^="Add a tag"], a[href]') === null, true);
