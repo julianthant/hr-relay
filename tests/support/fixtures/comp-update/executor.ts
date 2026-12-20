@@ -12,7 +12,7 @@ import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mut
 import { CompensationSourceSchema, CompensationStagedSchema, CompensationProofSchema, COMPENSATION_STAGED, type CompensationTarget } from "../../../../src/models/ui/ucpath-compensation.js";
 import { COMP_JOB, COMP_HISTORY } from "./job-history.js";
 
-export function compensationExecutorFixture(options: { noJob?: boolean; noHours?: boolean; oldClockIn?: boolean; afterSubmit?: "lost" | "missing" | "wrong-detail" | "verify-wrong-detail"; cancelled?: boolean; initialAbsence?: boolean } = {}) {
+export function compensationExecutorFixture(options: { noJob?: boolean; noHours?: boolean; oldClockIn?: boolean; afterSubmit?: "lost" | "missing" | "wrong-detail" | "verify-wrong-detail"; cancelled?: boolean; initialAbsence?: boolean; staleAbsence?: boolean; recoverPositive?: boolean } = {}) {
   const events: string[] = [];
   let historyStart = "04/01/2026", positionNumber = "40012345", saved: CompensationTarget | undefined;
   let receiptReads = 0;
@@ -26,6 +26,8 @@ export function compensationExecutorFixture(options: { noJob?: boolean; noHours?
     },
     async probeCompensation() {
       events.push("probe");
+      if (options.recoverPositive === true && saved !== undefined) return { state: "filed" as const, proof: CompensationProofSchema.parse({ ...saved,
+        kind: "ucpath-paypath-compensation", transactionId: "P1234567", workflowStatus: "Submitted", requestStatus: "Pending Approval", source: "paypath-linked-saved-detail-read" }), observedAt: now };
       return { state: "new" as const, observedAt: now };
     },
     async stageCompensation(target: CompensationTarget) {
@@ -50,24 +52,27 @@ export function compensationExecutorFixture(options: { noJob?: boolean; noHours?
         source: "paypath-linked-saved-detail-read" }), observedAt: now };
     },
   };
+  return { ucpath, kronos: compensationKronosFixture(options, events, now), events, stores: compensationSyntheticStore(options.initialAbsence !== false, events, now, options.staleAbsence === true),
+    changeDate: () => { historyStart = "04/02/2026"; }, changePosition: () => { positionNumber = "40012346"; },
+  };
+}
+
+function compensationKronosFixture(options: { noHours?: boolean; oldClockIn?: boolean }, events: string[], now: string) {
   const unavailable = async (): Promise<never> => { throw new Error("This fixture only reads compensation work history"); };
-  const kronos = {
+  return {
     system: "new-kronos" as const, searchEmployee: unavailable, readSeparationTimecard: unavailable,
     async readCompensationWorkHistory(input: Readonly<{ emplId: string; expectedName: string; rangeStart: string; rangeEnd: string }>) {
       events.push("timecard");
       return { ...input, lastDateWorked: options.noHours ? null : "08/03/2026", lastClockInDate: options.oldClockIn ? "07/31/2026" : "08/03/2026", complete: true as const, observedAt: now };
     },
   };
-  return { ucpath, kronos, events, stores: compensationSyntheticStore(options.initialAbsence !== false, events, now),
-    changeDate: () => { historyStart = "04/02/2026"; }, changePosition: () => { positionNumber = "40012346"; },
-  };
 }
 
-function compensationSyntheticStore(firstAbsence: boolean, events: string[], observedAt: string) {
+function compensationSyntheticStore(firstAbsence: boolean, events: string[], observedAt: string, staleAbsence: boolean) {
   const match = defineTask(ucpathDriver, matchCompensationTask.contract, {
     sessions: matchCompensationTask.impl.sessions,
     async run({ input, ctx }) {
-      if (!firstAbsence || events.includes("submit")) return matchCompensationTask.impl.run({ input, ctx });
+      if (!firstAbsence && !(staleAbsence && events.includes("submit"))) return matchCompensationTask.impl.run({ input, ctx });
       firstAbsence = false;
       events.push("synthetic-independent-absence");
       return CompensationVerdictSchema.parse({ state: "absent", evidence: {

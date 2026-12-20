@@ -4,7 +4,7 @@ import type { CompensationControls } from "./compensation-controls.js";
 import { assertCompensationIdentity, compensationTransactionId } from "./compensation-controls.js";
 import { COMPENSATION_UI as ui } from "./compensation-ui-registry.js";
 
-export async function compensationDate(controls: CompensationControls, expected: string) {
+async function compensationDate(controls: CompensationControls, expected: string) {
   const frame = ui.frame(controls.page), date = ui.effectiveDate(frame);
   const actual = await date.isVisible() ? await controls.value(date)
     : /^\s*Effective Date:\s*(\d{2}\/\d{2}\/\d{4})\b/mu.exec(await controls.text(ui.body(frame)))?.[1];

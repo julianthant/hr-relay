@@ -10,10 +10,13 @@ import { registration } from "../../../src/workflows/comp-update/index.js";
 it("compiles the complete compensation workflow and its three ordered step proofs", () => {
   assert.equal(compileWorkflow(compensationWorkflow).descriptor.id, "comp-update");
   assert.equal(registration.proofs.length, 3);
-  for (const proof of registration.proofs) { assert.ok(compileWorkflow(proof.definition).descriptor.id.startsWith("comp-update-")); }
+  assert.ok(compileWorkflow(registration.proofs[0].definition).descriptor.id.startsWith("comp-update-"));
+  assert.ok(compileWorkflow(registration.proofs[1].definition).descriptor.id.startsWith("comp-update-"));
+  assert.ok(compileWorkflow(registration.proofs[2].definition).descriptor.id.startsWith("comp-update-"));
 });
 
 it("extends the single UCPath declaration for every compensation task and forbids repeated raises", () => {
   for (const task of Object.values(compensationTasks)) assert.strictEqual(task.driver, ucpathDriver);
   assert.equal(UcpathSubmitCompensation.writeSafety.idempotency.repeat, "forbidden");
+  assert.equal(UcpathSubmitCompensation.writeSafety.idempotency.recoveryAbsence.kind, "unprovable");
 });

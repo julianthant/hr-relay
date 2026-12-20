@@ -12,6 +12,6 @@ export const UcpathSubmitCompensation = defineTaskContract({ id: taskId("ucpath/
     proofSchema: CompensationProofSchema, proofFromOutput: (value: z.output<typeof output>) => value.receipt,
     proofFromPresentProbe: ({ proof }: { proof: CompensationProof }) => proof, outputFromProof: (proof: CompensationProof) => ({ receipt: proof }) },
   idempotency: { repeat: "forbidden", key: compensationKey, probe: { taskId: TaskIdSchema.parse("ucpath/match-compensation"), effect: "read" },
-    recoveryAbsence: { kind: "operator-only", reason: "A lost compensation submit requires exact PayPath reconciliation; absence never permits an automatic second click" } } },
+    recoveryAbsence: { kind: "unprovable", reason: "A NEW PayPath form cannot prove absence of a prior compensation submission; an independent linked saved-detail read is required" } } },
   example: { receipt: compensationProofExample },
 });

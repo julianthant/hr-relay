@@ -9,7 +9,8 @@ async function workedDateVisible(visit: KronosVisit, month: number, day: number)
     if (!(viewport instanceof HTMLElement)) return false;
     const visible = viewport.getBoundingClientRect();
     return [...viewport.querySelectorAll('[role="row"]')].some(row => {
-      const match = /(?:^|\s)(\d{1,2})\/(\d{1,2})(?:\s|$)/u.exec((row.textContent ?? "").replace(/\s+/gu, " ").trim());
+      if (row.textContent === null) throw new Error("Compensation worked-date row is unreadable");
+      const match = /(?:^|\s)(\d{1,2})\/(\d{1,2})(?:\s|$)/u.exec(row.textContent.replace(/\s+/gu, " ").trim());
       const rect = row.getBoundingClientRect();
       return match !== null && Number(match[1]) === month && Number(match[2]) === day && rect.top >= visible.top && rect.bottom <= visible.bottom;
     });
@@ -28,7 +29,8 @@ export async function revealCompensationWorkedDate(visit: KronosVisit, date: str
       if (!(dateViewport instanceof HTMLElement) || !(dataViewport instanceof HTMLElement) || viewports.length < 2) throw new Error("Compensation timecard viewports are unavailable");
       const rows = [...dateViewport.querySelectorAll('[role="row"]')];
       const matches = rows.filter(row => {
-        const match = /(?:^|\s)(\d{1,2})\/(\d{1,2})(?:\s|$)/u.exec((row.textContent ?? "").replace(/\s+/gu, " ").trim());
+        if (row.textContent === null) throw new Error("Compensation worked-date row is unreadable");
+        const match = /(?:^|\s)(\d{1,2})\/(\d{1,2})(?:\s|$)/u.exec(row.textContent.replace(/\s+/gu, " ").trim());
         return match !== null && Number(match[1]) === month && Number(match[2]) === day;
       });
       if (matches.length > 1) throw new Error("Compensation worked-date row is ambiguous");

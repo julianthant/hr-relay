@@ -1,16 +1,11 @@
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "./error-catalog.js";
 
-/**
- * Workbook storage faults a workflow's spreadsheet save can raise. The operator cannot act on them in a review spec, so the
- * Explorer leaves them to its unlisted-failure line instead of repeating them under every spreadsheet step.
- */
 const UNLISTED_STORAGE_FAILURES: ReadonlySet<ErrorCatalogCode> = new Set<ErrorCatalogCode>([
   "WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE", "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE",
   "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT",
   "WORKBOOK_PROVIDER_UNAVAILABLE",
 ]);
 
-/** A few words naming what happened, shown as a failure outcome's label; the catalog sentence describes it. */
 const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   ADDRESS_CHOICE_UNRESOLVED: "Contact address not chosen",
   AMBIGUOUS_ACTION_LIST_MATCH: "Several Action List matches",
@@ -18,6 +13,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   BLANK_TERMINATION_TYPE: "Termination type blank",
   BROWSER_SCREENSHOT_CAPTURE_FAILED: "Screenshot not saved",
   COMMENTS_CHANGED_SINCE_READ: "Kuali comments changed",
+  COMPENSATION_RECONCILE_REQUIRED: "Compensation target differs",
   CONCURRENT_ACTIVE_EMPLOYMENTS: "Several active jobs",
   CONTACT_APPROVED_FIELDS_INVALID: "Approved contact incomplete",
   CONTACT_APPROVED_PLAN_CONFLICT: "Approved contacts conflict",
@@ -147,13 +143,11 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   UNREADABLE_PDF: "PDF unreadable",
 };
 
-/** Whether a failure code is left to the Explorer's unlisted-failure line. */
 export function isUnlistedStorageFailure(code: string): boolean {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   return registered.success && UNLISTED_STORAGE_FAILURES.has(registered.data);
 }
 
-/** The short label of a failure outcome, or `undefined` when its code has none. */
 export function operatorFailureLabel(code: string): string | undefined {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   return registered.success ? FAILURE_LABELS[registered.data] : undefined;

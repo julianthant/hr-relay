@@ -36,6 +36,7 @@ interface ChildOptions {
     ocrProviderAvailable?: () => boolean;
     diagnostics?: Parameters<typeof createDurableChildRunExecutor>[0]["diagnostics"];
     resolveParkedWrites?: boolean;
+    resolutionDescriptor?: AnyWorkflowDescriptor;
     workerRuntime?: (lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption;
     resources?(reader: Pick<RunRecordService, "read">, run: RunRecord): Pick<RunExecutorDependencies, "providers" | "artifactProjector" | "taskNotes"> }>;
 }
@@ -60,7 +61,8 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
     },
     descriptors: { resolve }, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
     intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: options?.resolveParkedWrites === true
-      ? createWriteResolutionExecutor({ continuation: runContinuationPort(lifecycle), descriptors: { resolve }, ids: deps.ids })
+      ? createWriteResolutionExecutor({ continuation: runContinuationPort(lifecycle),
+        descriptors: { resolve: id => options.resolutionDescriptor?.id === id ? options.resolutionDescriptor : resolve(id) }, ids: deps.ids })
       : { recheck: unused, resolveAbsent: unused },
     workerRuntime: options?.workerRuntime?.(lifecycle) ?? { pool: unusedWorkerPool(unused) } });
   const childRuns = createDurableChildRunExecutor({ authority: database,
