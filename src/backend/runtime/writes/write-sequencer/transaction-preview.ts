@@ -15,6 +15,7 @@ import type { z } from "zod";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
+import { requireMatchingRetainedProof } from "./settled-write-reuse.js";
 import { requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import { authorityReason } from "./write-failure.js";
@@ -134,9 +135,13 @@ function presentFromProbe(
   return presentFromProof(completion, commitContract, Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
 }
 
-function refusePendingPreview(state: PreviewState): void {
+function refuseUnsafePreview(state: PreviewState): void {
   const { context, node, keyDigest, durable } = state;
   if (durable === undefined) return;
+  if (state.source !== undefined && state.commitContract.writeSafety.matchesRetainedProof !== undefined
+    && (durable.status === "committed" || durable.status === "observed-present")) {
+    throw new TaskError(state.commitContract.id, "capability-unavailable", "Rerun cannot repeat a one-time transaction. Check the original receipt.");
+  }
   if (durable.status === "attempting") {
     throw new Error(
       `preview of "${node.id}" found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} mid-submit under run `
@@ -167,6 +172,7 @@ async function previewFromDurable(
     );
   }
   const settled = presentFromProof(state.completion, commitContract, stored.value);
+  requireMatchingRetainedProof(state, durable, settled.proof);
   if (requiresI9ReuseProof(commitContract.id)) await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
   await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable });
   return TransactionDryRunPreviewSchema.parse({
@@ -348,7 +354,7 @@ export async function executeTransactionPreview(
   const input = bindPreviewInput(context);
   const state = readPreviewState(deps, services, input);
   const { source, durable, usesSamples, node, envelope } = state;
-  refusePendingPreview(state);
+  refuseUnsafePreview(state);
   if (source === undefined && (durable?.status === "committed" || durable?.status === "observed-present")) {
     return previewFromDurable(deps, services, state, durable);
   }

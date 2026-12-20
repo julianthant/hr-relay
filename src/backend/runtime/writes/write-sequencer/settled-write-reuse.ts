@@ -35,6 +35,17 @@ type CheckpointReplayInput = ReuseInput & Readonly<{
   keyDigest: string;
 }>;
 
+export function requireMatchingRetainedProof(
+  { commitContract, commitInput }: Pick<ReuseInput, "commitContract" | "commitInput">,
+  durable: WriteIntentRecord,
+  proof: unknown,
+): void {
+  const matches = commitContract.writeSafety.matchesRetainedProof;
+  if (matches !== undefined && (durable.taskId !== commitContract.id || Reflect.apply(matches, undefined, [commitInput, proof]) !== true)) {
+    throw new Error(`${commitContract.id} retained proof does not match the current request`);
+  }
+}
+
 async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, input: RetainedEffectInput): Promise<unknown> {
   const { context, commitContract, commitInput, durable } = input;
   const completion = commitContract.writeSafety.completion;
@@ -54,6 +65,7 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
     );
   }
   const proof = completion.proofSchema.parse(stored.value);
+  requireMatchingRetainedProof(input, durable, proof);
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
   if (requiresI9ReuseProof(commitContract.id)) await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
@@ -125,10 +137,10 @@ function assertNoCheckpointDrift(
 
 function replayCheckpoint(
   deps: ReuseDeps,
-  context: WriteSequencerContext,
-  commitContract: AnyCommitTaskContract,
-  stored: RunCheckpointRecord,
+  input: CheckpointReplayInput,
+  intent: WriteIntentRecord,
 ): unknown {
+  const { context, commitContract, stored } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
   const outcome = TransactionOutcomeSchema.parse(stored.output.value);
   const completion = commitContract.writeSafety.completion;
@@ -142,7 +154,12 @@ function replayCheckpoint(
     throw new Error(`transaction node "${context.node.id}" stored output is bound to a different output schema; refusing to replay`);
   }
   const proof = completion.proofSchema.parse(outcome.proof.value);
+  requireMatchingRetainedProof(input, intent, proof);
   const output = commitContract.output.parse(outcome.output.value);
+  if (commitContract.writeSafety.matchesRetainedProof !== undefined
+    && canonicalJsonStringify(output) !== canonicalJsonStringify(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])))) {
+    throw new Error(`${commitContract.id} checkpoint output disagrees with the retained proof`);
+  }
   return {
     disposition: outcome.disposition,
     proofSource: outcome.proofSource,
@@ -160,7 +177,7 @@ async function replaySettledCheckpoint(deps: ReuseDeps, services: ReuseServices,
   if (stored.runId !== envelope.runId && envelope.continuation === undefined && envelope.retryOf === undefined) {
     await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable: intent });
   }
-  return replayCheckpoint(deps, context, commitContract, stored);
+  return replayCheckpoint(deps, input, intent);
 }
 
 export function createSettledWriteReuse(deps: ReuseDeps, services: ReuseServices) {

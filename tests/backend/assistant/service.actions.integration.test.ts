@@ -139,13 +139,21 @@ const propose = (w: Awaited<ReturnType<typeof world>>, chat = w.create()) => {
 const yesIn = (w: Awaited<ReturnType<typeof world>>, chat: ReturnType<typeof randomUUID>, text = "yes") => w.request(chat, text);
 
 it("replies with the proposal parts and leaves the chat's proposal open, returning only the awaiting-yes output to the model", async () => {
-  const w = await world(); try {
+  const w = await world();
+  try {
     const { chat, sent } = propose(w), reply = answered(await sent), open = w.typed().owner.open(chat);
-    assert.ok(open); assert.equal(w.counts().posts, 2);
-    const kinds = reply.parts.map(part => part.kind); assert.ok(kinds.includes("bullets"));
-    const json = JSON.stringify(reply.parts); assert.ok(json.includes('"kind":"bold"')); assert.ok(json.includes("Reply yes to save all 2, or tell me which to skip or change.")); assert.equal(open.snapshot.rows.length, 2);
+    assert.ok(open);
+    assert.equal(w.counts().posts, 2);
+    const kinds = reply.parts.map(part => part.kind);
+    assert.ok(kinds.includes("bullets"));
+    const json = JSON.stringify(reply.parts);
+    assert.ok(json.includes('"kind":"bold"'));
+    assert.ok(json.includes("Reply yes to start all 2 read-only runs, or tell me which to skip or change."));
+    assert.equal(open.snapshot.rows.length, 2);
     assert.equal(w.typed().submitted.length, 0);
-  } finally { await w.close(); }
+  } finally {
+    await w.close();
+  }
 });
 
 it("refuses a mixed-duplicate proposal after an unrecovered read refusal", async () => {
@@ -194,16 +202,20 @@ it("links the newly filed run when yes finds a duplicate beyond the included run
 });
 
 it("stores no invitation to say yes when its proposal fails to record, so a later yes is never taken as an answer", async () => {
-  const w = await world(); try {
+  const w = await world();
+  try {
     w.failIssue();
     const { chat, input, sent } = propose(w), envelope = await sent;
     assert.equal(envelope.receipt?.delivery, "delivery-unknown");
     assert.equal(w.typed().owner.open(chat), undefined);
-    const stored = await w.service().conversation(chat); assert.ok(stored);
+    const stored = await w.service().conversation(chat);
+    assert.ok(stored);
     assert.equal(stored.messages.some(message => message.payload.recording.kind === "reply"), false);
-    assert.equal(JSON.stringify(stored).includes("Reply yes to save"), false);
+    assert.equal(JSON.stringify(stored).includes("Reply yes to"), false);
     assert.equal(stored.messages.find(message => message.id === input.messageId)?.delivery, "delivery-unknown");
-  } finally { await w.close(); }
+  } finally {
+    await w.close();
+  }
 });
 
 it("answers a typed yes with Relay's own run parts, two commands and no provider call", async () => {
