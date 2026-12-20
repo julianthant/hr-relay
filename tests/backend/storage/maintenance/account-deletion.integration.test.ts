@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { stoppedLoginStore } from "../../../support/fixtures/storage/stopped-login.js";
+import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { composeHistoricalRuntime } from "../../../support/helpers/backend/historical-runtime.js";
 import { composeDashboardApplication } from "../../../support/helpers/backend/public-profile-shell.js";
 import { readyPublicSignUp } from "../../../support/helpers/backend/public-profile-shell.js";
@@ -64,9 +67,14 @@ async function installation(email = BOUND_FIXTURE_SIGN_IN.email) {
   }
   return { workspace, runtime, signUp, retainBackup, logOut,
     get machine() { return machine; }, get lifetime() { return lifetime; },
-    async restart() {
+    async restart(prepareStopped?: () => void) {
       await runtime.logout.close(); machine.release(); await lifetime.close();
-      lifetime = await RuntimeLifetimeLock.acquire(0); machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+      lifetime = await RuntimeLifetimeLock.acquire(0);
+      if (prepareStopped) {
+        prepareStopped();
+        RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime).release();
+      }
+      machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
     },
     async close() { await runtime.logout.close(); machine.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); } };
 }
@@ -360,4 +368,44 @@ it("keeps UNKNOWN write evidence and credentials instead of deleting an unresolv
     assert.deepEqual(readFileSync(head), before); assert.equal(existsSync(f.retained), true);
     assert.equal(existsSync(join(f.workspace, ".tracker", "control", "account-deletion.json")), false);
   } finally { await f.close(); }
+});
+
+it.each(["captured", "changed"] as const)("checks the %s marker 10 verifier before cold deletion recovery", async state => {
+  syntheticProcessCensus();
+  const f = await fixture(), unlink = nativeFs.unlinkSync;
+  const spy = vi.spyOn(nativeFs, "unlinkSync").mockImplementation(path => {
+    if (String(path) === f.retained) throw new Error("synthetic erasure interruption");
+    unlink(path);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => f.runtime.storage.settlement.deleteLoggedOutAccount(f.operationId));
+    spy.mockRestore(); syncBuiltinESMExports();
+    const journal = join(f.workspace, ".tracker", "control", "account-deletion.json");
+    const plan = AccountDeletionSchema.parse(JSON.parse(readFileSync(journal, "utf8")));
+    const root = f.machine.stateRoot, verifier = join(root, "machine", "profile-verifiers.json");
+    const restart = f.restart(() => {
+      const paths = stoppedLoginStore(root, f.workspace);
+      const priorDocument = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(paths.registry, "utf8")));
+      const priorVerifiers = z.looseObject({ profiles: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(verifier, "utf8")));
+      assert.equal(priorVerifiers.profiles.length, 1);
+      writeFileSync(journal, JSON.stringify({ ...plan, priorDocument, document: { ...plan.document, schemaVersion: 5 },
+        priorVerifiers, verifiers: { schemaVersion: 1, profiles: [] } }));
+      if (state === "changed") writeFileSync(verifier, JSON.stringify({ schemaVersion: 1, profiles: [] }));
+    });
+    if (state === "changed") {
+      await assert.rejects(restart, error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-control-changed");
+      assert.ok(existsSync(f.retained));
+      assert.ok(existsSync(journal));
+      assert.ok(existsSync(verifier));
+      return;
+    }
+    await restart;
+    assert.equal(existsSync(f.root), false);
+    assert.equal(existsSync(journal), false);
+    assert.equal(existsSync(verifier), false);
+    assert.deepEqual(f.machine.readProfileRegistry(), plan.document);
+    await f.restart();
+    assert.deepEqual(f.machine.readProfileRegistry(), plan.document);
+  } finally { spy.mockRestore(); syncBuiltinESMExports(); await f.close(); }
 });

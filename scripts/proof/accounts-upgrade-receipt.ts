@@ -35,7 +35,10 @@ async function runProof(candidate: string) {
     if (!row || extra || row.module.moduleId !== file || row.error) {
       throw new UpgradeProofError("upgrade-module-failed");
     }
-    const receipt = verifiedReceipt(candidate, row.tests.map(test => ({ state: test.result().state, evidence: Reflect.get(test.meta(), "workspaceUpgrade") })));
+    const receipt = verifiedReceipt(candidate, row.tests.map(test => {
+      const evidence: unknown = Reflect.get(test.meta(), "workspaceUpgrade");
+      return { state: test.result().state, evidence };
+    }));
     if (row.module.state() !== "passed") throw new UpgradeProofError("upgrade-module-failed");
     return receipt;
   } finally { await runner.close(); }

@@ -130,9 +130,9 @@ export function observeDashboardReadCustody(control: string, locator: Installati
   });
 }
 
-export function profileObservation(control: string, locator: InstallationLocator, stopped = false): string {
-  const operations = profileOperationInventory(locator.stateRoot);
-  const files = profileEvidencePaths(control, locator, stopped).map(path => {
+export function profileObservation(control: string, locator: InstallationLocator, stopped?: z.ZodType<{ operationId: string }>): string {
+  const operations = profileOperationInventory(locator.stateRoot, stopped);
+  const files = profileEvidencePaths(control, locator, stopped !== undefined).map(path => {
     assertNoSymlinkComponents(path);
     const file = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576 });
     if (file === undefined) fail("profile-registry-evidence-missing");

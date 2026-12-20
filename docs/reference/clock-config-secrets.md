@@ -413,6 +413,22 @@ from setup operations and registry rows, updates continuity evidence, moves the 
 `profile-verifiers.json`. Marker 11 publishes last. Verified readback precedes removal of the
 backup. Person IDs, databases, protected credentials, native keys and Duo records stay in place.
 
+A marker-10 restore keeps its recorded document, operation inventory and original seal through
+session invalidation. Stopped startup finishes a registry publication only when the intended
+document or operation is already on disk and the prior or published witness matches. A captured
+draft abort requires the recorded erasure evidence. A captured deletion must match the remaining
+files, credential custody, verifier change and browser closure before erasure continues.
+Competing journals stop with `profile-login-upgrade-conflicting-journals`. A new personal
+signup still in its marker-10 publication stops with `profile-login-upgrade-personal-signup-pending`.
+That writer required names, an email key and onboarding. A workspace setup in its place stops
+with `profile-login-upgrade-publication-invalid`. A personal draft
+that still needs registration stops with `profile-login-upgrade-unfinished-draft`,
+`profile-login-upgrade-incomplete-personal-draft` or `profile-login-upgrade-registration-proof-required`.
+Keep the journal and original authority together for review. Startup cannot supply missing
+registration proof or create credentials. Marker 5 checks the digest of the entire version-1
+signup, including credential initialization, Duo continuity and any Touch ID ceremony.
+Pending setup stops with `profile-control-upgrade-operation-pending`.
+
 Browser-root registry schema 2 stores short numeric handles with complete owner bindings. Stopped startup
 runs `maintenance/browser-root-upgrade.ts` before ordinary admission. Its schema-1 forward conversion
 verifies a private byte-for-byte registry backup and records intent before native browser acquisition.

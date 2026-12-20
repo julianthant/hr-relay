@@ -145,8 +145,8 @@ const DELETE = {
   unavailable: deleting("Erase Relay data not available", { state: "unavailable" }, 'text="Not available right now."'),
   ready: deleting("Erase Relay data ready", { state: "ready", onConfirm: () => undefined }, 'button:has-text("Erase Relay data")'),
   deleting: deleting("Erasing Relay data", { state: "deleting" }, 'text="Erasing Relay data…"'),
-  refused: deleting("Account deletion refused", { state: "refused", message: "Couldn't delete your account." }, 'text="Couldn\'t delete your account."'),
-  uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Couldn't confirm the deletion. Reopen Relay to check." }, 'text="Couldn\'t confirm the deletion. Reopen Relay to check."'),
+  refused: deleting("Account deletion refused", { state: "refused", message: "Data erasure did not finish. Reload Relay to check the workspace." }, 'text="Data erasure did not finish. Reload Relay to check the workspace."'),
+  uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Relay couldn’t confirm data erasure. Reload Relay to check the workspace." }, 'text="Relay couldn’t confirm data erasure. Reload Relay to check the workspace."'),
 } satisfies Record<DeleteAccountPresentation["state"], Story>;
 
 const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByRole("heading", { name: "Settings", exact: true }).click(); });

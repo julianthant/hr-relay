@@ -82,3 +82,18 @@ it("shows the dashboard with the queue's failure notice when the day read fails"
     assert.match(app.host.querySelector('.dashboard-shell [role="alert"]')?.textContent ?? "", /./);
   } finally { await app.stop(); }
 }, 30_000);
+
+it("shows the safe served reason when a recovery read settles a late refusal", async () => {
+  let reads = 0;
+  const app = await start({ "/api/v1/profile/state": () => {
+    if (++reads === 1) return Response.json({ state: "refused", code: "BROWSER_CLOSURE_UNPROVED" });
+    return Response.json({ state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: "private diagnostic" });
+  } });
+  try {
+    await vi.waitFor(() => assert.equal(app.host.querySelector("[data-start-failure-cause]")?.textContent,
+      "Relay found multiple local workspace records. Ask support to check which one to open."), { timeout: 3000 });
+    assert.equal(app.host.querySelector("form") === null, true);
+    assert.doesNotMatch(app.host.textContent ?? "", /private diagnostic/u);
+    assert.equal(app.host.querySelector(".dashboard-shell") === null, true);
+  } finally { await app.stop(); }
+});

@@ -100,6 +100,7 @@ export class ProfileSession {
   }
 
   async read(transport: DashboardTransport, signal?: AbortSignal): Promise<PublicProfileState> {
+    if (this.activation.erasing) return staleSession();
     const dispatched = this.authority, requested = this.activation;
     const current = () => dispatched === this.authority && requested === this.activation && !requested.pending;
     const saved = this.credentials.stateCredentials();
@@ -152,6 +153,7 @@ export class ProfileSession {
     if (isFinalSignedOut(state)) {
       this.credentials.clear();
       this.authority = undefined;
+      if (request.erasing) this.activation = { pending: false };
       return state;
     }
     if (request.erasing) return state;

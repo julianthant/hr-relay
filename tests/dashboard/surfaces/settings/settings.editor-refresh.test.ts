@@ -236,7 +236,7 @@ it.each(["empty", "saved"] as const)("focuses the sample Duo link after reveal a
     createElement(DashboardAccessContext, { value: "sample" }, createElement(SettingsPage, {
       navigation: { section: "account", searchTarget: "security.duo", onClose: () => undefined, onSection },
       profile: { actorId: "local-operator", profileName: "", descriptorFingerprint: "d".repeat(64),
-        accountPage: { values: { lastSignedInAt: "2026-11-01T10:00:00.000Z" }, duoNotSetUp: missing, duoKeys,
+        accountPage: { values: {}, duoNotSetUp: missing, duoKeys,
           onDuoSetup: begin, details: async () => { throw new Error("unexpected change"); } } },
     }))));
   const row = () => host?.querySelector<HTMLElement>('[data-settings-path="security.duo"]');

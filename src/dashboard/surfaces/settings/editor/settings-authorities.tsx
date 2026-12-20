@@ -30,7 +30,8 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   const authority = settingsDocument.protectedSettings;
   const credentials = editor.protectedEditor;
   const Root = embedded ? Fragment : "div";
-  const profile = embedded ? undefined : { displayName: profileName, initials: profileInitials(profileName) };
+  const name = profileName.trim() === "" ? undefined : profileName;
+  const profile = embedded ? undefined : { displayName: name, initials: name === undefined ? undefined : profileInitials(name) };
   const fields = (
   <FormGroup label="UCSD sign-in">
     {authority.rows.filter(row => row.name === "ucpathUserId" || row.name === "ucpathPassword").map(row => {
@@ -50,7 +51,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
       {embedded ? fields : <BodySection title="UCSD sign-in" description="Workflows use this to sign in to university systems.">{fields}</BodySection>}
       {profile !== undefined && <BodySection title="Workflow configuration" description="Names workflows put on the forms they file.">
         <FormGroup label="Workflow configuration">
-          {PROFILE_WORKFLOW_FACTS.map(fact => <ResultRow key={fact.key} label={<span data-settings-path={fact.target}>{fact.label}</span>} value={profile[fact.key]} />)}
+          {PROFILE_WORKFLOW_FACTS.map(fact => <ResultRow key={fact.key} label={<span data-settings-path={fact.target}>{fact.label}</span>} value={profile[fact.key] ?? "Not set"} />)}
         </FormGroup>
       </BodySection>}
     </Form>

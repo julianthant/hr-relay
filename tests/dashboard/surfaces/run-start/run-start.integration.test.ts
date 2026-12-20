@@ -10,7 +10,7 @@ import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
-const { setup, text, button, press, reachChecks, fill, mount, cleanup, unmount } = createMountedRerunWorld(profileFixtures.create);
+const { setup, text, button, press, reachChecks, checkbox, fill, mount, cleanup, unmount } = createMountedRerunWorld(profileFixtures.create);
 afterEach(cleanup);
 
 describe("mounted Rerun uses source authority and the ordinary launch host", () => {
@@ -145,5 +145,52 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     await mount(h, source, client); await press("Next");
     for (let wait = 0; wait < 20 && !text().includes("Free up space"); wait += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
     assert.ok(text().includes("Free up space")); assert.equal(button("Start live run").disabled, true); assert.equal(h.finalCommands.length, 0);
+  });
+});
+
+describe("an explicit launch without a usable command binding", () => {
+  const replacedText = formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_AUTHORITY_REPLACED", {})).text;
+  const alerted = () => [...document.querySelectorAll('[role="alert"]')].some(node => node.textContent?.includes(replacedText) === true);
+  function assertRefusedInPlace(h: Awaited<ReturnType<typeof setup>>) {
+    assert.equal(h.finalCommands.length, 0);
+    assert.equal(window.sessionStorage.length, 0);
+    assert.equal(document.querySelector('[role="dialog"]') !== null, true);
+    assert.equal(alerted(), true, `authority alert: ${text()}`);
+  }
+
+  it("refuses an explicit new-run Start with the authority alert and keeps the dialog", async () => {
+    const h = await setup();
+    const replaceBinding = await mount(h, undefined);
+    await replaceBinding(h.client, { bound: false });
+    await press("Run workflow");
+    const box = document.querySelector("textarea");
+    assert.ok(box);
+    await fill(box, "10812345");
+    await press("Next");
+    await act(async () => checkbox("Dry run").click());
+    await press("Start dry run");
+    assertRefusedInPlace(h);
+  });
+
+  it("waits for a delayed check and alerts only after the explicit Rerun Start", async () => {
+    const h = await setup();
+    const source = await h.completeSource();
+    const gate = Promise.withResolvers<void>();
+    const client = { ...h.client, readPreflight: async (selection: Parameters<typeof h.client.readPreflight>[0]) => {
+      await gate.promise;
+      return h.client.readPreflight(selection);
+    } };
+    const replaceBinding = await mount(h, source, client);
+    await replaceBinding(client, { bound: false });
+    await press("Rerun source");
+    await press("Next");
+    assert.equal(button("Start live run").disabled, true);
+    await act(async () => gate.resolve());
+    for (let wait = 0; wait < 300 && button("Start live run").disabled; wait += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    assert.equal(alerted(), false);
+    assert.equal(h.finalCommands.length, 0);
+    assert.equal(window.sessionStorage.length, 0);
+    await press("Start live run");
+    assertRefusedInPlace(h);
   });
 });

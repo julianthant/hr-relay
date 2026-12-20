@@ -8,7 +8,9 @@ encrypted credentials. My operating system login guards the installation. Two pe
 
 **Settings → Account → Erase Relay data** asks for confirmation before removing my local
 runs, history, settings, credentials and keys. Once Relay confirms erasure, the dashboard opens a
-blank workspace. If Relay cannot confirm erasure, it shows the unresolved result and does not retry.
+blank workspace. A refusal, pending result, incomplete closure or unconfirmed erasure keeps the erase control locked.
+I use Reload to check the workspace before continuing, and restart Relay first if closure is incomplete.
+Relay does not repeat the erase request.
 I keep the original store and any recovery evidence intact until Relay confirms the outcome.
 Removing a local key does not remove the device from Duo.
 
