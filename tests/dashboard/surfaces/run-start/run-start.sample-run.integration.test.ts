@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement } from "react";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { afterEach, it, vi } from "vitest";
 import { PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
-import { typed, snapshot } from "./run-start.dialog-plan.js";
+import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
+import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
+import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
+import { typed, snapshot, planFor } from "./run-start.dialog-plan.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
@@ -60,4 +64,78 @@ it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s"
   assert.ok(dry.text().includes(SAMPLE_REASON), dry.text());
   assert.deepEqual([planned.mock.calls, executed.mock.calls, prepare.mock.calls], [[], [], []]);
   assert.equal(h.buttons().some(button => ["Check again", "Retry"].includes(h.buttonName(button))), false);
+});
+
+it.each([false, true])("blocks launch with installed readiness until environment recovery, rerun = %s", async rerun => {
+  let access: "unavailable" | "installed" = "unavailable";
+  const planned = vi.fn(async (input: unknown) => planFor(input));
+  const executed = vi.fn(async () => h.APPLIED);
+  const dialog = await h.openDialog(h.stubClient({
+    rerunValues: async () => ({ state: "available", snapshot: RerunValuesSnapshotSchema.parse({ ...snapshot, source: { ...snapshot.source, dryRun: true } }) }),
+    submitStartPlan: planned, executeCommand: executed,
+  }), { workflows: [typed], panelWorkflowId: typed.workflowId, ...(rerun ? { rerunSource: RUN_DIALOG_RERUN_SOURCE } : {}) },
+  undefined, child => createElement(DashboardAccessContext.Provider, { value: access }, child));
+  for (let wait = 0; wait < 6; wait += 1) await h.settle();
+  if (!rerun) await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  for (let wait = 0; wait < 6; wait += 1) await h.settle();
+  const label = rerun ? "Start dry run" : "Start live run";
+  assert.equal(dialog.disabled(label), true);
+  await dialog.press(label);
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  assert.match(dialog.text(), /Dashboard environment is unavailable/u);
+  assert.deepEqual([planned.mock.calls, executed.mock.calls], [[], []]);
+  access = "installed";
+  await dialog.rerender({});
+  assert.equal(dialog.disabled(label), false);
+  access = "unavailable";
+  await dialog.rerender({});
+  assert.equal(dialog.disabled(label), true);
+  assert.deepEqual([planned.mock.calls, executed.mock.calls], [[], []]);
+});
+
+it("never prepares missing readiness in an unconfirmed environment", async () => {
+  const prepare = vi.fn(async () => { throw new Error("unexpected readiness command"); });
+  const dialog = await h.openDialog(h.stubClient({
+    readPreflight: async () => ({ state: "unavailable", reason: "Synthetic readiness unavailable." }),
+    editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+    preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
+    rerunPreflight: prepare,
+  }), undefined, undefined, child => createElement(DashboardAccessContext.Provider, { value: "unavailable" }, child));
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  for (let wait = 0; wait < 6; wait += 1) await h.settle();
+  assert.equal(dialog.disabled("Start run"), true);
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Check again"), false);
+  assert.deepEqual(prepare.mock.calls, []);
+});
+
+it("does not dispatch an approved dry-run plan after installed access becomes unavailable", async () => {
+  let access: "installed" | "unavailable" = "installed";
+  const pending = Promise.withResolvers<ReturnType<typeof planFor>>();
+  const planned = vi.fn((input: unknown) => { const plan = planFor(input); return pending.promise.then(() => plan); });
+  const executed = vi.fn(async () => h.APPLIED);
+  const dialog = await h.openDialog(h.stubClient({ submitStartPlan: planned, executeCommand: executed }),
+    { workflows: [typed], panelWorkflowId: typed.workflowId }, undefined,
+    child => createElement(DashboardAccessContext.Provider, { value: access }, child));
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  const toggle = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
+  assert.ok(toggle);
+  await act(async () => toggle.click());
+  await dialog.press("Start dry run");
+  assert.equal(planned.mock.calls.length, 1);
+  access = "unavailable";
+  await dialog.rerender({});
+  await act(async () => pending.resolve(planFor(planned.mock.calls[0]?.[0])));
+  for (let wait = 0; wait < 6; wait += 1) await h.settle();
+  assert.equal(dialog.disabled("Start dry run"), true);
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  assert.deepEqual(executed.mock.calls, []);
+  access = "installed";
+  await dialog.rerender({});
+  assert.equal(dialog.disabled("Start dry run"), false);
+  await dialog.press("Start dry run");
+  for (let wait = 0; wait < 6; wait += 1) await h.settle();
+  assert.equal(executed.mock.calls.length, 1);
 });

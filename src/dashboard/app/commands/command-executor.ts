@@ -50,7 +50,7 @@ export interface RetainedCommandAttempt {
   readonly outcome?: CommandOutcome;
 }
 
-const READ_ONLY_FAMILIES: ReadonlySet<RetainedCommandRequest["family"]> = new Set(["run", "gate", "workflow-batch", "notification", "ocr-review", "failure-resolution", "worker-browser", "assistant-model-preference"]);
+const READ_ONLY_FAMILIES: ReadonlySet<RetainedCommandRequest["family"]> = new Set(["start", "run", "gate", "workflow-batch", "notification", "ocr-review", "failure-resolution", "worker-browser", "assistant-model-preference"]);
 const RESOLVABLE: ReadonlySet<DashboardCommandRequest["family"]> = new Set(["settings", "assistant-model-preference", "worker-browser"]);
 type CheckOptions = CommandExecutionOptions & { readonly observe: (request: DashboardCommandRequest) => Promise<CommandResult | undefined> };
 

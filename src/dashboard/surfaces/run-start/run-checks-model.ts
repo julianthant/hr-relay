@@ -7,7 +7,7 @@ import { BOUNDED_READ_BUDGET_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, PREFLIGHT_RER
 import type { PreflightQueries } from "../../client/queries/preflight-queries.js";
 import type { SettingsQueries } from "../../client/queries/settings-queries.js";
 import type { ChatGptAccountQueries } from "../../client/queries/chatgpt-account-queries.js";
-import { useDashboardCommandBinding } from "../../state/client-context-model.js";
+import { useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { CHECK_COPY } from "../settings/preflight/preflight-check-copy.js";
 import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";
@@ -87,6 +87,7 @@ interface ReadInput {
   readonly posting: boolean;
   readonly asked: Set<string>;
   readonly prepareNow: { readonly current: boolean };
+  readonly writable: { readonly current: boolean };
   readonly hold: (workflowId: string | undefined) => void;
 }
 
@@ -98,7 +99,7 @@ async function prepareAndReread(input: ReadInput, selection: Selection, failure:
   failure.message = ERROR_CATALOG.PREFLIGHT_SCOPE_UNAVAILABLE.text;
   const [settings, workflows] = await readWithDeadline(() => Promise.all([client.editableSettings({ retry: true }), client.preflightScopes()]),
     "PREFLIGHT_SCOPE_UNAVAILABLE", BOUNDED_READ_BUDGET_MS);
-  if (signal.aborted) return;
+  if (signal.aborted || !input.writable.current) return;
   const workflow = workflows.find(candidate => candidate.id === workflowId);
   if (workflow === undefined) return scopeUnavailable();
   if (settings.runtimeStatus.state !== "current") return { state: "unavailable", reason: ERROR_CATALOG.PREFLIGHT_SETTINGS_RESTART_REQUIRED.text };
@@ -117,6 +118,7 @@ async function prepareAndReread(input: ReadInput, selection: Selection, failure:
 }
 
 async function checkReadiness(input: ReadInput, failure: { message: string }, signal: AbortSignal, wire: PreflightReadinessWire): Promise<PreflightReadinessWire | undefined> {
+  if (!input.writable.current) return wire;
   if (!input.posting) {
     if (signal.aborted || wire.state === "present" || wire.code === "PREFLIGHT_READ_FAILED" || input.asked.has(input.workflowId)) return wire;
     if (!input.prepareNow.current) {
@@ -156,6 +158,9 @@ function beginRead(input: ReadInput, setState: (state: RunChecksState) => void):
 
 export function useRunChecks(client: RunChecksClient, { workflowId, active, prepare, open, requiresOcr }: RunChecksScope) {
   const binding = useDashboardCommandBinding();
+  const readOnlyReason = useDashboardReadOnlyReason() ?? binding?.scope.readOnlyReason;
+  const writable = useRef(false);
+  writable.current = readOnlyReason === undefined && binding !== undefined && binding.scope.readOnlyReason === undefined;
   const actorId = binding?.scope.actorId;
   const authority = binding?.authority.epoch;
   const [read, setRead] = useState<Readonly<{ workflowId: string | undefined; requiresOcr: boolean; state: RunChecksState }>>({ workflowId, requiresOcr, state: { state: "checking" } });
@@ -175,13 +180,13 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
   if (prepare && held !== undefined && held === workflowId) { setHeld(undefined); ask(held); }
   useEffect(() => {
     if (!active || workflowId === undefined) return;
-    const posting = rerun !== undefined && rerun.workflowId === workflowId && rerun.n > handled.current;
+    const posting = writable.current && rerun !== undefined && rerun.workflowId === workflowId && rerun.n > handled.current;
     if (rerun !== undefined) handled.current = Math.max(handled.current, rerun.n);
-    return beginRead({ client, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow, hold: setHeld },
+    return beginRead({ client, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow, writable, hold: setHeld },
       next => setRead({ workflowId, requiresOcr, state: next }));
-  }, [client, workflowId, active, rerun, actorId, authority, requiresOcr]);
+  }, [client, workflowId, active, rerun, actorId, authority, requiresOcr, readOnlyReason]);
   const recheck = useCallback(() => { if (workflowId !== undefined) ask(workflowId); }, [ask, workflowId]);
-  return { state, recheck, prepareAfterFix: () => { if (workflowId !== undefined) asked.current.delete(workflowId); } };
+  return { state, readOnlyReason, recheck: readOnlyReason === undefined ? recheck : null, prepareAfterFix: () => { if (workflowId !== undefined) asked.current.delete(workflowId); } };
 }
 
 export function failedCheckSentence(checks: RunChecksState): string | undefined {
