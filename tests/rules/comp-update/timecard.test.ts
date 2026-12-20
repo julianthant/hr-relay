@@ -5,7 +5,7 @@ import { TimecardGridRowSchema } from "../../../src/rules/kronos/separation-time
 import { parseTimecardDate } from "../../../src/rules/kronos/timecard-range.js";
 
 const range = { start: parseTimecardDate("08/01/2026", "start"), end: parseTimecardDate("08/03/2026", "end") };
-const row = (day: number, patch: Record<string, string>) => TimecardGridRowSchema.parse({ 
+const row = (day: number, patch: Record<string, string>) => TimecardGridRowSchema.parse({
   month: 8, day, rawDateCell: "", schedule: "", punchIn: "", punchOut: "", transfer: "", payCode: "",
   amount: "", shift: "", daily: "", period: "", absence: "", ...patch });
 
