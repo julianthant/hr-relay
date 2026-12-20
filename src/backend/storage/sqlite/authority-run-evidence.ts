@@ -33,22 +33,22 @@ import { FailureTerminalizationRequestSchema, SuccessTerminalizationRequestSchem
 import { authorityIntegrityError } from "./authority-errors.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
-export function authenticateStoredParkedWriteRecheck(
-  repositories: Pick<AuthorityRepositories, "writeAttempts" | "commands" | "commandAudits">,
-  intent: Extract<WriteIntentRecord, { status: "parked" }>,
-  recheck: NonNullable<typeof intent.recheck>,
-) {
-  return authenticateParkedWriteRecheck(
-    intent,
-    repositories.writeAttempts.get(intent.currentAttemptId),
-    repositories.commands.get(recheck.commandId),
-    repositories.commandAudits.get(recheck.auditId),
-  );
+type WriteEvidence = Pick<AuthorityRepositories, "writeAttempts" | "commands" | "commandAudits">;
+type ParkedWrite = Extract<WriteIntentRecord, { status: "parked" }>;
+type ConfirmedWrite = Extract<WriteIntentRecord, { status: "committed" }>;
+export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ConfirmedWrite,
+  recheck: NonNullable<ConfirmedWrite["resolution"]>): ReturnType<typeof authenticateParkedWriteResolution>;
+export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ParkedWrite,
+  recheck: NonNullable<ParkedWrite["recheck"]>): ReturnType<typeof authenticateParkedWriteRecheck>;
+export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ParkedWrite | ConfirmedWrite,
+  recheck: NonNullable<ParkedWrite["recheck"] | ConfirmedWrite["resolution"]>) {
+  const authenticate = intent.status === "parked" ? authenticateParkedWriteRecheck : authenticateParkedWriteResolution;
+  return authenticate(intent, repositories.writeAttempts.get(intent.currentAttemptId),
+    repositories.commands.get(recheck.commandId), repositories.commandAudits.get(recheck.auditId));
 }
 
 export const JsonRowSchema = z.strictObject({ payload_json: z.string() });
 export const INSPECTED_TIMELINE_KINDS = "kind NOT IN ('debug','note')";
-
 export type StoredReaders = Readonly<{ run: (raw: unknown) => PredecessorRunRecord; command: (raw: unknown) => ReturnType<typeof commandFromRow>;
   lifecycleRequest: (operation: string, request: unknown) => unknown }>;
 export const CURRENT_READERS: StoredReaders = { run: runRecordFromRow, command: raw => commandFromRow(raw), lifecycleRequest: (_operation, request) => request };

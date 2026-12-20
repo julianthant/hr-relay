@@ -95,6 +95,7 @@ const STAGE = {
 const CHECKS = {
   checking: stage("Checks still being read", () => runDialogClient({ readPreflight: never }), "Start"),
   ready: stage("Checks with a warning", reading(PASS, WARN), "Start"),
+  "sample-read-only": stage("Read-only sample readiness", () => runDialogClient({ readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: "This sample dashboard is read-only. Open an installed Relay profile to check readiness and start a run." }) }), "Start"),
   unavailable: stage("Checks that could not be read", () => runDialogClient({ readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }) }), "Start"),
 } satisfies Record<RunChecksState["state"], Story>;
 

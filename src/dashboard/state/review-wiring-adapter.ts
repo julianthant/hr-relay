@@ -88,7 +88,7 @@ function executeReview({ client, request, check }: ReviewSend, { executor, scope
 async function sendReviewCommand(send: ReviewSend): Promise<void> {
   const { client, memory, request, captured, check } = send;
   const start = memory.binding;
-  if (start === undefined || start.scope.client !== client || memory.attempt?.state === "pending") return;
+  if (start === undefined || start.scope.readOnlyReason !== undefined || start.scope.client !== client || memory.attempt?.state === "pending") return;
   const served = start.authority.dayState.queueRowRevision(memory.runId), actedOn = check ? memory.attempt?.actedOn ?? served : served;
   memory.attempt = { actedOn, request, captured, state: "pending", text: "Pending" };
   publishReview(memory);
@@ -156,5 +156,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const uncertain = memory.attempt?.state === "uncertain" ? memory.attempt : undefined, recheck = uncertain?.request;
   return { ...resource, ...reviewControls(memory, page, facts), ...reviewActions(memory, page, facts, () => scheduleReviewSave(client, memory)),
     approve, flush: () => flushReviewSave(client, memory),
-    check: recheck === undefined ? undefined : () => { void sendReviewCommand({ client, memory, request: recheck, captured: uncertain?.captured, check: true }); } };
+    check: binding?.scope.readOnlyReason !== undefined || recheck === undefined ? undefined : () => {
+      void sendReviewCommand({ client, memory, request: recheck, captured: uncertain?.captured, check: true });
+    } };
 }

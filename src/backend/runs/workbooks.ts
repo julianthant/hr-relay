@@ -45,7 +45,7 @@ function buildBatchReferenceChoices(repositories: AuthorityRepositories, run: Ru
   const retained = run.lifecycle.state === "terminal";
   const data = batchReferenceRows(repositories, run, retained);
   if (data === undefined) return [];
-  const execution = authenticateBatchReferenceExecution(repositories, run, data, retained);
+  const execution = authenticateBatchReferenceExecution(repositories, run, data, { retained });
   const owner = execution === undefined ? run : repositories.runs.get(execution.gate.runId);
   if (owner === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   const source = owner.envelope.runId === run.envelope.runId ? data : batchReferenceRows(repositories, owner, retained);

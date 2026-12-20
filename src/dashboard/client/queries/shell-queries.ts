@@ -21,7 +21,7 @@ export interface ShellQueries {
 
   bootstrap(signal?: AbortSignal): Promise<FrontendBootstrapWire>;
 
-  environment(): Promise<DashboardEnvironment>;
+  environment(signal?: AbortSignal): Promise<DashboardEnvironment>;
 
   searchRuns(query: CrossDateSearchQueryInput, signal?: AbortSignal): Promise<CrossDateSearchPage>;
 }
@@ -49,8 +49,8 @@ export function createShellQueries(transport: DashboardTransport): ShellQueries 
       }
     },
 
-    async environment(): Promise<DashboardEnvironment> {
-      return parseOrThrow(DashboardEnvironmentSchema, "GET /api/v1/environment", await transport.requestJson("/api/v1/environment"));
+    async environment(signal?: AbortSignal): Promise<DashboardEnvironment> {
+      return parseOrThrow(DashboardEnvironmentSchema, "GET /api/v1/environment", await transport.requestJson("/api/v1/environment", { signal }));
     },
 
     async searchRuns(input: CrossDateSearchQueryInput, signal?: AbortSignal): Promise<CrossDateSearchPage> {

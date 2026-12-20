@@ -399,6 +399,7 @@ describe("bootstrap storage summary", () => {
     const world = await makeWorld();
     try {
       const deps = depsOf(world, { authorityReachable: true });
+      assert.ok(deps.preflightReport);
       const retained = deps.preflightReport();
       const failing = PreflightReportSchema.parse({
         ...retained,

@@ -105,3 +105,28 @@ it.each([";", "|"])("preserves two Match tuples through Search blur before the m
     { mode: "match", lastName: "Other", firstName: "Second", ssn: "902481357", crmCheck: false, includeCrmDates: false },
   ]);
 });
+
+it("retains the Search removal node through normalization and lets removal supersede blur", async () => {
+  const dialog = await h.openDialog(h.stubClient({}), { workflows: [workflow], panelWorkflowId: descriptor.id });
+  const box = dialog.typedInput();
+  await act(async () => box.focus());
+  await dialog.type("Example, Person; 10000001; example, person");
+  const remove = document.querySelector<HTMLButtonElement>('button[aria-label="Remove Example, Person"]');
+  assert.ok(remove);
+  await act(async () => remove.focus());
+  assert.equal(box.value, "Example, Person;10000001");
+  assert.equal(document.activeElement === remove, true);
+  assert.equal(remove.isConnected, true);
+  await act(async () => box.focus());
+  await dialog.type("Example, Person; 10000001");
+  await act(async () => {
+    remove.focus();
+    remove.click();
+  });
+  assert.equal(box.value, "10000001");
+  assert.equal(document.activeElement === box, true);
+  assert.equal(dialog.disabled("Next"), false);
+  await act(async () => box.blur());
+  await dialog.rerender({});
+  assert.equal(document.activeElement?.matches('[role="dialog"].launch-dialog'), true);
+});

@@ -13,6 +13,10 @@ import assert_m1 from "node:assert/strict";
 import { act as act_m1,createElement as createElement_m1 } from "react";
 import { createRoot as createRoot_m1,type Root as Root_m1 } from "react-dom/client";
 import { afterEach as afterEach_m1,describe as describe_m1,it as it_m1 } from "vitest";
+import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
+import { IDLE_REFRESH_MS } from "../../../src/dashboard/surfaces/sessions/session-idle-model.js";
+import { uuidOf, FIXTURE_NOW } from "../../support/fixtures/dashboard/fixture-identity.js";
+import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.js";
 import { DashboardApp as DashboardApp_m1 } from "../../../src/dashboard/app/dashboard-app.js";
 import { parseRoute as parseRoute_m1 } from "../../../src/dashboard/app/navigation/url-state.js";
 import { createDashboardClient as createDashboardClient_m1,type DashboardClient as DashboardClient_m1 } from "../../../src/dashboard/client/index.js";
@@ -36,6 +40,7 @@ let root: Root_m1 | undefined;
 const _afterEachFixture0 = async () => {
   await act_m1(async () => root?.unmount());
   root = undefined;
+  vi.useRealTimers();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
   localStorage.clear();
@@ -56,25 +61,33 @@ function workflowButton(name: string): HTMLButtonElement {
 }
 async function click(node: HTMLElement) { await act_m1(async () => node.click()); await settle(); }
 let shellPreferences = createPersonPreferences("preview");
-async function mount(search: string, overrides: Partial<DashboardClient_m1> = {}, workflowComposition = MOCK_WORKFLOW_COMPOSITION_m1) {
+async function mount(search: string, overrides: Partial<DashboardClient_m1> = {}, workflowComposition = MOCK_WORKFLOW_COMPOSITION_m1, environment?: "sample" | "installed") {
   window.history.replaceState(null, "", `/${search}`);
   const { app } = createFixtureBff_m1();
   const days: DashboardClient_m1 = {
     ...createDashboardClient_m1({baseUrl:"http://fixture",fetchImpl: async (url, init) => app.request(String(url), init)}),
     subscribeDay(input) { input.onDay(FIXTURE_DAY_WIRE_m1); input.onState({state:"live"}); return { select() {}, close() {} }; },
     ...overrides,
+    ...(environment === "sample" ? { environment: async () => ({ kind: "installed" as const, profile: "development" as const, scenario: "everyday" as const }) } : {}),
   };
   const client: DashboardClient_m1 = { ...days, subscribeDay(input) {
     const day = days.subscribeDay(input), panels = streamingRunPanel(input, client);
     return { select(run) { day.select(run); panels.select(run); }, close() { day.close(); panels.close(); } };
   } };
   const host = document.createElement("div"); document.body.append(host); root = createRoot_m1(host);
-  await act_m1(async () => root?.render(createElement_m1(DashboardClientProvider_m1,{client,children:createElement_m1(DashboardApp_m1, { workflowComposition, previewPreferences: shellPreferences })})));
+  const dashboard = createElement_m1(DashboardApp_m1, { workflowComposition, ...(environment ? {} : { previewPreferences: shellPreferences }) });
+  await act_m1(async () => root?.render(createElement_m1(DashboardClientProvider_m1, { client, children: environment ? createElement_m1(EnvironmentLabel, null, dashboard) : dashboard })));
   await settle();
   await loadLazyPages();
   return client;
 }
 async function historyMove(direction: "back" | "forward") { window.history[direction](); await settle(); await settle(); }
+
+function observedWorkersDay() {
+  return DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE_m1, workerCards: FIXTURE_DAY_WIRE_m1.workerCards.map((card, index) =>
+    card.state !== "idle" ? card : { ...card, browsers: [{ sessionId: uuidOf(9700 + index), system: "ucpath",
+      openedAt: FIXTURE_NOW, observation: { state: "present", health: "authenticated", observedAt: FIXTURE_NOW, browserMode: "headed", configFingerprint: "a".repeat(64) } }] }) });
+}
 
 describe_m1("mounted shell navigation", () => {
 afterEach_m1(_afterEachFixture0);
@@ -100,6 +113,90 @@ afterEach_m1(_afterEachFixture0);
     await act_m1(async () => root?.unmount()); root = undefined; document.body.innerHTML = "";
     await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`);
     assert_m1.equal(workflowButton("Person Lookup").getAttribute("aria-current"), "page");
+  });
+  it_m1("keeps sample workflow selection local after Settings and disables worker changes", async () => {
+    const first = FIXTURE_BOOTSTRAP_m1.workflows[0];
+    assert_m1.ok(first);
+    const workflows = [first, WorkflowBootstrapPrimitiveSchema.parse({ ...first, id: "separations", code: "sp", label: "Separations" })];
+    const commands: unknown[] = [];
+    const polls: string[] = [];
+    const day = observedWorkersDay();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`, {
+      bootstrap: async () => ({ ...FIXTURE_BOOTSTRAP_m1, workflows }),
+      subscribeDay(input) {
+        input.onDay(day);
+        input.onState({ state: "live" });
+        return { select() {}, close() {} };
+      },
+      workerCommandResult: async commandId => {
+        polls.push(commandId);
+        throw new Error("unexpected sample worker poll");
+      },
+      executeCommand: async request => {
+        commands.push(request);
+        throw new Error("unexpected sample command");
+      },
+    }, served => servedWorkflowComposition(servedFixtureSources(served)), "sample");
+    await click(button("Settings"));
+    await click(button("Close settings"));
+    await click(workflowButton("Separations"));
+    assert_m1.equal(workflowButton("Separations").getAttribute("aria-current"), "page");
+    await click(button("Settings"));
+    await click(button("Close settings"));
+    assert_m1.equal(workflowButton("Separations").getAttribute("aria-current"), "page");
+    assert_m1.equal(button("Add workers").disabled, true);
+    assert_m1.ok(document.querySelector('[aria-label="Sample dashboard is read-only."]'));
+    await click(button("Sessions console"));
+    const sessions = document.querySelector<HTMLElement>('[role="region"][aria-label="Sessions"]');
+    assert_m1.match(sessions?.textContent ?? "", /Sample dashboard is read-only/u);
+    assert_m1.ok(sessions instanceof HTMLElement);
+    for (const label of ["Remove worker", "Stop", "Pause"]) {
+      const control: Element | null = sessions.querySelector(`button[aria-label="${label}"]`);
+      assert_m1.ok(control instanceof HTMLButtonElement, label);
+      assert_m1.equal(control.disabled, true);
+    }
+    assert_m1.ok(sessions.querySelector('[aria-label*="UCPath. Open"]') || sessions.textContent?.includes("Open"));
+    assert_m1.ok(sessions.querySelector('[aria-label^="Refreshes in"]') === null);
+    await act_m1(async () => { await vi.advanceTimersByTimeAsync(IDLE_REFRESH_MS + 1000); });
+    assert_m1.deepEqual(commands, []);
+    assert_m1.deepEqual(polls, []);
+  });
+  it_m1("recovers installed worker actions after an environment read failure", async () => {
+    let reads = 0;
+    const day = observedWorkersDay();
+    await mount(`?day=${day.day}`, {
+      environment: async () => {
+        if (++reads === 1) throw new DashboardClientError({ kind: "network", message: "Synthetic environment failure" });
+        return { kind: "installed", profile: "development" };
+      },
+      subscribeDay(input) {
+        input.onDay(day);
+        input.onState({ state: "live" });
+        return { select() {}, close() {} };
+      },
+    }, served => servedWorkflowComposition(servedFixtureSources(served)), "installed");
+    const failure = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
+    assert_m1.ok(failure);
+    assert_m1.equal(button("Add workers").disabled, true);
+    await click(button("Settings"));
+    assert_m1.match(document.body.textContent ?? "", /Dashboard environment is unavailable/u);
+    assert_m1.doesNotMatch(document.body.textContent ?? "", /Sign in to save appearance preferences/u);
+    await click(button("Close settings"));
+    await click(button("Sessions console"));
+    assert_m1.match(document.body.textContent ?? "", /Dashboard environment is unavailable/u);
+    assert_m1.equal(button("Remove worker").disabled, true);
+    assert_m1.equal(button("Stop").disabled, true);
+    const retry = failure.querySelector<HTMLButtonElement>("button");
+    assert_m1.ok(retry);
+    await click(retry);
+    assert_m1.equal(reads, 2);
+    assert_m1.equal(button("Add workers").disabled, false);
+    assert_m1.equal(button("Remove worker").disabled, false);
+    assert_m1.equal(button("Stop").disabled, false);
+    assert_m1.ok(document.querySelector('[aria-label^="Refreshes in"]'));
+    assert_m1.ok(document.querySelector('[aria-label="Runtime profile"]'));
+    assert_m1.doesNotMatch(document.body.textContent ?? "", /Dashboard environment is unavailable/u);
   });
   it_m1("refuses a linked mock workflow outside the served selection without throwing or navigating", async () => {
     const linkedDay = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE_m1,
