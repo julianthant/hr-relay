@@ -238,7 +238,7 @@ it("closes an outstanding Settings read opened from Assistant and loads a fresh 
   const close = document.querySelector<HTMLElement>('[aria-label="Close settings"]');
   assert.ok(close);
   await activate(close);
-  assert.equal(document.querySelector("#dashboard-settings-content"), null);
+  assert.equal(document.querySelector("#dashboard-settings-content") === null, true);
   assert.equal(reads[0]?.aborted, true);
   await activate(await openFromAssistant());
   const account = '[data-settings-path="chatgpt.account"]';
