@@ -73,7 +73,7 @@ function UnavailableWorkflow({ reason, onClose }: { reason: string; onClose: () 
 
 export function RunStartDialog(props: RunStartDialogProps) {
   const { catalog, hidden = false, onCloseAutoFocus, rerun } = props;
-  const { lifecycle, checks, fixCheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
+  const { lifecycle, declaredLaunchModes, checks, fixCheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
   const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps, send, authority } = lifecycle;
   const selectedLaunch = catalog.find(entry => entry.id === workflowId)?.launch;
   const launchRefusal = selectedLaunch?.state === 'unavailable' ? selectedLaunch.reason : undefined;
@@ -91,9 +91,9 @@ export function RunStartDialog(props: RunStartDialogProps) {
         {launchRefusal ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} /> : <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
-            {lifecycle.launchModes.state !== "live" && (lifecycle.launchModes.state === "preview-only" || !dialogView.onLastStage) && <div className="shrink-0 border-b border-ui-stroke px-5 py-3 text-body" role="status">
-              {(!dialogView.onLastStage || dialogView.modeReason === undefined) && <p>{dialogView.modeReason ?? lifecycle.launchModes.reason}</p>}
-              {lifecycle.launchModes.state === "preview-only" && <p>{lifecycle.launchModes.stopPoint}</p>}
+            {(declaredLaunchModes.state === "preview-only" || lifecycle.launchModes.state === "unverified" && !dialogView.onLastStage) && <div className="shrink-0 border-b border-ui-stroke px-5 py-3 text-body" role="status">
+              {lifecycle.launchModes.state !== "live" && (!dialogView.onLastStage || dialogView.modeReason === undefined) && <p>{dialogView.modeReason ?? lifecycle.launchModes.reason}</p>}
+              {declaredLaunchModes.state === "preview-only" && <p>{declaredLaunchModes.stopPoint}</p>}
             </div>}
             {notice !== null && <div className="shrink-0 border-b border-ui-stroke px-5 py-3"><FailureNotice {...notice} /></div>}
             {!dialogView.onLastStage && checks.readOnlyReason !== undefined && <p role="status" className="px-5 py-2 text-body">{checks.readOnlyReason}</p>}

@@ -25,6 +25,7 @@ async function mount(wire = FIXTURE_INTAKE_VALIDATED, options: {
   post?: (request: unknown, count: number) => Promise<Response>;
   read?: (count: number, url: string) => Promise<Response>;
   nowIso?: string;
+  launchModes?: Parameters<typeof IntakeWorkspace>[0]["launchModes"];
 } = {}) {
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   const calls: unknown[] = []; const bodies: string[] = []; const readUrls: string[] = []; let enqueued = 0;
@@ -33,7 +34,7 @@ async function mount(wire = FIXTURE_INTAKE_VALIDATED, options: {
     readUrls.push(url); if (options.read !== undefined) return options.read(readUrls.length, url);
     return Promise.resolve(new Response(JSON.stringify(wire), { status: 200, headers: { "content-type": "application/json" } }));
   } });
-  await flush(() => root?.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId: "local-operator", ...(options.nowIso === undefined ? {} : { nowIso: options.nowIso }), children: createElement(IntakeWorkspace, { workflowLabel: "Synthetic intake", actorId: "local-operator", supportsDryRun: true, sessionId: wire.intakeSessionId, onClose: () => {}, onEnqueued: () => { enqueued++; } }) }) })));
+  await flush(() => root?.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId: "local-operator", ...(options.nowIso === undefined ? {} : { nowIso: options.nowIso }), children: createElement(IntakeWorkspace, { workflowLabel: "Synthetic intake", actorId: "local-operator", launchModes: options.launchModes ?? (() => ({ state: "live", supportsDryRun: true })), sessionId: wire.intakeSessionId, onClose: () => {}, onEnqueued: () => { enqueued++; } }) }) })));
   const button = (text: string) => { const el = [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === text); assert.ok(el, `Missing ${text}: ${host.textContent}`); return el; };
   return { host, button, calls, bodies, readUrls, get enqueued() { return enqueued; } };
 }
@@ -154,4 +155,21 @@ it("rejection row actions name their row and Cancel returns focus to the opener"
   await flush(() => exclude.click());
   await flush(() => h.button("Cancel").click());
   assert.equal(document.activeElement === exclude, true);
+});
+
+it("requires explicit preview for conditional Intake when effective rows are unavailable", async () => {
+  const wire = readyWire();
+  const h = await mount(wire, { launchModes: workflowId => {
+    assert.equal(workflowId, wire.workflow);
+    return { state: "preview-only", supportsDryRun: true, liveInputMode: "rehire", reason: "Live unavailable.", stopPoint: "Dry run stops before Save." };
+  } });
+  assert.match(h.host.textContent ?? "", /Dry run stops before Save/u);
+  assert.equal(h.button("Start 2 runs").disabled, true);
+  const dryRun = [...h.host.querySelectorAll<HTMLElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
+  assert.ok(dryRun);
+  await flush(() => dryRun.click());
+  assert.equal(h.button("Start dry runs").disabled, true);
+  await confirm(h);
+  assert.equal(h.button("Start dry runs").disabled, false);
+  assert.equal(h.calls.length, 0);
 });

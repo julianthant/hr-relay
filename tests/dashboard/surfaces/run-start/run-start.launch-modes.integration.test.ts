@@ -2,6 +2,11 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
+import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { previewWorkbookRows } from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
+import { effectiveLaunchModes } from "../../../../src/dashboard/surfaces/run-start/run-start-request-model.js";
+import { freshLaunchDraft } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
+import type { JsonValue } from "../../../../src/rules/validation/canonical-json.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
@@ -116,5 +121,57 @@ it.each([
     await dialog.press(label);
     assert.equal(planned.mock.calls.length, 1);
     assert.equal(StartPlanRequestSchema.parse(planned.mock.calls[0][0]).dryRun, true);
+  }
+});
+
+const conditional = { ...previewOnly.launchModes, liveInputMode: "rehire" };
+it.each<{ name: string; submissions: JsonValue[]; allowed: boolean }>([
+  { name: "rehire", submissions: [{ mode: "rehire" }], allowed: true },
+  { name: "new hire", submissions: [{ mode: "new-hire" }], allowed: false },
+  { name: "mixed", submissions: [{ mode: "rehire" }, { mode: "new-hire" }], allowed: false },
+  { name: "empty", submissions: [], allowed: false },
+  { name: "incomplete", submissions: [{}], allowed: false },
+  { name: "malformed", submissions: [{ mode: true }], allowed: false },
+])("derives conditional live availability for $name", ({ submissions, allowed }) => {
+  const facts = { draft: freshLaunchDraft(typed), snapshot: null, pdfSurface: undefined,
+    preview: { entries: [], submissions, problem: null } };
+  assert.equal(effectiveLaunchModes(conditional, facts).state, allowed ? "live" : "preview-only");
+});
+
+it("uses replacement or retained canonical Rerun input and refuses missing source", () => {
+  const original = RerunValuesSnapshotSchema.parse({ ...snapshot, sourceInput: { state: "available", value: { mode: "rehire" } } });
+  const draft = freshLaunchDraft(typed);
+  const facts = { draft, snapshot: original, pdfSurface: undefined,
+    preview: { entries: [], submissions: [{ mode: "new-hire" }], problem: null } };
+  assert.equal(effectiveLaunchModes(conditional, facts).state, "preview-only");
+  const interrupted = { ...facts, draft: { ...draft, interruptedRerun: true as const } };
+  assert.equal(effectiveLaunchModes(conditional, interrupted).state, "live");
+  assert.equal(effectiveLaunchModes(conditional, { ...interrupted, snapshot: null }).state, "preview-only");
+});
+
+it("opens a conditional one-click Rerun for review even when the retained input matches", async () => {
+  const planned = vi.fn(async (request: unknown) => planFor(request));
+  const executed = vi.fn(async () => h.APPLIED);
+  const flow = { ...previewOnly, launchModes: { ...previewOnly.launchModes, liveInputMode: "search" } };
+  const read = vi.fn(async () => ({ state: "available" as const, snapshot: RerunValuesSnapshotSchema.parse({ ...snapshot,
+    source: { ...snapshot.source, outcome: "done" } }) }));
+  const dialog = await h.openDialog(h.stubClient({ rerunValues: read, submitStartPlan: planned, executeCommand: executed }),
+    { workflows: [flow], panelWorkflowId: typed.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick: true });
+  await settleAll();
+  if (dialog.stage() === "Steps") await dialog.press("Next");
+  await settleAll();
+  assert.equal(dialog.disabled("Start live run"), false);
+  assert.deepEqual([planned.mock.calls, executed.mock.calls], [[], []]);
+  assert.match(dialog.text(), /Dry run stops before Save/u);
+});
+
+it("recomputes conditional Onboarding availability after a saved-row mode edit", () => {
+  const surface = DESCRIPTORS.find(entry => entry.id === "onboarding")?.surfaces.inputRun;
+  assert.ok(surface);
+  const rows = [{ sheetId: "sample", rowId: "sample-row", sourceLabel: "Sample row", key: { state: "available" as const, value: "hire@example.test" } }];
+  const facts = { draft: freshLaunchDraft(typed), snapshot: null, pdfSurface: undefined };
+  for (const [mode, expected] of [["rehire", "live"], ["new-hire", "preview-only"], ["", "preview-only"]] as const) {
+    const preview = previewWorkbookRows(surface, rows, { mode });
+    assert.equal(effectiveLaunchModes(conditional, { ...facts, preview }).state, expected);
   }
 });

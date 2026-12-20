@@ -169,7 +169,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
-        workflowLabel: "Fixture workflow", actorId: "stale-prop-actor", supportsDryRun: true,
+        workflowLabel: "Fixture workflow", actorId: "stale-prop-actor", launchModes: () => ({ state: "live", supportsDryRun: true }),
         sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
       }) }) }) })); });
     const validate = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Validate");
@@ -194,7 +194,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
-        workflowLabel: "Fixture workflow", actorId: ACTOR, supportsDryRun: true,
+        workflowLabel: "Fixture workflow", actorId: ACTOR, launchModes: () => ({ state: "live", supportsDryRun: true }),
         sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
       }) }) }) })); });
     const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Use it");

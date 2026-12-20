@@ -50,7 +50,7 @@ async function mountWorkspace(session: IntakeSessionWire): Promise<HTMLElement> 
       children: createElement(IntakeWorkspace, {
         workflowLabel: "Fixture workflow",
         actorId: "fixture-operator",
-        supportsDryRun: false,
+        launchModes: () => ({ state: "live", supportsDryRun: false }),
         sessionId: session.intakeSessionId,
         onClose: () => undefined,
         onEnqueued: () => undefined,

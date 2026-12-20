@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { StartPlanRequestSchema, type StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { InputRunSurface, TypedInputDraft, UploadRunSurface } from "../../../models/workflow/ingress.js";
@@ -44,7 +45,7 @@ export function runStartRequestFingerprint(inputs: RequestFingerprintInputs, rer
   return launchDraft.launchRequestFingerprint({
     draft, rowIdentity, customizeSteps, typedValues, rerunSource,
     pdf: { draft: pdfInput.draft, picks: pdfInput.picks, loading: pdfInput.loading, error: pdfInput.error },
-    workbookRows: { state: workbookRows.state, rows: rowsToRun.map(row => JSON.stringify([row.sheetId, row.rowId])) },
+    workbookRows: { state: workbookRows.state, rows: rowsToRun.map(row => JSON.stringify([row.sheetId, row.rowId, row.key])) },
     library: { loading: library.catalogLoading, refreshing: library.catalogRefreshing, error: library.catalogError, compatibility: library.compatibility },
     spreadsheets: launchDraft.namedSpreadsheets(draft, library.catalog),
     worksheetSources,
@@ -120,10 +121,25 @@ function rerunBase({ source }: RerunValuesSnapshot, { selectedStepKeys, acknowle
     ...(acknowledgment === undefined ? {} : { warningAcknowledgment: acknowledgment }) };
 }
 
-function planValues({ snapshot, pdfSurface, preview }: PlanRequestFacts, valueDrafts: launchDraft.LaunchDraft["valueDrafts"]): PlanValues {
+function planValues({ snapshot, pdfSurface, preview }: Pick<PlanRequestFacts, "snapshot" | "pdfSurface" | "preview">, valueDrafts: launchDraft.LaunchDraft["valueDrafts"]): PlanValues {
   if (snapshot === null) return null;
   if (pdfSurface === undefined) return rerunSubmission(snapshot, preview.submissions[0] ?? {}, valueDrafts);
   return { submission: preview.submissions[0], copiedFrom: [] };
+}
+
+export function effectiveLaunchModes(modes: LaunchModes, facts: Pick<PlanRequestFacts, "draft" | "snapshot" | "preview" | "pdfSurface">): LaunchModes {
+  if (modes.state !== "preview-only" || modes.liveInputMode === undefined) return modes;
+  const { snapshot, preview, draft } = facts;
+  if (preview.problem !== null || (!draft.interruptedRerun && (preview.submissions.length === 0 || snapshot !== null && preview.submissions.length !== 1))) return modes;
+  try {
+    const values = draft.interruptedRerun
+      ? snapshot?.sourceInput.state === "available" ? [snapshot.sourceInput.value] : []
+      : snapshot === null ? preview.submissions : [planValues(facts, draft.valueDrafts)?.submission];
+    if (values.length > 0 && values.every(value => typeof value === "object" && value !== null && "mode" in value && value.mode === modes.liveInputMode)) {
+      return { state: "live", supportsDryRun: modes.supportsDryRun };
+    }
+  } catch { return modes; }
+  return modes;
 }
 
 function copiedOmissionSources(copiedOmissions: launchDraft.LaunchDraft["copiedOmissions"], snapshot: RerunValuesSnapshot | null, openStepKeys: ReadonlySet<string>): CopiedFrom[] {

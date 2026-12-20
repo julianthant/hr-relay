@@ -70,7 +70,7 @@ describe("the two remaining takeovers use the shared focus boundary (UF-FU-1)", 
     await mountSurface(client, createElement(IntakeWorkspace, {
       workflowLabel: "Fixture workflow",
       actorId: "fixture-operator",
-      supportsDryRun: false,
+      launchModes: () => ({ state: "live", supportsDryRun: false }),
       sessionId: "fixture-intake-session",
       onClose: () => undefined,
       onEnqueued: () => undefined,

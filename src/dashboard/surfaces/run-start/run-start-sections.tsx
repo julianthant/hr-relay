@@ -125,7 +125,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" description="Choose optional steps." locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
-      {(supportsDryRun || dryRun) && view.launchModes.state !== "unverified" && (!isRerun || view.launchModes.state === "preview-only" && !view.input.draft.interruptedRerun) && <RunSwitchRow label="Dry run" description={supportsDryRun ? dryRunDescription : "Dry run is no longer available. Turn it off to choose a live run."} locked={sending} checked={dryRun}
+      {(supportsDryRun || dryRun) && view.launchModes.state !== "unverified" && (!isRerun || workflow?.launchModes?.state === "preview-only" && !view.input.draft.interruptedRerun) && <RunSwitchRow label="Dry run" description={supportsDryRun ? dryRunDescription : "Dry run is no longer available. Turn it off to choose a live run."} locked={sending} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;

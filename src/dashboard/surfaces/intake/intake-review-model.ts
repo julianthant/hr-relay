@@ -1,3 +1,4 @@
+import { LaunchModesSchema, type LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import type { z } from "zod";
 import type { RowRejectSchema } from "../../../models/intake/manifest.js";
 import type { IntakeRowCorrectionSchema } from "../../../models/intake/session.js";
@@ -132,4 +133,14 @@ export function intakeReadinessBlockers(session: IntakeSessionWire): string[] {
     if (session.validation.validRows === 0) blockers.push("no valid rows");
   }
   return blockers;
+}
+
+export function intakeLaunchChoice(value: LaunchModes | undefined, dryRun: boolean, readOnlyReason: string | undefined) {
+  const parsed = LaunchModesSchema.safeParse(value);
+  const modes = parsed.success ? parsed.data : { state: "unverified" as const, supportsDryRun: false, reason: "Launch support could not be verified." };
+  const blocked = readOnlyReason !== undefined || modes.state === "unverified" || (dryRun ? !modes.supportsDryRun : modes.state === "preview-only");
+  const reason = modes.state === "live" ? dryRun && !modes.supportsDryRun ? "Dry run is unavailable. Turn it off to continue." : undefined : modes.reason;
+  const next = modes.state === "preview-only" && !dryRun ? "Turn on Dry run to continue." : undefined;
+  return { modes, blocked, supported: modes.state !== "unverified" && (modes.supportsDryRun || dryRun), checked: dryRun,
+    reason: [readOnlyReason, reason, next].filter(Boolean).join(" ") || undefined, stopPoint: modes.state === "preview-only" ? modes.stopPoint : undefined };
 }
