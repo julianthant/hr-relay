@@ -136,7 +136,10 @@ it.each([
 ] as const)("resolves linked Duo focus after delayed %s (workflow suffix %j, focus moved %s)", async (outcome, route, moved) => {
   let app: Awaited<ReturnType<typeof mount>> | undefined;
   const rect = new DOMRect(0, 0, 10, 10);
-  const getClientRects = Element.prototype.getClientRects;
+  const descriptor: TypedPropertyDescriptor<(this: Element) => DOMRectList> | undefined =
+    Object.getOwnPropertyDescriptor(Element.prototype, "getClientRects");
+  const getClientRects = descriptor?.value;
+  assert.ok(getClientRects);
   const layout = vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
     return this.matches('[data-settings-path="security.duo"]')
       ? Object.assign([rect], { item: (index: number) => index === 0 ? rect : null })
