@@ -129,7 +129,7 @@ src/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
-│              salary-cost-transfer,separations,ucpath-check,work-study}/
+│              separations,ucpath-check,work-study}/
 └── cli.ts
 ```
 
