@@ -132,7 +132,6 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
     );
   }
   assertSettlementIdentity(input, durable);
-  checkPublication(deps, stored, durable, outcome.disposition);
   return durable;
 }
 
@@ -173,6 +172,7 @@ function replayCheckpoint(
   const proof = completion.proofSchema.parse(outcome.proof.value);
   requireMatchingRetainedProof(input, intent, proof);
   const output = commitContract.output.parse(outcome.output.value);
+  checkPublication(deps, stored, intent, outcome.disposition);
   if (canonicalJsonStringify(output) !== canonicalJsonStringify(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])))) {
     throw new Error(`${commitContract.id} checkpoint output disagrees with the retained proof`);
   }
@@ -195,13 +195,14 @@ export function validateSettledCheckpoint(deps: ReuseDeps, input: CheckpointRepl
 async function replaySettledCheckpoint(deps: ReuseDeps, services: ReuseServices, input: CheckpointReplayInput): Promise<unknown> {
   const { context, commitContract, commitInput, envelope, stored } = input;
   const intent = intentMatchingCheckpoint(deps, input);
+  const replay = replayCheckpoint(deps, input, intent);
   if (stored.runId !== envelope.runId && requiresI9ReuseProof(commitContract.id)) {
     await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable: intent });
   }
   if (stored.runId !== envelope.runId && envelope.continuation === undefined && envelope.retryOf === undefined) {
     await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable: intent });
   }
-  return replayCheckpoint(deps, input, intent);
+  return replay;
 }
 
 export function createSettledWriteReuse(deps: ReuseDeps, services: ReuseServices) {

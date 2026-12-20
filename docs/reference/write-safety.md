@@ -324,6 +324,25 @@ Relay hides the absence action and rejects the command with the contract's reaso
 repeated negative reads leave the write parked. A prior absence settlement cannot authorize another
 attempt under this policy. A positive recheck can still confirm the original write.
 
+For a receipt recheck, the planner reads the native checkpoint history up to the original park.
+After pause and resume, continuation validation still applies. Only steps before the parked transaction
+can replay as prerequisites. The transaction checks its receipt and later steps follow normal admission.
+The planner uses only records available before the fence and evaluates branches from those records.
+An operator gate needs the matching applied approval command. A source gate needs the
+declared provider and attempt, with the same correlation key and digest derived from the
+run input and dependency outputs. Neither resolver can stand in for the other.
+An earlier transaction needs this run's committed proof for the same step and permanent key.
+A completed child needs the original manifest, ordered membership and terminal evidence.
+The worker verifies the child plan without admitting children. It never runs an earlier task
+or submission to fill a gap. If a prerequisite fails verification, the same worker releases
+the checked request and parks the original attempt for a fresh operator decision.
+The same rule covers refusal during target admission while the claim, intent and request
+are still unchanged. A committed receipt cannot return to this hold.
+After confirmation, an operator gate may reuse the settled write only when the gate or
+its dependent resume step requires it. On gate resume, `always-rerun` reads run again
+even within their freshness limit. A stale checkpoint still blocks a dependent submission.
+Later steps keep their usual admission checks.
+
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 
 `requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence` in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck settlement also requires the current running worker claim. The original parked browser attempt remains immutable. The recheck request audit and settled intent authenticate confirmation history and canonical receipts through the recovery-probe proof source.

@@ -26,7 +26,8 @@ import { ActorIdSchema, FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../..
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
 import { singleAppliedRunId } from "../../fixtures/operator-command-fixtures.js";
-import { testAdmittedWorker, testWorkerLifetime } from "../../fixtures/run-lifecycle-fixtures.js";
+import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
+import { testAdmittedWorker, testWorkerLifetime, testRunContinuation } from "../../fixtures/run-lifecycle-fixtures.js";
 
 interface ChildOptions {
   resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined,
@@ -57,7 +58,9 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
       return createReceiptService({ database, runReader: lifecycle, descriptors: [descriptor] }).ensureReceipt(runId);
     },
     descriptors: { resolve }, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: { recheck: unused, resolveAbsent: unused },
+    intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: createWriteResolutionExecutor({
+      continuation: testRunContinuation(database, clock), descriptors: { resolve }, ids: deps.ids,
+    }),
     workerRuntime: options?.workerRuntime?.(lifecycle) ?? { pool: unusedWorkerPool(unused) } });
   const childRuns = createDurableChildRunExecutor({ authority: database,
     admission: { admitAndRelease: (context, plan) => lifecycle.admitDelegation(context, plan) },
