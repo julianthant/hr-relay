@@ -116,7 +116,7 @@ export function ActivityDrilldown({ report, selection, onSelection, browse, pend
     previousFocus.current = { filterKey, focusContext };
     if (previous.focusContext === focusContext && previous.filterKey !== filterKey) return;
     heading.current?.focus({ preventScroll: true });
-  }, [focusContext, filterKey, selection.page]);
+  }, [focusContext, filterKey, selection.page, heading]);
   if (report === undefined) return children;
   const title = activityDrilldownTitle(selection, result.state === 'loaded' ? result.workflowLabel : undefined);
   const openRun = result.state === 'loaded' ? result.run : undefined;

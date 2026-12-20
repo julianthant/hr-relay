@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { useCallback, useRef, useState, type ComponentProps, type Ref, type RefObject } from "react";
 import { BarChart3 } from "lucide-react";
 import { Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
