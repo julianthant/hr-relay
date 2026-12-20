@@ -345,7 +345,8 @@ Every date and time goes through `lib/date-format.ts`: `formatTime` "1:55 PM",
 ### Rename, rail count, Settings groups and Duo status
 
 - Double-clicking a run title renames it in place: Enter or blur saves, Escape cancels, and an
-  empty name restores the default (`surfaces/shared/rename/renameable-title.tsx`).
+  empty name restores the default (`surfaces/shared/rename/renameable-title.tsx`). Losing rename
+  access discards the draft, including blur during field removal. Recovery requires a new double-click.
 - A rail row's running count is its accessible description ("2 running"), not a visible pill
   (`surfaces/shell/workflow-rail.tsx`).
 - Settings navigation is grouped Workspace (General, Account), Advanced (served sections), Data

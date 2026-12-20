@@ -19,6 +19,7 @@ export function RenameableTitle({
 }) {
   const [draft, setDraft] = useState<string>();
   const closed = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
   if (draft !== undefined && onRename === undefined) setDraft(undefined);
   if (draft !== undefined && onRename !== undefined) {
     const finish = (save: boolean) => {
@@ -29,6 +30,7 @@ export function RenameableTitle({
     };
     return (
       <Input
+        ref={input}
         autoFocus
         aria-label="Run name"
         value={draft}
@@ -36,7 +38,9 @@ export function RenameableTitle({
         onChange={(event) => setDraft(event.target.value)}
         onClick={(event) => event.stopPropagation()}
         onFocus={(event) => event.currentTarget.select()}
-        onBlur={() => finish(true)}
+        onBlur={(event) => {
+          if (input.current === event.currentTarget) finish(true);
+        }}
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.key === "Enter") {
