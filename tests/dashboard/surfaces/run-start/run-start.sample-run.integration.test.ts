@@ -125,7 +125,10 @@ it.each([false, true])("keeps an OCR launch blocked after environment recovery u
   let access: "unavailable" | "installed" = "installed";
   let answer = Promise.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE);
   const commits: boolean[] = [];
-  const provider = vi.fn<DashboardClient["checkChatGptAccount"]>((_signal, options) => { assert.equal(options?.fresh, true); return answer; });
+  const provider = vi.fn<DashboardClient["checkChatGptAccount"]>((_signal, options) => {
+    assert.equal(options?.fresh, true);
+    return answer;
+  });
   const planned = vi.fn(async (input: unknown) => planFor(input));
   const dialog = await h.openDialog(h.stubClient({
     checkChatGptAccount: provider, submitStartPlan: planned,

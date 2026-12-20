@@ -106,7 +106,13 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
 
 const checksUnavailable = () => [...document.querySelectorAll("button")].some(button => button.textContent === "Check again");
 
-function Checks({ client, workflowId, requiresOcr, prepare = true, onCommit }: { client: DashboardClient; workflowId: string; requiresOcr: boolean; prepare?: boolean; onCommit?: (blocked: boolean) => void }) {
+function Checks({ client, workflowId, requiresOcr, prepare = true, onCommit }: {
+  client: DashboardClient;
+  workflowId: string;
+  requiresOcr: boolean;
+  prepare?: boolean;
+  onCommit?: (blocked: boolean) => void;
+}) {
   const checks = useRunChecks(client, { workflowId, active: true, prepare, open: true, requiresOcr });
   const blocked = checks.readOnlyReason !== undefined || runChecksBlocked(checks.state);
   useLayoutEffect(() => { onCommit?.(blocked); });
