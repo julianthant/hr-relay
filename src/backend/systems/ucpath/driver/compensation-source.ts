@@ -2,12 +2,13 @@ import type { PersonOrgDetail } from "./person-org-detail.js";
 import type { Eid } from "../../../../rules/identity/ids.js";
 import type { Page } from "playwright";
 import type { Clock } from "../../../../rules/time/clock.js";
-import { CompensationJobSchema, CompensationSourceSchema, type UcpathCompensationDriver } from "../../../../models/ui/ucpath-compensation.js";
+import type { UcpathStoreDriver } from "../../../../models/ui/ucpath-driver.js";
+import { CompensationJobSchema, CompensationSourceSchema } from "../../../../models/ui/ucpath-compensation.js";
 import { readPersonOrgDetailForEid } from "./person-org-operation.js";
 import { deriveAssignmentDetailsFromCells, isAcceptedHdhDepartment } from "./person-org-assignments.js";
 import { readCompensationHistory } from "./compensation-history.js";
 
-export function compensationSourceReader(assertCurrent: () => void, page: Page, clock: Clock): UcpathCompensationDriver["readCompensationSource"] {
+export function compensationSourceReader(assertCurrent: () => void, page: Page, clock: Clock): UcpathStoreDriver["readCompensationSource"] {
   return async (input, capture) => {
     assertCurrent();
     const detail = await readPersonOrgDetailForEid(assertCurrent, page, input.emplId);

@@ -1,7 +1,7 @@
 import type { Page } from "playwright";
 import type { Clock } from "../../../../rules/time/clock.js";
-import { CompensationProbeReadSchema, CompensationStagedSchema, COMPENSATION_STAGED,
-  type UcpathCompensationDriver } from "../../../../models/ui/ucpath-compensation.js";
+import type { UcpathStoreDriver } from "../../../../models/ui/ucpath-driver.js";
+import { CompensationProbeReadSchema, CompensationStagedSchema, COMPENSATION_STAGED } from "../../../../models/ui/ucpath-compensation.js";
 import { assertMintedMutationCapability } from "../../../../workflow-kit/mutation-capability.js";
 import { compensationControls, assertCompensationIdentity, openCompensationRecord, compensationTransactionId } from "./compensation-controls.js";
 import { readCompensationValues, fillCompensationValues } from "./compensation-values.js";
@@ -9,7 +9,9 @@ import { compensationSourceReader } from "./compensation-source.js";
 
 const UNPROVED_RECEIPT = "Compensation submission requires an independent linked PayPath transaction-detail read proving the saved target";
 
-export function createCompensationOperations(assertCurrent: () => void, page: Page, clock: Clock): UcpathCompensationDriver {
+export type CompensationOperations = Pick<UcpathStoreDriver, "readCompensationSource" | "stageCompensation" | "probeCompensation" | "submitCompensation" | "readCompensationReceipt">;
+
+export function createCompensationOperations(assertCurrent: () => void, page: Page, clock: Clock): CompensationOperations {
   const controls = compensationControls(assertCurrent, page);
   return {
     readCompensationSource: compensationSourceReader(assertCurrent, page, clock),

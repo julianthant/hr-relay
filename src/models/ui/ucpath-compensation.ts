@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { EidSchema, IsoInstantSchema, PageStateIdSchema } from "../../rules/identity/ids.js";
 import { UcpathUsDateSchema } from "./ucpath-smart-hr-termination.js";
-import type { MutationCapability } from "./driver.js";
 
 export const CompensationJobSchema = z.strictObject({ emplId: EidSchema, expectedName: z.string().trim().min(1),
   emplRecord: z.string().regex(/^\d+$/u), positionNumber: z.string().regex(/^\d{7,8}$/u), jobCode: z.string().regex(/^\d{6}$/u) });
@@ -29,10 +28,3 @@ export type CompensationJob = z.output<typeof CompensationJobSchema>;
 export type CompensationHistoryRow = z.output<typeof CompensationHistoryRowSchema>;
 export type CompensationTarget = z.output<typeof CompensationTargetSchema>;
 export type CompensationProof = z.output<typeof CompensationProofSchema>;
-export interface UcpathCompensationDriver {
-  readCompensationSource(input: Readonly<{ emplId: z.output<typeof EidSchema> }>, capture: () => Promise<void>): Promise<z.output<typeof CompensationSourceSchema>>;
-  stageCompensation(input: CompensationTarget, capture: () => Promise<void>): Promise<z.output<typeof CompensationStagedSchema>>;
-  probeCompensation(input: CompensationTarget): Promise<z.output<typeof CompensationProbeReadSchema>>;
-  submitCompensation(input: CompensationTarget, capability: MutationCapability): Promise<void>;
-  readCompensationReceipt(input: CompensationTarget): Promise<z.output<typeof CompensationProbeReadSchema>>;
-}

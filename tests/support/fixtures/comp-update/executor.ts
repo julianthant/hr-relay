@@ -12,7 +12,12 @@ import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mut
 import { CompensationSourceSchema, CompensationStagedSchema, CompensationProofSchema, COMPENSATION_STAGED, type CompensationTarget } from "../../../../src/models/ui/ucpath-compensation.js";
 import { COMP_JOB, COMP_HISTORY } from "./job-history.js";
 
-export function compensationExecutorFixture(options: { noJob?: boolean; noHours?: boolean; oldClockIn?: boolean; afterSubmit?: "lost" | "missing" | "wrong-detail" | "verify-wrong-detail"; cancelled?: boolean; initialAbsence?: boolean; staleAbsence?: boolean; recoverPositive?: boolean } = {}) {
+type CompensationFixtureOptions = {
+  noJob?: boolean; noHours?: boolean; oldClockIn?: boolean; afterSubmit?: "lost" | "missing" | "wrong-detail" | "verify-wrong-detail";
+  cancelled?: boolean; initialAbsence?: boolean; staleAbsence?: boolean; recoverPositive?: boolean;
+};
+
+export function compensationExecutorFixture(options: CompensationFixtureOptions = {}) {
   const events: string[] = [];
   let historyStart = "04/01/2026", positionNumber = "40012345", saved: CompensationTarget | undefined;
   let receiptReads = 0;

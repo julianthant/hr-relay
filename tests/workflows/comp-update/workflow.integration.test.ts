@@ -25,7 +25,8 @@ async function setup(options: Parameters<typeof compensationExecutorFixture>[0] 
     operator: "local-operator", log: harness.deps.log });
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
   const execution = canonicalChildExecution({ ...harness.deps, taskNotes, writeSequencer: sequencer }, database, path, {
-    resolve: id => id === descriptor.id ? descriptor : undefined, options: { resolveParkedWrites: true, ...(options.staleAbsence === true ? { resolutionDescriptor: legacyCompensationResolution(descriptor) } : {}) },
+    resolve: id => id === descriptor.id ? descriptor : undefined,
+    options: { resolveParkedWrites: true, ...(options.staleAbsence === true ? { resolutionDescriptor: legacyCompensationResolution(descriptor) } : {}) },
   });
   const run = async (dryRun = false) => {
     clock.advanceWall(1);

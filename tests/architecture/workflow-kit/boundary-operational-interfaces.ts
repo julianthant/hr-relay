@@ -1,5 +1,4 @@
 export const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
-  "src/models/ui/ucpath-compensation.ts:UcpathCompensationDriver",
   "src/models/events/timeline.ts:TimelineRepository",
   "src/models/validation/contract-boundary.ts:ContractSchemaLeaf",
   "src/models/validation/proof-shape.ts:ProofShapeField",
