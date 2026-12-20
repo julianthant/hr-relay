@@ -1,4 +1,3 @@
-import { convertStoppedLogin } from "./stopped-login-conversion.js";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -6,9 +5,8 @@ import { z } from "zod";
 import type { ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../../source-closure.js";
-import { RuntimeLifetimeLock, type OfflineMaintenanceOperation, type WorkerRuntimeLifetimeLock } from "../lifetime-lock.js";
+import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import type { BrowserProfileProbeFactory } from "../../browser-roots.js";
-import type { RuntimeLocator } from "../installation.js";
 import { lstatMaybe } from "../process-root.js";
 import { fail, readProfileEvidence } from "./control-files.js";
 import { prepareControlUpgradeBrowserInventory } from "./control-upgrade-browser-plan.js";
@@ -17,7 +15,7 @@ import { createControlUpgradeInventory, type StoppedControlProfileInventory } fr
 import { readControlUpgradeReceipt, type StoppedControlUpgradeReceipt } from "./control-upgrade-receipt.js";
 import { runControlUpgrade } from "./control-upgrade-run.js";
 import { priorControlUpgradeEvidence, validateStoppedControlUpgrade } from "./control-upgrade-source.js";
-import type { InstallationMode } from "./installation-types.js";
+import type { InstallationLease } from "./installation-types.js";
 import { assertIssuedInstallationLease, assertRestoreHeld } from "./lease-custody.js";
 import { equalLocator, type InstallationLocator } from "./locator-records.js";
 import { StoppedProfileRegistryDocumentSchema } from "./profile-control-formats.js";
@@ -36,16 +34,11 @@ export interface StoppedProfileControlUpgradeAdmission {
   release(): void;
 }
 
-type StoppedLease = Readonly<{
-  mode: InstallationMode; lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock; locator: RuntimeLocator;
-  readInstallationContext(): Readonly<{ workspace: string; locator: RuntimeLocator }>;
-  assertHeld(): void; retainSourceClosure(error: unknown): void; release(): void;
-}>;
 type OpenStoppedControlUpgrade = Readonly<{
-  workspacePath: string; restore: OfflineMaintenanceOperation; lifetime: RuntimeLifetimeLock; heldLease: StoppedLease | undefined;
-  acquireLease(workspace: string): StoppedLease;
+  workspacePath: string; restore: OfflineMaintenanceOperation; lifetime: RuntimeLifetimeLock; heldLease: InstallationLease | undefined;
+  acquireLease(workspace: string): InstallationLease;
   readLocator(control: string, workspace: string): InstallationLocator;
-  readMachineRegistry(control: string, locator: InstallationLocator, recoverPublication: false): ProfileRegistryDocument;
+  readMachineRegistry(control: string, locator: InstallationLocator, lease: InstallationLease): ProfileRegistryDocument;
 }>;
 type HeldUpgrade = ReturnType<typeof holdUpgrade>;
 
@@ -127,7 +120,7 @@ export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgra
   const { lease, resolvedLocator: locator, control, markerPath, intentPath, registryPath, held } = upgrade;
   const inventory = createControlUpgradeInventory(held);
   const { controlEvidence, retainedEvidence, readRetained, validateControl } = upgradeEvidence(upgrade, inventory);
-  const readRegistry = () => { held(); convertStoppedLogin(control, locator, true); return source.readMachineRegistry(control, locator, false); };
+  const readRegistry = () => { held(); return source.readMachineRegistry(control, locator, lease); };
   const ports = { ...upgrade, controlEvidence, validateControl };
   return Object.freeze({
     installationId: locator.installationId,

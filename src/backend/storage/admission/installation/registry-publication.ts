@@ -13,8 +13,8 @@ import { lstatMaybe } from "../process-root.js";
 import { atomicJson, fail, privateDirectory, privateFile, readProfileEvidence, readStrict } from "./control-files.js";
 import type { InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
-import { ProfileContinuitySchema } from "./profile-control-formats.js";
-import { ProfilePublicationSchema, profileRegistryWitness, readProfileOperations } from "./profile-registry-evidence.js";
+import { ProfileContinuitySchema, StoppedOperationV5Schema } from "./profile-control-formats.js";
+import { ProfilePublicationSchema, StoppedPublicationSchema, profileRegistryWitness, readProfileOperations } from "./profile-registry-evidence.js";
 
 export function prepareRegistryWrite(locator: InstallationLocator, before: ProfileRegistryDocument, document: ProfileRegistryDocument,
   reason: ProfileSelectionChangeReason): () => void {
@@ -27,8 +27,10 @@ export function prepareRegistryWrite(locator: InstallationLocator, before: Profi
   };
 }
 
+type RegistryIntent = Extract<z.infer<typeof ProfilePublicationSchema> | z.infer<typeof StoppedPublicationSchema>, { kind: "profile" }>;
+
 function assertProfileRegistryPublicationDocument(locator: InstallationLocator,
-  intent: Extract<z.infer<typeof ProfilePublicationSchema>, { kind: "profile" }>): void {
+  intent: RegistryIntent): void {
   const { prior, document } = intent;
   if (intent.installationId !== locator.installationId || prior.installationId !== locator.installationId
     || document.installationId !== locator.installationId) fail("profile-registry-publication-conflict");
@@ -38,14 +40,10 @@ function assertProfileRegistryPublicationDocument(locator: InstallationLocator,
     || createHash("sha256").update(canonicalJsonStringify(document)).digest("hex") !== prior.digest) fail("profile-operation-publication-uncertain");
 }
 
-export function prepareProfileRegistryPublication({ control, resolvedLocator: locator, path, document, witness, intent }: Readonly<{
-  control: string; resolvedLocator: InstallationLocator; path: string; document: ProfileRegistryDocument;
-  witness: z.infer<typeof ProfileContinuitySchema>; intent: Extract<z.infer<typeof ProfilePublicationSchema>, { kind: "profile" }>;
-}>): () => void {
-  assertProfileRegistryPublicationDocument(locator, intent);
-  if (intent.installationId !== locator.installationId || canonicalJsonStringify(intent.document) !== canonicalJsonStringify(document)) fail("profile-registry-publication-uncertain");
-  const published = profileRegistryWitness(locator.installationId, path, document);
+function assertPublishedOperation(locator: InstallationLocator, intent: RegistryIntent, published: z.infer<typeof ProfileContinuitySchema>) {
+  const { document } = intent;
   if (intent.operation !== undefined) {
+    const schema = document.schemaVersion === 5 ? StoppedOperationV5Schema : ProfileOperationSchema;
     const mutation = intent.operation;
     const operationId = mutation.kind === "write" ? mutation.operation.operationId : mutation.operationId;
     const others = (rows: typeof published.operations) => rows.filter(row => row.operationId !== operationId);
@@ -54,11 +52,23 @@ export function prepareProfileRegistryPublication({ control, resolvedLocator: lo
     if (mutation.kind === "write") {
       const entry = mutation.operation;
       if (entry.kind === "sign-up" && !intent.prior.operations.some(row => row.operationId === operationId)) {
+        if (document.schemaVersion === 5) fail("profile-login-upgrade-personal-signup-pending");
         assertSetupAvailable(locator.stateRoot, document, entry);
       }
-      if (canonicalJsonStringify(readProfileEvidence(operationPath, ProfileOperationSchema)) !== canonicalJsonStringify(mutation.operation)) fail("profile-operation-publication-uncertain");
-    } else if (lstatMaybe(operationPath)) fail("profile-operation-publication-uncertain");
+      if (canonicalJsonStringify(readProfileEvidence<ProfileOperation>(operationPath, schema)) !== canonicalJsonStringify(mutation.operation)) fail("profile-operation-publication-uncertain");
+    } else if (lstatMaybe(operationPath) || document.schemaVersion === 5 && !intent.prior.operations.some(row => row.operationId === operationId)) fail("profile-operation-publication-uncertain");
   } else if (canonicalJsonStringify(published.operations) !== canonicalJsonStringify(intent.prior.operations)) fail("profile-operation-publication-uncertain");
+}
+
+export function prepareProfileRegistryPublication({ control, resolvedLocator: locator, path, document, witness, intent }: Readonly<{
+  control: string; resolvedLocator: InstallationLocator; path: string; document: RegistryIntent["document"];
+  witness: z.infer<typeof ProfileContinuitySchema>; intent: RegistryIntent;
+}>): () => void {
+  assertProfileRegistryPublicationDocument(locator, intent);
+  if (intent.installationId !== locator.installationId || canonicalJsonStringify(intent.document) !== canonicalJsonStringify(document)) fail("profile-registry-publication-uncertain");
+  const schema = document.schemaVersion === 5 ? StoppedOperationV5Schema : ProfileOperationSchema;
+  const published = profileRegistryWitness(locator.installationId, path, document, schema);
+  assertPublishedOperation(locator, intent, published);
   if (canonicalJsonStringify(intent.prior) !== canonicalJsonStringify(witness)
     && canonicalJsonStringify(published) !== canonicalJsonStringify(witness)) fail("profile-registry-publication-uncertain");
   return () => {

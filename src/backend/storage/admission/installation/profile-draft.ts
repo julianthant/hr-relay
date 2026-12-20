@@ -17,8 +17,8 @@ import { atomicJson, fail, readProfileEvidence, readStrict } from "./control-fil
 import { sameControlUpgradeFile } from "./control-upgrade-files.js";
 import type { InstallationMode, InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
-import { ProfileContinuitySchema } from "./profile-control-formats.js";
-import { ProfilePublicationSchema, profileRegistryWitness } from "./profile-registry-evidence.js";
+import { ProfileContinuitySchema, StoppedOperationV5Schema, StoppedRegistryV5Schema } from "./profile-control-formats.js";
+import { ProfilePublicationSchema, StoppedPublicationSchema, profileRegistryWitness } from "./profile-registry-evidence.js";
 import { prepareRegistryWrite } from "./registry-publication.js";
 
 type IncompleteDraft = Extract<z.infer<typeof ProfilePublicationSchema>, { kind: "incomplete-profile-draft" }>;
@@ -86,7 +86,7 @@ export function prepareIncompleteProfileDraft(control: string, locator: Installa
   };
 }
 
-type AbortDraft = Extract<z.infer<typeof ProfilePublicationSchema>, { kind: "draft-abort" }>;
+type AbortDraft = Extract<z.infer<typeof ProfilePublicationSchema> | z.infer<typeof StoppedPublicationSchema>, { kind: "draft-abort" }>;
 type DraftAbort = NonNullable<NonNullable<AbortDraft["capture"]["operation"]["onboarding"]>["abort"]>;
 
 function assertErasedDraftCredential({ installationId, capture, abort, headFile }: Readonly<{
@@ -111,13 +111,12 @@ function readDraftErasure(locator: InstallationLocator, capture: AbortDraft["cap
   if (capture.head === undefined) {
     if (operation.credentials.phase !== "planned" || operation.onboarding?.attempts.length !== 0 || capture.membership.length !== 0 || capture.databases.length !== 0
       || lstatMaybe(root) || lstatMaybe(headPath)) fail("profile-draft-abort-uninitialized-source-changed");
-    credentialKeyCustody.assertAbsent({ installationId: locator.installationId, profileId: operation.profileId, keyId: operation.credentials.keyId });
   } else if (headFile === undefined) {
     if (lstatMaybe(root)) fail("profile-draft-abort-head-changed");
-    credentialKeyCustody.assertAbsent({ installationId: locator.installationId, profileId: operation.profileId, keyId: operation.credentials.keyId });
   } else {
     assertErasedDraftCredential({ installationId: locator.installationId, capture, abort, headFile });
   }
+  credentialKeyCustody.assertAbsent({ installationId: locator.installationId, profileId: operation.profileId, keyId: operation.credentials.keyId });
   return headFile;
 }
 
@@ -133,9 +132,9 @@ function assertDraftAbortRoot(root: string, capture: AbortDraft["capture"]): voi
   if (lstatMaybe(join(root, "credentials", "protected.json")) || lstatMaybe(join(root, "credentials", "chatgpt-account.json"))) fail("profile-draft-abort-credentials-remain");
 }
 
-type AbortSource = Readonly<{ document: ProfileRegistryDocument; witness: z.infer<typeof ProfileContinuitySchema> }>;
+type AbortSource = Readonly<{ document: ProfileRegistryDocument | z.infer<typeof StoppedRegistryV5Schema>; witness: z.infer<typeof ProfileContinuitySchema> }>;
 
-function requireDraftAbort(locator: InstallationLocator, document: ProfileRegistryDocument, intent: AbortDraft): DraftAbort {
+function requireDraftAbort(locator: InstallationLocator, document: AbortSource["document"], intent: AbortDraft): DraftAbort {
   const { operation } = intent.capture, abort = operation.onboarding?.abort;
   if (intent.installationId !== locator.installationId || operation.phase !== "applying" || abort === undefined
     || operation.onboarding?.finish !== undefined || operation.onboarding?.attempts.some(attempt => attempt.providerClosedAt === undefined)
@@ -146,25 +145,28 @@ function requireDraftAbort(locator: InstallationLocator, document: ProfileRegist
 export function prepareUnpublishedDraftAbort(control: string, locator: InstallationLocator,
   { document, witness }: AbortSource, intent: AbortDraft): () => void {
   const { capture, prior } = intent, operation = capture.operation;
+  const schema = document.schemaVersion === 5 ? StoppedOperationV5Schema : undefined;
+  if (schema && !prior.operations.some(row => row.operationId === operation.operationId
+    && row.digest === createHash("sha256").update(canonicalJsonStringify(operation)).digest("hex"))) fail("profile-draft-abort-control-changed");
   const abort = requireDraftAbort(locator, document, intent);
   const root = join(locator.stateRoot, "profiles", operation.profileId), operationPath = join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`),
     headPath = join(locator.stateRoot, "machine", "credential-keys", `${operation.profileId}.json`);
   const headFile = readDraftErasure(locator, capture, { root, headPath, abort });
   if (lstatMaybe(join(locator.stateRoot, "machine", "credential-operations", `${operation.profileId}.json`))
     || lstatMaybe(join(locator.stateRoot, "machine", "duo-credentials", `${operation.profileId}.json`))) fail("profile-draft-abort-credential-operation-pending");
-  const current = profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), document);
+  const current = profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), document, schema);
   const others = (value: typeof current) => ({ ...value, operations: value.operations.filter(row => row.operationId !== operation.operationId) });
   if (canonicalJsonStringify(others(current)) !== canonicalJsonStringify(others(prior))
     || canonicalJsonStringify(witness) !== canonicalJsonStringify(prior) && canonicalJsonStringify(witness) !== canonicalJsonStringify(current)) fail("profile-draft-abort-control-changed");
   const operationPresent = lstatMaybe(operationPath) !== undefined, rootPresent = lstatMaybe(root) !== undefined;
-  if (operationPresent && canonicalJsonStringify(readProfileEvidence(operationPath, SignUpOperationSchema)) !== canonicalJsonStringify(operation)
-    || rootPresent && !operationPresent) fail("profile-draft-abort-order-invalid");
+  if (operationPresent && canonicalJsonStringify(readProfileEvidence<z.infer<typeof SignUpOperationSchema>>(operationPath, schema?.options[0] ?? SignUpOperationSchema)) !== canonicalJsonStringify(operation)
+    || (rootPresent || schema && headFile) && !operationPresent) fail("profile-draft-abort-order-invalid");
   if (rootPresent) assertDraftAbortRoot(root, capture);
   return () => {
     if (rootPresent) { rmSync(root, { recursive: true }); fsyncPath(dirname(root)); }
     if (headFile !== undefined) { unlinkSync(headPath); fsyncPath(dirname(headPath)); }
     if (operationPresent) { unlinkSync(operationPath); fsyncPath(dirname(operationPath)); }
-    atomicJson(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), document));
+    atomicJson(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, join(locator.stateRoot, "machine", "profiles.json"), document, schema));
     unlinkSync(join(control, "profile-publication.json")); fsyncPath(control);
   };
 }

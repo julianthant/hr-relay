@@ -706,7 +706,7 @@ async function resumeAutomaticAuthorityRestoreHeld(input: RestoreRecoveryInput, 
   operation.consume();
   assertOfflineMaintenanceForProcessRoot(operation, input.processLockRoot);
   const binding = admission.restore.readAuthorityRestore(input.operationId), workspace = admission.readInstallationContext()?.workspace;
-  const journal = workspace === undefined ? undefined : readAuthorityRestoreJournal(workspace);
+  const journal = workspace === undefined ? undefined : readAuthorityRestoreJournal(workspace, "stopped");
   if (journal === undefined || canonicalJsonStringify(journal.restore) !== canonicalJsonStringify(binding)) throw new Error("restore-recovery-journal-changed");
   assertRestoreRootMembership(admission.stateRoot, binding.operationId);
   if (restoreRetainedFilesDigest(admission.stateRoot) !== binding.retainedFilesDigest) throw new Error("restore-retained-files-changed");

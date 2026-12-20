@@ -3,8 +3,8 @@ import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import {
-  ProfileOnboardingCompletionSchema, ProfileRegistryDocumentSchema, ProfileRegistryRowSchema,
-  SignUpOperationSchema, advanceProfileRegistryDocument, assertFinishedProfileOnboarding, deriveProfileNames,
+  ProfileRegistryDocumentSchema, ProfileRegistryRowSchema,
+  SignUpOperationSchema, advanceProfileRegistryDocument, deriveProfileNames,
   type ProfileRegistryDocument, type ProfileRegistryRow,
 } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -14,24 +14,12 @@ import { assertCanonicalProfileBinding } from "../../sqlite/profile-local-databa
 import type { RuntimeAdmission } from "../admission.js";
 import { inspectStoppedStore } from "../stopped-store-witness.js";
 import { lstatMaybe } from "../process-root.js";
-import { atomicJson, fail, readProfileEvidence, readStrict } from "./control-files.js";
+import { atomicJson, controlUpgradeFile, fail, readProfileEvidence, readStrict } from "./control-files.js";
 import type { InstallationLocator } from "./locator-records.js";
 import type { createMachineRegistry, ProfilePublicationRead } from "./machine-registry.js";
-import { controlUpgradeFile } from "./control-upgrade-files.js";
 import { ProfileContinuitySchema } from "./profile-control-formats.js";
-import { ProfilePublicationSchema, profileRegistryWitness } from "./profile-registry-evidence.js";
+import { profileOnboardingCompletion, ProfilePublicationSchema, profileRegistryWitness } from "./profile-registry-evidence.js";
 import { assertSetupAvailable, prepareRegistryWrite, type createRegistryPublication } from "./registry-publication.js";
-
-function profileOnboardingCompletion(operation: z.infer<typeof SignUpOperationSchema>) {
-  assertFinishedProfileOnboarding(operation);
-  const draft = operation.onboarding;
-  if (draft?.finish === undefined) fail("profile-onboarding-incomplete");
-  const key = draft.attempts.findLast(entry => entry.generation === draft.generation);
-  if (key === undefined) fail("profile-onboarding-incomplete");
-  return ProfileOnboardingCompletionSchema.parse({ generation: draft.generation, ...draft.finish,
-    key: { receiptDigest: createHash("sha256").update(canonicalJsonStringify(key)).digest("hex"),
-      confirmation: key.operatorConfirmedAt === undefined ? key.portal?.acceptance : "operator" } });
-}
 
 type FinishIntent = Extract<z.infer<typeof ProfilePublicationSchema>, { kind: "onboarding-finish" }>;
 type SignUpOperation = z.infer<typeof SignUpOperationSchema>;

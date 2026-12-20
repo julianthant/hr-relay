@@ -1,3 +1,5 @@
+import { ProfileVerifierRowSchema, StoppedRegistryV5Schema, StoppedRow } from "../../stopped-login-formats.js";
+export { ProfileVerifierDocumentSchema, StoppedRegistryV5Schema } from "../../stopped-login-formats.js";
 import { z } from "zod";
 import {
   DuoReenrolOperationSchema, LogoutOperationSchema, ProfileDatabaseBindingSchema, ProfileOnboardingCompletionSchema,
@@ -30,25 +32,6 @@ const StoppedPriorProfileContinuitySchema = z.discriminatedUnion("schemaVersion"
 const StoppedCurrentProfileContinuitySchema = PriorProfileContinuitySchema.extend({ schemaVersion: z.literal(3), duo: z.array(DuoContinuityRowSchema).max(10_000),
   completedRestores: z.array(CompletedRestoreCustodySchema).max(10_000).refine(rows => new Set(rows.map(row => row.operationId)).size === rows.length) })
   .refine(value => value.completedRestores.every(row => row.profile.installationId === value.installationId));
-const ProfileVerifierRowSchema = z.strictObject({
-  profileId: z.uuid(),
-  emailKey: z.string().regex(/^[0-9a-f]{64}$/u),
-  salt: z.string().regex(/^[0-9a-f]{32}$/u),
-  passwordVerifier: z.string().regex(/^[0-9a-f]{64}$/u),
-  consecutiveFailures: z.number().int().nonnegative(),
-  lockedUntilMs: z.number().int().nonnegative().optional(),
-});
-
-export const ProfileVerifierDocumentSchema = z.strictObject({
-  schemaVersion: z.literal(1),
-  profiles: z.array(ProfileVerifierRowSchema),
-});
-
-const StoppedRow = ProfileRegistryRowSchema.extend({ lastSignedInAt: ProfileRegistryRowSchema.shape.createdAt });
-export const StoppedRegistryV5Schema = ProfileRegistryDocumentSchema.extend({ schemaVersion: z.literal(5),
-  profiles: z.array(StoppedRow.extend({ registration: ProfileRegistryRowSchema.shape.registration.extend({
-    onboardingCompletion: ProfileOnboardingCompletionSchema.extend({ loginFree: z.literal(true).optional() }).optional(),
-  }), relayEmail: z.string().min(1).max(254).optional() })) });
 const StoppedProfileRegistryRowV4Schema = StoppedRow
   .required({ firstName: true, lastName: true, initials: true, timekeeperName: true, timekeeperInitials: true })
   .extend({ registration: ProfileRegistryRowSchema.shape.registration.omit({ workspace: true }).extend({
