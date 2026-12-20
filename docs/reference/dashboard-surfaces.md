@@ -658,7 +658,7 @@ If a catalog refresh fails, the last loaded entries, search and list actions sta
 A retained entry cannot authorize a change until a current list is served. A rename completion
 closes only the dialog that submitted it, and preserves any newer typed value.
 
-Opening a row moves focus to Back. Repeated Enter keydowns on Back and list rows are consumed.
+Opening a row moves focus to Back. Repeated Enter keydowns on Back, list rows and the failed-open Retry are consumed.
 A failed open announces the problem and offers Retry.
 Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
@@ -671,6 +671,9 @@ result, without sending it again, and checks it again before the next change to 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 If the result is unconfirmed, choosing Add to library again retries the original request with
 the same import ID so the workbook appears only once.
+
+The SharePoint import dialog handles completion and feedback only while the submitting dialog is open.
+Dismissal ends that dialog's feedback and preserves the fields and submission state of a later dialog.
 
 CSV/XLSX parsing and export run in real workers. Import chooses the header row and kept sheets/columns,
 then optionally binds retained columns to known fields. Unbound columns and roster tracker fields keep

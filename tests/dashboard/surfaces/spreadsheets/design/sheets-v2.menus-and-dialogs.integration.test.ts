@@ -140,6 +140,55 @@ it('sends a SharePoint import with the link and name', async () => {
   assert.deepEqual(wiring.adapter.importSharePoint?.mock.calls.at(-1), [{ source: 'sharepoint', url: LINK, name: 'Roster 2' }]);
 });
 
+async function openSharePointImport() {
+  await click(byText('button', 'Import'));
+  await click(byText('[role="menuitem"]', 'SharePoint linkStays in sync'));
+}
+
+async function preservesNewSharePointImport(outcome: 'confirmed' | 'refused' | 'rejected') {
+  const first = Promise.withResolvers<{ state: string; message?: string }>();
+  const second = Promise.withResolvers<{ state: string }>();
+  const importSharePoint = wiring.adapter.importSharePoint;
+  assert.ok(importSharePoint);
+  importSharePoint.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const input = (label: string) => document.body.querySelector<HTMLInputElement>(`[role="dialog"] input[aria-label="${label}"]`);
+  const secondLink = LINK.replace('roster.xlsx', 'other.xlsx');
+  const add = () => document.body.querySelector<HTMLButtonElement>('[role="dialog"] button[data-variant="primary"]');
+
+  await render();
+  await openSharePointImport();
+  await type(input('Workbook link'), LINK);
+  await type(input('Name'), 'First workbook');
+  await click(byText('button', 'Add'));
+  await click(byText('button', 'Cancel'));
+  await openSharePointImport();
+  await type(input('Workbook link'), secondLink);
+  await type(input('Name'), 'Second workbook');
+  await click(byText('button', 'Add'));
+  assert.deepEqual(importSharePoint.mock.calls, [
+    [{ source: 'sharepoint', url: LINK, name: 'First workbook' }],
+    [{ source: 'sharepoint', url: secondLink, name: 'Second workbook' }],
+  ]);
+
+  await act(async () => {
+    if (outcome === 'rejected') first.reject(new Error('Earlier import rejected'));
+    else first.resolve({ state: outcome, message: 'Earlier import refused' });
+  });
+  assert.equal(input('Workbook link')?.value, secondLink);
+  assert.equal(input('Name')?.value, 'Second workbook');
+  assert.equal(add()?.disabled, true);
+  assert.doesNotMatch(document.body.textContent ?? '', /Added First workbook|Couldn't add the spreadsheet|Earlier import/u);
+  await act(async () => { second.resolve({ state: 'confirmed' }); });
+  assert.equal(input('Workbook link') === null, true);
+  assert.match(document.body.textContent ?? '', /Added Second workbook/u);
+}
+
+it.each(['confirmed', 'refused'] as const)('keeps a newer SharePoint import independent when a dismissed import settles as %s', preservesNewSharePointImport);
+
+it('isolates a rejected SharePoint import promise after its dialog is dismissed', async () => {
+  await preservesNewSharePointImport('rejected');
+});
+
 const deleteKeys = async () => {
   await openMenu('Keys.xlsx');
   await click(byText('[role="menuitem"]', 'Delete'));
@@ -293,6 +342,29 @@ it('ignores held Enter on Back and on the restored row while accepting a new pre
   assert.equal(document.activeElement === row(), true);
   assert.equal(await pressEnter(row()), true);
   assert.equal(document.activeElement === byText('button', 'Back'), true);
+});
+
+it.each(['keyboard', 'pointer'])('ignores held Enter on focused open Retry and accepts a later %s retry', async activation => {
+  wiring.actual = true;
+  const { client } = sheetsStoryServer();
+  const served = { ...client };
+  const failure = new DashboardClientError({ kind: 'http', status: 503, message: 'Synthetic open failure' });
+  const workbookOpen = vi.spyOn(served, 'workbookOpen').mockRejectedValueOnce(failure);
+  await render(served);
+  const row = () => host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]');
+  await vi.waitFor(() => assert.ok(row()));
+  row()?.focus();
+  assert.equal(await pressEnter(row()), true);
+  const retry = () => byText('[role="alert"] button', 'Retry');
+  await vi.waitFor(() => assert.ok(retry()));
+  assert.equal(document.activeElement === retry(), true);
+  assert.equal(await pressEnter(retry(), true), true);
+  assert.equal(document.activeElement === retry(), true);
+  assert.equal(workbookOpen.mock.calls.length, 1);
+  if (activation === 'keyboard') assert.equal(await pressEnter(retry()), false);
+  await click(retry());
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  assert.equal(workbookOpen.mock.calls.length, 2);
 });
 
 it('retains the installed search and pinned menu through a failed post-write refresh and requires fresh authority', async () => {

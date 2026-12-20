@@ -59,8 +59,12 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
 
 const notAdded = ({ failed }: SheetToasts, reason: string) => failed("Couldn't add the spreadsheet", reason);
 
-async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }) {
-  const result = await adapter.importSharePoint({ source: 'sharepoint', url, name });
+async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean) {
+  const result = await adapter.importSharePoint({ source: 'sharepoint', url, name }).catch(() => ({
+    state: 'uncertain' as const,
+    message: 'The spreadsheet may not have been added. Check the list before trying again.',
+  }));
+  if (!current()) return false;
   const confirmed = result.state === 'confirmed';
   if (confirmed) toasts.added(`Added ${name}`);
   else notAdded(toasts, result.message);
@@ -121,7 +125,8 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { notice, 
     importMenu: { onFile: (file: File) => void onFile(file), canEdit, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
     sharePoint: !notice && sharePoint && {
       onClose: () => setSharePoint(false),
-      onAdd: (source: { url: string; name: string }) => canEdit() ? addSharePoint(adapter, toasts, source) : Promise.resolve(false),
+      onAdd: (source: { url: string; name: string }, current: () => boolean) =>
+        canEdit() ? addSharePoint(adapter, toasts, source, () => current() && canEdit()) : Promise.resolve(false),
     },
   };
 }
