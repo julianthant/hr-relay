@@ -141,8 +141,7 @@ describe("failed production release", () => {
     const home = temporaryHome(), root = resolve(import.meta.dirname, "../../..");
     vi.spyOn(identity, "observeProcessIdentity").mockReturnValue({ state: "alive", identity: { platform: "darwin", startToken: "123" } });
     const build = new ChildProcess();
-    vi.mocked(fork).mockReturnValueOnce(build);
-    vi.spyOn(build, "send").mockImplementation((message, handle) => {
+    const send = (message: unknown, handle: unknown) => {
       const address = handle instanceof Server ? handle.address() : null;
       if (address === null || typeof address === "string" || address.port <= 0) throw new Error("Missing launcher bind");
       expect(message).toEqual({ type: "relay-build-bound", lockPort: address.port, outdir: backendBundle(root).outdir });
@@ -151,7 +150,8 @@ describe("failed production release", () => {
         build.emit("exit", 0);
       });
       return true;
-    });
+    };
+    vi.mocked(fork).mockReturnValueOnce(Object.defineProperty(build, "send", { value: send }));
     const intercepted = new Error("intercept backend spawn");
     let command = "";
     vi.mocked(spawn).mockImplementationOnce((program, args) => {
