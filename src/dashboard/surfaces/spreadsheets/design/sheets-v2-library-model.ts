@@ -24,12 +24,12 @@ export function useSheetToasts() {
 
 type SetOpenId = Dispatch<SetStateAction<string | null>>;
 
-export function useSheetCatalog({ adapter, catalog, compatibility }: Wiring) {
+export function useSheetCatalog({ adapter, catalog, compatibility, catalogLoading, catalogError }: Wiring) {
   const shownTags = useShownTags(adapter);
   const sheets = useMemo(() => catalog.filter(entry => entry.state.origin.kind !== 'unavailable' && !entry.state.removed)
     .map(sheetOf).map(sheet => ({ ...sheet, tags: shownTags.get(sheet.id) ?? sheet.tags })), [catalog, shownTags]);
   const fields = useMemo(() => compatibility ? fieldsOf(compatibility) : [], [compatibility]);
-  return { sheets, fields };
+  return { sheets, fields, catalogSettled: !catalogLoading && !catalogError };
 }
 
 function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: SetOpenId, { dismiss, failed }: SheetToasts) {

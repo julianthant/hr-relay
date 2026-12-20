@@ -14,12 +14,12 @@ import '../spreadsheet-library.css';
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
   const { openId, setOpenId, wiring, focus, access } = useSheetView();
   const { adapter, catalogLoading, catalogError, openFailure, draft } = wiring;
-  const { sheets, fields } = useSheetCatalog(wiring);
+  const { sheets, fields, catalogSettled } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
   const { importDraft, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
   const { back, mapping } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
   const { menu, tags, dialog } = useLibraryActions(adapter, sheets, { setOpenId, access }, toasts);
-  const { tables, search, tagFilter } = useSheetFilter(sheets, openId, !catalogLoading && !catalogError);
+  const { tables, search, tagFilter } = useSheetFilter(sheets, openId, catalogSettled);
   const bank = tagFilter.groups.tags;
   const readOnly = access.notice !== undefined;
   const rows: RowActions = {

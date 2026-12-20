@@ -207,7 +207,7 @@ it.each(STALE_CATALOG)('keeps Rename open with the typed name and sends it only 
   catalogState({});
   await click(byText('button', 'Rename'));
   assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'rename', name: 'Keys renamed' }]);
-  assert.equal(document.body.querySelector('[role="dialog"]'), null);
+  assert.equal(document.body.querySelector('[role="dialog"]') === null, true);
 });
 
 it.each(STALE_CATALOG)('keeps Link and Delete open with a refusal and sends nothing while the installed catalog reports %o', async state => {
@@ -248,9 +248,9 @@ it('restores the list scroll and the opened row focus when Back is chosen while 
   await click(host.querySelector('li[aria-label="Keys.xlsx"]'));
   assert.ok(host.querySelector('[role="status"][aria-busy="true"][aria-label="Opening Keys.xlsx"]'));
   assert.equal(host.scrollTop, 0);
-  assert.equal(document.activeElement, byText('button', 'Back'));
+  assert.equal(document.activeElement === byText('button', 'Back'), true);
   await click(byText('button', 'Back'));
-  await vi.waitFor(() => assert.equal(document.activeElement, host.querySelector('li[aria-label="Keys.xlsx"]')));
+  await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('li[aria-label="Keys.xlsx"]'), true));
   assert.equal(host.scrollTop, 240);
   assert.deepEqual(wiring.adapter.close.mock.calls, [['keys']]);
 });

@@ -374,10 +374,10 @@ it('consumes workbook-row Enter while leaving a nested button Enter alone', asyn
   const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
   await act(async () => { pin.dispatchEvent(event); });
   assert.equal(event.defaultPrevented, false);
-  assert.equal(document.activeElement, pin);
+  assert.equal(document.activeElement === pin, true);
   await enterRow();
   await readyPreview();
-  assert.equal(document.activeElement, button('Back'));
+  assert.equal(document.activeElement === button('Back'), true);
 });
 
 it('announces a safe open error, focuses Retry and returns to the row after recovery', async () => {
@@ -423,10 +423,13 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   await click(host.querySelector('button[aria-label="Worksheet"]'));
   const alternate = host.querySelectorAll('ul[aria-label="Worksheets"] button')[1];
   assert.ok(alternate);
+  const alternateName = alternate.querySelector('span')?.textContent;
+  assert.ok(alternateName);
+  assert.notEqual(host.querySelector('button[aria-label="Worksheet"]')?.textContent, alternateName);
   await click(alternate);
 
   const chosen = host.querySelector('button[aria-label="Worksheet"]')?.textContent;
-  assert.equal(chosen, alternate.textContent?.replace(/\d+ of \d+$/u, ''));
+  assert.equal(chosen, alternateName);
   await render(served, 'unavailable');
   assert.match(host.textContent ?? '', /Dashboard environment is unavailable/u);
   assert.equal(host.querySelector('button[aria-label^="Actions for "]') === null, true);
@@ -477,7 +480,7 @@ it.each([false, true])('focuses Retry on a failed sample pointer open unless Bac
   await click(storyRow());
   const back = button('Back');
   assert.ok(back);
-  assert.equal(document.activeElement, back);
+  assert.equal(document.activeElement === back, true);
   if (manualBack) {
     const breadcrumb = host.querySelector<HTMLElement>('nav[aria-label="Breadcrumb"] button');
     assert.ok(breadcrumb);
@@ -486,7 +489,7 @@ it.each([false, true])('focuses Retry on a failed sample pointer open unless Bac
   }
   await act(async () => { pending.reject(new Error('synthetic failure')); });
   await vi.waitFor(() => assert.ok(host.querySelector('[role="alert"]')));
-  assert.equal(document.activeElement, manualBack ? back : button('Retry'));
+  assert.equal(document.activeElement === (manualBack ? back : button('Retry')), true);
 });
 
 it('keeps a sample library readable from the start without sending writes', async () => {
