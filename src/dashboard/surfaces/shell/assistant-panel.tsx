@@ -8,7 +8,7 @@ import { FailureNotice, Skeleton } from '../../ds/ui.js';
 import type { ComposerDraftPort, ComposerValue } from './composer-model.js';
 import { ComposerInput } from './composer-input.js';
 import { useAssistantPanel, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
-import { assistantActivity } from './assistant-launcher-model.js';
+import { assistantActivity, focusAssistantPanel } from './assistant-launcher-model.js';
 import './assistant-panel.css';
 import type { AssistantDataTarget, AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 
@@ -90,6 +90,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   useLayoutEffect(() => {
     const element = transcript.current;
     if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight;
+    const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
+    if (shell && document.activeElement === shell) focusAssistantPanel(shell);
   }, [conversation, state, transcript]);
   const firstPrompt = messages.find(message => message.role === 'operator')?.text;
   const settled = messages.some(message => message.role === 'assistant');
@@ -135,7 +137,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
       {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy)}
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
   </header>;
-  const composer = () => <ComposerInput key={conversation.id} autoFocus preview={false} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
+  const composer = () => <ComposerInput key={conversation.id} preview={false} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
     model={{ loading, preference: modelPreference }} draft={{ port: draft, initialText, onEdit: value => served.onAction({ type: 'edit', value }) }}
     disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: crossCheck === undefined ? stopTurn : undefined, sendDisabled: busy || turn.state === 'waiting',
       settlementKey: messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id }} />;

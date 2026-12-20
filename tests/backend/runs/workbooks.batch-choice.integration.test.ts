@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterAll, it } from "vitest";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { referenceCheckpoint } from "../../../src/backend/runs/workbook-reference-checkpoint.js";
+import { ReadWorkbookReference } from "../../../src/models/processing/workbooks/read-reference.js";
+import { PositiveIntSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { buildRunWorkbookSection } from "../../../src/backend/runs/workbooks.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
 import { WORKSHEET_ROW_CHOICE_GATE } from "../../../src/models/processing/workbooks/reference-choice.js";
@@ -34,6 +37,12 @@ it("settles a continued worksheet choice and refuses its receipt if the source c
   const signal = new AbortController().signal;
   const f = await parkBatch(signal);
   const { database, canonical, parked, root } = f;
+  const reference = { nodeId: "read-reference", contract: ReadWorkbookReference };
+  assert.equal(referenceCheckpoint(database.authority, parked, false, reference)?.runId, parked.envelope.runId);
+  const { continuation: _continuation, ...envelope } = parked.envelope;
+  const freshAttempt = { ...parked, envelope: { ...envelope, runId: RunIdSchema.parse(randomUUID()),
+    attempt: PositiveIntSchema.parse(parked.envelope.attempt + 1) } };
+  assert.equal(referenceCheckpoint(database.authority, freshAttempt, false, reference), undefined);
   const choice = buildRunWorkbookSection(database.authority, parked).referenceChoices?.[0]?.resolution;
   assert.ok(choice?.state === "available");
   const row = choice.candidates.find(candidate => candidate.sheetId === "archive");
