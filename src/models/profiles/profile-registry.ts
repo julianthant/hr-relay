@@ -6,6 +6,7 @@ export const NameSchema = z.string().min(1).max(64).refine((value) => value === 
 
 export const ProfileIdSchema = z.uuid();
 export const ProfileOnboardingCompletionSchema = z.strictObject({
+  loginFree: z.literal(true).optional(),
   generation: z.number().int().safe().positive(), finishId: z.uuid(), finishedAt: IsoInstantSchema,
   key: z.strictObject({ receiptDigest: z.string().regex(/^[0-9a-f]{64}$/u), confirmation: z.enum(["operator", "portal-accepted", "exact-credential-request"]) }),
 });

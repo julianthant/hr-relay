@@ -31,7 +31,7 @@ const StoppedCurrentProfileContinuitySchema = PriorProfileContinuitySchema.exten
   completedRestores: z.array(CompletedRestoreCustodySchema).max(10_000).refine(rows => new Set(rows.map(row => row.operationId)).size === rows.length) })
   .refine(value => value.completedRestores.every(row => row.profile.installationId === value.installationId));
 const StoppedProfileRegistryRowV4Schema = ProfileRegistryRowSchema.omit({ relayEmail: true }).extend({ registration: ProfileRegistryRowSchema.shape.registration.extend({
-  onboardingCompletion: ProfileOnboardingCompletionSchema.extend({ touch: z.strictObject({ receiptDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  onboardingCompletion: ProfileOnboardingCompletionSchema.omit({ loginFree: true }).extend({ touch: z.strictObject({ receiptDigest: z.string().regex(/^[0-9a-f]{64}$/u),
     softwareInterceptionDisabled: z.literal(true), operatorConfirmedAt: ProfileOnboardingCompletionSchema.shape.finishedAt.optional() }).optional() }).optional() }) });
 export const StoppedProfileRegistryDocumentV4Schema = ProfileRegistryDocumentSchema.extend({ schemaVersion: z.literal(4), profiles: z.array(StoppedProfileRegistryRowV4Schema) });
 export type StoppedProfileRegistryDocumentV4 = z.infer<typeof StoppedProfileRegistryDocumentV4Schema>;

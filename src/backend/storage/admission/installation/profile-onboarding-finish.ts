@@ -31,6 +31,7 @@ function profileOnboardingCompletion(operation: z.infer<typeof SignUpOperationSc
   const key = draft.attempts.findLast(entry => entry.generation === draft.generation);
   if (key === undefined) fail("profile-onboarding-incomplete");
   return ProfileOnboardingCompletionSchema.parse({ generation: draft.generation, ...draft.finish,
+    ...(operation.emailKey === null ? { loginFree: true } : {}),
     key: { receiptDigest: createHash("sha256").update(canonicalJsonStringify(key)).digest("hex"),
       confirmation: key.operatorConfirmedAt === undefined ? key.portal?.acceptance : "operator" } });
 }

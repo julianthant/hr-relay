@@ -251,6 +251,18 @@ describe("Relay login change", () => {
     assert.equal(restarted.resumeSignedInProfile({ at: "2026-09-06T12:06:00.000Z" }).state, "active");
   });
 
+  it("refuses a legacy selection without a stored email when its verifier is missing", async () => {
+    const machine = await world(), profileId = await selectUnupgradedProfile(machine, alexFields);
+    const document = ProfileVerifierDocumentSchema.parse(JSON.parse(machine.verifierBytes()));
+    assert.deepEqual(document.profiles.map(row => row.profileId), [profileId]);
+    assert.equal(machine.machine.readProfileRegistry().profiles[0]?.relayEmail, undefined);
+    fs.writeFileSync(join(machine.machineRoot, "machine", "profile-verifiers.json"), JSON.stringify({ ...document, profiles: [] }));
+    const session = machine.open();
+    const result = session.resumeSignedInProfile({ at: alexFields.createdAt });
+    assert.ok(result.state === "refused");
+    assert.equal(result.code, "PROFILE_AUTHORITY_UNAVAILABLE");
+  });
+
   it("upgrades a settled legacy selection at resume without changing the protected store or verifier material", async () => {
     const machine = await world(), profileId = await selectUnupgradedProfile(machine, alexFields);
     const before = machine.credentialBytes(profileId);
