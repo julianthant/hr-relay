@@ -148,4 +148,7 @@ const COMMAND_REFUSED = {
   "inspect-intake": rejected("inspect-intake"), "enqueue-intake-manifest": rejected("enqueue-intake-manifest"),
 } satisfies Record<IntakeCommand, Story>;
 
-export const INTAKE_STORIES = defineSurface("intake", { resource: RESOURCE, session: SESSION, tab: TAB, manifest: MANIFEST, rerun: RERUN, problem: PROBLEM, reload: RELOAD, pending: PENDING, refused: COMMAND_REFUSED });
+export const INTAKE_STORIES = defineSurface("intake", {
+  resource: RESOURCE, session: SESSION, tab: TAB, manifest: MANIFEST,
+  rerun: RERUN, problem: PROBLEM, reload: RELOAD, pending: PENDING, refused: COMMAND_REFUSED
+});

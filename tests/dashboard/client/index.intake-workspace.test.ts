@@ -77,7 +77,10 @@ it.each([false, true])("retries a failed conflict read with the correction draft
   const status = holder?.querySelector('[role="status"]');
   const close = h.host.querySelector<HTMLElement>('button[aria-label="Close"]');
   assert.ok(holder && status && close);
-  const press = async (button: HTMLButtonElement) => { button.focus(); await flush(() => button.click()); };
+  const press = async (button: HTMLButtonElement) => {
+    button.focus();
+    await flush(() => button.click());
+  };
   await press(h.button("Fix cell"));
   const input = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]');
   assert.ok(input);
@@ -100,7 +103,10 @@ it.each([false, true])("retries a failed conflict read with the correction draft
   assert.equal(save.disabled, true);
   const validate = h.button("Re-validate");
   assert.equal(validate.disabled, true);
-  await flush(() => { save.click(); validate.click(); });
+  await flush(() => {
+    save.click();
+    validate.click();
+  });
   assert.equal(h.calls.length, 1);
   assert.equal(h.readUrls.length, 2);
 
