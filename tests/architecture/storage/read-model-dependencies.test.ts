@@ -97,3 +97,22 @@ it.each([
 ])("rejects indirect dependency registration in %s", (source, key) => {
   expect(violations(source)).toEqual([`Use observeReads for ${key}`]);
 });
+
+it.each([
+  ['dependencies["worker_slots"] = true', ["worker_slots"]],
+  ['dependencies["family:workbook"] = true', ["family:workbook"]],
+  ['dependencies.worker_slots = true', ["worker_slots"]],
+  ['(flags.command_audits!) ??= true', ["command_audits"]],
+  ['dependencies[active ? "worker_slots" : "commands"] ||= true', ["worker_slots", "commands"]],
+  ['dependencies.add(active ? "worker_slots" : "command_audits")', ["worker_slots", "command_audits"]],
+  ['const key = active && ("family:workbook" as const); if (key) register(key)', ["family:workbook"]],
+  ['const key = "worker_slots"; dependencies[key] = true', ["worker_slots"]],
+  ['Object.assign(dependencies, { worker_slots: true })', ["worker_slots"]],
+] as const)("rejects manual dependency writes in %s", (statement, keys) => {
+  const source = `const dependencies: Record<string, boolean> = {}; ${statement}; if (dependencies[entry.table]) invalidate()`;
+  expect(violations(source)).toEqual(keys.map(key => `Use observeReads for ${key}`));
+});
+
+it("accepts dynamic registrations from the observer and type-only table references", () => {
+  expect(violations('type Table = "worker_slots"; observeReads(table => dependencies[table] = true, render)')).toEqual([]);
+});
