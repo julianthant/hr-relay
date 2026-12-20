@@ -94,13 +94,12 @@ it("returns an unproved draft to the original hold and accepts a new check after
   assert.deepEqual(world.events.slice(before.length).filter(event => /probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
 });
 
-async function confirmedDraft(review: true | "unrelated" | "checkpoint", approved: boolean, refuseFirst = false) {
-  const eligibility = { eid: String(WRITE_FIXTURE_EID) };
+async function confirmedDraft(review: true | "bound" | "unrelated" | "checkpoint", approved: boolean, refuseFirst = false) {
+  const eligibility = { eid: String(WRITE_FIXTURE_EID) }, runId = WRITE_FIXTURE_RUN_ID;
   let invalid = false;
   const { descriptor, commit } = phasedWriteFixture(review, () => invalid ? "invalid" : WRITE_FIXTURE_EID, () => eligibility.eid);
   const h = await roundTrip(descriptor, undefined, descriptor, commit);
   const { database, world, kernel } = h;
-  const runId = WRITE_FIXTURE_RUN_ID;
   world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost draft"); };
   await h.park(false);
   const run = database.authority.runs.get(runId);
@@ -135,6 +134,44 @@ async function confirmedDraft(review: true | "unrelated" | "checkpoint", approve
   assert.equal(answer("approval").state, "applied");
   return { h, database, world, runId, eligibility };
 }
+
+it.each(["approved", "changed", "declined"])("authenticates the draft before refreshing its subject on %s resume", async decision => {
+  const { h, world, runId, eligibility } = await confirmedDraft("bound", decision !== "declined");
+  const { database, resume } = h.restart(), [draft] = database.authority.writeIntents.listByRun(runId);
+  assert.ok(draft?.status === "committed" && draft.resolution?.decision === "present");
+  if (decision === "changed") eligibility.eid = "10899999";
+  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
+  world.probeResults.push({ ...absent, evidence: { ...absent.evidence,
+    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } });
+  await resume();
+  const done = database.authority.runs.get(runId);
+  assert.ok(done?.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done?.lifecycle));
+  assert.deepEqual(database.authority.writeIntents.get(draft.writeIntentId), draft);
+  const save = "commit-click:ucpath.write-fixture.save";
+  const effects = world.events.filter(event => event === "read:absent" || event.startsWith("commit-click:"));
+  assert.deepEqual(effects, ["read:absent", save, "read:absent", ...(decision === "approved" ? [`${save}-submit`] : [])]);
+  assert.equal(database.authority.writeIntents.listByRun(runId).length, decision === "approved" ? 2 : 1);
+});
+
+it.each(["missing read", "missing park", "wrong implementation"])("holds draft approval with %s evidence", async damage => {
+  const { h, database, world, runId } = await confirmedDraft("bound", true);
+  const before = [...world.events], intents = database.authority.writeIntents.listByRun(runId);
+  const transaction = database.withAuthorityTransaction.bind(database);
+  database.withAuthorityTransaction = work => transaction(repositories => work({ ...repositories,
+    timelineEvents: { ...repositories.timelineEvents, page: input => repositories.timelineEvents.page(input).filter(({ payload }) =>
+      !(damage === "missing park" && payload.kind === "write-parked")
+      && !(damage === "missing read" && payload.kind === "checkpoint-recorded" && payload.checkpoint.nodeId === "eligible")) },
+    runCheckpoints: { ...repositories.runCheckpoints, get: key => {
+      const row = repositories.runCheckpoints.get(key);
+      return damage === "wrong implementation" && row?.nodeId === "eligible" ? { ...row, implFingerprint: row.contractFingerprint } : row;
+    } },
+  }));
+  await h.resume();
+  const stopped = database.authority.runs.get(runId);
+  assert.ok(stopped?.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed");
+  assert.deepEqual(world.events, before);
+  assert.deepEqual(database.authority.writeIntents.listByRun(runId), intents);
+});
 
 it("does not resume an unrelated gate from another step's confirmed receipt", async () => {
   const { h, database, world, runId } = await confirmedDraft("unrelated", true);

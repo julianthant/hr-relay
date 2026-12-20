@@ -339,8 +339,12 @@ the checked request and parks the original attempt for a fresh operator decision
 The same rule covers refusal during target admission while the claim, intent and request
 are still unchanged. A committed receipt cannot return to this hold.
 After confirmation, an operator gate may reuse the settled write only when the gate or
-its dependent resume step requires it. On gate resume, `always-rerun` reads run again
-even within their freshness limit. A stale checkpoint still blocks a dependent submission.
+its dependent resume step requires it. If the recovered write bound its key from an
+`always-rerun` read, the planner verifies that key against the original read alone.
+The native record must precede the matching park, fall at or before the fence and agree
+with the retained checkpoint for that run and attempt. Missing or conflicting evidence
+blocks the resume. The worker runs the read again for later steps, even within its
+freshness limit. A stale checkpoint still blocks a dependent submission.
 Later steps keep their usual admission checks.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.

@@ -113,6 +113,24 @@ function planBranch(p: Planning, node: RuntimeFlowNode) {
   plan.set(String(node.id), { mode: "execute" });
 }
 
+function priorWriteScope(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transaction" }>) {
+  const scope = p.state.scopeFor(node.dependsOn);
+  if (p.recheck?.active !== false) return { scope };
+  const outputs = { ...scope.outputs };
+  let attemptId: string | undefined;
+  for (const id of node.dependsOn) {
+    const read = p.context.nodes.find(candidate => candidate.id === id);
+    if (read?.kind !== "task" || !approvalRead(p, read) || p.plan.get(id)?.mode !== "execute") continue;
+    const record = p.recheck.checkpoints.get(id);
+    if (record === undefined || !loadCheckpoint(record, p.checkpointExpectation(read), read.uses.output).found) {
+      throw new RunContinuationRefusedError("recheck-write-read-unavailable");
+    }
+    attemptId = p.recheck.verifyRead(node.id, record);
+    outputs[id] = record.output.value;
+  }
+  return { scope: { ...scope, outputs: Object.freeze(outputs) }, ...(attemptId === undefined ? {} : { attemptId }) };
+}
+
 function planWrite(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transaction" }>) {
   const { deps, descriptor } = p.context;
   const { outputs, checkpointRecords } = p.state;
@@ -128,7 +146,7 @@ function planWrite(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transact
   }
   if (checkpoint === undefined) throw new Error(`node "${node.id}" checkpoint load reported found, but the repository returned no stored row`);
   const record = checkpoint;
-  if (p.recheck !== undefined) authenticatePriorWrite(p.context, node, record, p.state.scopeFor(node.dependsOn));
+  if (p.recheck !== undefined) authenticatePriorWrite(p.context, node, record, priorWriteScope(p, node));
   outputs[String(node.id)] = JsonValueSchema.parse(projectTransactionOutcome(node.commit.uses, loaded.output, "Transaction resume",
     { checkpoint: record, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash }));
   checkpointRecords.set(String(node.id), record);
