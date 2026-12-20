@@ -38,7 +38,7 @@ export interface BootstrapQueryDeps {
   readonly authorityMeta: () => AuthorityMetaProbe | Promise<AuthorityMetaProbe>;
   readonly workbookCompatibility: (workflows: readonly WorkbookReferenceWorkflow[]) => WorkbookCompatibility | Promise<WorkbookCompatibility>;
 
-  readonly preflightReport: () => z.infer<typeof PreflightReportSchema>;
+  readonly preflightReport: (() => z.infer<typeof PreflightReportSchema>) | undefined;
 }
 
 type AuthorityMetaProbe = Readonly<{ schemaVersion: number; authorityGeneration: number }>;
@@ -147,7 +147,7 @@ export async function buildBootstrap(deps: BootstrapQueryDeps): Promise<Frontend
 
     storageAuthority = "unavailable";
   }
-  const preflight = PreflightReportSchema.parse(deps.preflightReport());
+  const preflight = deps.preflightReport === undefined ? undefined : PreflightReportSchema.parse(deps.preflightReport());
   const workbookCompatibility = await deps.workbookCompatibility(deps.modules.map(module => module.descriptor));
   return FrontendBootstrapWireSchema.parse({
     wireVersion: 1,
@@ -161,7 +161,7 @@ export async function buildBootstrap(deps: BootstrapQueryDeps): Promise<Frontend
     storage: {
       authority: storageAuthority,
     },
-    preflight: preflight.results.map((result) => ({
+    preflight: preflight?.results.map((result) => ({
       id: result.check,
       label: result.check,
       verdict: result.status,
