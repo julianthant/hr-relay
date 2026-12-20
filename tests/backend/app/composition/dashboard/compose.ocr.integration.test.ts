@@ -16,8 +16,31 @@ import { createBoundProfileFixture } from "../../../../support/helpers/admission
 import { chatGptFixture, completedOcrStream } from "../../../../support/helpers/chatgpt-account-fixtures.js";
 import { faultAuthoritySnapshot, assertHttpFaultOnly, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
 
+function traceHealthWorker(lifetime: Awaited<ReturnType<typeof createBoundProfileFixture>>["lifetime"]) {
+  const start = performance.now();
+  const mark = (phase: string) => console.info("OCR health worker", phase, Math.round(performance.now() - start), "ms");
+  const share = lifetime.share.bind(lifetime);
+  return vi.spyOn(lifetime, "share").mockImplementation(child => {
+    if (!child.spawnargs.some(arg => arg.endsWith("witness-write-worker.ts"))) return share(child);
+    mark("fork");
+    child.once("message", (message: unknown) => {
+      if (typeof message === "object" && message !== null && "kind" in message && message.kind === "ready") mark("ready");
+    });
+    child.once("close", () => mark("close"));
+    const transfer = share(child);
+    child.send = new Proxy(child.send, {
+      apply(send, receiver: typeof child, args: Parameters<typeof child.send>) {
+        mark("send");
+        return send.apply(receiver, args);
+      },
+    });
+    return transfer;
+  });
+}
+
 it("the actual selected dashboard Test OCR uses its account, fixed page and shared reader without a workflow execution", async () => {
   const profile = await createBoundProfileFixture(), transport = await chatGptFixture(profile.admission);
+  using _trace = traceHealthWorker(profile.lifetime);
   for (const file of ["package.json", "package-lock.json"]) copyFileSync(file, join(profile.workspace, file));
   const createAccount = accounts.createChatGptAccountService;
   let account: accounts.ChatGptAccountService | undefined, app: DashboardApp | undefined;
@@ -112,7 +135,6 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
         assert.equal(value.bytes === undefined, prior.bytes === undefined, `profile file type changed: ${path}`);
         if (value.bytes !== undefined) {
           assert.ok(prior.bytes);
-          // Timeline readers can update WAL-index read marks. assertHttpFaultOnly checks the timeline rows.
           if (!["state.db", "state.db-wal", "state.db-shm", "dashboard.db-wal", "dashboard.db-shm", "timeline.db-shm"].includes(path)) {
             assert.equal(value.bytes.equals(prior.bytes), true, `profile bytes changed: ${path}`);
           }
