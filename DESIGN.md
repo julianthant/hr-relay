@@ -690,7 +690,8 @@ Accessibility:
 - Preserve complete accessible names, copy, search, and selection when clipping paint or deferring offscreen layout.
 - Do not duplicate a visible reason in a tooltip that makes assistive technology announce it twice.
 - Use live regions for changes, not every standing fact rendered on mount. Announce a failed notification
-  open inside the modal panel and leave focus on the row for retry. Choosing Keep editing in Settings
+  open inside the modal panel and update the same live region on every refusal, including a repeated
+  message. Leave focus on the row for retry. Choosing Keep editing in Settings
   returns focus to the same notification and lets the operator try again immediately, even if browser Back
   replaces the confirmation while it is open. If an inbox refresh removes the focused row, focus moves
   to the panel header. An obsolete Settings discard restores focus to the panel if its row disappeared.

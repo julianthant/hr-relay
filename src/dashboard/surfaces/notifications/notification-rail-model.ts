@@ -18,7 +18,7 @@ type NotificationRailInput = Readonly<{
 export type NotificationRailModel = Readonly<{
   state: NotificationsState;
   unread: number | undefined;
-  openError: string;
+  openError: NotificationOpenError | undefined;
   changeOpen: (next: boolean) => void;
   onControl: (id: string, control: NotificationControl) => Promise<boolean>;
   canAct: (id: string) => boolean;
@@ -38,6 +38,7 @@ export function alertSwitch(item: NotificationItem, preferences: PersonPreferenc
 
 const unreadCount = (state: NotificationsState) => state.state === "ready" ? state.items.filter(item => !item.read).length : undefined;
 
+export type NotificationOpenError = Readonly<{ message: string; revision: number }>;
 type OpenAttempt = Readonly<{ item: NotificationItem; scope: object | undefined }>;
 
 function visibleAttempt(served: InboxWiring, scope: object | undefined, attempt: OpenAttempt): boolean {
@@ -50,7 +51,8 @@ function visibleAttempt(served: InboxWiring, scope: object | undefined, attempt:
 
 function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: NotificationRailInput,
   pending: RefObject<OpenAttempt | undefined>, mounted: RefObject<boolean>) {
-  const [failure, setFailure] = useState<OpenAttempt & { message: string }>();
+  const [failure, setFailure] = useState<OpenAttempt & NotificationOpenError>();
+  const refusalRevision = useRef(0);
   const changeOpen = (next: boolean): void => {
     pending.current = undefined;
     setFailure(undefined);
@@ -70,11 +72,11 @@ function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: N
         if (!current()) return;
         ignored();
         const title = item.kind === "run" ? "Couldn't open this run" : "Couldn't open this notification";
-        setFailure({ ...intent, message: message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title}. ${message}` });
+        setFailure({ ...intent, revision: ++refusalRevision.current, message: message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title}. ${message}` });
       },
     });
   };
-  const openError = failure !== undefined && visibleAttempt(served, scope, failure) ? failure.message : "";
+  const openError = failure !== undefined && visibleAttempt(served, scope, failure) ? failure : undefined;
   return { changeOpen, onOpenItem, openError };
 }
 

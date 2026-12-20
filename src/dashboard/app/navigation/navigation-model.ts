@@ -11,6 +11,7 @@ export function useDashboardNavigation({ route, onPopstateRef, nativeHistory }: 
   nativeHistory: NativeRouteHistory;
 }) {
   const settingsExitGuard = useRef<SettingsExitGuard | undefined>(undefined);
+  const popstateRevision = useRef(0);
   const onSettingsExitGuardChange = useCallback((guard: SettingsExitGuard | undefined): void => {
     settingsExitGuard.current = guard;
   }, []);
@@ -26,6 +27,7 @@ export function useDashboardNavigation({ route, onPopstateRef, nativeHistory }: 
 
   useLayoutEffect(() => {
     const handlePopstate = (target: RouteHistoryTarget): void => {
+      popstateRevision.current++;
       if (route.settings === undefined || target.route.settings !== undefined) {
         nativeHistory.accept(target);
         return;
@@ -38,5 +40,5 @@ export function useDashboardNavigation({ route, onPopstateRef, nativeHistory }: 
     };
   }, [leaveSettings, nativeHistory, onPopstateRef, route.settings]);
 
-  return { leaveSettings, onSettingsExitGuardChange };
+  return { leaveSettings, onSettingsExitGuardChange, popstateRevision };
 }

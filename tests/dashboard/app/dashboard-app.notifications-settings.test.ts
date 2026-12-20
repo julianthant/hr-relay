@@ -82,6 +82,80 @@ it("retries a notification after browser Back replaces its dirty Settings confir
   assert.deepEqual(go.mock.calls, [[1]]);
 });
 
+it.each(["Keep editing", "Discard changes"])("honors browser Back during the second notification read: %s", async choice => {
+  const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
+  requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
+  const held = Promise.withResolvers<void>();
+  let reads = 0;
+  let writes = 0;
+  const { targetButton, draft } = await mountInbox(false, false, "settings", async (path, respond) => {
+    if (path === "/api/v1/commands") writes++;
+    if (path === `/api/v1/runs/${runId}` && ++reads === 2) await held.promise;
+    return respond();
+  });
+  const panel = document.querySelector('[role="dialog"][aria-label="Notifications"]');
+  assert(panel && draft);
+  const button = (label: string) => [...document.querySelectorAll("button")].find(candidate => candidate.textContent === label);
+  const settingsRoute = location.search;
+  targetButton.focus();
+  await act(async () => targetButton.click());
+  const discard = button("Discard changes");
+  assert(discard);
+  await act(async () => discard.click());
+  assert.equal(reads, 2);
+  const go = vi.spyOn(window.history, "go").mockImplementation(() => undefined);
+  const backRoute = "?day=2026-08-02";
+  await act(async () => {
+    const state = { hrDashboardRouteCursor: 0 };
+    window.history.replaceState(state, "", backRoute);
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
+  });
+  assert.deepEqual(go.mock.calls, [[1]]);
+  await act(async () => held.resolve());
+  assert.equal(location.search, backRoute);
+  assert.equal(draft.input.isConnected, true);
+  assert.equal(draft.input.value, draft.value);
+  assert.equal(targetButton.closest("li")?.dataset.unread, "true");
+  assert.equal(panel.isConnected, true);
+  assert.equal(writes, 0);
+  await act(async () => {
+    const state = { hrDashboardRouteCursor: 1 };
+    window.history.replaceState(state, "", settingsRoute);
+    window.dispatchEvent(new PopStateEvent("popstate", { state }));
+  });
+  assert.equal(location.search, settingsRoute);
+  const backChoice = button(choice);
+  assert(backChoice);
+  await act(async () => backChoice.click());
+  if (choice === "Keep editing") {
+    await vi.waitFor(() => assert.equal(document.activeElement === targetButton, true));
+    assert.equal(draft.input.value, draft.value);
+    assert.equal(location.search, settingsRoute);
+    assert.deepEqual(go.mock.calls, [[1]]);
+  } else {
+    assert.deepEqual(go.mock.calls, [[1], [-1]]);
+    await act(async () => {
+      const state = { hrDashboardRouteCursor: 0 };
+      window.history.replaceState(state, "", backRoute);
+      window.dispatchEvent(new PopStateEvent("popstate", { state }));
+    });
+    assert.equal(location.search, backRoute);
+    assert.equal(draft.input.isConnected, false);
+  }
+  assert.equal(targetButton.closest("li")?.dataset.unread, "true");
+  assert.equal(panel.isConnected, true);
+  assert.equal(writes, 0);
+  if (choice === "Keep editing") {
+    await act(async () => targetButton.click());
+    const retry = button("Discard changes");
+    assert(retry);
+    await act(async () => retry.click());
+    assert.equal(new URLSearchParams(location.search).get("run"), runId);
+    assert.equal(panel.isConnected, false);
+    assert.equal(writes, 1);
+  }
+});
+
 function changeSection(section: string, cursor: number) {
   const state = { hrDashboardRouteCursor: cursor };
   window.history.replaceState(state, "", `/?day=2026-08-02&settings=${section}`);

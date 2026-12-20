@@ -33,7 +33,7 @@ function Harness({ notifications, onOpenNotification }: {
   const completed = items.find(item => item.title === "Run completed");
   const other = items.find(item => item !== completed && item.destination.kind === "run");
   return createElement("div", {
-    "data-open": String(open), "data-refused": model.openError, "data-unread": String(model.unread),
+    "data-open": String(open), "data-refused": model.openError?.message ?? "", "data-unread": String(model.unread),
     "data-reads": JSON.stringify(readMarks),
   }, [
     createElement("button", { key: "read", onClick: () => model.onControl("sample-verification", "read") }, "Mark read"),

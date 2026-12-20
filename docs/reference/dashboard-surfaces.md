@@ -457,7 +457,9 @@ No notifications and no unread notifications are separate empty states.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
 closes the popover. An open failure appears in the panel's status region, with focus and unread state
-preserved for another attempt. An enabled recovery notice without a destination announces the same refusal. While a row is opening, activating it again does nothing. If Settings
+preserved for another attempt. Each refusal updates the same mounted status region, including repeated
+refusals with identical text. An enabled recovery notice without a destination announces a refusal.
+While a row is opening, activating it again does nothing. If Settings
 asks whether to discard a draft, replacing the confirmation cancels its previous attempt. Keep editing cancels the current attempt and restores the original focus. The panel stays open with the
 same filter and the row is ready to retry. Closing the panel discards the failure and invalidates a pending open.
 Clearing a row, removing it from the inbox or changing its destination cancels a pending open.
@@ -465,7 +467,9 @@ A refresh that retains the same notice and destination lets it continue. If a re
 the focused row, focus returns to the panel header. If the route or notice changes while Settings
 asks for confirmation, confirming the obsolete exit keeps both drafts. After Discard changes,
 the run destination is read again. Both drafts stay in the mounted Settings page until the validated
-navigation leaves it. A failed or cancelled read keeps Settings and its drafts.
+navigation leaves it. Browser Back cancels that read's navigation as soon as the history event arrives,
+before the Settings entry is restored. Back then receives its own confirmation. A failed or cancelled
+read keeps Settings and its drafts.
 When confirmation closes without navigation, focus returns to the row if it can receive focus,
 or to the Notifications panel if the row is gone or disabled.
 A deleted run says so on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a

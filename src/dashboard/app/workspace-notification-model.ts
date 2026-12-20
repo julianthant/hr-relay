@@ -84,7 +84,11 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
       return;
     }
     const origin = routeRef.current;
-    const active = () => current() && currentScope.current === scope;
+    const active = () => {
+      if (current() && currentScope.current === scope) return true;
+      cancel?.();
+      return false;
+    };
     openResolvedRun({
       resolve: () => resolveRun !== undefined
         ? resolveRun(destination, origin, { client, ...context.current })
@@ -109,14 +113,15 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
 }
 
 export function useNotificationOpening(input: NotificationInput, review: ReturnType<typeof useBulkResults>["review"]) {
-  const { commands: { commandResults, consumeResult }, navigation: { leaveSettings }, routeRef, setRoute } = input;
+  const { commands: { commandResults, consumeResult }, navigation: { leaveSettings, popstateRevision }, routeRef, setRoute } = input;
   const context = useNavigationContext(input);
   const openRun = useRunDestination(input, context);
   const requests = useRef(0);
   return useCallback((requested: NotificationDestination, opened: Opened, refused: Refused, attempt?: Pick<NoticeNavigation, "current" | "ignored">): void => {
-    const request = ++requests.current, origin = routeRef.current;
+    const request = ++requests.current, origin = routeRef.current, historyRevision = popstateRevision.current;
     const cancel = attempt?.ignored;
-    const current = () => (attempt === undefined || attempt.current()) && requests.current === request && routeRef.current === origin;
+    const current = () => (attempt === undefined || attempt.current()) && requests.current === request && routeRef.current === origin
+      && popstateRevision.current === historyRevision;
     const destination = commandResultRun(requested);
     if (destination === undefined) { refused(notificationTargetUnavailable()); return; }
     switch (destination.kind) {
@@ -153,5 +158,5 @@ export function useNotificationOpening(input: NotificationInput, review: ReturnT
       }
       default: openRun(destination, { opened, refused, current, cancel });
     }
-  }, [openRun, context, commandResults, consumeResult, review, leaveSettings, routeRef, setRoute]);
+  }, [openRun, context, commandResults, consumeResult, review, leaveSettings, routeRef, setRoute, popstateRevision]);
 }
