@@ -28,7 +28,7 @@ function traceHealthWorker(lifetime: Awaited<ReturnType<typeof createBoundProfil
     });
     child.once("close", () => mark("close"));
     const transfer = share(child);
-    child.send = new Proxy(child.send, {
+    child.send = new Proxy(child.send.bind(child), {
       apply(send, receiver: typeof child, args: Parameters<typeof child.send>) {
         mark("send");
         return send.apply(receiver, args);
@@ -39,7 +39,7 @@ function traceHealthWorker(lifetime: Awaited<ReturnType<typeof createBoundProfil
 }
 
 it("the actual selected dashboard Test OCR uses its account, fixed page and shared reader without a workflow execution", async () => {
-  const profile = await createBoundProfileFixture(), transport = await chatGptFixture(profile.admission);
+  const profile = await createBoundProfileFixture({ sharedMachine: true }), transport = await chatGptFixture(profile.admission);
   using _trace = traceHealthWorker(profile.lifetime);
   for (const file of ["package.json", "package-lock.json"]) copyFileSync(file, join(profile.workspace, file));
   const createAccount = accounts.createChatGptAccountService;
