@@ -46,13 +46,12 @@ type FinishIntent = Extract<z.infer<typeof ProfilePublicationSchema>, { kind: "o
 type SignUpOperation = z.infer<typeof SignUpOperationSchema>;
 
 function assertOnboardingRegistryDelta(locator: InstallationLocator, intent: FinishIntent,
-  added: ProfileRegistryRow, verifier: OnboardingVerifierRow): void {
-  const { prior, priorDocument, document, priorVerifiers, verifiers } = intent;
+  added: ProfileRegistryRow): void {
+  const { prior, priorDocument, document } = intent;
   if (priorDocument.installationId !== locator.installationId || document.installationId !== locator.installationId
     || priorDocument.activeProfileId !== null || priorDocument.revision !== prior.revision || priorDocument.sessionGeneration !== prior.generation
     || createHash("sha256").update(canonicalJsonStringify(priorDocument)).digest("hex") !== prior.digest
-    || canonicalJsonStringify(document) !== canonicalJsonStringify(advanceProfileRegistryDocument(priorDocument, { profiles: [...priorDocument.profiles, added] }))
-    || canonicalJsonStringify(verifiers) !== canonicalJsonStringify({ ...priorVerifiers, profiles: [...priorVerifiers.profiles, verifier] })) fail("profile-onboarding-finish-invalid");
+    || canonicalJsonStringify(document) !== canonicalJsonStringify(advanceProfileRegistryDocument(priorDocument, { profiles: [...priorDocument.profiles, added] }))) fail("profile-onboarding-finish-invalid");
 }
 
 function assertOnboardingProfileFields(added: ProfileRegistryRow, operation: SignUpOperation): void {
@@ -64,55 +63,68 @@ function assertOnboardingProfileFields(added: ProfileRegistryRow, operation: Sig
     || canonicalJsonStringify(added.registration.onboardingCompletion) !== canonicalJsonStringify(profileOnboardingCompletion(operation))) fail("profile-onboarding-finish-invalid");
 }
 
-function onboardedProfileEntries(locator: InstallationLocator, intent: FinishIntent) {
-  const { operation, priorDocument, document, priorVerifiers, verifiers } = intent;
+function onboardedProfileEntry(locator: InstallationLocator, intent: FinishIntent) {
+  const { operation, priorDocument, document } = intent;
   const added = document.profiles.filter(row => !priorDocument.profiles.some(prior => prior.profileId === row.profileId));
-  const verifier = verifiers.profiles.filter(row => !priorVerifiers.profiles.some(prior => prior.profileId === row.profileId));
   if (intent.installationId !== locator.installationId || operation.phase !== "publishing" || operation.credentials.phase !== "ready"
-    || added.length !== 1 || verifier.length !== 1 || added[0]?.profileId !== operation.profileId
-    || verifier[0]?.profileId !== operation.profileId) fail("profile-onboarding-finish-invalid");
-  assertOnboardingVerifierBinding(added[0], verifier[0], operation, priorVerifiers);
-  return { added: added[0], verifier: verifier[0] };
+    || added.length !== 1 || added[0]?.profileId !== operation.profileId || added[0].relayEmail !== operation.relay?.email) fail("profile-onboarding-finish-invalid");
+  return added[0];
 }
 
-function assertOnboardingVerifierBinding(added: ProfileRegistryRow, verifier: OnboardingVerifierRow, operation: SignUpOperation,
-  priorVerifiers: z.infer<typeof ProfileVerifierDocumentSchema>): void {
-  if (verifier.emailKey !== operation.emailKey || priorVerifiers.profiles.some(row => row.emailKey === operation.emailKey)
-    || added.relayEmail !== operation.relay?.email
+function assertOnboardingVerifierBinding(intent: Extract<FinishIntent, { pepper: unknown }>): void {
+  const { operation, priorVerifiers, verifiers } = intent;
+  const verifier = verifiers.profiles.find(row => row.profileId === operation.profileId);
+  if (verifier === undefined || verifier.emailKey !== operation.emailKey
+    || priorVerifiers.profiles.some(row => row.profileId === operation.profileId || row.emailKey === operation.emailKey)
+    || canonicalJsonStringify(verifiers) !== canonicalJsonStringify({ ...priorVerifiers, profiles: [...priorVerifiers.profiles, verifier] })
     || operation.relay !== undefined && !matchesOnboardingRelay(operation.relay, verifier)) fail("profile-onboarding-finish-invalid");
 }
 
 export function assertOnboardingFinishPublicationDocument(locator: InstallationLocator, intent: FinishIntent): void {
-  const { operation } = intent, { added, verifier } = onboardedProfileEntries(locator, intent);
-  assertOnboardingRegistryDelta(locator, intent, added, verifier);
+  const { operation } = intent, added = onboardedProfileEntry(locator, intent);
+  assertOnboardingRegistryDelta(locator, intent, added);
   assertOnboardingProfileFields(added, operation);
   const current = readProfileEvidence(join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`), SignUpOperationSchema);
   if (canonicalJsonStringify(current) !== canonicalJsonStringify(operation)) fail("profile-onboarding-finish-operation-changed");
+  if (!("pepper" in intent)) {
+    if (createProfileVerifiers(locator.stateRoot).has(operation.profileId)) fail("profile-onboarding-finish-verifier-changed");
+    return;
+  }
+  assertOnboardingVerifierBinding(intent);
   const pepper = readPrivateFile(join(locator.stateRoot, "machine", "profile-pepper"), { label: "lock", maxBytes: 32 });
   if (pepper === undefined || pepper.bytes.length !== 32 || !sameDirectory(pepper.identity, intent.pepper)
     || createHash("sha256").update(pepper.bytes).digest("hex") !== intent.pepper.digest) fail("profile-onboarding-finish-pepper-changed");
   if (operation.relay !== undefined && emailKey(pepper.bytes, operation.relay.email) !== operation.emailKey) fail("profile-onboarding-finish-verifier-changed");
 }
 
+function prepareVerifierWrite(intent: FinishIntent, path: string, after: boolean) {
+  if (!("verifiers" in intent)) return undefined;
+  const current = canonicalJsonStringify(readStrict(path, ProfileVerifierDocumentSchema));
+  if (current === canonicalJsonStringify(intent.verifiers)) return undefined;
+  if (after || current !== canonicalJsonStringify(intent.priorVerifiers)) fail("profile-onboarding-finish-order-invalid");
+  return () => atomicJson(path, intent.verifiers);
+}
+
 function prepareProfileOnboardingFinish(control: string, locator: InstallationLocator,
   intent: FinishIntent, revalidate: () => void): () => void {
   assertOnboardingFinishPublicationDocument(locator, intent);
-  const { operation, prior, priorDocument, document, priorVerifiers, verifiers } = intent;
+  const { operation, prior, priorDocument, document } = intent;
   const root = join(locator.stateRoot, "profiles", operation.profileId), registryPath = join(locator.stateRoot, "machine", "profiles.json"),
     verifierPath = join(locator.stateRoot, "machine", "profile-verifiers.json");
   revalidate(); assertCanonicalProfileBinding(join(root, "state.db"), { installationId: locator.installationId, profileId: operation.profileId });
   if (canonicalJsonStringify(profileAuthorityFileWitnesses(root)) !== canonicalJsonStringify(intent.databases)) fail("profile-onboarding-finish-source-changed");
-  const currentVerifiers = readStrict(verifierPath, ProfileVerifierDocumentSchema), currentDocument = readStrict(registryPath, ProfileRegistryDocumentSchema);
-  const before = canonicalJsonStringify(currentDocument) === canonicalJsonStringify(priorDocument), after = canonicalJsonStringify(currentDocument) === canonicalJsonStringify(document),
-    verifierBefore = canonicalJsonStringify(currentVerifiers) === canonicalJsonStringify(priorVerifiers), verifierAfter = canonicalJsonStringify(currentVerifiers) === canonicalJsonStringify(verifiers);
-  if (!before && !after || !verifierBefore && !verifierAfter || after && !verifierAfter) fail("profile-onboarding-finish-order-invalid");
+  const currentDocument = readStrict(registryPath, ProfileRegistryDocumentSchema);
+  const before = canonicalJsonStringify(currentDocument) === canonicalJsonStringify(priorDocument), after = canonicalJsonStringify(currentDocument) === canonicalJsonStringify(document);
+  if (!before && !after) fail("profile-onboarding-finish-order-invalid");
+  const verifierWrite = prepareVerifierWrite(intent, verifierPath, after);
   const continuity = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
   if (canonicalJsonStringify(continuity) !== canonicalJsonStringify(prior)
     && (!after || canonicalJsonStringify(continuity) !== canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, document)))) fail("profile-onboarding-finish-control-changed");
   return () => {
     revalidate();
     inspectStoppedStore({ control, stateRoot: locator.stateRoot, binding: { installationId: locator.installationId, profileId: operation.profileId } }, "enroll");
-    revalidate(); if (verifierBefore) atomicJson(verifierPath, verifiers);
+    revalidate();
+    verifierWrite?.();
     revalidate(); if (before) prepareRegistryWrite(locator, priorDocument, document, "profile-registry-published")();
     revalidate(); atomicJson(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, registryPath, document));
     revalidate(); unlinkSync(join(control, "profile-publication.json")); fsyncPath(control);
@@ -137,6 +149,10 @@ type FinishPorts = Readonly<{
 
 function assertCapturedVerifier({ resolvedLocator: locator, operation }: FinishContext,
   { login }: CapturedRegistration, verifier: OnboardingVerifierRow | undefined): void {
+  if (login.kind === "none") {
+    if (operation.emailKey !== null || verifier !== undefined || createProfileVerifiers(locator.stateRoot).has(operation.profileId)) fail("profile-onboarding-finish-verifier-changed");
+    return;
+  }
   const pepper = readPrivateFile(join(locator.stateRoot, "machine", "profile-pepper"), { label: "lock", maxBytes: 32 });
   if (pepper === undefined || verifier === undefined || verifier.emailKey !== operation.emailKey
     || emailKey(pepper.bytes, login.email) !== operation.emailKey
@@ -148,21 +164,29 @@ function assertCapturedVerifier({ resolvedLocator: locator, operation }: FinishC
 function assertPublishedRegistration(row: ProfileRegistryRow, operation: SignUpOperation, revision: number): void {
   if (row.registration.operationId !== operation.operationId || row.registration.commandId !== operation.commandId
     || row.registration.writeId !== operation.writeId || row.registration.credentialRevision !== revision
-    || operation.relay !== undefined && row.relayEmail !== operation.relay.email
+    || (operation.emailKey === null || operation.relay !== undefined) && row.relayEmail !== operation.relay?.email
     || canonicalJsonStringify(row.registration.onboardingCompletion) !== canonicalJsonStringify(profileOnboardingCompletion(operation))) fail("profile-signup-intent-mismatch");
 }
 
-function prepareRegistrationIntent({ control, resolvedLocator: locator, operation }: FinishContext,
-  before: ProfileRegistryDocument, captured: CapturedRegistration) {
-  const root = join(locator.stateRoot, "profiles", operation.profileId);
-  assertCanonicalProfileBinding(join(root, "state.db"), { installationId: locator.installationId, profileId: operation.profileId });
-  const verifierOwner = createProfileVerifiers(locator.stateRoot), { login } = captured;
+function prepareVerifierBinding(locator: InstallationLocator, operation: SignUpOperation, login: CapturedRegistration["login"]) {
+  if (login.kind === "none") return undefined;
+  if (operation.emailKey === null) fail("profile-onboarding-verifier-binding-invalid");
+  const verifierOwner = createProfileVerifiers(locator.stateRoot);
   const prepared = login.kind === "relay"
     ? verifierOwner.prepareFromRow(operation.profileId, { emailKey: operation.emailKey, salt: login.salt, passwordVerifier: login.passwordVerifier })
     : verifierOwner.prepare(operation.profileId, login.email, login.password);
   const verifier = verifyPreparedProfileVerifier(prepared, locator.stateRoot, operation.profileId, operation.emailKey);
   const verifierPath = join(locator.stateRoot, "machine", "profile-verifiers.json"), priorVerifiers = readStrict(verifierPath, ProfileVerifierDocumentSchema);
   if (priorVerifiers.profiles.some(row => row.profileId === operation.profileId || row.emailKey === operation.emailKey)) fail("profile-onboarding-verifier-binding-invalid");
+  const pepper = preparedProfileVerifierPepperWitness(prepared, locator.stateRoot, operation.profileId, operation.emailKey);
+  return { prepared, verifier, evidence: { priorVerifiers, verifiers: { ...priorVerifiers, profiles: [...priorVerifiers.profiles, verifier] }, pepper } };
+}
+
+function prepareRegistrationIntent({ control, resolvedLocator: locator, operation }: FinishContext,
+  before: ProfileRegistryDocument, captured: CapturedRegistration) {
+  const root = join(locator.stateRoot, "profiles", operation.profileId);
+  assertCanonicalProfileBinding(join(root, "state.db"), { installationId: locator.installationId, profileId: operation.profileId });
+  const binding = prepareVerifierBinding(locator, operation, captured.login);
   const row = ProfileRegistryRowSchema.parse({ profileId: operation.profileId, ...deriveProfileNames(operation.firstName, operation.lastName),
     registration: { operationId: operation.operationId, commandId: operation.commandId, writeId: operation.writeId,
       credentialRevision: captured.revision, onboardingCompletion: profileOnboardingCompletion(operation) },
@@ -171,10 +195,10 @@ function prepareRegistrationIntent({ control, resolvedLocator: locator, operatio
     next = advanceProfileRegistryDocument(before, { profiles: [...before.profiles, row] }),
     prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
   const intent = ProfilePublicationSchema.parse({ kind: "onboarding-finish", schemaVersion: 1, installationId: locator.installationId,
-    prior, operation, priorDocument: before, document: next, priorVerifiers, verifiers: { ...priorVerifiers, profiles: [...priorVerifiers.profiles, verifier] },
-    credentials: captured.credentials, pepper: preparedProfileVerifierPepperWitness(prepared, locator.stateRoot, operation.profileId, operation.emailKey), databases: profileAuthorityFileWitnesses(root) });
+    prior, operation, priorDocument: before, document: next, ...binding?.evidence,
+    credentials: captured.credentials, databases: profileAuthorityFileWitnesses(root) });
   if (intent.kind !== "onboarding-finish") fail("profile-onboarding-finish-invalid");
-  return { intent, prepared, verifier };
+  return { intent, binding };
 }
 
 function publishRegistration(context: FinishContext, before: ProfileRegistryDocument,
@@ -186,22 +210,24 @@ function publishRegistration(context: FinishContext, before: ProfileRegistryDocu
     const revalidate = () => {
       const next = inspect();
       if (next.revision !== captured.revision || canonicalJsonStringify(next.credentials) !== canonicalJsonStringify(pending.credentials)) fail("profile-onboarding-finish-source-changed");
-      assertCapturedVerifier(context, next, pending.verifiers.profiles.find(row => row.profileId === operation.profileId));
+      assertCapturedVerifier(context, next, "verifiers" in pending ? pending.verifiers.profiles.find(row => row.profileId === operation.profileId) : undefined);
     };
     revalidate(); prepareProfileOnboardingFinish(control, locator, pending, revalidate)(); return;
   }
   const row = before.profiles.find(row => row.profileId === operation.profileId);
   if (row !== undefined) {
     assertPublishedRegistration(row, operation, captured.revision);
+    if (operation.emailKey === null) assertCapturedVerifier(context, captured, undefined);
     return;
   }
-  const { intent, prepared, verifier } = prepareRegistrationIntent(context, before, captured);
+  const { intent, binding } = prepareRegistrationIntent(context, before, captured);
   const revalidate = () => {
     const next = inspect();
     if (next.revision !== captured.revision || canonicalJsonStringify(next.credentials) !== canonicalJsonStringify(captured.credentials)) fail("profile-onboarding-finish-source-changed");
-    assertCapturedVerifier(context, next, verifier);
+    assertCapturedVerifier(context, next, binding?.verifier);
   };
-  revalidate(); verifyPreparedProfileVerifier(prepared, locator.stateRoot, operation.profileId, operation.emailKey);
+  revalidate();
+  if (binding !== undefined) verifyPreparedProfileVerifier(binding.prepared, locator.stateRoot, operation.profileId, binding.verifier.emailKey);
   assertCurrent(); atomicJson(intentPath, intent);
   prepareProfileOnboardingFinish(control, locator, intent, revalidate)();
 }

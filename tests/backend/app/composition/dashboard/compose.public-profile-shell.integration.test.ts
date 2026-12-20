@@ -466,7 +466,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
   }
 });
 
-it("aborts an unpublished pre-enrollment draft through erasure before accepting changed Details", async () => {
+async function cancelAndReplaceDraft(login: boolean) {
   const f = await fixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
@@ -475,7 +475,7 @@ it("aborts an unpublished pre-enrollment draft through erasure before accepting 
     const base = `http://127.0.0.1:${String(runtime.port)}`;
     const post = (path: string, body: unknown, credential?: string) => fetch(`${base}${path}`, { method: "POST",
       headers: { origin: base, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
-    const signup = await post("/api/v1/profile/sign-up", { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password",
+    const signup = await post("/api/v1/profile/sign-up", { firstName: "Fixture", lastName: "Operator", ...(login ? { email: "fixture@ucsd.edu", password: "disposable-fixture-password" } : {}),
       ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" });
     const draft = PublicProfileStateSchema.parse(await signup.json());
     if (draft.state !== "onboarding") throw new Error("fixture unpublished draft required");
@@ -497,7 +497,10 @@ it("aborts an unpublished pre-enrollment draft through erasure before accepting 
     assert.notEqual(replacement.profileId, draft.profileId); assert.notEqual(replacement.operationId, draft.operationId);
     assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
   } finally { await runtime?.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
-});
+}
+
+it("aborts an unpublished pre-enrollment draft through erasure before accepting changed Details", () => cancelAndReplaceDraft(true));
+it("erases a draft without a Relay login before accepting changed Details", () => cancelAndReplaceDraft(false));
 
 for (const scenario of ["idle-tab", "in-flight", "ordinary-500"] as const) it(`cleanly stops the public shell after ${scenario} while awaiting admitted cleanup`, async () => {
   const f = await fixture(), entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();

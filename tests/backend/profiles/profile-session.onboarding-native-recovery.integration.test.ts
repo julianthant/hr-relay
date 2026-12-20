@@ -426,8 +426,11 @@ for (const change of ["same-length", "replacement"] as const) {
   });
 }
 
-it("removes an unfinished sign-up at startup through the existing cancellation path", async () => {
-  const f = await privateDraftFixture(); retainDraftBrowserDirectory(f); await f.profile.logout.close(); f.machine.release();
+it.each([false, "no-login"] as const)("removes an unfinished sign-up at startup through cancellation (%s)", async mode => {
+  const f = await privateDraftFixture(undefined, mode);
+  retainDraftBrowserDirectory(f);
+  await f.profile.logout.close();
+  f.machine.release();
   const machine = acquireEntrypointAdmission(f.root, "exclusive", f.lifetime);
   const profile = composeProfileRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock: systemClock });
   try {
@@ -437,7 +440,6 @@ it("removes an unfinished sign-up at startup through the existing cancellation p
     assert.deepEqual(machine.readProfileRegistry().profiles, []);
   } finally { await profile.logout.close(); machine.release(); rmSync(f.root, { recursive: true }); }
 });
-
 it("close and reopen recovers an unproved Duo browser hold only after the owning process exits", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "closure-hold-reopen-")));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(root, name));

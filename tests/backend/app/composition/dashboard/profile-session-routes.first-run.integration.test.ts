@@ -6,6 +6,7 @@ import * as dashboardRunners from "../../../../../src/backend/app/preflight/dash
 import * as httpServer from "../../../../../src/backend/transports/http/http-server.js";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { ProfileRegistryDocumentSchema } from "../../../../../src/models/profiles/profile.js";
@@ -188,6 +189,11 @@ it("leaves unfinished Duo setup as an uncompleted refusal without a first-run re
     const refused = await postSignup(relayOnly);
     assert.deepEqual(await refused.json(), { state: "error", code: "SCHEMA_INVALID" });
     assert.equal(refused.headers.get("x-relay-session"), null);
+    for (const partial of [{ email: details.email }, { password: details.password }]) {
+      const response = await postSignup({ firstName: details.firstName, lastName: details.lastName,
+        ucpathUsername: details.ucpathUsername, ucpathPassword: details.ucpathPassword, ...partial });
+      assert.deepEqual(await response.json(), { state: "error", code: "SCHEMA_INVALID" });
+    }
     const signup = await postSignup(details);
     const draft = PublicProfileStateSchema.parse(await signup.json()); assert.equal(draft.state, "onboarding");
     if (draft.state !== "onboarding") throw new Error("unfinished draft required");
@@ -201,4 +207,73 @@ it("leaves unfinished Duo setup as an uncompleted refusal without a first-run re
     const current = PublicProfileStateSchema.parse(await (await fetch(`${base}/api/v1/profile/state`, { headers: { "x-relay-session": credential } })).json());
     assert.equal(current.state, "onboarding");
   } finally { await runtime?.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
+function holdInitialPreflight() {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const create = vi.mocked(dashboardRunners.createDashboardPreflight).getMockImplementation();
+  assert.ok(create);
+  vi.mocked(dashboardRunners.createDashboardPreflight).mockImplementationOnce(input => {
+    const composed = create(input);
+    const ports = composed.runners.runners.find(runner => runner.check === "ports.available");
+    assert.ok(ports);
+    const run = ports.run.bind(ports);
+    ports.run = async context => {
+      entered.resolve();
+      await release.promise;
+      return run(context);
+    };
+    return composed;
+  });
+  return { entered: entered.promise, release: release.resolve };
+}
+
+it("finishes setup without a Relay login and refuses another setup before, during and after Finish", async () => {
+  const f = await fixture();
+  const start = (admission = f.machine) => composeDashboardApplication({ lifetimeLock: f.lifetime, admission, isolation: rebuildRuntimeIsolation, repoRoot: f.root,
+    backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  let runtime = await start();
+  try {
+    const verifierPath = join(f.machine.stateRoot, "machine", "profile-verifiers.json");
+    const verifier = () => readFileSync(verifierPath, "utf8");
+    const original = verifier();
+    const ready = await readyPublicSignUp(`http://127.0.0.1:${runtime.port}`, "confirmed", null);
+    const duplicate = async () => {
+      const before = f.machine.readProfileRegistry(), operations = f.machine.machine.readProfileOperations();
+      for (const login of [{}, { email: "fixture@ucsd.edu", password: "disposable-fixture-password" }]) {
+        const response = await ready.post("/api/v1/profile/sign-up", { firstName: "Other", lastName: "Operator",
+          ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password", ...login });
+        assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ALREADY_SET_UP" });
+        assert.equal(response.headers.get("x-relay-session"), null);
+        assert.deepEqual(f.machine.readProfileRegistry(), before);
+        assert.deepEqual(f.machine.machine.readProfileOperations(), operations);
+        assert.equal(verifier(), original);
+      }
+    };
+    await duplicate();
+    const preflight = holdInitialPreflight(), finishing = ready.finish();
+    try {
+      await Promise.race([preflight.entered, finishing.then(() => assert.fail("Finish returned before preflight"))]);
+      assert.equal(f.machine.readProfileRegistry().profiles[0]?.lifecycle, "ready");
+      await duplicate();
+    } finally {
+      preflight.release();
+      await finishing;
+    }
+    const active = PublicProfileStateSchema.parse(await (await finishing).json());
+    assert.ok(active.state === "active");
+    assert.equal(active.profileId, ready.draft.profileId);
+    assert.equal(f.machine.readProfileRegistry().profiles[0]?.relayEmail, undefined);
+    await duplicate();
+    await runtime.stop();
+    runtime = await start(acquireEntrypointAdmission(f.root, "shared", f.lifetime));
+    const reopened = PublicProfileStateSchema.parse(await (await fetch(`http://127.0.0.1:${runtime.port}/api/v1/profile/state`)).json());
+    assert.ok(reopened.state === "active");
+    assert.equal(reopened.profileId, active.profileId);
+    assert.equal(verifier(), original);
+  } finally {
+    await runtime.stop();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
 });

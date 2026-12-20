@@ -25,7 +25,7 @@ import { runtimeLifetimeLock } from "./runtime-lifetime.js";
 type Session = ReturnType<typeof createSyntheticProfileSession>;
 type SessionInput = Omit<Parameters<typeof createSyntheticProfileSession>[0], "admission" | "machineRoot">;
 
-export function signUpWithLegacyOperation(machineRoot: string, session: Pick<Session, "signUp">, fields: Parameters<Session["signUp"]>[0]) {
+export function signUpWithLegacyOperation(machineRoot: string, session: Pick<Session, "signUp">, fields: Parameters<Session["signUp"]>[0] & { email: string; password: string }) {
   const draft = session.signUp(withFixtureUcpath(fields));
   if (draft.state !== "onboarding") throw new Error("legacy sign-up fixture requires a draft");
   const path = join(machineRoot, "machine", "operations", `${draft.operationId}.json`);
@@ -45,7 +45,7 @@ export function signUpWithLegacyOperation(machineRoot: string, session: Pick<Ses
 }
 
 export async function selectUnupgradedProfile(world: Awaited<ReturnType<typeof createProfileSessionWorld>>,
-  fields: Parameters<Session["signUp"]>[0]): Promise<string> {
+  fields: Parameters<typeof signUpWithLegacyOperation>[2]): Promise<string> {
   const session = world.open();
   const draft = signUpWithLegacyOperation(world.machineRoot, session, fields);
   const rename = fs.renameSync;

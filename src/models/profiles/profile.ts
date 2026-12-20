@@ -121,7 +121,7 @@ export const SignUpOperationSchema = z.strictObject({
   profileId: z.uuid(),
   commandId: z.uuid(),
   writeId: z.uuid(),
-  emailKey: z.string().regex(/^[0-9a-f]{64}$/u),
+  emailKey: z.string().regex(/^[0-9a-f]{64}$/u).nullable(),
   relay: z.strictObject({
     email: ProfileRegistryRowSchema.shape.relayEmail.unwrap(),
     salt: z.string().regex(/^[0-9a-f]{32}$/u),
@@ -135,7 +135,7 @@ export const SignUpOperationSchema = z.strictObject({
   credentials: CanonicalCredentialCreationSchema,
   onboarding: SignUpOnboardingSchema.optional(),
   phase: z.enum(["applying", "publishing"]),
-});
+}).refine(operation => operation.emailKey !== null || operation.relay === undefined, "profile-setup-login-conflict");
 
 const LogoutFingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 export const LogoutSettlementSchema = z.strictObject({

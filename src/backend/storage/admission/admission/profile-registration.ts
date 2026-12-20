@@ -110,6 +110,7 @@ function registrationDocument(staged: StagedRegistration | undefined, frame: Non
 function registrationLogin(document: RegistrationDocument, operation: SignUpOperation) {
   const email = document.record.entries.ucpathUserId?.value, password = document.record.entries.ucpathPassword?.value;
   if (email === undefined || password === undefined) throw new Error("profile-registration-input-required");
+  if (operation.emailKey === null) return { kind: "none" as const };
   return operation.relay === undefined
     ? { kind: "legacy" as const, email, password }
     : { kind: "relay" as const, ...operation.relay };
