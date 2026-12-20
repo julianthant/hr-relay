@@ -167,7 +167,8 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
     return settlement.parkAfterFence({ context, failure });
   }
   if (verdict.state === "present") return settlePresent(settlement, input, verdict);
-  if (verdict.state === "absent" && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
+  if (verdict.state === "absent" && commitContract.writeSafety.idempotency.recoveryAbsence.kind !== "unprovable"
+    && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
     context.signal.throwIfAborted();
     const resolvedAt = IsoInstantSchema.parse(deps.clock.now().toISOString());
     if (context.run.envelope.buildId === currentBuildId() && isFreshParkedWriteAbsence(intent, verdict.evidence, resolvedAt)) {

@@ -9,15 +9,83 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
-import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { unprovableWriteFixture, writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 
 
+function parkedSection(harness: Awaited<ReturnType<typeof roundTrip>>, descriptor: typeof writeFixtureDescriptor) {
+  const { database, clock, profile } = harness;
+  const reader = testRunService(database, clock);
+  const descriptors = { resolve: (id: string) => id === WRITE_FIXTURE_WORKFLOW_ID ? descriptor : undefined };
+  const projection = createOperatorProjection({ database, reader, descriptors, clock, stateRoot: profile.stateRoot,
+    appVersion: "0.1.0", descriptorSetHash: descriptor.contractFingerprint,
+    ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
+  const deps = createOperatorRunDetail({ database, projection, runReader: reader, stateRoot: profile.stateRoot,
+    canonical: { database, reader, descriptors } });
+  const section = buildGateParkSection(deps, WRITE_FIXTURE_RUN_ID, "parked-write");
+  assert.ok(section.section === "parked-write");
+  return section.payload;
+}
+
 afterEach(cleanup);
 
 describe("post-fence park → typed outcome arm → typed operator resolution", () => {
+
+  it.each(["current", "queued"] as const)("keeps an unprovable Save parked after a lost response and a %s absence request", async mode => {
+    const { descriptor, commit } = unprovableWriteFixture();
+    const harness = await roundTrip(mode === "queued" ? writeFixtureDescriptor : descriptor, undefined, descriptor, commit);
+    const { database, world, kernel } = harness;
+    world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("Save response lost"); };
+    await harness.park(false);
+    const intent = parkedIntent(database);
+    const parked = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(intent.status === "parked" && parked?.lifecycle.state === "parked-write");
+    const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+    const target = { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
+    world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    const result = kernel.execute(resolutionCommand("resolve-write-absent", target, {}));
+    if (mode === "current") {
+      assert.ok(result.state === "rejected" && result.code === "policy-refused");
+      assert.match(result.message, /empty form/u);
+      const section = parkedSection(harness, descriptor);
+      assert.match(section.parkedMessage, /empty form/u);
+      assert.deepEqual(section.decision?.options.map(option => option.id), ["saved"]);
+      assert.deepEqual(parkedIntent(database), intent);
+      assert.deepEqual(database.authority.runs.get(WRITE_FIXTURE_RUN_ID), parked);
+      assert.equal(kernel.execute(resolutionCommand("recheck-write", target, {})).state, "applied");
+    } else {
+      assert.equal(result.state, "applied");
+    }
+    await harness.resume();
+    const held = parkedIntent(database);
+    assert.ok(held.status === "parked" && held.generation === intent.generation && held.currentAttemptId === intent.currentAttemptId);
+    assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.equal(world.probeResults.length, 0);
+    harness.enqueue(randomUUID(), 2);
+    assert.equal((await harness.resume()).outcomes[0]?.state, "failed");
+    assert.deepEqual(parkedIntent(database), held);
+    assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  });
+
+  it("settles an unprovable Save on an independent positive recheck", async () => {
+    const { descriptor, commit } = unprovableWriteFixture();
+    const harness = await roundTrip(descriptor, undefined, descriptor, commit);
+    harness.world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("Save response lost"); };
+    await harness.park(false);
+    const intent = parkedIntent(harness.database);
+    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(parked?.lifecycle.state === "parked-write");
+    const command = resolutionCommand("recheck-write", { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    assert.equal(harness.kernel.execute(command).state, "applied");
+    harness.world.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
+    assert.equal((await harness.resume()).outcomes[0]?.state, "done");
+    assert.equal(parkedIntent(harness.database).status, "committed");
+    assert.equal(harness.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  });
 
   it("recheck settles the same beat ⑦ bundle and resumes the run", async () => {
     const harness = await roundTrip();
@@ -110,20 +178,12 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.ok(retained.status === "parked" && retained.generation === intent.generation);
     assert.equal(harness.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
 
-    const { database, clock, profile } = harness;
-    const reader = testRunService(database, clock);
-    const descriptors = { resolve: (id: string) => id === WRITE_FIXTURE_WORKFLOW_ID ? writeFixtureSaveDescriptor : undefined };
-    const projection = createOperatorProjection({ database, reader, descriptors, clock, stateRoot: profile.stateRoot,
-      appVersion: "0.1.0", descriptorSetHash: writeFixtureSaveDescriptor.contractFingerprint,
-      ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
-    const deps = createOperatorRunDetail({ database, projection, runReader: reader, stateRoot: profile.stateRoot,
-      canonical: { database, reader, descriptors } });
+    const { database } = harness;
     const parks = database.authority.timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID }).filter(event => event.payload.kind === "write-parked");
     assert.equal(parks.length, 2);
-    const section = buildGateParkSection(deps, WRITE_FIXTURE_RUN_ID, "parked-write");
-    assert.ok(section.section === "parked-write");
-    assert.equal(section.payload.native?.eventId, parks[1]?.eventId);
-    assert.deepEqual(section.payload.decision?.options.map(option => option.id), ["check-again", "saved", "not-saved", "mark-as-failed"]);
+    const section = parkedSection(harness, writeFixtureSaveDescriptor);
+    assert.equal(section.native?.eventId, parks[1]?.eventId);
+    assert.deepEqual(section.decision?.options.map(option => option.id), ["check-again", "saved", "not-saved", "mark-as-failed"]);
   });
 
   it("ends a read-back failure without reading or filing and retains the fenced write", async () => {
