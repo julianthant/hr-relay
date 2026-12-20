@@ -331,7 +331,8 @@ Every date and time goes through `lib/date-format.ts`: `formatTime` "1:55 PM",
 - Every manual choice or input is one `DecisionCard`
   (`surfaces/run-detail/logs/decision-card.tsx`): the title, one context line, the control, then
   Confirm (primary) and Cancel run (secondary). Enter submits; Escape is left to the open control.
-  A failure keeps the normal card and turns only the title to the danger colour.
+  A failure keeps the normal card and turns only the title to the danger colour. Its explanation
+  and actions precede the grouped screenshots so the submission state is readable on opening Logs.
 - An answered decision keeps its content and replaces the action row with one outcome line:
   `Retried`, `Run cancelled`, `Match approved`, `Transaction confirmed`, or the answered label
   (`surfaces/run-detail/logs/log-decision-model.ts`).
