@@ -438,7 +438,7 @@ describe("mounted Intake shares retained executor attempts", () => {
 
 type Reply = (sent: IntakeRequest) => unknown;
 const refusal: Reply = sent => ({ state: "rejected", commandId: sent.commandId, code: "invalid-state", message: "Synthetic refusal." });
-const TYPED_REPLIES: readonly (readonly [string, string, Reply, boolean])[] = [
+const TYPED_REPLIES: readonly (readonly [string, string, Reply, boolean, IntakeSessionWire?])[] = [
   ["a server refusal", "rejected", refusal, false],
   ["a confirmation request", "confirmation-required",
     sent => ({ state: "confirmation-required", commandId: sent.commandId, warningDigest: "a".repeat(64), message: "Synthetic confirmation." }), false],
@@ -447,12 +447,13 @@ const TYPED_REPLIES: readonly (readonly [string, string, Reply, boolean])[] = [
   ["a lost reply", "lost-reply", () => { throw new Error("synthetic lost reply"); }, true],
   ["a reply for another command", "unverified", sent => applied({ ...sent, commandId: COMMAND_ID }), true],
   ["an applied reply the session does not show", "unverified", sent => applied(sent), true],
+  ["an applied reply superseded by a newer version", "conflict", sent => applied(sent), false, { ...validated(), expectedVersion: FIXTURE_INTAKE_MAPPING.expectedVersion + 2 }],
 ];
 
 describe("Intake keeps each typed reply distinct", () => {
-  it.each(TYPED_REPLIES)("reports %s as %s and checks only unknown results", async (_label, kind, reply, recoverable) => {
+  it.each(TYPED_REPLIES)("reports %s as %s and checks only unknown results", async (_label, kind, reply, recoverable, readback) => {
     const sent: IntakeRequest[] = [];
-    const client = clientFor(() => FIXTURE_INTAKE_MAPPING, command => {
+    const client = clientFor(() => readback ?? FIXTURE_INTAKE_MAPPING, command => {
       sent.push(command);
       return reply(command);
     });
@@ -468,7 +469,8 @@ describe("Intake keeps each typed reply distinct", () => {
     const problem = model.problem;
     if (problem?.kind === "rejected") assert.deepEqual([problem.code, problem.detail], ["invalid-state", "Synthetic refusal."]);
     if (problem?.kind === "confirmation-required") assert.equal(problem.detail, "Synthetic confirmation.");
-    if (problem?.kind === "conflict") assert.deepEqual([problem.applied, problem.currentVersion], [false, FIXTURE_INTAKE_MAPPING.expectedVersion + 3]);
+    if (problem?.kind === "conflict") assert.deepEqual([problem.applied, problem.currentVersion],
+      readback === undefined ? [false, FIXTURE_INTAKE_MAPPING.expectedVersion + 3] : [true, undefined]);
   });
 });
 

@@ -56,6 +56,72 @@ it("a failed correction preserves the editor draft", async () => {
   assert.equal(h.calls.length, 1); assert.equal(input.value, "10456712"); assert.equal(input.isConnected, true);
 });
 
+it.each([false, true])("retries a failed conflict read with the correction draft intact and manual focus=%s", async (moveFocus) => {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  const latest = { ...before, expectedVersion: before.expectedVersion + 2 };
+  let fail!: (cause: Error) => void;
+  let finish!: (response: Response) => void;
+  const h = await mount(before, {
+    post: async request => {
+      const { commandId } = IntakeCommandRequestSchema.parse(request);
+      return Response.json({ state: "conflict", commandId, currentVersion: latest.expectedVersion, message: "Synthetic conflict." });
+    },
+    read: async count => {
+      if (count === 1) return Response.json(before);
+      if (count === 2) return new Promise((_resolve, reject) => { fail = reject; });
+      assert.equal(count, 3);
+      return new Promise(resolve => { finish = resolve; });
+    },
+  });
+  const holder = h.host.querySelector<HTMLElement>("[data-intake-status]");
+  const status = holder?.querySelector('[role="status"]');
+  const close = h.host.querySelector<HTMLElement>('button[aria-label="Close"]');
+  assert.ok(holder && status && close);
+  const press = async (button: HTMLButtonElement) => { button.focus(); await flush(() => button.click()); };
+  await press(h.button("Fix cell"));
+  const input = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]');
+  assert.ok(input);
+  await flush(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "10456712");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const save = h.button("Save and recheck");
+  await press(save);
+  await press(h.button("Reload the session"));
+  assert.equal(document.activeElement, holder);
+  if (moveFocus) close.focus();
+  await flush(() => fail(new Error("Synthetic read failure")));
+  assert.equal(holder.querySelector('[role="status"]'), status);
+  assert.match(status.textContent ?? "", /Could not read the latest session/u);
+  assert.equal(document.activeElement, moveFocus ? close : holder);
+  assert.equal(input.isConnected, true);
+  assert.equal(input.value, "10456712");
+  assert.equal(input.disabled, true);
+  assert.equal(save.disabled, true);
+  const validate = h.button("Re-validate");
+  assert.equal(validate.disabled, true);
+  await flush(() => { save.click(); validate.click(); });
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.readUrls.length, 2);
+
+  await press(h.button("Retry reading the session"));
+  assert.equal(document.activeElement, holder);
+  assert.equal(input.isConnected && input.disabled && save.disabled, true);
+  assert.match(status.textContent ?? "", /Reading the latest session/u);
+  if (moveFocus) close.focus();
+  await flush(() => finish(Response.json(latest)));
+  assert.equal(status.textContent, "");
+  assert.equal(input.isConnected, true);
+  assert.equal(input.value, "10456712");
+  assert.equal(input.disabled, false);
+  assert.equal(save.disabled, false);
+  assert.equal(validate.disabled, false);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.readUrls.length, 3);
+  assert.ok(h.readUrls.every(url => url === h.readUrls[0]));
+  assert.equal(document.activeElement, moveFocus ? close : h.host.querySelector('[role="tab"][aria-selected="true"]'));
+});
+
 function readyWire() {
   if (FIXTURE_INTAKE_VALIDATED.validation.state !== "validated") throw new Error("fixture validation absent");
   return { ...FIXTURE_INTAKE_VALIDATED, reviewBinding: FingerprintSchema.parse("a".repeat(64)), validation: { ...FIXTURE_INTAKE_VALIDATED.validation, unresolvedRows: [], rejected: [], validRows: 2 } };

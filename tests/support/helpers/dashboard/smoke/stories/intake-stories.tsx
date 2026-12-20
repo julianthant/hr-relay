@@ -82,27 +82,40 @@ const answer = (reply: object) => async (request: unknown) =>
 const COMMAND = "3a000000-0000-4000-8000-0000000000bb";
 const validate = (title: string, extra: Partial<DashboardClient>): Story => scene(title, () => served(VALIDATED, extra), VALIDATED.intakeSessionId, { then: page => press(page, "Re-validate") });
 const refusedBeforeSending = new DashboardClientError({ kind: "http", status: 403, code: "OPERATOR_MUTATION_ORIGIN_REFUSED", message: "refused" });
+const conflict = (title: string, then: (page: Page) => Promise<void>, failReload = false): Story => scene(title, () => {
+  let session = VALIDATED;
+  return served(session, {
+    intakeSession: async () => {
+      if (failReload && session !== VALIDATED) throw new Error("Synthetic reload failure.");
+      return session;
+    },
+    executeCommand: async request => {
+      session = intakeSession("validated", { expectedVersion: 9 });
+      return answer({ state: "conflict", currentVersion: session.expectedVersion, message: "The session changed." })(request);
+    },
+  });
+}, VALIDATED.intakeSessionId, { then });
+
 const PROBLEM = {
   rejected: validate("Validate refused by the server", { executeCommand: answer({ state: "rejected", code: "invalid-state", message: "The session cannot be validated now." }) }),
   "confirmation-required": validate("Validate asking for confirmation", {
     executeCommand: answer({ state: "confirmation-required", warningDigest: "a".repeat(64), message: "Confirm the repeat warning." }),
   }),
-  conflict: scene("Validate on a session that changed", () => {
-    let session = VALIDATED;
-    return served(session, {
-      intakeSession: async () => session,
-      executeCommand: async request => {
-        session = intakeSession("validated", { expectedVersion: 9 });
-        return answer({ state: "conflict", currentVersion: session.expectedVersion, message: "The session changed." })(request);
-      },
-    });
-  }, VALIDATED.intakeSessionId, { then: page => press(page, "Re-validate") }),
+  conflict: conflict("Validate on a session that changed", page => press(page, "Re-validate")),
   "not-sent": validate("Validate the dashboard refused to send", { executeCommand: async () => { throw refusedBeforeSending; } }),
   "lost-reply": validate("Validate whose answer never arrived", { executeCommand: async () => { throw new Error("offline"); } }),
   unverified: validate("Validate answered for a different step", {
     executeCommand: async () => CommandResultSchema.parse({ state: "rejected", commandId: COMMAND, code: "invalid-state", message: "Other step." }),
   }),
 } satisfies Record<CommandProblem["kind"], Story>;
+
+const RELOAD = {
+  failed: conflict("Reload could not read the latest session", async page => {
+    await press(page, "Re-validate");
+    await press(page, "Reload the session");
+    await page.getByRole("button", { name: "Retry reading the session" }).waitFor();
+  }, true),
+};
 
 type IntakeCommand = "confirm-intake-mapping" | "correct-intake-row" | "exclude-intake-row" | "inspect-intake" | "enqueue-intake-manifest";
 const MAPPING_LAYOUT = MAPPING;
@@ -135,4 +148,4 @@ const COMMAND_REFUSED = {
   "inspect-intake": rejected("inspect-intake"), "enqueue-intake-manifest": rejected("enqueue-intake-manifest"),
 } satisfies Record<IntakeCommand, Story>;
 
-export const INTAKE_STORIES = defineSurface("intake", { resource: RESOURCE, session: SESSION, tab: TAB, manifest: MANIFEST, rerun: RERUN, problem: PROBLEM, pending: PENDING, refused: COMMAND_REFUSED });
+export const INTAKE_STORIES = defineSurface("intake", { resource: RESOURCE, session: SESSION, tab: TAB, manifest: MANIFEST, rerun: RERUN, problem: PROBLEM, reload: RELOAD, pending: PENDING, refused: COMMAND_REFUSED });

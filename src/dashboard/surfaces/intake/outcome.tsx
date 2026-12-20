@@ -30,19 +30,22 @@ function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem
   );
 }
 
-export function IntakeCommandStatus({ problem, pending, reloading, onCheck, onReload }: Readonly<{
-  problem: CommandProblem | null; pending: string | null; reloading: boolean; onCheck: (() => void) | undefined; onReload: () => void;
+export function IntakeCommandStatus({ problem, pending, reloading, readFailed, onCheck, onReload }: Readonly<{
+  problem: CommandProblem | null; pending: string | null; reloading: boolean; readFailed: boolean;
+  onCheck: (() => void) | undefined; onReload: () => void;
 }>) {
-  const waiting = pending !== null ? INTAKE_STATUS_COPY.pending : reloading ? INTAKE_STATUS_COPY.reloading : undefined;
+  const announcement = readFailed ? INTAKE_STATUS_COPY.readFailed
+    : pending !== null ? INTAKE_STATUS_COPY.pending : reloading ? INTAKE_STATUS_COPY.reloading : undefined;
   return (
     <div
       data-intake-status=""
       tabIndex={-1}
-      className={cn("flex flex-col gap-[var(--ds-space-tight)]", dsFocus, waiting === undefined && problem === null && "sr-only")}
+      className={cn("flex flex-col gap-[var(--ds-space-tight)]", dsFocus, announcement === undefined && problem === null && "sr-only")}
     >
       <span role="status" className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>
-        {waiting !== undefined && <span key={waiting} ref={holdStatusFocus}>{waiting}</span>}
+        {announcement !== undefined && <span key={announcement} ref={holdStatusFocus}>{announcement}</span>}
       </span>
+      {readFailed && <div><Button size="sm" variant="secondary" onClick={onReload}>{INTAKE_STATUS_COPY.retry}</Button></div>}
       {problem !== null && <ProblemBanner problem={problem} recovery={{ busy: pending !== null, onCheck, onReload }} />}
     </div>
   );
