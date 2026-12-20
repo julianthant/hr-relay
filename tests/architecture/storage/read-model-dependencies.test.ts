@@ -20,24 +20,44 @@ function dependencyKey(value: string) {
     || /^(?:family|run|item|worker|day|month|row|table):/u.test(value);
 }
 
-function registration(node: ts.Node, value: string, indexed: ReadonlySet<string>) {
-  const key = outer(node);
-  const name = ts.isComputedPropertyName(key.parent) ? key.parent : key;
-  const parent = name.parent;
-  if ((ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent) || ts.isMethodDeclaration(parent))
-    && parent.name === name && ts.isObjectLiteralExpression(parent.parent)) return lookupMap(parent.parent, indexed);
-  return !ts.isIdentifier(node) && registeredLiteral(parent, value);
+function propertyWrite(access: ts.PropertyAccessExpression) {
+  const target = outer(access);
+  const parent = target.parent;
+  if (ts.isPostfixUnaryExpression(parent) || ts.isPrefixUnaryExpression(parent)) {
+    return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
+  }
+  if (!ts.isBinaryExpression(parent) || parent.left !== target) return false;
+  return parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
 }
 
-function registeredLiteral(parent: ts.Node, value: string) {
-  if (ts.isArrayLiteralExpression(parent)) {
-    const call = outer(parent).parent;
-    return !ts.isCallExpression(call) || !["z.enum", "database.changes.readChangeInterval"].includes(call.expression.getText());
+function identifierRegistration(node: ts.Identifier, indexed: ReadonlySet<string>) {
+  const parent = node.parent;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
+    return propertyWrite(parent) && parent.parent.getText() !== "held.run = run";
   }
-  if (!ts.isCallExpression(parent) && !ts.isNewExpression(parent)) return false;
+  if (!ts.isPropertyAssignment(parent) && !ts.isShorthandPropertyAssignment(parent) && !ts.isMethodDeclaration(parent)) return false;
+  return parent.name === node && ts.isObjectLiteralExpression(parent.parent) && lookupMap(parent.parent, indexed);
+}
+
+function protocolArray(call: ts.Node, value: string) {
+  if (!ts.isCallExpression(call)) return false;
+  return (value === "notifications" && call.expression.getText() === "z.enum")
+    || (value === "runs" && call.expression.getText() === "database.changes.readChangeInterval");
+}
+
+function protocolLiteral(node: ts.Node, value: string) {
+  const parent = node.parent;
+  if (ts.isLiteralTypeNode(parent)) return true;
+  if (ts.isArrayLiteralExpression(parent)) return protocolArray(parent.parent, value);
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) {
+    const left = parent.left.getText();
+    return (left === "key" && value === "notifications")
+      || (left === "entry.table" && /^(?:write_intents|runs|deleted_runs|delegation_dependencies)$/u.test(value));
+  }
+  if (!ts.isCallExpression(parent)) return false;
   const call = parent.expression.getText();
-  if (call === "key.startsWith" && (value === "run:" || value === "item:")) return false;
-  return call !== "replica.dirty.add" || value !== "notifications";
+  return (call === "key.startsWith" && (value === "run:" || value === "item:"))
+    || (call === "replica.dirty.add" && value === "notifications");
 }
 
 function indexedMaps(file: ts.SourceFile) {
@@ -55,7 +75,8 @@ function indexedMaps(file: ts.SourceFile) {
 
 function lookupMap(node: ts.ObjectLiteralExpression, indexed: ReadonlySet<string>) {
   const parent = outer(node).parent;
-  if (ts.isElementAccessExpression(parent)) return true;
+  if (ts.isElementAccessExpression(parent) || ts.isCallExpression(parent) && parent.expression.getText() === "Object.assign") return true;
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) return true;
   if (!ts.isVariableDeclaration(parent)) return false;
   const name = parent.name.getText();
   return indexed.has(name) || /depend|invalidat/iu.test(name);
@@ -66,9 +87,12 @@ function violations(source: string) {
   const found: string[] = [];
   const indexed = indexedMaps(file);
   function visit(node: ts.Node) {
-    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) {
-      const argument = ts.isTemplateHead(node) ? node.parent : node;
-      if (dependencyKey(node.text) && registration(argument, node.text, indexed)) found.push(`Use observeReads for ${node.text}`);
+    if (ts.isIdentifier(node) && dependencyKey(node.text) && identifierRegistration(node, indexed)) {
+      found.push(`Use observeReads for ${node.text}`);
+    }
+    if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) && dependencyKey(node.text)
+      && !protocolLiteral(ts.isTemplateHead(node) ? node.parent : node, node.text)) {
+      found.push(`Use observeReads for ${node.text}`);
     }
     ts.forEachChild(node, visit);
   }
