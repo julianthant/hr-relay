@@ -13,7 +13,7 @@ If the dashboard is running, the command verifies its checkout, listener and ins
 
 After an idle quit, the release waits for the detached backup process and checks the new shutdown manifest, database and required log copies for the active workspace under the lifetime lock. Missing or invalid evidence stops promotion. Keep Relay stopped for recovery if shutdown or backup completion is uncertain. Never delete a pending record.
 
-If Relay was already stopped, the command waits for any pending backup without requiring a new quit. It cannot establish how a previous process exited. The wait for pending work is limited to ten minutes.
+If Relay was already stopped, the command waits for any pending backup without requiring a new quit. It cannot establish how a previous process exited. The wait for pending work is limited to ten minutes. Unreadable or invalid pending records stop promotion.
 
 ## Quit an older dashboard
 
@@ -35,7 +35,7 @@ After the smoke probe passes, the command confirms the same session again. It st
 
 If publishing fails after the command stops the idle dashboard, the dashboard can remain stopped even if GitHub never merged the promotion. If a step fails after GitHub merges the promotion, inspect the failed step and rerun the same PR number while that merge remains the main tip. The command reuses a published tag and any open sync PR.
 
-A checkout preparation failure, blocked test-data check, failed startup, failed smoke probe, or failed Person Lookup exits non-zero and stops any dashboard process group started by the release. The command waits for any pending shutdown backup before restoring the checkout. If the wait expires, it leaves the checkout in place and reports an unconfirmed rollback. Once the dashboard is confirmed stopped, the command holds the lifetime lock while it verifies and checks out the previous published release tag, reinstalls dependencies, and rebuilds the dashboard. GitHub `main` stays at the new merge and the dashboard stays stopped. If there is no previous published tag, the checkout stays where the failed step left it. The command reports when it cannot confirm rollback. Inspect the failure and, if the dashboard started, its private startup log before retrying.
+A checkout preparation failure, blocked test-data check, failed startup, failed smoke probe, or failed Person Lookup exits non-zero and stops any dashboard process group started by the release. The command waits for any pending shutdown backup before restoring the checkout. If the wait expires or pending evidence cannot be inspected and validated, it leaves the checkout in place and reports an unconfirmed rollback. Once the dashboard is confirmed stopped, the command holds the lifetime lock while it verifies and checks out the previous published release tag, reinstalls dependencies, and rebuilds the dashboard. GitHub `main` stays at the new merge and the dashboard stays stopped. If there is no previous published tag, the checkout stays where the failed step left it. The command reports when it cannot confirm rollback. Inspect the failure and, if the dashboard started, its private startup log before retrying.
 
 ## Move production to its own checkout
 

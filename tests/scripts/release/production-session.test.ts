@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApplicationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { openProductionSession, quitIdleDashboard } from "../../../scripts/release/production-session.js";
@@ -37,7 +38,8 @@ it("quits only through the issued production session after a fresh empty lifecyc
   send.mockImplementation(async (_url, init) => {
     const reply = replies.shift();
     if (reply) return reply;
-    const command = ApplicationCommandRequestSchema.parse(JSON.parse(String(init.body)));
+    assert(typeof init.body === "string");
+    const command = ApplicationCommandRequestSchema.parse(JSON.parse(init.body));
     expect(command).toMatchObject({ type: "pause-all-and-quit", target: { runtimeGeneration: 4 }, payload: { confirmed: true, targets: [] } });
     return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: [{ family: "application", runtimeGeneration: 4 }] });
   });
@@ -48,7 +50,9 @@ it("quits only through the issued production session after a fresh empty lifecyc
   expect(beforeQuit).toHaveBeenCalledWith(active.profileId);
   expect(verify).not.toHaveBeenCalled();
   await confirm();
-  expect(verify).toHaveBeenCalledWith(ApplicationCommandRequestSchema.parse(JSON.parse(String(send.mock.calls[5][1].body))).requestedAt);
+  const body = send.mock.calls[5][1].body;
+  assert(typeof body === "string");
+  expect(verify).toHaveBeenCalledWith(ApplicationCommandRequestSchema.parse(JSON.parse(body)).requestedAt);
   expect(report).toHaveBeenCalledOnce();
   expect(pause).toHaveBeenCalledExactlyOnceWith(1000);
   expect(send.mock.calls.map(([url]) => url)).toEqual([
@@ -100,7 +104,8 @@ it.each(["lost", "wrong command", "wrong generation", "pending", "failed status"
     const reply = replies.shift();
     if (reply) return reply;
     if (problem === "lost") throw new Error("Lost response");
-    const command = ApplicationCommandRequestSchema.parse(JSON.parse(String(init.body)));
+    assert(typeof init.body === "string");
+    const command = ApplicationCommandRequestSchema.parse(JSON.parse(init.body));
     const commandId = problem === "wrong command" ? active.profileId : command.commandId;
     if (problem === "pending") return Response.json({ commandId, state: "pending" });
     const runtimeGeneration = problem === "wrong generation" ? 5 : 4;

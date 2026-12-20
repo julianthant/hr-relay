@@ -92,6 +92,7 @@ function prepareCheckout({ lock, checkout }: Control, { tag, commit }: Productio
 
 async function hold(control: Control) {
   const workspace = applicationDataWorkspace();
+  if (control.lock !== undefined && hasPendingShutdownBackup(workspace)) await close(control);
   let deadline = systemClock.monotonicMs() + startupTimeoutMs;
   let backupDeadline: number | undefined;
   while (control.lock === undefined) {
