@@ -20,7 +20,7 @@ function SourceCell({ sheet, readOnly }: { sheet: Sheet; readOnly?: boolean }) {
 
 export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions }) {
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
-  return <li data-sheet={sheet.id} tabIndex={0} aria-label={sheet.name} onClick={() => actions.open(sheet.id)} onKeyDown={event => { if (event.key === 'Enter' && event.target === event.currentTarget) actions.open(sheet.id); }}
+  return <li data-sheet={sheet.id} tabIndex={0} aria-label={sheet.name} onClick={() => actions.open(sheet.id)} onKeyDown={event => { if (event.key === 'Enter' && event.target === event.currentTarget) { event.preventDefault(); actions.open(sheet.id); } }}
     className={`${COLS} sv2-row cursor-pointer border-t border-ui-stroke ds-text-ui hover:bg-ui-hover`}>
     <div className="min-w-0">
       <div className="sv2-row-title truncate" title={sheet.name}>{sheet.run

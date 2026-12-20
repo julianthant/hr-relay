@@ -354,12 +354,31 @@ async function enterRow() {
   const row = storyRow();
   assert.ok(row);
   row.focus();
-  await act(async () => { row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => { row.dispatchEvent(event); });
+  assert.equal(event.defaultPrevented, true);
 }
 
 async function readyPreview() {
   await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
 }
+
+it('consumes workbook-row Enter while leaving a nested button Enter alone', async () => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  await render(client);
+  await readyLibrary();
+  const pin = storyRow()?.querySelector<HTMLButtonElement>('button[aria-label^="Pin "], button[aria-label^="Unpin "]');
+  assert.ok(pin);
+  pin.focus();
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => { pin.dispatchEvent(event); });
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(document.activeElement, pin);
+  await enterRow();
+  await readyPreview();
+  assert.equal(document.activeElement, button('Back'));
+});
 
 it('announces a safe open error, focuses Retry and returns to the row after recovery', async () => {
   wiring.live = true;
@@ -446,6 +465,27 @@ it('preserves focus the operator moves outside while a workbook failure arrives'
   await act(async () => { pending.reject(new Error('synthetic failure')); });
   await vi.waitFor(() => assert.ok(host.querySelector('[role="alert"]')));
   assert.equal(document.activeElement === outside, true);
+});
+
+it.each([false, true])('focuses Retry on a failed sample pointer open unless Back was chosen manually (%s)', async manualBack => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();
+  await render({ ...client, workbookOpen: () => pending.promise }, 'sample');
+  await readyLibrary();
+  await click(storyRow());
+  const back = button('Back');
+  assert.ok(back);
+  assert.equal(document.activeElement, back);
+  if (manualBack) {
+    const breadcrumb = host.querySelector<HTMLElement>('nav[aria-label="Breadcrumb"] button');
+    assert.ok(breadcrumb);
+    breadcrumb.focus();
+    back.focus();
+  }
+  await act(async () => { pending.reject(new Error('synthetic failure')); });
+  await vi.waitFor(() => assert.ok(host.querySelector('[role="alert"]')));
+  assert.equal(document.activeElement, manualBack ? back : button('Retry'));
 });
 
 it('keeps a sample library readable from the start without sending writes', async () => {

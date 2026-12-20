@@ -19,6 +19,7 @@ type SheetFocusState = {
   section: HTMLElement | null;
   detail: HTMLElement | null;
   last: Element | null;
+  automaticBack: boolean;
   visited: VisitedRow | undefined;
   scrolled: { readonly scroller: HTMLElement; readonly top: number }[];
 };
@@ -79,26 +80,36 @@ function enterDetail(state: SheetFocusState, element: HTMLElement) {
   }
   const back = backButton(element);
   const lost = document.activeElement === null || document.activeElement === document.body;
-  if (back && ((entering && lost) || focusNeedsRecovery(state))) place(state, back, { preventScroll: true });
+  const active = document.activeElement;
+  if (back && ((lost && (entering || focusNeedsRecovery(state))) || active === state.section || active === element)) {
+    place(state, back, { preventScroll: true });
+    state.automaticBack = true;
+  }
 }
 
 function holdDetail(state: SheetFocusState) {
   const back = backButton(state.detail);
-  if (back && state.detail?.contains(document.activeElement)) place(state, back, { preventScroll: true });
+  if (back && state.detail?.contains(document.activeElement)) {
+    place(state, back, { preventScroll: true });
+    state.automaticBack = true;
+  }
 }
 
 function focusFailure(state: SheetFocusState, element: HTMLElement | null) {
   const action = element?.querySelector<HTMLElement>('button');
-  if (action && focusNeedsRecovery(state)) place(state, action);
+  if (!action || !focusNeedsRecovery(state)) return;
+  if (document.activeElement === backButton(state.detail) && !state.automaticBack) return;
+  place(state, action);
 }
 
 function createSheetFocus() {
-  const state: SheetFocusState = { section: null, detail: null, last: null, visited: undefined, scrolled: [] };
+  const state: SheetFocusState = { section: null, detail: null, last: null, automaticBack: false, visited: undefined, scrolled: [] };
   return {
     mounted: () => state.section?.isConnected === true,
     section: (element: HTMLElement | null) => { state.section = element; },
     track: ({ target }: FocusEvent<HTMLElement>) => {
       state.last = target;
+      state.automaticBack = false;
       const row = target.closest<HTMLElement>(ROW);
       if (row !== null) state.visited = { id: row.dataset.sheet, index: rowsOf(state).indexOf(row) };
     },
