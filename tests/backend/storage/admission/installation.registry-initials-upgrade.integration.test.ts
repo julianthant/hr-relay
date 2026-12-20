@@ -1,3 +1,4 @@
+import { stoppedLoginFiles } from "../../../support/fixtures/storage/stopped-login.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,17 +12,15 @@ import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { createProfileSessionWorld } from "../../../support/helpers/backend/profile-session-world.js";
 
-const RowSchema = z.looseObject({ profileId: z.uuid(), timekeeperName: z.string() });
+const RowSchema = z.looseObject({ profileId: z.uuid(), timekeeperName: z.string(), createdAt: z.string() });
 const DocumentSchema = z.looseObject({ schemaVersion: z.number(), revision: z.number(), profiles: z.array(RowSchema) });
 
-/** Writes a registry document and the witness digest that binds it, so only the document's own format can refuse it. */
 function writeRegistry(paths: { registry: string; control: string }, document: unknown): void {
   writeFileSync(paths.registry, JSON.stringify(document));
   const witness = z.looseObject({ digest: z.string() }).parse(JSON.parse(readFileSync(paths.control, "utf8")));
   writeFileSync(paths.control, JSON.stringify({ ...witness, digest: createHash("sha256").update(canonicalJsonStringify(document)).digest("hex") }));
 }
 
-/** A stopped machine with two profiles in the version 3 format, without initials or Relay email. */
 async function versionThreeMachine() {
   const world = await createProfileSessionWorld();
   const session = world.open();
@@ -36,11 +35,13 @@ async function versionThreeMachine() {
   const paths = { registry: join(world.machineRoot, "machine", "profiles.json"), marker: join(world.machineRoot, "machine", "profile-registry-version.json"),
     control: join(workspace, ".tracker", "control", "profile-registry.json"), intent: join(workspace, ".tracker", "control", "registry-initials-upgrade.json") };
   const current = DocumentSchema.parse(JSON.parse(readFileSync(paths.registry, "utf8")));
+  stoppedLoginFiles(join(world.machineRoot, "machine"), [sam.profileId, alex.profileId]);
   const prior = { ...current, schemaVersion: 3,
-    profiles: current.profiles.map(({ relayEmail: _relayEmail, timekeeperInitials: _seeded, ...row }) => row) };
+    profiles: current.profiles.map(({ timekeeperInitials: _seeded, ...row }) => ({ ...row, lastSignedInAt: row.createdAt,
+      ...(row.profileId === sam.profileId ? { lifecycle: "cancelling" } : {}) })) };
   writeRegistry(paths, prior);
   writeFileSync(paths.marker, JSON.stringify({ schemaVersion: 8 }));
-  const expected = { ...prior, schemaVersion: 5, profiles: prior.profiles.map(row => ({ ...row, timekeeperInitials: row.profileId === sam.profileId ? "SO" : "LRD" })) };
+  const expected = { ...prior, schemaVersion: 6, profiles: prior.profiles.map(({ lastSignedInAt: _at, ...row }) => ({ ...row, timekeeperInitials: row.profileId === sam.profileId ? "SO" : "LRD" })) };
   return { lifetime, workspace, paths, prior, expected, sam, alex };
 }
 
@@ -50,14 +51,14 @@ function startup(machine: { workspace: string; lifetime: RuntimeLifetimeLock }):
 
 function assertUpgraded(machine: Awaited<ReturnType<typeof versionThreeMachine>>): void {
   assert.deepEqual(JSON.parse(readFileSync(machine.paths.registry, "utf8")), machine.expected);
-  assert.deepEqual(JSON.parse(readFileSync(machine.paths.marker, "utf8")), { schemaVersion: 10 });
+  assert.deepEqual(JSON.parse(readFileSync(machine.paths.marker, "utf8")), { schemaVersion: 11 });
   assert.equal(existsSync(machine.paths.intent), false);
   const live = acquireEntrypointAdmission(machine.workspace, "shared", machine.lifetime);
   try { assert.deepEqual(live.readProfileRegistry(), machine.expected); }
   finally { live.release(); }
 }
 
-describe("profile registry version 3 to 4 upgrade, then on to 5", () => {
+describe("profile registry version 3 to 4 upgrade, then on to 6", () => {
   it("seeds each row's timekeeper initials from its timekeeper name at startup and changes nothing else", async () => {
     const machine = await versionThreeMachine();
     assert.throws(() => acquireEntrypointAdmission(machine.workspace, "shared", machine.lifetime), /profile-control-upgrade-required/u);
@@ -99,7 +100,7 @@ describe("profile registry version 3 to 4 upgrade, then on to 5", () => {
     });
   }
 
-  it("refuses a version 3 registry under the version 10 marker", async () => {
+  it("refuses a version 3 registry under the version 11 marker", async () => {
     const machine = await versionThreeMachine();
     startup(machine);
     writeRegistry(machine.paths, machine.prior);
@@ -110,11 +111,11 @@ describe("profile registry version 3 to 4 upgrade, then on to 5", () => {
   it("refuses a registry newer than this build as before", async () => {
     const machine = await versionThreeMachine();
     startup(machine);
-    writeFileSync(machine.paths.marker, JSON.stringify({ schemaVersion: 11 }));
+    writeFileSync(machine.paths.marker, JSON.stringify({ schemaVersion: 12 }));
     assert.throws(() => startup(machine), /profile-control-upgrade-pending-conversion-unsupported/u);
     assert.throws(() => acquireEntrypointAdmission(machine.workspace, "shared", machine.lifetime), /profile-control-upgrade-required/u);
-    writeFileSync(machine.paths.marker, JSON.stringify({ schemaVersion: 10 }));
-    writeRegistry(machine.paths, { ...machine.expected, schemaVersion: 6 });
+    writeFileSync(machine.paths.marker, JSON.stringify({ schemaVersion: 11 }));
+    writeRegistry(machine.paths, { ...machine.expected, schemaVersion: 7 });
     assert.throws(() => startup(machine), /schemaVersion/u);
   });
 });

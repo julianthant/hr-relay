@@ -14,7 +14,6 @@ const restore = vi.fn(() => {
 });
 let reads = 0;
 const client = {
-  readProfileSession: () => ({ state: "signed-out" }),
   editableSettings() {
     reads++;
     return { revision: changed ? 2 : 1, sections: [{ leaves: [{ path: sound, source: changed ? "user" : "default",
@@ -38,11 +37,10 @@ vi.mock("node:child_process", async importOriginal => ({
     });
   },
 }));
-vi.mock("../../../scripts/profiles/copy-signin.js", () => ({ operatorCredentials: () => ({}), resumeKey: "fixture" }));
 vi.mock("../../../src/backend/app/bootstrap/secure-env-bootstrap.js", () => ({ SHUTDOWN_BACKUP_WAIT_MS: 1000 }));
 vi.mock("../../../src/dashboard/client/index.js", () => ({
   createDashboardClient: ({ fetchImpl }: { fetchImpl: (url: string) => Promise<Response> }) => ({
-    ...client, async signInProfile() {
+    ...client, async readProfileSession() {
       await fetchImpl("http://127.0.0.1:1234/session");
       return { state: "active", profileId: "fixture", duoState: "ready" };
     },
@@ -88,7 +86,7 @@ const page = {
   },
 };
 vi.mock("playwright", () => ({ chromium: { launch: () => ({
-  newContext: () => ({ setDefaultTimeout: vi.fn(), route: vi.fn(), newPage: () => page, addInitScript: vi.fn(), pages: () => [page] }),
+  newContext: () => ({ setDefaultTimeout: vi.fn(), route: vi.fn(), newPage: () => page, pages: () => [page] }),
   close: () => {
     events.push("browser");
     return Promise.resolve();
@@ -97,7 +95,7 @@ vi.mock("playwright", () => ({ chromium: { launch: () => ({
 
 it("runs browser reads and restores the original sound after a failed contended sample", async () => {
   const { measureG4 } = await import("../../../scripts/bench/read-lanes-measurement.js");
-  vi.stubGlobal("fetch", () => new Response(null, { headers: { "x-relay-resume": "fixture", "x-relay-session": "fixture" } }));
+  vi.stubGlobal("fetch", () => new Response(null, { headers: { "x-relay-session": "fixture" } }));
   try {
     await expect(measureG4("A", "development", "copy", { entry: "fixture", days: ["2026-08-03", "2026-08-04"],
       workflow: "fixture", query: "fixture", profileId: "fixture", workerArgs: [], retainClone: vi.fn() }))

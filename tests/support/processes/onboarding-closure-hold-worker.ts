@@ -8,7 +8,7 @@ import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/life
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createBrowserRoots } from "../../../src/backend/storage/browser-roots.js";
 import { hasUnprovedSourceClosure } from "../../../src/backend/storage/source-closure.js";
-import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
+import { historicalPorts } from "../helpers/backend/historical-draft.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { ProfileSessionRefusedError } from "../../../src/backend/profiles/profile-errors.js";
 
@@ -18,7 +18,7 @@ const [workspace, portText] = process.argv.slice(2), port = Number(portText);
 if (!workspace || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("closure-hold-fixture-arguments");
 const lifetime = await RuntimeLifetimeLock.acquire(port);
 const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock,
+const { session } = historicalPorts({ admission: machine, machineRoot: machine.stateRoot, clock: systemClock,
   onboardingDuo: {
     async showBrowser(owner) {
       owner.assertCurrent();
@@ -34,10 +34,10 @@ const profile = composeProfileRuntime({ admission: machine, hostFacts: { primary
     async start() { throw new Error("unexpected enrollment"); },
     async cancel() { return { state: "uncertain" }; },
   } });
-const draft = profile.storage.session.signUp(withFixtureUcpath({ firstName: "Closure", lastName: "Fixture", email: "closure-fixture@ucsd.edu", password: "disposable-closure-fixture", createdAt: systemClock.now().toISOString() }));
+const draft = session.signUp(withFixtureUcpath({ firstName: "Closure", lastName: "Fixture", email: "closure-fixture@ucsd.edu", password: "disposable-closure-fixture", createdAt: systemClock.now().toISOString() }));
 if (draft.state !== "onboarding") throw new Error("closure-hold-fixture-draft");
-await assert.rejects(profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId), hasUnprovedSourceClosure);
-assert.equal(profile.storage.session.readOnboarding(draft.token, draft.operationId).operationId, draft.operationId);
-await assert.rejects(profile.storage.session.cancelOnboarding(draft.token, draft.operationId), error => error instanceof ProfileSessionRefusedError && error.code === "BROWSER_CLOSURE_UNPROVED");
+await assert.rejects(session.showOnboardingBrowser(draft.token, draft.operationId), hasUnprovedSourceClosure);
+assert.equal(session.readOnboarding(draft.token, draft.operationId).operationId, draft.operationId);
+await assert.rejects(session.cancelOnboarding(draft.token, draft.operationId), error => error instanceof ProfileSessionRefusedError && error.code === "BROWSER_CLOSURE_UNPROVED");
 process.on("message", (message: unknown) => { if (message === "stop") process.exit(97); });
 process.send({ type: "held", profileId: draft.profileId, operationId: draft.operationId, keychain: FakeKeyringEntry.snapshot() });

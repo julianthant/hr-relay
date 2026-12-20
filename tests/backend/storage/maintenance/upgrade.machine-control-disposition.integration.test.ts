@@ -158,7 +158,7 @@ it("converts only stopped machine-control format while keeping an incomplete his
   assert.equal(readFileSync(join(backup, `${upgraded.receiptId}.marker.before.json`)).equals(markerBytes), true);
   assert.equal(readdirSync(backup).filter(name => name.endsWith(".receipt.json")).length, 1);
   assert.equal(z.looseObject({ schemaVersion: z.number() }).parse(JSON.parse(readFileSync(f.controlPath, "utf8"))).schemaVersion, 7);
-  assert.equal(z.strictObject({ schemaVersion: z.number() }).parse(JSON.parse(readFileSync(f.markerPath, "utf8"))).schemaVersion, 10);
+  assert.equal(z.strictObject({ schemaVersion: z.number() }).parse(JSON.parse(readFileSync(f.markerPath, "utf8"))).schemaVersion, 11);
   assertCanonicalCredentialConversion(f, upgraded.receiptId, maintenance);
   maintenance.release();
   maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
@@ -171,8 +171,7 @@ it("converts only stopped machine-control format while keeping an incomplete his
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
   assert.throws(() => machine.profiles.admitProfile(f.profileId), /profile-storage-claim-unavailable/u);
   const profile = composeProfileRuntime({ admission: machine,  hostFacts, clock: systemClock });
-  const signed = profile.storage.session.signIn({ email: historicalIncompleteProfileFields.email, password: historicalIncompleteProfileFields.password,
-    at: new Date().toISOString() });
+  const signed = profile.storage.session.openInstallationPerson({ createWorkspace: true, at: new Date().toISOString() });
   assert.equal(signed.state, "refused");
   if (signed.state !== "refused") throw new Error("fixture historical runtime hold required");
   assert.equal(signed.code, "PROFILE_TRANSITION_BLOCKED");
@@ -196,7 +195,7 @@ it("converts stopped schema2 only with authenticated empty suspect membership an
     assert.deepEqual(current.operations, []);
     for (const name of ["credentials", "erasures", "duo", "completedRestores"]) assert.equal(Object.hasOwn(current, name), false);
     assert.deepEqual(maintenance.readProfileRegistry().profiles.map(row => row.profileId).sort(), prior.duo.map(row => row.profileId).sort());
-    assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
+    assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 11 });
     assertCanonicalCredentialConversion(f, result.receiptId, maintenance);
     for (const source of original) assert.deepEqual(readFileSync(source.path), source.bytes);
   } catch (error) { primary = { error }; }

@@ -1,13 +1,12 @@
 import { type ProfileRegistryRow, type LogoutOperation, LogoutOperationSchema } from "../../models/profiles/profile.js";
 import type { SessionContext } from "./session-context.js";
 import type { ProfileLogoutResult, ProfileCancelling, ProfileRefusal } from "./profile-session.js";
-import { refusal, quiescence, writeOperation, cancelling, requireSession, storeFor, openLogout, checkLoginPassword, readOperations, releaseOrdinary, releaseSettlement } from "./session-authority.js";
+import { refusal, quiescence, writeOperation, cancelling, requireSession, storeFor, openLogout, readOperations, releaseOrdinary, releaseSettlement } from "./session-authority.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { withProfileLock } from "./registry.js";
 import { reenrolmentFor } from "./session-drafts.js";
 import { randomUUID } from "node:crypto";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
-import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { assertMaintenanceCustodyAvailable } from "../storage/maintenance/custody-availability.js";
 
 function logoutRowCanSettle(row: ProfileRegistryRow | undefined, operation: LogoutOperation): boolean {
@@ -28,7 +27,7 @@ function continueLogout(ctx: SessionContext, operation: LogoutOperation): { read
   return drainContinuation(ctx, operation);
 }
 
-export function logOut(ctx: SessionContext, token: string, inputFields: { readonly at: string }): { readonly state: "signed-out" } | ProfileLogoutResult | ProfileCancelling {
+export function beginErasure(ctx: SessionContext, token: string, inputFields: { readonly at: string }): { readonly state: "signed-out" } | ProfileLogoutResult | ProfileCancelling {
   const at = IsoInstantSchema.parse(inputFields.at);
   ctx.admission.assertLive();
   ctx.admission.lifetime.assertRuntimeAvailable();
@@ -63,73 +62,6 @@ export function logOut(ctx: SessionContext, token: string, inputFields: { readon
     }
     ctx.registry.update(session.profileId, { lifecycle: "cancelling" });
     return continueLogout(ctx, operation);
-  });
-}
-
-export function confirmPendingLogoutLogin(ctx: SessionContext, fields: { email: string; password: string; at: string },
-  expected: { operationId: string; profileId: string; epoch: number }): void {
-  const at = IsoInstantSchema.parse(fields.at);
-  ctx.admission.assertWritable();
-  ctx.admission.lifetime.assertRuntimeAvailable();
-  withProfileLock(ctx.machineRoot, () => {
-    verifyLogoutLogin(ctx, fields, expected.profileId, at);
-    const selected = ctx.registry.read();
-    const row = selected.profiles.find(profile => profile.profileId === expected.profileId);
-    if (selected.activeProfileId !== null || selected.sessionGeneration !== expected.epoch + 1 || row === undefined) {
-      throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
-    }
-    const operations = readOperations(ctx).filter((op): op is LogoutOperation => op.kind === "logout" && op.profileId === expected.profileId
-      && (op.phase !== "complete" || op.operationId === expected.operationId));
-    const [operation] = operations;
-    if (operation === undefined) {
-      const receipt = ctx.input.completedLogout?.(expected.operationId);
-      if (row.lifecycle !== "ready" || receipt?.profileId !== expected.profileId || receipt.epoch !== selected.sessionGeneration) {
-        throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
-      }
-    } else if (operations.length !== 1 || operation.operationId !== expected.operationId || operation.sessionGeneration !== expected.epoch
-      || operation.phase === "complete" || !logoutRowCanSettle(row, operation)) {
-      throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
-    }
-    ctx.verifiers.clearFailures(expected.profileId);
-  });
-}
-
-export function authorizeLogoutContinuation(ctx: SessionContext, fields: { readonly email: string; readonly password: string; readonly at: string }) {
-  const at = IsoInstantSchema.parse(fields.at);
-  ctx.admission.assertWritable();
-  ctx.admission.lifetime.assertRuntimeAvailable();
-  return withProfileLock(ctx.machineRoot, () => {
-    const identified = ctx.verifiers.identify(fields.email);
-    if (identified === "unknown") return refusal("PROFILE_SIGN_IN_REFUSED");
-    if (!checkLoginPassword(ctx, identified.profileId, fields.password, at)) return refusal("PROFILE_SIGN_IN_REFUSED");
-    const selection = ctx.registry.read();
-    const row = selection.profiles.find(entry => entry.profileId === identified.profileId);
-    const operations = readOperations(ctx).filter((entry): entry is LogoutOperation => entry.kind === "logout"
-      && entry.profileId === identified.profileId && entry.phase !== "complete");
-    const operation = operations[0];
-    if (row === undefined || operations.length !== 1 || operation === undefined) return refusal("PROFILE_SESSION_STALE");
-    const before = operation.settlement === undefined && selection.sessionGeneration === operation.sessionGeneration && selection.activeProfileId === row.profileId && row.lifecycle === "ready";
-    const revoked = selection.sessionGeneration === operation.sessionGeneration + 1 && selection.activeProfileId === null
-      && logoutRowCanSettle(row, operation);
-    if (!before && !revoked) return refusal("PROFILE_SESSION_STALE");
-    ctx.verifiers.clearFailures(row.profileId);
-    const operationSnapshot = canonicalJsonStringify(operation), rowSnapshot = canonicalJsonStringify(row);
-    const generation = ++ctx.logoutContinuationGeneration;
-    return Object.freeze({ state: "authorized" as const, resume() {
-      if (generation !== ctx.logoutContinuationGeneration) return refusal("PROFILE_SESSION_STALE");
-      ctx.logoutContinuationGeneration++;
-      ctx.admission.assertWritable();
-      return withProfileLock(ctx.machineRoot, () => {
-        const current = ctx.registry.read();
-        const pending = readOperations(ctx).filter((entry): entry is LogoutOperation => entry.kind === "logout"
-          && entry.profileId === row.profileId && entry.phase !== "complete");
-        const currentRow = current.profiles.find(entry => entry.profileId === row.profileId);
-        if (current.sessionGeneration !== selection.sessionGeneration || current.activeProfileId !== selection.activeProfileId
-          || currentRow === undefined || canonicalJsonStringify(currentRow) !== rowSnapshot
-          || pending.length !== 1 || canonicalJsonStringify(pending[0]) !== operationSnapshot) return refusal("PROFILE_SESSION_STALE");
-        return continueLogout(ctx, operation);
-      });
-    } });
   });
 }
 
@@ -181,14 +113,4 @@ function drainContinuation(ctx: SessionContext, operation: LogoutOperation): Pro
   }
   if (ctx.input.prepareLogoutContinuation !== undefined) return cancelling(operation.operationId);
   return refusal("PROFILE_LOGOUT_BLOCKED", operation.operationId);
-}
-
-function verifyLogoutLogin(ctx: SessionContext, fields: { email: string; password: string }, profileId: string, at: ReturnType<typeof IsoInstantSchema.parse>): void {
-  const identified = ctx.verifiers.identify(fields.email);
-  if (identified !== "unknown" && identified.profileId !== profileId && checkLoginPassword(ctx, identified.profileId, fields.password, at)) {
-    const busyCounts = ctx.input.activity?.busyCounts?.(profileId);
-    if (busyCounts !== undefined) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", { busyCounts });
-  }
-  if (identified === "unknown" || identified.profileId !== profileId
-    || !checkLoginPassword(ctx, profileId, fields.password, at)) throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED");
 }

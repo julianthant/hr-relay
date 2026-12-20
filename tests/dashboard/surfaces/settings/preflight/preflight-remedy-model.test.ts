@@ -72,3 +72,11 @@ describe('the Run dialog Fix mapping', () => {
     assert.throws(() => runCheckFix('new.check'), /no Settings mapping/u);
   });
 });
+
+it("points a missing UCSD username and password to their own Account fields", () => {
+  assert.deepEqual(runCheckFix('secrets.ucpath-sso', 'ucpathUserId: missing; ucpathPassword: present'),
+    { section: 'account', label: 'Add username', target: 'protected.ucpathUserId' });
+  assert.deepEqual(runCheckFix('secrets.ucpath-sso', 'ucpathUserId: present; ucpathPassword: missing'),
+    { section: 'account', label: 'Add password', target: 'protected.ucpathPassword' });
+  assert.equal(runCheckForTarget('protected.ucpathUserId'), 'secrets.ucpath-sso');
+});

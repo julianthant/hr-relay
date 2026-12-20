@@ -13,7 +13,6 @@ vi.mock("../../../scripts/bench/profile-clone.js", () => ({
 vi.mock("../../../scripts/bench/seeded-store.js", () => ({
   withSeededStore: builders.seed, nativeStatePath: (root: string) => join(root, "target", "state.db"),
 }));
-vi.mock("../../../scripts/bench/seeded-store-signin.js", () => ({ readSeededSignin: (root: string) => ({ email: root }) }));
 vi.mock("../../../scripts/bench/dashboard-checkpoint-targets.js", () => ({ readCheckpointTargets: (stateRoot: string) => ({ stateRoot }) }));
 
 const migration = ["admission", "backup-closure", "backup", "migration", "readback"];
@@ -65,9 +64,9 @@ it.each(["seeded", "development"])("isolates each log push and preserves target 
         expect(store.workspace).not.toBe(root);
         expect(store.targets).toEqual({ stateRoot: join(directory, "target") });
         if (mode.kind === "seeded") {
-          expect(builders.seed).toHaveBeenCalledWith(mode.size, expect.any(Function), { signin: true, logPush: true });
+          expect(builders.seed).toHaveBeenCalledWith(mode.size, expect.any(Function), { checkpoint: true, logPush: true });
           expect(builders.prepare).not.toHaveBeenCalled();
-          expect(store.signin?.email).toBe(directory);
+          expect(store.seeded).toBe(true);
         } else {
           expect(builders.clone).toHaveBeenCalledWith("development", expect.any(Function), undefined);
           expect(store.profileId).toBe("target");

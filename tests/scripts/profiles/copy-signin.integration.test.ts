@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, sep } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { afterEach, expect, it, vi } from "vitest";
@@ -28,10 +27,8 @@ const { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } = aw
 const { acquireEntrypointAdmission } = await import("../../../src/backend/storage/admission/bootstrap-admission.js");
 const { RuntimeLifetimeLock } = await import("../../../src/backend/storage/admission/lifetime-lock.js");
 const { createCredentialKeyCustody } = await import("../../../src/backend/storage/configuration/credential-key-custody.js");
-const { readPrivateFile } = await import("../../../src/backend/storage/configuration/credential-safe-file.js");
 const duo = await import("../../../src/backend/runtime/browser/onboarding-duo-provider.js");
 const { runtimeProfiles } = await import("../../../src/models/config/define-runtime-isolation.js");
-const { SignUpOperationSchema } = await import("../../../src/models/profiles/profile.js");
 
 const copySignin = { profile: "development" as const,
   credentials(): never { throw new Error("UCPath credentials read during composition"); },
@@ -78,33 +75,20 @@ it.skipIf(process.platform === "win32")("keeps the OS keychain and the real Duo 
 
 const repositoryRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const credentials = {
-  RELAY_EMAIL: "relay-email-sentinel@example.test",
-  RELAY_PASSWORD: "relay-password-sentinel",
   UCPATH_USERNAME: "fixturecopysigninalias@ucsd.edu",
   UCPATH_PASSWORD: "ucpath-password-sentinel",
 };
 const browsers = chromium.executablePath().split(`${sep}chromium-`)[0];
 const sentinels = Object.values(credentials);
-const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
-function leaks(text: string, root: string, envFile: string, operationPath: string): string[] {
-  const file = readPrivateFile(operationPath, { label: "lock", maxBytes: 1_048_576 });
-  if (file === undefined) throw new Error("copy sign-in operation is missing");
-  const content = new TextDecoder("utf-8", { fatal: true }).decode(file.bytes);
-  const { operationId, relay } = SignUpOperationSchema.parse(JSON.parse(content));
-  if (basename(operationPath) !== `${operationId}.json` || relay?.email !== credentials.RELAY_EMAIL) {
-    throw new Error("copy sign-in operation has the wrong identity or Relay email");
-  }
-  const relayField = `"relay":${JSON.stringify(relay)}`;
-  if (!content.includes(relayField)) throw new Error("copy sign-in operation lacks the expected Relay field encoding");
-  const operationBytes = Buffer.from(content.replace(relayField, `"relay":${JSON.stringify({ ...relay, email: "" })}`));
+function leaks(text: string, root: string, envFile: string): string[] {
   const found = sentinels.filter(value => text.includes(value)).map(() => "output");
   const walk = (directory: string): void => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) walk(path);
       else if (entry.isFile() && path !== envFile) {
-        const bytes = path === operationPath ? operationBytes : readFileSync(path);
+        const bytes = readFileSync(path);
         found.push(...sentinels.filter(value => bytes.includes(value)).map(() => path));
       }
     }
@@ -118,42 +102,44 @@ async function launch(root: string, workspace: string): Promise<{ code: number |
     cwd: repositoryRoot, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: root, RELAY_RUNTIME_PROFILE: "development", PLAYWRIGHT_BROWSERS_PATH: browsers },
   });
   let output = "";
-  child.stdout.on("data", chunk => { output += String(chunk); });
+  let attached = false;
+  child.stdout.on("data", chunk => {
+    output += String(chunk);
+    if (!attached && output.includes("attach: playwright-cli attach relay-development")) {
+      attached = true;
+      child.kill("SIGINT");
+    }
+  });
   child.stderr.on("data", chunk => { output += String(chunk); });
   const code = await new Promise<number | null>(resolve => { child.on("close", resolve); });
   return { code, output };
 }
 
-it.skipIf(process.platform === "win32")("keeps sign-in secrets out of the real launcher's and owned backend's output and written files", async () => {
+it.skipIf(process.platform === "win32")("opens and reopens without submitting university credentials or leaking them to output or files", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-copy-signin-fixture-")));
   try {
     const envDirectory = join(root, ".config", "relay"), envFile = join(envDirectory, "operator-signin.env");
     const workspace = join(root, "Library", "Application Support", "Relay-development");
     mkdirSync(envDirectory, { recursive: true, mode: 0o700 });
     mkdirSync(workspace, { recursive: true, mode: 0o700 });
+    const first = await launch(root, workspace);
+    expect(first.output).toContain("attach: playwright-cli attach relay-development");
+    expect(first.code).toBe(0);
+    expect(existsSync(envFile)).toBe(false);
     writeFileSync(envFile, Object.entries(credentials).map(([name, value]) => `${name}="${value}"`).join("\n"), { mode: 0o600 });
     const { code, output } = await launch(root, workspace);
-    expect(output).toContain("copy-signin-duo-unconfirmed");
-    expect(output).toContain(`"code":"UCSD_SSO_FIELDS"`);
-    expect(code).toBe(1);
+    expect(output).toContain("attach: playwright-cli attach relay-development");
+    expect(code).toBe(0);
     expect(readdirSync(join(workspace, ".tracker", "fixture-keychain")).length).toBeGreaterThan(0);
-    expect(JSON.parse(readFileSync(join(workspace, ".tracker", "fixture-sso-submission.json"), "utf8"))).toEqual({
-      username: sha256(credentials.UCPATH_USERNAME), password: sha256(credentials.UCPATH_PASSWORD) });
-    expect(existsSync(join(workspace, ".tracker", "data", "browsers", "onboarding"))).toBe(true);
-    const operations = join(workspace, rebuildRuntimeIsolation.stateRoot, "machine", "operations");
-    const names = readdirSync(operations).filter(name => name.endsWith(".json"));
-    const [name] = names;
-    if (names.length !== 1 || name === undefined) throw new Error("expected exactly one copy sign-in operation");
-    const operationPath = join(operations, name);
-    expect(leaks(output, root, envFile, operationPath)).toEqual([]);
-
+    expect(existsSync(join(workspace, ".tracker", "fixture-sso-submission.json"))).toBe(false);
+    expect(existsSync(join(workspace, ".tracker", "data", "browsers", "onboarding"))).toBe(false);
+    const machine = join(workspace, rebuildRuntimeIsolation.stateRoot, "machine");
+    expect(existsSync(join(machine, "profile-verifiers.json"))).toBe(false);
+    expect(existsSync(join(machine, "profile-pepper"))).toBe(false);
+    expect(leaks(first.output + output, root, envFile)).toEqual([]);
     const leakPath = join(workspace, "leak.txt");
-    writeFileSync(leakPath, credentials.UCPATH_PASSWORD);
-    const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
-    writeFileSync(operationPath, `${JSON.stringify({ ...operation, firstName: credentials.RELAY_EMAIL,
-      lastName: credentials.RELAY_PASSWORD })}\n`);
-    expect(leaks(`${output}${credentials.RELAY_EMAIL}`, root, envFile, operationPath).sort())
-      .toEqual(["output", leakPath, operationPath, operationPath].sort());
+    writeFileSync(leakPath, sentinels.join("\n"));
+    expect(leaks(output + sentinels.join(" "), root, envFile).sort()).toEqual(["output", "output", leakPath, leakPath].sort());
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 120_000);
 

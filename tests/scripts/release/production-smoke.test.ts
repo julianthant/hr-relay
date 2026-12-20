@@ -1,16 +1,20 @@
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StartCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { installCheckout } from "../../support/fixtures/release/production.js";
+import { workspaceProof } from "../../../scripts/release/production-session.js";
 import { probeCheckoutBrowser, probeProductionDashboard, probeProductionPersonLookup } from "../../../scripts/release/production-smoke.js";
 
 const chromium = vi.hoisted(() => ({ launch: vi.fn() }));
 vi.mock("playwright", () => ({ chromium }));
 
 const origin = "http://127.0.0.1:3938";
-const signIn = `${origin}/?onboarding=login`;
+const opening = { state: "active", profileId: "11111111-1111-4111-8111-111111111111", epoch: 1, duoState: "ready" };
+const proof = workspaceProof(opening);
+const root = `${origin}/`;
 const target = { tag: "v2026.11.30", commit: "a".repeat(40) };
 const tooling = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
 const privateDiagnostic = "private\ndiagnostic";
@@ -28,21 +32,16 @@ function temporary(): string {
   return directory;
 }
 
-function releaseCheckout(output: string, status = 0, checkout = temporary()): string {
-  const bin = join(checkout, "node_modules", ".bin");
-  mkdirSync(bin, { recursive: true });
-  const tsx = join(bin, "tsx");
-  writeFileSync(tsx, `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@" > "${join(checkout, "invocation")}"\nprintf '${output.replaceAll("\n", "\\n")}'\nexit ${String(status)}\n`);
-  chmodSync(tsx, 0o755);
-  return checkout;
+function releaseCheckout(output: string, status = 0) {
+  return installCheckout(temporary(), output, status);
 }
 
-function production(checkout = releaseCheckout("passed\n"), gitOverrides: ReadonlyMap<string, string> = new Map()) {
+function production(checkout = releaseCheckout(`passed ${proof}\n`), gitOverrides: ReadonlyMap<string, string> = new Map()) {
   const report = vi.fn();
-  const waitForSignedOut = vi.fn(async () => "4321");
+  const waitForReady = vi.fn(async () => ({ pid: "4321", proof }));
   const input = {
-    checkout, origin, target, waitForSignedOut,
-    waitForReady: waitForSignedOut,
+    checkout, origin, target, waitForReady,
+    checkLookupSubject: async () => ({ exitCode: 0 as const, output: "" }),
     assertListener: vi.fn(),
     git: vi.fn((...args: string[]) => {
       const command = args.join(" ");
@@ -57,24 +56,35 @@ function production(checkout = releaseCheckout("passed\n"), gitOverrides: Readon
   return { input, report };
 }
 
-function browser() {
-  const heading = vi.fn(async () => {});
-  const workspace = { name: "Workspace locator" };
-  const either = vi.fn((_other: unknown) => ({ waitFor: heading }));
-  const getByRole = vi.fn((_role: string, _options: unknown) => ({ or: either }));
-  const getWorkspace = vi.fn((_role: string, _options: unknown) => workspace);
-  const locate = (role: string, options: unknown) => role === "complementary" ? getWorkspace(role, options) : getByRole(role, options);
-  const goto = vi.fn(async (): Promise<{ ok: () => boolean; url: () => string }> => ({ ok: () => true, url: () => signIn }));
+function browser(states: readonly unknown[] = [opening]) {
+  const visible = vi.fn(async () => {});
+  const getWorkspace = vi.fn(() => ({ waitFor: visible }));
+  const navigation = (status: number, url: string, redirected = false) => ({
+    status: () => status, url: () => url, request: () => ({ redirectedFrom: () => redirected ? {} : null }),
+  });
+  const frame = {};
+  const responses = states.map(state => ({
+    ...navigation(200, origin + "/api/v1/profile/state"), frame: () => frame, json: async () => state,
+  }));
+  let observe: (response: typeof responses[number]) => void;
+  const on = (event: string, listener: typeof observe) => {
+    expect(event).toBe("response");
+    observe = listener;
+  };
+  const goto = vi.fn(async () => {
+    responses.forEach(response => observe(response));
+    return navigation(200, root);
+  });
   const context = {
     route: vi.fn(async () => {}),
-    newPage: vi.fn(async () => ({ goto, getByRole: locate })),
+    newPage: vi.fn(async () => ({ on, mainFrame: () => frame, goto, getByRole: getWorkspace, url: () => root })),
   };
   const instance = {
     newContext: vi.fn(async () => context),
     close: vi.fn(async () => {}),
   };
   chromium.launch.mockReset().mockResolvedValue(instance);
-  return { instance, goto, getByRole, getWorkspace, either, workspace, heading };
+  return { instance, goto, getWorkspace, navigation, visible };
 }
 
 describe("production dashboard smoke", () => {
@@ -85,7 +95,7 @@ describe("production dashboard smoke", () => {
     await expect(probeProductionDashboard({ ...input, checkLookupSubject }, report))
       .rejects.toThrow(/^Production dashboard smoke failed at Person Lookup test-data check\.$/u);
     expect(checkLookupSubject).toHaveBeenCalledOnce();
-    expect(input.waitForSignedOut).not.toHaveBeenCalled();
+    expect(input.waitForReady).not.toHaveBeenCalled();
     expect(input.assertListener).not.toHaveBeenCalled();
     expect(() => readFileSync(join(input.checkout, "invocation"))).toThrow();
     expect(report).not.toHaveBeenCalled();
@@ -140,7 +150,7 @@ describe("production dashboard smoke", () => {
     expect(report).not.toHaveBeenCalled();
   });
 
-  it.each(["Fast Duo files", "full Chromium launch", "sign-in route", "full Chromium shutdown"])("stops the dashboard when the release checkout fails at %s", async (check) => {
+  it.each(["Fast Duo files", "full Chromium launch", "workspace", "full Chromium shutdown"])("stops the dashboard when the release checkout fails at %s", async (check) => {
     const { input, report } = production(releaseCheckout(`failed: ${check}\n`, 1));
 
     await expect(probeProductionDashboard(input, report)).rejects.toThrow(new RegExp(`^Production dashboard smoke failed at ${check}\\.$`, "u"));
@@ -149,7 +159,7 @@ describe("production dashboard smoke", () => {
   });
 
   it.each([
-    { problem: "exits non-zero after claiming a pass", output: "passed\n", status: 1 },
+    { problem: "exits non-zero after claiming a pass", output: `passed ${proof}\n`, status: 1 },
     { problem: "prints an unknown verdict", output: `${privateDiagnostic}\n`, status: 0 },
   ])("stops the dashboard when the release checkout probe $problem", async ({ output, status }) => {
     const { input, report } = production(releaseCheckout(output, status));
@@ -224,6 +234,35 @@ describe("production Person Lookup", () => {
       .toEqual(["/api/v1/start-plans", "/api/v1/commands", `/api/v1/runs/${runId}/explain`]);
   });
 
+  it("binds the fixed lookup plan, start and terminal evidence to the confirmed workspace", async () => {
+    const { openProductionSession } = await import("../../../scripts/release/production-session.js");
+    const query = dashboard(finished);
+    const active = { state: "active", profileId: planId, epoch: 2, duoState: "ready" };
+    const session = "active." + "c".repeat(64);
+    const send = vi.fn(async (url: string, init: RequestInit) => {
+      expect(new URL(url).origin).toBe(origin);
+      expect(new Headers(init.headers).get("origin")).toBe(origin);
+      expect(new Headers(init.headers).get("x-relay-session")).toBe(session);
+      return query(new URL(url).pathname, typeof init.body === "string" ? init.body : undefined);
+    });
+    send.mockResolvedValueOnce(Response.json({ kind: "installed", profile: "production" }))
+      .mockResolvedValueOnce(Response.json(active, { headers: { "x-relay-session": session } }))
+      .mockResolvedValueOnce(Response.json(active));
+    vi.stubGlobal("fetch", send);
+    const client = await openProductionSession(vi.fn());
+    await probeProductionPersonLookup(client.query);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledTimes(6);
+  });
+
+  it("rejects an accepted response without a completed lookup read", async () => {
+    const query = dashboard(finished);
+    await expect(probeProductionPersonLookup(async (path, body) => {
+      const response = await query(path, body);
+      return path.endsWith("/explain") ? Response.json(finished, { status: 202 }) : response;
+    })).rejects.toThrow("failed at Person Lookup run evidence.");
+  });
+
   it.each(Object.keys(zeroCounts))("fails a finished lookup with a nonzero %s count", async (key) => {
     const query = dashboard({ ...finished, writeSafetyCounts: { ...zeroCounts, [key]: 1 } });
     await expect(probeProductionPersonLookup(query)).rejects.toThrow("failed at Person Lookup write safety.");
@@ -245,17 +284,26 @@ describe("production Person Lookup", () => {
 });
 
 describe("release checkout browser probe", () => {
-  it("stages Fast Duo files, then renders the sign-in route in full Chromium", async () => {
-    const { instance, goto, getByRole, getWorkspace, either, workspace, heading } = browser();
+  it("stages Fast Duo files, then renders the workspace in full Chromium", async () => {
+    const { instance, goto, getWorkspace, visible } = browser();
 
-    await probeCheckoutBrowser(tooling, origin);
+    await expect(probeCheckoutBrowser(tooling, origin)).resolves.toBe(proof);
 
     expect(chromium.launch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channel: "chromium", headless: true }));
-    expect(goto).toHaveBeenCalledExactlyOnceWith(signIn, expect.anything());
-    expect(getByRole).toHaveBeenCalledExactlyOnceWith("heading", { name: "Log in to Relay", exact: true });
+    expect(goto).toHaveBeenCalledExactlyOnceWith(root, expect.anything());
     expect(getWorkspace).toHaveBeenCalledExactlyOnceWith("complementary", { name: "Workspace", exact: true });
-    expect(either).toHaveBeenCalledExactlyOnceWith(workspace);
-    expect(heading).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "visible" }));
+    expect(visible).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "visible" }));
+    expect(instance.close).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { problem: "missing", states: [] },
+    { problem: "inactive", states: [{ state: "signed-out" }] },
+    { problem: "inconsistent", states: [opening, { ...opening, epoch: 2 }] },
+  ])("rejects a visible workspace with $problem opening evidence", async ({ states }) => {
+    const { instance, visible } = browser(states);
+    await expect(probeCheckoutBrowser(tooling, origin)).rejects.toThrow("failed at workspace.");
+    expect(visible).toHaveBeenCalledOnce();
     expect(instance.close).toHaveBeenCalledOnce();
   });
 
@@ -279,23 +327,30 @@ describe("release checkout browser probe", () => {
   });
 
   it.each([
-    { problem: "returns an error", ok: false, url: signIn },
-    { problem: "redirects elsewhere", ok: true, url: `${origin}/` },
-  ])("closes Chromium if the sign-in route $problem", async ({ ok, url }) => {
-    const { instance, goto, heading } = browser();
-    goto.mockResolvedValue({ ok: () => ok, url: () => url });
+    { problem: "returns an error", status: 503, url: root, redirected: false },
+    { problem: "redirects elsewhere", status: 200, url: `${origin}/other`, redirected: false },
+    { problem: "redirects back", status: 200, url: root, redirected: true },
+  ])("closes Chromium if the workspace $problem", async ({ status, url, redirected }) => {
+    const { instance, goto, visible, navigation } = browser();
+    goto.mockResolvedValue(navigation(status, url, redirected));
 
-    await expect(probeCheckoutBrowser(tooling, origin)).rejects.toThrow(/^Production dashboard smoke failed at sign-in route\.$/u);
-    expect(heading).not.toHaveBeenCalled();
+    await expect(probeCheckoutBrowser(tooling, origin)).rejects.toThrow(/^Production dashboard smoke failed at workspace\.$/u);
+    expect(visible).not.toHaveBeenCalled();
     expect(instance.close).toHaveBeenCalledOnce();
   });
 
-  it("fails if the page loads without the sign-in heading or the workspace", async () => {
-    const { instance, heading } = browser();
-    heading.mockRejectedValue(new Error(privateDiagnostic));
+  it("fails if the page loads without a visible workspace", async () => {
+    const { instance, visible } = browser();
+    visible.mockRejectedValue(new Error(privateDiagnostic));
 
-    await expect(probeCheckoutBrowser(tooling, origin)).rejects.toThrow(/^Production dashboard smoke failed at sign-in route\.$/u);
+    await expect(probeCheckoutBrowser(tooling, origin)).rejects.toThrow(/^Production dashboard smoke failed at workspace\.$/u);
     expect(instance.close).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a different loopback origin before launching Chromium", async () => {
+    browser();
+    await expect(probeCheckoutBrowser(tooling, "http://127.0.0.1:3940")).rejects.toThrow("failed at workspace.");
+    expect(chromium.launch).not.toHaveBeenCalled();
   });
 
   it("fails if Chromium cannot shut down", async () => {

@@ -6,6 +6,7 @@ import { it, vi } from "vitest";
 import * as profiles from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
+import * as closure from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { activeLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { createCredentialStore } from "../../../../../src/backend/storage/configuration/credential-store.js";
@@ -22,7 +23,7 @@ import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/pre
 
 vi.mock("../../../../../src/backend/app/composition/profile-runtime.js", { spy: true });
 
-it("drains an owned claimed worker under its admitted epoch before public logout revokes it", async () => {
+it("drains an owned claimed worker under its admitted epoch before confirmed erasure revokes it", async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-04T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), spawned = Promise.withResolvers<void>();
@@ -49,7 +50,7 @@ it("drains an owned claimed worker under its admitted epoch before public logout
     const origin = `http://127.0.0.1:${app.port}`;
     const post = (path: string, body: unknown, credential?: string) => fetch(`${origin}/api/v1/${path}`, { method: "POST",
       headers: { origin, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
-    const login = await post("profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+    const login = await fetch(origin + "/api/v1/profile/state");
     assert.equal(login.status, 200); assert.equal(PublicProfileStateSchema.parse(await login.json()).state, "active");
     const credential = login.headers.get("x-relay-session") ?? undefined; assert.ok(credential); assert.ok(context);
     const profileId = f.machine.readProfileRegistry().activeProfileId; assert.ok(profileId);
@@ -70,7 +71,10 @@ it("drains an owned claimed worker under its admitted epoch before public logout
       runtimeConfig: selectRunRuntime(worker.authority) }));
     assert.equal(claimed.lifecycle.state, "claimed");
     const epoch = f.machine.readProfileRegistry().sessionGeneration;
-    logout = post("profile/logout", {}, credential);
+    using census = vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(roots => {
+      assert.ok(exited && roots.length > 0);
+    });
+    logout = post("profile/delete-account", { confirmed: true, expectedProfileId: profileId, expectedEpoch: epoch }, credential);
     await Promise.race([entered.promise, logout.then(response => { throw new Error(`logout returned before the drain barrier: ${response.status}`); })]);
     assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch, "the running worker must retain its admitted epoch throughout drainage");
     assert.equal(f.machine.readProfileRegistry().activeProfileId, profileId);
@@ -83,12 +87,13 @@ it("drains an owned claimed worker under its admitted epoch before public logout
     worker.close(); worker = undefined; workerOwner.release(); workerOwner = undefined;
     exited = true; owned.exit(0, null);
     const response = await logout;
+    assert.ok(census.mock.calls.length > 0);
     assert.equal(response.status, 200); assert.equal(PublicProfileStateSchema.parse(await response.json()).state, "signed-out");
     assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch + 1);
     assert.throws(() => context?.admission.assertProfileRuntime());
-    const next = await post("profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+    const next = await fetch(origin + "/api/v1/profile/state");
     assert.equal(next.status, 200); assert.equal(PublicProfileStateSchema.parse(await next.json()).state, "active");
-    assert.equal(context.database.authority.runs.admission().state, "open", "fresh login must not inherit the prior generation's drain hold");
+    assert.equal(context.database.authority.runs.admission().state, "open", "a fresh workspace must not inherit the prior generation's drain hold");
   } catch (error) { primary = error; }
   const failures: unknown[] = primary === undefined ? [] : [primary];
   const closeOwnedResources = async () => {

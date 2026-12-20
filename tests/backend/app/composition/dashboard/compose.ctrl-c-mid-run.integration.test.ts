@@ -114,7 +114,7 @@ async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFi
   const origin = `http://127.0.0.1:${String(port)}`;
   const post = (route: string, body: unknown, credential?: string) => fetch(`${origin}/api/v1/${route}`, { method: "POST",
     headers: { origin, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
-  const signIn = await post("profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+  const signIn = await fetch(origin + "/api/v1/profile/state");
   const signedIn = PublicProfileStateSchema.parse(await signIn.json());
   assert.equal(signedIn.state, "active", JSON.stringify(signedIn));
   const credential = signIn.headers.get("x-relay-session") ?? undefined; assert.ok(credential);

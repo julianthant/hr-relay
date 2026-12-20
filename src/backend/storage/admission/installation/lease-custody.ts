@@ -1,3 +1,4 @@
+import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { outermostOperationProof, withPrivateFileLock, type PrivateFileLock } from "../../configuration/credential-safe-file.js";
@@ -8,9 +9,9 @@ import {
 } from "../lifetime-lock.js";
 import { assertNoOldBuildRuntimeArtifacts, assertNoSymlinkComponents } from "../process-root.js";
 import { fail, privateDirectory } from "./control-files.js";
-import type { InstallationLeaseIdentity, InstallationMode } from "./installation-types.js";
+import type { InstallationLease, InstallationLeaseIdentity, InstallationMode } from "./installation-types.js";
 import { readInstallation, type InstallationLocator } from "./locator-records.js";
-import { fixedLockRoot } from "./root-ownership.js";
+import { CONTROL, fixedLockRoot } from "./root-ownership.js";
 
 type LocalAdmission = Readonly<{ mode: InstallationMode }>;
 const installationAdmissions = new Map<string, Set<LocalAdmission>>();
@@ -34,6 +35,17 @@ type ProofInvalidation = Readonly<{ before(): void; after(): void }>;
 
 export function hasLocalAdmission(control: string): boolean {
   return (installationAdmissions.get(control)?.size ?? 0) !== 0;
+}
+
+export function assertLoginUpgradeCustody(control: string, owner?: { lease: InstallationLease; restore: OfflineMaintenanceOperation }) {
+  if (owner) {
+    const { lease, restore } = owner;
+    assertIssuedInstallationLease(lease);
+    lease.assertOfflineMaintenance(restore);
+    if (lease.mode !== "exclusive" || resolve(lease.readInstallationContext().workspace, CONTROL) !== control
+      || installationAdmissions.get(control)?.size !== 1) fail("profile-login-upgrade-admission-busy");
+  } else if (hasLocalAdmission(control)) fail("profile-login-upgrade-admission-busy");
+  assertMaintenanceCustodyAvailable("schema-upgrade");
 }
 
 export function withInstallationControl<T>(control: string, callback: (held: PrivateFileLock) => T): T {
