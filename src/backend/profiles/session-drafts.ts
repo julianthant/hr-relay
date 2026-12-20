@@ -86,10 +86,10 @@ export function reenrolDraft(operation: DuoReenrolOperation): DuoDraft {
     attempts: operation.draft.attempts, sealed: operation.commit !== undefined, aborted: operation.abort !== undefined, settle: "stage" };
 }
 
-function duoSetupState(ctx: SessionContext, draft: DuoDraft) {
+function duoSetupState(ctx: SessionContext, draft: DuoDraft, cancelOnly = false) {
   const method = () => {
     const attempt = draft.attempts.findLast(entry => entry.generation === draft.generation);
-    if (draft.aborted) return { state: "unavailable" as const, ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false };
+    if (draft.aborted || cancelOnly) return { state: "unavailable" as const, ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false };
     return describeAttempt(ctx, attempt);
   };
   const methods = { key: method() };
@@ -111,8 +111,9 @@ export function onboardingState(ctx: SessionContext, operation: SignUpOperation)
   return ProfileOnboardingStateSchema.parse({ state: "onboarding", ...duoSetupState(ctx, signUpDraft(operation)) });
 }
 
-export function reenrolState(ctx: SessionContext, operation: DuoReenrolOperation): DuoReenrolState {
-  return DuoReenrolStateSchema.parse({ state: "duo-reenrol", ...duoSetupState(ctx, reenrolDraft(operation)) });
+export function reenrolState(ctx: SessionContext, operation: DuoReenrolOperation, cancelOnly?: true): DuoReenrolState {
+  return DuoReenrolStateSchema.parse({ state: "duo-reenrol", ...(cancelOnly && { cancelOnly }),
+    ...duoSetupState(ctx, reenrolDraft(operation), cancelOnly) });
 }
 
 export function registeredReenrol(ctx: SessionContext, operationId: string): DuoReenrolOperation {

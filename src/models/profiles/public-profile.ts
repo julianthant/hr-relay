@@ -133,7 +133,7 @@ function refineDuoSetup(value: Readonly<{ step: "duo" | "ready"; methods: Readon
 }
 export const ProfileOnboardingStateSchema = z.strictObject({ state: z.literal(PROFILE_ONBOARDING_STATE), ...DuoSetupFields }).superRefine(refineDuoSetup);
 export type ProfileOnboardingState = z.infer<typeof ProfileOnboardingStateSchema>;
-export const DuoReenrolStateSchema = z.strictObject({ state: z.literal("duo-reenrol"), ...DuoSetupFields }).superRefine(refineDuoSetup);
+export const DuoReenrolStateSchema = z.strictObject({ state: z.literal("duo-reenrol"), cancelOnly: z.literal(true).optional(), ...DuoSetupFields }).superRefine(refineDuoSetup);
 export type DuoReenrolState = z.infer<typeof DuoReenrolStateSchema>;
 export const CompleteProfileOnboardingRequestSchema = z.strictObject({ operationId: z.uuid() });
 export type CompleteProfileOnboardingRequest = z.infer<typeof CompleteProfileOnboardingRequestSchema>;
