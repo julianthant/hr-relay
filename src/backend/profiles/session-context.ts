@@ -41,7 +41,7 @@ export function createSessionContext(input: {
   const machineRoot = realpathSync(input.machineRoot);
   const registry = createProfileRegistry(admission);
   const verifiers = createProfileVerifiers(machineRoot);
-  const sessions = new Map<string, { readonly profileId: string; readonly epoch: number; readonly admission: RuntimeAdmission }>();
+  const sessions = new Map<string, { readonly hasRelayLogin: boolean; readonly profileId: string; readonly epoch: number; readonly admission: RuntimeAdmission }>();
   const onboardingSessions = new Map<string, { readonly operationId: string; readonly epoch: number }>();
   const completedOnboarding = new Map<string, { operationId: string; session: ActiveProfileSession }>();
   const storageAdmissions = new Map<string, { ordinary?: RuntimeAdmission; settlement?: RuntimeAdmission }>();

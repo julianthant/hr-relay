@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
+import { readyPeople } from "../../../../models/profiles/profile.js";
 import { PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES, ProfileLoginRequestSchema, ProfileOnboardingStateSchema, ProfileSignUpRequestSchema, PublicProfileStateSchema, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { ProfileRuntimeStartFailedError, ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
 import { type ActiveProfileSession } from "../../../profiles/profile-session.js";
@@ -110,7 +111,7 @@ function signedIn(ctx: ProfileContext, request: Request, mode: Mode, login: unkn
     const result = profileRuntime.storage.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token, carries(request, mounted.sessionId));
     if (result.state !== "active") return { state: "refused", code: result.state === "refused" ? result.code : "PROFILE_TRANSITION_BLOCKED", busyCounts: result.busyCounts };
     if (profileRuntime.logout.logoutHeld(mounted.profileId)) return { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: profileRuntime.logout.busyCounts(mounted.profileId) };
-  } else if (mode !== "resume") throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
+  } else if (mode === "signup") throw new ProfileSessionRefusedError("PROFILE_ALREADY_SET_UP");
   const { token, profileId, epoch } = mounted;
   profileRuntime.storage.assertCurrent(token);
   return PublicProfileStateSchema.parse(activeState(profileId, epoch));
@@ -119,7 +120,7 @@ function signedIn(ctx: ProfileContext, request: Request, mode: Mode, login: unkn
 async function beginSession(ctx: ProfileContext, request: Request, mode: Mode, auth: { login: unknown; expected: ResumeBinding | undefined }) {
   const { profileRuntime, clock } = ctx;
   const { login, expected } = auth;
-  if (mode === "signup") return profileRuntime.storage.session.signUp({ ...ProfileSignUpRequestSchema.parse(await request.json()), createdAt: clock.now().toISOString() });
+  if (mode === "signup") return profileRuntime.storage.session.signUp({ ...ProfileSignUpRequestSchema.parse(await request.json()), createdAt: clock.now().toISOString() }, true);
   if (mode === "resume") {
     if (expected === undefined) throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED");
     return profileRuntime.storage.session.resumeSignedInProfile({ at: clock.now().toISOString(), expected });
@@ -132,15 +133,22 @@ async function beginSession(ctx: ProfileContext, request: Request, mode: Mode, a
   return continuation.resume();
 }
 
+function refuseTransition(ctx: ProfileContext, request: Request, mode: Mode): never {
+  const { machine, sessions, carries, profileRuntime } = ctx;
+  if (mode === "signup" && (readyPeople(machine.readProfileRegistry().profiles).length > 0
+    || machine.machine.readProfileOperations().some(operation => operation.kind === "sign-up"))) {
+    throw new ProfileSessionRefusedError("PROFILE_ALREADY_SET_UP");
+  }
+  const incumbent = sessions.selection ?? sessions.pending;
+  const busyCounts = mode === "signin" && incumbent !== undefined && carries(request, incumbent.sessionId) ? profileRuntime.logout.busyCounts(incumbent.profileId) : undefined;
+  throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", { busyCounts });
+}
+
 function activation(ctx: ProfileContext, mountActive: ReturnType<typeof activeMount>) {
-  const { sessions, carries, profileRuntime } = ctx;
+  const { sessions } = ctx;
   const activate = async (request: Request, mode: "signup" | "signin" | "resume", expected?: ResumeBinding, login?: unknown): Promise<PublicProfileState> => {
     await sessions.opening;
-    if (sessions.transitioning || sessions.pending !== undefined) {
-      const incumbent = sessions.selection ?? sessions.pending;
-      const busyCounts = mode === "signin" && incumbent !== undefined && carries(request, incumbent.sessionId) ? profileRuntime.logout.busyCounts(incumbent.profileId) : undefined;
-      throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", { busyCounts });
-    }
+    if (sessions.transitioning || sessions.pending !== undefined) refuseTransition(ctx, request, mode);
     if (sessions.selection !== undefined) return signedIn(ctx, request, mode, login);
     sessions.transitioning = true;
     try {

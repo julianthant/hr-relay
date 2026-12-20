@@ -66,6 +66,7 @@ export const PROFILE_ERRORS = Object.freeze({
     "This email already has a profile here. Log in to continue.",
     EmptyParametersSchema,
   ),
+  PROFILE_ALREADY_SET_UP: catalogEntry("Relay is already set up.", EmptyParametersSchema),
   PROFILE_ACCOUNT_DELETION_REFUSED: catalogEntry("Account deletion did not finish. Restart Relay to settle it.", EmptyParametersSchema),
   PROFILE_LOGOUT_BLOCKED: catalogEntry(
     "Log out waits until this profile’s work can stop.",

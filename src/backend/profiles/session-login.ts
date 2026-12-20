@@ -14,12 +14,22 @@ import { multiplePeopleRefusal, type ProfileAccount } from "../../models/profile
 
 type LoginChangeResult = { readonly state: "changed"; readonly durability?: "unconfirmed"; readonly failure?: unknown } | { readonly state: "unknown"; readonly failure: unknown } | ProfileRefusal;
 
-function upgradeEmail(ctx: SessionContext, row: ProfileRegistryRow, signIn?: SignIn): string {
+function upgradeEmail(ctx: SessionContext, row: ProfileRegistryRow, signIn?: SignIn): string | undefined {
   const store = storeFor(ctx, row.profileId);
   if (row.relayEmail === undefined && signIn?.login !== undefined) restoreInterruptedLogin(ctx.verifiers, store, { profileId: row.profileId, proved: signIn.login, at: signIn.at });
   const record = store.read();
   if (row.relayEmail !== undefined) return signIn?.login?.email ?? row.relayEmail;
+  if (signIn?.login === undefined && !ctx.verifiers.has(row.profileId)) return undefined;
   return verifiedEmail(ctx, row, record, signIn);
+}
+
+function recordLogin(ctx: SessionContext, row: ProfileRegistryRow, signIn?: SignIn): boolean {
+  const relayEmail = upgradeEmail(ctx, row, signIn);
+  if (signIn !== undefined) {
+    if (relayEmail !== undefined) ctx.verifiers.clearFailures(row.profileId);
+    ctx.registry.update(row.profileId, { ...(relayEmail === undefined ? {} : { relayEmail }), lastSignedInAt: signIn.at, lifecycle: "ready" });
+  } else if (row.relayEmail === undefined && relayEmail !== undefined) ctx.registry.update(row.profileId, { relayEmail });
+  return relayEmail !== undefined;
 }
 
 function activate(ctx: SessionContext, profileId: string) {
@@ -44,13 +54,9 @@ export function admitSignedIn(ctx: SessionContext, profileId: string, signIn?: S
       const leftover = reenrolmentFor(ctx, profileId);
       if (leftover?.abort !== undefined && leftover.commit === undefined) discardDuoReenrol(ctx, leftover);
     }
-    const relayEmail = upgradeEmail(ctx, row, signIn);
-    if (signIn !== undefined) {
-      ctx.verifiers.clearFailures(profileId);
-      ctx.registry.update(profileId, { relayEmail, lastSignedInAt: signIn.at, lifecycle: "ready" });
-    } else if (row.relayEmail === undefined) ctx.registry.update(profileId, { relayEmail });
+    const hasRelayLogin = recordLogin(ctx, row, signIn);
     const token = randomUUID();
-    ctx.sessions.set(token, active);
+    ctx.sessions.set(token, { ...active, hasRelayLogin });
     return { state: "active", token, epoch: active.epoch, profileId };
   } catch (error) {
     ctx.sessions.clear();
