@@ -25,14 +25,25 @@ export function oathTargetFromWitness(input: { emplId: OathTarget["emplId"]; exp
   return { emplId: witness.emplId, expectedName: witness.displayedName, signatureDate };
 }
 
-export function witnessTransition(rows: readonly (readonly string[])[]) {
-  const events = rows.filter(row => row.length === 5 && row[4]?.trim() === "Witness Ceremony Oath New Hire Signed");
-  if (events.length === 0) return null;
-  if (events.length !== 1) throw new OathRefusalError("OATH_HISTORY_UNREADABLE");
-  const match = events[0]?.[0]?.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}:\d{2}\s+[AP]M)$/u);
-  if (match === null || match === undefined) throw new OathRefusalError("OATH_HISTORY_UNREADABLE");
+function parseHistoryTimestamp(raw: string) {
+  const match = raw.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}:\d{2}\s+[AP]M)$/u);
+  if (match === null) throw new OathRefusalError("OATH_HISTORY_UNREADABLE");
   const date = DateOnlySchema.safeParse(`${match[3]}-${match[1]?.padStart(2, "0")}-${match[2]?.padStart(2, "0")}`);
   const time = match[4];
   if (!date.success || time === undefined || !/^(?:[1-9]|1[0-2]):[0-5]\d\s+[AP]M$/u.test(time)) throw new OathRefusalError("OATH_HISTORY_UNREADABLE");
   return { signatureDate: date.data, signatureTime: time };
+}
+
+export function witnessTransition(rows: readonly (readonly string[])[]) {
+  const signed = "Witness Ceremony Oath New Hire Signed";
+  let event: ReturnType<typeof parseHistoryTimestamp> | null = null;
+  for (const row of rows) {
+    const [timestamp, actor, field, oldValue, newValue] = row;
+    if (row.length !== 5 || timestamp === undefined || !actor?.trim() || !field?.trim()) throw new OathRefusalError("OATH_HISTORY_UNREADABLE");
+    const observed = parseHistoryTimestamp(timestamp);
+    if (newValue?.trim() !== signed) continue;
+    if (field.trim() !== "ProcessStageText" || oldValue?.trim() === signed || event !== null) throw new OathRefusalError("OATH_HISTORY_UNREADABLE");
+    event = observed;
+  }
+  return event;
 }
