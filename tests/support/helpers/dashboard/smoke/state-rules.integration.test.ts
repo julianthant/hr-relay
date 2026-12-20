@@ -179,6 +179,31 @@ it("resets focus after dialog dismissal restores its trigger", async () => {
   assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
 });
 
+it("reproduces the closing dialog restoring Duo setup heading focus after the cancelling story's reset", async () => {
+  await page.setContent(`${ring}<h2 tabindex="-1">Set up Duo</h2><button>Cancel setup</button><div role="dialog" hidden><button>Cancel setup</button></div>`);
+  await page.evaluate(() => {
+    const [trigger, confirm] = document.querySelectorAll("button");
+    const heading = document.querySelector("h2"), dialog = document.querySelector("div");
+    if (!heading || !dialog) throw new Error("missing scene");
+    trigger.onclick = () => { dialog.hidden = false; };
+    confirm.onclick = () => {
+      dialog.hidden = true;
+      trigger.textContent = "Cancelling…";
+      trigger.disabled = true;
+      window.setTimeout(() => { heading.focus(); }, 30);
+    };
+  });
+  const story = storyOf(SIGN_IN_STORIES, "sign-in/action/cancelling");
+  assert.ok(story.play);
+  await story.play(page);
+  assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+  const heading = page.getByRole("heading", { name: "Set up Duo", exact: true });
+  await heading.focus();
+  assert.equal(await heading.evaluate(element => element === document.activeElement), true);
+  assert.deepEqual(await focus(), []);
+  assert.equal(await page.getByRole("button", { name: "Cancelling…", exact: true }).isDisabled(), true);
+});
+
 it("uses a scene control until a finished-state message is declared", () => {
   assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/step/duo").ready, '[aria-label="Duo methods"]');
   assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/action/finishing").ready, 'text="Finishing…"');
