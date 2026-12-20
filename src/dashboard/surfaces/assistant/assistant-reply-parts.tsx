@@ -1,3 +1,4 @@
+import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { useId } from "react";
 import { Ban, Check, Circle, Hourglass, X } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantM1ConversationWire, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
@@ -7,7 +8,6 @@ import { replyBlocks, SESSION_CHIP_STATE, SESSION_STATUS_LABEL, type SessionStop
 import "./assistant-reply-parts.css";
 
 interface ReplyActions {
-  /** Opens data only; a link never acts. */
   readonly onOpen: (target: AssistantDataTarget) => void;
   readonly onStop: (stop: SessionStop) => void;
 }
@@ -32,7 +32,6 @@ const STEP_STATE = {
   failed: { icon: X, label: "Failed" }, skipped: { icon: Ban, label: "Skipped" }, "waiting-for-yes": { icon: Hourglass, label: "Waiting for your yes" },
 } as const satisfies Record<AssistantPlanStepState, { icon: unknown; label: string }>;
 
-/** The step's number is the list's own; its state is a glyph with a text name for readers. */
 function PlanSteps({ part, onOpen }: { part: Extract<AssistantReplyPart, { kind: "plan" }>; onOpen: ReplyActions["onOpen"] }) {
   return <ol className="reply-plan">{part.steps.map((step, index) => {
     const { icon: Icon, label } = STEP_STATE[step.state];
@@ -56,6 +55,7 @@ export function AssistantReplyParts({ parts, sessions, crossCheck, onOpen, onSto
   parts: readonly AssistantReplyPart[]; sessions?: ReadonlyMap<string, AssistantSessionView>;
   crossCheck?: NonNullable<AssistantM1ConversationWire["crossCheck"]> & { onStop: (() => void) | undefined };
 }) {
+  const writable = useDashboardReadOnlyReason() === undefined;
   return <>{crossCheck && <AssistantReply><SessionChip label={crossCheck.label} state={crossCheck.stopping ? "stopping" : "running"}
     status={`${String(crossCheck.completed)} of ${String(crossCheck.total)} rows${crossCheck.stopping ? " · Stopping" : ""}`}
     stop={crossCheck.stopping ? undefined : crossCheck.onStop} /></AssistantReply>}{replyBlocks(parts).map((block, index) => {
@@ -69,7 +69,7 @@ export function AssistantReplyParts({ parts, sessions, crossCheck, onOpen, onSto
         return <AssistantReply key={index}><SessionChip label={view?.label ?? block.label}
           state={view === undefined ? undefined : SESSION_CHIP_STATE[view.state]}
           status={view === undefined ? block.meta : view.meta === view.state ? SESSION_STATUS_LABEL[view.state] : view.meta}
-          stop={stop ? () => onStop(stop) : undefined} /></AssistantReply>;
+          stop={stop && writable ? () => onStop(stop) : undefined} /></AssistantReply>;
       }
       case "answered": return block.attribution.kind === "assistant"
         ? <p key={index} className="reply-answered"><Check aria-hidden />You replied yes · {formatTime(block.at)}</p> : null;

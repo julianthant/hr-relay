@@ -17,6 +17,48 @@ it.each(["found", "grid", "paged", "delayed", "transient", "pending", "not-found
       : { state: "found", transactionNumber: "T009000001", ucpathName: "Jordan Sampleworker", emplId: mode === "pending" ? null : "10000001" });
   } finally { await page.close(); }
 });
+it("waits past a stale no-match banner for the fresh exact detail", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml("stale-transition") }));
+    const result = await readTransactionEmployeeOnPage(() => {}, page, { transactionNumber: "T009000001" });
+    expect(result).toMatchObject({
+      state: "found", transactionNumber: "T009000001", ucpathName: "Jordan Sampleworker", emplId: "10000001",
+    });
+  } finally {
+    await page.close();
+  }
+});
+it("refuses an unproven empty banner within one response budget", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml("unproven-empty") }));
+    const monotonicMs = vi.fn().mockReturnValue(45_000).mockReturnValueOnce(0).mockReturnValueOnce(44_900);
+    const wait = vi.spyOn(page, "waitForFunction");
+    await expect(readTransactionEmployeeOnPage(() => {}, page, { transactionNumber: "T009000001" }, { monotonicMs }))
+      .rejects.toThrow(/response budget/u);
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(wait.mock.calls[0]?.[2]).toMatchObject({ timeout: 100 });
+  } finally {
+    await page.close();
+  }
+});
+it("propagates cancellation between search probes", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml("unproven-empty") }));
+    const wait = vi.spyOn(page, "waitForFunction");
+    const assertCurrent = () => {
+      if (wait.mock.calls.length > 0) throw new Error("cancelled");
+    };
+    await expect(readTransactionEmployeeOnPage(assertCurrent, page, { transactionNumber: "T009000001" }))
+      .rejects.toThrow("cancelled");
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(wait.mock.calls[0]?.[2]).toMatchObject({ timeout: 250 });
+  } finally {
+    await page.close();
+  }
+});
 it.each(["multiple", "wrong", "conflicting", "stale", "hidden-duplicate", "incomplete"] as const)("refuses synthetic %s transaction evidence", async mode => {
   const page = await browser.newPage();
   try {

@@ -156,11 +156,12 @@ function clearPreferences(model: PreferencesModel): void {
   model.state = { value: NEUTRAL_PERSON_PREFERENCES, state: "signed-out" };
 }
 
-const OPENING_STATE = { person: "loading", preview: "ready", "signed-out": "signed-out" } as const;
+const OPENING_STATE = { person: "loading", preview: "ready", sample: "ready", unavailable: "failed", "signed-out": "signed-out" } as const;
 
-export function createPersonPreferences(mode: "person" | "preview" | "signed-out", preview = NEUTRAL_PERSON_PREFERENCES) {
+export function createPersonPreferences(mode: keyof typeof OPENING_STATE, preview = NEUTRAL_PERSON_PREFERENCES) {
+  const readOnlyReason = mode === "sample" ? "Sample dashboard is read-only." : mode === "unavailable" ? "Dashboard environment is unavailable." : undefined;
   const model: PreferencesModel = { generation: 0, listeners: new Set(), rowWaiters: new Set(),
-    state: { value: mode === "preview" ? PersonPreferencesSchema.parse(preview) : NEUTRAL_PERSON_PREFERENCES, state: OPENING_STATE[mode] } };
+    state: { value: mode === "preview" ? PersonPreferencesSchema.parse(preview) : NEUTRAL_PERSON_PREFERENCES, state: OPENING_STATE[mode], readOnlyReason } };
   const port: PersonPreferencesPort = {
     snapshot: () => model.state,
     subscribe(listener) {
@@ -172,8 +173,9 @@ export function createPersonPreferences(mode: "person" | "preview" | "signed-out
 
     async change(patch: SettingsPatch): Promise<boolean | "recovered"> {
       if (!Object.keys(patch).every(path => path.startsWith("preferences."))) throw new Error("person-preferences-path-invalid");
-      if (mode !== "preview") return savePreferences(model, patch);
-      publishPreferences(model, { value: patched(model.state.value, patch), state: "ready" });
+      if (mode === "sample" && !Object.keys(patch).every(path => path === "preferences.selectedWorkflowId")) return false;
+      if (mode !== "preview" && mode !== "sample") return savePreferences(model, patch);
+      publishPreferences(model, { value: patched(model.state.value, patch), state: "ready", readOnlyReason });
       return true;
     },
   };

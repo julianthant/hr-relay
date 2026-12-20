@@ -2,7 +2,7 @@ import type { Locator, Page } from "playwright";
 import { TransactionEmployeeInput, TransactionEmployeeResult } from "../../../../models/systems/ucpath/read-transaction-employee.js";
 import type { z } from "zod";
 import { UCPATH_SS_SMART_HR_RESULT_TRANSACTION_ID } from "../../../../models/ui/ucpath-transaction-findings.js";
-import { systemClock } from "../../../../rules/time/clock.js";
+import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { resolveUcpathFindingIndexedElement } from "./registry-locators.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
 import { ensureCompleteFindingList, SEARCH_CAP_REASON } from "./transaction-findings-operation.js";
@@ -25,8 +25,10 @@ export function parseTransactionEmployeeRouting(text: string, transactionNumber:
   const match = /Transaction:\s*(T\d{4,})\s*,\s*ID:\s*([^,]*)\s*,\s*Effdt:\s*(\d{4}-\d{1,2}-\d{1,2})\s*,/iu.exec(text);
   if (!match || match[1].toUpperCase() !== transactionNumber) throw new Error("Process EID routing strip does not match the transaction");
   const id = match[2].trim();
-  if (id && !/^(?:NEW|PENDING)$/iu.test(id) && !/^\d{5,}$/u.test(id)) throw new Error("Process EID routing strip has an unrecognized employee ID");
-  return { emplId: !id || /^(?:NEW|PENDING)$/iu.test(id) ? null : EidSchema.parse(id), effectiveDate: match[3] };
+  if (!id || /^(?:NEW|PENDING)$/iu.test(id)) return { emplId: null, effectiveDate: match[3] };
+  const parsed = EidSchema.safeParse(id);
+  if (!parsed.success) throw new Error("Process EID routing strip has an unrecognized employee ID");
+  return { emplId: parsed.data, effectiveDate: match[3] };
 }
 
 async function readEmployeeDetail(page: Page, transactionNumber: string, assertCurrent: () => void) {
@@ -39,18 +41,48 @@ async function readEmployeeDetail(page: Page, transactionNumber: string, assertC
     ...parseTransactionEmployeeRouting(routing, transactionNumber) });
 }
 
-async function waitForSearch(page: Page) {
-  const deadline = systemClock.monotonicMs() + BOUND;
-  const busy = page.locator(recipes.processing).filter({ visible: true }).first();
+function searchSignal({ selectors, noResultsPattern, sawProcessing }: {
+  selectors: typeof recipes;
+  noResultsPattern: string;
+  sawProcessing: boolean;
+}) {
+  const visible = (selector: string) => [...document.querySelectorAll(selector)].some(node =>
+    node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === "visible");
+  const noResults = new RegExp(noResultsPattern, "iu").test(document.body.innerText);
+  if (visible(selectors.processing)) return !sawProcessing && !noResults && "processing";
+  if (visible(selectors.receipt) || visible(selectors.resultRows)) return "result";
+  return sawProcessing && noResults && "empty";
+}
+
+async function waitForSearchSignal(page: Page, sawProcessing: boolean, timeout: number) {
   try {
-    await busy.waitFor({ state: "visible", timeout: 2_000 });
+    const signal = await page.waitForFunction(searchSignal, {
+      selectors: recipes, noResultsPattern: NO_RESULTS_MARKER.source, sawProcessing,
+    }, { timeout, polling: 50 });
+    try {
+      return await signal.jsonValue();
+    } finally {
+      await signal.dispose();
+    }
   } catch (error) {
     if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
   }
-  await page.waitForFunction(selectors => {
-    const visible = (selector: string) => [...document.querySelectorAll(selector)].some(node => node.getBoundingClientRect().height > 0 && getComputedStyle(node).visibility === "visible");
-    return !visible(selectors.processing) && (visible(selectors.receipt) || visible(selectors.resultRows) || /No matching values were found/iu.test(document.body.innerText));
-  }, recipes, { timeout: Math.max(1, deadline - systemClock.monotonicMs()) });
+}
+
+async function waitForSearch(assertCurrent: () => void, page: Page, clock: Pick<Clock, "monotonicMs">) {
+  const deadline = clock.monotonicMs() + BOUND;
+  let sawProcessing = false;
+  let remaining = deadline - clock.monotonicMs();
+  while (remaining > 0) {
+    assertCurrent();
+    const signal = await waitForSearchSignal(page, sawProcessing, Math.min(250, remaining));
+    assertCurrent();
+    remaining = deadline - clock.monotonicMs();
+    if (signal === "processing") sawProcessing = true;
+    if (remaining > 0 && (signal === "result" || signal === "empty")) return signal;
+  }
+  assertCurrent();
+  throw new Error("Process EID search did not settle within its response budget");
 }
 
 async function openExactRow(page: Page, transactionNumber: string, assertCurrent: () => void) {
@@ -78,7 +110,12 @@ async function openExactRow(page: Page, transactionNumber: string, assertCurrent
   await rows.filter({ has: match.filter({ hasText: new RegExp(`^\\s*${transactionNumber}\\s*$`, "iu") }) }).click({ timeout: BOUND });
 }
 
-export async function readTransactionEmployeeOnPage(assertCurrent: () => void, page: Page, input: z.input<typeof TransactionEmployeeInput>): Promise<z.output<typeof TransactionEmployeeResult>> {
+export async function readTransactionEmployeeOnPage(
+  assertCurrent: () => void,
+  page: Page,
+  input: z.input<typeof TransactionEmployeeInput>,
+  clock: Pick<Clock, "monotonicMs"> = systemClock,
+): Promise<z.output<typeof TransactionEmployeeResult>> {
   const { transactionNumber } = TransactionEmployeeInput.parse(input);
   assertCurrent();
   await page.goto(URL, { waitUntil: "domcontentloaded", timeout: BOUND });
@@ -88,16 +125,24 @@ export async function readTransactionEmployeeOnPage(assertCurrent: () => void, p
   if (await search.count() !== 1) throw new Error("Process EID transaction search is ambiguous");
   await search.fill(transactionNumber);
   const noResults = page.getByText(NO_RESULTS_MARKER);
-  if (await noResults.count() || await page.locator(`${recipes.receipt}, ${recipes.resultRows}`).count()) throw new Error("Process EID search contains stale transaction evidence");
+  if (await noResults.count() || await page.locator(`${recipes.receipt}, ${recipes.resultRows}`).count()
+    || await page.locator(recipes.processing).filter({ visible: true }).count()) {
+    throw new Error("Process EID search contains stale transaction evidence");
+  }
   assertCurrent();
   await page.locator(recipes.searchButton).click();
-  await waitForSearch(page);
+  const settlement = await waitForSearch(assertCurrent, page, clock);
   assertCurrent();
-  if (await noResults.count()) {
+  if (settlement === "empty") {
     await oneVisible(noResults, assertCurrent);
-    if (await page.locator(recipes.receipt).count() || await page.locator(recipes.resultRows).count()) throw new Error("Process EID search has conflicting result states");
+    if (await page.locator(recipes.processing).filter({ visible: true }).count()
+      || await page.locator(`${recipes.receipt}, ${recipes.resultRows}`).count()) {
+      throw new Error("Process EID search has conflicting result states");
+    }
+    assertCurrent();
     return { state: "not-found", transactionNumber };
   }
+  if (await noResults.count()) throw new Error("Process EID search has conflicting result states");
   if (await page.locator(recipes.receipt).count() && await page.locator(recipes.resultRows).count()) throw new Error("Process EID search has conflicting detail and list states");
   if (!await page.locator(recipes.receipt).count()) {
     await openExactRow(page, transactionNumber, assertCurrent);

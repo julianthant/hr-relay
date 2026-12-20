@@ -35,8 +35,10 @@ data row in the selected worksheet order and retains its workbook version and st
 Rows with an existing numeric employee ID or an invalid transaction number are skipped. Repeated
 transaction numbers fail their affected rows before UCPath opens. Each eligible row reads the exact
 UCPath transaction and compares its sole hire name against the lived and optional legal spelling.
-The best result is reported as same, similar or different; similar retains the source matcher’s
-two-edit token boundary. A mismatch or ambiguous page assigns no ID. Pending IDs remain pending.
+Each spelling needs at least two name tokens, with a distinct token on the other side for each
+token in the shorter spelling. The best result is reported as same, similar or different.
+Similar retains the source matcher’s two-edit token boundary. A mismatch or ambiguous page
+assigns no ID. Pending IDs remain pending.
 
 The run publishes a separate results workbook with row identities and outcomes, including failed
 children. A recovered child produces a new results workbook and leaves the earlier one available.

@@ -208,3 +208,15 @@ it("cancels a stalled settings read before trying to recover a lost preference s
     assert.equal(w.writes(), 1);
   } finally { vi.useRealTimers(); selected.close(); }
 });
+
+
+it("keeps only sample workflow selection local and refuses other preference writes", async () => {
+  const owner = createPersonPreferences("sample");
+  assert.equal(await owner.change({ "preferences.selectedWorkflowId": { set: "separations" } }), true);
+  assert.equal(owner.snapshot().value.selectedWorkflowId, "separations");
+  assert.equal(await owner.change({ "preferences.assistantFullAccess": { set: true } }), false);
+  assert.equal(await owner.change({ "preferences.sendShortcut": { set: "mod-enter" } }), false);
+  assert.equal(owner.snapshot().value.assistantFullAccess, NEUTRAL_PERSON_PREFERENCES.assistantFullAccess);
+  assert.equal(owner.snapshot().value.sendShortcut, NEUTRAL_PERSON_PREFERENCES.sendShortcut);
+  assert.equal(owner.snapshot().readOnlyReason, "Sample dashboard is read-only.");
+});

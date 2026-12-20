@@ -331,7 +331,8 @@ Every date and time goes through `lib/date-format.ts`: `formatTime` "1:55 PM",
 - Every manual choice or input is one `DecisionCard`
   (`surfaces/run-detail/logs/decision-card.tsx`): the title, one context line, the control, then
   Confirm (primary) and Cancel run (secondary). Enter submits; Escape is left to the open control.
-  A failure keeps the normal card and turns only the title to the danger colour.
+  A failure keeps the normal card and turns only the title to the danger colour. Its explanation
+  and actions precede the grouped screenshots so the submission state is readable on opening Logs.
 - An answered decision keeps its content and replaces the action row with one outcome line:
   `Retried`, `Run cancelled`, `Match approved`, `Transaction confirmed`, or the answered label
   (`surfaces/run-detail/logs/log-decision-model.ts`).
@@ -345,7 +346,8 @@ Every date and time goes through `lib/date-format.ts`: `formatTime` "1:55 PM",
 ### Rename, rail count, Settings groups and Duo status
 
 - Double-clicking a run title renames it in place: Enter or blur saves, Escape cancels, and an
-  empty name restores the default (`surfaces/shared/rename/renameable-title.tsx`).
+  empty name restores the default (`surfaces/shared/rename/renameable-title.tsx`). Losing rename
+  access discards the draft, including blur during field removal. Recovery requires a new double-click.
 - A rail row's running count is its accessible description ("2 running"), not a visible pill
   (`surfaces/shell/workflow-rail.tsx`).
 - Settings navigation is grouped Personal (General, Account), Advanced (served sections), Data
@@ -665,7 +667,7 @@ Composition and gallery references are in [the dashboard gallery guide](src/dash
 - Offer spreadsheet intake from its declared capability and show only reachable launcher stages.
 - Move labels and shared file-limit text with an upload control; intake routes always identify a real session.
 - Use `TakeoverFrame` for a full-page replacement and keep nested Settings sections free of duplicate takeover chrome.
-- Preserve arrival focus and restore the launching control or main region when a takeover closes.
+- Preserve arrival focus and restore the launching control or main region when a takeover closes. When access is lost with a run confirmation or rename dialog open, close the dialog and return focus to the launching control or main region.
 - Represent a navigation state outside a switcher's choices explicitly instead of highlighting Dashboard under another page.
 - Derive count badges and explanatory text from the same inputs, including pool excess and rollups.
 - Keep operation, member, and linked-child distinctions; deletion admission follows actual parent authority, not visual row kind.

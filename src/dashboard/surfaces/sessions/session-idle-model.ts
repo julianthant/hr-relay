@@ -21,7 +21,7 @@ function refreshable(worker: SessionWorker): boolean {
 }
 
 function eligibleWorkers(data: SessionsViewState): SessionWorker[] {
-  return data.state === 'ready' && !data.stale ? data.workers.filter(refreshable) : [];
+  return data.state === 'ready' && !data.stale && data.readOnlyReason === undefined ? data.workers.filter(refreshable) : [];
 }
 
 function workerBrowserIds(worker: SessionWorker): string[] {

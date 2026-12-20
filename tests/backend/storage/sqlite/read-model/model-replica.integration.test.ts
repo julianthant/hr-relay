@@ -1,3 +1,4 @@
+import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createCommandKernelTestWorld } from "../../../../support/helpers/backend/command-kernel-harness.js";
 import { singleAppliedRunId } from "../../../../support/fixtures/operator-command-fixtures.js";
@@ -178,7 +179,7 @@ it.each([10, 266, 522])("recovers the replica on archived read I/O failure %i", 
   expect(host.readModel.body("lifecycle")).toBeUndefined();
 });
 
-it("read recorder migration #2835 — limits a peer journal rename to its day but refreshes every day for a shared admission hold", async () => {
+it("limits a peer rename to run readers and refreshes all readers of admission", async () => {
   const world = createCommandKernelTestWorld();
   const writer = await world.createHarness();
   cleanups.push(async () => {
@@ -192,8 +193,10 @@ it("read recorder migration #2835 — limits a peer journal rename to its day bu
   const run = writer.database.authority.runs.get(id);
   if (run === undefined) throw new Error("missing started run");
   using reader = AuthorityDatabase.open({ path: profile.path, migrationOwner: "model-journal-peer", busyTimeoutMs: 250 });
-  const render = vi.fn<QueueView>(({ entities, key }) => ({ value: key.startsWith("queue-day:2026-07-31")
-    ? { name: entities.runs.get(id)?.run.displayName } : {} }));
+  const render = vi.fn<QueueView>(({ entities, key, queue }) => ({ value: {
+    name: key.startsWith("queue-day:2026-07-31") ? entities.runs.get(id)?.run.displayName : undefined,
+    admission: queue && entities.globals.application.admission,
+  } }));
   const { host: { readModel }, settle } = lane(reader, { queueView: render });
   const keys = ["queue-day:2026-07-31", "queue-day:2026-07-31:rows", "queue-day:2026-06-20", "queue-day:2026-06-20:rows"] as const;
   const owner = new AbortController();
@@ -209,6 +212,9 @@ it("read recorder migration #2835 — limits a peer journal rename to its day bu
   expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual(keys.slice(0, 2));
   expect(readModel.body(keys[0])).toMatchObject({ seq, body: JSON.stringify({ name: "Updated title" }) });
   expect(keys.slice(2).map(key => readModel.body(key))).toEqual(historical);
+  const shared = readModel.open(keys[0], owner.signal, { revision: 1, facts: "{}" });
+  settle();
+  await shared;
   render.mockClear();
   const runtime = writer.database.authority.runtimeConfig.get();
   if (runtime === undefined) throw new Error("missing runtime");
@@ -265,4 +271,56 @@ it("retries a changed authority snapshot before publishing the Queue view", asyn
   expect(attempts).toBe(2);
   owner.abort();
   settle();
+});
+
+it.each(["startup", "refresh"])("isolates a publication decoding error during %s", async phase => {
+  const { database, entries, readTable } = runViewSource([]);
+  let broken = phase === "startup";
+  const list = vi.fn(() => {
+    readTable("notifications");
+    if (broken) throw new Error("invalid publication");
+    return [];
+  });
+  Object.assign(database.authority.notificationPublications, { list });
+  const { host: { readModel }, settle, frames } = lane(database);
+  const signal = AbortSignal.timeout(5_000);
+  if (!broken) {
+    const first = readModel.open("notifications", signal);
+    settle();
+    await first;
+    const cached = readModel.open("notifications", signal);
+    settle();
+    expect(await cached).toEqual(await first);
+    expect(list).toHaveBeenCalledTimes(1);
+    broken = true;
+    entries.push({ seq: 1, table: "notifications", op: "update", rowKey: ["notice"], keys: [] });
+  }
+  const failed = expect(readModel.open("notifications", signal)).rejects.toMatchObject(unavailable);
+  const lifecycle = readModel.open("lifecycle", signal);
+  const queue = readModel.open("queue-day:2026-09-09", signal);
+  settle();
+  await failed;
+  expect(await lifecycle).toBe(readModel.body("lifecycle")?.body);
+  expect(await queue).toBe("[]");
+  expect(readModel.body("notifications")).toBeUndefined();
+  expect(frames.every(frame => frame.state === "live")).toBe(true);
+  broken = false;
+  const retry = readModel.open("notifications", signal);
+  settle();
+  expect(JSON.parse(await retry)).toMatchObject({ observations: [], publicationSeq: entries.length });
+  expect(list).toHaveBeenCalledTimes(phase === "startup" ? 2 : 3);
+});
+
+it("leaves a publication source failure to replica recovery only when notifications are registered", () => {
+  const { database } = runViewSource([]);
+  const list = vi.fn(() => { throw Object.assign(new Error("source unavailable"), { code: "ERR_SQLITE_ERROR" }); });
+  Object.assign(database.authority.notificationPublications, { list });
+  const replica = createModelReplica({ database, history: database, emit() {} });
+  replica.step();
+  replica.step();
+  expect(list).not.toHaveBeenCalled();
+  const { settle, frames } = lane(database);
+  settle();
+  expect(list).toHaveBeenCalledOnce();
+  expect(frames.at(-1)?.state).toBe("degraded");
 });
