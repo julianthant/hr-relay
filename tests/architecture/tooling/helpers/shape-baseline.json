@@ -42,8 +42,7 @@
     "src/backend/storage/sqlite/transaction-history.ts": 1,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 5,
     "src/backend/storage/sqlite/worker-custody-migration.ts": 3,
-    "src/backend/storage/sqlite/write-commit-contracts.ts": 1,
-    "src/dashboard/surfaces/run-start/run-start-kit.tsx": 1
+    "src/backend/storage/sqlite/write-commit-contracts.ts": 1
   },
   "eslint/max-depth": {
     "src/backend/storage/sqlite/authority-change-admission.ts": 1,

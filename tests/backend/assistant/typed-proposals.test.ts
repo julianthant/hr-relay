@@ -245,9 +245,22 @@ it("renders the files, people and EIDs Relay resolved, and the reviewed run opti
   assert.deepEqual(parts[2], { kind: "text", runs: [{ kind: "plain", text: "Runs in a visible browser, screenshots off." }] });
   assert.deepEqual(parts[0], { kind: "text", runs: [{ kind: "plain", text: "Dry run, saves nothing. " }, { kind: "bold", text: "Start Emergency Contact" }] });
   assert.deepEqual(parts.slice(3), [{ kind: "text", runs: [{ kind: "plain", text: "Stops before the commit." }] },
-    { kind: "text", runs: [{ kind: "plain", text: "Reply yes to save all 3, or tell me which to skip or change." }] }]);
+    { kind: "text", runs: [{ kind: "plain", text: "Reply yes to start all 3 dry runs, or tell me which to skip or change." }] }]);
   const one = assistantProposalParts({ label: "Pause Person Lookup", dryRun: false, options: null, effect: "Changes only this run in the queue.", rows: [{ title: "Lookup", display: { kind: "request" }, operation }] });
-  assert.deepEqual(one.at(-1), { kind: "text", runs: [{ kind: "plain", text: "Reply yes to file it, or tell me what to change." }] });
+  assert.deepEqual(one.at(-1), { kind: "text", runs: [{ kind: "plain", text: "Reply yes to make this change, or tell me what to change." }] });
+});
+
+it("names dry-run and read-only confirmation actions without promising a filing", async () => {
+  const dry = world();
+  const { draft } = await dry.propose("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: true });
+  const rendered = JSON.stringify(assistantProposalParts(draft));
+  assert.match(rendered, /Stops before the commit: Clear Pending Terminations\./u);
+  assert.match(rendered, /Reply yes to start this dry run, or tell me what to change\./u);
+  assert.equal(dry.f.submitted.length, 0);
+  const read = world();
+  const { draft: lookup } = await read.propose("propose_workflow_start", { workflow: "person-lookup", entries: entries(2), dryRun: false });
+  assert.match(JSON.stringify(assistantProposalParts(lookup)), /Reply yes to start all 2 read-only runs, or tell me which to skip or change\./u);
+  assert.equal(read.f.submitted.length, 0);
 });
 
 it("names the step a dry run stops before from the descriptor, and none for a live read", () => {

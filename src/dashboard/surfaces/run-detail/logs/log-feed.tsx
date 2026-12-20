@@ -88,12 +88,13 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
   return <div className="flow-root">{feedStep(index, step, ctx)}</div>;
 }
 
-export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingContent, navigation, onDecision, initialStepId, searchNotes }: {
+export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingContent, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
   onCancelRun?: (entryId: string) => void;
   searchNotes?: SearchLogNotes;
   initialStepId?: string;
+  openingReady?: boolean;
   afterStep?: (id: string) => ReactNode;
   timeNote?: (id: string) => ReactNode;
   trailingContent?: ReactNode;
@@ -106,13 +107,16 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
   const visual = useMemo(() => visualLogSteps(steps), [steps]);
   const needle = query.trim();
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
-  const scroll = useLogScroll(visual, windowed, initialStepId);
+  const openingStepId = openingReady ? initialStepId ?? visual.findLast(step =>
+    step.entries.some(entry => entry.kind === "decision" && !entry.decision.answered && entry.decision.served?.options.length))?.id : null;
+  const scroll = useLogScroll(visual, windowed, openingStepId);
   const search = useLogSearch(needle, steps, searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
     setQuery: next => {
       setQuery(next);
       if (next.trim() === needle) return;
+      scroll.skipOpening();
       search.reset();
       setCopyState("idle");
     },
@@ -120,18 +124,17 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
     download: name => downloadLog(visual, name),
   };
   const ctx: FeedContext = [id, visual.length, windowed, scroll, search, timeNote, afterStep, onDecision, onCancelRun];
-  const initialIndex = initialStepId === undefined ? -1 : visual.findIndex(step => step.id === initialStepId);
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col bg-ui-panel font-ui text-body text-ui-primary")}>
     {navigation?.(scroll.jump, tools)}
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col")}>
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-end border-t border-ui-stroke px-4 py-1.5">
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
     </div>}
-    <div className={cn("@container min-w-0 flex-1 px-4 pb-6 pt-5", "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={scroll.measureEnd} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
+    <div className={cn("@container min-w-0 flex-1 px-4 pb-6 pt-5", "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={scroll.onScroll} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
       {windowed
-        ? scroll.viewport !== null && <Virtuoso ref={scroll.list} customScrollParent={scroll.viewport} totalListHeightChanged={scroll.measureEnd}
-          data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
-          {...(initialIndex < 0 ? {} : { initialTopMostItemIndex: initialIndex })} itemContent={feedItemContent} />
+        ? scroll.viewport !== null && <Virtuoso ref={scroll.list} customScrollParent={scroll.viewport} totalListHeightChanged={scroll.listHeightChanged}
+          initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
+          itemContent={feedItemContent} />
         : visual.map((step, index) => feedStep(index, step, ctx))}
       {!visual.length && <EmptyState className="min-h-64" title="No actions yet" />}
       {trailingContent}

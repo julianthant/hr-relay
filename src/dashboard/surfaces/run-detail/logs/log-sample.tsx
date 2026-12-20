@@ -71,7 +71,7 @@ function headerOf({ selection, onAction, onOpenLinked, filingAttempts, failedTit
 }
 
 type BodyInput = Readonly<{
-  setupProblem: string | undefined; content: ReactNode; searchNotes: LogData["searchNotes"]; initialStepId: string | undefined;
+  setupProblem: string | undefined; content: ReactNode; searchNotes: LogData["searchNotes"]; initialStepId: string | undefined; openingReady: boolean;
   findings: LogData["projection"]["ucpathFindings"]; runId: string; checking: boolean; onUcpathDecision: RunResource["onUcpathDecision"];
   lastStepId: string | undefined; preview: DryRunPreview | undefined; duoWait: LogData["duoWait"]; waitStepId: string | undefined; updatedAt: string;
 }>;
@@ -80,7 +80,7 @@ function bodyOf(input: BodyInput): LogPanelBody {
   const { setupProblem, content, searchNotes, initialStepId, lastStepId, preview } = input;
   return {
     navigation: setupProblem !== undefined ? <div className="px-3 py-2"><Banner tone="warning" title={setupProblem} /></div> : undefined,
-    content, searchNotes, initialStepId,
+    content, searchNotes, initialStepId, openingReady: input.openingReady,
     afterStep: afterStepFor(input),
     timeNote: timeNoteFor(input.duoWait, input.waitStepId, input.updatedAt),
     trailingContent: lastStepId === undefined && dryRunPreviewShown(preview) ? <div className="mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,
@@ -113,10 +113,10 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
     retry, batchRetry, retryEnabled, retryRun, linkedRuns, rerun, records, failedTitle]);
   const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error, unavailableTitle }), [failureMissing, unavailableTitle, snapshot, state, retryable, error]);
   const body = useMemo(() => bodyOf({
-    setupProblem, content, searchNotes, initialStepId: shownStepId, findings, runId, checking, onUcpathDecision,
+    setupProblem, content, searchNotes, initialStepId: shownStepId, openingReady: state === "loaded", findings, runId, checking, onUcpathDecision,
     lastStepId, preview, duoWait, waitStepId: shown.waitStepId, updatedAt,
   }),
-    [setupProblem, content, searchNotes, shownStepId, findings, runId, checking, onUcpathDecision, lastStepId, preview, duoWait, shown.waitStepId, updatedAt]);
+    [setupProblem, content, searchNotes, shownStepId, state, findings, runId, checking, onUcpathDecision, lastStepId, preview, duoWait, shown.waitStepId, updatedAt]);
   return <><LogPanel title={snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={commands.steps} timeline={shown.timeline}
     onDecision={resource.onDecision === undefined && !commands.navigationDecision ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
     {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }}
