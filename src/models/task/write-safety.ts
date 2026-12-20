@@ -74,6 +74,7 @@ export interface WriteSafety<
   Proof extends z.ZodType,
 > {
   readonly completion: CompletionCheck<Output, Proof>;
+  readonly matchesRetainedProof?: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
   readonly idempotency: Idempotency<Input>;
 }
 
@@ -115,6 +116,7 @@ export const CompletionCheckRuntimeSchema = z.discriminatedUnion("kind", [
 
 export const WriteSafetyRuntimeSchema = z.strictObject({
   completion: CompletionCheckRuntimeSchema,
+  matchesRetainedProof: RuntimeFunctionSchema.optional(),
   idempotency: z.strictObject({
     probe: ReadTaskReferenceSchema,
     key: RuntimeFunctionSchema,
@@ -125,7 +127,8 @@ export const WriteSafetyRuntimeSchema = z.strictObject({
     })).optional(),
     recoveryAbsence: NegativeSettlementPolicySchema,
   }),
-});
+}).refine(policy => policy.matchesRetainedProof === undefined || policy.idempotency.repeat === "forbidden",
+  "A retained proof comparison requires a one-time transaction");
 
 export const ReviewedUnverifiableByPagePolicySchema = z.strictObject({
   schemaVersion: z.literal(1),

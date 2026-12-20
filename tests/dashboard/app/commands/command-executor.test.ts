@@ -289,3 +289,22 @@ it("publishes current refusal feedback through the same owner while replaced sco
   await running;
   assert.equal(h.published.length, 1);
 });
+
+
+it.each(["Sample dashboard is read-only.", "Dashboard environment is unavailable."])("refuses new and retained commands before dispatch under %s", async readOnlyReason => {
+  const h = harness();
+  const options = h.options();
+  h.setReply(request => ({ state: "pending", commandId: request.commandId }));
+  assert.equal((await h.executor.execute(command(), options)).kind, "uncertain");
+  const denied = { ...options.scope, readOnlyReason };
+  h.replaceScope(denied);
+  assert.equal((await h.executor.replay(id(10), options)).kind, "refused");
+  assert.equal((await h.executor.execute(command(11, OTHER), options)).kind, "refused");
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.executor.retainedAttempts().length, 1);
+  h.replaceScope(options.scope);
+  h.setReply(undefined);
+  assert.equal((await h.executor.replay(id(10), options)).kind, "confirmed");
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.sent[0], h.sent[1]);
+});

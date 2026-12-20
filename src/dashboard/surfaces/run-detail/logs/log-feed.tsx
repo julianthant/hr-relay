@@ -108,7 +108,8 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
   const needle = query.trim();
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
   const openingStepId = openingReady ? initialStepId ?? visual.findLast(step =>
-    step.entries.some(entry => entry.kind === "decision" && !entry.decision.answered && entry.decision.served?.options.length))?.id : null;
+    step.entries.some(entry => entry.kind === "decision" && !entry.decision.answered && entry.decision.served?.options.length))?.id ?? visual.findLast(step =>
+    step.entries.some(entry => entry.kind === "decision" && !entry.decision.answered && entry.decision.state === "failed" && entry.decision.screenshots?.length))?.id : null;
   const scroll = useLogScroll(visual, windowed, openingStepId);
   const search = useLogSearch(needle, steps, searchNotes, scroll);
   const tools: LogTools = {

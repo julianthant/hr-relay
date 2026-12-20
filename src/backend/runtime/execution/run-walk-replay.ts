@@ -78,7 +78,7 @@ async function replayCheckpoint(walk: Walk, node: RuntimeFlowNode, entry: Extrac
     checkpointRecords.set(String(node.id), entry.record);
   }
   recordCheckpointReplay(String(node.id), entry.record);
-  if (node.kind === "task") {
+  if (node.kind === "task" && !walk.preparedPlan.recheckCheckpoints?.has(node.id)) {
     const owed = await resumePendingProjections(node, entry.record);
     if (owed !== undefined) return owed;
   }

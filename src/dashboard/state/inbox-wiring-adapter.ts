@@ -116,7 +116,7 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
   const [commandNotice, updateCommandNotice] = useRequestState<string>(request);
   const [gone, updateGone] = useRequestState<ReadonlySet<string>>(request);
   const [cleared, updateCleared] = useRequestState<ClearedRows>(request);
-  const usable = inboxUsable(served, enabled), clearsNow = usable && inboxCurrent(served, dayState);
+  const usable = inboxUsable(served, enabled), clearsNow = usable && scope.readOnlyReason === undefined && inboxCurrent(served, dayState);
   const state: InboxLive = { request, binding, usable, clearsNow, rows: served.rows, cleared };
   const live = useRef(state);
   live.current = state;

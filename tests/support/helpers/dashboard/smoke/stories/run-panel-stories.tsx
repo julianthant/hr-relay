@@ -174,7 +174,10 @@ const ANSWERED = {
   cancelled: decisionStory("A cancelled run", answered("cancel-run", "Cancel run")),
 } satisfies Record<AnsweredKind, Story>;
 
-const writeStory = (state: WriteState, id: string): Story => exampleStory(`A failure while the write is ${state}`, id);
+const writeStory = (state: WriteState, id: string): Story => {
+  const { steps, timeline } = exampleScenario(id);
+  return panel(`A failure while the write is ${state}`, { steps, timeline }, DECISION_READY);
+};
 const WRITE = {
   "not-attempted": writeStory("not-attempted", "failure-no-write"), prepared: writeStory("prepared", "failure-prepared"),
   attempting: writeStory("attempting", "failure-attempting"), committed: writeStory("committed", "failure-committed"),
