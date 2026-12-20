@@ -74,6 +74,19 @@ it("refuses an exact duplicate next to an alphanumeric cell before opening a row
     expect(await page.locator("tr").count()).toBe(2);
   } finally { await page.close(); }
 });
+it("keeps the synthetic search page intact when the search identity is wrong", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.setContent(processEidPageHtml("unproven-empty"));
+    await page.locator("input").fill("T009000002");
+    await expect(page.evaluate(() => {
+      document.querySelector("button")?.onclick?.(new PointerEvent("click"));
+    })).rejects.toThrow("Wrong search identity");
+    expect(await page.getByRole("button", { name: "Search" }).count()).toBe(1);
+  } finally {
+    await page.close();
+  }
+});
 it("refuses a transaction cell that changes between binding and opening", async () => {
   const page = await browser.newPage();
   const cell = registry.resolveUcpathFindingIndexedElement(page, UCPATH_SS_SMART_HR_RESULT_TRANSACTION_ID, 0);
