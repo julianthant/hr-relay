@@ -5,11 +5,11 @@ export interface PersonPreferencesState {
   readonly value: PersonPreferences;
   readonly state: "signed-out" | "loading" | "ready" | "saving" | "failed";
   readonly problem?: string;
+  readonly readOnlyReason?: string;
 }
 export interface PersonPreferencesPort {
   snapshot(this: void): PersonPreferencesState;
   subscribe(this: void, listener: () => void): () => void;
-  /** "recovered": the reply was lost and only the read-back showed the save; callers show nothing for it. */
   change(this: void, patch: SettingsPatch): Promise<boolean | "recovered">;
 }
 export const PersonPreferencesContext = createContext<PersonPreferencesPort | undefined>(undefined);
