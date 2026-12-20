@@ -22,24 +22,24 @@ export interface ProfileClient {
   deleteProfileAccount(request: DeleteProfileAccountRequest): Promise<PublicProfileState>;
 }
 
-function duoKeysOwner(session: ProfileSession, scope: DuoKeysScope): (identity: DuoKeysScope) => void {
-  const owner = session.current();
+function duoKeysOwner(current: ProfileSession["current"], scope: DuoKeysScope): (identity: DuoKeysScope) => void {
+  const owner = current();
   if (owner === undefined || owner.profileId !== scope.profileId || owner.epoch !== scope.epoch) throw schemaError(DUO_KEYS_PATH, "Duo key session changed");
   return identity => {
-    if (owner !== session.current() || identity.profileId !== scope.profileId || identity.epoch !== scope.epoch) throw schemaError(DUO_KEYS_PATH, "Duo key session changed");
+    if (owner !== current() || identity.profileId !== scope.profileId || identity.epoch !== scope.epoch) throw schemaError(DUO_KEYS_PATH, "Duo key session changed");
   };
 }
 
 function createDuoKeysClient(transport: DashboardTransport, session: ProfileSession): Pick<ProfileClient, "readProfileDuoKeys" | "changeProfileDuoKey"> {
   return {
     async readProfileDuoKeys(scope, signal) {
-      const assertOwner = duoKeysOwner(session, ProfileDuoKeysScopeSchema.parse(scope));
+      const assertOwner = duoKeysOwner(() => session.duoKeysReadOwner(), ProfileDuoKeysScopeSchema.parse(scope));
       const result = parseOrThrow(ProfileDuoKeysReadSchema, DUO_KEYS_PATH, await transport.requestJson(DUO_KEYS_PATH, signal === undefined ? undefined : { signal }));
       assertOwner(result);
       return result.snapshot;
     },
     async changeProfileDuoKey(request) {
-      const parsed = ProfileDuoKeyChangeRequestSchema.parse(request), assertOwner = duoKeysOwner(session, parsed);
+      const parsed = ProfileDuoKeyChangeRequestSchema.parse(request), assertOwner = duoKeysOwner(() => session.current(), parsed);
       const result = parseOrThrow(ProfileDuoKeyChangeResponseSchema, DUO_KEYS_PATH, await transport.requestJson(DUO_KEYS_PATH, posted(parsed)));
       assertOwner(result);
       if (result.commandId !== parsed.change.commandId) throw schemaError(DUO_KEYS_PATH, "Duo key command identity changed");

@@ -150,7 +150,7 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
   const authority = binding?.authority.epoch;
   const scope = useMemo(() => ({ client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoNotSetUp }),
     [client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoNotSetUp]);
-  const [read, setRead] = useState<{ scope: typeof scope; state: RunChecksState }>();
+  const [read, setRead] = useState<Readonly<{ scope: typeof scope; state: RunChecksState }>>();
   const state: RunChecksState = read?.scope === scope ? read.state : { state: "checking" };
   const [rerun, setRerun] = useState<Readonly<{ workflowId: string; n: number }>>();
   const handled = useRef(0);
@@ -185,7 +185,7 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
   const prepareAfterFix = () => {
     if (workflowId !== undefined) asked.current.delete(workflowId);
   };
-  return { state, readOnlyReason, recheck: readOnlyReason === undefined ? recheck : null, prepareAfterFix };
+  return { state, eligible, readOnlyReason, recheck: readOnlyReason === undefined ? recheck : null, prepareAfterFix };
 }
 
 export function failedCheckSentence(checks: RunChecksState): string | undefined {

@@ -47,12 +47,16 @@ function useEnterToSubmit(drawn: boolean, onLastStage: boolean, submitRef: Submi
   }, [drawn, submitRef]);
 }
 
-function useOneClickStart(oneClickReady: boolean, submitRef: SubmitRef, send: Lifecycle["send"]): void {
+function useOneClickStart(allowed: boolean, oneClickReady: boolean, submitRef: SubmitRef, { send, view }: Lifecycle) {
+  const continuing = useRef(false);
+  const waiting = view.unattended === "waiting";
   useEffect(() => {
-    if (!oneClickReady) return;
-    submitRef.current?.();
+    if (!allowed) continuing.current = false;
+    if (!waiting || (allowed && !oneClickReady)) return;
+    if (allowed) submitRef.current?.();
     send({ type: "attend" });
-  }, [oneClickReady, send, submitRef]);
+  }, [allowed, waiting, oneClickReady, send, submitRef]);
+  return continuing;
 }
 
 function canOpenAccount({ currentStage, view, snapshot, workflowId }: Lifecycle, rerun: RunStartRerun | undefined) {
@@ -121,8 +125,8 @@ function requiresOcrOf({ isRerun, customizeSteps, currentStage, rows, pdfSurface
   return !typedOcr && !ocrChoicePending && pdfSurface !== undefined && pdfRunRequiresOcr(pdfSurface, pdfInput.draft, pdfInput.picks, selectedStepKeys);
 }
 
-function oneClickReadyOf({ view, snapshot, workflowId }: Lifecycle, checks: Checks): boolean {
-  return view.unattended === "waiting" && snapshot !== null && snapshot.source.workflow === workflowId && checks.state.state !== "checking";
+function oneClickReadyOf({ snapshot, workflowId }: Lifecycle, checks: Checks): boolean {
+  return snapshot !== null && snapshot.source.workflow === workflowId && checks.state.state !== "checking";
 }
 
 export function useRunStartDialog(props: RunStartDialogProps) {
@@ -130,7 +134,8 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const options = lifecycleOptionsOf(props);
   const { open, hidden } = options;
   const submitRef = useRef<(() => void) | null>(null);
-  const lifecycle = useRunStartLifecycle(options, submitRef);
+  const autoStart = useRef<(() => void) | null>(null);
+  const lifecycle = useRunStartLifecycle(options, autoStart);
   const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
@@ -143,14 +148,19 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const openRows: readonly OpenStepRow[] = useMemo(() => openRowDrafts.map(({ row, form, draft }) => rowOpenFold(row, form, draft, { submissions })),
     [openRowDrafts, submissions]);
   const derived = runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef });
+  const allowed = open && !hidden && checks.eligible;
+  const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
+  useKeepFocusInDialog(lifecycle.drawn);
+  const continuing = useOneClickStart(allowed, oneClickReady, submitRef, lifecycle);
   const submit = hidden || !derived.dialogView.primary.enabled ? null : () => {
-    try { send(derived.dialogView.primary.event(derived.primaryInput)); }
-    catch (caught) { lifecycle.setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
+    try {
+      const event = derived.dialogView.primary.event(derived.primaryInput);
+      if (event.type === "start") continuing.current = allowed;
+      send(event);
+    } catch (caught) { lifecycle.setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
   };
   submitRef.current = submit;
-  const oneClickReady = open && !hidden && !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
-  useKeepFocusInDialog(lifecycle.drawn);
-  useOneClickStart(oneClickReady, submitRef, send);
+  autoStart.current = allowed && continuing.current ? submit : null;
   useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
   return { lifecycle, checks, fixCheck, submit, ...derived };
 }

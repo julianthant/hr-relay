@@ -6,6 +6,8 @@ import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../s
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import { useRunLaunch } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
+import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
@@ -14,7 +16,7 @@ import { RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_RERUN_SOURCE } from "../../../suppor
 import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
-import { typed, servedIn, settleAll, snapshot, planFor } from "./run-start.dialog-plan.js";
+import { typed, servedIn, settleAll, settleLong, snapshot, planFor } from "./run-start.dialog-plan.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
@@ -121,7 +123,7 @@ function AccessCommits({ access, onCommit, children }: { access: "installed" | "
 
 const launchEnabled = () => h.buttons().some(button => /^Start .*run$/u.test(h.buttonName(button)) && !button.disabled && button.getAttribute("data-disabled") === null);
 
-it.each([false, true])("keeps an OCR launch blocked after environment recovery until the new provider check answers, rerun = %s", async rerun => {
+async function openOcrDialog(rerun: boolean) {
   let access: "unavailable" | "installed" = "installed";
   let answer = Promise.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE);
   const commits: boolean[] = [];
@@ -149,16 +151,23 @@ it.each([false, true])("keeps an OCR launch blocked after environment recovery u
   await settleAll();
   assert.equal(dialog.stage(), "Start");
   assert.equal(launchEnabled(), true, dialog.text());
+  const render = async (hidden: boolean, next: "installed" | "unavailable", response = answer) => {
+    access = next;
+    answer = response;
+    await dialog.rerender({ hidden });
+  };
+  return { dialog, commits, provider, planned, render };
+}
+
+it.each([false, true])("keeps an OCR launch blocked after environment recovery until the new provider check answers, rerun = %s", async rerun => {
+  const { dialog, commits, provider, planned, render } = await openOcrDialog(rerun);
   const checked = provider.mock.calls.length;
   commits.length = 0;
-  access = "unavailable";
-  await dialog.rerender({});
+  await render(false, "unavailable");
   assert.equal(launchEnabled(), false);
   assert.equal(provider.mock.calls.length, checked);
   const held = Promise.withResolvers<typeof FIXTURE_CHATGPT_OCR_AVAILABLE>();
-  answer = held.promise;
-  access = "installed";
-  await dialog.rerender({});
+  await render(false, "installed", held.promise);
   assert.deepEqual(commits, [false, false]);
   assert.equal(launchEnabled(), false);
   assert.equal(await dialog.enter({ on: document.body }), false);
@@ -168,6 +177,130 @@ it.each([false, true])("keeps an OCR launch blocked after environment recovery u
   await settleAll();
   assert.equal(launchEnabled(), true, dialog.text());
   assert.equal(provider.mock.calls.length, checked + 1);
+});
+
+it.each([false, true])("requires fresh OCR on the first commit after Settings and ignores late replies, rerun = %s", async rerun => {
+  const { dialog, commits, provider, planned, render } = await openOcrDialog(rerun);
+  const checked = provider.mock.calls.length;
+  await render(true, "installed");
+  await render(true, "unavailable");
+  await render(true, "installed");
+  assert.equal(provider.mock.calls.length, checked);
+  const old = Promise.withResolvers<typeof FIXTURE_CHATGPT_OCR_AVAILABLE>();
+  commits.length = 0;
+  await render(false, "installed", old.promise);
+  assert.deepEqual(commits, [false]);
+  assert.equal(launchEnabled(), false);
+  assert.equal(provider.mock.calls.length, checked + 1);
+  await render(true, "installed");
+  const current = Promise.withResolvers<typeof FIXTURE_CHATGPT_OCR_AVAILABLE>();
+  commits.length = 0;
+  await render(false, "installed", current.promise);
+  assert.deepEqual(commits, [false]);
+  await act(async () => old.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE));
+  await settleAll();
+  assert.equal(launchEnabled(), false);
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  assert.equal(provider.mock.calls.length, checked + 2);
+  await act(async () => current.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE));
+  await settleAll();
+  assert.equal(launchEnabled(), true, dialog.text());
+  assert.equal(provider.mock.calls.length, checked + 2);
+  assert.deepEqual(planned.mock.calls, []);
+});
+
+it("drops denied and interrupted one-click intent before the dialog mounts", async () => {
+  let controller: ReturnType<typeof useRunLaunch> | undefined;
+  function Probe({ settings }: { settings: boolean }) {
+    controller = useRunLaunch(false, "main", undefined, settings);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  const render = (value: "unavailable" | "installed", settings = false) => act(async () => {
+    root.render(createElement(DashboardAccessContext.Provider, { value }, createElement(Probe, { settings })));
+  });
+  const open = () => act(async () => controller?.openRerun(RUN_DIALOG_RERUN_SOURCE, undefined, true));
+  try {
+    await render("unavailable");
+    await open();
+    await render("installed");
+    assert.equal(controller?.open, true);
+    assert.deepEqual(controller?.rerunSource, RUN_DIALOG_RERUN_SOURCE);
+    assert.equal(controller?.rerunInOneClick, false);
+    await open();
+    assert.equal(controller?.rerunInOneClick, true);
+    await render("unavailable");
+    await render("installed");
+    assert.equal(controller?.rerunInOneClick, false);
+    await open();
+    await render("installed", true);
+    await render("installed");
+    assert.equal(controller?.rerunInOneClick, false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+const finished = RerunValuesSnapshotSchema.parse({ ...snapshot, source: { ...snapshot.source, outcome: "done" } });
+
+const interruptions = ["unavailable", "sample", "source", "readiness", "Settings", "plan"] as const;
+
+async function interruptRerun(phase: typeof interruptions[number] | "cancel") {
+  let access: "installed" | "unavailable" | "sample" = phase === "unavailable" || phase === "sample" ? phase : "installed";
+  const pending = Promise.withResolvers<void>();
+  const source = vi.fn<DashboardClient["rerunValues"]>(async () => {
+    if (phase !== "readiness" && phase !== "plan") await pending.promise;
+    return { state: "available" as const, snapshot: finished };
+  });
+  const readiness = vi.fn(async () => {
+    if (phase === "readiness") await pending.promise;
+    return h.READY;
+  });
+  const planned = vi.fn(async (request: unknown) => {
+    if (phase === "plan") await pending.promise;
+    return planFor(request);
+  });
+  const executed = vi.fn(async () => h.APPLIED);
+  const dialog = await h.openDialog(h.stubClient({
+    rerunValues: source, readPreflight: readiness, submitStartPlan: planned, executeCommand: executed,
+    previewRerunWarnings: async request => RerunWarningWireSchema.parse({ workflowId: typed.workflowId,
+      rerun: { source: RerunWarningRequestSchema.parse(request).source, warnings: [], warningDigest: h.HASH } }),
+  }), { workflows: [typed], panelWorkflowId: typed.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick: true },
+  undefined, child => createElement(DashboardAccessContext.Provider, { value: access }, child));
+  await settleLong();
+  assert.equal(source.mock.calls.length, 1);
+  assert.ok(readiness.mock.calls.length > 0);
+  const expectedPlans = phase === "plan" ? 1 : 0;
+  assert.equal(planned.mock.calls.length, expectedPlans);
+  if (phase === "Settings") await dialog.rerender({ hidden: true });
+  else if (phase === "cancel") await dialog.rerender({ open: false });
+  else if (access === "installed") {
+    access = "unavailable";
+    await dialog.rerender({});
+  }
+  access = "installed";
+  if (phase !== "cancel") await dialog.rerender({});
+  await act(async () => pending.resolve());
+  await settleLong();
+  assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length], [expectedPlans, 0]);
+  if (phase === "cancel") {
+    assert.equal(document.querySelector(".launch-dialog") === null, true);
+    return;
+  }
+  if (dialog.stage() === "Steps") await dialog.press("Next");
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(dialog.disabled("Start live run"), false);
+  await dialog.press("Start live run");
+  await settleLong();
+  assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length], [1, 1]);
+}
+
+it.each(interruptions)("requires explicit review after interrupting one-click Rerun at %s", async phase => {
+  await interruptRerun(phase);
+});
+
+it("keeps a cancelled one-click Rerun closed when its source arrives", async () => {
+  await interruptRerun("cancel");
 });
 
 it("never prepares missing readiness in an unconfirmed environment", async () => {

@@ -125,3 +125,47 @@ it("keeps the owned operation until cancellation and validates the new workspace
   assert.deepEqual(requests, ["owned", "owned", null, "new-session"]);
   assert.equal(localStorage.getItem(resume), "new-proof");
 });
+
+it("reads retained Duo keys in a headerless same-origin sample without granting changes or accepting a late epoch", async () => {
+  const sample = { ...active, duoState: "ready", account: { lastSignedInAt: "2026-11-01T10:00:00.000Z" } };
+  const scope = { profileId: active.profileId, epoch: active.epoch };
+  const key = { id: "a".repeat(64), shortId: "aB12cd34", name: "Sample key", addedAt: "2026-11-01T10:00:00.000Z" };
+  const snapshot = { revision: 1, keys: [key] };
+  const pending = Promise.withResolvers<Response>(), dispatched = Promise.withResolvers<void>();
+  const paths: string[] = [];
+  let epoch = scope.epoch, reads = 0;
+  const client = createDashboardClient({ baseUrl: location.origin, surface: () => "settings", fetchImpl: async (url, init) => {
+    const path = new URL(url).pathname;
+    paths.push(path);
+    assert.equal(init?.method ?? "GET", "GET");
+    assert.equal(new URL(url).search, "");
+    assert.equal(init?.credentials, "omit");
+    assert.equal(init?.body, undefined);
+    const sent = new Headers(init?.headers);
+    assert.ok(sent.has("x-relay-tab"));
+    assert.equal(sent.has("x-relay-session"), false);
+    assert.equal(sent.has("x-relay-resume"), false);
+    if (path.endsWith("/state")) return Response.json({ ...sample, epoch });
+    if (path.endsWith("/environment")) return Response.json({ kind: "installed", profile: "development", scenario: "everyday" });
+    assert.equal(path, "/api/v1/profile/account/duo-keys");
+    if (++reads === 1) return Response.json({ ...scope, snapshot });
+    dispatched.resolve();
+    return pending.promise;
+  } });
+  assert.deepEqual(await client.readProfileSession(), sample);
+  assert.deepEqual(await client.readProfileDuoKeys(scope), snapshot);
+  await assert.rejects(client.changeProfileDuoKey({ ...scope, change: {
+    kind: "remove", keyId: key.id, commandId: operationId, expectedRevision: snapshot.revision,
+  } }), /Duo key session changed/u);
+  const late = client.readProfileDuoKeys(scope);
+  await dispatched.promise;
+  epoch++;
+  await client.readProfileSession();
+  pending.resolve(Response.json({ ...scope, snapshot }));
+  await assert.rejects(late, /Duo key session changed/u);
+  await assert.rejects(client.readProfileDuoKeys(scope), /Duo key session changed/u);
+  assert.equal(reads, 2);
+  assert.equal(paths.length, 6);
+  assert.equal(localStorage.getItem(resume), null);
+  assert.equal(sessionStorage.getItem(draft), null);
+});

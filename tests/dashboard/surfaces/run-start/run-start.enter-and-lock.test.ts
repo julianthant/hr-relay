@@ -13,6 +13,7 @@ import { projectWorkbookCompatibility } from "../../../../src/models/dashboard/w
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
 import { CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { RUN_DIALOG_REFERENCE_READS } from "../../../support/fixtures/dashboard/run-dialog-reference-fixtures.js";
+import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
 import { RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_REFERENCE_CATALOG, RUN_DIALOG_RERUN_SOURCE, runDialogRerunSnapshot } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { h, typed, servedIn, snapshot, settleAll, settleLong, planFor } from "./run-start.dialog-plan.js";
 
@@ -77,10 +78,16 @@ const startLabel = (kind: Case) => kind === "spreadsheet" ? "Start run" : "Start
 
 it.each(["pdf", "spreadsheet"] as const)("retains the %s selection and options across Account review", async kind => {
   const pending = Promise.withResolvers<typeof h.READY>();
+  const refreshed = Promise.withResolvers<typeof FIXTURE_CHATGPT_OCR_AVAILABLE>();
+  let provider = Promise.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE);
   const plans: StartPlanRequest[] = [];
   let readiness = pending.promise;
   const dialog = await openFilled(kind, {
     readPreflight: () => readiness,
+    checkChatGptAccount: (_signal, options) => {
+      assert.equal(options?.fresh, true);
+      return provider;
+    },
     submitStartPlan: async request => {
       plans.push(StartPlanRequestSchema.parse(request));
       return planFor(request);
@@ -96,8 +103,16 @@ it.each(["pdf", "spreadsheet"] as const)("retains the %s selection and options a
   assert.deepEqual(fixes, [["account", "security.duo"]]);
   await dialog.rerender({ ...props, hidden: true });
   readiness = Promise.resolve(h.READY);
+  provider = refreshed.promise;
   await dialog.rerender({ ...props, duoNotSetUp: false });
   assert.equal(dialog.stage(), "Start");
+  if (kind === "pdf") {
+    assert.equal(dialog.disabled(startLabel(kind)), true);
+    assert.equal(await dialog.enter({ on: document.body }), false);
+    await act(async () => refreshed.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE));
+    await settleAll();
+    assert.equal(dialog.disabled(startLabel(kind)), false);
+  }
   assert.equal(plans.length, 0);
   await dialog.press(startLabel(kind));
   await settleAll();

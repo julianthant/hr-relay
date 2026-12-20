@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { syntheticSettingsAuthority } from "../../../support/helpers/dashboard/settings-harness.js";
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useRef } from "react";
 import { it, vi } from "vitest";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { useEditableSettings } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
 import { ProtectedPencilRow } from "../../../../src/dashboard/surfaces/settings/providers/protected-pencil-row.js";
-import { SettingsRefreshMark } from "../../../../src/dashboard/surfaces/settings/settings.js";
+import { FirstScreenRevealedContext } from "../../../../src/dashboard/app/startup/first-screen.js";
+import { useSettingsSearchArrival } from "../../../../src/dashboard/surfaces/settings/navigation/settings-search-target-model.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import { settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
+import { SettingsPage, SettingsRefreshMark } from "../../../../src/dashboard/surfaces/settings/settings.js";
 import { DOCUMENT, authorities, host, mountReopenable, mountSettingsPage, mountSurface, overlayButton } from "./settings.editor-harness.js";
 
 it("publishes a failed refresh while retaining the verified document and unsaved draft", async () => {
@@ -163,4 +167,124 @@ it("marks a reload of the kept document with a named spinner after the wait, and
   assert.doesNotMatch(host.textContent ?? "", /Updating/u);
   await act(async () => { land(); await second; });
   assert.ok(spinner() === undefined);
+});
+
+function arrivalLayout() {
+  const rect = new DOMRect(0, 0, 10, 10);
+  const layout = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue(Object.assign([rect], { item: (index: number) => index === 0 ? rect : null }));
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+  return () => {
+    layout.mockRestore();
+    if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  };
+}
+
+const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+
+it.each(["protected.ucpathUserId", "protected.ucpathPassword", "security.duo"])("follows a delayed and replaced %s control until the operator moves focus", async target => {
+  function Arrival() {
+    const content = useRef<HTMLDivElement>(null);
+    useSettingsSearchArrival(content, { target, section: "account", visit: 1, hold: true });
+    return createElement("div", { ref: content }, createElement("div", { "data-settings-path": target }), createElement("input"));
+  }
+  const restore = arrivalLayout();
+  try {
+    const surface = await mountSurface(settingsStoryServer({ credentials: "empty" }).client, Arrival);
+    const row = surface.querySelector("[data-settings-path]");
+    const other = surface.querySelector("input");
+    assert.ok(row && other);
+    await frame();
+    assert.equal(document.activeElement, row);
+    const first = document.createElement("button");
+    first.disabled = true;
+    row.append(first);
+    await frame();
+    assert.equal(document.activeElement, row);
+    first.disabled = false;
+    await Promise.resolve();
+    await frame();
+    assert.equal(document.activeElement, first);
+    const second = document.createElement("button");
+    first.replaceWith(second);
+    await Promise.resolve();
+    await frame();
+    assert.equal(document.activeElement, second);
+    other.focus();
+    second.replaceWith(first);
+    await Promise.resolve();
+    await frame();
+    assert.equal(document.activeElement, other);
+  } finally {
+    restore();
+  }
+});
+
+it.each(["empty", "saved"] as const)("focuses the sample Duo link after reveal and follows keyboard visits with %s UCSD fields", async credentials => {
+  const story = settingsStoryServer({ credentials });
+  const onSection = vi.fn(), begin = vi.fn(async () => undefined);
+  const duoKeys = {
+    read: async () => ({ revision: 1, keys: [{ id: "a".repeat(64), shortId: "aB12cd34", name: "Sample key", addedAt: "2026-11-01T10:00:00.000Z" }] }),
+    change: async () => { throw new Error("unexpected key change"); },
+  };
+  let revealed = false, missing = true;
+  const render = mountReopenable(story.client, () => createElement(FirstScreenRevealedContext, { value: revealed },
+    createElement(DashboardAccessContext, { value: "sample" }, createElement(SettingsPage, {
+      navigation: { section: "account", searchTarget: "security.duo", onClose: () => undefined, onSection },
+      profile: { actorId: "local-operator", profileName: "", descriptorFingerprint: "d".repeat(64),
+        accountPage: { values: { lastSignedInAt: "2026-11-01T10:00:00.000Z" }, duoNotSetUp: missing, duoKeys,
+          onDuoSetup: begin, details: async () => { throw new Error("unexpected change"); } } },
+    }))));
+  const row = () => host?.querySelector<HTMLElement>('[data-settings-path="security.duo"]');
+  const restore = arrivalLayout();
+  try {
+    await render(true);
+    await frame();
+    assert.ok(row());
+    assert.notEqual(document.activeElement, row());
+    revealed = true;
+    await render(true);
+    await frame();
+    assert.equal(document.activeElement, row());
+    assert.equal(row()?.getAttribute("role"), "group");
+    assert.equal(row()?.getAttribute("aria-label"), "Duo security key");
+    const setup = row()?.querySelector("button");
+    assert.equal(setup?.textContent, "Set up Duo");
+    assert.equal(setup?.disabled, true);
+    setup?.click();
+    assert.equal(begin.mock.calls.length, 0);
+    const search = host?.querySelector<HTMLInputElement>('input[aria-label="Search settings"]');
+    assert.ok(search);
+    await act(async () => {
+      search.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Duo security key");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.ok(host?.querySelector('a[href="?settings=account&settingsTarget=security.duo"]'));
+    await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    assert.deepEqual(onSection.mock.calls, [["account", "security.duo"]]);
+    await frame();
+    assert.equal(document.activeElement, row());
+    const previous = row();
+    missing = false;
+    await render(true);
+    await frame();
+    assert.notEqual(row(), previous);
+    for (const label of ["Rename Sample key", "Remove Sample key", "Set up again"]) {
+      assert.equal(host?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.disabled, true);
+    }
+    assert.equal(document.activeElement, row());
+    search.focus();
+    missing = true;
+    await render(true);
+    await frame();
+    assert.equal(document.activeElement, search);
+    assert.equal(story.commands.length, 0);
+  } finally {
+    restore();
+  }
 });

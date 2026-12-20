@@ -69,6 +69,10 @@ export class ProfileSession {
     return this.authority?.sample ? undefined : this.authority;
   }
 
+  duoKeysReadOwner(): ProfileAuthority | undefined {
+    return this.authority;
+  }
+
   headers(path: string): Record<string, string> {
     return this.credentials.headers(path);
   }
