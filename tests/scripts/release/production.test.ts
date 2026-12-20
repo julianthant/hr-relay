@@ -1,4 +1,4 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { ChildProcess, execFileSync, fork, spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { backendBundle } from "../../../scripts/dev/relay-start.js";
-import { captureCheckoutLauncher, installCheckout, releaseRepository } from "../../support/fixtures/release/production.js";
+import { captureCheckoutLauncher, installCheckout, productionProofCommands, releaseRepository } from "../../support/fixtures/release/production.js";
 import * as sessions from "../../../scripts/release/production-session.js";
 import { productionRelease } from "../../../scripts/release/production.js";
 import * as smoke from "../../../scripts/release/production-smoke.js";
@@ -60,7 +60,9 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   const operations: string[] = [];
   const child = Object.assign(new EventEmitter(), { pid: 4321, exitCode: null, signalCode: null, unref: vi.fn() });
   let running = false;
-  const { github, git, before, attempted, head } = releaseRepository(checkout, previous, operations, { report, ...(publishedTree === undefined ? {} : { publishedTree }), ...(initialHead === undefined ? {} : { initialHead }) });
+  const { github, git, before, attempted, head } = releaseRepository(checkout, previous, operations, {
+    report, ...(publishedTree === undefined ? {} : { publishedTree }), ...(initialHead === undefined ? {} : { initialHead }),
+  });
   vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
   if (postSmokeLookup === undefined) installCheckout(checkout, "failed: workspace\n", 1);
   else installCheckout(checkout, `passed ${sessions.workspaceProof(active)}\n`);
@@ -136,16 +138,15 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   };
 }
 
-const proofCommands = [
-  "git rev-parse --show-toplevel", "git remote get-url origin", "git rev-parse --show-toplevel",
-  "git rev-parse --verify HEAD^{tree}", "git status --porcelain=v1 --untracked-files=all --ignore-submodules=none",
-  "git ls-files -v", "git rev-parse --abbrev-ref HEAD", "git rev-parse HEAD",
-];
-
 describe("failed production release", () => {
   it("recognizes the backend spawned by the checkout serve command", async () => {
     const home = temporaryHome(), root = resolve(import.meta.dirname, "../../..");
-    const { code, command, intercepted, backendArguments } = await captureCheckoutLauncher(home, root);
+    const build = new ChildProcess();
+    const { code, command, intercepted, backendArguments } = await captureCheckoutLauncher(home, root, {
+      build,
+      setForkResult: () => { vi.mocked(fork).mockReturnValueOnce(build); },
+      interceptSpawn: handler => { vi.mocked(spawn).mockImplementationOnce(handler); },
+    });
     expect(code).toBe(1);
     expect(vi.mocked(spawn).mock.results.at(-1)?.value).toBe(intercepted);
     expect(command).toContain("b".repeat(64));
@@ -175,7 +176,9 @@ describe("failed production release", () => {
     const buildFails = failure.endsWith("build");
     const failedBuilds: "attempted"[] = [];
     const proof = vi.fn<(tree: string) => void>();
-    const { attempted, before, operations, release, report } = failedRelease(failure !== "retry without history", { checkLookupSubject: checked, verifyTooling: proof, failedBuilds, ...(failure === "unrelated prior checkout" ? { initialHead: "d".repeat(40) } : {}) });
+    const { attempted, before, operations, release, report } = failedRelease(failure !== "retry without history", {
+      checkLookupSubject: checked, verifyTooling: proof, failedBuilds, ...(failure === "unrelated prior checkout" ? { initialHead: "d".repeat(40) } : {}),
+    });
     if (failure.startsWith("retry")) {
       await expect(release()).rejects.toThrow("Production dashboard smoke failed at workspace.");
       expect(checked).toHaveBeenCalledOnce();
@@ -190,9 +193,9 @@ describe("failed production release", () => {
     expect(operations.filter(operation => operation === "lock" || operation === "unlock")).toEqual(["lock", "unlock"]);
     expect(operations.indexOf("lock")).toBeLessThan(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`));
     expect(operations.slice(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`))).toEqual([
-      `git switch --detach refs/tags/${attempted.tag}`, ...proofCommands, "npm ci", "npm run web:build",
-      ...(buildFails ? [] : ["npm run build:backend", ...proofCommands]),
-      ...proofCommands, "unlock",
+      `git switch --detach refs/tags/${attempted.tag}`, ...productionProofCommands, "npm ci", "npm run web:build",
+      ...(buildFails ? [] : ["npm run build:backend", ...productionProofCommands]),
+      ...productionProofCommands, "unlock",
     ]);
     expect(operations).not.toContain(`git switch --detach refs/tags/${before.tag}`);
     expect(operations).not.toContain("start dashboard");
@@ -258,10 +261,10 @@ describe("failed production release", () => {
     const { attempted, operations, release, report } = failedRelease(true);
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at workspace.");
     expect(operations.slice(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`))).toEqual([
-      `git switch --detach refs/tags/${attempted.tag}`, ...proofCommands, "npm ci", "npm run web:build", "npm run build:backend", ...proofCommands, "unlock",
+      `git switch --detach refs/tags/${attempted.tag}`, ...productionProofCommands, "npm ci", "npm run web:build", "npm run build:backend", ...productionProofCommands, "unlock",
       "start dashboard", "git rev-parse --abbrev-ref HEAD", "git rev-parse HEAD",
       `git rev-parse refs/tags/${attempted.tag}^{commit}`, "stop dashboard", "lock",
-      ...proofCommands, "unlock",
+      ...productionProofCommands, "unlock",
     ]);
     expect(operations.some(command => /^(git (push|revert)|gh workflow run)\b/u.test(command))).toBe(false);
     expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. The production checkout remains at ${attempted.tag}. The dashboard is stopped.`);
@@ -270,7 +273,7 @@ describe("failed production release", () => {
     const { attempted, operations, release, report } = failedRelease(false);
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at workspace.");
     expect(operations.filter(command => command.startsWith("git switch"))).toEqual([`git switch --detach refs/tags/${attempted.tag}`]);
-    expect(operations.slice(-proofCommands.length - 3)).toEqual(["stop dashboard", "lock", ...proofCommands, "unlock"]);
+    expect(operations.slice(-productionProofCommands.length - 3)).toEqual(["stop dashboard", "lock", ...productionProofCommands, "unlock"]);
     expect(operations.some(command => /^(git (push|revert)|gh workflow run)\b/u.test(command))).toBe(false);
     expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. The production checkout remains at ${attempted.tag}. The dashboard is stopped.`);
   });

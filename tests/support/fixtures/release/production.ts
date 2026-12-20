@@ -1,4 +1,4 @@
-import { ChildProcess, fork, spawn } from "node:child_process";
+import type { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { Server } from "node:net";
 import { join } from "node:path";
@@ -49,7 +49,10 @@ function checkoutGit(checkout: string, commits: Map<string, string>, target: { c
   return { git, head: () => head };
 }
 
-export function releaseRepository(checkout: string, previous: boolean, operations: string[], { report, publishedTree = "1".repeat(40), initialHead }: { report: (message: string) => void; publishedTree?: string; initialHead?: string }) {
+export function releaseRepository(
+  checkout: string, previous: boolean, operations: string[],
+  { report, publishedTree = "1".repeat(40), initialHead }: { report: (message: string) => void; publishedTree?: string; initialHead?: string },
+) {
   const before = { tag: `${target.tag}.2`, commit: "b".repeat(40) };
   const attempted = { tag: `${target.tag}.10`, commit: target.commit };
   const draft = { tag: `${target.tag}.9`, commit: "c".repeat(40) };
@@ -84,9 +87,18 @@ export function releaseRepository(checkout: string, previous: boolean, operation
   return { github, ...checkoutRepository, before, attempted };
 }
 
-export async function captureCheckoutLauncher(home: string, root: string) {
+export const productionProofCommands = [
+  "git rev-parse --show-toplevel", "git remote get-url origin", "git rev-parse --show-toplevel",
+  "git rev-parse --verify HEAD^{tree}", "git status --porcelain=v1 --untracked-files=all --ignore-submodules=none",
+  "git ls-files -v", "git rev-parse --abbrev-ref HEAD", "git rev-parse HEAD",
+];
+
+export async function captureCheckoutLauncher(home: string, root: string, { build, setForkResult, interceptSpawn }: {
+  build: EventEmitter;
+  setForkResult: () => void;
+  interceptSpawn: (handler: (program: string, args?: readonly string[]) => never) => void;
+}) {
   vi.spyOn(identity, "observeProcessIdentity").mockReturnValue({ state: "alive", identity: { platform: "darwin", startToken: "123" } });
-  const build = new ChildProcess();
   const send = (message: unknown, handle: unknown) => {
     const address = handle instanceof Server ? handle.address() : null;
     if (address === null || typeof address === "string" || address.port <= 0) throw new Error("Missing launcher bind");
@@ -97,10 +109,11 @@ export async function captureCheckoutLauncher(home: string, root: string) {
     });
     return true;
   };
-  vi.mocked(fork).mockReturnValueOnce(Object.defineProperty(build, "send", { value: send }));
+  Object.defineProperty(build, "send", { value: send });
+  setForkResult();
   const intercepted = new Error("intercept backend spawn");
   let command = "";
-  vi.mocked(spawn).mockImplementationOnce((program, args) => {
+  interceptSpawn((program, args) => {
     command = [program, ...(args ?? [])].join(" ");
     throw intercepted;
   });
