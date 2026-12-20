@@ -24,6 +24,7 @@ import * as readHosts from "../../../../../src/backend/storage/sqlite/dashboard-
 import { historyArchivePath, writeHistoryArchive } from "../../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import type { ReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { QueueSurfaceWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { ConfigSnapshotIdSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
@@ -166,7 +167,9 @@ async function expectModelServes(model: ReadModel, runs: { readonly damaged: str
   expect(model.position().state).toBe("live");
   const startup = StartupSchema.parse(await viewOf(model, "startup:0"));
   expect(startup.runs.map(run => run.envelope.runId)).toEqual(expect.arrayContaining([runs.damaged, ...runs.healthy]));
-  const day = z.array(z.object({ runId: z.string() })).parse(await viewOf(model, `queue-day:${DAY}`));
+  const lane = z.object({ d: z.object({ queueSurfaces: z.array(QueueSurfaceWireSchema) }) });
+  const day = lane.parse(await viewOf(model, `queue-day:${DAY}`)).d.queueSurfaces;
+  expect(day.find(row => row.runId === runs.damaged)).toMatchObject({ title: "Run unreadable", actions: [], availableSections: [], pipeline: [] });
   expect(day.map(row => row.runId)).toEqual(expect.arrayContaining([runs.damaged, ...runs.healthy]));
   const refusal = { state: "refused", name: "RunUnreadableError", message: "Run unreadable." };
   expect(await viewOf(model, `run-detail:${runs.damaged}`)).toEqual(refusal);
