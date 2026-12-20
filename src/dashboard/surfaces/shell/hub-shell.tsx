@@ -21,7 +21,10 @@ export type HubShellProps = {
 
 export function HubShell(props: HubShellProps) {
   const client = useDashboardClient();
-  const [focus] = useState(() => { assistantOpen.init(false); return createAssistantPanelFocus(); });
+  const [focus] = useState(() => {
+    assistantOpen.init(false);
+    return createAssistantPanelFocus();
+  });
   const revealed = useContext(FirstScreenRevealedContext);
   useEffect(() => { assistantPanel.preload().catch((error: unknown) => { window.reportError(error); }); }, []);
   const opened = useAssistantOpen();
