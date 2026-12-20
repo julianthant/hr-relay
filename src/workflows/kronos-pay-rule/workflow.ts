@@ -24,7 +24,7 @@ export const kronosPayRuleWorkflow = defineWorkflow({
   presentation: { title: input => input.emplId, subtitle: () => "July 2026 overtime election" },
   outcomeProjection: { fieldPath: "state", cases: [
     { value: "updated", label: "Pay rule updated", tone: "success" },
-    { value: "already-set", label: "Rule already saved", tone: "success" },
+    { value: "already-set", label: "Rule already confirmed", tone: "success" },
     { value: "skipped", label: "No change", tone: "warning" },
   ] },
   details: [

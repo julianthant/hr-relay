@@ -44,8 +44,8 @@ async function setCalendarMonth(visit: KronosVisit, root: Frame, target: PayRule
   if (shown !== month) throw new NewKronosDriverError("The pay rule month is out of range");
 }
 
-async function setEffectiveDate(visit: KronosVisit, root: Frame, target: PayRuleTarget) {
-  const cell = ui.editorCells(root).nth(3);
+async function setEffectiveDate(visit: KronosVisit, root: Frame, target: PayRuleTarget, index: number) {
+  const cell = ui.editorCells(root, index).nth(3);
   await peopleClick(visit, cell, "new-kronos.people.effective-date");
   await peopleClick(visit, ui.calendarButton(root), "new-kronos.people.calendar");
   await setCalendarMonth(visit, root, target);
@@ -64,11 +64,11 @@ async function setEffectiveDate(visit: KronosVisit, root: Frame, target: PayRule
   if (!committed.value) throw new NewKronosDriverError("The effective date did not reach the pay rule grid");
 }
 
-async function chooseRule(visit: KronosVisit, root: Frame, target: PayRuleTarget) {
+async function chooseRule(visit: KronosVisit, root: Frame, target: PayRuleTarget, index: number) {
   visit.assertCurrent();
-  const cells = ui.editorCells(root);
-  if (!await cells.nth(2).isVisible() && await ui.add(root).isVisible()) {
-    await peopleClick(visit, ui.add(root), "new-kronos.people.add-row");
+  const cells = ui.editorCells(root, index);
+  if (!await cells.nth(2).isVisible() && await ui.add(root, index).isVisible()) {
+    await peopleClick(visit, ui.add(root, index), "new-kronos.people.add-row");
     await cells.nth(2).waitFor({ state: "visible", timeout: CONTROL_TIMEOUT_MS });
     await assertPerson(visit, root, target);
   }
@@ -104,33 +104,37 @@ async function chooseRule(visit: KronosVisit, root: Frame, target: PayRuleTarget
   throw new NewKronosDriverError("The selected code did not reach the pay rule grid");
 }
 
-type StagedRule = { root: Frame; values: PayRuleTarget; originalDate: string };
+type StagedRule = { root: Frame; values: PayRuleTarget; history: ReturnType<typeof readGridRows> };
+
+function matchesStagedRows(staged: StagedRule, rows: ReturnType<typeof readGridRows>) {
+  const { values, history } = staged;
+  const expected = [...history, { code: values.newPayRule, effectiveDate: values.effectiveDate }];
+  const sorted = (entries: typeof rows) => entries.toSorted((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
+  return canonicalJsonStringify(sorted(rows)) === canonicalJsonStringify(sorted(expected));
+}
 
 async function stagedValues(visit: KronosVisit, staged: StagedRule, rows: ReturnType<typeof readGridRows>) {
-  const { root, values: target, originalDate } = staged;
-  const [before, after] = rows;
-  if (rows.length !== 2 || !before || !after || before.effectiveDate !== originalDate
-    || before.code !== target.currentPayRule || after.code !== target.newPayRule || after.effectiveDate !== target.effectiveDate) {
+  const { root, values: target } = staged;
+  if (!matchesStagedRows(staged, rows)) {
     throw new NewKronosDriverError("The current and proposed pay rules disagree with the staged election");
   }
   visit.assertCurrent();
   if (!await ui.save(root).isEnabled({ timeout: CONTROL_TIMEOUT_MS })) throw new NewKronosDriverError("No staged pay rule is ready to save");
   const emplId = await peopleEmployee(visit, root);
   await assertPerson(visit, root, target);
-  return PayRuleTargetSchema.parse({ emplId, currentPayRule: before.code, newPayRule: after.code, effectiveDate: after.effectiveDate });
+  return PayRuleTargetSchema.parse({ ...target, emplId });
 }
 
 async function stage(visit: KronosVisit, target: PayRuleTarget) {
   const { root, read } = await openPayRules(visit, target);
-  const original = read.rows[0];
-  if (!original || read.rows.length !== 1 || payRuleVerdict(target, read).state !== "absent") {
+  if (payRuleVerdict(target, read).state !== "absent") {
     throw new NewKronosDriverError("The current rule changed before staging");
   }
   await assertPerson(visit, root, target);
-  await chooseRule(visit, root, target);
+  await chooseRule(visit, root, target, read.rows.length);
   await assertPerson(visit, root, target);
-  await setEffectiveDate(visit, root, target);
-  const staged = { root, values: target, originalDate: original.effectiveDate };
+  await setEffectiveDate(visit, root, target, read.rows.length);
+  const staged = { root, values: target, history: read.rows };
   const values = await stagedValues(visit, staged, await readPeopleGrid(visit, root));
   return { ...staged, values };
 }
@@ -164,6 +168,7 @@ async function clickSave(visit: KronosVisit, staged: StagedRule, capability: Mut
 
 export function payRuleOperations(visit: KronosVisit): z.output<typeof PayRuleDriverSchema> {
   let staged: StagedRule | undefined;
+  let attempted: StagedRule | undefined;
   return {
     async read(id) {
       if (id !== PEOPLE_DISPLAYED_EID) throw new NewKronosDriverError("Unknown People observation");
@@ -171,7 +176,13 @@ export function payRuleOperations(visit: KronosVisit): z.output<typeof PayRuleDr
     },
     async readPayRules(input) {
       staged = undefined;
-      return (await openPayRules(visit, PayRuleTargetSchema.parse(input))).read;
+      const target = PayRuleTargetSchema.parse(input);
+      const { read } = await openPayRules(visit, target);
+      if (attempted && canonicalJsonStringify(attempted.values) === canonicalJsonStringify(target)
+        && !matchesStagedRows(attempted, read.rows)) {
+        throw new NewKronosDriverError("The saved pay rule or its original history changed after staging");
+      }
+      return read;
     },
     async stagePayRule(input) {
       staged = undefined;
@@ -186,6 +197,7 @@ export function payRuleOperations(visit: KronosVisit): z.output<typeof PayRuleDr
         throw new NewKronosDriverError("The requested pay rule is not staged on this visit");
       }
       const { root, values } = current;
+      attempted = current;
       await clickSave(visit, current, capability);
       const save = ui.save(root);
       visit.assertCurrent();

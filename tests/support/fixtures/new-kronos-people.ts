@@ -19,19 +19,25 @@ export function searchForPeople(fullPage: boolean, selectedCount: number) {
     <iframe id="editor" width="960" height="600"></iframe>`;
 }
 
-export function peopleEditor(emplId: string, addRow: boolean, originalDate = "7/1/2025", changedDate?: string) {
+export function peopleEditor(emplId: string, addRow: boolean, options: {
+  originalDate?: string; changedDate?: string; earlierDate?: string; savedOriginalDate?: string;
+} = {}) {
+  const { originalDate = "7/1/2025", changedDate, earlierDate, savedOriginalDate } = options;
+  const editorIndex = earlierDate === undefined ? 1 : 2;
   return `<!doctype html>
     <style>[role=gridcell] { display: inline-block; width: 96px; min-height: 24px; border: 1px solid; }</style>
     <div class="empName" title="Example, Alex ${emplId}">Example, Alex</div>
     <input aria-label="Unrelated field">
     <button class="panel-heading" data-target="#TimekeeperPanelPlugin" onclick="payRuleGrid.hidden=false">Timekeeper</button>
-    <div hidden id="payRuleGrid" aria-rowcount="2">
+    <div hidden id="payRuleGrid" aria-rowcount="${editorIndex + 1}">
       <span role="columnheader"></span><span role="columnheader"></span>
       <span class="renderer-grid-header" role="columnheader">Pay Rule</span><span role="columnheader">Effective Date</span>
       <div id="row0payRuleGrid"><div role="gridcell"></div><div role="gridcell"></div>
         <div role="gridcell">SX-8-CT-30</div><div role="gridcell" id="originalDate">${originalDate}</div>
       </div>
-      <div id="row1payRuleGrid">
+      ${earlierDate === undefined ? "" : `<div id="row1payRuleGrid"><div role="gridcell"></div><div role="gridcell"></div>
+        <div role="gridcell">SX-8-OT-30</div><div role="gridcell">${earlierDate}</div></div>`}
+      <div id="row${editorIndex}payRuleGrid">
         <div role="gridcell"><button class="iconBtn" title="Add Row" onclick="code.style.display='inline-block'; this.hidden=true">+</button></div>
         <div role="gridcell"></div>
         <div role="gridcell" id="code" style="display:${addRow ? "none" : "inline-block"}" onclick="innerListBoxdropdownlisteditorpayRuleGrid.hidden=false"></div>
@@ -63,6 +69,7 @@ export function peopleEditor(emplId: string, addRow: boolean, originalDate = "7/
     <script>
       ${changedDate === undefined ? "" : `accept.addEventListener("click", () => { originalDate.textContent = ${JSON.stringify(changedDate)}; });`}
       if(sessionStorage.saves) {
+        ${savedOriginalDate === undefined ? "" : `originalDate.textContent = ${JSON.stringify(savedOriginalDate)};`}
         code.style.display='inline-block';
         code.textContent=sessionStorage.code;
         dateCell.textContent=sessionStorage.date;

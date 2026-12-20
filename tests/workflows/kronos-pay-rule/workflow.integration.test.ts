@@ -28,7 +28,7 @@ const saved = { code: "SX-8-OT-30", effectiveDate: "2026-07-01" };
 
 type Outcome = "change" | "already-set" | "wrong-person" | "conflict" | "lost" | "absent" | "unverified";
 
-function people(outcome: Outcome, events: string[], recovery: { visible: boolean }, reverse: boolean) {
+function people(outcome: Outcome, events: string[], recovery: { visible: boolean; rows?: typeof before[] }, reverse: boolean) {
   const current = reverse ? { ...before, code: saved.code } : before;
   const proposed = reverse ? { ...saved, code: before.code } : saved;
   let clicked = false;
@@ -47,7 +47,7 @@ function people(outcome: Outcome, events: string[], recovery: { visible: boolean
       reads++;
       assert.equal(target.emplId, input.emplId);
       const confirmed = outcome === "already-set" || (clicked && outcome !== "absent" && recovery.visible && !(outcome === "unverified" && reads >= 3));
-      const rows = outcome === "conflict" ? [{ ...saved, code: "SX-8-CT-30" }] : confirmed ? [current, proposed] : [current];
+      const rows = outcome === "conflict" ? [{ ...saved, code: "SX-8-CT-30" }] : confirmed ? recovery.rows ?? [current, proposed] : [current];
       return PayRuleReadSchema.parse({ ...input, observedAt: "2026-08-01T12:00:00.000Z", rows });
     },
     stagePayRule: async (target: PayRuleTarget) => {
@@ -68,7 +68,7 @@ function people(outcome: Outcome, events: string[], recovery: { visible: boolean
 
 async function fixture(outcome: Outcome = "change", election = "CASH", reverse = false) {
   const events: string[] = [];
-  const recovery = { visible: outcome !== "lost" };
+  const recovery: { visible: boolean; rows?: typeof before[] } = { visible: outcome !== "lost" };
   const driver = people(outcome, events, recovery, reverse);
   const sessions = sessionFactoryHarness({ "new-kronos": () => driver });
   const f = await world.fixture(descriptor, sessions);
@@ -131,6 +131,7 @@ it("kronos-pay-rule/transaction saves once and requires two fresh readbacks", as
   const replay = await f.run();
   assert.deepEqual(replay.failures, []);
   assert.equal(f.events.filter(event => event === "save").length, 1);
+  assert.equal(PayRuleResultSchema.parse(replay.result).state, "already-set");
 });
 
 it("kronos-pay-rule/already-set reuses a single matching entry without a second save", async () => {
@@ -195,7 +196,12 @@ it.each(["lost", "absent", "unverified"] as const)("kronos-pay-rule/uncertain pa
   assert.equal(f.events.filter(event => event === "save").length, 1);
 });
 
-it("rejects absence resolution after a lost Save and settles on a positive recheck", async () => {
+it.each([
+  { rows: [saved] },
+  { rows: [{ ...before, code: "SX-8-CT-60" }, saved] },
+  { rows: [before, before, saved] },
+  { rows: [before, saved, saved] },
+])("rejects absence resolution after a lost Save and settles on a positive recheck (%o)", async ({ rows }) => {
   const f = await fixture("lost");
   const result = await f.run();
   const parked = f.database.authority.runs.get(result.runId);
@@ -232,11 +238,21 @@ it("rejects absence resolution after a lost Save and settles on a positive reche
   assert.equal(stillParked.currentAttemptId, intent.currentAttemptId);
   assert.equal(f.events.filter(event => event === "save").length, 1);
   f.recovery.visible = true;
+  f.recovery.rows = rows;
   assert.equal(command("recheck-write", held).state, "applied");
+  const corrupt = f.database.authority.runs.get(result.runId);
+  assert.ok(corrupt);
+  const refused = await f.resume(corrupt);
+  assert.equal(refused.lifecycle.state, "parked-write");
+  assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+  assert.equal(f.events.filter(event => event === "save").length, 1);
+  delete f.recovery.rows;
+  assert.equal(command("recheck-write", refused).state, "applied");
   const ready = f.database.authority.runs.get(result.runId);
   assert.ok(ready);
   const settled = await f.resume(ready);
   assert.equal(settled.lifecycle.state, "terminal");
+  assert.equal(PayRuleResultSchema.parse(f.database.authority.runResults.get(result.runId)?.result.value).state, "updated");
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
   assert.equal(f.events.filter(event => event === "save").length, 1);
 });

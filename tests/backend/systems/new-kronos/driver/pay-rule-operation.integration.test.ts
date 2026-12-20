@@ -21,7 +21,7 @@ function capability(budget = 30_000) {
   return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => budget);
 }
 
-async function fixture(options: { fullPage?: boolean; selected?: number; employee?: string; addRow?: boolean; originalDate?: string; changedDate?: string } = {}) {
+async function fixture(options: { fullPage?: boolean; selected?: number; employee?: string; addRow?: boolean; originalDate?: string; changedDate?: string; earlierDate?: string; savedOriginalDate?: string } = {}) {
   const page = await browser.newPage({ serviceWorkers: "block" });
   const stop = new AbortController();
   let visits = 0;
@@ -32,7 +32,7 @@ async function fixture(options: { fullPage?: boolean; selected?: number; employe
     if (url.pathname !== "/managePeople") return route.abort();
     visits++;
     return route.fulfill({ contentType: "text/html", body: peopleEditor(
-      options.employee ?? target.emplId, options.addRow ?? false, options.originalDate, options.changedDate,
+      options.employee ?? target.emplId, options.addRow ?? false, options,
     ) });
   });
   await page.goto(`${origin}/wfd/home`);
@@ -57,6 +57,34 @@ describe("People editor through the New Kronos driver", () => {
     assert.equal(f.visits(), 3);
     assert.equal(await f.saves(), 1);
     await assert.rejects(f.driver.stagePayRule(target), /changed before staging/u);
+  });
+
+  it("stages and saves with several earlier dated assignments", async () => {
+    const f = await fixture({ earlierDate: "7/1/2024", addRow: true });
+    const original = (await f.driver.readPayRules(target)).rows;
+    assert.equal(original.length, 2);
+    assert.deepEqual(await f.driver.stagePayRule(target), target);
+    await f.driver.savePayRule(target, capability());
+    assert.deepEqual((await f.driver.readPayRules(target)).rows, [
+      ...original, { code: target.newPayRule, effectiveDate: target.effectiveDate },
+    ]);
+    assert.equal(await f.saves(), 1);
+  });
+
+  it("refuses duplicate history dates before editing", async () => {
+    const f = await fixture({ earlierDate: "7/1/2025" });
+    await assert.rejects(f.driver.stagePayRule(target), /changed before staging/u);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it.each(["7/2/2025", "7/1/2026", "7/1/2024"])("refuses changed or duplicate history after Save (%s)", async savedOriginalDate => {
+    const f = await fixture({ fullPage: true, earlierDate: "7/1/2024", savedOriginalDate });
+    await f.driver.stagePayRule(target);
+    await f.driver.savePayRule(target, capability());
+    await assert.rejects(f.driver.readPayRules(target), /original history changed/u);
+    await assert.rejects(f.driver.readPayRules(target), /original history changed/u);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+    assert.equal(await f.saves(), 1);
   });
 
   it.each([

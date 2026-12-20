@@ -35,6 +35,22 @@ describe("New Kronos pay rule proof", () => {
     assert.equal(payRuleVerdict(target, PayRuleReadSchema.parse({ ...read, ...override })).state, "unknown");
   });
 
+  it.each(["absent", "present"] as const)("accepts a unique latest assignment among earlier rows (%s)", state => {
+    const earlier = { code: target.newPayRule, effectiveDate: "2024-07-01" };
+    const rows = state === "present" ? [saved, earlier, previous] : [earlier, previous];
+    assert.equal(payRuleVerdict(target, PayRuleReadSchema.parse({ ...read, rows })).state, state);
+  });
+
+  it.each([
+    { rows: [saved] },
+    { rows: [saved, { ...previous, code: "SX-8-CT-60" }] },
+    { rows: [saved, previous, previous] },
+    { rows: [saved, previous, { ...saved, effectiveDate: "2026-08-01" }] },
+    { rows: [previous, { ...previous, effectiveDate: "2024-07-01" }, { ...previous, effectiveDate: "2024-07-01" }] },
+  ])("refuses incomplete or ambiguous dated history %o", ({ rows }) => {
+    assert.equal(payRuleVerdict(target, PayRuleReadSchema.parse({ ...read, rows })).state, "unknown");
+  });
+
   it("keeps duplicate entries ambiguous even with matching codes", () => {
     const result = payRuleVerdict(target, PayRuleReadSchema.parse({ ...read, rows: [saved, saved] }));
     assert.equal(result.state, "ambiguous");
