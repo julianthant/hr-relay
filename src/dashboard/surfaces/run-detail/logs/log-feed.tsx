@@ -106,7 +106,9 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
   const visual = useMemo(() => visualLogSteps(steps), [steps]);
   const needle = query.trim();
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
-  const scroll = useLogScroll(visual, windowed, initialStepId);
+  const [openingStepId] = useState(() => initialStepId ?? visual.findLast(step =>
+    step.entries.some(entry => entry.kind === "decision" && !entry.decision.answered && entry.decision.served?.options.length))?.id);
+  const scroll = useLogScroll(visual, windowed, openingStepId);
   const search = useLogSearch(needle, steps, searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
@@ -120,7 +122,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, trailingConte
     download: name => downloadLog(visual, name),
   };
   const ctx: FeedContext = [id, visual.length, windowed, scroll, search, timeNote, afterStep, onDecision, onCancelRun];
-  const initialIndex = initialStepId === undefined ? -1 : visual.findIndex(step => step.id === initialStepId);
+  const initialIndex = openingStepId === undefined ? -1 : visual.findIndex(step => step.id === openingStepId);
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col bg-ui-panel font-ui text-body text-ui-primary")}>
     {navigation?.(scroll.jump, tools)}
     <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col")}>

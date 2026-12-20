@@ -249,7 +249,9 @@ Notification subject display requires a unique declared category for each record
 
 Served Logs combines action notes, declared operator observations, fences and decisions in native ingestion order. Contiguous actions nest under their registered timeline group and system; helper completions do not create their own headings. Unknown field paths remain in Run data instead of becoming operator labels. Browser action labels come from exact frozen declarations; gestures labelled only by the UI registry stay in Run data and are not shown. Values appear only through declared fields and existing frozen classification; legacy unbound gesture values remain explicitly unavailable. Captures join exact bundle, artifact, node, attempt and physical session metadata while their labels stay operator text. Within each displayed step, identical declared field labels and values render once at their first observation time; different values stay separate. Run data retains all source observations, and repeated-field captures remain visible.
 
-Selecting a run opens Logs beside Queue. No selection shows No run open; a run missing from the
+Selecting a run opens Logs beside Queue. An explicit step link takes priority. Otherwise, Logs
+opens at the latest unanswered decision with available choices. This initial scroll leaves focus
+alone and does not repeat when the log refreshes. No selection shows No run open. A run missing from the
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
