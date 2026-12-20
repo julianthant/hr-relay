@@ -30,6 +30,7 @@ export class AuthorityWriterBusyError extends CatalogedError<"DATABASE_WRITER_UN
 }
 
 export class RunUnreadableError extends CatalogedError<"RUN_UNREADABLE"> {
+  static readonly #identities = new WeakSet<RunRecord>();
   readonly #queueRecord: RunRecord | undefined;
 
   constructor(record?: RunRecord) {
@@ -38,9 +39,14 @@ export class RunUnreadableError extends CatalogedError<"RUN_UNREADABLE"> {
     this.name = "RunUnreadableError";
   }
 
+  static isUnreadableIdentity(run: RunRecord): boolean {
+    return RunUnreadableError.#identities.has(run);
+  }
+
   queueRecord(runId: string): RunRecord {
     const run = this.#queueRecord;
     if (!run || run.envelope.runId !== runId || run.lifecycle.state !== "terminal" || run.envelope.parent !== undefined) throw this;
+    RunUnreadableError.#identities.add(run);
     return run;
   }
 }

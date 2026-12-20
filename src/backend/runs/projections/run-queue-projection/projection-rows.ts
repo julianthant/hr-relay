@@ -12,6 +12,7 @@ import { interruptTransition, pendingInterruptOf } from "../../../../rules/runs/
 import { panelKindOf } from "../../../../rules/runs/run-status.js";
 import { workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
+import { RunUnreadableError } from "../../../storage/sqlite/authority-errors.js";
 import { queueRowActions } from "../queue-row-actions.js";
 import { PROTECTED_DISPLAY_NAME_REASON, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
@@ -333,7 +334,7 @@ export function projectQueueRow(input: QueueRowInput): Readonly<{
   warningVerdict: WarningVerdict;
 }> {
   const { run, read } = input;
-  if (read.unreadable.has(run)) return unreadableRow(input);
+  if (RunUnreadableError.isUnreadableIdentity(run)) return unreadableRow(input);
   const row = prepareRow(input);
   const base = {
     ...rowIdentity(input, row),

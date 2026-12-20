@@ -36,7 +36,6 @@ export function servedWorkflowId(descriptors: RowReadSource["descriptors"], work
 export type { QueueRowRead };
 
 class QueueRowRead {
-  readonly unreadable = new WeakSet<RunRecord>();
   readonly #runs: Map<string, RunRecord>;
   readonly #parents: Map<string, QueueParent | null>;
   readonly #links = new Map<string, LinkedRunView>();
@@ -95,7 +94,6 @@ class QueueRowRead {
       if (run === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
       return run;
     }, identity: run => {
-      this.unreadable.add(run);
       this.rememberRun(run);
       return run;
     } });
