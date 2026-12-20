@@ -152,7 +152,10 @@ describe("served sign-up Finish", () => {
     try {
       restarted = true;
       await act(async () => { await assert.rejects(client.bootstrap()); });
-      await vi.waitFor(() => { assert.equal(reopens, 1); assert.ok(document.querySelector(".dashboard-shell")); });
+      await vi.waitFor(() => {
+        assert.equal(reopens, 1);
+        assert.ok(document.querySelector(".dashboard-shell"));
+      });
       await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Start run"]')?.click(); });
       const dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
       const draft = dialog.querySelector<HTMLTextAreaElement | HTMLInputElement>('[aria-label="Input"] textarea, [aria-label="Input"] input:not([type="checkbox"])');
@@ -166,7 +169,9 @@ describe("served sign-up Finish", () => {
       assert.equal(draft.value, "10873698"); assert.equal(reads, 2);
       invalidateFresh = true;
       await act(async () => { await assert.rejects(client.bootstrap()); });
-      assert.equal(reads, 3); assert.equal(draft.isConnected, false); assert.equal(reopens, 1);
+      assert.equal(reads, 3);
+      assert.equal(draft.isConnected, false);
+      assert.equal(reopens, 1);
     } finally { old.resolve(stale()); publicRead.resolve(Response.json(active(2))); await pending; }
   });
 
@@ -176,7 +181,10 @@ describe("served sign-up Finish", () => {
     const active = { state: "active" as const, profileId: "00000000-0000-4000-8000-000000000002", duoState: "ready" as const, epoch: 1 };
     const live = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async url => {
       const path = new URL(url).pathname;
-      if (path.endsWith("/state")) { if (restarted && reopens === 0) reopens++; return Response.json({ ...active, epoch: 1 + reopens }); }
+      if (path.endsWith("/state")) {
+        if (restarted && reopens === 0) reopens++;
+        return Response.json({ ...active, epoch: 1 + reopens });
+      }
       if (path.endsWith("/bootstrap")) {
         if (restarted && reopens === 0) { refusedReads++; return Response.json({ state: "refused", code: "PROFILE_SESSION_STALE" }, { status: 401 }); }
         return Response.json(APP_BOOTSTRAP);
@@ -190,7 +198,8 @@ describe("served sign-up Finish", () => {
     restarted = true;
     await act(async () => { await assert.rejects(client.bootstrap()); });
     await vi.waitFor(() => {
-      assert.equal(reopens, 1); assert.ok(document.querySelector(".dashboard-shell"));
+      assert.equal(reopens, 1);
+      assert.ok(document.querySelector(".dashboard-shell"));
       assert.equal(document.querySelector(".hub-onboarding") === null, true);
     });
     assert.equal(refusedReads, 1);

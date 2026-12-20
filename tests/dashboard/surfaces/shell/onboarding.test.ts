@@ -39,7 +39,10 @@ it("focuses the first missing setup field and locks one four-field submission un
     assert.equal(document.activeElement, form.elements.namedItem("firstName"));
     assert.equal(form.querySelectorAll('[aria-invalid="true"]').length, 4);
     await typeSignup(host, Object.entries(details));
-    await act(async () => { form.requestSubmit(); form.requestSubmit(); });
+    await act(async () => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
     assert.deepEqual(requests, [details]);
     assert.equal(form.querySelector("button[type=submit]")?.getAttribute("aria-busy"), "true");
     await act(async () => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
@@ -80,6 +83,7 @@ it("cancels sign-up from its footer only after confirmation and never repeats an
     await act(async () => cancel.click());
     assert.equal(cancellations, 1);
     assert.equal(host.querySelector('[role="alert"]')?.textContent, "No reply from Relay. Reload the page to check.");
+    await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('[role="alert"]'), true));
     const reopen = button(host.querySelector("footer")!, "Reopen"); assert.equal(reopen.disabled, true);
     for (const unproved of [{ ...port, readRevision: 2, unavailable: true }, { ...port, readRevision: 2, onboarding: { ...onboarding, profileId: "00000000-0000-4000-8000-000000000003" } }]) {
       await act(async () => root.render(createElement(Onboarding, { port: unproved, step: "duo", onStep() { assert.fail("cannot navigate"); }, onDashboard() { assert.fail("cannot finish"); } })));

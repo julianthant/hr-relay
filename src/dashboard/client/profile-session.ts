@@ -11,7 +11,7 @@ type ActivationReply = Readonly<{ path: string; request: Activation; predecessor
 const staleSession = (): PublicProfileState => ({ state: "refused", code: "PROFILE_SESSION_STALE" });
 
 export class ProfileSession {
-  private readonly credentials: ProfileCredentials;
+  protected readonly credentials: ProfileCredentials;
   private readonly listeners = new Set<Readonly<{ listener: () => void }>>();
   private authority: ProfileAuthority | undefined;
   private activation: Activation = { pending: false };
@@ -67,7 +67,7 @@ export class ProfileSession {
     }, signal);
   }
 
-  async activate(transport: DashboardTransport, path: string, init: RequestInit): Promise<PublicProfileState> {
+  async activate(transport: DashboardTransport, path: string, init: RequestInit, serialize = false): Promise<PublicProfileState> {
     const request: Activation = { pending: true };
     this.activation = request;
     const dispatch = async (): Promise<PublicProfileState> => {
@@ -76,9 +76,9 @@ export class ProfileSession {
       const response = await transport.requestJsonResponse(path, init);
       const state = parseProfileState(response.body);
       const settle = (): PublicProfileState => this.accept({ path, request, predecessor, state, headers: response.headers });
-      return this.credentials.withProofLock(settle);
+      return serialize ? settle() : this.credentials.withProofLock(settle);
     };
-    try { return await dispatch(); }
+    try { return await (serialize ? this.credentials.withProofLock(dispatch) : dispatch()); }
     finally { request.pending = false; }
   }
 

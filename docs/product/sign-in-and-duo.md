@@ -7,6 +7,9 @@ How Relay opens, how it signs in to university systems, and how Fast Duo answers
 One person uses each installation. In **Set up Relay**, I enter my first and last name and my
 UCPath username and password. I then enroll a Duo security key and open the dashboard.
 
+If Relay does not reply to **Finish setup** or **Cancel setup**, focus moves to the recovery
+instructions. Both actions stay disabled. I reload the page to check what happened.
+
 Relay opens my workspace when it starts, without asking for an email or password. My operating
 system login is the only gate. If more than one person is set up in the installation, Relay refuses
 to open and says how many.

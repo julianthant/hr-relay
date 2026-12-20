@@ -62,6 +62,7 @@ export function useCancellation(port: ServedOnboardingPort) {
   const currentDraft = useRef(draft?.operationId);
   currentDraft.current = draft?.operationId;
   const inFlight = useRef(false);
+  const recovery = useRef<HTMLParagraphElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const unknown = useRef<UnknownCancellation | undefined>(undefined);
   const [target, setTarget] = useState<{ next: FormStep; operationId: string | undefined; authority: object }>();
@@ -70,7 +71,7 @@ export function useCancellation(port: ServedOnboardingPort) {
   currentAuthority.current = authority;
   const open = target !== undefined && target.operationId === draft?.operationId && target.authority === authority;
   if (!open && target !== undefined) setTarget(undefined);
-  return { inFlight, unknown, trigger, open, target,
+  return { inFlight, unknown, recovery, trigger, open, target,
     replaced: (current: () => boolean) => currentAuthority.current !== authority || !current() && currentDraft.current !== undefined,
     dismiss: () => setTarget(undefined),
     request: (next: FormStep, element: Element | null = document.activeElement) => {
@@ -79,13 +80,14 @@ export function useCancellation(port: ServedOnboardingPort) {
     } };
 }
 
-export function useOnboardingFocus(step: OnboardingStep, submitting: boolean, error: string | undefined) {
+export function useOnboardingFocus(step: OnboardingStep, { submitting, completionUnknown }: Submission, error: string | undefined, { recovery }: Cancellation) {
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => { heading.current?.focus(); }, [step]);
   useEffect(() => {
-    if (error && !submitting && document.activeElement === document.body) form.current?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
-  }, [error, submitting]);
+    if (completionUnknown) recovery.current?.focus();
+    else if (error && !submitting && document.activeElement === document.body) form.current?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
+  }, [error, submitting, completionUnknown, recovery]);
   return { heading, form };
 }
 

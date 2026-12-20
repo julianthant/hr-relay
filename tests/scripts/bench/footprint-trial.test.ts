@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
 
-vi.mock("../../../scripts/profiles/copy-signin.js", () => ({ operatorCredentials: () => ({}), resumeKey: "fixture" }));
+vi.mock("../../../scripts/profiles/copy-signin.js", () => ({ resumeKey: "fixture" }));
 vi.mock("../../../src/backend/app/bootstrap/secure-env-bootstrap.js", () => ({ SHUTDOWN_BACKUP_WAIT_MS: 1000 }));
 const stopBrowser = vi.fn<(timeout: number, force: boolean) => Promise<void>>();
 const fork = vi.fn<() => EventEmitter>();
@@ -16,8 +16,7 @@ vi.mock("../../../src/backend/runtime/browser/native-browser.js", () => ({ DEFAU
 } }));
 vi.mock("../../../src/dashboard/client/index.js", () => ({
   createDashboardClient: ({ fetchImpl }: { fetchImpl: (url: string) => Promise<Response> }) => ({
-    readProfileSession: () => ({ state: "signed-out" }),
-    async signInProfile() {
+    async readProfileSession() {
       await fetchImpl("http://127.0.0.1:1234/session");
       return { state: "active", profileId: "fixture", duoState: "ready" };
     },

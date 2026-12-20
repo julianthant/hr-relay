@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 import type { ProfileOnboardingBrowser, ProfileOnboardingMethodState, PublicProfileState } from "../../../../../../src/models/profiles/public-profile.js";
 import { ErrorCodeSchema } from "../../../../../../src/rules/identity/ids.js";
+import { BootFailureNotice } from "../../../../../../src/dashboard/app/dashboard-screen.js";
+import { operatorFailureSentence } from "../../../../../../src/models/failures/error-catalog.js";
 import { TooltipProvider } from "../../../../../../src/dashboard/ds/ui.js";
 import { Onboarding } from "../../../../../../src/dashboard/surfaces/shell/onboarding.js";
 import { OnboardingSetup } from "../../../../../../src/dashboard/surfaces/shell/onboarding-setup.js";
@@ -42,6 +44,10 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
   if (scene.confirm === true) await page.getByRole("button", { name: "Add this device" }).click();
   if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel setup") return;
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" });
+  if (scene.noReply) {
+    await page.locator('[role="alert"]:focus').waitFor();
+    return;
+  }
   if (pressedInDialog) {
     const trigger = page.getByRole("button", { name: /^(Cancel setup|Cancelling…)$/u });
     const target = await trigger.isDisabled() ? page.getByRole("heading", { name: "Set up Duo", exact: true }) : trigger;
@@ -68,12 +74,18 @@ const STEP = {
   ready: scene("Setup finished, ready for the dashboard", { step: "ready", draft: duoDraft("complete") }),
 } satisfies Record<OnboardingStep, Story>;
 
+function startupFailure(title: string): Story {
+  return { title, ready: '[data-start-failure-cause]', render: () => <div data-app-root="" data-demo-theme="dark">
+    <BootFailureNotice reason={operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE")} />
+  </div> };
+}
+
 const SESSION = {
   "signed-out": scene("Signed out of a machine with no profile", { step: "setup", session: { state: "signed-out", signUpRequired: true } }),
-  error: scene("The session could not be read", { step: "setup", session: { state: "error", code: ErrorCodeSchema.parse("PROFILE_AUTHORITY_UNAVAILABLE") } }),
+  error: startupFailure("The session could not be read"),
   cancelling: scene("A log out still settling", { step: "setup", session: { state: "cancelling", operationId: OPERATION } }),
   onboarding: scene("Setup part way through Duo", { step: "duo", draft: duoDraft("pending"), session: duoDraft("pending") }),
-  refused: scene("A setup request the session refused", { step: "setup", session: { state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" } }),
+  refused: startupFailure("Initial profile read refused"),
 } satisfies Record<SessionState, Story>;
 
 type SignInProblem = "authority-unavailable" | "logout-blocked" | "logout-incomplete" | "browser-closure-unproved" | "setup-refused" | "field-errors";

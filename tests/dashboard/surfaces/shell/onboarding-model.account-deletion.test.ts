@@ -82,7 +82,8 @@ for (const replacement of ["client", "epoch", "unmount"] as const) it(`ignores a
     const next = clientFor(active(2), async () => Response.json({ state: "signed-out" }));
     await h.render(next.client);
   } else if (replacement === "epoch") {
-    await h.render(f.client, false); await h.render(f.client, true);
+    await h.render(f.client, false);
+    await h.render(f.client, true);
   } else await h.close();
   await act(async () => { response.resolve(Response.json({ state: "signed-out", signUpRequired: true })); await pending; await oldDelete(); });
   assert.equal(f.deletes().length, 1);
@@ -121,7 +122,8 @@ it("rejects an old confirmation after the same session loses Duo readiness", asy
   const unready = PublicProfileStateSchema.parse({ ...active(), duoState: "not-set-up" });
   const f = clientFor(active(), async () => Response.json({ state: "signed-out" }), unready), h = await mount(f.client);
   const previousDelete = h.session().deleteAccount;
-  await h.render(f.client, false); await h.render(f.client, true);
+  await h.render(f.client, false);
+  await h.render(f.client, true);
   assert.deepEqual(h.session().state, unready);
   await act(async () => previousDelete());
   assert.equal(f.deletes().length, 0);

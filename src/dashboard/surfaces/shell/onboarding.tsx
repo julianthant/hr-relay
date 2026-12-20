@@ -28,7 +28,7 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
   const messages = useSignInMessages(problem, signInProblem);
   const submission = useSubmission(draft?.operationId, messages);
   const cancellation = useCancellation(port);
-  const focus = useOnboardingFocus(step, submission.submitting, messages.formError);
+  const focus = useOnboardingFocus(step, submission, messages.formError, cancellation);
   const form = useCredentialForm(step, signInProblem, submission, messages);
   const duo = useDuoWindow(step, port);
   if ((step === "duo" || step === "ready") && !detailsDone || step === "ready" && !keyAdded) return <InaccessibleOnboarding onStart={() => onStep("setup")} />;

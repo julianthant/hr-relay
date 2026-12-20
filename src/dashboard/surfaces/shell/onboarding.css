@@ -23,6 +23,7 @@
 .hub-onboarding .auth-form { display:flex; flex-direction:column; gap:var(--ds-space-loose); }
 .hub-onboarding .name-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--ds-space-cozy); }
 .hub-onboarding .form-error { color:var(--ui-danger); font-size:var(--ds-text-body); line-height:1.5; }
+.hub-onboarding .form-error:focus-visible { outline:2px solid var(--ds-accent); outline-offset:4px; }
 .hub-onboarding .form-error:empty { display:none; }
 .hub-onboarding .icon { width:16px; height:16px; flex:none; stroke-width:1.8; }
 .hub-onboarding .method-list { list-style:none; margin:0; padding:0; border:1px solid var(--ui-stroke); border-radius:var(--ds-radius-lg); background:var(--ui-panel); }

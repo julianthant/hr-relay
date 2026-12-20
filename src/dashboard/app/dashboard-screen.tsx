@@ -18,6 +18,10 @@ type DashboardScreenProps = Omit<WorkspaceInput, "profile" | "boot"> & Readonly<
 function BootFailure({ session: { startupFailure, bootstrap } }: { session: DashboardSession }) {
   const code = bootstrap.state === "failed" ? bootstrap.error.code : undefined;
   const reason = startupFailure ?? (code === undefined ? UNSERVED_START_FAILURE : operatorFailureSentence(code));
+  return <BootFailureNotice reason={reason} />;
+}
+
+export function BootFailureNotice({ reason }: { reason: string }) {
   return (
     <main
       data-mock-ready="failed"

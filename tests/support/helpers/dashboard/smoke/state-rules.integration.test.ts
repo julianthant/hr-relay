@@ -183,3 +183,15 @@ it("uses a scene control until a finished-state message is declared", () => {
   assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/step/setup").ready, 'button:has-text("Continue")');
   assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/action/creating-profile").ready, 'text="Setting up…"');
 });
+
+it("advances the setup story clock by the declared milliseconds", async () => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    window.setTimeout(() => { document.title = "advanced"; }, 10000);
+  });
+  const story = storyOf(SIGN_IN_STORIES, "sign-in/action/opening-slow");
+  assert.ok(story.play);
+  assert.equal(story.clock, true);
+  await story.play(page);
+  assert.equal(await page.title(), "advanced");
+});

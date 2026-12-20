@@ -13,7 +13,7 @@ import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admissi
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { withOperationProof } from "../../../src/backend/storage/configuration/credential-safe-file.js";
 import { createProfileVerifiers } from "../../../src/backend/storage/configuration/verifier-store.js";
-import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { privateProfileRoutes } from "../../../scripts/profiles/private-profile-routes.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight-seams.js";
@@ -22,12 +22,12 @@ export const scenarioProbePath = fileURLToPath(import.meta.url);
 const now = new Date("2026-11-24T20:00:00.000Z");
 
 async function readProfile(origin: string, proof: string) {
-  const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
+  const client = privateProfileRoutes({ baseUrl: origin, async fetchImpl(url, init) {
     const headers = new Headers(init?.headers);
     if (new URL(url).pathname === "/api/v1/profile/resume") headers.set("x-relay-resume", proof);
     return fetch(url, { ...init, headers });
   } });
-  if ((await client.resumeProfile()).state !== "active") throw new Error("scenario profile did not resume");
+  if ((await client.resume()).state !== "active") throw new Error("scenario profile did not resume");
   const day = await client.dashboardDay(searchPartitionDay(now));
   const workbooks = await client.workbookCatalog();
   assert.ok(client.assistantHistory !== undefined && client.assistantConversation !== undefined);

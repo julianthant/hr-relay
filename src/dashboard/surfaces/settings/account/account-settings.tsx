@@ -22,7 +22,13 @@ export interface AccountValues {
   readonly lastSignedInAt: string;
   readonly username?: string | undefined;
 }
-export interface AccountPage { readonly values: AccountValues; readonly duoKeys?: DuoKeysPort; readonly onDuoSetup?: () => Promise<string | undefined>; readonly details: (request: ProfileDetailsChangeRequest) => Promise<ProfileDetailsChangeResult>; readonly readAccount?: (signal?: AbortSignal) => Promise<AccountValues | undefined> }
+export interface AccountPage {
+  readonly values: AccountValues;
+  readonly duoKeys?: DuoKeysPort;
+  readonly onDuoSetup?: () => Promise<string | undefined>;
+  readonly details: (request: ProfileDetailsChangeRequest) => Promise<ProfileDetailsChangeResult>;
+  readonly readAccount?: (signal?: AbortSignal) => Promise<AccountValues | undefined>;
+}
 export type ProfileDetailsChangeRequest = z.infer<typeof ProfileDetailsChangeRequestSchema>;
 export type ProfileDetailsChangeResult = z.infer<typeof ProfileDetailsChangeResultSchema>;
 

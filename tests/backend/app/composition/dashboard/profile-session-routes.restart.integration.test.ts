@@ -6,7 +6,7 @@ import { it } from "vitest";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/profile-session-routes.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { privateProfileRoutes } from "../../../../../scripts/profiles/private-profile-routes.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
@@ -119,7 +119,7 @@ it("traces the no-password restart sequence across two checkouts without clearin
   }
   let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   let origin = "", port = 0, spawns = 0;
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+  const client = privateProfileRoutes({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     return fetch(`${origin}${new URL(url).pathname}`, { ...init, headers: { ...init?.headers, origin } });
   } });
   const trace = (step: string) => {
@@ -149,12 +149,12 @@ it("traces the no-password restart sequence across two checkouts without clearin
       port = app.port; origin = `http://127.0.0.1:${port}`;
       trace(`start ${index + 1}`);
       if (index === 0) {
-        assert.equal((await client.readProfileSession()).state, "active");
-        assert.deepEqual(await client.resumeProfile(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
-        assert.equal((await client.signInProfile({ email: fields.email, password: fields.password })).state, "active");
+        assert.equal((await privateProfileRoutes({ baseUrl: origin }).readProfileSession()).state, "active");
+        assert.deepEqual(await client.resume(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
+        assert.equal((await client.signIn({ email: fields.email, password: fields.password })).state, "active");
       } else {
         assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-        assert.equal((await client.resumeProfile()).state, "active");
+        assert.equal((await client.resume()).state, "active");
       }
       await client.bootstrap();
       assert.equal(spawns, 0);
@@ -178,7 +178,7 @@ it.each(["logout", "delete-account"] as const)("only explicit %s ends a session 
   let repoRoot = f.workspace;
   let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   let origin = "", port = 0, credential: string | undefined, spawns = 0;
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+  const client = privateProfileRoutes({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const headers = new Headers(init?.headers);
     headers.set("origin", origin);
     if (credential === undefined) headers.delete("x-relay-session");
@@ -195,13 +195,13 @@ it.each(["logout", "delete-account"] as const)("only explicit %s ends a session 
   };
   try {
     app = await start();
-    const first = await client.signInProfile({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+    const first = await client.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
     assert.equal(first.state, "active"); if (first.state !== "active") throw new Error("actual initial sign-in required");
     await client.bootstrap(); assert.ok(credential); const oldCredential = credential;
     credential = undefined;
     await client.bootstrap();
     assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-    assert.deepEqual(await client.resumeProfile(), first);
+    assert.deepEqual(await client.resume(), first);
     await client.bootstrap();
     await app?.stop(); app = undefined;
     machine = acquireEntrypointAdmission(f.workspace, mode, f.lifetime);
@@ -210,7 +210,7 @@ it.each(["logout", "delete-account"] as const)("only explicit %s ends a session 
     credential = undefined;
     await assert.rejects(client.bootstrap());
     assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-    const resumed = await client.resumeProfile();
+    const resumed = await client.resume();
     assert.equal(resumed.state, "active"); if (resumed.state !== "active") throw new Error("current resume authority required");
     assert.equal(resumed.profileId, first.profileId); assert.ok(resumed.epoch > first.epoch); assert.notEqual(credential, oldCredential);
     await client.bootstrap();
@@ -228,13 +228,13 @@ it.each(["logout", "delete-account"] as const)("only explicit %s ends a session 
     repoRoot = f.workspace;
     app = await start(); credential = undefined;
     assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-    const final = await client.resumeProfile();
+    const final = await client.resume();
     assert.equal(final.state, "active"); if (final.state !== "active") throw new Error("final resume required");
     await client.bootstrap();
     assert.ok(credential); const browserA = credential;
     credential = undefined;
     assert.deepEqual(await client.readProfileSession(), { state: "signed-out", signUpRequired: false, resumable: true });
-    assert.deepEqual(await client.resumeProfile(), final);
+    assert.deepEqual(await client.resume(), final);
     assert.ok(credential); const browserB = credential;
     const browsers = [browserA, browserB];
     assert.deepEqual(await Promise.all(browsers.map(async browserCredential =>
@@ -259,7 +259,7 @@ it.each(["logout", "delete-account"] as const)("only explicit %s ends a session 
     assert.deepEqual(await Promise.all(browsers.map(async browserCredential =>
       (await fetch(`${origin}/api/v1/bootstrap`, { headers: { "x-relay-session": browserCredential } })).status)), [401, 401]);
     assert.equal((await client.readProfileSession()).state, "signed-out");
-    assert.deepEqual(await client.resumeProfile(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
+    assert.deepEqual(await client.resume(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
     await assert.rejects(client.bootstrap());
   } finally { await app?.stop(); await f.close(); }
 });

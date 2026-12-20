@@ -63,12 +63,14 @@ it("ignores superseded session reads and login settlements after logout or unmou
     await act(async () => { login = session.port.submit(details); });
     await act(async () => { logout = session.logout(); });
     await act(async () => { replies[2](Response.json({ state: "signed-out" })); await logout; });
-    await act(async () => { replies[1](Response.json({ state: "refused", code: "PROFILE_ALREADY_SET_UP" })); await assert.rejects(login);
+    await act(async () => { replies[1](Response.json({ state: "refused", code: "PROFILE_ALREADY_SET_UP" }));
+      await assert.rejects(login);
       replies[0](Response.json({ state: "cancelling", operationId: "00000000-0000-4000-8000-000000000001" })); });
     assert.deepEqual(session.state, { state: "signed-out" });
     await act(async () => { login = session.port.submit(details); });
     await act(async () => root.unmount());
-    await act(async () => { replies[3](Response.json({ state: "refused", code: "PROFILE_ALREADY_SET_UP" })); await assert.rejects(login); });
+    await act(async () => { replies[3](Response.json({ state: "refused", code: "PROFILE_ALREADY_SET_UP" }));
+      await assert.rejects(login); });
     assert.deepEqual(session.state, { state: "signed-out" });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });

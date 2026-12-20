@@ -15,8 +15,8 @@ export function BusyButton({ busy, children, ...button }: ComponentProps<typeof 
   return <Button variant="primary" size="lg" type="button" aria-busy={busy || undefined} {...button}>{busy && SPINNER}{children}</Button>;
 }
 
-function FormError({ children }: { children: ReactNode }) {
-  return <p className="form-error" role="alert">{children}</p>;
+function FormError({ children, recovery }: { children: ReactNode; recovery?: RefObject<HTMLParagraphElement | null> | undefined }) {
+  return <p ref={recovery} tabIndex={recovery ? -1 : undefined} className="form-error" role="alert">{children}</p>;
 }
 
 export function InaccessibleOnboarding({ onStart }: { onStart: () => void }) {
@@ -129,7 +129,8 @@ export function DuoStep(props: DuoStepProps) {
   return <>
     <ul className="method-list" aria-label="Duo methods"><li><span className="method-name"><KeyRound className="icon" aria-hidden />Security key</span><DuoMethodPill state={draft?.methods.key.state ?? "idle"} /></li></ul>
     <p className="sr-only" role="status">{duoSummary({ key: keyAdded }, draft)}</p>
-    {error && setupWindow?.state !== "failed" && !port.unavailable && <FormError>{error}</FormError>}
+    {error && (submission.completionUnknown || setupWindow?.state !== "failed" && !port.unavailable) &&
+      <FormError recovery={submission.completionUnknown ? cancellation.recovery : undefined}>{error}</FormError>}
     {setupWindow && <DuoWindowState duo={duo} setup={setupWindow} keyAdded={keyAdded} />}
     <footer className="actions">
       <BusyButton variant="ghost" busy={cancelling} disabled={submission.submitting || submission.completionUnknown || !draft || port.unavailable}
@@ -142,7 +143,7 @@ export function DuoStep(props: DuoStepProps) {
 export function ReadyStep({ page: { port, messages: { error }, submission: { submitting, completionUnknown } }, cancellation, onFinish }: DuoStepProps) {
   const finishing = submitting && !cancellation.inFlight.current;
   return <>
-    {error && <FormError>{error}</FormError>}
+    {error && <FormError recovery={completionUnknown ? cancellation.recovery : undefined}>{error}</FormError>}
     <ul className="ready-list">{["Your details saved", "Security key confirmed"].map(text => <li key={text}><Check className="icon" />{text}</li>)}</ul>
     <BusyButton className="self-start" busy={finishing} disabled={submitting || completionUnknown || port.unavailable} onClick={onFinish}>
       {finishing ? "Opening dashboard…" : "Go to dashboard"}
@@ -152,7 +153,7 @@ export function ReadyStep({ page: { port, messages: { error }, submission: { sub
 
 type CancelSignupProps = Readonly<{ cancellation: Cancellation; heading: RefObject<HTMLElement | null>; onConfirm: (next: FormStep) => void }>;
 
-export function CancelSignupDialog({ cancellation: { open, trigger, target, dismiss }, heading, onConfirm }: CancelSignupProps) {
+export function CancelSignupDialog({ cancellation: { open, trigger, recovery, target, dismiss }, heading, onConfirm }: CancelSignupProps) {
   const confirm = () => {
     if (!open || !target) return;
     dismiss();
@@ -162,7 +163,7 @@ export function CancelSignupDialog({ cancellation: { open, trigger, target, dism
     <DialogContent size="sm" title="Cancel setup?"
       description="Your unfinished profile and entered credentials are removed from this computer. Devices already added stay in Duo." onCloseAutoFocus={event => {
         event.preventDefault();
-        (trigger.current?.isConnected && !trigger.current.hasAttribute("disabled") ? trigger.current : heading.current)?.focus();
+        (recovery.current ?? (trigger.current?.isConnected && !trigger.current.hasAttribute("disabled") ? trigger.current : heading.current))?.focus();
       }}>
       <DialogFooter>
         <Button variant="secondary" autoFocus onClick={dismiss}>Keep setting up</Button>

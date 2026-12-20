@@ -19,7 +19,10 @@ it("hands a signed-in start to the dashboard without ever mounting the sign-in p
   const server = dashboardServer();
   const app = await start({
     "/api/v1/profile/state": () => Response.json(active),
-    "/api/v1/profile/resume": () => { resumes++; throw new Error("unexpected resume"); },
+    "/api/v1/profile/resume": () => {
+      resumes++;
+      throw new Error("unexpected resume");
+    },
   }, server);
   try {
     await vi.waitFor(() => assert.ok(app.host.querySelector(".dashboard-shell")));

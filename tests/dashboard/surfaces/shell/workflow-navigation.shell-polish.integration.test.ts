@@ -67,7 +67,8 @@ it("offers the details step from the deep-link page that asks for the details", 
   assert.equal(host.querySelector("h1")?.textContent, "Start with your details");
   const button = host.querySelector<HTMLButtonElement>("main button"); assert.ok(button);
   assert.equal(button.textContent, "Start with your details");
-  await act(async () => button.click()); assert.equal(step, "setup");
+  await act(async () => button.click());
+  assert.equal(step, "setup");
 });
 
 it("keeps three worker cards in one row that scrolls sideways from the keyboard", async () => {

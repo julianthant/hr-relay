@@ -130,7 +130,10 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
       value={<Button ref={trigger} variant="danger" disabled={presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase Relay data"}</Button>} />
     <Dialog open={confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} title="Erase Relay data" description="This permanently erases your runs, history, settings, saved UCPath credentials and Duo keys from this computer. Relay will open setup again. You can’t undo this." size="sm">
-        <DialogFooter><Button variant="secondary" autoFocus onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" onClick={() => { if (presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button></DialogFooter>
+        <DialogFooter>
+          <Button variant="secondary" autoFocus onClick={() => setConfirming(false)}>Cancel</Button>
+          <Button variant="danger" onClick={() => { if (presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   </FormGroup></BodySection>;

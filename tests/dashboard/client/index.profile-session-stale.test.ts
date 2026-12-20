@@ -111,7 +111,8 @@ it("does not let a delayed old public-state read replace successful resume autho
   const unsubscribe = client.subscribeProfileSessionStale(() => { observations++; });
   let pending: Promise<void> | undefined;
   try {
-    await client.readProfileSession(); pending = assert.rejects(client.bootstrap());
+    await client.readProfileSession();
+    pending = assert.rejects(client.bootstrap());
     publicRead.resolve(active(1)); await old;
     protectedRead.resolve(Response.json(refusal, { status: 401 })); await pending;
     assert.equal(observations, 1);

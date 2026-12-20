@@ -5,7 +5,7 @@ import type { DashboardComposeInput } from "../../../../../src/backend/app/compo
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
 import * as verifierStore from "../../../../../src/backend/storage/configuration/verifier-store.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { privateProfileRoutes } from "../../../../../scripts/profiles/private-profile-routes.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
@@ -135,7 +135,7 @@ function enrolledTabs(origin: string, proof: string, received: PromiseWithResolv
       },
     } } });
     try {
-      const client = createDashboardClient({ baseUrl: origin, fetchImpl: async (url, init) => {
+      const client = privateProfileRoutes({ baseUrl: origin, fetchImpl: async (url, init) => {
         const response = await fetch(url, init);
         if (holdResponse && url.endsWith("/resume")) {
           assert.equal(response.status, 200);
@@ -171,7 +171,7 @@ export async function verifyBrowserSettlement() {
     const resumable = { state: "signed-out", signUpRequired: false, resumable: true };
     assert.deepEqual(await first.client.readProfileSession(), resumable);
     assert.deepEqual(await discovered.client.readProfileSession(), resumable);
-    const mounting = first.client.resumeProfile();
+    const mounting = first.client.resume();
     pending.push(mounting);
     await Promise.race([received.promise, mounting.then(() => assert.fail("cold response was not held"))]);
     assert.equal(machine.readProfileRegistry().sessionGeneration, epoch + 1);
@@ -179,13 +179,13 @@ export async function verifyBrowserSettlement() {
     const discovery = arriving.client.readProfileSession();
     pending.push(discovery);
     await arriving.entered;
-    const joining = discovered.client.resumeProfile();
+    const joining = discovered.client.resume();
     pending.push(joining);
     release.resolve();
     assert.equal((await mounting).state, "active");
     assert.deepEqual(await discovery, resumable);
     assert.equal((await joining).state, "active");
-    assert.equal((await arriving.client.resumeProfile()).state, "active");
+    assert.equal((await arriving.client.resume()).state, "active");
     assert.equal(machine.readProfileRegistry().sessionGeneration, epoch + 1);
   } finally {
     release.resolve();

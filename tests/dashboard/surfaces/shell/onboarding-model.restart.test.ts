@@ -25,7 +25,8 @@ async function fixture(response: () => Response | Promise<Response> = () => Resp
   let session!: ReturnType<typeof usePublicProfileSession>;
   function Probe() { session = usePublicProfileSession(client, true); return createElement("output", null, session.state?.state); }
   await act(async () => root.render(createElement(Probe)));
-  return { client, session: () => session, remount: () => act(async () => root.render(createElement(Probe, { key: "fresh" }))), reads: () => reads, resumes: () => requests.filter(path => path.endsWith("/resume")).length, requests: () => requests,
+  return { client, session: () => session, remount: () => act(async () => root.render(createElement(Probe, { key: "fresh" }))),
+    reads: () => reads, resumes: () => requests.filter(path => path.endsWith("/resume")).length, requests: () => requests,
     next(read: () => Promise<PublicProfileState>) { current = read; },
     reject: () => act(async () => { await assert.rejects(client.bootstrap()); }),
     async close() { await act(async () => root.unmount()); host.remove(); } };
@@ -64,7 +65,8 @@ it("joins concurrent stale replies and ignores the refresh after a newer sign-in
     assert.equal(f.reads(), 2);
     assert.equal(f.session().state, undefined); assert.equal(f.session().failure, false);
     f.next(async () => active(3));
-    await f.remount(); assert.equal(f.reads(), 3);
+    await f.remount();
+    assert.equal(f.reads(), 3);
     await act(async () => { reply.resolve({ state: "signed-out", resumable: true }); });
     assert.deepEqual(f.session().state, active(3));
   } finally { reply.resolve({ state: "signed-out" }); await f.close(); }
@@ -98,7 +100,8 @@ it("ignores an old protected 401 released after successful recovery while a new 
     await f.reject();
     assert.equal(f.reads(), 3); assert.equal(f.session().state, undefined);
     await act(async () => { publicResponse.resolve({ state: "signed-out", resumable: true }); });
-    assert.equal(requests, 3); assert.equal(f.resumes(), 0);
+    assert.equal(requests, 3);
+    assert.equal(f.resumes(), 0);
   } finally {
     oldResponse.resolve(stale()); publicResponse.resolve({ state: "signed-out" }); await oldFailure; await f.close();
   }

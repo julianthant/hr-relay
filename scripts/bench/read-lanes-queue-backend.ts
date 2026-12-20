@@ -6,17 +6,14 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const BACKEND_TIMEOUT_MS = 660_000;
 
 async function signIn(origin: string, profileId: string): Promise<string> {
-  const [{ createDashboardClient }, { operatorCredentials }] = await Promise.all([import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js")]);
+  const { createDashboardClient } = await import("../../src/dashboard/client/index.js");
   let session: string | undefined;
   const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
     const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     if (response.ok) session = response.headers.get("x-relay-session") ?? session;
     return response;
   } });
-  const state = await client.readProfileSession();
-  if (state.state !== "active" && (state.state !== "signed-out" || state.signUpRequired === true || state.logoutIncomplete === true)) throw new Error("read-lanes-g4-admission-session-refused");
-  const credentials = operatorCredentials();
-  const active = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });
+  const active = await client.readProfileSession();
   if (active.state !== "active" || active.profileId !== profileId || active.duoState !== "ready") throw new Error("read-lanes-g4-admission-sign-in-refused");
   if (session === undefined) throw new Error("read-lanes-g4-admission-session-missing");
   return session;
