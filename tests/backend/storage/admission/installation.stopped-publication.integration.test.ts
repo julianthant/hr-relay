@@ -78,22 +78,71 @@ it.each(["profile-pepper", "profile-verifiers.json"] as const)("cold-resumes aft
   for (const name of ["profile-pepper", "profile-verifiers.json"]) assert.equal(existsSync(join(f.machine, name)), false);
 });
 
-it("inventories marker 5 signup evidence with its email key and refuses the pending operation by name", async () => {
+it.each(["personal", "workspace", "witnessed workspace"] as const)("preserves marker 10 %s setup evidence across two cold refusals", async kind => {
   const f = await cold(true), directory = join(f.machine, "operations");
   const [name] = readdirSync(directory);
   assert.ok(name);
-  const path = join(directory, name), operation = { ...read(path), emailKey: "a".repeat(64) };
+  const path = join(directory, name), draft = SignUpOperationSchema.parse(read(path));
+  const { firstName, lastName, onboarding, ...base } = draft;
+  const operation = kind === "personal" ? { ...base, firstName, lastName, onboarding, emailKey: "a".repeat(64),
+    relay: { email: "fixture@example.invalid", salt: "b".repeat(32), passwordVerifier: "c".repeat(64) } }
+    : { ...base, workspace: true, emailKey: null };
+  const prior = { ...f.prior, operations: [] };
+  const files = [path, f.witness, f.registry, f.marker, join(f.machine, "profile-pepper"), join(f.machine, "profile-verifiers.json")];
+  write(path, operation);
+  if (kind === "witnessed workspace") {
+    write(f.witness, { ...prior, operations: [{ operationId: draft.operationId, digest: digest(operation) }] });
+  } else {
+    write(f.witness, prior);
+    write(f.publication, { schemaVersion: 1, kind: "profile", installationId: f.current.installationId,
+      prior, document: f.document, operation: { kind: "write", operation } });
+    files.push(f.publication);
+  }
+  const before = files.map(file => readFileSync(file));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(f.start(), kind === "personal" ? /profile-login-upgrade-personal-signup-pending/u : /profile-login-upgrade-publication-invalid/u);
+    assert.deepEqual(files.map(file => readFileSync(file)), before);
+    assert.deepEqual(readdirSync(directory), [name]);
+    assert.equal(existsSync(f.publication), kind !== "witnessed workspace");
+    assert.equal(existsSync(f.intent), false);
+    assert.equal(existsSync(join(f.machine, "authority-seal-key")), false);
+  }
+});
+
+it.each(["initial", "touch", "changed", "version-2"] as const)("checks marker 5 signup evidence at the %s boundary", async boundary => {
+  const f = await cold(true), directory = join(f.machine, "operations");
+  const [name] = readdirSync(directory);
+  assert.ok(name);
+  const path = join(directory, name), draft = SignUpOperationSchema.parse(read(path));
+  const { credentials, onboarding, ...fields } = draft;
+  assert.ok(onboarding);
+  const attempt = { attemptId: randomUUID(), generation: 1, method: "touch", expiresAt: draft.createdAt, state: "complete",
+    ceremony: { credentialId: "fixture", requestId: "fixture", mechanism: "native-platform", softwareInterceptionDisabled: true } };
+  const operation = boundary === "version-2" ? { ...draft, emailKey: "a".repeat(64) } : {
+    ...fields, schemaVersion: 1, emailKey: "a".repeat(64),
+    credentialInitialization: { mode: "initial", keyId: credentials.keyId, phase: "admitted" },
+    onboarding: { ...onboarding, duo: { state: "never-initialized", profileId: draft.profileId, revision: 0 },
+      attempts: boundary === "initial" ? [] : [attempt] },
+  };
   const document = { ...f.document, schemaVersion: 3 };
   write(path, operation);
   write(f.marker, { schemaVersion: 5 });
   write(f.registry, document);
   write(f.witness, { ...f.prior, schemaVersion: 4, digest: digest(document), erasures: [], duo: [], completedRestores: [],
     operations: [{ operationId: name.slice(0, -5), digest: digest(operation) }] });
+  const observed = boundary === "changed" ? { ...operation, commandId: randomUUID() } : operation;
+  if (boundary === "changed") write(path, observed);
   rmSync(join(f.machine, "browser-roots.json"));
   rmSync(join(f.machine, "credential-operations"), { recursive: true, force: true });
   mkdirSync(join(f.machine, "duo-credentials"), { recursive: true, mode: 0o700 });
-  await assert.rejects(f.start(true), /profile-control-upgrade-operation-pending/u);
-  assert.deepEqual(read(path), operation);
+  const files = [path, f.witness, f.registry, f.marker, join(f.machine, "profile-pepper"), join(f.machine, "profile-verifiers.json")];
+  const before = files.map(file => readFileSync(file));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(f.start(true), boundary === "changed" ? /profile-control-upgrade-prior-mismatch/u : /profile-control-upgrade-operation-pending/u);
+    assert.deepEqual(files.map(file => readFileSync(file)), before);
+    assert.equal(existsSync(f.intent), false);
+  }
+  assert.deepEqual(read(path), observed);
   assert.deepEqual(read(f.marker), { schemaVersion: 5 });
 });
 
@@ -113,6 +162,11 @@ it("settles a captured marker 10 draft abort without creating a personal workspa
   assert.equal(existsSync(path), false);
   assert.equal(existsSync(f.publication), false);
   assert.deepEqual(read(f.registry), f.current);
+  const once = [f.registry, f.witness, f.marker].map(file => readFileSync(file));
+  await f.start();
+  assert.deepEqual([f.registry, f.witness, f.marker].map(file => readFileSync(file)), once);
+  assert.equal(existsSync(path), false);
+  assert.equal(existsSync(f.publication), false);
 });
 
 it("preserves an erased credential head across marker 10 operation publication and restart", async () => {

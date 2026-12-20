@@ -418,12 +418,16 @@ session invalidation. Stopped startup finishes a registry publication only when 
 document or operation is already on disk and the prior or published witness matches. A captured
 draft abort requires the recorded erasure evidence. A captured deletion must match the remaining
 files, credential custody, verifier change and browser closure before erasure continues.
-Competing journals stop with `profile-login-upgrade-conflicting-journals`. A personal draft
+Competing journals stop with `profile-login-upgrade-conflicting-journals`. A new personal
+signup still in its marker-10 publication stops with `profile-login-upgrade-personal-signup-pending`.
+That writer required names, an email key and onboarding. A workspace setup in its place stops
+with `profile-login-upgrade-publication-invalid`. A personal draft
 that still needs registration stops with `profile-login-upgrade-unfinished-draft`,
 `profile-login-upgrade-incomplete-personal-draft` or `profile-login-upgrade-registration-proof-required`.
 Keep the journal and original authority together for review. Startup cannot supply missing
-registration proof or create credentials. Marker 5 inventories operations with the historical
-setup schema before deciding whether an operation blocks conversion.
+registration proof or create credentials. Marker 5 checks the digest of the entire version-1
+signup, including credential initialization, Duo continuity and any Touch ID ceremony.
+Pending setup stops with `profile-control-upgrade-operation-pending`.
 
 Browser-root registry schema 2 stores short numeric handles with complete owner bindings. Stopped startup
 runs `maintenance/browser-root-upgrade.ts` before ordinary admission. Its schema-1 forward conversion

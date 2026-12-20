@@ -1,6 +1,7 @@
 import { ProfileVerifierRowSchema, StoppedRegistryV5Schema, StoppedRow } from "../../stopped-login-formats.js";
 export { ProfileVerifierDocumentSchema, StoppedRegistryV5Schema } from "../../stopped-login-formats.js";
 import { z } from "zod";
+import { CredentialEraseInputSchema } from "../../../../models/config/credential-store.js";
 import {
   DuoReenrolOperationSchema, LogoutOperationSchema, ProfileDatabaseBindingSchema, ProfileOnboardingCompletionSchema,
   ProfileOperationSchema, ProfileRegistryDocumentSchema, ProfileRegistryRowSchema, SignUpDuoAttemptSchema,
@@ -14,7 +15,7 @@ import {
 import { fail } from "./control-files.js";
 import { SqliteCompanionSuffixSchema } from "../../../../models/storage/storage-status.js";
 
-export const ProfileErasureHeadSchema = z.lazy(() => z.strictObject({ profileId: z.uuid(), originOperationId: z.uuid(), head: CredentialErasureHeadSchema, credentialKey: CredentialKeyWitnessSchema.optional() }));
+const ProfileErasureHeadSchema = z.lazy(() => z.strictObject({ profileId: z.uuid(), originOperationId: z.uuid(), head: CredentialErasureHeadSchema, credentialKey: CredentialKeyWitnessSchema.optional() }));
 const PriorRestoreFileBindingSchema = z.strictObject({ dev: z.number().int().nonnegative(), ino: z.number().int().nonnegative(),
   byteSize: z.number().int().nonnegative(), sha256: z.string().regex(/^[0-9a-f]{64}$/u) });
 const CompletedRestoreCustodySchema = z.strictObject({ operationId: z.uuid(), profile: ProfileDatabaseBindingSchema,
@@ -67,6 +68,26 @@ export const StoppedProfileOperationSchema = z.union([
     onboarding: SignUpOnboardingSchema.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }).optional() }),
   LogoutOperationSchema,
   z.strictObject({ ...DuoReenrolOperationSchema.shape, draft: DuoReenrolOperationSchema.shape.draft.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }) })]);
+const KeyFileSchema = z.strictObject({ device: z.number().int().nonnegative(), inode: z.number().int().nonnegative(),
+  digest: z.string().regex(/^[0-9a-f]{64}$/u) });
+const InitializationSchema = z.strictObject({ keyId: z.uuid(), keyDocumentDigest: KeyFileSchema.shape.digest.optional(),
+  keyFile: KeyFileSchema.optional(), phase: z.enum(["admitted", "key-published", "document-published"]) });
+const InitializationSourceSchema = KeyFileSchema.extend({ revision: z.number().int().safe().positive().max(Number.MAX_SAFE_INTEGER - 1) });
+const PriorAttemptSchema = StoppedSignUpDuoAttemptSchema.omit({ failure: true }).extend({
+  ceremony: StoppedSignUpDuoAttemptSchema.shape.ceremony.unwrap().extend({ mechanism: z.enum(["fast-duo", "native-platform"]) }).optional(),
+});
+const PriorSignUpSchema = StoppedProfileOperationSchema.options[0].omit({ credentials: true }).extend({
+  schemaVersion: z.literal(1),
+  credentialInitialization: z.discriminatedUnion("mode", [
+    InitializationSchema.extend({ mode: z.literal("initial") }),
+    InitializationSchema.extend({ mode: z.literal("proven-v2"), source: InitializationSourceSchema.extend({ schemaVersion: z.literal(2) }) }),
+    InitializationSchema.extend({ mode: z.literal("replace-v3"), source: InitializationSourceSchema.extend({ schemaVersion: z.literal(3) }) }),
+  ]).optional(),
+  onboarding: SignUpOnboardingSchema.extend({ attempts: z.array(PriorAttemptSchema), duo: DuoContinuityRowSchema,
+    abort: CredentialEraseInputSchema.optional() }).optional(),
+});
+export const LegacyInventoryOperationSchema = z.union([PriorSignUpSchema, StoppedProfileOperationSchema]);
+
 function securityKeyOnlyAttempts(attempts: readonly z.infer<typeof StoppedSignUpDuoAttemptSchema>[], open: boolean) {
   if (open && attempts.some(row => row.method === "touch" && (row.state !== "closed" || row.ceremony !== undefined))) fail("security-key-upgrade-touch-attempt-in-flight");
   return attempts.flatMap(({ ceremony, ...row }) => row.method === "touch" ? []

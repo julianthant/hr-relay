@@ -16,7 +16,7 @@ import { preflightFlatStartClean } from "./flat-start-clean.js";
 import { assertLoginUpgradeCustody, hasLocalAdmission } from "./lease-custody.js";
 import { rawLocator, type InstallationLocator } from "./locator-records.js";
 import {
-  ProfileVerifierDocumentSchema, StoppedOperationV5Schema, StoppedLogicalProfileContinuitySchema, StoppedRegistryV5Schema, ProfileContinuitySchema, StoppedProfileContinuitySchema, StoppedProfileOperationSchema,
+  LegacyInventoryOperationSchema, ProfileVerifierDocumentSchema, StoppedOperationV5Schema, StoppedLogicalProfileContinuitySchema, StoppedRegistryV5Schema, ProfileContinuitySchema, StoppedProfileContinuitySchema, StoppedProfileOperationSchema,
   StoppedProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentV3Schema, StoppedProfileRegistryDocumentV4Schema,
   StoppedRestoreProfileContinuitySchema, securityKeyOnlyOperation, securityKeyOnlyRegistry, seededTimekeeperInitials,
 } from "./profile-control-formats.js";
@@ -255,12 +255,12 @@ export function readStoppedRegistry(control: string, locator: InstallationLocato
   if (stoppedControlForward
     && readProfileEvidence(join(locator.stateRoot, "machine", "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() })).schemaVersion === 5) {
     if (lstatMaybe(join(control, "profile-publication.json")) || lstatMaybe(join(control, "profile-control-upgrade.json"))) fail("profile-registry-publication-pending");
-    const before = profileObservation(control, locator, StoppedOperationV5Schema);
+    const before = profileObservation(control, locator, LegacyInventoryOperationSchema);
     const prior = readProfileEvidence(join(control, "profile-registry.json"), StoppedLogicalProfileContinuitySchema);
     const document = readProfileEvidence(join(locator.stateRoot, "machine", "profiles.json"), StoppedProfileRegistryDocumentV3Schema);
     priorControlUpgradeEvidence({ resolvedLocator: locator, prior, document });
     assertHeld();
-    if (before !== profileObservation(control, locator, StoppedOperationV5Schema)) fail("profile-registry-observation-changed");
+    if (before !== profileObservation(control, locator, LegacyInventoryOperationSchema)) fail("profile-registry-observation-changed");
     return registryWithoutLogin(securityKeyOnlyRegistry(seededTimekeeperInitials(document)));
   }
   return undefined;

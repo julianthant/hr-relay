@@ -55,8 +55,9 @@ export function profileOnboardingCompletion(operation: z.infer<typeof SignUpOper
 const priorSetup = StoppedOperationV5Schema.options[0];
 export function assertConvertibleSetup(document: z.infer<typeof StoppedRegistryV5Schema>, operation: z.infer<typeof priorSetup>) {
   if (operation.onboarding?.abort && operation.onboarding.finish) fail("profile-login-upgrade-conflicting-registration");
-  if (!operation.workspace && !operation.onboarding?.abort && !operation.onboarding?.finish) fail("profile-login-upgrade-unfinished-draft");
-  if (operation.workspace || !operation.onboarding?.finish) return;
+  if (operation.workspace) fail("profile-login-upgrade-publication-invalid");
+  if (!operation.onboarding?.abort && !operation.onboarding?.finish) fail("profile-login-upgrade-unfinished-draft");
+  if (!operation.onboarding?.finish) return;
   const row = document.profiles.find(row => row.profileId === operation.profileId);
   if (!row || operation.phase !== "publishing" || operation.credentials.phase !== "ready" || operation.expectedRevision === undefined
     || row.registration.operationId !== operation.operationId || row.registration.commandId !== operation.commandId
@@ -65,10 +66,11 @@ export function assertConvertibleSetup(document: z.infer<typeof StoppedRegistryV
 }
 
 const verifierChange = { priorVerifiers: ProfileVerifierDocumentSchema, verifiers: ProfileVerifierDocumentSchema };
+const priorWrite = StoppedOperationV5Schema.refine(entry => entry.kind !== "sign-up" || !entry.workspace);
 const priorPublication = { schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema };
 export const StoppedPublicationSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.strictObject({ ...priorPublication, kind: z.literal("profile"), document: StoppedRegistryV5Schema,
-    operation: z.union([z.strictObject({ kind: z.literal("write"), operation: StoppedOperationV5Schema }), ProfileOperationMutationSchema.options[1]]).optional() }),
+    operation: z.union([z.strictObject({ kind: z.literal("write"), operation: priorWrite }), ProfileOperationMutationSchema.options[1]]).optional() }),
   z.strictObject({ ...priorPublication, kind: z.literal("onboarding-finish"), operation: priorSetup,
     priorDocument: StoppedRegistryV5Schema, document: StoppedRegistryV5Schema, ...verifierChange,
     credentials: CanonicalCredentialPublicationSourceSchema, pepper: CanonicalCredentialPublicationSourceSchema.shape.head, databases: ProfileAuthorityFilesSchema }),
