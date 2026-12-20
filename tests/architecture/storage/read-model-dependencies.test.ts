@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import ts from "typescript";
-import { AuthorityTableNameSchema } from "../../../src/models/config/authority.js";
+import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE } from "../../../src/models/config/authority.js";
 import { walkFiles } from "../support/helpers/guard-files.js";
 
 function violations(source: string) {
@@ -13,10 +13,11 @@ function violations(source: string) {
       const parent = ts.isTemplateHead(node) ? node.parent.parent : node.parent;
       const array = ts.isArrayLiteralExpression(parent) && !(ts.isCallExpression(parent.parent)
         && ["z.enum", "database.changes.readChangeInterval"].includes(parent.parent.expression.getText(file)));
-      const registration = array || ts.isCallExpression(parent)
-        && parent.expression.getText(file) !== "replica.dirty.add"
-        && /(?:add|set|has|register|depend|invalidate)/iu.test(parent.expression.getText(file));
-      if (registration && (AuthorityTableNameSchema.safeParse(value).success || /^(?:family|run|item|worker|day|month|row):/u.test(value))) {
+      const call = ts.isCallExpression(parent) ? parent.expression.getText(file) : "";
+      const registration = array || (call !== "replica.dirty.add" || value !== "notifications")
+        && /(?:add|set|has|register|depend|invalidate|push|track|record)/iu.test(call);
+      const literal = /^(?:fact|intents|failures|receipts|result|checkpoints|edges|gates|shared|run)$/u.test(value);
+      if (registration && (literal || value === RUN_REFERENCES_TABLE || AuthorityTableNameSchema.safeParse(value).success || /^(?:family|run|item|worker|day|month|row|table):/u.test(value))) {
         found.push(`Use observeReads for ${value}`);
       }
     }
@@ -26,7 +27,7 @@ function violations(source: string) {
   return found;
 }
 
-it.each(["runs", "command_audits", "family:workbook"])("rejects a planted dependency on %s", key => {
+it.each(["runs", "command_audits", "run_references", "family:workbook", "gates"])("rejects a planted dependency on %s", key => {
   expect(violations(`dependencies.add("${key}")`)).toEqual([`Use observeReads for ${key}`]);
 });
 

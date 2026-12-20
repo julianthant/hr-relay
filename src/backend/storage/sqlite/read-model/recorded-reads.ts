@@ -1,7 +1,7 @@
 import type { AuthorityDatabase } from "../authority-database.js";
 import type { readModelChanges } from "./model-entities.js";
 
-export interface RunReads {
+export interface ViewReads {
   scan: boolean;
   readonly tables: Set<string>;
   readonly runs: Set<string>;
@@ -13,7 +13,7 @@ interface RunSource {
   readonly history: AuthorityDatabase;
 }
 
-function observe<T>({ database, history }: RunSource, reads: RunReads, render: () => T): T {
+function observe<T>({ database, history }: RunSource, reads: ViewReads, render: () => T): T {
   const record = (table: string) => { reads.tables.add(table); };
   const native = database.changes.observeReads;
   const archived = history.changes.observeReads;
@@ -21,15 +21,15 @@ function observe<T>({ database, history }: RunSource, reads: RunReads, render: (
   return database.withAuthorityReadSnapshot(() => native(record, () => archived(record, render)));
 }
 
-export function runChanged(reads: RunReads, changes: ReturnType<typeof readModelChanges>): boolean {
-  if (reads.scan && changes.changed.size > 0) return true;
+export function readsChanged(reads: ViewReads, changes: ReturnType<typeof readModelChanges>): boolean {
+  if (reads.scan && changes.rows.size > 0) return true;
   for (const table of changes.tables) if (reads.tables.has(table)) return true;
-  for (const id of reads.runs) if (changes.changed.has(id)) return true;
+  for (const id of reads.runs) if (changes.rows.has(id)) return true;
   for (const item of reads.items) if (changes.items.has(item)) return true;
   return false;
 }
 
-let current: RunReads | undefined;
+let current: ViewReads | undefined;
 
 export function currentReads() {
   if (!current) throw new Error("dashboard-model-read-scope-missing");
@@ -37,7 +37,7 @@ export function currentReads() {
 }
 
 export function observeView<T>(source: RunSource, render: () => T) {
-  const reads: RunReads = { tables: new Set(), runs: new Set(), items: new Set(), scan: false };
+  const reads: ViewReads = { tables: new Set(), runs: new Set(), items: new Set(), scan: false };
   const previous = current;
   current = reads;
   try { return { reads, value: observe(source, reads, render) }; }
@@ -49,7 +49,7 @@ export function cachedRead<T>(source: RunSource, load: () => T) {
   return { reads: current, value: load() };
 }
 
-export function replayReads(reads: RunReads) {
+export function replayReads(reads: ViewReads) {
   if (!current || current === reads) return;
   for (const name of reads.tables) current.tables.add(name);
   for (const id of reads.runs) current.runs.add(id);

@@ -177,7 +177,7 @@ function dependencyParents(entities: ModelEntities, authority: AuthorityReposito
 
 function affectedRows(entries: readonly ChangeEntry[], entities: ModelEntities, authority: AuthorityRepositories) {
   const runs = new Set<string>(), items = new Set<string>(), intents = new Set<string>();
-  const tables = new Set<string>();
+  const tables = new Set<string>(), rows = new Set<string>();
   for (const entry of entries) {
     tables.add(entry.table);
     if (entry.table === "write_intents") {
@@ -186,7 +186,10 @@ function affectedRows(entries: readonly ChangeEntry[], entities: ModelEntities, 
       intents.add(id);
     }
     for (const key of entry.keys) {
-      if (key.startsWith("run:")) runs.add(key.slice(4));
+      if (key.startsWith("run:")) {
+        runs.add(key.slice(4));
+        if (entry.table === "runs" || entry.table === "deleted_runs") rows.add(key.slice(4));
+      }
       if (key.startsWith("item:")) items.add(key.slice(5));
     }
     if (entry.table === "delegation_dependencies") {
@@ -196,15 +199,15 @@ function affectedRows(entries: readonly ChangeEntry[], entities: ModelEntities, 
   for (const [id, { run: { envelope } }] of items.size === 0 ? [] : entities.runs) {
     if (items.has(JSON.stringify([envelope.workflow, envelope.itemId]))) runs.add(id);
   }
-  return { runs, tables, items, intents };
+  return { runs, rows, tables, items, intents };
 }
 
 export function readModelChanges(database: AuthorityDatabase, entities: ModelEntities, entries: readonly ChangeEntry[]) {
   const { authority } = database;
-  const { runs, tables, items, intents } = affectedRows(entries, entities, authority);
+  const { runs, rows, tables, items, intents } = affectedRows(entries, entities, authority);
   const changed = new Map<string, RunEntity | undefined>();
-  const rowsMoved = entries.some(entry => entry.table === "runs" || entry.table === "deleted_runs");
   for (const id of runs) {
+    const rowsMoved = rows.has(id);
     const held = entities.runs.get(id);
     const run = rowsMoved ? authority.runs.get(id) : held?.run;
     if (!run) {
@@ -221,7 +224,7 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
     }
   }
   refresh(entities.globals, tables, intents);
-  return { changed, globals: entities.globals, tables, items };
+  return { changed, globals: entities.globals, tables, items, rows };
 }
 
 function resumeAwaitsRetry(authority: AuthorityRepositories, runId: string) {

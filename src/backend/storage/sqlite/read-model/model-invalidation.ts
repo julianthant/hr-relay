@@ -1,9 +1,8 @@
 import { runClaim } from "../../../../models/run/record.js";
-
 import type { ModelEntities, readModelChanges } from "./model-entities.js";
 import type { ModelRequest, NotificationKey, ViewKey } from "./model-protocol.js";
 import type { Replica } from "./model-replica.js";
-import { runChanged } from "./recorded-reads.js";
+import { readsChanged } from "./recorded-reads.js";
 
 export function runKey(key: ViewKey): string | undefined {
   return key.startsWith("run-detail:") || key.startsWith("run-panel:") ? key.slice(key.indexOf(":") + 1) : undefined;
@@ -66,8 +65,11 @@ export function invalidateObservedViews(replica: Replica, model: ModelEntities, 
   for (const key of observed) {
     const reads = replica.reads.get(key);
     if (!reads) throw new Error("dashboard-model-view-reads-missing");
-    if (!runChanged(reads, changed)) continue;
+    if (!readsChanged(reads, changed)) continue;
     replica.releasing.delete(key);
     dirty.add(key);
+  }
+  if ([...dirty].some(notificationKey)) {
+    for (const key of observed) if (notificationKey(key)) dirty.add(key);
   }
 }

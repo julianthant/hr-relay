@@ -1,4 +1,4 @@
-import { currentReads, type RunReads } from "./recorded-reads.js";
+import { currentReads, type ViewReads } from "./recorded-reads.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import type { ViewKey } from "./model-protocol.js";
 import type { LaneReadContext } from "../dashboard-read-host.js";
@@ -71,7 +71,7 @@ interface RunSource {
   readonly runView?: RunView | undefined;
 }
 
-function recordItem(reads: RunReads, entity: RunViewInput["entity"]) {
+function recordItem(reads: ViewReads, entity: RunViewInput["entity"]) {
   if (!entity) return;
   const { workflow, itemId } = entity.run.envelope;
   reads.items.add(JSON.stringify([workflow, itemId]));

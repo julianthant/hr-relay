@@ -132,7 +132,7 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
         continue;
       }
       model.runs.set(id, entity);
-      if (runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
+      if (changed.rows.has(id) && runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
     }
     model.globals = changed.globals;
   }

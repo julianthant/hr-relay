@@ -1,4 +1,4 @@
-import { cachedRead, replayReads, runChanged, type RunReads } from "../../../storage/sqlite/read-model/recorded-reads.js";
+import { cachedRead, replayReads, readsChanged, type ViewReads } from "../../../storage/sqlite/read-model/recorded-reads.js";
 import type { ModelEntities } from "../../../storage/sqlite/read-model/model-entities.js";
 import type { NotificationView } from "../../../storage/sqlite/read-model/model-views.js";
 import { notificationCandidates, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
@@ -67,7 +67,7 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
   return { from: now, until, view: { list, listed, standing, targets, collections } };
 }
 
-const modelLists = new WeakMap<object, { value: ReturnType<typeof renderNotifications>; reads: RunReads }>();
+const modelLists = new WeakMap<object, { value: ReturnType<typeof renderNotifications>; reads: ViewReads }>();
 export function notificationInboxView(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, read?: RenderRead) {
   const now = systemClock.nowMs(), prior = modelLists.get(entities);
   const current = prior && prior.value.from <= now && now < prior.value.until ? prior
@@ -82,7 +82,7 @@ export const notificationView = {
   update(entities, changes) {
     updateNotificationIndex(entities, changes);
     const prior = modelLists.get(entities);
-    if (prior && runChanged(prior.reads, changes)) modelLists.delete(entities);
+    if (prior && readsChanged(prior.reads, changes)) modelLists.delete(entities);
   },
   render(entities, native, history, read) {
     const { key } = read;

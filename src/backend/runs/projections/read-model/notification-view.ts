@@ -1,4 +1,4 @@
-import { currentReads, replayReads, runChanged, type RunReads } from "../../../storage/sqlite/read-model/recorded-reads.js";
+import { currentReads, replayReads, readsChanged, type ViewReads } from "../../../storage/sqlite/read-model/recorded-reads.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
@@ -99,13 +99,13 @@ type Index = {
   rows: Map<string, Candidate>;
   pending: Set<string>;
   sources?: NotificationSourceRead & { publicationSeq: number };
-  reads?: RunReads;
+  reads?: ViewReads;
 };
 const indexes = new WeakMap<ModelEntities, Index>();
 
 export function updateNotificationIndex(model: ModelEntities, changes: Changes) {
   const index = indexes.get(model);
-  if (!index?.reads || !runChanged(index.reads, changes)) return;
+  if (!index?.reads || !readsChanged(index.reads, changes)) return;
   for (const key of changes.changed.keys()) index.pending.add(key);
   delete index.sources;
 }

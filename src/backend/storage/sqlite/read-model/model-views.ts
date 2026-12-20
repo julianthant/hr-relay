@@ -6,7 +6,7 @@ import { lifecycleFacts, type ModelEntities, type readModelChanges } from "./mod
 import { ModelReadCancelled, publication, renderPublication, type Publication } from "./model-publication.js";
 import type { NotificationKey, QueueInput, ViewBody, ViewKey } from "./model-protocol.js";
 import { notificationKey, runKey } from "./model-invalidation.js";
-import { observeView, type RunReads } from "./recorded-reads.js";
+import { observeView, type ViewReads } from "./recorded-reads.js";
 import { renderRun, type RunView } from "./run-views.js";
 
 const STARTUP_PAGE_SIZE = 25;
@@ -22,7 +22,7 @@ export type SourcePosition = ReturnType<typeof sourcePosition>;
 
 export interface ViewHost {
   readonly runView?: RunView | undefined;
-  readonly reads: Map<ViewKey, RunReads>;
+  readonly reads: Map<ViewKey, ViewReads>;
   readonly dirty: Set<ViewKey>;
   readonly queueView?: QueueView | undefined;
   queue?: QueueInput;

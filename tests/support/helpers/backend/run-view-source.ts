@@ -7,6 +7,7 @@ export function runViewSource(rows: RunRecord[]) {
   function readTable(table: ChangeEntry["table"]) {
     if (!observe) throw new Error("fixture-authority-read-outside-render");
     observe(table);
+    return entries.filter(entry => entry.table === table).length;
   }
   function observeReads<T>(record: (table: string) => void, read: () => T) {
     if (observe) throw new Error("fixture-observation-nested");
@@ -24,11 +25,11 @@ export function runViewSource(rows: RunRecord[]) {
     dashboard: { readApplicationActivity: empty },
     authority: {
       runs: { listPage: () => rows, get: (id: string) => rows.find(row => row.envelope.runId === id),
-        admission: () => { readTable("commands"); return { state: "open" }; }, quitAdmission: () => undefined },
+        admission: () => { return { state: readTable("commands") ? "draining" : "open" }; }, quitAdmission: () => undefined },
       runtimeConfig: { get: () => undefined }, artifactOutbox: { listPending: empty },
       notificationPublications: { list: empty }, notifications: { listByActor: () => { readTable("notifications"); return []; } }, notificationHealth: { get: () => undefined },
-      workerPools: { list: empty }, workerSlots: { list: () => { readTable("worker_slots"); return []; } },
-      runSessions: { list: () => { readTable("run_batches"); return []; } },
+      workerPools: { list: empty }, workerSlots: { list: () => readTable("worker_slots") ? [{ state: "retired" }] : [] },
+      runSessions: { list: () => readTable("run_batches") ? [{ grouping: "batch" }] : [] },
       writeIntents: { ...list, get: () => undefined }, evidenceReceipts: list, failures: list, runStateFacts: { list: empty },
       runResults: { get: () => undefined }, dependencies: { listByParentRun: empty, groups: empty },
       gateResults: { listByRun: () => { readTable("gate_results"); return [...gates]; } }, runCheckpoints: { listByItem: () => { readTable("run_checkpoints"); return [...checkpoints]; } },
