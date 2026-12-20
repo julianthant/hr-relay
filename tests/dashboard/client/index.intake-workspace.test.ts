@@ -93,7 +93,8 @@ it("requires explicit confirmation, then guards duplicate clicks and reads the e
   const minted = authority.mintedIds;
   authority.clock.advanceWall(5_000);
   assert.ok(h.host.textContent?.includes("No answer arrived for this step"));
-  await flush(() => h.button("Check what happened").click()); assert.equal(h.calls.length, 1);
+  await flush(() => h.button("Check what happened").click());
+  assert.equal(h.calls.length, 1);
   assert.equal(h.bodies.length, 1); assert.deepEqual(authority.mintedIds, minted);
   assert.equal(h.host.textContent?.includes("Check what happened"), false);
   assert.equal(h.enqueued, 0); await flush(() => h.button("Show the runs").click()); assert.equal(h.enqueued, 1);
@@ -108,10 +109,12 @@ it("after an applied response, recovery reads the exact journaled command and re
   assert.equal(CommandResultSchema.parse(replies[0]).state, "applied");
   assert.ok(h.host.textContent?.includes("Relay’s answer could not be confirmed"));
   assert.doesNotMatch(h.host.textContent ?? "", /outcome is uncertain/u);
-  assert.equal(h.button("Check what happened").disabled, false); assert.equal(h.enqueued, 0);
+  assert.equal(h.button("Check what happened").disabled, false);
+  assert.equal(h.enqueued, 0);
   const committed = await authority.intake.read(wire.intakeSessionId); const minted = authority.mintedIds;
   assert.ok(committed.manifest); assert.equal(committed.expectedVersion, wire.expectedVersion + 1);
-  await flush(() => h.button("Check what happened").click()); assert.equal(h.calls.length, 1);
+  await flush(() => h.button("Check what happened").click());
+  assert.equal(h.calls.length, 1);
   assert.equal(h.bodies.length, 1);
   const receiptUrl = h.readUrls.find(url => url.includes("/commands/")); assert.ok(receiptUrl);
   const receipt = IntakeCommandResultWireSchema.parse(await (await authority.app.request(receiptUrl)).json());
@@ -142,7 +145,8 @@ it("after an applied response, recovery reads the exact journaled command and re
 it("a served required target without a binding stays visible and blocks Start", async () => {
   const base = readyWire(); const target = base.targets[0];
   const h = await mount({ ...base, targets: [{ ...target, required: true }], bindings: [], constants: [] });
-  assert.ok(h.host.textContent?.includes(`${target.label} has no matched column`)); assert.equal(h.button("Start 2 runs").disabled, true);
+  assert.ok(h.host.textContent?.includes(`${target.label} has no matched column`));
+  assert.equal(h.button("Start 2 runs").disabled, true);
 });
 
 it("rejection row actions name their row and Cancel returns focus to the opener", async () => {
