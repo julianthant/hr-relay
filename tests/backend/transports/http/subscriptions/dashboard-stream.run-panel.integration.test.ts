@@ -5,20 +5,21 @@ import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/no
 import { SectionUnavailableError, TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { readCommittedRunNotes } from "../../../../../src/backend/runs/queries/run-detail.js";
-import { createDashboardStreamHub, type DashboardStreamConnection, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
+import { openRunBodies } from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { createDashboardStreamHub, type DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { CatalogedError } from "../../../../../src/models/failures/cataloged-error.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { dashboardEventStreamBody } from "../../../../../src/backend/transports/http/subscriptions/sse-response.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
 import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
-import type { DashboardStreamEnvelope, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
 import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import { makeLogFoldedWorld } from "../../../../support/helpers/backend/log-folded-world.js";
 import { claimRunOf, DAY, queuedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
-import { expectReadDiagnostic, heldReader, manualTimers, panelOf } from "./dashboard-stream.panel-reader.js";
+import { changeOf, expectReadDiagnostic, heldReader, manualTimers, panelOf, panelRevisions, settledWithin, snapshotOf, take } from "./dashboard-stream.panel-reader.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -73,33 +74,6 @@ function seedTwoRuns(w: DashboardWorld): void {
 }
 function cursorNumberOf(cursor: string): number {
   return Number(cursor.slice(3));
-}
-function changeOf(envelope: DashboardStreamEnvelope | undefined): Extract<DashboardStreamEnvelope, { type: "change" }> {
-  if (envelope?.type !== "change") assert.fail(`expected a change, got ${String(envelope?.type)}`);
-  return envelope;
-}
-
-function snapshotOf(envelope: DashboardStreamEnvelope | undefined): Extract<DashboardStreamEnvelope, { type: "snapshot" }> {
-  if (envelope?.type !== "snapshot") assert.fail(`expected a snapshot, got ${String(envelope?.type)}`);
-  return envelope;
-}
-
-function panelRevisions(rows: readonly StreamRow[]): (number | string)[] {
-  return rows.flatMap(row => row.model !== "run-panel" ? [] : [row.value.state === "available" ? row.value.detail.rowRevision : row.value.error.code]);
-}
-
-async function settledWithin(promise: Promise<DashboardStreamEnvelope | undefined>): Promise<DashboardStreamEnvelope | "waiting" | undefined> {
-  return Promise.race([promise, new Promise<"waiting">(resolve => setTimeout(() => resolve("waiting"), 20))]);
-}
-
-async function take(connection: DashboardStreamConnection, count: number): Promise<DashboardStreamEnvelope[]> {
-  const out: DashboardStreamEnvelope[] = [];
-  while (out.length < count) {
-    const envelope = await connection.next();
-    if (envelope === undefined) assert.fail(`the connection closed after ${String(out.length)} of ${String(count)} envelopes`);
-    out.push(envelope);
-  }
-  return out;
 }
 
 function rowOf(day: DashboardDayWire | undefined, runId: string) {
@@ -342,6 +316,25 @@ describe("dashboard stream run panel rows", () => {
     assert.equal(reader.reads[1]?.runId, Q);
     other.close();
     assert.equal(reader.reads[1]?.signal.aborted, true, "closing the only owner aborts its read");
+  });
+
+  it("reports a rebuilding model when the stream deadline fires first", async () => {
+    const { w, hub, reader, timers } = await harness();
+    seedTwoRuns(w);
+    const { readModel } = createReadModel(() => undefined);
+    vi.spyOn(reader, "read").mockImplementationOnce(async (runId, signal) => {
+      await openRunBodies(readModel, { kind: "panel", runId, captures: { state: "absent", reason: "no-captures" } },
+        JSON.stringify({ operatorName: "", workers: [] }), { signal, unwrap: body => body, panel: () => assert.fail("unexpected live panel") });
+      return assert.fail("unexpected live model");
+    });
+    const connection = await hub.connect({ day: DAY, run: R });
+    assert.equal(timers.fire(), 1);
+    const [snapshot] = await take(connection, 1);
+    const row = snapshotOf(snapshot).rows[0]?.value;
+    if (row?.state !== "refused") assert.fail("expected a rebuilding refusal");
+    assert.equal(row.error.code, "DASHBOARD_READ_MODEL_UNAVAILABLE");
+    assert.equal(row.error.retryable, true);
+    assert.equal(timers.live(), 1);
   });
 
   it("sends a read past its deadline as a retryable refusal, then the queued changes, then the retried value", async () => {

@@ -63,7 +63,7 @@ const activityComposition = "src/backend/app/composition/dashboard/activity.ts";
 const writeSafetyComposition = "src/backend/app/composition/dashboard/write-safety.ts";
 const gatePortWiring = [
   "src/backend/app/composition/dashboard/notification-wiring.ts",
-  "src/backend/app/composition/dashboard/queue.ts",
+  "src/backend/app/composition/dashboard/operator-projection.ts",
   "src/backend/app/composition/dashboard/run-detail.ts",
 ];
 const payloadOwners = new Map<string, readonly string[]>([
@@ -74,7 +74,8 @@ const payloadOwners = new Map<string, readonly string[]>([
   ["listGateResults", [storedRunReader, timelineCompatibility, "src/backend/runs/queries/run-detail.ts", ...gatePortWiring]],
   ["gateResults", gatePortWiring],
 
-  ["timelineEvents", ["src/backend/app/composition/dashboard/dashboard-wiring.ts", "src/backend/app/composition/dashboard/queue.ts", "src/backend/app/composition/dashboard/run-detail.ts",
+  ["timelineEvents", ["src/backend/app/composition/dashboard/dashboard-wiring.ts", "src/backend/app/composition/dashboard/operator-projection.ts",
+    "src/backend/app/composition/dashboard/queue.ts", "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/runtime-resources.ts", "src/backend/app/composition/dashboard/timeline.ts",
     "src/backend/runs/queries/ocr-record-members.ts", "src/backend/runs/queries/run-detail/gate-park.ts", "src/backend/runs/queries/run-detail/ucpath-findings.ts"]],
   ["parkedWriteChecks", [storedRunReader]],
@@ -293,7 +294,7 @@ it("rejects raw lane timeline pages and a Queue gate-result read outside the sto
 });
 
 it("limits a dashboard composition owner to handing ports to readers", () => {
-  const wiring = "src/backend/app/composition/dashboard/queue.ts";
+  const wiring = "src/backend/app/composition/dashboard/operator-projection.ts";
   assert.deepEqual(strictResolverViolations(wiring, [
     "const deps = { listGateResults: runId => database.authority.gateResults.listByRun(runId), timeline: database.authority.timelineEvents };",
     "const gates = database.authority.gateResults.listByRun(runId);",
@@ -324,7 +325,7 @@ it("admits write safety's supplied timeline reader and rejects lane log reads th
 });
 
 it("rejects reads wrapped in an object or argument and bracket access to the lane timeline from a composition owner", () => {
-  const wiring = "src/backend/app/composition/dashboard/queue.ts";
+  const wiring = "src/backend/app/composition/dashboard/operator-projection.ts";
   assert.deepEqual(strictResolverViolations(wiring, [
     "const deps = { gates: database.authority.gateResults.listByRun(runId) };",
     "serve({ events: database.authority.timelineEvents.page({ runId, cursor: 0, limit: 50 }) });",

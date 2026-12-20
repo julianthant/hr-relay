@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
-import { queueDaySnapshotRun } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { queueDaySnapshotRun } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { declareProjectionWorker, makeWorld, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import type { RunQueueProjectionChange } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 

@@ -25,7 +25,8 @@ import { runtimeBranch } from "../../config/launch-workspace.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeProfileRuntime } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
-import { PackageVersionSchema, docsDemoRegistryBinding, type DashboardComposeInput, type DashboardRuntime } from "./runtime-contracts.js";
+import { PackageVersionSchema } from "./package-version.js";
+import { docsDemoRegistryBinding, type DashboardComposeInput, type DashboardRuntime } from "./runtime-contracts.js";
 import { retainPublicFailureCustody } from "./shutdown-custody.js";
 import type { DashboardHttpListener } from "../../../transports/http/http-server.js";
 

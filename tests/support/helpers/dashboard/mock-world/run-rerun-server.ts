@@ -87,7 +87,7 @@ function launchDashboard(h: LaunchHarness, catalog: FrontendBootstrapWire | unde
     trust: createReceiptService({ database, runReader: h.lifecycle, descriptors: [h.descriptor] }),
   }), descriptors: { resolve: (id: string) => id === h.descriptor.id ? { ...h.descriptor,
     gateNodes: gateNodeViewsOf(h.descriptor), writeContracts: writeContractViewsOf(h.descriptor),
-    dataOrigins: dataOriginViewsOf({ descriptor: h.descriptor, stores: h.stores.stores }),
+    dataOrigins: dataOriginViewsOf({ descriptor: h.descriptor }),
   } : undefined } };
   registerRunDetailRoutes(h.app, { runDetail });
   registerTrustRoutes(h.app, { runDetail });
