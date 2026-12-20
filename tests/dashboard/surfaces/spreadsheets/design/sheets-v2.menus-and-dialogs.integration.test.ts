@@ -417,7 +417,7 @@ it('retains the installed search and pinned menu through a failed post-write ref
     await click(byText('[role="menuitem"]', 'From this computer.xlsx or .csv'));
     assert.equal(picker.mock.calls.length, 1);
   } finally { picker.mockRestore(); }
-  catalog.mockImplementation(client.workbookCatalog);
+  catalog.mockImplementation(() => client.workbookCatalog());
   await click(byText('button', 'Retry'));
   await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Department roster.xlsx"]')));
   assert.equal(search()?.value, 'Department');
