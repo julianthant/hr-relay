@@ -12,8 +12,7 @@ import { STANDARD_WORKFLOW_ACTIONS } from "../../../src/models/workflow/presenta
 import { CONFIG_SNAPSHOT } from "./phase1c-contract-fixtures.js";
 import {
   WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID,
-  WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_FINGERPRINT, WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit,
-  WriteFixtureSaveCommit, WRITE_FIXTURE_NOW,
+  WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_FINGERPRINT, WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit, WriteFixtureSaveCommit, WRITE_FIXTURE_NOW,
 } from "./write-sequencer-contracts.js";
 const WriteFixtureInput = z.strictObject({ eid: EidSchema });
 const WriteFixtureCanonicalInput = defineCanonicalInput(WriteFixtureInput, z.strictObject({ eid: EidSchema }), [{ eid: WRITE_FIXTURE_EID }]);
@@ -287,12 +286,13 @@ export function phasedWriteFixture(review: boolean | "unrelated" | "checkpoint" 
   return { descriptor, commit };
 }
 
-export const approvedWriteDescriptor = defineWorkflowDescriptor({
-  ...descriptorMetadata({}, WriteFixtureCanonicalInput),
-  flow: flow(WriteFixtureInput)
-    .gate("approval", { dependsOn: [], label: "Release", result: z.strictObject({ approved: z.literal(true) }), resolvedBy: "operator" })
-    .transaction(WRITE_FIXTURE_NODE_ID, {
-      dependsOn: ["approval"],
+export const approvedWriteDescriptor = (external = false) => defineWorkflowDescriptor({ ...descriptorMetadata({}, WriteFixtureCanonicalInput),
+  flow: flow(WriteFixtureInput).gate("approval", external ? {
+      dependsOn: [], label: "Release", resolvedBy: "external", result: z.strictObject({ approved: z.boolean() }),
+      subscribes: { kind: "external", sourceId: "release", correlationKey: "eid", event: WriteFixtureInput.extend({ approved: z.boolean() }) },
+      resolve: (event: { approved: boolean }) => ({ approved: event.approved }),
+    } : { dependsOn: [], label: "Release", result: z.strictObject({ approved: z.literal(true) }), resolvedBy: "operator" })
+    .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: ["approval"],
       prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
       commit: { uses: WriteFixtureCommit, bind: ({ input }) => ({ eid: input.eid }) },
       dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,

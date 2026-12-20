@@ -322,9 +322,11 @@ A recovered run can use an approval only from its validated continuation, with c
 input and the original gate evidence. An operator gate needs the matching applied command,
 actor and result. Workbook choices also need a completed selection and its native resolution
 event. An intermediate row choice cannot authorize replay.
-A source gate needs the
-declared provider and attempt, with the same correlation key and digest derived from the
-run input and dependency outputs. Neither resolver can stand in for the other.
+A source gate needs the declared provider and attempt, with the same correlation key and
+digest derived from the run input and dependency outputs. The provider, source event ID,
+original run, gate and parked version identify the native resolution event. Its workflow,
+attempt, trace, timestamps and result hash must match the original settlement. A rewritten
+checkpoint fingerprint alone cannot authorize a probe. Neither resolver can stand in for the other.
 An earlier transaction needs this run's committed proof for the same step and permanent key.
 A completed child needs the original manifest, ordered membership and terminal evidence.
 The worker verifies the child plan without admitting children. It never runs an earlier task

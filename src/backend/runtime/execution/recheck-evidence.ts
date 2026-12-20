@@ -1,3 +1,4 @@
+import { matchesSourceSettlement } from "../../../rules/runs/gate-settlement.js";
 import { findGateDecision } from "../../../models/trust/gate-decisions.js";
 import { authenticateWorkbookReferenceExecution } from "../../runs/workbooks.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
@@ -44,21 +45,23 @@ function retainedRecord(record: RunCheckpointRecord | undefined, initial: RunExe
   return record;
 }
 
-function matchesSource(source: SourceGateResultRecord["source"], binding: ReturnType<GateSourceRuntime["bind"]>) {
-  return source.attempt === binding.attempt && source.kind === binding.kind && source.sourceId === binding.sourceId
-    && source.correlationKey === binding.correlationKey && source.correlationDigest === binding.correlationDigest;
+function authenticateSource(authority: RunExecutionContext["deps"]["authority"], run: RunExecutionContext["initial"],
+  gate: SourceGateResultRecord, binding: ReturnType<GateSourceRuntime["bind"]>) {
+  const { source } = gate;
+  if (source.attempt !== binding.attempt || source.kind !== binding.kind || source.sourceId !== binding.sourceId
+    || source.correlationKey !== binding.correlationKey || source.correlationDigest !== binding.correlationDigest) {
+    throw new RunContinuationRefusedError("recheck-gate-source-mismatch");
+  }
+  if (!authority.withAuthorityTransaction?.(({ timelineEvents }) => matchesSourceSettlement(timelineEvents, run, gate))) {
+    throw new RunContinuationRefusedError("recheck-gate-source-unproved");
+  }
 }
 
 function matchesApproval(repositories: AuthorityRepositories, initial: RunExecutionContext["initial"], gate: OperatorGateResultRecord) {
   if (findGateDecision(initial.envelope.workflow, gate.gateId)?.resolution.source !== "workbook-reference") {
     return repositories.commands.matchesGateApproval(gate);
   }
-  const audit = repositories.commandAudits.findByCommand(gate.commandId);
-  const change = audit?.versionChanges[0];
-  if (audit?.completedAt !== gate.resolvedAt || audit.request.commandId !== gate.commandId || audit.versionChanges.length !== 1
-    || change?.target.family !== "gate" || change.target.runId !== gate.runId || change.target.gateId !== gate.gateId
-    || Number(change.before) !== gate.expectedVersion || change.after !== gate.expectedVersion + 1) return false;
-  const choice = authenticateWorkbookReferenceExecution(repositories, initial);
+  const choice = authenticateWorkbookReferenceExecution(repositories, initial, "recheck");
   return choice !== undefined && canonicalJsonStringify(choice.gate) === canonicalJsonStringify(gate);
 }
 
@@ -80,9 +83,7 @@ export function authenticateRecheckGate(
   if (!("source" in gate) || !deps.gateSources) throw new RunContinuationRefusedError("recheck-gate-source-unproved");
   const binding = deps.gateSources.bind(node, { run: source, canonicalInput: evidence.scope.input,
     dependencyOutputs: evidence.scope.outputs, parkedVersion: gate.expectedVersion });
-  if (!matchesSource(gate.source, binding)) {
-    throw new RunContinuationRefusedError("recheck-gate-source-mismatch");
-  }
+  authenticateSource(deps.authority, source, gate, binding);
 }
 
 type Boundary = { confirmedNodes?: readonly string[]; fencedAt: number; stop: (id: string, payload: TimelineEventRecord["payload"]) => boolean };
