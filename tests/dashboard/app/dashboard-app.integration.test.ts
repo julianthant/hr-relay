@@ -152,7 +152,7 @@ afterEach_m1(_afterEachFixture0);
     assert_m1.match(sessions?.textContent ?? "", /Sample dashboard is read-only/u);
     assert_m1.ok(sessions instanceof HTMLElement);
     for (const label of ["Remove worker", "Stop", "Pause"]) {
-      const control = sessions.querySelector(`button[aria-label="${label}"]`);
+      const control: Element | null = sessions.querySelector(`button[aria-label="${label}"]`);
       assert_m1.ok(control instanceof HTMLButtonElement, label);
       assert_m1.equal(control.disabled, true);
     }
