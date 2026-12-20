@@ -41,9 +41,9 @@ export function dropImport(adapter: Adapter): void {
 }
 export const pendingImportName = (adapter: Adapter): string | undefined => sessions.get(adapter)?.held?.document.name;
 
-export function editMapping(adapter: Adapter, id: string, worksheet: string, patch: Record<string, string | null>): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
+export function editMapping(adapter: Adapter, id: string, { worksheet, patch, canEdit }: { worksheet: string; patch: Record<string, string | null>; canEdit: () => boolean }): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
   const writes = writesOf(adapter), current = adapter.draft(id)?.document;
-  if (!current) return Promise.resolve({ latest: true });
+  if (!canEdit() || !current) return Promise.resolve({ latest: true });
   adapter.change(id, withSheetMapping(current, worksheet, patch), true);
   const mine = ++writes.edits;
   const turn = writes.queue.then(async () => {
@@ -51,7 +51,7 @@ export function editMapping(adapter: Adapter, id: string, worksheet: string, pat
     let result: SpreadsheetSaveResult | undefined;
     for (let attempt = 0; attempt < 5; attempt++) {
       const latest = adapter.draft(id);
-      if (!latest || !draftHasUnsavedWork(latest)) break;
+      if (!canEdit() || !latest || !draftHasUnsavedWork(latest)) break;
       result = await adapter.save(id, latest.document);
       const after = adapter.draft(id);
       if (result.state !== 'uncertain' || after?.phase !== 'edited') break;
@@ -71,8 +71,8 @@ export async function closeDraft(adapter: Adapter, id: string, discard: boolean,
   return true;
 }
 
-export function copyMapping(adapter: Adapter, id: string, worksheet: string): Promise<LibraryChangeResult> {
-  const writes = writesOf(adapter), turn = writes.queue.then(() => adapter.copyMapping(id, worksheet));
+export function copyMapping(adapter: Adapter, id: string, worksheet: string, canEdit: () => boolean): Promise<LibraryChangeResult> {
+  const writes = writesOf(adapter), turn = writes.queue.then(() => canEdit() ? adapter.copyMapping(id, worksheet) : unavailable);
   writes.queue = turn;
   return turn;
 }
@@ -89,9 +89,11 @@ async function sendChange(adapter: Adapter, id: string, change: WorkbookLibraryA
   return result.state === 'uncertain' ? adapter.settleLibrary(id) : result;
 }
 
-export function writeLibrary(adapter: Adapter, id: string, change: WorkbookLibraryAction['change']): Promise<LibraryChangeResult> {
+const unavailable = { state: 'refused', message: 'Changes are unavailable. Try again when the library is ready.' } as const;
+
+export function writeLibrary(adapter: Adapter, id: string, change: WorkbookLibraryAction['change'], canEdit: () => boolean): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter);
-  const turn = settleEarlier(adapter, id).then(earlier => earlier?.state === 'uncertain' ? earlier : sendChange(adapter, id, change));
+  const turn = settleEarlier(adapter, id).then(earlier => earlier?.state === 'uncertain' ? earlier : canEdit() ? sendChange(adapter, id, change) : unavailable);
   writes.library.set(id, turn);
   return turn;
 }
@@ -103,11 +105,11 @@ function showTags(writes: Writes, id: string, tags?: readonly string[]): void {
   for (const listener of writes.listeners) listener();
 }
 
-export async function writeTags(adapter: Adapter, id: string, tags: readonly string[]): Promise<LibraryChangeResult | undefined> {
+export async function writeTags(adapter: Adapter, id: string, { tags, canEdit }: { tags: readonly string[]; canEdit: () => boolean }): Promise<LibraryChangeResult | undefined> {
   const writes = writesOf(adapter);
   showTags(writes, id, tags);
   try {
-    const result = await writeLibrary(adapter, id, { kind: 'set-tags', tags: [...tags] });
+    const result = await writeLibrary(adapter, id, { kind: 'set-tags', tags: [...tags] }, canEdit);
     return writes.tags.get(id) === tags ? result : undefined;
   } finally {
     if (writes.tags.get(id) === tags) showTags(writes, id);

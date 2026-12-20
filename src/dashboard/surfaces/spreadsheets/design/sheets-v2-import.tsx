@@ -13,13 +13,13 @@ import './sheets-v2.css';
 const Option = ({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note: string }) =>
   <span className="flex items-start gap-2.5"><Icon aria-hidden className={`${dsIcon.lg} mt-0.5 shrink-0`} /><span className="grid"><span>{title}</span><Grey>{note}</Grey></span></span>;
 
-export function ImportMenu({ onFile, onSharePoint }: { onFile: (file: File) => void; onSharePoint: () => void }) {
+export function ImportMenu({ onFile, onSharePoint, canEdit }: { canEdit: () => boolean; onFile: (file: File) => void; onSharePoint: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   return <>
     <input ref={input} hidden type="file" accept=".xlsx,.csv" aria-label="Spreadsheet file" onChange={event => { const picked = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (picked) onFile(picked); }} />
     <DropdownMenu><DropdownMenuTrigger render={<V2Button icon={<Plus aria-hidden className={dsIcon.md} />} iconAfter={<ChevronDown aria-hidden className={`${dsIcon.md} text-ui-muted`} />}>Import</V2Button>} />
       <DropdownMenuContent align="end" className="w-[260px]">
-        <DropdownMenuItem onSelect={() => input.current?.click()}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { if (canEdit()) input.current?.click(); }}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
         <DropdownMenuItem onSelect={onSharePoint}><Option icon={Link2} title="SharePoint link" note="Stays in sync" /></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

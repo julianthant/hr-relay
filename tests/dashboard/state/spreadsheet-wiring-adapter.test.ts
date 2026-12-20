@@ -89,23 +89,27 @@ it('ignores an older same-ID open that settles before the newly selected request
   assert.equal(adapter.draft('saved')?.opened?.version, 7); assert.equal(adapter.draft('saved')?.document.name, 'Current.xlsx'); assert.equal(adapter.snapshot().openError, '');
 });
 it('does not let a superseded success overwrite the current open failure', async () => {
-  const { client, adapter } = setup(); let settleOlder!: (record: SavedWorkbook) => void;
+  const { client, adapter } = setup();
+  const cause = new Error('current open failed');
+  let settleOlder!: (record: SavedWorkbook) => void;
   client.workbookOpen.mockImplementationOnce(() => new Promise(resolve => { settleOlder = resolve; }))
-    .mockRejectedValueOnce(new Error('current open failed'));
+    .mockRejectedValueOnce(cause);
   const older = adapter.open('saved'); await adapter.open('saved'); settleOlder(saved(1)); await older;
   assert.equal(adapter.draft('saved'), undefined); assert.equal(adapter.snapshot().openError, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
+  assert.equal(adapter.snapshot().openFailure?.cause === cause, true);
 });
 it('preserves the original UNKNOWN intent and actual readback error without resending', async () => {
   const { client, adapter } = setup(); await adapter.open('saved'); const draft = book(); adapter.change('saved', draft, true);
   client.workbookSave.mockRejectedValue(new Error('response lost')); const readbackError = new Error('readback offline'); client.workbookOpen.mockRejectedValue(readbackError);
-  const first = await adapter.save('saved', draft); assert.equal(first.state, 'uncertain'); assert.match(first.reason, /readback offline/);
+  assert.deepEqual(await adapter.save('saved', draft), { state: 'uncertain', reason: 'Save not confirmed.' });
   const intent = adapter.draft('saved')?.intent; assert(intent); assert.equal(intent.expectedVersion, 3); assert.deepEqual(intent.draft, draft);
+  assert.equal(intent.error, readbackError);
   assert.equal((await adapter.save('saved', draft)).state, 'uncertain'); assert.equal(adapter.draft('saved')?.intent, intent); assert.equal(client.workbookSave.mock.calls.length, 1);
 });
 it('clears a typed refusal as a known result while preserving the local draft and opened version', async () => {
   const { client, adapter } = setup(); await adapter.open('saved'); const draft = book(); adapter.change('saved', draft, true);
   client.workbookSave.mockRejectedValue(new DashboardClientError({ kind: 'http', status: 422, code: 'WORKBOOK_INVALID', message: 'Workbook refused.' }));
-  const result = await adapter.save('saved', draft); assert.deepEqual(result, { state: 'refused', reason: 'Workbook refused.' }); assert.equal(adapter.draft('saved')?.intent, undefined); assert.equal(adapter.draft('saved')?.document, draft); assert.equal(adapter.draft('saved')?.opened?.version, 3);
+  const result = await adapter.save('saved', draft); assert.deepEqual(result, { state: 'refused', reason: ERROR_CATALOG.WORKBOOK_INVALID.text }); assert.equal(adapter.draft('saved')?.intent, undefined); assert.equal(adapter.draft('saved')?.document, draft); assert.equal(adapter.draft('saved')?.opened?.version, 3);
 });
 
 it('discards every ordinary draft and prevents late list and open responses from restoring discarded state', async () => {
