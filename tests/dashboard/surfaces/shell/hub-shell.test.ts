@@ -140,6 +140,23 @@ it("reads an existing chat history and the model preference at load, and the mod
     assert.ok(document.activeElement === launcher);
     await act(async () => assistantNeeds.report(0));
     assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 1]);
+    const choose = async (selector: string) => {
+      const control = host.querySelector<HTMLButtonElement>(selector);
+      assert.ok(control, selector);
+      await act(async () => { control.focus(); control.click(); });
+    };
+    await choose('[aria-label="History"]');
+    await choose('.hub-chat-open');
+    assert.ok(document.activeElement === composer, "selecting the existing chat restores the composer");
+    await choose('[aria-label="New chat"]');
+    const next = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+    assert.ok(next && next !== composer);
+    assert.ok(document.activeElement === next, "creating a chat focuses its composer");
+    await choose('[aria-label="History"]');
+    const previous = [...host.querySelectorAll<HTMLButtonElement>('.hub-chat-open')].find(button => button.textContent?.includes("Earlier chat"));
+    assert.ok(previous);
+    await act(async () => { previous.focus(); previous.click(); });
+    assert.ok(document.activeElement === host.querySelector('textarea[name="message"]'), "selecting another chat focuses its composer");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
