@@ -84,6 +84,7 @@ function applySettings(database: AuthorityDatabase, profile: UpgradeProfile, cre
 
 async function queueUpgradeRun(database: AuthorityDatabase, profile: UpgradeProfile, workbookEvidence: WorkbookEvidence) {
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: systemClock });
+  RunRecordService.allowDescriptorlessFixtureRuns(database);
   const service = new RunRecordService({ database, clock: systemClock, ids: { uuid: randomUUID },
     publishQueued: run => { emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Upgrade custody proof" })); } });
   const snapshot = selectActiveRunSettings(database.authority);

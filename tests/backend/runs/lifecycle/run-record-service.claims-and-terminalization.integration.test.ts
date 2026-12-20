@@ -1,4 +1,7 @@
-import { isOwnerLost, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { isOwnerLost, requireLifecycleApplied, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { childPolicyModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
@@ -9,7 +12,7 @@ import { CANONICAL_WORKER_ID as WORKER_ID, createRunRecordServiceTestWorld } fro
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { CONFIG_SNAPSHOT, GATE_RESULT, HASH_A, LATER, NOW, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { RUN_SESSION, RUN_SESSION_ID, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
@@ -36,6 +39,30 @@ describe("canonical run-record service", () => {
     assert.equal(new Set(runs.map((run) => run.envelope.runId)).size, 5);
     assert.equal(database.getMeta().authorityGeneration, before + 5);
     assert.equal(published.length, 5);
+  });
+
+  it("refuses transaction creation without a resolved descriptor outside the fixture fallback", async () => {
+    const f = await fixture();
+    using database = AuthorityDatabase.open(f.admission,
+      { path: join(f.root, "state.db"), migrationOwner: "admission-proof", busyTimeoutMs: 250 },
+      { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
+    const service = new RunRecordService({ database, clock: f.clock,
+      ids: { uuid: () => assert.fail("refusal must precede ID reservation") },
+      publishQueued: () => assert.fail("refusal must precede publication") });
+    const request = { ...f.request, dryRun: false };
+    assert.deepEqual(service.create(request), { state: "refused", refusal: { reason: "policy-refused" } });
+    assert.deepEqual(database.authority.runs.listByWorkflow(request.workflow), []);
+    assert.equal(database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+  });
+
+  it.each([false, true])("preserves optional creation metadata when supplied: %s", async supplied => {
+    const { service, request, database } = await fixture();
+    database.authority.runSessions.insert(RUN_SESSION);
+    const metadata = supplied ? { sessionId: RUN_SESSION_ID, appVersion: "0.1.0" } : {};
+    const run = created(service, { ...request, ...metadata });
+    assert.equal(run.sessionId, supplied ? RUN_SESSION_ID : undefined);
+    assert.equal(run.appVersion, supplied ? "0.1.0" : undefined);
+    assert.deepEqual(database.authority.runs.get(run.envelope.runId), run);
   });
 
   it("#3 refuses a missing parent and retry source without reserving ordinals", async () => {

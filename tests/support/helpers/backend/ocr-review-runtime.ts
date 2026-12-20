@@ -35,6 +35,7 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { SessionFactoryHarness } from "../phase1f-executor-harness.js";
 import { compileWorkflow, composeWorkflowModule, type WorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
+import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
 import { ocrPageStore } from "../../../../src/workflows/ocr-page/task-registry.js";
 import { readManualOcrReadingTask } from "../../../../src/workflows/ocr-page/tasks/read-manual-reading.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
@@ -135,7 +136,7 @@ function reviewCoordinator(options: ReviewOptions, ocr: AnyWorkflowDescriptor, m
   const coordinator = workflowModuleOf("emergency-contact");
   if (options.parent !== undefined || (ocr === ocrModule.descriptor
     && member?.descriptor === childWorkflowModuleOf("emergency-contact", "emergency-contact-member").descriptor)) return coordinator;
-  return composeWorkflowModule(compileWorkflow({ ...coordinator.definition }), coordinator.stores);
+  return composeWorkflowModule(compileWorkflow({ ...emergencyContactWorkflow }), coordinator.stores);
 }
 
 async function openReview(world: World, options: ReviewOptions) {

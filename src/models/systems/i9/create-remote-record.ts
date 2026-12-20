@@ -5,7 +5,11 @@ import { I9RemoteTargetSchema, I9RemoteProofSchema, I9_PROFILE_SUBJECT, I9_REMOT
 
 const Output = z.strictObject({ receipt: I9RemoteProofSchema });
 export const I9CreateRemoteRecord = defineTaskContract({
-  id: taskId("i9/create-remote-record"), title: "Create remote I-9 record", effect: "commit", launch: { state: "live" },
+  id: taskId("i9/create-remote-record"), title: "Create remote I-9 record", effect: "commit", launch: {
+    state: "preview-only",
+    reason: "Relay cannot verify remote I-9 creation for this workflow.",
+    stopPoint: "If review calls for a new I-9 profile, dry run stops before saving it and never selects Create I-9. For an existing person, including Rehire, dry run skips I-9 creation and stops before UCPath Save and Submit.",
+  },
   input: I9RemoteTargetSchema, output: Output, errorCodes: ["I9_WRITE_REFUSED"],
   subject: { kind: "person", expected: { fromInput: ContractFieldPathSchema.parse("expectedName"), identity: "name" },
     observe: I9_PROFILE_SUBJECT, match: "normalized-exact-name", requiredAt: "after-prepare-before-fence" },

@@ -17,6 +17,7 @@ import {
 const WriteFixtureInput = z.strictObject({ eid: EidSchema });
 const WriteFixtureCanonicalInput = defineCanonicalInput(WriteFixtureInput, z.strictObject({ eid: EidSchema }), [{ eid: WRITE_FIXTURE_EID }]);
 interface FixtureDescriptorOptions {
+  readonly id?: string;
   readonly contractFingerprint?: string;
   readonly version?: number;
   readonly memo?: boolean;
@@ -27,9 +28,9 @@ interface FixtureDescriptorOptions {
   readonly dryRun?: "stop-after-prepare" | "unsupported";
   readonly traversal?: boolean;
 }
-function oneTimeCommit(unprovable: boolean) {
+function oneTimeCommit(unprovable: boolean, live = true) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
-  return defineTaskContract({ id, title, effect, launch: { state: "live" }, input, output, errorCodes, subject, scenarios, example,
+  return defineTaskContract({ id, title, effect, ...(live ? { launch: { state: "live" as const } } : {}), input, output, errorCodes, subject, scenarios, example,
     writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, repeat: "forbidden",
       recoveryAbsence: unprovable ? { kind: "unprovable", reason: "An empty form cannot prove that Save failed." } : writeSafety.idempotency.recoveryAbsence } } });
 }
@@ -81,7 +82,7 @@ function buildDescriptor(
 }
 function descriptorMetadata<Input>(options: FixtureDescriptorOptions, canonicalInput: Input) {
   return {
-    id: WRITE_FIXTURE_WORKFLOW_ID,
+    id: options.id ?? WRITE_FIXTURE_WORKFLOW_ID,
     version: options.version ?? 1,
     contractFingerprint: FingerprintSchema.parse(options.contractFingerprint ?? WRITE_FIXTURE_FINGERPRINT),
     code: "wf",
@@ -107,7 +108,8 @@ export function unprovableWriteFixture() {
   const commit = oneTimeCommit(true);
   return { descriptor: buildDescriptor(commit), commit };
 }
-export const oneTimeWriteDescriptor = (commit = oneTimeCommit(false)) => buildDescriptor(commit);
+export const oneTimeWriteDescriptor = (commit = oneTimeCommit(false), options: FixtureDescriptorOptions = {}) => buildDescriptor(commit, options);
+export const unverifiedWriteDescriptor = (id?: string) => buildDescriptor(oneTimeCommit(false, false), { dryRun: "unsupported", ...(id === undefined ? {} : { id }) });
 export const writeFixtureTraversalDescriptor = buildDescriptor("receipt", { traversal: true });
 export const writeFixtureOmittableDescriptor = buildDescriptor("receipt", { omittable: true });
 export const writeFixtureMemoDescriptor = buildDescriptor("receipt", { memo: true });

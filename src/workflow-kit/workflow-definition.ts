@@ -48,7 +48,9 @@ export type WorkflowDefinitionPresentation<
     readonly string[]
   >,
   "flow" | "timeline" | "contractFingerprint"
->;
+> & {
+  readonly modeSkipsTransaction?: Readonly<{ mode: string; nodeId: string; commit: AnyCommitTaskContract }>;
+};
 
 export interface WorkflowDefinitionSpec<
   InputSchema extends z.ZodType,
@@ -269,7 +271,8 @@ export function compileWorkflow<
   if (definition.kind !== "workflow-definition") {
     throw new Error("compileWorkflow requires a value produced by defineWorkflow");
   }
-  const { kind, input, role, intake, steps, result, referenceCheck, ...presentation } = definition;
+  const { kind, input, role, intake, steps, result, referenceCheck, modeSkipsTransaction, ...presentation } = definition;
+  void modeSkipsTransaction;
   void kind;
   void input;
   void role;

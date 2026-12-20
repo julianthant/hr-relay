@@ -113,7 +113,7 @@ async function createHarness({ profiles, cleanup, configureRunners, duo }: {
   const { preflight } = controls;
   let publications = 0;
   const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("b"), publishQueued: () => { publications += 1; },
-    admitQueuedRun: run => preflight.admission.assertReady(preflight.runScope(run.envelope)) });
+    admitQueuedRun: run => preflight.admission.assertReady(preflight.runScope(run.envelope, run.input.parsed.value)) });
   const plans = createStartPlanService({ authority: database, authorityRead: database, descriptors, clock, ids: sequentialIdFactory("a"),
     planTtlMs: 600_000, ...identity, plannedBy: "local-operator", preflight: preflight.admission });
   const unexpected = (): never => { throw new Error("Unexpected unrelated effect"); };

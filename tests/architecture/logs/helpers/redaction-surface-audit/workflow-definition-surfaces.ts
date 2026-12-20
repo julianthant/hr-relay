@@ -81,6 +81,7 @@ export const workflowDefinitionCatalog: {
       { surface: "wire/bootstrap", path: "workflows[].availability.reason", origin: "repository-authored" },
       { surface: "wire/bootstrap", path: "workflows[].start.launchModes.reason", origin: "repository-authored" },
       { surface: "wire/bootstrap", path: "workflows[].start.launchModes.stopPoint", origin: "repository-authored" },
+      { surface: "wire/bootstrap", path: "workflows[].start.launchModes.liveInputMode", origin: "repository-authored" },
       { surface: "wire/bootstrap", path: "workflows[].label", origin: "repository-authored" },
 
       { surface: "wire/bootstrap", path: "workflows[].start.summary", origin: "repository-authored" },

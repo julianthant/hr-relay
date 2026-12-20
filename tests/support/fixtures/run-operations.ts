@@ -35,7 +35,7 @@ export function installRunOperationsRoutes(app: DashboardApp, setup: Awaited<Ret
       timeline.emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
       publications += 1;
     },
-    admitQueuedRun: run => runtime.admission.assertReady(runtime.runScope(run.envelope)) });
+    admitQueuedRun: run => runtime.admission.assertReady(runtime.runScope(run.envelope, run.input.parsed.value)) });
   const plans = createStartPlanService({ authority: database, authorityRead: database, descriptors, clock,
     ids: sequentialIdFactory("a"), planTtlMs: 600_000, ...identity, plannedBy: "local-operator", preflight: runtime.admission });
   const unexpected = (): never => { throw new Error("Unexpected external effect in run operations proof"); };
