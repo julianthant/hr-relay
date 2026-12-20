@@ -67,8 +67,9 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   const removed = new Set(later), retry = new Set(later);
   replica.yielding = false;
   for (const key of now) {
+    if (replica.closing?.()) throw new ModelReadCancelled("model-lane-closing");
     const released = discardView(replica, model, key);
-    const item = released ? undefined : renderView(replica, model, key, seq);
+    const item = released ? undefined : renderView(replica, model, key, { seq, last: key === now.at(-1) });
     if (item !== undefined) {
       outcomes.set(key, item);
       if (replica.fresh.delete(key)) replica.yielding = alone;

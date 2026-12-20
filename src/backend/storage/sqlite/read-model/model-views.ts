@@ -56,14 +56,14 @@ function notificationRead(replica: ViewHost, entities: ModelEntities, key: Notif
   } };
 }
 
-function modelView(replica: ViewHost, entities: ModelEntities, key: ViewKey) {
+function modelView(replica: ViewHost, entities: ModelEntities, key: ViewKey, checkClosing: () => void) {
   if (notificationKey(key)) {
     const view = replica.notifications;
     if (view === undefined) throw new Error("notification-view-unregistered");
     const read = notificationRead(replica, entities, key);
     return view.render(entities, replica.database, replica.history, read);
   }
-  if (key === "lifecycle") return lifecycleFacts(entities, replica.database.authority);
+  if (key === "lifecycle") return lifecycleFacts(entities, replica.database.authority, checkClosing);
   if (key.startsWith("startup:")) {
     const offset = Number(key.slice("startup:".length));
     const runs = replica.database === replica.history
@@ -105,27 +105,40 @@ export function activeRun(model: ModelEntities, key: ViewKey) {
   return run !== undefined && runClaim(run) !== undefined;
 }
 
-function renderModelView(replica: ViewHost, model: ModelEntities, frame: { key: ViewKey; pinned: boolean; bodySeq: number }) {
+function renderModelView(replica: ViewHost, model: ModelEntities, frame: { key: ViewKey; pinned: boolean; bodySeq: number }, last: boolean) {
   const { key } = frame;
   const kind = key.split(":", 1)[0];
   replica.activity?.(`synchronous render ${kind} (${model.globals.notices.length} notices, ${model.runs.size} runs)`);
-  const view = modelView(replica, model, key);
+  const checkClosing = () => {
+    if (!last && replica.closing?.()) throw new ModelReadCancelled("model-lane-closing");
+  };
+  const view = modelView(replica, model, key, checkClosing);
   replica.activity?.(`serialize ${kind}`);
-  return { ...frame, body: JSON.stringify(view) };
+  checkClosing();
+  try { return { ...frame, body: JSON.stringify(view) }; }
+  finally { replica.activity?.(`finish ${kind} snapshot`); }
 }
 
-export function renderView(replica: ViewHost, model: ModelEntities, key: ViewKey, seq: number): Publication | undefined {
+export function renderView(replica: ViewHost, model: ModelEntities, key: ViewKey, { seq, last }: { seq: number; last: boolean }): Publication | undefined {
   const pinned = replica.opened.has(key) || activeRun(model, key);
   if (replica.releasing.has(key) || (runKey(key) !== undefined && !replica.dirty.has(key))) {
     const held = replica.bodies.get(key);
     if (held !== undefined) return publication({ ...held, pinned });
   }
   if (key.startsWith("queue-day:")) return queueBody(replica, model, key, pinned);
-  const render = () => renderPublication(key, () => renderModelView(replica, model, { key, pinned, bodySeq: seq }));
+  const render = () => renderPublication(key, () => renderModelView(replica, model, { key, pinned, bodySeq: seq }, last));
   const history = runKey(key) !== undefined || (key.startsWith("startup:") && replica.database !== replica.history);
   if (key === "lifecycle") return replica.database.withAuthorityReadSnapshot(() =>
     sourcePosition(replica.database).seq === replica.cursor?.seq ? render() : undefined);
-  if (notificationKey(key)) return historyResult(replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica, render)));
+  if (notificationKey(key)) {
+    const kind = key.split(":", 1)[0];
+    replica.activity?.(`${kind} native snapshot`);
+    return historyResult(replica.database.withAuthorityReadSnapshot(() => {
+      if (replica.closing?.()) throw new ModelReadCancelled("model-lane-closing");
+      replica.activity?.(`${kind} history snapshot`);
+      return currentHistoryView(replica, render);
+    }));
+  }
   return historyResult(history ? currentHistoryView(replica, render) : render());
 }
 
