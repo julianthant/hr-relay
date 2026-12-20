@@ -237,8 +237,8 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     assert.deepEqual(new Set(notifications.map(notice => notice.notificationId)), new Set([archiveNoticeId, notificationId]));
     const selection = encodeURIComponent(JSON.stringify({ workflowId: "person-lookup" }));
     const preflight = PreflightReadinessWireSchema.parse(await read(`/preflight?selection=${selection}`));
-    assert.equal(preflight.state, "present");
-    assert.ok(preflight.report.results.some(result => result.check === "secrets.ucpath-sso" && result.status === "fail"));
+    assert.deepEqual(preflight, { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY",
+      reason: "This sample dashboard is read-only. Open an installed Relay profile to check readiness and start a run." });
     for (const path of ["/start-plans", "/commands", "/preflight/rerun", "/profile/sign-in"]) {
       assert.equal((await fetch(base + path, { method: "POST" })).status, 404, path);
     }
