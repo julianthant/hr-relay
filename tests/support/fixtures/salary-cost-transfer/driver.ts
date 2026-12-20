@@ -6,7 +6,7 @@ import type { UcpathStoreDriver } from "../../../../src/models/ui/ucpath-driver.
 import { UcpathJobSummarySchema } from "../../../../src/models/ui/ucpath-job-summary.js";
 import { SCT_DISPLAYED_NAME, SCT_STAGED_STATE, SctProof, type SctTarget } from "../../../../src/models/ui/ucpath-salary-cost-transfer.js";
 import { SctVerdict } from "../../../../src/models/ui/ucpath-salary-cost-transfer-driver.js";
-import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { type Fingerprint, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { sctIdempotencyKey, sctTargetDigest } from "../../../../src/rules/salary-cost-transfer/plan.js";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mutation-capability.js";
@@ -30,7 +30,7 @@ export function sctDriver(options: { lost?: Target["phase"]; emptyRecheck?: bool
   const events: string[] = [];
   const savedActions = new Map<string, z.output<typeof SctProof>>();
   let firstRead = true;
-  let staged: string | undefined;
+  let staged: Fingerprint | undefined;
   const driver: UcpathStoreDriver = {
     ...createDeterministicUcpathPersonOrgDriver(undefined, { state: "read", summary }),
     async readSalaryCostTransferPayroll() {

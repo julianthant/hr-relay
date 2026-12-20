@@ -4,7 +4,7 @@ import type { UcpathStoreDriver } from "../../../../models/ui/ucpath-driver.js";
 import { defineTask, type CommitTaskImpl } from "../../../../workflow-kit/task.js";
 import { ucpathDriver } from "../driver-declaration.js";
 
-const implementation: CommitTaskImpl<typeof SaveSctDraft, UcpathStoreDriver> = {
+const implementation = {
   sessions: [{ system: "ucpath", access: "transaction", session: "reuse-worker" }],
   async run({ input, ctx }) {
     if (input.expectedName !== sctSelectionOf(input.target).expectedName) return ctx.fail("subject-mismatch", "The transfer employee changed.");
@@ -13,7 +13,7 @@ const implementation: CommitTaskImpl<typeof SaveSctDraft, UcpathStoreDriver> = {
     ctx.recordData({ direction: "read", field: "receipt", value: receipt });
     return { receipt };
   },
-};
+} satisfies CommitTaskImpl<typeof SaveSctDraft, UcpathStoreDriver>;
 export const sctCommits = {
   draft: defineTask(ucpathDriver, SaveSctDraft, implementation),
   run: defineTask(ucpathDriver, CreateSctRedistribution, implementation),
