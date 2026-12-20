@@ -47,6 +47,7 @@ it("draws every inline kind in one message with its bullets", async () => {
   assert.equal(link.textContent, "Show in Queue");
   await act(async () => link.click());
   assert.deepEqual(view.opened, [TARGET]);
+  assert.deepEqual(view.stopped, []);
 });
 
 it.each([false, true])("shows one cross-check chip with 20 of 45 rows and one Stop until requested (%s)", async stopping => {

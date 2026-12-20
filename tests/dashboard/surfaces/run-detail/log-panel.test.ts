@@ -128,6 +128,8 @@ afterEach_m0(_afterEachFixture1);
       assert_m0.deepEqual(onAction.mock.calls.map(([action, target]) => [action.kind === 'command' ? action.command : action.kind, target]), [['cancel', { runId: row.runId, expectedVersion: row.rowRevision }]]);
       await render(row, history, false);
       assert_m0.equal(host.querySelector('button')?.disabled, true);
+      await act_m0(async () => host.querySelector('button')?.click());
+      assert_m0.equal(onAction.mock.calls.length, 1);
       for (const stale of [{ ...history, stopAllowed: false }, { ...history, attempts: [earlier, { ...current, version: RowRevisionSchema.parse(row.rowRevision + 1) }] }]) {
         await render(row, stale);
         assert_m0.deepEqual(labels(), []);
@@ -145,6 +147,8 @@ afterEach_m0(_afterEachFixture1);
       assert_m0.deepEqual(labels(), []);
       await render(native);
       assert_m0.deepEqual(labels().map(label => label?.split(' ')[0]), ['Pause', 'Stop']);
+      await render({ ...native, actions: [] });
+      assert_m0.deepEqual(labels(), []);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
