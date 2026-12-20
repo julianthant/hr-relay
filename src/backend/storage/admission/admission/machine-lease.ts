@@ -1,4 +1,5 @@
 import type { LogoutOperation, ProfileOperation, ProfileRegistryDocument, ProfileSelectionChangeReason, SignUpOperation } from "../../../../models/profiles/profile.js";
+import { createCanonicalCredentials } from "../../configuration/canonical-credential-store.js";
 import type { FixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import type { StoppedBackupClosure } from "../../maintenance/profile-inventory.js";
 import type { RuntimeAdmission } from "../admission.js";
@@ -15,6 +16,7 @@ type SignUpFields = Omit<SignUpOperation, "operationId" | "profileId" | "command
 export interface AdmissionMachine {
   deleteProfileAccount(profileId: string, epoch: number): void;
   abortUnpublishedProfile(operation: SignUpOperation, head?: Parameters<InstallationLease["abortUnpublishedProfile"]>[1]): boolean;
+  firstDuoOperation(accountId: string): Extract<ProfileOperation, { kind: "duo-reenrol" }> | undefined;
   readProfileOperations(): readonly ProfileOperation[];
   withDashboardRegistryProof<T>(check: () => T): Promise<T>;
   withDashboardReadProof<T>(read: () => T): Promise<T>;
@@ -39,11 +41,16 @@ export function createMachine(self: RuntimeAdmission): AdmissionMachine {
   const machine: AdmissionMachine = {
     deleteProfileAccount: (profileId, epoch) => { assertMachineRuntime(self); lease().deleteProfileAccount(profileId, epoch); },
     abortUnpublishedProfile: (operation, head) => { assertMachineRuntime(self); return lease().abortUnpublishedProfile(operation, head); },
+    firstDuoOperation: accountId => firstDuoOperation(self, accountId),
     readProfileOperations: () => { assertInstallationScope(self); return lease().readProfileOperations(); },
     withDashboardRegistryProof: check => withDashboardRegistryProof(self, check),
     withDashboardReadProof: read => withDashboardReadProof(self, read),
     readStartupProfileIds: () => exclusiveInstallationLease(self).readStartupProfileIds(),
-    publishProfileRegistry: (expected, document, reason) => { assertMachineRuntime(self); lease().publishProfileRegistry(expected, document, reason); },
+    publishProfileRegistry: (expected, document, reason) => {
+      assertMachineRuntime(self);
+      verifyFirstDuo(self, expected, document);
+      lease().publishProfileRegistry(expected, document, reason);
+    },
     beginProfileSignUp: fields => { assertMachineRuntime(self); return lease().beginProfileSignUp(fields); },
     publishProfileOperation: operation => { assertMachineRuntime(self); lease().publishProfileOperation(operation); },
     assertColdPendingLogout: input => { assertColdPendingLogout(self, input); },
@@ -82,6 +89,36 @@ async function withDashboardRegistryProof<T>(self: RuntimeAdmission, check: () =
     self.assertLive();
     return check();
   });
+}
+
+function verifyFirstDuo(self: RuntimeAdmission, expected: ProfileRegistryDocument, document: ProfileRegistryDocument): void {
+  for (const row of expected.profiles) {
+    if (!row.registration.workspace || row.duoState !== "not-set-up"
+      || !document.profiles.some(next => next.profileId === row.profileId && next.duoState === "ready")) continue;
+    const operation = self.machine.readProfileOperations().find(entry => entry.kind === "duo-reenrol" && entry.profileId === row.profileId);
+    if (operation?.kind !== "duo-reenrol" || !operation.commit?.first) throw new Error("profile-duo-publication-unproved");
+    const profile = self.profiles.admitProfile(row.profileId);
+    try {
+      const proof = createCanonicalCredentials(profile).inspectDuoReenrolCommit(operation.commit);
+      if (proof.head !== "applied" || proof.record !== "applied") throw new Error("profile-duo-publication-unproved");
+    } finally { profile.release(); }
+  }
+}
+
+function firstDuoOperation(self: RuntimeAdmission, accountId: string) {
+  if (recordOf(self).scope !== "profile") return undefined;
+  self.assertProfileRuntime();
+  const parent = recordOf(self).profileParent;
+  if (parent === undefined) return undefined;
+  const { profileId } = self.profileBinding;
+  const document = parent.readProfileRegistry();
+  const row = document.profiles.find(entry => entry.profileId === profileId);
+  const operations = parent.machine.readProfileOperations().filter(entry => entry.kind === "duo-reenrol" && entry.profileId === profileId);
+  const operation = operations[0];
+  if (operations.length !== 1 || operation?.kind !== "duo-reenrol" || operation.first === undefined || operation.draft.accountId !== accountId
+    || !row?.registration.workspace || row.duoState !== "not-set-up" || row.lifecycle !== "ready") return undefined;
+  if (operation.abort === undefined && (document.activeProfileId !== profileId || document.sessionGeneration !== operation.first.epoch)) return undefined;
+  return operation;
 }
 
 async function withDashboardReadProof<T>(self: RuntimeAdmission, read: () => T): Promise<T> {

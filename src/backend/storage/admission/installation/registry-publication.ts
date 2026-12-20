@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileOperation,
+import { assertProvedDuoMethods, ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileOperation,
   type ProfileRegistryDocument, type ProfileSelectionChangeReason } from "../../../../models/profiles/profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -106,7 +106,9 @@ function assertNewProfileOperation(document: ProfileRegistryDocument, input: Pro
   if (input.kind === "sign-up" && !creating) fail("profile-signup-intent-unissued");
   if (input.kind === "logout" && !document.profiles.some(row => row.profileId === input.profileId)) fail("profile-logout-unregistered");
   if (input.kind === "duo-reenrol" && (input.commit !== undefined || input.abort !== undefined || input.draft.attempts.length !== 0
-    || !document.profiles.some(row => row.profileId === input.profileId && row.lifecycle === "ready" && row.duoState === "ready"))) fail("profile-duo-reenrol-unissued");
+    || !document.profiles.some(row => row.profileId === input.profileId && row.lifecycle === "ready"
+      && (input.first === undefined ? row.duoState === "ready" : row.registration.workspace && row.duoState === "not-set-up"
+        && document.activeProfileId === input.profileId && document.sessionGeneration === input.first.epoch)))) fail("profile-duo-reenrol-unissued");
 }
 
 function assertProfileOperation(stateRoot: string, document: ProfileRegistryDocument, input: ProfileOperation, creating: boolean): void {
@@ -127,7 +129,8 @@ function assertProfileOperation(stateRoot: string, document: ProfileRegistryDocu
 
 type DuoOperation = Extract<ProfileOperation, { kind: "duo-reenrol" }>;
 function assertDuoOperationUnchanged(before: DuoOperation, input: DuoOperation): void {
-  if (before.createdAt !== input.createdAt || before.draft.accountId !== input.draft.accountId || before.draft.generation !== input.draft.generation
+  if (canonicalJsonStringify(before.first ?? null) !== canonicalJsonStringify(input.first ?? null)
+    || before.createdAt !== input.createdAt || before.draft.accountId !== input.draft.accountId || before.draft.generation !== input.draft.generation
     || before.commit !== undefined && canonicalJsonStringify(input.commit) !== canonicalJsonStringify(before.commit)
     || before.abort !== undefined && canonicalJsonStringify(input.abort) !== canonicalJsonStringify(before.abort)) fail("profile-duo-reenrol-intent-changed");
 }
@@ -136,12 +139,26 @@ function retainedRegistration({ lifecycle: _lifecycle, lastSignedInAt: _lastSign
   return retained;
 }
 
-function assertRetainedProfiles(before: ProfileRegistryDocument, document: ProfileRegistryDocument): void {
+function assertFirstDuoPublication(stateRoot: string, before: ProfileRegistryDocument, profileId: string): void {
+  const operations = readProfileOperations(stateRoot, ProfileOperationSchema).filter(entry => entry.kind === "duo-reenrol" && entry.profileId === profileId);
+  const operation = operations[0];
+  if (operations.length !== 1 || operation?.kind !== "duo-reenrol" || !operation.first || !operation.commit
+    || before.activeProfileId !== profileId || before.sessionGeneration !== operation.first.epoch
+    || operation.commit.retireIds.length !== 0 || operation.commit.stagedIds.length !== 1
+    || operation.commit.stagedIds[0] !== operation.draft.attempts.at(-1)?.ceremony?.credentialId) fail("profile-duo-publication-unproved");
+  assertProvedDuoMethods(operation.draft);
+}
+
+function assertRetainedProfiles(stateRoot: string, before: ProfileRegistryDocument, document: ProfileRegistryDocument): void {
   if (document.profiles.length !== before.profiles.length || document.profiles.some(row => {
     const original = before.profiles.find(prior => prior.profileId === row.profileId);
     if (original === undefined) return true;
     const { relayEmail: priorEmail, ...prior } = original;
     const { relayEmail: nextEmail, ...next } = row;
+    if (prior.registration.workspace && prior.duoState === "not-set-up" && next.duoState === "ready") {
+      assertFirstDuoPublication(stateRoot, before, row.profileId);
+      prior.duoState = "ready";
+    }
     return priorEmail !== nextEmail && nextEmail === undefined
       || canonicalJsonStringify(retainedRegistration(next)) !== canonicalJsonStringify(retainedRegistration(prior));
   })) fail("profile-registry-registration-required");
@@ -175,7 +192,7 @@ class RegistryPublisher implements RegistryPublication {
       const intentPath = join(control, "profile-publication.json");
       if (lstatMaybe(intentPath)) fail("profile-publication-pending");
       const next = ProfileRegistryDocumentSchema.parse(document);
-      assertRetainedProfiles(before, next);
+      assertRetainedProfiles(locator.stateRoot, before, next);
       if (expected !== undefined && canonicalJsonStringify(before) !== canonicalJsonStringify(expected)
         || next.installationId !== before.installationId || next.revision !== before.revision + 1
         || next.sessionGeneration < before.sessionGeneration) fail("profile-registry-publication-conflict");

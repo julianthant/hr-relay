@@ -1281,9 +1281,20 @@ base64url in Duo custody and convert to standard base64 only at the Chromium pro
 Actual provider failures still retain their error and block Finish through the existing custody checks.
 The first open of a credential store retires any stored transport `internal` row and its head counter.
 
-Setting Duo up again for an active profile is a separate `duo-reenrol` operation beside the active session. The same draft owner
-runs its attempts under a fresh account, but a proved credential is staged, not confirmed, so workflows keep signing with the
-ready set. Commit requires both methods. Its fence proves the profile idle and sets an in-process commit hold in one authority
+Settings → Account starts a `duo-reenrol` operation beside the active session. An unnamed
+workspace with Duo not yet set up needs both saved UCSD fields and an authenticated empty Duo
+record. The first operation binds its draft account to the current session generation and protected
+Settings revision. Changing that revision requires cancelling the draft and starting again.
+A missing credential file blocks enrollment. Replacement still needs a ready key or the receipt
+for removing the last key.
+
+The draft owner stages the proved security key. Workflows can use only the existing ready set.
+Commit checks the ceremony and confirmation. For a first key the authenticated intent also covers
+the operation, generation and protected revision. Relay publishes the key, marks the same workspace
+ready for Duo and then removes the journal. Stopped recovery checks the same proof before completing
+an interrupted publication. Cancellation leaves the workspace and its history intact.
+
+The commit fence proves the profile idle and sets an in-process commit hold in one authority
 transaction; the intent, head and record then publish under that hold, and the hold clears only once they are proved. A failure
 after the intent gets one validated reconciliation, never a retry, and the result is reported uncertain; a recorded intent keeps
 every session of that profile stale until boot reconciles it under stopped custody or holds that person. Logout and delete

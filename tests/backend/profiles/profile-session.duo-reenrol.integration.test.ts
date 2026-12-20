@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import fs, { existsSync, readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
 import { createDuoCredentialStore } from "../../../src/backend/storage/configuration/duo-credential-store.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
@@ -513,4 +513,88 @@ describe("committing a Duo re-enrolment", () => {
       }
     } finally { owner.release(); }
   });
+});
+
+it("keeps a first workspace key unavailable until confirmed publication", async () => {
+  const { machine, session, token, profileId, operationId } = await firstDraft();
+  assert.throws(() => createProfileRegistry(machine.machine).update(profileId, { duoState: "ready" }), /profile-duo-publication-unproved/u);
+  assert.equal(session.beginDuoReenrol(token).operationId, operationId);
+  await assert.rejects(session.commitDuoReenrol(token, operationId), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+  await proveSecurityKey(session, token, operationId);
+  assert.deepEqual(session.readDuoKeys(token).keys, []);
+  assert.equal(machine.machine.readProfileRegistry().profiles[0]?.duoState, "not-set-up");
+  assert.equal((await session.commitDuoReenrol(token, operationId)).profileId, profileId);
+  assert.equal(workflowDuo(machine, profileId).ready.length, 1);
+  assert.equal(machine.machine.readProfileRegistry().profiles[0]?.duoState, "ready");
+  assert.deepEqual(machine.machine.machine.readProfileOperations(), []);
+  await session.cancelDuoReenrol(token, session.beginDuoReenrol(token).operationId);
+  assert.equal(workflowDuo(machine, profileId).ready.length, 1);
+});
+
+async function firstDraft(mode: "shared" | "exclusive" = "shared") {
+  const machine = await createProfileSessionWorld(mode);
+  worlds.push(machine);
+  return { machine, ...machine.firstDuoDraft(machine.open({ idleFence }), alexFields) };
+}
+
+it("rejects first workspace proof linked to another Duo account", async () => {
+  const { machine, session, token, operationId } = await firstDraft();
+  await proveSecurityKey(session, token, operationId);
+  const operation = DuoReenrolOperationSchema.parse(machine.machine.machine.readProfileOperations()[0]);
+  assert.ok(operation.draft.attempts[0]?.scope);
+  operation.draft.attempts[0].scope.accountId = randomUUID();
+  machine.machine.machine.publishProfileOperation(operation);
+  await assert.rejects(session.commitDuoReenrol(token, operationId), { message: "profile-onboarding-incomplete" });
+  assert.deepEqual(session.readDuoKeys(token).keys, []);
+});
+
+it("refuses first workspace proof after an Account change and cancels without publishing", async () => {
+  const { machine, session, profileId, token, operationId } = await firstDraft();
+  await proveSecurityKey(session, token, operationId);
+  machine.saveInSettings(profileId, { ucpathUserId: { set: "different-user" } });
+  await assert.rejects(session.commitDuoReenrol(token, operationId), { code: "PROFILE_AUTHORITY_CHANGED" });
+  assert.throws(() => session.beginDuoReenrol(token), { code: "PROFILE_AUTHORITY_CHANGED" });
+  await session.cancelDuoReenrol(token, operationId);
+  assert.deepEqual(session.readDuoKeys(token).keys, []);
+  assert.equal(machine.machine.readProfileRegistry().profiles[0]?.duoState, "not-set-up");
+  const next = session.beginDuoReenrol(token);
+  assert.notEqual(next.operationId, operationId);
+  await session.cancelDuoReenrol(token, next.operationId);
+  assert.equal(session.prepareCurrentStorage(token).state, "available");
+});
+
+it("recovers an interrupted first workspace draft without promoting it or accepting stale requests", async () => {
+  const { machine, session, token, operationId } = await firstDraft();
+  await session.closeOnboarding();
+  const restarted = machine.open();
+  await restarted.recoverOnboarding();
+  const active = restarted.openInstallationPerson({ at: alexFields.createdAt });
+  assert.ok(active.state === "active");
+  assert.throws(() => session.beginDuoReenrol(token), { code: "PROFILE_SESSION_STALE" });
+  assert.throws(() => restarted.readDuoReenrol(active.token, operationId), { code: "PROFILE_SESSION_STALE" });
+  assert.deepEqual(restarted.readDuoKeys(active.token).keys, []);
+  assert.deepEqual(machine.machine.machine.readProfileOperations(), []);
+});
+
+it.each([false, true])("checks interrupted first workspace publication under stopped custody with changed revision %s", async changed => {
+  const { machine, session, token, operationId, profileId } = await firstDraft("exclusive");
+  await proveSecurityKey(session, token, operationId);
+  failRename(join(dirname(machine.machineRoot), "control", "profile-publication.json"), "before", 2, '"duoState":"ready"');
+  await assert.rejects(session.commitDuoReenrol(token, operationId), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
+  healRename();
+  assert.equal(session.duoReenrolCommitHeld(profileId), true);
+  assertHeld(session, token);
+  assert.deepEqual([machine.machine.readProfileRegistry().profiles[0]?.duoState, machine.machine.machine.readProfileOperations().length], ["not-set-up", 1]);
+  const restarted = machine.open();
+  if (changed) {
+    machine.saveInSettings(profileId, { ucpathPassword: { set: "changed-password" } });
+    assert.deepEqual(restarted.reconcileDuoReenrolCommits().map(row => row.error.code), ["PROFILE_DUO_REENROL_UNCERTAIN"]);
+    assert.equal(machine.machine.readProfileRegistry().profiles[0]?.duoState, "not-set-up");
+    assert.equal(machine.machine.machine.readProfileOperations().length, 1);
+    return;
+  }
+  assert.deepEqual(restarted.reconcileDuoReenrolCommits(), []);
+  assert.equal(machine.machine.readProfileRegistry().profiles[0]?.duoState, "ready");
+  assert.equal(workflowDuo(machine, profileId).ready.length, 1);
+  assert.deepEqual(machine.machine.machine.readProfileOperations(), []);
 });

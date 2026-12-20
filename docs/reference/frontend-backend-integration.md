@@ -601,8 +601,11 @@ its own bound database and empty canonical encrypted credential records under th
 The fresh response has `duoState: "not-set-up"` and its account contains only `lastSignedInAt`.
 The bootstrap actor identifies the local operator role. The account has no personal display name.
 Settings → Account stores UCSD credentials through the protected Settings command. Missing
-credentials, Duo and timekeeper details still block workflows that require them. The existing Duo
-re-enrolment contract requires a ready Duo registration.
+credentials, Duo and timekeeper details still block workflows that require them. The Account screen
+uses the same Duo operations for the first key and replacement. After saving both UCSD fields,
+begin setup against the active workspace. A saved password does not establish a university session.
+The setup step `ready` means the key can be committed. Read profile state and the key list after
+commit or cancellation. A lost reply leaves the outcome uncertain until readback.
 
 Opening advances the session generation by the same rule as resume and ignores the password
 lockout. Concurrent reads join that opening. A proof from before it stays valid for the rest of the
