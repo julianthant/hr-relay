@@ -46,7 +46,8 @@ export function prepareInstallationControl(control: string, workspace: string, m
 
 export function flatStartCleanPepper(control: string, locator: InstallationLocator, intent: FlatStartCleanIntent) {
   const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`), machine = join(locator.stateRoot, "machine");
-  noSymlinkAncestry(control, new Map()); noSymlinkAncestry(machine, new Map());
+  noSymlinkAncestry(control, new Map());
+  noSymlinkAncestry(machine, new Map());
   const prior = join(machine, "profile-pepper"), seal = join(machine, "authority-seal-key");
   const present = [stage, prior, seal].filter(path => lstatMaybe(path));
   const [path] = present;
@@ -83,7 +84,8 @@ export function initializeMachineRegistry(control: string, locator: Installation
   const directory = join(locator.stateRoot, "machine"), witness = join(control, "profile-registry.json");
   if (!lstatMaybe(directory)) {
     if (lstatMaybe(witness) || flat?.phase === "complete") fail("profile-machine-initialization-changed");
-    createPrivateDirectory(directory, { mode: 0o700 }); fsyncPath(locator.stateRoot);
+    createPrivateDirectory(directory, { mode: 0o700 });
+    fsyncPath(locator.stateRoot);
   }
   privateDirectory(directory);
   const { entries, document, key } = registryPlan(directory, locator.installationId, flat);
@@ -96,8 +98,10 @@ export function initializeMachineRegistry(control: string, locator: Installation
   for (const [name, value] of entries) publish(join(directory, name), value);
   const pepperPath = join(directory, key);
   if (!lstatMaybe(pepperPath)) {
-    if (stage) { renameSync(stage, pepperPath); fsyncPath(control); }
-    else writeFileSync(pepperPath, randomBytes(32), { mode: 0o600, flag: "wx" });
+    if (stage) {
+      renameSync(stage, pepperPath);
+      fsyncPath(control);
+    } else writeFileSync(pepperPath, randomBytes(32), { mode: 0o600, flag: "wx" });
   }
   const pepper = readPrivateFile(pepperPath, { label: "lock", maxBytes: 32 });
   if (pepper?.bytes.length !== 32 || (flat && backupHash(pepper.bytes) !== flat.pepperDigest)) fail("profile-machine-pepper-invalid");

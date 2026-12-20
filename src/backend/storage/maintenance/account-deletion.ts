@@ -261,12 +261,12 @@ function checkDeletionControls(files: ReturnType<typeof paths>, plan: DeletionPl
 }
 
 function deletedDocument(plan: DeletionPlan) {
-  const before = plan.priorDocument, sessionGeneration = before.sessionGeneration + 1;
+  const sessionGeneration = plan.priorDocument.sessionGeneration + 1;
   if ("verifiers" in plan) {
-    const { priorVerifiers, profileId } = plan;
+    const { priorDocument: before, priorVerifiers, profileId } = plan;
     registryWithoutLogin(before);
     assertLoginMembership(plan.document, plan.verifiers);
-    if (plan.priorDocument.profiles.some(row => row.profileId === profileId && (row.registration.workspace || row.registration.onboardingCompletion?.loginFree))) {
+    if (before.profiles.some(row => row.profileId === profileId && (row.registration.workspace || row.registration.onboardingCompletion?.loginFree))) {
       throw new Error("account-deletion-plan-invalid");
     }
     if (new Set(priorVerifiers.profiles.map(row => row.emailKey)).size !== priorVerifiers.profiles.length

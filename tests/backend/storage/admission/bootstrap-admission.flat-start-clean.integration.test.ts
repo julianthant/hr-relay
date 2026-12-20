@@ -180,10 +180,14 @@ async function predecessorReset(f: Awaited<ReturnType<typeof createHistoricalFla
   await f.lifetime.close();
   const paths = stoppedLoginStore(f.stateRoot, f.workspace), control = join(f.workspace, ".tracker", "control");
   const completed = join(control, "flat-start-clean-complete.json"), journal = join(control, "flat-start-clean.json");
-  const receipt = FlatStartCleanIntentSchema.parse(JSON.parse(readFileSync(completed, "utf8")));
-  const registryDigest = hash(Buffer.from(canonicalJsonStringify({ ...paths.current, schemaVersion: 5 })));
-  const result = { registryDigest };
-  nativeFs.writeFileSync(completed, JSON.stringify({ ...receipt, result }));
+  const currentReceipt = FlatStartCleanIntentSchema.parse(JSON.parse(readFileSync(completed, "utf8")));
+  assert.equal(currentReceipt.phase, "complete");
+  assert.deepEqual(currentReceipt.result, { registryDigest: hash(Buffer.from(canonicalJsonStringify(paths.current))) });
+  assert.deepEqual(JSON.parse(readFileSync(paths.marker, "utf8")), { schemaVersion: 10 });
+  const receipt = FlatStartCleanIntentSchema.parse({
+    ...currentReceipt, result: { registryDigest: hash(Buffer.from(canonicalJsonStringify(paths.prior))) },
+  });
+  nativeFs.writeFileSync(completed, JSON.stringify(receipt));
   const key = join(paths.machine, "profile-pepper"), verifier = join(paths.machine, "profile-verifiers.json");
   const stage = join(control, `.flat-start-clean-${receipt.operationId}.pepper`);
   const interrupt = (boundary: "marker" | "document" | "verifier" | "key" | "witness" | "receipt") => {
@@ -199,7 +203,7 @@ async function predecessorReset(f: Awaited<ReturnType<typeof createHistoricalFla
     nativeFs.unlinkSync(verifier);
     if (boundary === "marker") nativeFs.unlinkSync(paths.registry);
   };
-  return { ...paths, completed, journal, result, receipt, interrupt, key, verifier, stage };
+  return { ...paths, completed, journal, currentReceipt, receipt, interrupt, key, verifier, stage };
 }
 
 async function restartReset(workspace: string) {
@@ -208,10 +212,18 @@ async function restartReset(workspace: string) {
     const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     try {
       if (stopped.machine.requiresFlatStoreMigration()) await stopped.stopped.startCleanFlatStore(profileBrowserClosure);
-    } finally { stopped.release(); }
+    } finally {
+      stopped.release();
+    }
     const machine = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lifetime);
-    try { return machine.readProfileRegistry(); } finally { machine.release(); }
-  } finally { await lifetime.close(); }
+    try {
+      return machine.readProfileRegistry();
+    } finally {
+      machine.release();
+    }
+  } finally {
+    await lifetime.close();
+  }
 }
 
 it.each(["marker", "document", "verifier", "key", "witness", "receipt", "completed"] as const)(
@@ -224,7 +236,7 @@ it.each(["marker", "document", "verifier", "key", "witness", "receipt", "complet
       const once = storageTree(f.workspace);
       assert.deepEqual(await restartReset(f.workspace), p.current);
       assert.deepEqual(storageTree(f.workspace), once);
-      assert.deepEqual(JSON.parse(readFileSync(p.completed, "utf8")), { ...p.receipt, result: p.result });
+      assert.deepEqual(JSON.parse(readFileSync(p.completed, "utf8")), p.receipt);
       assert.deepEqual(JSON.parse(readFileSync(p.marker, "utf8")), { schemaVersion: 11 });
       assert.deepEqual(readFileSync(join(p.machine, "authority-seal-key")), key);
       assert.deepEqual(readFileSync(p.receipt.backup.backupPath), archive);
@@ -241,7 +253,7 @@ it.each(["verifier", "gap", "witness", "digest", "duplicate", "changed-key"] as 
       else if (fault === "changed-key") nativeFs.writeFileSync(p.key, Buffer.alloc(32));
       else {
         p.interrupt(fault === "digest" ? "receipt" : "witness");
-        if (fault === "digest") nativeFs.writeFileSync(p.journal, JSON.stringify(p.receipt));
+        if (fault === "digest") nativeFs.writeFileSync(p.journal, JSON.stringify(p.currentReceipt));
         if (fault === "gap") nativeFs.unlinkSync(p.registry);
         if (fault === "verifier") nativeFs.writeFileSync(p.verifier, "{}");
         if (fault === "witness") nativeFs.writeFileSync(p.witness, "{}");
@@ -263,13 +275,17 @@ it("resumes a reset stopped before marker selection and again after current mark
       replace(source, path);
       if (path === p.marker) throw new Error("synthetic marker stop");
     });
-    try { await assert.rejects(restartReset(f.workspace)); } finally { stop.mockRestore(); }
+    try {
+      await assert.rejects(restartReset(f.workspace));
+    } finally {
+      stop.mockRestore();
+    }
     assert.deepEqual(JSON.parse(readFileSync(p.marker, "utf8")), { schemaVersion: 11 });
     assert.ok(existsSync(p.stage));
     assert.equal(existsSync(p.registry), false);
     assert.deepEqual(await restartReset(f.workspace), p.current);
     assert.deepEqual(await restartReset(f.workspace), p.current);
-    assert.deepEqual(JSON.parse(readFileSync(p.completed, "utf8")), p.receipt);
+    assert.deepEqual(JSON.parse(readFileSync(p.completed, "utf8")), p.currentReceipt);
   } finally { await f.close(); }
 });
 
@@ -284,7 +300,11 @@ it.each(["key", "marker"] as const)("keeps the reset receipt through a second st
       const current = readFileSync(p.marker, "utf8").trim() === JSON.stringify({ schemaVersion: 11 });
       if (boundary === "key" ? !existsSync(p.key) : current) throw new Error("synthetic conversion stop");
     });
-    try { await assert.rejects(restartReset(f.workspace)); } finally { stop.mockRestore(); }
+    try {
+      await assert.rejects(restartReset(f.workspace));
+    } finally {
+      stop.mockRestore();
+    }
     assert.ok(existsSync(p.intent));
     assert.equal(existsSync(p.journal), false);
     assert.deepEqual(JSON.parse(readFileSync(p.marker, "utf8")), { schemaVersion: boundary === "key" ? 10 : 11 });

@@ -256,10 +256,17 @@ it.each(["intact", "truncated", "changed-source", "conflicting-intent", "foreign
       if (path === f.intent) throw new Error("synthetic backup stop");
       replace(source, path);
     });
-    try { await assert.rejects(f.start(), /synthetic backup stop/u); } finally { stop.mockRestore(); }
+    try {
+      await assert.rejects(f.start(), /synthetic backup stop/u);
+    } finally {
+      stop.mockRestore();
+    }
     assert.ok(existsSync(stage));
     assert.equal(existsSync(f.intent), false);
     const bytes = readFileSync(stage);
+    assert.deepEqual(read(f.marker), { schemaVersion: 10 });
+    assert.deepEqual(read(f.registry), f.document);
+    assert.deepEqual(read(f.witness), f.prior);
     if (fault === "intact") {
       const unrelated = join(dirname(stage), ".unrelated.tmp");
       writeFileSync(unrelated, "unrelated", { mode: 0o600 });
@@ -276,7 +283,10 @@ it.each(["intact", "truncated", "changed-source", "conflicting-intent", "foreign
     if (fault === "truncated") writeFileSync(stage, bytes.subarray(0, bytes.length - 1));
     if (fault === "changed-source") writeFileSync(verifier, Buffer.concat([readFileSync(verifier), Buffer.from("\n")]));
     if (fault === "conflicting-intent") writeFileSync(f.intent, bytes, { mode: 0o600 });
-    if (fault === "foreign") write(stage, { ...read(stage), mac: "0".repeat(64) });
+    if (fault === "foreign") {
+      const envelope = z.strictObject({ backup: z.record(z.string(), z.unknown()), mac: z.string().regex(/^[a-f0-9]{64}$/u) }).parse(read(stage));
+      write(stage, { ...envelope, mac: envelope.mac === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64) });
+    }
     const snapshot = () => [stage, verifier, f.marker, f.registry, f.witness, join(f.machine, "profile-pepper"), f.intent]
       .map(path => existsSync(path) ? readFileSync(path) : undefined);
     const before = snapshot();
