@@ -94,6 +94,8 @@ it("serves search, calendar and both search export routes with the main read con
           assert.equal(last.results[0]?.displayTitle, expectedTitles.get(last.results[0].runId));
           assert.equal(last.nextCursor.state, "absent");
 
+          const duplicate = await app.request(`/api/v1/calendar?month=${DAY.slice(0, 7)}&month=${DAY.slice(0, 7)}&day=${DAY}`);
+          assert.equal(duplicate.status, 400);
           const calendarResponse = await app.request(`/api/v1/calendar?month=${DAY.slice(0, 7)}&day=${DAY}`);
           assert.equal(calendarResponse.status, 200);
           assert.equal(CalendarWireSchema.parse(await calendarResponse.json()).day, DAY);

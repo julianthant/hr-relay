@@ -21,6 +21,17 @@ describe("SSE lifecycle settlement", () => {
     assert.throws(() => dashboardEventStreamBody(connection), error => error === failure);
     assert.equal(closed, 1);
   });
+  it("releases the connection and reports failure once if live serialization fails", async () => {
+    const events: string[] = [];
+    let closed = 0;
+    const failure = new Error("live-encode-failed");
+    const envelope = { type: "health" as const, state: "live" as const, toJSON() { throw failure; } };
+    const reader = dashboardEventStreamBody({ initial: [], pending: 0, next: async () => envelope,
+      close: () => { closed++; } }, phase => events.push(phase)).getReader();
+    await assert.rejects(reader.read(), error => error === failure);
+    assert.equal(closed, 1);
+    assert.deepEqual(events, ["started", "failed"]);
+  });
   it("records connect and one actual close across cancellation races", async () => {
     const events: string[] = [];
     let closed = 0;
