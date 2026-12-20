@@ -3,6 +3,48 @@ import { CATALOGUE } from "../support/helpers/dashboard/smoke/stories/catalogue.
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
+function defineSpreadsheetKeyboardTests() {
+  for (const story of ["spreadsheet-menu", "long-name-menu"]) {
+    test(`spreadsheet ${story} supports keyboard search, selection and dismissal`, async ({ mount, page }) => {
+      await mount(`run-dialog/reference/${story}`);
+      await storyOf(CATALOGUE, `run-dialog/reference/${story}`).play?.(page);
+      const trigger = page.getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).first();
+      await trigger.click();
+      await expect(page.getByRole("searchbox", { name: "Find a spreadsheet" })).toHaveCount(0);
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const input = page.getByRole("searchbox", { name: "Find a spreadsheet" });
+      await expect(input).toBeFocused();
+      await input.fill("Roster");
+      await expect(page.getByRole("menuitem").first()).toContainText("Roster");
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("menuitem").first()).toBeFocused();
+      await page.keyboard.press("ArrowUp");
+      await expect(input).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(input).toHaveCount(0);
+      await expect(page.getByRole("dialog", { name: "Start run", exact: true })).toBeVisible();
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(input).toHaveValue("");
+      await input.fill("Roster");
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("menuitem").first()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(input).toHaveCount(0);
+      await expect(page.getByRole("dialog", { name: "Start run", exact: true })).toBeVisible();
+      await expect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(input).toHaveValue("");
+      await input.fill("Roster");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await expect(input).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Remove Roster/u })).toBeVisible();
+    });
+  }
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
@@ -41,44 +83,6 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await expect(page.getByRole("dialog")).toHaveCount(0);
     });
 
-    for (const story of ["spreadsheet-menu", "long-name-menu"]) {
-      test(`spreadsheet ${story} supports keyboard search, selection and dismissal`, async ({ mount, page }) => {
-        await mount(`run-dialog/reference/${story}`);
-        await storyOf(CATALOGUE, `run-dialog/reference/${story}`).play?.(page);
-        const trigger = page.getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).first();
-        await trigger.click();
-        await expect(page.getByRole("searchbox", { name: "Find a spreadsheet" })).toHaveCount(0);
-        await trigger.focus();
-        await page.keyboard.press("Enter");
-        const input = page.getByRole("searchbox", { name: "Find a spreadsheet" });
-        await expect(input).toBeFocused();
-        await input.fill("Roster");
-        await expect(page.getByRole("menuitem").first()).toContainText("Roster");
-        await page.keyboard.press("ArrowDown");
-        await expect(page.getByRole("menuitem").first()).toBeFocused();
-        await page.keyboard.press("ArrowUp");
-        await expect(input).toBeFocused();
-        await page.keyboard.press("Escape");
-        await expect(input).toHaveCount(0);
-        await expect(page.getByRole("dialog", { name: "Start run", exact: true })).toBeVisible();
-        await expect(trigger).toBeFocused();
-        await page.keyboard.press("Enter");
-        await expect(input).toHaveValue("");
-        await input.fill("Roster");
-        await page.keyboard.press("ArrowDown");
-        await expect(page.getByRole("menuitem").first()).toBeFocused();
-        await page.keyboard.press("Escape");
-        await expect(input).toHaveCount(0);
-        await expect(page.getByRole("dialog", { name: "Start run", exact: true })).toBeVisible();
-        await expect(trigger).toBeFocused();
-        await page.keyboard.press("Enter");
-        await expect(input).toHaveValue("");
-        await input.fill("Roster");
-        await page.keyboard.press("ArrowDown");
-        await page.keyboard.press("Enter");
-        await expect(input).toHaveCount(0);
-        await expect(page.getByRole("button", { name: /Remove Roster/u })).toBeVisible();
-      });
-    }
+    defineSpreadsheetKeyboardTests();
   });
 }
