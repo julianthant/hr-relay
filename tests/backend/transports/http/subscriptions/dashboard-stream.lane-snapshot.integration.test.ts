@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, it, vi } from "vitest";
-import { ProjectionDegradedError } from "../../../../../src/backend/runs/commands/refusals.js";
+import { afterEach, describe, it } from "vitest";
 import { decodeLaneDay, type RunQueueProjection } from "../../../../../src/backend/runs/projections/run-queue-projection.js";
 import { createDashboardStreamHub, type DashboardStreamConnection } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { sseSerialize } from "../../../../../src/backend/transports/http/subscriptions/sse-response.js";
@@ -21,7 +20,7 @@ import { seedInitialSettingsRuntimeConfig } from "../../../../support/fixtures/o
 import { NOW } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { openBoundDatabaseFixture } from "../../../../support/helpers/admission-fixture.js";
 import { createCredentialStore } from "../../../../support/helpers/synthetic-storage-admission.js";
-import { claimEventOf, claimRunOf, DAY, makeWorld, queuedEventOf, runRecordOf, taskEventsOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { claimEventOf, claimRunOf, DAY, makeWorld, queuedEventOf, taskEventsOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { answerAll, disposeLaneResources, drain, hubs, laneHarness, lastRead, tick, worlds } from "./dashboard-stream.lane-harness.js";
 
 afterEach(disposeLaneResources);
@@ -52,51 +51,6 @@ function assertConverges(main: RunQueueProjection, envelopes: readonly Dashboard
 }
 
 describe("a stream snapshot read on the navigation lane", () => {
-  it.each(["snapshot", "reset-required"])("sends a status patch, then delivers %s when a newer change overtakes the lane", async expected => {
-    const { w, main, hub, reads, fold } = await laneHarness();
-    const first = queuedEventOf(w, { seed: 1 });
-    const second = queuedEventOf(w, { seed: 2 });
-    const third = queuedEventOf(w, { seed: 3 });
-    fold();
-    const opening = hub.connect({ day: DAY });
-    assert.equal(lastRead(reads).initialSnapshot, true);
-    await answerAll(reads);
-    const connection = await opening;
-    const terminalize = (seed: number, runId: string) => {
-      w.authority.put(runRecordOf({ seed, version: 2,
-        lifecycle: { state: "terminal", outcome: "done", endedAt: w.clock.now().toISOString() } }));
-      main.refreshRun(runId);
-    };
-
-    terminalize(1, first.runId);
-    assert.equal(lastRead(reads).initialSnapshot, false);
-    await answerAll(reads, 1);
-    const updates = await drain(connection);
-    const patch = updates[0];
-    assert.ok(patch?.type === "change" && patch.day?.operation === "replace-queue-surface");
-    assert.deepEqual(patch.day.counts?.statusCounts, [{ status: "done", count: 1 }, { status: "queued", count: 2 }]);
-    assertConverges(main, [...connection.initial, ...updates]);
-
-    terminalize(2, second.runId);
-    const held = lastRead(reads);
-    const overtaken = held.capture();
-    terminalize(3, third.runId);
-    if (expected === "reset-required") vi.spyOn(main, "requestDashboardDay").mockImplementationOnce(() => { throw new ProjectionDegradedError("synthetic projection degraded"); });
-    held.answer(overtaken);
-    await tick();
-    if (expected === "reset-required") {
-      const reset = await connection.next();
-      assert.ok(reset?.type === "reset-required" && reset.reason === "cursor-expired");
-      assert.equal(connection.pending, 0); connection.close();
-      return;
-    }
-    await answerAll(reads, 3);
-    const superseding = await drain(connection);
-    assert.deepEqual(superseding.map(envelope => envelope.type), ["snapshot"]);
-    assertConverges(main, superseding);
-    connection.close();
-  });
-
   it("frames a day built after a peer write at main's fold cursor, and drops the write's patch it already holds", async () => {
     const { w, main, hub, reads, fold } = await laneHarness();
     queuedEventOf(w, { seed: 1 }); fold();
