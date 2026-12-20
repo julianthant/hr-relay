@@ -73,7 +73,7 @@ export const NegativeSettlementDecisionSchema = z.discriminatedUnion("state", [
     writeIntentId: WriteIntentIdSchema,
     generation: PositiveIntSchema,
     decidedAt: IsoInstantSchema,
-    code: z.enum(["operator-only", "present", "ambiguous", "unknown", "inconsistent-evidence"]),
+    code: z.enum(["unprovable", "operator-only", "present", "ambiguous", "unknown", "inconsistent-evidence"]),
     reason: z.string().min(1),
   }),
 ]);
@@ -134,8 +134,8 @@ export function evaluateNegativeSettlement(
 ): z.infer<typeof NegativeSettlementDecisionSchema> {
   const parsed = NegativeSettlementEvaluationInputSchema.parse(input);
   const base = decisionBase(parsed, clock);
-  if (parsed.policy.kind === "operator-only") {
-    return NegativeSettlementDecisionSchema.parse({ ...base, state: "parked", code: "operator-only", reason: parsed.policy.reason });
+  if (parsed.policy.kind !== "stabilized") {
+    return NegativeSettlementDecisionSchema.parse({ ...base, state: "parked", code: parsed.policy.kind, reason: parsed.policy.reason });
   }
 
   const observations = checkObservations(parsed, base, clock);

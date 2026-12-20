@@ -1,6 +1,3 @@
-/** Assistant surface stories: the ChatGPT account the panel needs, every turn it can be in, each reply it shows (an answer, a proposal waiting on a typed yes,
- * the answered yes with its session chip), the refusals it shows, files attached to a message, the history it opens on, and the list of chats.
- * The real panel runs on the real controller; a scripted client answers it. */
 import type { Page } from "@playwright/test";
 import type { ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import type { AssistantHistoryState, AssistantTurn } from "../../../../../../src/dashboard/surfaces/assistant/assistant-model.js";
@@ -28,7 +25,7 @@ const then = (...steps: readonly ((page: Page) => Promise<void>)[]) => async (pa
 const approvalProps = { modelPreference: { slug: "gpt-6.1-sol", effort: "medium" }, fullAccess: true } satisfies AssistantHostProps;
 const openApproval = press("Ask before every action");
 const pickFullAccess = then(openApproval, async page => { await page.getByRole("menuitemradio", { name: /^Full access/u }).click(); });
-/** A story that sends the request and waits on what comes back. */
+
 const after = (title: string, props: AssistantHostProps, ready: string, ...more: readonly ((page: Page) => Promise<void>)[]): Story =>
   scene(title, props, { play: then(send, ...more), ready });
 
@@ -54,7 +51,7 @@ const TURN = {
   idle: scene("A new chat waiting for a request"),
   waiting: after("A reply being prepared", { client: { reply: "never" } }, 'text="Preparing a reply…"'),
   failed: after("A reply that never arrived", { client: { reply: "lost" } }, 'text="Reply unavailable."'),
-  // `unknown` follows only an uncertain model save; the controller tests cover it.
+
 } satisfies Record<Exclude<AssistantTurn["state"], "cancelled" | "unknown">, Story>;
 const QUEUE = {
   waiting: scene("An editable composer while a reply is prepared", { ...approvalProps, modelChoices: true, queue: "waiting" }, { ready: 'button[aria-label="Stop reply"]' }),
@@ -67,8 +64,8 @@ const edit = (title: string, script: "spreadsheet-edit" | "settings-edit" | "und
 const REPLY = {
   answer: after("A short answer", {}, 'text="10101010"'),
   "answer-long": after("A long answer", reply("answer-long"), 'text=/Each of these records/'),
-  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text="Reply yes to file it, or tell me what to change."'),
-  "proposal-many": after("Several rows proposed", reply("proposal-many"), 'text=/Reply yes to save all 3/'),
+  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text="Reply yes to start this read-only run, or tell me what to change."'),
+  "proposal-many": after("Several rows proposed", reply("proposal-many"), 'text=/Reply yes to start all 3 read-only runs/'),
   "spreadsheet-edit": edit("A spreadsheet edit", "spreadsheet-edit", "Rename the spreadsheet to Summer tracker."),
   "settings-edit": edit("A settings edit", "settings-edit", "Turn headless browser mode off."),
   "undo-edit": edit("A spreadsheet edit undone", "undo-edit", "Undo the tracker change."),
@@ -77,7 +74,6 @@ const REPLY = {
     { play: then(pickFullAccess, async page => { await page.getByRole("textbox", { name: "Message Relay" }).fill("Start a Separations dry run."); }, press("Send message")), ready: '.reply-session' }),
 } satisfies Record<Exclude<AssistantReplyScript, "never" | "lost" | { readonly refused: unknown }>, Story>;
 
-// A refusal is one notice with no button; the account strip carries Sign in or Open Settings.
 const REFUSAL = {
   "plan-off": after("A reply refused because the plan is off", { client: { reply: { refused: "ASSISTANT_PLAN_DISABLED" } } }, `[title=${JSON.stringify(ASSISTANT_FAILURES.ASSISTANT_PLAN_DISABLED)}]`),
   "rate-limited": after("A reply refused for too many requests", { client: { reply: { refused: "CHATGPT_RATE_LIMITED" } } }, `[title=${JSON.stringify(ASSISTANT_FAILURES.CHATGPT_RATE_LIMITED)}]`),
@@ -90,7 +86,6 @@ const HISTORY = {
   ready: scene("A chat with nothing said yet", {}, { ready: 'text="How can I help?"' }),
 } satisfies Record<AssistantHistoryState, Story>;
 
-/** Hands the composer one file, as the Add files menu does. */
 const attach = (name: string, mediaType: string) => async (page: Page): Promise<void> => {
   await page.locator('input[type="file"]').setInputFiles({ name, mimeType: mediaType, buffer: Buffer.from("story file") });
 };
@@ -102,7 +97,6 @@ const ATTACHMENT = {
   unsupported: attached("A file the assistant cannot read", ["notes.zip", "application/zip"], ".hub-composer-error"),
 } satisfies Record<AssistantFileStage["state"] | "unsupported", Story>;
 
-/** The shell's chat list, opened from the panel's History button; its read never answers, so the panel behind it is still loading. */
 const chatList = (title: string, chats: Parameters<typeof ChatListHost>[0]["chats"], ready: string, ...more: readonly ((page: Page) => Promise<void>)[]): Story =>
   ({ title, render: () => <ChatListHost chats={chats} />, slowFetch: { region: "#hub-shell-assistant" }, play: then(press("History"), ...more), ready });
 const CHATS = {
@@ -123,16 +117,15 @@ const APPROVAL = {
 
 const AUDIT_FIXES = "#532";
 const BREAK_SETS = {
-  /** The composer's approval picker is switched off while no model preference is served, and its Send button is not painted the accent. */
+
   COMPOSER: ["no-dead-disabled-control", "primary-button-accent"],
   MODEL_COMPOSER: ["named-and-focusable", "primary-button-accent"],
-  /** COMPOSER, and a control in the open panel (the message box, or a button in the transcript) shows no visible focus ring. */
+
   COMPOSER_FOCUS: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent"],
-  /** COMPOSER_FOCUS, and the history skeleton is drawn from the loading flag while no read is held. */
+
   COMPOSER_FOCUS_SKELETON: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent", "skeleton-only-while-fetching"],
 } as const;
 
-/** By `<state type>/<member>`. */
 const KNOWN_BREAKS = {
   "account/expired": BREAK_SETS.COMPOSER,
   "account/loading": BREAK_SETS.COMPOSER,

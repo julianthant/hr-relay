@@ -69,8 +69,10 @@ function draftDetails(request: StartRequest, review: Review) {
   const { descriptor, title, dryRun, pdf, admitted = [] } = request;
   const { skipped, skippedMatches } = review;
   const excluded = [...skipped, ...(pdf?.excluded ?? [])];
+  const filingOption = pdf?.onbaseFiling !== "file" ? "Skip OnBase filing."
+    : dryRun ? "OnBase filing selected. This dry run will not file to OnBase." : "File to OnBase.";
   return { label: title, dryRun, effect: startEffect(descriptor, dryRun),
-    ...(pdf === undefined ? {} : { pdfReview: [`Roster · ${pdf.roster.names.join(", ")}`, pdf.onbaseFiling === "file" ? "File to OnBase." : "Skip OnBase filing."] }),
+    ...(pdf === undefined ? {} : { pdfReview: [`Roster · ${pdf.roster.names.join(", ")}`, filingOption] }),
     ...(excluded.length === 0 ? {} : { skipped: excluded }),
     ...(skipped.length === 0 ? {} : { include: async (nextSignal: AbortSignal, nextCheck: () => void) => {
       nextCheck();

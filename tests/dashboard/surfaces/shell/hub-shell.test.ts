@@ -6,7 +6,7 @@ import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
-import { assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { assistantActivity, assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
@@ -27,20 +27,34 @@ it("keeps the served assistant closed until requested and preserves its close an
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-      settingsOpen: false,
+      settingsOpen: false, onOpenSettings: () => {},
     })) })));
-    const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]'); assert.ok(launcher);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]');
+    assert.ok(launcher);
     let panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, true); assert.equal(panel.hasAttribute("inert"), true);
     assert.equal(launcher.getAttribute("aria-expanded"), "false");
+    await act(async () => launcher.focus());
     await act(async () => launcher.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, false); assert.equal(launcher.getAttribute("aria-expanded"), "true");
+    assert.equal(document.activeElement?.textContent, "Sign in");
     await act(async () => panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     assert.equal(panel.hidden, true); assert.equal(document.activeElement === launcher, true);
     await act(async () => launcher.click());
     assert.equal(panel.hidden, false);
+    assert.equal(document.activeElement?.textContent, "Sign in");
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Close assistant"]')?.click());
+    assert.ok(document.activeElement === launcher);
+    const accountAction = panel.querySelector<HTMLButtonElement>('.hub-panel-content > [role="alert"] button');
+    assert.ok(accountAction);
+    accountAction.disabled = true;
+    await act(async () => launcher.click());
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "History");
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Close assistant"]')?.click());
+    assert.ok(document.activeElement === launcher);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -119,9 +133,43 @@ it("reads an existing chat history and the model preference at load, and the mod
       })) }) })));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 0]);
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]')?.click());
+    const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]');
+    assert.ok(launcher);
+    await act(async () => launcher.focus());
+    await act(async () => launcher.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    const composer = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+    assert.ok(composer);
+    assert.equal(composer.disabled, false);
+    assert.ok(document.activeElement === composer);
+    await act(async () => launcher.focus());
+    await act(async () => assistantNeeds.report(1));
+    assert.ok(document.activeElement === launcher);
+    await act(async () => assistantNeeds.report(0));
     assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 1]);
+    const choose = async (selector: string) => {
+      const control = host.querySelector<HTMLButtonElement>(selector);
+      assert.ok(control, selector);
+      await act(async () => {
+        control.focus();
+        control.click();
+      });
+    };
+    await choose('[aria-label="History"]');
+    await choose('.hub-chat-open');
+    assert.ok(document.activeElement === composer, "selecting the existing chat restores the composer");
+    await choose('[aria-label="New chat"]');
+    const next = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+    assert.ok(next && next !== composer);
+    assert.ok(document.activeElement === next, "creating a chat focuses its composer");
+    await choose('[aria-label="History"]');
+    const previous = [...host.querySelectorAll<HTMLButtonElement>('.hub-chat-open')].find(button => button.textContent?.includes("Earlier chat"));
+    assert.ok(previous);
+    await act(async () => {
+      previous.focus();
+      previous.click();
+    });
+    assert.ok(document.activeElement === host.querySelector('textarea[name="message"]'), "selecting another chat focuses its composer");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -168,4 +216,21 @@ it("announces rename and delete only after the chat port acknowledges them and k
     await act(async () => { held[2]?.settle(); await held[2]?.done; });
     assert.equal(status(), "Chat deleted."); assert.equal(host.querySelector('[aria-label="Delete chat Other chat"]') === null, true);
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it("shows launcher activity during a turn and briefly after settlement", () => {
+  vi.useFakeTimers();
+  try {
+    assistantActivity.report("waiting");
+    assert.equal(assistantActivity.get(), "thinking");
+    assistantActivity.report("confirming");
+    assert.equal(assistantActivity.get(), "working");
+    assistantActivity.report("settled");
+    assert.equal(assistantActivity.get(), "done");
+    vi.advanceTimersByTime(2400);
+    assert.equal(assistantActivity.get(), undefined);
+  } finally {
+    assistantActivity.report("settled");
+    vi.useRealTimers();
+  }
 });

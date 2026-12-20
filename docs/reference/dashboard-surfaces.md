@@ -329,7 +329,9 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
-When every check passes it announces All checks passed, and the visible row says Ready to start. Rerun shows source outcomes and retains lineage while creating a
+When every check passes it announces All checks passed, and the visible row says Ready to start.
+Read-only sample readiness shows the served reason in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
+Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
 real `intake` session route.
@@ -497,7 +499,9 @@ Declared requirements stay visible when the open-session list is empty.
 
 ## Assistant
 
-The assistant starts closed and opens through its launcher. The launcher counts unread priority
+The assistant starts closed and opens through its launcher or keyboard shortcut. Opening focuses
+the available composer, the account action or a panel control. Escape and Close return focus to the
+launcher. The floating panel leaves the dashboard available. The launcher counts unread priority
 notifications and open Assistant proposals.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
