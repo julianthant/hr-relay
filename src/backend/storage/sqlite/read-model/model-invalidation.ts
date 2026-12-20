@@ -50,7 +50,10 @@ export function trackOpens(replica: Replica, message: Extract<ModelRequest, { ki
     replica.releasing.delete(key);
   } else {
     if (!opens.delete(message.openId)) return;
-    if (opens.size === 0) { replica.opened.delete(key); replica.fresh.delete(key); }
+    if (opens.size === 0) {
+      replica.opened.delete(key);
+      replica.fresh.delete(key);
+    }
     if (key.startsWith("queue-day:") && !replica.dirty.has(key)) replica.releasing.add(key);
   }
   replica.repin.add(key);
