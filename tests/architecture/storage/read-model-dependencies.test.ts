@@ -37,3 +37,14 @@ it("records read model dependencies through observeReads", () => {
   expect(files.length).toBeGreaterThan(0);
   expect(files.flatMap(path => violations(readFileSync(path, "utf8")).map(message => `${path} ${message}`))).toEqual([]);
 });
+
+it.each([
+  ['dependencies.add("command_audits" as const)', "command_audits"],
+  ['dependencies.add(("family:workbook"))', "family:workbook"],
+  ['remember((<string>"run_batches")!)', "run_batches"],
+  ['const dependencies = { worker_slots: true }; dependencies[entry.table]', "worker_slots"],
+  ['const flags = ({ "family:workbook": true } as const); flags[entry.family]', "family:workbook"],
+  ['const flags = { ["commands" satisfies string]: true }; flags[entry.table]', "commands"],
+])("rejects indirect dependency registration in %s", (source, key) => {
+  expect(violations(source)).toEqual([`Use observeReads for ${key}`]);
+});
