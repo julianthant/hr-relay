@@ -3,7 +3,7 @@ import { OnboardingReadI9ProfilePlan } from "../../../../src/models/workflows/on
 import { OnboardingReadHirePlan } from "../../../../src/models/workflows/onboarding/read-hire-plan.js";
 import { UcpathStageHire } from "../../../../src/models/systems/ucpath/stage-hire.js";
 import { UcpathCreateHire } from "../../../../src/models/systems/ucpath/create-hire.js";
-import { UCPATH_HIRE_SUBJECT } from "../../../../src/models/ui/ucpath-hire.js";
+import { UCPATH_HIRE_SUBJECT, UcpathHireTargetSchema } from "../../../../src/models/ui/ucpath-hire.js";
 import { deterministicHireOperations } from "../../../../src/backend/systems/ucpath/driver/hire-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import assert from "node:assert/strict";
@@ -37,11 +37,11 @@ import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingLogger, recordingTimelineEmitter, sessionFactoryHarness } from "../phase1f-executor-harness.js";
 
 const Input = I9ProfileTargetSchema.safeExtend({ startDate: I9StageRemoteRecord.input.shape.startDate,
-  existingProfileId: I9RecordIdsSchema.shape.profileId.optional() });
+  hire: UcpathHireTargetSchema.optional(), existingProfileId: I9RecordIdsSchema.shape.profileId.optional() });
 const example = Input.parse({ ...I9_PROFILE_EXAMPLE, startDate: "09/11/2026" });
 const canonicalInput = defineCanonicalInput(Input, Input, [example]);
 function profileTarget(input: typeof example) {
-  const { startDate: _date, existingProfileId: _id, ...target } = input;
+  const { startDate: _date, existingProfileId: _id, hire: _hire, ...target } = input;
   return target;
 }
 const descriptorBase = {
@@ -104,6 +104,16 @@ const combinedDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "on
   }).build({ schema: UcpathCreateHire.output, dependsOn: ["hire-create"], derive: ({ outputs }) => outputs["hire-create"].output }),
 });
 
+const hireOnlyDescriptor = defineWorkflowDescriptor({
+  ...descriptorBase, id: "ucpath-hire-proof", code: "uhp",
+  flow: flow(Input).transaction("hire-create", {
+    dependsOn: [],
+    prepare: { uses: UcpathStageHire, bind: ({ input }) => UcpathHireTargetSchema.parse(input.hire) },
+    commit: { uses: UcpathCreateHire, bind: ({ input }) => UcpathHireTargetSchema.parse(input.hire) },
+    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000,
+  }).build({ schema: UcpathCreateHire.output, dependsOn: ["hire-create"], derive: ({ outputs }) => outputs["hire-create"].output }),
+});
+
 const remoteOnlyDescriptor = defineWorkflowDescriptor({
   ...descriptorBase, id: "i9-remote-write-proof", code: "irwp",
   flow: flow(Input).transaction("remote-create", {
@@ -134,7 +144,8 @@ export function createOnboardingWriteWorld() {
     const emitter = recordingTimelineEmitter(database, clock);
     const captures: string[] = [];
     async function run(dryRun = false, input = example, itemId: string = randomUUID()) {
-      const descriptor = input.existingProfileId !== undefined ? remoteOnlyDescriptor : hireOptions === undefined ? i9WriteDescriptor : combinedDescriptor;
+      const descriptor = input.hire !== undefined ? hireOnlyDescriptor
+        : input.existingProfileId !== undefined ? remoteOnlyDescriptor : hireOptions === undefined ? i9WriteDescriptor : combinedDescriptor;
       const runId = randomUUID(), now = clock.now().toISOString();
       const attempt = database.authority.runs.nextItemAttempt({ workflow: descriptor.id, itemId });
       const ports = testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex: 1 });

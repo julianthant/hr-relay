@@ -25,6 +25,7 @@ export function ucpathHireVerdict(raw: UcpathHireQuery, read: UcpathHireScan) {
 }
 
 export function hireProofForTarget(input: UcpathHireQuery, row: UcpathHireFinding) {
+  if (row.action !== "HIR" || (input.mode === "new-hire") !== (row.profileId !== null)) return undefined;
   if (row.effectiveDate !== input.employee.effectiveDate || row.positionNumber !== input.employee.positionNumber
     || name(row.displayedName) !== name(input.expectedName) || row.email.toLowerCase() !== input.employee.email.toLowerCase()
     || row.dob !== input.employee.dob || input.emplId !== null && row.emplId !== input.emplId
