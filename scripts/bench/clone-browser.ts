@@ -34,10 +34,10 @@ export async function withBenchmarkCheckout<T>(sha: string, use: (checkout: stri
 export async function openBenchmarkBrowser(input: {
   workspace: string; profileId: string; signal: AbortSignal; seeded: SeededSignin | undefined;
 } & ({ port: number } | { origin: string; existing: BrowserContext }), acceptBrowser: (browser: OwnedBrowserProcess) => void): Promise<BenchBrowserSession> {
-  const { workspace, profileId, signal, seeded } = input;
+  const { workspace, profileId, signal } = input;
   const origin = "origin" in input ? input.origin : `http://127.0.0.1:${String(input.port)}`;
   const port = "port" in input ? input.port : Number(new URL(input.origin).port);
-  const { proof, sessionToken, resumeKey } = await signInBrowser({ origin, profileId, signal, seeded });
+  const { proof, sessionToken, resumeKey } = await signInBrowser({ origin, profileId, signal });
   const { DEFAULT_BROWSER_LAUNCHER } = await import("../../src/backend/runtime/browser/native-browser.js");
   const directory = join(workspace, "dashboard-browser");
   const context = "existing" in input ? input.existing : await DEFAULT_BROWSER_LAUNCHER.launch({ headless: true, nativeOnly: true, timeoutMs: 60_000,
@@ -54,10 +54,10 @@ export async function openBenchmarkBrowser(input: {
   return { workspace, port, sessionToken, context, page: context.pages()[0] ?? await context.newPage(), origin, signal };
 }
 
-async function signInBrowser({ origin, profileId, signal, seeded }: {
-  origin: string; profileId: string; signal: AbortSignal; seeded: SeededSignin | undefined;
+async function signInBrowser({ origin, profileId, signal }: {
+  origin: string; profileId: string; signal: AbortSignal;
 }) {
-  const [{ createDashboardClient }, { operatorCredentials, resumeKey }] = await Promise.all([
+  const [{ createDashboardClient }, { resumeKey }] = await Promise.all([
     import("../../src/dashboard/client/index.js"), import("../profiles/copy-signin.js"),
   ]);
   let proof: string | undefined, sessionToken: string | undefined;
@@ -67,9 +67,7 @@ async function signInBrowser({ origin, profileId, signal, seeded }: {
     if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
     return response;
   } });
-  const before = await client.readProfileSession();
-  if (before.state !== "active" && (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true)) throw new Error("bench-browser-session-refused");
-  const signedIn = await client.signInProfile(seeded ?? benchOperatorSignin(operatorCredentials()));
+  const signedIn = await client.readProfileSession();
   if (signedIn.state !== "active") {
     const reason = signedIn.state === "refused" || signedIn.state === "error" ? signedIn.code : signedIn.state;
     throw new Error(`bench-browser-sign-in-refused: ${reason}`);
@@ -78,10 +76,6 @@ async function signInBrowser({ origin, profileId, signal, seeded }: {
   if (signedIn.duoState !== "ready") throw new Error("bench-browser-sign-in-duo-unavailable");
   if (proof === undefined) throw new Error("bench-browser-sign-in-proof-missing");
   return { proof, sessionToken, resumeKey };
-}
-
-function benchOperatorSignin({ RELAY_EMAIL, RELAY_PASSWORD }: { RELAY_EMAIL: string; RELAY_PASSWORD: string }): SeededSignin {
-  return { email: RELAY_EMAIL, password: RELAY_PASSWORD };
 }
 
 export { benchServeEnvironment } from "./profile-launch.js";

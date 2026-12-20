@@ -3,7 +3,7 @@ import { PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES, profilePendingStep } from
 import type { DuoReenrolState, ProfileBusyCounts, ProfileOnboardingState, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../../client/index.js";
 import { DashboardClientError } from "../../client/errors.js";
-import { confirmRequest, draftRequired, profileFailureSentence, reenrolFailure, reenrolWait, scopeReplaced, validateOnboarding, type ServedOnboardingPort } from "./onboarding-model.js";
+import { confirmRequest, profileFailureSentence, reenrolFailure, reenrolWait, scopeReplaced, type ServedOnboardingPort } from "./onboarding-model.js";
 import { errorCode, failedState } from "./onboarding-profile-state.js";
 import { everySecond } from "./onboarding-session-model.js";
 
@@ -154,8 +154,7 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
     if (state === undefined) return undefined;
     const step = (action: () => Promise<DuoReenrolState>) => reenrolStep(scope, current, setDraft, action);
     const id = { operationId: state.operationId };
-    const refused = () => Promise.reject(draftRequired());
-    return Object.freeze<ServedOnboardingPort>({ reenrol: true, reenrolSwitch, validate: validateOnboarding, onboarding: asDraft(state), unavailable, authorityScope: scope,
+    return Object.freeze<ServedOnboardingPort>({ reenrol: true, reenrolSwitch, onboarding: asDraft(state), unavailable, authorityScope: scope,
       complete: () => finish("complete"), cancel: () => finish("cancel"),
       cancelDuo: (method, attemptId) => step(() => client.cancelProfileDuoReenrolAttempt({ ...id, method, attemptId })),
       showBrowser: () => step(() => client.showProfileDuoReenrolBrowser(id)),
@@ -163,7 +162,7 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
       openPortal: () => step(() => client.openProfileDuoReenrolPortal(id)),
       start: method => step(() => client.startProfileDuoReenrol({ ...id, method })),
       confirmDuo: confirmation => step(() => client.confirmProfileDuoReenrol(confirmRequest(confirmation))),
-      resume: refused, submit: refused });
+    });
   }, [client, current, finish, reenrolSwitch, setDraft, state, unavailable, scope]);
   return { port,
     begin(this: void): Promise<string | undefined> {

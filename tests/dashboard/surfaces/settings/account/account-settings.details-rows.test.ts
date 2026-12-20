@@ -18,10 +18,9 @@ afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; 
 const values = { name: "Jordan Lee", initials: "JL", timekeeper: "Casey Morgan Park", timekeeperInitials: "CMP", lastSignedInAt: IsoInstantSchema.parse("2026-11-01T10:00:00.000Z") };
 const account = (over: Partial<typeof values> = {}) => ({ ...values, ...over });
 function page(details: AccountPage["details"], shown: typeof values = values, readAccount?: AccountPage["readAccount"]): AccountPage {
-  return { values: shown, details, ...(readAccount === undefined ? {} : { readAccount }),
-    login: { changePassword: async () => ({ state: "changed" }), changeUsername: async () => ({ state: "changed" }) } };
+  return { values: shown, details, ...(readAccount === undefined ? {} : { readAccount }) };
 }
-const render = (value: AccountPage) => act(async () => root?.render(createElement(ToastProvider, { children: createElement(AccountSettings, { page: value, username: "jordan.lee@ucsd.edu", ucpath: null, deleteAccount: null }) })));
+const render = (value: AccountPage) => act(async () => root?.render(createElement(ToastProvider, { children: createElement(AccountSettings, { page: value, ucpath: null, deleteAccount: null }) })));
 async function mount(details: AccountPage["details"], readAccount?: AccountPage["readAccount"]): Promise<void> {
   host = document.createElement("div");
   document.body.append(host);
@@ -160,8 +159,7 @@ describe("Settings > Account details rows", () => {
     let reads = 0, aborts = 0;
     await mount(async () => { throw new Error("offline"); }, async (signal?: AbortSignal) => {
       reads++;
-      if (reads === 1) return account();
-      if (reads > 2) return account({ name: "Sam Rivera" });
+      if (reads > 1) return account({ name: "Sam Rivera" });
       signal?.addEventListener("abort", () => { aborts++; }, { once: true });
       return new Promise(() => undefined);
     });

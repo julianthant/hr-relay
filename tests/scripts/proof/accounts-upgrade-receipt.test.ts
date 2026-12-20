@@ -6,7 +6,7 @@ import { describe, it, vi } from "vitest";
 import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { copySnapshots, runAccountsUpgradeProof, withCopySession, writeCopyRecoveryPasswords, type UpgradeProofDependencies } from "../../../scripts/proof/accounts-upgrade-receipt.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
-import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { privateProfileRoutes } from "../../../scripts/profiles/private-profile-routes.js";
 import type { PublicProfileState } from "../../../src/models/profiles/public-profile.js";
 import { ProtectedSettingsCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { settingsStoryServer } from "../../support/fixtures/dashboard/settings-story-fixtures.js";
@@ -14,9 +14,9 @@ import { settingsStoryServer } from "../../support/fixtures/dashboard/settings-s
 vi.mock("../../../scripts/dev/dashboard.js", () => ({ runDevDashboard: vi.fn() }));
 vi.mock("../../../scripts/profiles/copy-signin.js", () => ({ assertCopySigninTarget: vi.fn() }));
 vi.mock("../../../src/backend/app/host/local-vite-probe.js", () => ({ probeOwnedViteServer: () => ({ state: "owned" }) }));
-vi.mock("../../../src/dashboard/client/index.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../../../src/dashboard/client/index.js")>();
-  return { ...actual, createDashboardClient: vi.fn(actual.createDashboardClient) };
+vi.mock("../../../scripts/profiles/private-profile-routes.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../scripts/profiles/private-profile-routes.js")>();
+  return { ...actual, privateProfileRoutes: vi.fn(actual.privateProfileRoutes) };
 });
 vi.mock("playwright", () => ({ chromium: { launchPersistentContext: () => ({
   route: async () => undefined,
@@ -122,7 +122,7 @@ function fixture(options: {
 describe("accounts upgrade proof receipt", () => {
   it("posts a revision-bound protected UCPath save and reads the saved value back", async () => {
     const server = settingsStoryServer();
-    vi.mocked(createDashboardClient).mockReturnValueOnce(server.client);
+    vi.mocked(privateProfileRoutes).mockReturnValueOnce({ ...privateProfileRoutes({ baseUrl: "http://fixture.test" }), ...server.client });
     await withTestDashboard(0, workspace => withCopySession(workspace, async session => {
       await session.saveUcpathPassword("synthetic-ucpath-value");
       await session.verifyUcpathPassword("synthetic-ucpath-value");
@@ -135,7 +135,7 @@ describe("accounts upgrade proof receipt", () => {
 
   it("keeps the UCPath command refusal in the receipt when dashboard shutdown also fails", async () => {
     const server = settingsStoryServer({ save: "rejected" });
-    vi.mocked(createDashboardClient).mockReturnValueOnce(server.client);
+    vi.mocked(privateProfileRoutes).mockReturnValueOnce({ ...privateProfileRoutes({ baseUrl: "http://fixture.test" }), ...server.client });
     const { dependencies } = fixture();
     await withTestDashboard(7, async workspace => {
       const receipt = await runAccountsUpgradeProof(build, {

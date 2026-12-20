@@ -1199,10 +1199,11 @@ Source snapshot removal, isolated binding/login-copy database close, authenticat
 
 ### Account deletion
 
-The signed-out profile state retains `signUpRequired` as an empty-registry indicator for compatibility.
-The next eligible state read after confirmed erase opens a fresh workspace. An unfinished logout
-reports `logoutIncomplete` and blocks automatic opening until its existing settlement completes.
-Legacy private drafts still require a proved Duo key and Finish before they can publish.
+A fresh installation opens an empty workspace on its first eligible profile state read.
+The signed-out response uses `signUpRequired` to indicate an empty registry. An unfinished
+logout reports `logoutIncomplete` and blocks opening until settlement completes. An existing
+private draft still requires a proved Duo key and Finish before publication.
+After confirmed erasure, Relay clears the selected session and opens a fresh workspace.
 
 The confirmed `POST /api/v1/profile/delete-account` command requires the confirmation's
 `expectedProfileId` and `expectedEpoch`. The server compares both against the cookie-authenticated

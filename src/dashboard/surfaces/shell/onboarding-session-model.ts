@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, ty
 import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
 import type { ProfileOnboardingState, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../../client/index.js";
-import { createServedOnboardingPort, scopeReplaced, validateOnboarding, type ServedOnboardingPort } from "./onboarding-model.js";
+import { createServedOnboardingPort, scopeReplaced, type ServedOnboardingPort } from "./onboarding-model.js";
 import { closureUncertain, failedState, heldLogout, sameDraft } from "./onboarding-profile-state.js";
 import { nextSettlement, sessionView, waitFlags, type SessionSettlement } from "./onboarding-settlement.js";
 import { runExclusive, useProfileAccountActions } from "./onboarding-account-model.js";
@@ -37,7 +37,10 @@ function useSessionCore(client: DashboardClient, enabled: boolean, setSettlement
       else this.fail();
     },
     fail: () => setSettlement(current => current?.client === client ? { ...current, failure: true } : { client, failure: true }),
-    restart: failure => setSettlement({ client, failure }),
+    restart: failure => {
+      initialRead.current = true;
+      setSettlement({ client, failure });
+    },
   }), [client, enabled, setSettlement, setReadRevision]);
   useEffect(() => {
     live.current = enabled;
@@ -145,9 +148,7 @@ function useSessionPort(core: SessionCore, { state, onboarding, failure }: Retur
         return result;
       });
     };
-    return { validate: validateOnboarding, onboarding, unavailable, authorityScope: scope, readRevision,
-      submit: (step, details) => run(port => port.submit(step, details)),
-      resume: () => run(port => port.resume()),
+    return { onboarding, unavailable, authorityScope: scope, readRevision,
       complete: () => run(port => port.complete()), cancel: () => run(port => port.cancel()),
       cancelDuo: (method, attemptId) => run(port => port.cancelDuo(method, attemptId)),
       reopenBrowser: () => run(port => port.reopenBrowser(), "browser"),
@@ -171,5 +172,5 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
   useAwaitingSessionPoll(core, waitFlags(state, failure));
   const port = useSessionPort(core, view, readRevision);
   const servedPort = useMemo<ServedOnboardingPort>(() => refusal === undefined ? port : Object.freeze({ ...port, refusal }), [port, refusal]);
-  return { ...account, state, failure, port: servedPort, signInRefusal };
+  return { ...account, state, failure, refusal, port: servedPort, signInRefusal };
 }

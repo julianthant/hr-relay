@@ -2,11 +2,17 @@
 
 How Relay opens, how it signs in to university systems, and how Fast Duo answers Duo prompts without a phone.
 
-## One sign-in
+## Open Relay
 
-Relay opens my workspace when it starts, without asking for an email or password. My operating
-system login is the only gate. If more than one person is set up in the installation, Relay refuses
-to open and says how many.
+Relay opens the dashboard on a fresh installation and after confirmed erasure. My operating
+system login guards the local installation. If more than one person is set up in the installation,
+Relay refuses to open and says how many.
+
+For workflows that need university access, I save my UCSD username and password in
+**Settings → Account**. Duo security keys and their status appear under **University connections**.
+
+If Relay does not reply to **Finish setup** or **Cancel setup** during legacy recovery, focus moves
+to the recovery instructions. Both actions stay disabled. I reload the page to check what happened.
 
 Relay signs in to the university systems as me, through single sign-on and Duo. It uses my
 own account, so it can do only what I can already do.
@@ -24,9 +30,9 @@ Duo lets an account add a security key as a sign-in method. Fast Duo makes Relay
 key. It has two parts: a browser extension that Relay loads into the Chromium sessions it owns,
 and a Duo signer in Relay's backend.
 
-![Once, at sign-up, I add a security key on my Duo device page and the Fast Duo extension answers the registration; the Duo signer in Relay's backend stores the new key in the encrypted credential store. At every sign-in after that, the Duo prompt asks for the security key, the extension catches the request in the page and forwards the public challenge to the Duo signer, and the signer returns a signed answer that the extension hands back to Duo.](../images/fast-duo.svg)
+![Once, at setup, I add a security key on my Duo device page and the Fast Duo extension answers the registration; the Duo signer in Relay's backend stores the new key in the encrypted credential store. At every sign-in after that, the Duo prompt asks for the security key, the extension catches the request in the page and forwards the public challenge to the Duo signer, and the signer returns a signed answer that the extension hands back to Duo.](../images/fast-duo.svg)
 
-**Enrollment happens once, during sign-up.**
+**Enrollment happens in Duo for my university account.**
 
 1. Relay opens my Duo device page in a browser it owns. I am signed in as myself.
 2. I choose to add a security key. Duo asks the browser to register one.

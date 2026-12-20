@@ -202,7 +202,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   70% of the window height between 360px and 560px, 20px above the bottom
   (`surfaces/shell/hub-shell.css`). Its launcher tooltip shows "Assistant" and the first saved shortcut, if bound
   (`surfaces/shell/assistant-launcher.tsx`).
-- Sign-in, sign-up and Duo setup share one 440px form column (`surfaces/shell/onboarding.css`).
+- Duo and legacy setup recovery share one 440px column (`surfaces/shell/onboarding.css`).
 - Stacking uses `dsLayer`, lowest first: `sticky`, `bar` (Sessions), `assistant`, `drawer`, `modal`,
   `menu`, `toast`, `tooltip`. Menus sit above dialogs so one opened inside a dialog is not hidden.
 
@@ -398,18 +398,18 @@ the last item is passive text. Wizard Back changes stages, while dismissal close
 `DsBodyScope` supplies a shared content width and body rhythm. Tables hold dense records, grids
 hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named `Start run: <workflow>`, matching its tooltip. Collapsed, each workflow shows its initials with its full name as accessible name. A short accent line beside the current workflow stays visible when focus moves to another tile.
-The Baton mark appears only in the sign-up and login title: the 24 px accent symbol, then "Relay" at 23 px medium. Larger sign-up headers scale that pair together. The sidebar header is the Relay wordmark alone, at 23 px medium, beside the notifications bell and search. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
+The Baton mark appears only in the setup title: the 24 px accent symbol, then "Relay" at 23 px medium. Larger setup headers scale that pair together. The sidebar header is the Relay wordmark alone, at 23 px medium, beside the notifications bell and search. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
 
-### Settings and sign-up
+### Settings and setup
 
 Built in `surfaces/settings/` and `surfaces/shell/onboarding.tsx`.
 
-Sign-up method chips stay on one line, and Cancel sign-up lives in the Duo step footer with confirmation. The setup screen uses the house Select for method choice, with the same Security key name as its card; Duo setup asks for the security key only.
-Settings navigation uses the workflow rail's row height, spacing, padding, and hover/selected fills. General's Appearance group has a Light/Dark toggle and an Animations switch without row descriptions or person names; preference feedback sits below the rows. The Account Duo row holds icon actions only (Set up, Set up again, Retry) with no status text; a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Delete account is in Account. Its confirmation is titled `Delete Account` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group: the ChatGPT status line (label and detail on the left, Manage usage and Disconnect or Connect on the right; a failed check shows the one-button notice without the frame) and the Full access switch; Appearance and Storage follow.
+Setup method chips stay on one line, and Cancel setup lives in the Duo step footer with confirmation. The setup screen uses the house Select for method choice, with the same Security key name as its card; Duo setup asks for the security key only.
+Settings navigation uses the workflow rail's row height, spacing, padding, and hover/selected fills. General's Appearance group has a Light/Dark toggle and an Animations switch without row descriptions or person names; preference feedback sits below the rows. The Account Duo row shows Not set up before enrollment. For an existing registration it offers icon actions (Set up, Set up again, Retry); a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Erase Relay data is in Account. Its confirmation is titled `Erase Relay data` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group: the ChatGPT status line (label and detail on the left, Manage usage and Disconnect or Connect on the right; a failed check shows the one-button notice without the frame) and the Full access switch; Appearance and Storage follow.
 General's Storage group Clear run history row uses the existing destructive dialog with Cancel focused first. Active runs disable it with a visible reason; uncertain results offer a result-only Check clear result for the original action. Not recorded requires a new destructive confirmation. The Run picker hides parent-only previews; Explorer keeps them available for inspection.
-Account (nav id `credentials`) uses existing ResultRow components for the signed-in profile name and per-word initials. Both are read-only; their values come from bootstrap actor.label.
+Account groups UCSD credentials and Duo under University connections. Personal details and workflow-specific timekeeper fields are optional when opening Relay.
 
-Log in, sign-up (Your details, UCPath login), Duo and ready share one 440px column whose left edge and title position never move; the stepper sits in the gutter left of the column. Fields carry no asterisk; an error is red text and a danger border; password reveal is the eye icon button everywhere. The Duo setup and Duo portal use owned tabs in one regular Chromium window with native tab chrome. The Duo setup window is Relay's own (the Relay lockup and "Duo setup"), built from ds primitives, with one status per method (Not started, Waiting for Duo, Added) and one primary action per state. The Relay session action is "Log in" everywhere; the dashboard has no Log out control.
+Relay opens straight to the workspace on a fresh installation and after confirmed erasure. The previous four-field first-run preview is superseded. The Duo setup and Duo portal use owned tabs in one regular Chromium window with native tab chrome. The Duo setup window is Relay's own (the Relay lockup and "Duo setup"), built from ds primitives, with one status per method (Not started, Waiting for Duo, Added) and one primary action per state.
 
 ### Assistant panel, Sessions console and proposals
 

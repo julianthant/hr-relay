@@ -13,7 +13,7 @@ import { applicationDataWorkspace, copySigninFixtureWorkspace, rebuildRuntimeIso
 import { probeOwnedViteServer } from "../../src/backend/app/host/local-vite-probe.js";
 import { BrowserRootsSchema } from "../../src/backend/storage/browser-root-contract.js";
 import { noSymlinkAncestry, readPrivateFile, statDirectory, type DirectoryIdentity } from "../../src/backend/storage/configuration/credential-safe-file.js";
-import { createDashboardClient, type DashboardClient } from "../../src/dashboard/client/index.js";
+import { privateProfileRoutes, type PrivateProfileRoutes } from "../profiles/private-profile-routes.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { ErrorCatalogCodeSchema } from "../../src/models/failures/error-catalog.js";
 import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
@@ -112,7 +112,7 @@ async function waitForFrontend(ownerNonce: string, signal: AbortSignal): Promise
   throw new ProofRefusal("DASHBOARD_FRONTEND_NOT_OWNED");
 }
 
-async function recoverCopySignin(dashboard: DashboardClient): Promise<{ state: ProofState; password: string }> {
+async function recoverCopySignin(dashboard: PrivateProfileRoutes): Promise<{ state: ProofState; password: string }> {
   const initial = await dashboard.readProfileSession();
   requireProof(initial.state === "signed-out" && initial.resumable !== true && initial.signUpRequired !== true
     && initial.logoutIncomplete !== true, refused(initial) ?? "INTERRUPTED_LOGIN_REPAIR_UNCONFIRMED");
@@ -122,8 +122,11 @@ async function recoverCopySignin(dashboard: DashboardClient): Promise<{ state: P
   try {
     await driveCopySignin("development", {
       readProfileSession: () => Promise.resolve(initial),
-      resumeProfile: refuseUnexpected,
-      async signInProfile(request) { signIn = await dashboard.signInProfile(request); return signIn; },
+      resume: refuseUnexpected,
+      async signIn(request) {
+        signIn = await dashboard.signIn(request);
+        return signIn;
+      },
       signUpProfile: refuseUnexpected, openProfileOnboardingPortal: refuseUnexpected, completeProfileOnboarding: refuseUnexpected,
     }, () => credentials);
   } catch {
@@ -132,17 +135,17 @@ async function recoverCopySignin(dashboard: DashboardClient): Promise<{ state: P
   return { state: await dashboard.readProfileSession(), password: credentials.RELAY_PASSWORD };
 }
 
-function copySession(dashboard: DashboardClient): ProofSession {
+function copySession(dashboard: PrivateProfileRoutes): ProofSession {
   const settings = async () => {
     const { protectedSettings } = await dashboard.editableSettings();
     requireProof(protectedSettings.state === "available", "PROFILE_AUTHORITY_UNAVAILABLE");
     return protectedSettings;
   };
   return {
-    resume: () => dashboard.resumeProfile(),
+    resume: () => dashboard.resume(),
     recover: () => recoverCopySignin(dashboard),
     async changeRelayPassword(currentPassword, newPassword) {
-      const result = await dashboard.changeProfilePassword({ currentPassword, newPassword });
+      const result = await dashboard.changePassword({ currentPassword, newPassword });
       requireProof(result.state === "changed" && result.durability === undefined,
         "code" in result ? ErrorCatalogCodeSchema.parse(result.code) : "RELAY_CHANGE_UNCONFIRMED");
     },
@@ -173,7 +176,7 @@ async function runBrowserSession(browserDirectory: string, stop: AbortController
     await page.goto(origin);
     let proof = await page.evaluate(key => localStorage.getItem(key), resumeKey);
     requireProof(proof !== null, "PROFILE_SIGN_IN_REFUSED");
-    const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
+    const dashboard = privateProfileRoutes({ baseUrl: origin, async fetchImpl(input, init) {
       const url = new URL(input);
       requireProof(url.origin === origin && !url.username && !url.password, "DASHBOARD_FRONTEND_NOT_OWNED");
       const headers = new Headers(init?.headers);

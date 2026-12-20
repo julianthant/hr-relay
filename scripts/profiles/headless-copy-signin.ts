@@ -11,7 +11,7 @@ import { DEFAULT_BROWSER_LAUNCHER, type OwnedBrowserProcess } from "../../src/ba
 import { acquireEntrypointAdmission } from "../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { noSymlinkAncestry, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
-import { createDashboardClient } from "../../src/dashboard/client/index.js";
+import { privateProfileRoutes } from "./private-profile-routes.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
@@ -172,7 +172,7 @@ async function signInPage(context: BrowserContext, origin: string, selected: Cop
   await page.goto(`${origin}${stateRoute}`);
   if (new URL(page.url()).origin !== origin) throw new CopySigninError("copy-signin-headless-dashboard-refused");
   let proof = await page.evaluate(key => localStorage.getItem(key), resumeKey);
-  const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
+  const dashboard = privateProfileRoutes({ baseUrl: origin, async fetchImpl(input, init) {
     const url = new URL(input);
     if (url.origin !== origin || url.username || url.password) throw new CopySigninError("copy-signin-headless-dashboard-refused");
     const headers = new Headers(init?.headers);
@@ -191,8 +191,8 @@ async function signInPage(context: BrowserContext, origin: string, selected: Cop
   };
   await driveCopySignin(profile, {
     async readProfileSession() { return check(await dashboard.readProfileSession()); },
-    async resumeProfile() { return check(await dashboard.resumeProfile()); },
-    async signInProfile(request) { return check(await dashboard.signInProfile(request)); },
+    async resume() { return check(await dashboard.resume()); },
+    async signIn(request) { return check(await dashboard.signIn(request)); },
     signUpProfile: refuseEnrollment, openProfileOnboardingPortal: refuseEnrollment, completeProfileOnboarding: refuseEnrollment,
   }, operatorCredentials);
   await page.evaluate(({ origin, key, value }) => {

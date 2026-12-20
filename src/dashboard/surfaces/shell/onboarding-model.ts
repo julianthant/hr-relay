@@ -4,9 +4,7 @@ import type { ConfirmProfileOnboardingDuoRequest, ProfileBusyCounts, ProfileOnbo
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { closureUncertain, errorCode, failedState, heldLogout, sameDraft, type FailedProfileState } from "./onboarding-profile-state.js";
 
-export type OnboardingStep = "login" | "signup" | "duo" | "ready";
-export type OnboardingDetails = { firstName: string; lastName: string; email: string; password: string; ucpathUsername?: string; ucpathPassword?: string };
-export type OnboardingErrors = Partial<Record<keyof OnboardingDetails, string>>;
+export type OnboardingStep = "duo" | "ready";
 type DuoMethods = { key: boolean };
 export type DuoConfirmationScope = Readonly<Pick<ConfirmProfileOnboardingDuoRequest, "operationId" | "method" | "attemptId"> & {
   profileId: ProfileOnboardingState["profileId"]; generation: number; authorityScope: object | undefined;
@@ -28,29 +26,11 @@ export interface ServedOnboardingPort {
   openPortal(): Promise<PublicProfileState>;
   start(method: ProfileOnboardingMethod): Promise<PublicProfileState>;
   confirmDuo(scope: DuoConfirmationScope): Promise<PublicProfileState>;
-  resume(): Promise<PublicProfileState>;
-  validate(this: void, step: "login" | "signup", details: OnboardingDetails): OnboardingErrors;
-  submit(step: "login" | "signup", details: OnboardingDetails): Promise<PublicProfileState>;
 }
 
 export const authoritySentence = (): string => operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE");
 export const scopeReplaced = (): Error => new Error("ONBOARDING_SCOPE_REPLACED");
 export const draftRequired = (): Error => new Error("ONBOARDING_DRAFT_REQUIRED");
-
-export function validateOnboarding(step: "login" | "signup", details: OnboardingDetails): OnboardingErrors {
-    const errors: OnboardingErrors = {};
-    if (step === "signup") {
-      if (!details.firstName.trim()) errors.firstName = "Enter your first name.";
-      if (!details.lastName.trim()) errors.lastName = "Enter your last name.";
-      if (!details.ucpathUsername?.trim()) errors.ucpathUsername = "Enter your UCPath username.";
-      if (!details.ucpathPassword) errors.ucpathPassword = "Enter your UCPath password.";
-    }
-    if (!details.email.trim()) errors.email = "Enter your work email.";
-    else if (!/^[^\s@]+@ucsd\.edu$/iu.test(details.email.trim())) errors.email = "Use your @ucsd.edu email.";
-    if (!details.password) errors.password = "Enter a password.";
-    else if (step === "signup" && details.password.length < 8) errors.password = "Use at least 8 characters.";
-    return errors;
-}
 
 export function createServedOnboardingPort(client: DashboardClient, settled: (state: PublicProfileState) => void, onboarding?: ProfileOnboardingState): ServedOnboardingPort {
   const accept = (result: PublicProfileState, allowActive = false) => {
@@ -63,7 +43,7 @@ export function createServedOnboardingPort(client: DashboardClient, settled: (st
     if (!onboarding) throw draftRequired();
     return accept(await send({ operationId: onboarding.operationId }, onboarding), allowActive);
   };
-  return Object.freeze<ServedOnboardingPort>({ validate: validateOnboarding, onboarding,
+  return Object.freeze<ServedOnboardingPort>({ onboarding,
     complete: () => drafted(request => client.completeProfileOnboarding(request), true),
     cancel: () => drafted(request => client.cancelProfileOnboarding(request)),
     cancelDuo: (method, attemptId) => drafted(request => client.cancelProfileOnboardingDuo({ ...request, method, attemptId })),
@@ -74,12 +54,6 @@ export function createServedOnboardingPort(client: DashboardClient, settled: (st
     async confirmDuo(scope) {
       if (!sameDraft(onboarding, scope)) throw scopeReplaced();
       return accept(await client.confirmProfileOnboardingDuo(confirmRequest(scope)));
-    },
-    async resume() { return accept(await client.resumeProfile(), true); },
-    async submit(step, details) {
-      const result = step === "signup" ? await client.signUpProfile({ ...details, ucpathUsername: details.ucpathUsername ?? "", ucpathPassword: details.ucpathPassword ?? "" }) : await client.signInProfile({ email: details.email, password: details.password });
-      if (step === "signup" && result.state !== PROFILE_ONBOARDING_STATE && !failedState(result)) throw draftRequired();
-      return accept(result, step === "login");
     },
   });
 }
@@ -106,11 +80,8 @@ export function duoSummary(methods: DuoMethods, draft?: ProfileOnboardingState):
   return methods.key ? "Security key ready" : "Security key not added";
 }
 
-const SIGN_IN_SENTENCES: Readonly<Record<string, string>> = Object.freeze({
-  PROFILE_SIGN_IN_REFUSED: "Wrong email or password",
-  COMMAND_OUTCOME_UNCERTAIN: "No reply from Relay. Reload the page to check.",
-});
-export const signInSentence = (code: string): string => SIGN_IN_SENTENCES[code] ?? operatorFailureSentence(code);
+export const signInSentence = (code: string): string =>
+  code === "COMMAND_OUTCOME_UNCERTAIN" ? "No reply from Relay. Reload the page to check." : operatorFailureSentence(code);
 
 const BUSY_LABELS = [["runs", "run"], ["writes", "write"], ["duo", "Duo lease"], ["artifacts", "artifact"], ["children", "worker"], ["commands", "command"]] as const;
 function withBusyCounts(sentence: string, counts: ProfileBusyCounts | undefined): string {

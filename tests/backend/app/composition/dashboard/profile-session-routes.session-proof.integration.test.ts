@@ -13,8 +13,7 @@ import { observeSettlement } from "./profile-session-logout-observer.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
-import { createServedOnboardingPort } from "../../../../../src/dashboard/surfaces/shell/onboarding-model.js";
-import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { privateProfileRoutes } from "../../../../../scripts/profiles/private-profile-routes.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { DuoReenrolStateSchema, PROFILE_PENDING_REPLIES, PublicProfileStateSchema, type ProfilePendingState, type ProfileRequestKind } from "../../../../../src/models/profiles/public-profile.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
@@ -46,7 +45,7 @@ it("completes authenticated onboarding without sending a host cookie", async () 
     assert.ok(proof && verifiers.verifyResumeProof(binding, proof));
     for (const changed of [{ installationId: crypto.randomUUID() }, { profileId: crypto.randomUUID() }, { epoch: epoch + 1 },
       { origin: `http://127.0.0.1:${runtime.port === 65535 ? 65534 : runtime.port + 1}` }]) assert.equal(verifiers.verifyResumeProof({ ...binding, ...changed }, proof), false);
-    const fresh = createDashboardClient({ baseUrl: origin, fetchImpl: async (url, init) => {
+    const withoutProof = privateProfileRoutes({ baseUrl: origin, fetchImpl: async (url, init) => {
       const reply = await fetch(url, init);
       if (new URL(url).pathname === "/api/v1/profile/resume" && !new Headers(init?.headers).has("x-relay-resume")) {
         assert.equal(reply.headers.has("x-relay-session"), false);
@@ -55,18 +54,19 @@ it("completes authenticated onboarding without sending a host cookie", async () 
       }
       return reply;
     } });
+    const fresh = privateProfileRoutes({ baseUrl: origin });
     const unsigned = await fresh.readProfileSession();
     assert.ok(unsigned.state === "active" && unsigned.epoch === epoch);
-    assert.deepEqual(await fresh.resumeProfile(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
+    assert.deepEqual(await withoutProof.resume(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
     await fresh.bootstrap();
     const refusedHeaders: Record<string, string>[] = [{ "x-relay-session": "active.foreign" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }];
     for (const headers of refusedHeaders) {
       assert.equal((await fetch(`${origin}/api/v1/bootstrap`, { headers })).status, 401, JSON.stringify(headers));
     }
     const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
-    assert.equal((await fresh.signInProfile({ ...login, password: "incorrect-fixture-password" })).state, "refused");
-    assert.equal((await fresh.signInProfile(login)).state, "active");
-    assert.equal((await fresh.resumeProfile()).state, "active");
+    assert.equal((await fresh.signIn({ ...login, password: "incorrect-fixture-password" })).state, "refused");
+    assert.equal((await fresh.signIn(login)).state, "active");
+    assert.equal((await fresh.resume()).state, "active");
     assert.equal(fixture.machine.readProfileRegistry().sessionGeneration, epoch);
     await fresh.bootstrap();
     {
@@ -99,7 +99,7 @@ it("delivers protected resources only at the dashboard origin and discards a sup
   const origin = "http://127.0.0.1:31001";
   const image = Promise.withResolvers<Response>(), started = Promise.withResolvers<void>();
   let requests = 0;
-  const client = createDashboardClient({ baseUrl: origin, fetchImpl: async (url, init) => {
+  const client = privateProfileRoutes({ baseUrl: origin, fetchImpl: async (url, init) => {
     requests++;
     assert.equal(new URL(url).origin, origin);
     assert.equal(init?.redirect, "error");
@@ -115,7 +115,7 @@ it("delivers protected resources only at the dashboard origin and discards a sup
     if (url.endsWith("/pending")) { started.resolve(); return image.promise; }
     return new Response("fixture image", { headers: { "content-type": "image/png" } });
   } });
-  await client.signInProfile({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+  await client.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
   const signal = new AbortController().signal;
   await assert.rejects(client.fetchAuthenticatedResource("http://127.0.0.1:31002/artifacts/v1/image", signal));
   assert.equal(requests, 1);
@@ -158,10 +158,10 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
     const load = () => {
       vi.stubGlobal("window", { location: { origin }, localStorage, sessionStorage,
         navigator: { locks: { request: (_name: string, callback: () => unknown) => callback() } } });
-      try { return createDashboardClient({ baseUrl: origin }); } finally { vi.unstubAllGlobals(); }
+      try { return privateProfileRoutes({ baseUrl: origin }); } finally { vi.unstubAllGlobals(); }
     };
     const first = load();
-    const active = await first.signInProfile({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+    const active = await first.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
     assert.ok(active.state === "active");
     const confirmation = { confirmed: true as const, expectedProfileId: active.profileId, expectedEpoch: active.epoch };
     const interruption = entry === "login during deletion" ? await first.deleteProfileAccount(confirmation) : await first.logOutProfile();
@@ -171,8 +171,8 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
     const settlementsBeforeLogin = journalOpen ? 0 : 1;
     assert.equal(settlement.mock.calls.length, settlementsBeforeLogin);
     assert.equal(fixture.machine.readProfileRegistry().activeProfileId, null);
-    const stranger = createDashboardClient({ baseUrl: origin });
-    const foreign = createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
+    const stranger = privateProfileRoutes({ baseUrl: origin });
+    const foreign = privateProfileRoutes({ baseUrl: origin, fetchImpl: (url, init) => {
       const headers = new Headers(init?.headers);
       headers.set("x-relay-session", "active.foreign");
       return fetch(url, { ...init, headers });
@@ -184,13 +184,17 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
     }
     const reloaded = load();
     assert.equal((await reloaded.readProfileSession()).state, "cancelling");
-    const details = { firstName: "", lastName: "", email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
+    const details = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
     const settled: string[] = [];
-    const form = createServedOnboardingPort(reloaded, state => settled.push(state.state));
-    assert.deepEqual(await stranger.signInProfile({ email: details.email, password: details.password }),
+    const signIn = async ({ email, password }: typeof details) => {
+      const result = await reloaded.signIn({ email, password });
+      settled.push(result.state);
+      return result;
+    };
+    assert.deepEqual(await stranger.signIn({ email: details.email, password: details.password }),
       { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" });
     if (entry === "login during deletion") {
-      assert.deepEqual(await form.submit("login", details), { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" });
+      assert.deepEqual(await signIn(details), { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" });
       assert.equal((await reloaded.readProfileSession()).state, "cancelling");
       assert.deepEqual(await reloaded.logOutProfile(), { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" });
       assert.deepEqual(await reloaded.deleteProfileAccount({ ...confirmation, expectedEpoch: active.epoch + 1 }),
@@ -206,13 +210,13 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
     } else {
       const refused = { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" };
       for (let attempt = 0; attempt < 5; attempt++) {
-        assert.deepEqual(await form.submit("login", { ...details, password: "incorrect-fixture-password" }), refused);
+        assert.deepEqual(await signIn({ ...details, password: "incorrect-fixture-password" }), refused);
       }
-      assert.deepEqual(await form.submit("login", details), refused);
+      assert.deepEqual(await signIn(details), refused);
       assert.equal(settlement.mock.calls.length, settlementsBeforeLogin);
       clock.advanceWall(60_001);
       assert.equal((await reloaded.readProfileSession()).state, "cancelling");
-      assert.deepEqual(await form.submit("login", details), signedOut);
+      assert.deepEqual(await signIn(details), signedOut);
       assert.deepEqual(settled, [...Array<string>(6).fill("refused"), "signed-out"]);
     }
     assert.deepEqual(await load().logOutProfile(), { state: "refused", code: "PROFILE_SESSION_STALE" });

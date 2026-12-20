@@ -549,9 +549,9 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates, with Delete account last. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a toast if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a toast if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
 
-Delete account uses the active ready profile's session owner and the typed delete client. Its confirmation
+**Erase Relay data** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
 atomically compares them with the authenticated selection before logout, detach or erasure, including
 pending deletion's original epoch. Rendering, navigation and Cancel dispatch nothing; confirmation
@@ -890,20 +890,24 @@ Folders groups the document, download, and report pickers. Backup and Restore co
 backup picker are absent. The `fixed-backup` fixture demonstrates fixed paths, folder read failures,
 clipboard failures, and ordinary folder controls without file effects.
 
-### Duo sign-up presentation
+### Workspace startup and Duo
 
-Sign-up presents the Security key as the one required verified enrollment via the institutional sign-in page. Finish stays unavailable until it is verified. Finishing and cancellation stay pending until their owners settle.
+A clean installation opens the workspace directly. University credentials and Duo status live in
+**Settings → Account**. Old login, signup and setup links open the current workspace when the server
+serves active authority. Startup refusals keep their reason and Reload action.
+
+For an interrupted legacy setup, Finish remains unavailable until the security key is verified.
+Finishing and cancellation stay pending until their owners settle.
 The Duo footer shows live setup-window status immediately above its actions. Show window
 focuses the existing owned normal Chromium window. Closed or failed status offers Reopen, including after the
 key is confirmed. Reopen stops only the browser Relay started, proves exit and native
 profile release, then opens one fresh normal window without retrying enrollment or changing Unknown
-readiness. Stop or file-proof failure stays specific and leaves Reopen offered. No whole-sign-up
+readiness. Stop or file-proof failure stays specific and leaves Reopen offered. No whole-setup
 hold or Relay-restart instruction is used. The compact normal Chromium window keeps native
 tab/address chrome visible and contains exactly the owned setup and portal tabs, with no extra window;
 its method cards keep icon, title, one-line subtitle and status chip, without progress tracks.
 Unknown enrollment is labelled Unknown, not failed or completed. Method chips stay on one line.
-The Duo footer confirms Cancel sign-up before calling the existing cancellation owner; returning to
-Details uses the same confirmation. Lost cancellation responses prevent another attempt for that
+The Duo footer confirms Cancel setup before closing the saved draft. Lost cancellation responses prevent another attempt for that
 draft.
 Live enrollment, closure and account publication need
 their runtime acceptance checks.

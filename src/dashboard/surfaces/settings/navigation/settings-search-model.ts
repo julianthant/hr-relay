@@ -1,4 +1,4 @@
-import { PROFILE_WORKFLOW_FACTS } from "../editor/ui-settings-records-labels.js";
+import { PROFILE_WORKFLOW_FACTS, UNIVERSITY_CREDENTIAL_LABELS } from "../editor/ui-settings-records-labels.js";
 import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { resolveSettingsSection, type SettingsNavEntry, type SettingsNavGroup } from "../settings-model.js";
 import { GENERAL_RUN_PATHS } from "../general/general-groups-model.js";
@@ -41,14 +41,14 @@ export function settingsSearchIndex(groups: readonly SettingsNavGroup[], documen
   add("general", "Theme", "appearance.theme", { description: "Appearance dashboard color light dark" });
   add("general", "ChatGPT account", "chatgpt.account", { description: "OpenAI sign in login subscription plan OCR manage usage" });
   add("general", "Full access", "assistant.fullAccess", { description: "Permissions assistant approval confirm actions" });
-  add("account", "Duo security key", DUO_SECURITY_TARGET, { description: "Set up Fast Duo", context: "Account › Security" });
+  add("account", "Duo security key", DUO_SECURITY_TARGET, { description: "Set up Fast Duo", context: "Account › University connections" });
   if (document === undefined) return results;
   for (const fact of PROFILE_WORKFLOW_FACTS) add("credentials", fact.label, fact.target, { description: "Signed-in profile read-only workflow configuration" });
   for (const section of document.sections) for (const leaf of section.leaves) {
     if (!hiddenLeaf(section.id, leaf.path)) add(section.id === "paths" ? "general" : section.id, settingTitle(leaf), leaf.path, { description: settingNote(leaf) });
   }
   for (const row of document.protectedSettings.rows) {
-    if (row.name !== "sharepointOnboardingRosterUrl") add("credentials", row.name === "ucpathUserId" ? "UCPath username" : row.label, `protected.${row.name}`, { description: row.purpose });
+    if (row.name !== "sharepointOnboardingRosterUrl") add("credentials", UNIVERSITY_CREDENTIAL_LABELS[row.name] ?? row.label, `protected.${row.name}`, { description: `UCPath ${row.purpose}`, context: "Account › University connections" });
   }
   return results;
 }

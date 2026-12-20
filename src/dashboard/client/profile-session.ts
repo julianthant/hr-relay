@@ -1,6 +1,6 @@
 import { PROFILE_ONBOARDING_STATE, type PublicProfileState } from "../../models/profiles/public-profile.js";
 import { schemaError } from "./errors.js";
-import { ProfileCredentials, RESUME_PATH, type BrowserWindow } from "./profile-credentials.js";
+import { ProfileCredentials, type BrowserWindow } from "./profile-credentials.js";
 import { parseProfileState, posted } from "./profile-wire.js";
 import type { DashboardTransport } from "./transport.js";
 
@@ -11,7 +11,7 @@ type ActivationReply = Readonly<{ path: string; request: Activation; predecessor
 const staleSession = (): PublicProfileState => ({ state: "refused", code: "PROFILE_SESSION_STALE" });
 
 export class ProfileSession {
-  private readonly credentials: ProfileCredentials;
+  protected readonly credentials: ProfileCredentials;
   private readonly listeners = new Set<Readonly<{ listener: () => void }>>();
   private authority: ProfileAuthority | undefined;
   private activation: Activation = { pending: false };
@@ -33,6 +33,7 @@ export class ProfileSession {
     return () => {
       if (dispatched !== this.authority) return;
       this.authority = undefined;
+      this.credentials.invalidate();
       for (const recipient of recipients) if (this.listeners.has(recipient)) recipient.listener();
     };
   }
@@ -50,14 +51,32 @@ export class ProfileSession {
 
   async read(transport: DashboardTransport, signal?: AbortSignal): Promise<PublicProfileState> {
     const dispatched = this.authority, requested = this.activation;
-    const response = await this.credentials.withProofLock(() => transport.requestJsonResponse("/api/v1/profile/state", signal === undefined ? undefined : { signal }), signal);
-    const state = parseProfileState(response.body);
-    if (dispatched === this.authority && requested === this.activation && !this.activation.pending) this.observe(state);
-    return state;
+    const path = "/api/v1/profile/state";
+    const current = () => dispatched === this.authority && requested === this.activation && !requested.pending;
+    const readState = () => transport.requestJsonResponse(path, signal === undefined ? undefined : { signal });
+    return this.credentials.withProofLock(async () => {
+      const draft = this.credentials.stateDraft();
+      let response = await readState();
+      let state = parseProfileState(response.body);
+      if (draft !== null && response.ok && state.state === "signed-out" && state.signUpRequired === false
+        && !state.logoutIncomplete && !state.resumable && current() && this.credentials.stateDraft() === draft) {
+        this.credentials.saveDraft(null);
+        response = await readState();
+        state = parseProfileState(response.body);
+      }
+      if (current()) {
+        const session = response.headers.get("x-relay-session"), proof = response.headers.get("x-relay-resume");
+        if (state.state === "active" && (session !== null || proof !== null)) {
+          if (!session || !proof) throw schemaError(path, "missing profile credential");
+          this.credentials.activate(session, proof);
+        }
+        this.observe(state);
+      }
+      return state;
+    }, signal);
   }
 
-  async activate(transport: DashboardTransport, path: string, init: RequestInit): Promise<PublicProfileState> {
-    const rotating = path === RESUME_PATH;
+  async activate(transport: DashboardTransport, path: string, init: RequestInit, serialize = false): Promise<PublicProfileState> {
     const request: Activation = { pending: true };
     this.activation = request;
     const dispatch = async (): Promise<PublicProfileState> => {
@@ -66,9 +85,9 @@ export class ProfileSession {
       const response = await transport.requestJsonResponse(path, init);
       const state = parseProfileState(response.body);
       const settle = (): PublicProfileState => this.accept({ path, request, predecessor, state, headers: response.headers });
-      return rotating ? settle() : this.credentials.withProofLock(settle);
+      return serialize ? settle() : this.credentials.withProofLock(settle);
     };
-    try { return await (rotating ? this.credentials.withProofLock(dispatch) : dispatch()); }
+    try { return await (serialize ? this.credentials.withProofLock(dispatch) : dispatch()); }
     finally { request.pending = false; }
   }
 
@@ -91,6 +110,7 @@ export class ProfileSession {
     if (state.state === "active") {
       if (next === null || proof === null) throw schemaError(path, "missing profile credential");
       this.credentials.activate(next, proof);
+      if (path === "/api/v1/profile/onboarding/complete") this.credentials.saveDraft(null);
       this.authority = { profileId: state.profileId, epoch: state.epoch };
     } else if (state.state === PROFILE_ONBOARDING_STATE) {
       if (next === null) throw schemaError(path, "missing onboarding credential");

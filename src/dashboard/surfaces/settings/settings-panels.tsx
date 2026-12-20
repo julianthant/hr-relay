@@ -135,7 +135,7 @@ export function SettingsNavHeader({ refreshMark, onClose }: { refreshMark: React
 function AccountSection({ page, editor }: { page: SettingsPageProps; editor: Editor }) {
   const { accountPage, profileName, deleteAccount } = page.profile;
   if (accountPage === undefined) return <SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} />;
-  return <AccountSettings page={accountPage} username={accountPage.values.username} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
+  return <AccountSettings page={accountPage} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
     credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} /> : undefined}
     deleteAccount={deleteAccount ?? <DeleteAccountControl presentation={{ state: "unavailable" }} />} />;
 }

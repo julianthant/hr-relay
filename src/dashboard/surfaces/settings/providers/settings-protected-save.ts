@@ -13,6 +13,8 @@ import {
   type SettingsSaveListener, type SettingsSaveProblemListener, type ProtectedSettingsAttempt, type SettingsSaveState,
 } from "../editor/settings-attempt-model.js";
 
+import { UNIVERSITY_CREDENTIAL_LABELS } from "../editor/ui-settings-records-labels.js";
+
 type ProtectedDraftOperation = { readonly kind: "set"; readonly raw: string } | { readonly kind: "clear" };
 export type ProtectedDraft = Partial<Record<ProtectedSettingsName, ProtectedDraftOperation>>;
 export type ProtectedInput = {
@@ -78,7 +80,9 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
   const announce = (names: readonly string[], next: SettingsSaveState, document: EditableSettingsWire | undefined): void => {
     if (document?.protectedSettings.state !== "available") return;
     clearDraft();
-    input.onSaved?.(settingsSaveNotice(document.protectedSettings.rows.filter(row => names.includes(row.name)).map(row => row.name === "ucpathUserId" ? "UCPath username" : row.label), next.state === "applied" && next.replayed));
+    input.onSaved?.(settingsSaveNotice(
+      document.protectedSettings.rows.filter(row => names.includes(row.name)).map(row => UNIVERSITY_CREDENTIAL_LABELS[row.name] ?? row.label),
+      next.state === "applied" && next.replayed));
   };
   const publish = (command: ProtectedSettingsAttempt, outcome: CommandOutcome, document: EditableSettingsWire | undefined): void => {
     if (!live.current) return;

@@ -1,6 +1,5 @@
 export type PreflightRemedy = 'settings' | 'storage' | 'sessions' | 'credentials' | 'routes';
 
-/** Destinations available in both the compact report and the Settings page. */
 export function preflightRemedy(check: string): PreflightRemedy {
   switch (check) {
     case 'authority.health':
@@ -11,16 +10,13 @@ export function preflightRemedy(check: string): PreflightRemedy {
   }
 }
 
-/** Where a failed Run-dialog check can be fixed: the Settings page, the row on it that changes the value, and the button's name; null when no Settings control changes it. */
 export type RunCheckFix = Readonly<{ section: string; label: string; target?: string }> | null;
 
-/** Stands for the current fiscal year's job end date row, whose path carries the year; Settings resolves it from the served document. */
 export const CURRENT_FISCAL_TARGET = 'annualDates.current';
 export const DUO_SECURITY_TARGET = 'security.duo';
 
 const at = (section: string, label: string, target: string): RunCheckFix => ({ section, label, target });
 
-/** Every registered check id has an explicit entry; a test fails when one is missing. */
 export const RUN_CHECK_FIXES: Readonly<Record<string, RunCheckFix>> = Object.freeze({
   'runtime.compatibility': null,
   'browser.assets': null,
@@ -46,13 +42,16 @@ export const RUN_CHECK_FIXES: Readonly<Record<string, RunCheckFix>> = Object.fre
   'provider.nominatim': null,
 });
 
-export function runCheckFix(check: string): RunCheckFix {
+const UCSD_USERNAME_FIX = at('account', 'Add username', 'protected.ucpathUserId');
+
+export function runCheckFix(check: string, summary?: string): RunCheckFix {
+  if (check === 'secrets.ucpath-sso' && summary?.split('; ').includes('ucpathUserId: missing')) return UCSD_USERNAME_FIX;
   const fix = RUN_CHECK_FIXES[check];
   if (fix === undefined) throw new Error(`Run check "${check}" has no Settings mapping`);
   return fix;
 }
 
-/** The check a Settings row was opened for, or undefined when no Fix button targets that row. */
 export function runCheckForTarget(target: string | undefined): string | undefined {
+  if (target === UCSD_USERNAME_FIX?.target) return "secrets.ucpath-sso";
   return Object.entries(RUN_CHECK_FIXES).find(([, fix]) => fix !== null && fix.target === target)?.[0];
 }

@@ -2,7 +2,6 @@ const RESUME_KEY = "relay.profile.resume";
 const DRAFT_KEY = "relay.profile.draft";
 const ENDING_KEY = "relay.profile.ending";
 const STATE_PATH = "/api/v1/profile/state";
-export const RESUME_PATH = "/api/v1/profile/resume";
 
 export type BrowserWindow = Window & typeof globalThis;
 
@@ -29,8 +28,15 @@ export class ProfileCredentials {
   headers(path: string): Record<string, string> {
     const state = path === STATE_PATH;
     const credential = /^\/api\/v1\/profile\/onboarding\//u.test(path) ? this.draft() : this.session ?? (state ? this.draft() : null);
-    const proof = state || path === RESUME_PATH ? this.resumeProof() : null;
-    return { ...(credential === null ? {} : { "x-relay-session": credential }), ...(proof === null ? {} : { "x-relay-resume": proof }) };
+    return credential === null ? {} : { "x-relay-session": credential };
+  }
+
+  stateDraft(): string | null {
+    return this.session === null ? this.draft() : null;
+  }
+
+  invalidate(): void {
+    this.session = null;
   }
 
   activate(session: string, proof: string): void {

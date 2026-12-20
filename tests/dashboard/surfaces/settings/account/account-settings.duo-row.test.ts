@@ -23,8 +23,8 @@ async function mount(over: Partial<AccountPage>): Promise<void> {
   const page: AccountPage = { values, onDuoSetup: async () => undefined,
     duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change: async () => { throw new Error("unexpected Duo key change"); } },
     details: async () => ({ state: "changed", account: values }),
-    login: { changePassword: async () => ({ state: "changed" }), changeUsername: async () => ({ state: "changed" }) }, ...over };
-  await act(async () => root?.render(createElement(ToastProvider, { children: createElement(AccountSettings, { page, username: "jordan.lee@ucsd.edu", ucpath: null, deleteAccount: null }) })));
+    ...over };
+  await act(async () => root?.render(createElement(ToastProvider, { children: createElement(AccountSettings, { page, ucpath: null, deleteAccount: null }) })));
 }
 const button = (name: string) => document.body.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
 const duoRow = () => [...document.querySelectorAll(".ds-field-label")].find(node => node.textContent === "Duo")?.closest(".ds-result-row");
@@ -36,6 +36,25 @@ async function confirmRemoval(name = "Relay Work Key"): Promise<void> {
 }
 
 describe("Settings > Account Security group", () => {
+  it("shows an unnamed workspace with no Duo setup action while enrollment is unavailable", async () => {
+    await mount({ values: { lastSignedInAt: values.lastSignedInAt }, duoNotSetUp: true });
+    const row = document.querySelector('[data-settings-path="security.duo"]');
+    assert.ok(row);
+    assert.equal(row.textContent, "DuoNot set up");
+    assert.equal(row.getAttribute("tabindex"), "-1");
+    assert.equal(host?.querySelector("h2")?.textContent, "University access");
+    assert.equal(row.closest("section")?.querySelector("h2")?.textContent, "University access");
+    assert.equal(host?.querySelector('[aria-label="Personal details"]'), null);
+    assert.equal(button("Edit name"), null);
+    assert.equal(button("Edit initials"), null);
+    assert.ok(row instanceof HTMLElement);
+    row.focus();
+    assert.equal(document.activeElement, row);
+    assert.equal(button("Set up"), null);
+    assert.equal(button("Set up again"), null);
+    assert.ok(button("Edit timekeeper initials"));
+  });
+
   it("offers Set up again as an icon with no status text", async () => {
     await mount({});
     assert.equal(duoRow()?.textContent, "Duo");
@@ -108,11 +127,11 @@ describe("Settings > Account Security group", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /Duo name unrecorded/u);
   });
 
-  it("puts the last sign-in date alone at the row edge", async () => {
+  it("omits local login details while keeping workflow configuration", async () => {
     await mount({});
-    const label = [...document.querySelectorAll(".ds-field-label")].find(node => node.textContent === "Last signed in");
-    const value = label?.closest(".ds-result-row")?.querySelector(".ds-result-row-value");
-    assert.ok(value); assert.equal(value.querySelectorAll("*").length, 1);
+    assert.doesNotMatch(document.body.textContent ?? "", /Last signed in|Relay username|Relay password|How you sign in/u);
+    assert.match(document.body.textContent ?? "", /Timekeeper initials/u);
+    assert.equal(document.querySelector('[aria-label="Edit username"]'), null);
   });
 
   it("cancels the stalled key read and recovers the lost removal reply", async () => {

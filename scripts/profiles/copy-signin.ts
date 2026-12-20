@@ -9,7 +9,7 @@ import { z } from "zod";
 import { applicationDataWorkspace, disposableProfileWorkspace, rebuildRuntimeIsolation, runtimeProfile, useCopySigninFixtureWorkspace } from "../../src/backend/app/config/runtime-isolation.js";
 import { probeOwnedViteServer } from "../../src/backend/app/host/local-vite-probe.js";
 import { noSymlinkAncestry, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
-import { createDashboardClient, type DashboardClient } from "../../src/dashboard/client/index.js";
+import { privateProfileRoutes, type PrivateProfileRoutes } from "./private-profile-routes.js";
 import { BranchNameSchema, RuntimeProfileSchema, runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import type { CopyDuoScreen } from "../../src/models/profiles/profile.js";
 import type { PublicProfileState } from "../../src/models/profiles/public-profile.js";
@@ -90,11 +90,11 @@ export function useCopySigninFixture(profile: CopyProfile, workspace: string): v
   useCopySigninFixtureWorkspace(workspace);
 }
 
-type ProfileDashboard = Pick<DashboardClient, "readProfileSession" | "resumeProfile" | "signInProfile" | "signUpProfile"
+type ProfileDashboard = Pick<PrivateProfileRoutes, "readProfileSession" | "resume" | "signIn" | "signUpProfile"
   | "openProfileOnboardingPortal" | "completeProfileOnboarding">;
 
 async function resumeCopy(dashboard: ProfileDashboard): Promise<"resumed"> {
-  const resumed = await dashboard.resumeProfile();
+  const resumed = await dashboard.resume();
   if (resumed.state === "active" && resumed.duoState === "ready") return "resumed";
   throw new CopySigninError("copy-signin-resume-refused");
 }
@@ -123,7 +123,7 @@ export async function driveCopySignin(profile: CopyProfile, dashboard: ProfileDa
       state = state.signUpRequired === true
         ? await dashboard.signUpProfile({ email, password, firstName: profile === "development" ? "Development" : "Staging", lastName: "Operator",
           ucpathUsername, ucpathPassword })
-        : await dashboard.signInProfile({ email, password });
+        : await dashboard.signIn({ email, password });
     }
     if (state.state === "onboarding") state = await finishOnboarding(dashboard, state);
     if (state.state === "refused") throw new CopySigninError(`copy-signin-dashboard-refused ${state.code}`);
@@ -221,7 +221,7 @@ async function signInBrowser(context: BrowserContext, profile: CopyProfile, orig
     if (location.origin !== origin) throw new Error("copy-signin-dashboard-not-owned");
     return localStorage.getItem(resumeKey);
   }, { origin, resumeKey });
-  const dashboard = createDashboardClient({ baseUrl: origin, async fetchImpl(input, init) {
+  const dashboard = privateProfileRoutes({ baseUrl: origin, async fetchImpl(input, init) {
     const url = new URL(input);
     if (url.origin !== origin || url.username || url.password) throw new CopySigninError("copy-signin-dashboard-not-owned");
     const headers = new Headers(init?.headers);
