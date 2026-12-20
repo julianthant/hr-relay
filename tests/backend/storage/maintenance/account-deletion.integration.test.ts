@@ -68,6 +68,10 @@ async function installation(email: string = BOUND_FIXTURE_SIGN_IN.email) {
   }
   return { workspace, runtime, signUp, retainBackup, logOut,
     get machine() { return machine; }, get lifetime() { return lifetime; },
+    shareDashboard() {
+      machine.release();
+      machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
+    },
     async restart(prepareStopped?: () => void) {
       await runtime.logout.close(); machine.release(); await lifetime.close();
       lifetime = await RuntimeLifetimeLock.acquire(0);
@@ -101,7 +105,13 @@ function syntheticProcessCensus() {
   onTestFinished(() => { query.mockRestore(); });
 }
 
-it("requires current confirmation to erase a login-free profile through the dashboard and set up again", async () => {
+function profilePost(base: string) {
+  return (path: string, body: unknown, credential?: string, origin = base) => fetch(`${base}/api/v1/profile/${path}`, {
+    method: "POST", headers: { origin, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body),
+  });
+}
+
+it.each(["workspace", "historical"] as const)("requires current confirmation to erase a %s profile through the dashboard and set up again", async kind => {
   const f = await installation();
   onTestFinished(() => f.close());
   syntheticProcessCensus();
@@ -112,17 +122,22 @@ it("requires current confirmation to erase a login-free profile through the dash
     env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
   onTestFinished(() => app.stop());
   const base = `http://127.0.0.1:${app.port}`;
-  const first = await readyPublicSignUp(base, "confirmed", null), response = await first.finish();
+  const response = kind === "workspace" ? await fetch(base + "/api/v1/profile/state")
+    : await (await readyPublicSignUp(base, "confirmed", null)).finish();
   const active = PublicProfileStateSchema.parse(await response.json());
   assert.ok(active.state === "active");
   const credential = response.headers.get("x-relay-session");
   assert.ok(credential);
   const confirmation = { confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch };
-  const path = "/api/v1/profile/delete-account";
-  assert.equal((await first.post(path, confirmation)).status, 409);
-  assert.equal((await first.post(path, { ...confirmation, expectedEpoch: active.epoch + 1 }, credential)).status, 409);
-  assert.equal((await first.post(path, { ...confirmation, confirmed: false }, credential)).status, 400);
-  const erased = await first.post(path, confirmation, credential);
+  if (kind === "workspace") {
+    assert.equal(active.duoState, "not-set-up");
+    assert.equal(f.machine.readProfileRegistry().profiles[0]?.registration.workspace, true);
+  }
+  const post = profilePost(base), path = "delete-account";
+  assert.equal((await post(path, confirmation)).status, 409);
+  assert.equal((await post(path, { ...confirmation, expectedEpoch: active.epoch + 1 }, credential)).status, 409);
+  assert.equal((await post(path, { ...confirmation, confirmed: false }, credential)).status, 400);
+  const erased = await post(path, confirmation, credential);
   assert.equal(erased.status, 200);
   assert.deepEqual(await erased.json(), { state: "signed-out", signUpRequired: true });
   const next = PublicProfileStateSchema.parse(await (await fetch(base + "/api/v1/profile/state")).json());
@@ -135,8 +150,9 @@ async function loginFreeInstallation() {
   onTestFinished(() => f.close());
   syntheticProcessCensus();
   const setup = () => f.runtime.storage.session.openInstallationPerson({ createWorkspace: true, at: systemClock.now().toISOString() });
-  const active = await f.signUp();
+  const active = setup();
   assert.equal(active.state, "active");
+  assert.equal(f.machine.readProfileRegistry().profiles[0]?.registration.workspace, true);
   const backup = await f.retainBackup(active);
   const operation = await f.logOut(active);
   const journal = join(f.workspace, ".tracker", "control", "account-deletion.json");
@@ -236,10 +252,11 @@ for (const change of ["none", "unknown-member"] as const) it(`resumes interrupte
   }
 });
 
-async function routeFixture() {
+async function routeFixture(mode: "shared" | "exclusive" = "exclusive") {
   const f = await fixture();
   onTestFinished(() => f.close());
   await f.runtime.logout.close();
+  if (mode === "shared") f.shareDashboard();
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation,
     repoRoot: f.workspace, backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
@@ -265,9 +282,7 @@ function holdStorageHealthReads() {
 
 it("serves confirmed account deletion through the guarded dashboard route and signals an empty machine", async () => {
   const { f, base } = await routeFixture();
-  const post = (path: string, body: unknown, credential?: string, origin = base) => fetch(`${base}/api/v1/profile/${path}`, {
-    method: "POST", headers: { origin, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body),
-  });
+  const post = profilePost(base);
   const otherBefore = fixedLayoutEntries(f.otherRoot);
   const opened = await fetch(`${base}/api/v1/profile/state`);
   const active = PublicProfileStateSchema.parse(await opened.json());
@@ -295,13 +310,17 @@ it("serves confirmed account deletion through the guarded dashboard route and si
 });
 
 for (const replacement of ["other-profile", "new-epoch"] as const) it(`refuses stale shared-credential deletion after ${replacement} without touching either account`, async () => {
-  const { f, base } = await routeFixture();
+  const { f, base } = await routeFixture("shared");
   const { tabA, tabB } = sharedProfileCookieTabs(base);
   const old = replacement === "other-profile" ? f.peer.active : f.active;
-  const confirmation = { confirmed: true, expectedProfileId: old.profileId, expectedEpoch: old.epoch };
   const releaseHealth = holdStorageHealthReads(), nextPass = notificationFirstPasses()();
-  const next = PublicProfileStateSchema.parse(await (await tabB.read()).json());
+  const opened = await tabB.read();
+  assert.ok(opened.headers.get("x-relay-session"));
+  const next = PublicProfileStateSchema.parse(await opened.json());
   assert.ok(next.state === "active");
+  assert.equal(next.profileId, f.active.profileId);
+  const confirmation = { confirmed: true, expectedProfileId: old.profileId,
+    expectedEpoch: replacement === "other-profile" ? next.epoch : old.epoch };
   if (replacement === "other-profile") assert.notEqual(next.profileId, old.profileId);
   else { assert.equal(next.profileId, old.profileId); assert.notEqual(next.epoch, old.epoch); }
   assert.deepEqual(PublicProfileStateSchema.parse(await (await tabA.read()).json()), next);
@@ -309,7 +328,16 @@ for (const replacement of ["other-profile", "new-epoch"] as const) it(`refuses s
   assert.equal(await nextPass, "completed");
   const logs = join(f.machine.stateRoot, "logs");
   mkdirSync(logs, { recursive: true, mode: 0o700 });
+  for (const owner of [f, f.peer]) {
+    const key = `Relay:${owner.machine.locator.installationId}:${owner.active.profileId}`;
+    assert.ok(FakeKeyringEntry.snapshot().some(([account]) => account === key));
+    assert.ok(existsSync(join(owner.root, "credentials", "protected.json")));
+    for (const directory of ["credential-keys", "duo-credentials"]) {
+      assert.ok(existsSync(join(owner.machine.stateRoot, "machine", directory, `${owner.active.profileId}.json`)));
+    }
+  }
   const snapshot = () => ({ registry: f.machine.readProfileRegistry(),
+    peerFiles: fixedLayoutEntries(f.peer.machine.stateRoot), peerControl: fixedLayoutEntries(join(f.peer.workspace, ".tracker", "control")),
     files: fixedLayoutEntries(f.machine.stateRoot).filter(entry => !entry.path.endsWith("state.db-shm") && entry.path !== "logs/boot.jsonl"),
     keyringDigest: createHash("sha256").update(JSON.stringify(FakeKeyringEntry.snapshot())).digest("hex") });
   const before = snapshot(); assert.equal(existsSync(f.retained), true); assert.equal(existsSync(f.otherRetained), true);
@@ -329,7 +357,9 @@ for (const replacement of ["other-profile", "new-epoch"] as const) it(`refuses s
   assert.ok(fault.payload.kind === "debug");
   assert.deepEqual([fault.payload.event.code, fault.payload.event.area, fault.payload.event.reason],
     ["PROFILE_SESSION_STALE", "profile-request", "operation-refused"]);
-  assert.deepEqual(PublicProfileStateSchema.parse(await (await tabB.read()).json()), next);
+  const stillActive = await tabB.read();
+  assert.equal(stillActive.headers.get("x-relay-session"), null);
+  assert.deepEqual(PublicProfileStateSchema.parse(await stillActive.json()), next);
   assert.equal(existsSync(f.retained), true);
   assert.equal(existsSync(f.otherRetained), true);
 });
