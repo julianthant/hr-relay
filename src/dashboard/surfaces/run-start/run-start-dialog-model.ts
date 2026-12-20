@@ -104,6 +104,10 @@ function oneClickReadyOf({ snapshot, workflowId }: Lifecycle, checks: Checks): b
   return snapshot !== null && snapshot.source.workflow === workflowId && checks.state.state !== "checking";
 }
 
+function canRefuseStart({ open, hidden }: ReturnType<typeof lifecycleOptionsOf>, explicit: RefObject<boolean>, checks: Checks, derived: ReturnType<typeof runStartDerived>): boolean {
+  return open && !hidden && explicit.current && checks.readOnlyReason === undefined && derived.primaryInput.authority.state === "replaced";
+}
+
 function refusedStart(refusable: boolean, { dialogView, primaryInput }: ReturnType<typeof runStartDerived>, send: Lifecycle["send"]): (() => void) | null {
   if (!refusable) return null;
   return () => {
@@ -144,7 +148,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
     } catch (caught) { lifecycle.setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
   };
   submitRef.current = submit;
-  const refusable = open && !hidden && explicit.current && checks.readOnlyReason === undefined && derived.primaryInput.authority.state === "replaced";
+  const refusable = canRefuseStart(options, explicit, checks, derived);
   autoStart.current = allowed && continuing.current ? submit : refusedStart(refusable && submit !== null, derived, send);
   useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
   return { lifecycle, checks, fixCheck, submit, ...derived };
