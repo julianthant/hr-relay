@@ -15,6 +15,15 @@ import { approvalBuildId, recordAdmission } from "./run-recovery.js";
 import { RunInterrupts } from "./run-interrupts.js";
 import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
 
+function creationMetadata(
+  { sessionId, appVersion }: Pick<z.infer<typeof CanonicalCreateRunRequestSchema>, "sessionId" | "appVersion">,
+) {
+  return {
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(appVersion === undefined ? {} : { appVersion }),
+  };
+}
+
 export abstract class RunAdmission extends RunInterrupts {
   readonly #enqueue: RunRecordOperationPort["enqueue"];
 
@@ -69,7 +78,9 @@ export abstract class RunAdmission extends RunInterrupts {
       const { itemId, buildId } = identity;
       const now = this.dependencies.clock.now().toISOString();
       const { commandId, code, matchKey, runtimeConfig, input: storedInput, sessionId, appVersion, ...envelope } = request;
-      void commandId; void matchKey; void runtimeConfig;
+      void commandId;
+      void matchKey;
+      void runtimeConfig;
       const run = RunRecordSchema.parse({
         envelope: {
           ...(configSelection === "retained" ? envelope : selectNewRunIdentity(repositories, envelope)),
@@ -80,8 +91,7 @@ export abstract class RunAdmission extends RunInterrupts {
         },
         input: storedInput, lifecycle: { state: "queued" }, claimGeneration: 0,
         runNumber: repositories.runs.nextWorkflowRunNumber(request.workflow),
-        ...(sessionId === undefined ? {} : { sessionId }),
-        ...(appVersion === undefined ? {} : { appVersion }),
+        ...creationMetadata({ sessionId, appVersion }),
         version: 1, createdAt: now, updatedAt: now,
       });
       this.hooks?.afterCreateReservation?.();

@@ -9,7 +9,7 @@ import { CANONICAL_WORKER_ID as WORKER_ID, createRunRecordServiceTestWorld } fro
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { CONFIG_SNAPSHOT, GATE_RESULT, HASH_A, LATER, NOW, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { RUN_SESSION, RUN_SESSION_ID, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
@@ -36,6 +36,16 @@ describe("canonical run-record service", () => {
     assert.equal(new Set(runs.map((run) => run.envelope.runId)).size, 5);
     assert.equal(database.getMeta().authorityGeneration, before + 5);
     assert.equal(published.length, 5);
+  });
+
+  it.each([false, true])("preserves optional creation metadata when supplied: %s", async supplied => {
+    const { service, request, database } = await fixture();
+    database.authority.runSessions.insert(RUN_SESSION);
+    const metadata = supplied ? { sessionId: RUN_SESSION_ID, appVersion: "0.1.0" } : {};
+    const run = created(service, { ...request, ...metadata });
+    assert.equal(run.sessionId, supplied ? RUN_SESSION_ID : undefined);
+    assert.equal(run.appVersion, supplied ? "0.1.0" : undefined);
+    assert.deepEqual(database.authority.runs.get(run.envelope.runId), run);
   });
 
   it("#3 refuses a missing parent and retry source without reserving ordinals", async () => {
