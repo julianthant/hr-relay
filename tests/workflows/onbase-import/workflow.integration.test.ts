@@ -6,7 +6,7 @@ import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-re
 import { lifecycleCommandId } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { OcrReviewRecordSchema } from "../../../src/models/ocr/review-record.js";
-import { terminalEvidenceResult } from "../../../src/models/run/result-record.js";
+import { terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { approvedOnbasePage } from "../../../src/models/workflows/onbase-import/approved-page.js";
 import { reviewCommands } from "../../support/helpers/backend/ocr-review-input.js";
 import { extractOnbasePage } from "../../../src/backend/systems/onbase/tasks/read-source-page.js";
