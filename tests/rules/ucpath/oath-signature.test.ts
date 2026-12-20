@@ -37,7 +37,10 @@ describe("Oath Signature evidence", () => {
     { label: "another date", dates: ["2026-11-02"] }, { label: "duplicates", dates: ["2026-11-01", "2026-11-01"] },
     { label: "mixed dates", dates: ["2026-11-01", "2026-11-02"] },
   ])("refuses conflicting or duplicate dates: $label", ({ dates }) => {
-    expect(() => oathProfileState({ ...OATH_PROFILE, explicitEmpty: false, dates: dates.map(date => DateOnlySchema.parse(date)) }, OATH_TARGET)).toThrow();
+    expect(() => oathProfileState({ ...OATH_PROFILE, explicitEmpty: false, dates: dates.map(date => DateOnlySchema.parse(date)) }, OATH_TARGET)).toThrow(expect.objectContaining({
+      code: "OATH_DATE_CONFLICT",
+      message: "The Oath Signature dates conflict. Review the existing and requested dates before saving.",
+    }));
   });
 });
 

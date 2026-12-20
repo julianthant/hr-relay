@@ -28,5 +28,5 @@ export type OathProfile = z.output<typeof OathProfileSchema>;
 
 export function oathSignatureKey(input: OathTarget): string {
   const target = OathTargetSchema.parse(input);
-  return `ucpath:oath-signature|${target.emplId}`;
+  return ["ucpath:oath-signature", target.emplId].join("|");
 }
