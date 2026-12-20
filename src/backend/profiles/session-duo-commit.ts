@@ -1,8 +1,9 @@
 import type { SessionContext } from "./session-context.js";
+import { settleRetiredFirstDuo } from "../storage/configuration/canonical-credential-store.js";
 import { createDuoCredentialStore, DuoCredentialError } from "../storage/configuration/duo-credential-store.js";
 import { admittedProfile, retainOnboardingBrowserFailure, writeOperation, deleteOperation, readOperations } from "./session-authority.js";
 import { systemClock } from "../../rules/time/clock.js";
-import { firstDuoProof, type DuoReenrolOperation } from "../../models/profiles/profile.js";
+import { firstDuoProof, firstDuoSelectionMatches, type DuoReenrolOperation } from "../../models/profiles/profile.js";
 import { withProfileLock } from "./registry.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
@@ -60,15 +61,19 @@ export function prepareDuoReenrolCommit(ctx: SessionContext, operation: DuoReenr
   return intent;
 }
 
-export function publishDuoCommit(ctx: SessionContext, operation: DuoReenrolOperation, intent: DuoReenrolCommitIntent): void {
+export function publishDuoCommit(ctx: SessionContext, operation: DuoReenrolOperation, intent: DuoReenrolCommitIntent, stopped = false): void {
   const { profileId, operationId, first } = operation;
   if (first) {
     const proof = firstDuoProof(operation.draft);
     const registry = ctx.registry.read(), row = registry.profiles.find(entry => entry.profileId === profileId);
-    if (!row?.registration.workspace || registry.activeProfileId !== profileId || registry.sessionGeneration !== first.epoch
-      || first.protectedRevision !== universityRevision(ctx, profileId) || intent.retireIds.length || intent.stagedIds.length !== 1
+    const retired = stopped && registry.activeProfileId === null;
+    if (!row?.registration.workspace || !firstDuoSelectionMatches(registry, operation, stopped)
+      || !retired && first.protectedRevision !== universityRevision(ctx, profileId) || intent.retireIds.length || intent.stagedIds.length !== 1
       || intent.first?.proofDigest !== proof.proofDigest || intent.stagedIds[0] !== proof.credentialId) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
-    duoStore(ctx, profileId).commitReenrol(intent);
+    if (retired) {
+      const settled = settleRetiredFirstDuo(ctx.admission, operation, true);
+      if (settled.head !== "applied" || settled.record !== "applied") throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
+    } else duoStore(ctx, profileId).commitReenrol(intent);
     if (row.duoState === "not-set-up") ctx.registry.update(profileId, { duoState: "ready" });
   } else duoStore(ctx, profileId).commitReenrol(intent);
   deleteOperation(ctx, operationId);
@@ -101,9 +106,12 @@ export function reconcileDuoReenrolCommits(ctx: SessionContext): readonly Readon
     const intent = operation.commit;
     try {
       withProfileLock(ctx.machineRoot, () => {
-        const store = duoStore(ctx, registeredReenrol(ctx, operation.operationId).profileId), state = store.inspectReenrolCommit(intent);
+        const recorded = registeredReenrol(ctx, operation.operationId);
+        if (canonicalJsonStringify(recorded) !== canonicalJsonStringify(operation)) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
+        const state = recorded.first && ctx.registry.read().activeProfileId === null
+          ? settleRetiredFirstDuo(ctx.admission, recorded, false) : duoStore(ctx, recorded.profileId).inspectReenrolCommit(intent);
         if (state.head === "unprovable" || state.record === "unprovable") throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
-        publishDuoCommit(ctx, operation, intent);
+        publishDuoCommit(ctx, operation, intent, true);
       });
     } catch (cause) {
       if (hasUnprovedSourceClosure(cause)) throw cause;

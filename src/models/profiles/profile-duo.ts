@@ -1,3 +1,5 @@
+import type { DuoReenrolOperation } from "./profile.js";
+import type { ProfileRegistryDocument } from "./profile-registry.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { z } from "zod";
@@ -116,4 +118,14 @@ export function firstDuoProof(draft: DuoProofDraft) {
     throw new Error("profile-onboarding-incomplete");
   }
   return { credentialId, scope: attempt.scope, proofDigest: sha256Hex(canonicalJsonStringify(draft)) };
+}
+
+export function firstDuoOperationDigest(operation: DuoReenrolOperation): string {
+  return sha256Hex(canonicalJsonStringify(operation));
+}
+
+export function firstDuoSelectionMatches(registry: ProfileRegistryDocument, operation: DuoReenrolOperation, stopped: boolean): boolean {
+  return operation.first !== undefined && (registry.activeProfileId === operation.profileId && registry.sessionGeneration === operation.first.epoch
+    || stopped && operation.commit !== undefined && registry.activeProfileId === null
+      && registry.sessionGeneration === operation.first.epoch + 1 && registry.retiredFirstDuo === firstDuoOperationDigest(operation));
 }

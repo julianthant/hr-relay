@@ -43,7 +43,7 @@ function prepareLeaseMethods({ control, workspace, mode, lifetime, options, cold
     return custody.mutate(callback, proofInvalidation);
   }
   const { withRegistryMutation, ...registryPublication } = createRegistryPublication({
-    control, resolvedLocator: locator, mutate, assertCurrentLocator, readCurrentRegistry: () => readMachineRegistry(control, locator),
+    control, mode, resolvedLocator: locator, mutate, assertCurrentLocator, readCurrentRegistry: () => readMachineRegistry(control, locator),
     assertMutationHeld: held => { assertHeld(); lifetime.assertRuntimeAvailable(); held.assertHeld(); },
   });
   const publishRegistration = createProfileOnboardingFinish({ control, resolvedLocator: locator, assertCurrentLocator,
