@@ -48,6 +48,13 @@ it("keeps the served assistant closed until requested and preserves its close an
     assert.equal(document.activeElement?.textContent, "Sign in");
     await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Close assistant"]')?.click());
     assert.ok(document.activeElement === launcher);
+    const accountAction = panel.querySelector<HTMLButtonElement>('.hub-panel-content > [role="alert"] button');
+    assert.ok(accountAction);
+    accountAction.disabled = true;
+    await act(async () => launcher.click());
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "History");
+    await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Close assistant"]')?.click());
+    assert.ok(document.activeElement === launcher);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -143,7 +150,10 @@ it("reads an existing chat history and the model preference at load, and the mod
     const choose = async (selector: string) => {
       const control = host.querySelector<HTMLButtonElement>(selector);
       assert.ok(control, selector);
-      await act(async () => { control.focus(); control.click(); });
+      await act(async () => {
+        control.focus();
+        control.click();
+      });
     };
     await choose('[aria-label="History"]');
     await choose('.hub-chat-open');
@@ -155,7 +165,10 @@ it("reads an existing chat history and the model preference at load, and the mod
     await choose('[aria-label="History"]');
     const previous = [...host.querySelectorAll<HTMLButtonElement>('.hub-chat-open')].find(button => button.textContent?.includes("Earlier chat"));
     assert.ok(previous);
-    await act(async () => { previous.focus(); previous.click(); });
+    await act(async () => {
+      previous.focus();
+      previous.click();
+    });
     assert.ok(document.activeElement === host.querySelector('textarea[name="message"]'), "selecting another chat focuses its composer");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
