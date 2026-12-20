@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
+import { ViewNavigationContext, type ViewNavigation } from '../../../../src/dashboard/app/navigation/view-route-model.js';
 import { dropKeptResults } from '../../../../src/dashboard/state/async-resource.js';
 import { ActivityReport } from '../../../../src/dashboard/surfaces/activity/activity.js';
 import { ActivityView } from '../../../../src/dashboard/surfaces/activity/activity-view.js';
@@ -368,4 +369,30 @@ it("keeps the Runs heading available on keyboard retry and leaves subsequent foc
   assert.equal(document.activeElement === outside, true);
   assert.equal(host.querySelector('[aria-label="Analytics runs"] h2') === heading, true);
   assert.ok(host.querySelector('[aria-label="Search runs"]'));
+});
+
+it.each(["stay in results", "move outside"] as const)("preserves focus when retained Analytics runs arrive after Retry: %s", async mode => {
+  const selected = selection();
+  const first = Promise.withResolvers<typeof selected>();
+  const second = Promise.withResolvers<typeof selected>();
+  const reads = [first, second];
+  const client = { ...clientOf(selected), activityPopulation: () => reads.shift()!.promise };
+  const navigation: ViewNavigation = { view: { activityBrowse: { metric: "completed", page: 0 } }, start: false, setStart() {}, update() {} };
+  const host = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("button"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(ViewNavigationContext.Provider, { value: navigation },
+    createElement(ActivityReport, { client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {} }))));
+  await act(async () => first.reject(new Error("synthetic population failure")));
+  assert.match(analyticsAlert(host), /Couldn't load Analytics/);
+  assert.equal(host.querySelector('[aria-label="Analytics runs"]') === null, true);
+  await pressRetry(host);
+  const region = host.querySelector('[aria-label="Analytics results"]');
+  assert.ok(region);
+  assert.equal(document.activeElement === region, true);
+  if (mode === "move outside") outside.focus();
+  await act(async () => second.resolve(selected));
+  assert.equal(document.activeElement === (mode === "move outside" ? outside : region), true);
+  assert.ok(region.matches('section[tabindex="-1"].ds-focus'));
+  assert.ok(region.querySelector<HTMLInputElement>('input[aria-label="Search runs"]')?.tabIndex === 0);
 });

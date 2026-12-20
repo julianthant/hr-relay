@@ -134,6 +134,17 @@ it("opens on the workflow the address names until the operator picks another", a
   assert.equal(shown(), "separations");
 });
 
+it("exposes the workflow definition as a named section with a scripted focus target", async () => {
+  const host = await mount();
+  const definition = host.querySelector<HTMLElement>('section[aria-label="Workflow definition"]');
+  assert.ok(definition);
+  assert.ok(definition.matches('[tabindex="-1"].ds-focus'));
+  const picker = host.querySelector<HTMLElement>('[aria-label="Explorer workflow"]');
+  assert.ok(picker?.tabIndex === 0);
+  definition.focus();
+  assert.equal(document.activeElement === definition, true);
+});
+
 it.each([
   "recover", "passive refusal", "move focus before failure", "move focus", "leave view",
 ] as const)("keeps Explorer retry focus scoped to the active read: %s", async mode => {

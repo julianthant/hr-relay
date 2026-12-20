@@ -1,6 +1,6 @@
 import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
-import { useEffect, useMemo, useRef, type Ref, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, type Ref, type MouseEvent, type ReactNode } from 'react';
 import { ArrowDownUp } from 'lucide-react';
 import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table } from '../../ds/ui.js';
 import { dsIcon } from '../../ds/theme/tokens.js';
@@ -95,7 +95,10 @@ function DrilldownBody({ result, missing, onRetry, retryAction, ...list }: Omit<
   return <RunsList result={result} {...list} />;
 }
 
-export function ActivityDrilldown({ report, selection, onSelection, browse, pending = false, blocked = false, onRetry }: { report: ActivitySummary; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData; pending?: boolean; blocked?: boolean; onRetry?: () => void }) {
+export function ActivityDrilldown({ report, selection, onSelection, browse, pending = false, blocked = false, onRetry, children }: {
+  report?: ActivitySummary; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData;
+  pending?: boolean; blocked?: boolean; onRetry?: () => void; children: ReactNode;
+}) {
   const heading = useRef<HTMLHeadingElement>(null);
   const retryAction = useRef<HTMLButtonElement>(null);
   const retry = onRetry && ((event?: MouseEvent<HTMLButtonElement>) => {
@@ -111,7 +114,9 @@ export function ActivityDrilldown({ report, selection, onSelection, browse, pend
     if (previous.focusContext === focusContext && previous.filterKey !== filterKey) return;
     heading.current?.focus({ preventScroll: true });
   }, [focusContext, filterKey, selection.page]);
-  const result = useMemo(() => browse ?? (report.runs ? activityDrilldown(report.runs, selection) : { state: 'unavailable' as const, reason: 'Run details are unavailable for this report.' }), [browse, report.runs, selection]);
+  const runs = report?.runs;
+  const result = useMemo(() => browse ?? (runs ? activityDrilldown(runs, selection) : { state: 'unavailable' as const, reason: 'Run details are unavailable for this report.' }), [browse, runs, selection]);
+  if (report === undefined) return children;
   const title = activityDrilldownTitle(selection, result.state === 'loaded' ? result.workflowLabel : undefined);
   const openRun = result.state === 'loaded' ? result.run : undefined;
   return <section aria-label="Analytics runs" className="min-w-0">

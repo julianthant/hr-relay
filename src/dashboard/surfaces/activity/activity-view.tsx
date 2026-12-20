@@ -21,23 +21,25 @@ type ReportBodyProps = Readonly<{
   browsing?: ActivityBrowsing; onRetry?: () => void; retryAction?: Ref<HTMLButtonElement>;
 }>;
 
-function ReportContent({ data, range, workflow, held, pending, blocked, browsing, onRetry, retryAction }: ReportBodyProps) {
+function ReportPopulation({ data, range, workflow, held, browsing, onRetry, retryAction }: ReportBodyProps) {
   if (data.state === "loading") return <ActivitySkeleton />;
   if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry, ref: retryAction }} />
     : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
-  if (browsing?.selection) return <ActivityDrilldown report={data.report} selection={browsing.selection} onSelection={browsing.onSelection}
-    browse={browsing.browse} pending={pending} blocked={blocked} onRetry={onRetry} />;
   if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : "Pick another period to see how your workflows are going."} />;
   return <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsLocked={held}
     onOpenRuns={browsing && data.report.runs ? (metric, id) => browsing.onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />;
 }
 
 function ReportBody(props: ReportBodyProps) {
-  const scope = JSON.stringify([props.range, props.browsing?.selection]);
-  const focus = useReportRetryFocus(scope, props.data.state === "loaded", props.onRetry);
-  return <div ref={focus.region} tabIndex={-1} role="group" aria-label="Analytics results" onBlur={focus.cancel} className={`min-w-0 ${dsFocus}`} aria-busy={props.data.state === "loading" || props.pending || props.held || undefined}>
-    <ReportContent {...props} retryAction={focus.action} onRetry={props.onRetry && (props.data.state === "loaded" ? props.onRetry : focus.run)} />
-  </div>;
+  const { browsing, data, onRetry } = props;
+  const scope = JSON.stringify([props.range, browsing?.selection]);
+  const focus = useReportRetryFocus(scope, data.state === "loaded", onRetry);
+  const population = <ReportPopulation {...props} retryAction={focus.action} onRetry={onRetry && focus.run} />;
+  return <section ref={focus.region} tabIndex={-1} aria-label="Analytics results" onBlur={focus.cancel} className={`min-w-0 ${dsFocus}`} aria-busy={data.state === "loading" || props.pending || props.held || undefined}>
+    {browsing?.selection ? <ActivityDrilldown report={data.state === "loaded" ? data.report : undefined}
+      selection={browsing.selection} onSelection={browsing.onSelection} browse={browsing.browse}
+      pending={props.pending} blocked={props.blocked} onRetry={onRetry}>{population}</ActivityDrilldown> : population}
+  </section>;
 }
 
 function ReportToolbar({ period: { range, today, onRange }, reading, loaded, held, workflow, onWorkflow, locked, csv }: Readonly<{

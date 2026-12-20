@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, type MouseEvent } from "react";
 
 export function useReportRetryFocus(scope: string | undefined, settledWithoutRetry: boolean, retry?: () => void) {
-  const region = useRef<HTMLDivElement>(null);
+  const region = useRef<HTMLElement>(null);
   const recovery = useMemo(() => ({ scope, settledWithoutRetry }), [scope, settledWithoutRetry]);
   const requested = useRef<typeof recovery | undefined>(undefined);
   const action = useCallback((node: HTMLButtonElement | null) => {
