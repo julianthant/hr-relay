@@ -128,7 +128,10 @@ describe("profile session", () => {
     });
     syncBuiltinESMExports();
     try { await assert.rejects(session.completeOnboarding(draft.token, draft.operationId)); }
-    finally { fault.mockRestore(); syncBuiltinESMExports(); }
+    finally {
+      fault.mockRestore();
+      syncBuiltinESMExports();
+    }
     const intent = z.looseObject({ operation: SignUpOperationSchema }).parse(JSON.parse(readFileSync(intentPath, "utf8")));
     assert.equal(intent.operation.emailKey, null);
     assert.equal(intent.operation.relay, undefined);

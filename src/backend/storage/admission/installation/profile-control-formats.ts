@@ -54,7 +54,8 @@ const StoppedSignUpDuoAttemptSchema = SignUpDuoAttemptSchema.extend({ method: z.
   ceremony: z.strictObject({ credentialId: z.string().min(1), requestId: z.string().min(1),
     mechanism: z.enum(["fast-duo", "native-platform", "chromium-platform"]), softwareInterceptionDisabled: z.boolean() }).optional() });
 export const StoppedProfileOperationSchema = z.union([
-  z.strictObject({ ...SignUpOperationSchema.shape, emailKey: SignUpOperationSchema.shape.emailKey.unwrap(), onboarding: SignUpOnboardingSchema.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }).optional() }),
+  z.strictObject({ ...SignUpOperationSchema.shape, emailKey: SignUpOperationSchema.shape.emailKey.unwrap(),
+    onboarding: SignUpOnboardingSchema.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }).optional() }),
   LogoutOperationSchema,
   z.strictObject({ ...DuoReenrolOperationSchema.shape, draft: DuoReenrolOperationSchema.shape.draft.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }) })]);
 function securityKeyOnlyAttempts(attempts: readonly z.infer<typeof StoppedSignUpDuoAttemptSchema>[], open: boolean) {

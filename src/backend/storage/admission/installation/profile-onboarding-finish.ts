@@ -123,7 +123,8 @@ function prepareProfileOnboardingFinish(control: string, locator: InstallationLo
   return () => {
     revalidate();
     inspectStoppedStore({ control, stateRoot: locator.stateRoot, binding: { installationId: locator.installationId, profileId: operation.profileId } }, "enroll");
-    revalidate(); verifierWrite?.();
+    revalidate();
+    verifierWrite?.();
     revalidate(); if (before) prepareRegistryWrite(locator, priorDocument, document, "profile-registry-published")();
     revalidate(); atomicJson(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, registryPath, document));
     revalidate(); unlinkSync(join(control, "profile-publication.json")); fsyncPath(control);

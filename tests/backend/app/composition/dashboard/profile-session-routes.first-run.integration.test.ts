@@ -242,5 +242,9 @@ it("finishes setup without a Relay login and refuses another setup before and af
     assert.ok(reopened.state === "active");
     assert.equal(reopened.profileId, active.profileId);
     assert.equal(verifier(), original);
-  } finally { await runtime.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
+  } finally {
+    await runtime.stop();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
 });
