@@ -4,7 +4,9 @@ import fs, { renameSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { afterEach, it, vi } from "vitest";
-import { DuoReenrolOperationSchema } from "../../../src/models/profiles/profile.js";
+import { DuoReenrolOperationSchema, firstDuoOperationDigest, firstDuoSelectionMatches } from "../../../src/models/profiles/profile.js";
+import { createCanonicalCredentials } from "../../../src/backend/storage/configuration/canonical-credential-store.js";
+import { createProfileRegistry } from "../../../src/backend/profiles/registry.js";
 import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
 
 const worlds: Awaited<ReturnType<typeof createProfileSessionWorld>>[] = [];
@@ -15,16 +17,16 @@ afterEach(async () => {
 });
 const at = "2026-09-06T12:00:00.000Z";
 
-async function draft() {
-  const world = await createProfileSessionWorld("exclusive");
+async function draft(mode: "exclusive" | "shared" = "exclusive") {
+  const world = await createProfileSessionWorld(mode);
   worlds.push(world);
   const session = world.open({ idleFence: { withIdleProfile: <T>(_profileId: string, body: () => T) => body() } });
   const { token, profileId, operationId } = world.firstDuoDraft(session, { createdAt: at, email: "test@example.com", password: "synthetic" });
   return { world, session, token, profileId, operationId };
 }
 
-async function setup() {
-  const { world, session, token, profileId, operationId } = await draft();
+async function setup(mode: "exclusive" | "shared" = "exclusive") {
+  const { world, session, token, profileId, operationId } = await draft(mode);
   const { methods } = await session.startDuoReenrol(token, operationId, "key");
   const attemptId = methods.key.attemptId;
   assert.ok(attemptId);
@@ -153,3 +155,66 @@ it("serializes concurrent cancellation of a rediscovered empty first draft", asy
   assert.deepEqual(world.machine.machine.readProfileOperations(), []);
   assert.equal(session.beginDuoReenrol(active.token).cancelOnly, undefined);
 });
+
+it.each(["exact", "ordinary retirement", "later epoch", "changed revision", "changed attempt", "shared custody"])(
+  "settles held first Duo publication only with exact stopped retirement: %s", async kind => {
+    const { world, session, token, operationId } = await setup(kind === "shared custody" ? "shared" : "exclusive");
+    const rename = fs.renameSync, target = join(dirname(world.machineRoot), "control", "profile-publication.json");
+    vi.spyOn(fs, "renameSync").mockImplementation((source, destination) => {
+      if (destination === target && fs.readFileSync(source, "utf8").includes('"duoState":"ready"')) throw new Error("interrupted-publication");
+      rename(source, destination);
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(session.commitDuoReenrol(token, operationId), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
+    await session.closeOnboarding();
+    session.close();
+    const registry = createProfileRegistry(world.machine), store = world.machine.machine;
+    const operation = DuoReenrolOperationSchema.parse(store.readProfileOperations()[0]);
+    assert.ok(operation.commit && operation.first);
+    const admitted = world.machine.profiles.admitProfile(operation.profileId);
+    try {
+      assert.deepEqual(createCanonicalCredentials(admitted).inspectDuoReenrolCommit(operation.commit), { head: "applied", record: "applied" });
+    } finally { admitted.release(); }
+    const restarted = world.open();
+    if (kind === "shared custody") {
+      assert.throws(() => restarted.reconcileDuoReenrolCommits(), /exclusive/u);
+      assert.throws(() => registry.advanceSession(null, "profile-startup-held"), /exclusive/u);
+      assert.deepEqual(store.readProfileOperations(), [operation]);
+      return;
+    }
+    assert.deepEqual(restarted.reconcileDuoReenrolCommits().map(row => row.error.code), ["PROFILE_DUO_REENROL_UNCERTAIN"]);
+    restarted.close();
+    assert.deepEqual(store.readProfileOperations(), [operation]);
+    assert.equal(registry.read().profiles[0]?.duoState, "not-set-up");
+    if (kind === "changed revision") world.saveInSettings(operation.profileId, { ucpathPassword: { set: "changed-password" } });
+    registry.advanceSession(null, kind === "ordinary retirement" ? undefined : "profile-startup-held");
+    vi.restoreAllMocks();
+    syncBuiltinESMExports();
+    const retired = registry.read();
+    assert.equal(retired.activeProfileId, null);
+    assert.equal(retired.sessionGeneration, operation.first.epoch + 1);
+    assert.equal(retired.retiredFirstDuo, kind === "ordinary retirement" ? undefined : firstDuoOperationDigest(operation));
+    assert.equal(firstDuoSelectionMatches(retired, operation, false), false);
+    const unselected = world.machine.profiles.admitProfile(operation.profileId);
+    try { assert.throws(() => unselected.checks.assertCredentialRead(), /profile-session-not-current/u); }
+    finally { unselected.release(); }
+    if (kind === "later epoch") registry.advanceSession(null);
+    if (kind === "changed attempt") {
+      const changed = DuoReenrolOperationSchema.parse(store.readProfileOperations()[0]);
+      const [attempt] = changed.draft.attempts;
+      assert.ok(attempt);
+      attempt.attemptId = randomUUID();
+      store.publishProfileOperation(changed);
+    }
+    const before = store.readProfileOperations();
+    const settled = world.open().reconcileDuoReenrolCommits();
+    if (kind === "exact") {
+      assert.deepEqual(settled, []);
+      assert.equal(registry.read().profiles[0]?.duoState, "ready");
+      assert.deepEqual(store.readProfileOperations(), []);
+    } else {
+      assert.deepEqual(settled.map(row => row.error.code), ["PROFILE_DUO_REENROL_UNCERTAIN"]);
+      assert.equal(registry.read().profiles[0]?.duoState, "not-set-up");
+      assert.deepEqual(store.readProfileOperations(), before);
+    }
+  });

@@ -1,5 +1,5 @@
 import type { LogoutOperation, ProfileOperation, ProfileRegistryDocument, ProfileSelectionChangeReason, SignUpOperation } from "../../../../models/profiles/profile.js";
-import { createCanonicalCredentials } from "../../configuration/canonical-credential-store.js";
+import { createCanonicalCredentials, settleRetiredFirstDuo } from "../../configuration/canonical-credential-store.js";
 import type { FixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import type { StoppedBackupClosure } from "../../maintenance/profile-inventory.js";
 import type { RuntimeAdmission } from "../admission.js";
@@ -97,6 +97,11 @@ function verifyFirstDuo(self: RuntimeAdmission, expected: ProfileRegistryDocumen
       || !document.profiles.some(next => next.profileId === row.profileId && next.duoState === "ready")) continue;
     const operation = self.machine.readProfileOperations().find(entry => entry.kind === "duo-reenrol" && entry.profileId === row.profileId);
     if (operation?.kind !== "duo-reenrol" || !operation.commit?.first) throw new Error("profile-duo-publication-unproved");
+    if (expected.activeProfileId === null) {
+      const proof = settleRetiredFirstDuo(self, operation, false);
+      if (proof.head !== "applied" || proof.record !== "applied") throw new Error("profile-duo-publication-unproved");
+      continue;
+    }
     const profile = self.profiles.admitProfile(row.profileId);
     try {
       const proof = createCanonicalCredentials(profile).inspectDuoReenrolCommit(operation.commit);

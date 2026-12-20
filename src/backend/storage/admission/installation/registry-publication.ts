@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { firstDuoProof, ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileOperation,
+import { firstDuoProof, firstDuoOperationDigest, firstDuoSelectionMatches, ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileOperation,
   type ProfileRegistryDocument, type ProfileSelectionChangeReason } from "../../../../models/profiles/profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -71,6 +71,7 @@ type SignUpOperation = z.infer<typeof SignUpOperationSchema>;
 type NewSignUp = Omit<SignUpOperation, "operationId" | "profileId" | "commandId" | "writeId" | "schemaVersion" | "kind" | "phase" | "onboarding" | "credentials">;
 type RegistryPublicationPorts = Readonly<{
   control: string;
+  mode: "shared" | "exclusive";
   resolvedLocator: InstallationLocator;
   mutate: InstallationMutation;
   assertMutationHeld(held: PrivateFileLock): void;
@@ -141,29 +142,42 @@ function retainedRegistration({ lifecycle: _lifecycle, lastSignedInAt: _lastSign
   return retained;
 }
 
-function assertFirstDuoPublication(stateRoot: string, before: ProfileRegistryDocument, profileId: string): void {
+function assertFirstDuoPublication(stateRoot: string, before: ProfileRegistryDocument, profileId: string, stopped: boolean): void {
   const operations = readProfileOperations(stateRoot, ProfileOperationSchema).filter(entry => entry.kind === "duo-reenrol" && entry.profileId === profileId);
   const operation = operations[0];
   if (operations.length !== 1 || operation?.kind !== "duo-reenrol" || !operation.first || !operation.commit
-    || before.activeProfileId !== profileId || before.sessionGeneration !== operation.first.epoch
+    || !firstDuoSelectionMatches(before, operation, stopped)
     || operation.commit.retireIds.length !== 0 || operation.commit.stagedIds.length !== 1) fail("profile-duo-publication-unproved");
   const proof = firstDuoProof(operation.draft);
   if (operation.commit.first?.proofDigest !== proof.proofDigest || operation.commit.stagedIds[0] !== proof.credentialId) fail("profile-duo-publication-unproved");
 }
 
-function assertRetainedProfiles(stateRoot: string, before: ProfileRegistryDocument, document: ProfileRegistryDocument): void {
+function assertRetainedProfiles(stateRoot: string, before: ProfileRegistryDocument, document: ProfileRegistryDocument, stopped: boolean): void {
   if (document.profiles.length !== before.profiles.length || document.profiles.some(row => {
     const original = before.profiles.find(prior => prior.profileId === row.profileId);
     if (original === undefined) return true;
     const { relayEmail: priorEmail, ...prior } = original;
     const { relayEmail: nextEmail, ...next } = row;
     if (prior.registration.workspace && prior.duoState === "not-set-up" && next.duoState === "ready") {
-      assertFirstDuoPublication(stateRoot, before, row.profileId);
+      assertFirstDuoPublication(stateRoot, before, row.profileId, stopped);
       prior.duoState = "ready";
     }
     return priorEmail !== nextEmail && nextEmail === undefined
       || canonicalJsonStringify(retainedRegistration(next)) !== canonicalJsonStringify(retainedRegistration(prior));
   })) fail("profile-registry-registration-required");
+}
+
+function retirementEvidence(stateRoot: string, before: ProfileRegistryDocument, next: ProfileRegistryDocument,
+  reason: ProfileSelectionChangeReason): string | undefined {
+  const retained = before.sessionGeneration === next.sessionGeneration && before.activeProfileId === next.activeProfileId
+    ? before.retiredFirstDuo : undefined;
+  if (next.retiredFirstDuo !== retained) fail("profile-duo-retirement-conflict");
+  if (reason !== "profile-startup-held" || before.activeProfileId === null || next.activeProfileId !== null
+    || next.sessionGeneration !== before.sessionGeneration + 1) return retained;
+  const operations = readProfileOperations(stateRoot, ProfileOperationSchema).filter(entry => entry.kind === "duo-reenrol" && entry.profileId === before.activeProfileId);
+  const operation = operations[0];
+  return operations.length === 1 && operation?.kind === "duo-reenrol" && operation.commit !== undefined
+    && firstDuoSelectionMatches(before, operation, false) ? firstDuoOperationDigest(operation) : undefined;
 }
 
 type RegistryPublicationScope = (callback: (state: RegistryMutation) => void) => void;
@@ -193,8 +207,10 @@ class RegistryPublisher implements RegistryPublication {
     this.withRegistryMutation(({ document: before, assertCurrent }) => {
       const intentPath = join(control, "profile-publication.json");
       if (lstatMaybe(intentPath)) fail("profile-publication-pending");
-      const next = ProfileRegistryDocumentSchema.parse(document);
-      assertRetainedProfiles(locator.stateRoot, before, next);
+      if (reason === "profile-startup-held" && this.ports.mode !== "exclusive") fail("profile-duo-retirement-exclusive-required");
+      const retired = retirementEvidence(locator.stateRoot, before, document, reason);
+      const next = ProfileRegistryDocumentSchema.parse({ ...document, ...(retired === undefined ? {} : { retiredFirstDuo: retired }) });
+      assertRetainedProfiles(locator.stateRoot, before, next, this.ports.mode === "exclusive");
       if (expected !== undefined && canonicalJsonStringify(before) !== canonicalJsonStringify(expected)
         || next.installationId !== before.installationId || next.revision !== before.revision + 1
         || next.sessionGeneration < before.sessionGeneration) fail("profile-registry-publication-conflict");

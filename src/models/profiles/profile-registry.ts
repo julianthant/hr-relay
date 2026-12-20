@@ -42,6 +42,7 @@ export const ProfileRegistryDocumentSchema = z.strictObject({
       && row.timekeeperName !== undefined && row.timekeeperInitials !== undefined, "profile-registration-invalid")),
   sessionGeneration: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   activeProfileId: ProfileIdSchema.nullable(),
+  retiredFirstDuo: z.string().regex(/^[0-9a-f]{64}$/u).optional(),
 });
 export type ProfileRegistryDocument = z.infer<typeof ProfileRegistryDocumentSchema>;
 
@@ -74,7 +75,10 @@ export const ProfileSelectionChangeSchema = z.strictObject({
 
 export function advanceProfileRegistryDocument(current: ProfileRegistryDocument,
   patch: Partial<Omit<ProfileRegistryDocument, "schemaVersion" | "installationId" | "revision">>): ProfileRegistryDocument {
-  return ProfileRegistryDocumentSchema.parse({ ...current, ...patch, schemaVersion: current.schemaVersion, installationId: current.installationId, revision: current.revision + 1 });
+  const { retiredFirstDuo, ...prior } = current;
+  const retained = retiredFirstDuo !== undefined && (patch.sessionGeneration ?? current.sessionGeneration) === current.sessionGeneration
+    && (patch.activeProfileId === undefined || patch.activeProfileId === current.activeProfileId) ? { retiredFirstDuo } : {};
+  return ProfileRegistryDocumentSchema.parse({ ...prior, ...retained, ...patch, schemaVersion: current.schemaVersion, installationId: current.installationId, revision: current.revision + 1 });
 }
 
 export const ProfileAuthoritySnapshotSchema = z.strictObject({

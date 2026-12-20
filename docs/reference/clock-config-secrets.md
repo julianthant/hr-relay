@@ -1296,7 +1296,11 @@ Only one completed attempt may follow closed retries. Its generation, account, b
 credential must match the staged key. Duplicate attempts and unresolved outcomes block publication.
 Relay publishes the key, marks the same workspace
 ready for Duo and then removes the journal. Stopped recovery checks the same proof before completing
-an interrupted publication. Cancellation leaves the workspace and its history intact.
+an interrupted publication. If startup holds the workspace and retires its selection, exclusive
+registry publication records a digest of the exact recorded first-key operation atomically with
+the retirement. Only stopped reconciliation at that immediately succeeding unselected generation
+can use this evidence. A later selection change clears it. The authenticated credential and
+publication proofs remain required. Cancellation leaves the workspace and its history intact.
 
 The commit fence proves the profile idle and sets an in-process commit hold in one authority
 transaction; the intent, head and record then publish under that hold, and the hold clears only once they are proved. A failure

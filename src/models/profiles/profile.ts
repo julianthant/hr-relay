@@ -42,6 +42,8 @@ export {
   SignUpDuoAttemptSchema,
   SignUpOnboardingSchema,
   type SignUpDuoAttempt,
+  firstDuoOperationDigest,
+  firstDuoSelectionMatches,
 } from "./profile-duo.js";
 export class ProfileNameValidationError extends Error {
   constructor() {
