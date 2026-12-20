@@ -1,13 +1,14 @@
 import { useMemo } from "react";
-import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
+import { LaunchModesSchema, type LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { StartPlanRequestSchema, type StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { InputRunSurface, TypedInputDraft, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
+import { readLaunchVerificationPlan, type LaunchFinalCommand } from "./run-launch-recovery.js";
 import { launchWorkbookReferences } from "./run-start-references.js";
 import { previewRunInput, type RunInputPreview } from "./run-start-input-preview.js";
-import { startRequestFingerprint, type StartPriority } from "./run-start-model.js";
+import { startRequestFingerprint, workflowById, type StartPriority } from "./run-start-model.js";
 import { previewPdfRun, type usePdfRunInput } from "./run-start-pdfs.js";
 import { rerunSubmission, rerunTypedSourceInput } from "./run-start-rerun-model.js";
 import type { useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
@@ -140,6 +141,22 @@ export function effectiveLaunchModes(modes: LaunchModes, facts: Pick<PlanRequest
     }
   } catch { return modes; }
   return modes;
+}
+
+export type EffectiveMode = Readonly<{ modes: LaunchModes; planId: string | undefined }>;
+
+export function retainedModeAllowed(workflows: readonly RunStartWorkflow[], workflowId: string, dryRun: boolean | undefined, effective?: LaunchModes): boolean {
+  const parsed = LaunchModesSchema.safeParse(effective ?? workflowById(workflows, workflowId)?.launchModes);
+  if (!parsed.success || parsed.data.state === "unverified") return false;
+  if (parsed.data.state === "preview-only") return dryRun === true;
+  return parsed.data.supportsDryRun || dryRun === false;
+}
+export function canReplay(workflows: readonly RunStartWorkflow[], recovery: LaunchFinalCommand | null, actorId: string): boolean {
+  if (recovery === null) return false;
+  try {
+    const plan = readLaunchVerificationPlan(window.sessionStorage, actorId);
+    return retainedModeAllowed(workflows, recovery.target.workflowId, plan?.dryRun);
+  } catch { return false; }
 }
 
 function copiedOmissionSources(copiedOmissions: launchDraft.LaunchDraft["copiedOmissions"], snapshot: RerunValuesSnapshot | null, openStepKeys: ReadonlySet<string>): CopiedFrom[] {

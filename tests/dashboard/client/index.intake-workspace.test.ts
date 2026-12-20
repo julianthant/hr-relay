@@ -34,7 +34,11 @@ async function mount(wire = FIXTURE_INTAKE_VALIDATED, options: {
     readUrls.push(url); if (options.read !== undefined) return options.read(readUrls.length, url);
     return Promise.resolve(new Response(JSON.stringify(wire), { status: 200, headers: { "content-type": "application/json" } }));
   } });
-  await flush(() => root?.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId: "local-operator", ...(options.nowIso === undefined ? {} : { nowIso: options.nowIso }), children: createElement(IntakeWorkspace, { workflowLabel: "Synthetic intake", actorId: "local-operator", launchModes: options.launchModes ?? (() => ({ state: "live", supportsDryRun: true })), sessionId: wire.intakeSessionId, onClose: () => {}, onEnqueued: () => { enqueued++; } }) }) })));
+  await flush(() => root?.render(createElement(DashboardClientProvider, { client,
+    children: createElement(FixtureCommandBinding, { actorId: "local-operator", ...(options.nowIso === undefined ? {} : { nowIso: options.nowIso }),
+      children: createElement(IntakeWorkspace, { workflowLabel: "Synthetic intake", actorId: "local-operator",
+        launchModes: options.launchModes ?? (() => ({ state: "live", supportsDryRun: true })), sessionId: wire.intakeSessionId,
+        onClose: () => {}, onEnqueued: () => { enqueued++; } }) }) })));
   const button = (text: string) => { const el = [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === text); assert.ok(el, `Missing ${text}: ${host.textContent}`); return el; };
   return { host, button, calls, bodies, readUrls, get enqueued() { return enqueued; } };
 }

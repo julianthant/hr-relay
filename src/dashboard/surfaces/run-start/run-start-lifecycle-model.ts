@@ -1,4 +1,3 @@
-import { LaunchModesSchema, type LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { runStartRefusalToast, sampleRunRefusalToast } from "../../app/commands/command-result.js";
@@ -12,13 +11,13 @@ import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lif
 import { workflowById } from "./run-start-model.js";
 import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
 import { restorePdfRun } from "./run-start-pdfs.js";
+import { canReplay, retainedModeAllowed, type EffectiveMode } from "./run-start-request-model.js";
 
 export const RERUN_INPUT_GONE = formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text;
 
 type Draft = ReturnType<typeof useRunStartDraft>;
 type Machine = ReturnType<typeof useRunDialogMachine>;
 type Refs = ReturnType<typeof useOpenRefs>;
-type EffectiveMode = Readonly<{ modes: LaunchModes; planId: string | undefined }>;
 type WarningFacts = () => Readonly<{ snapshot: ReturnType<typeof lifecycleView>["snapshot"]; workflowId: string; selectedStepKeys: readonly string[] }>;
 
 function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource"]>[0], form: Draft, options: RunStartLifecycleOptions, refs: Refs): void {
@@ -35,20 +34,8 @@ function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource
   form.draftRef.current = next;
   form.setDraft(next);
 }
-function retainedModeAllowed(form: Draft, workflowId: string, dryRun: boolean | undefined, effective?: LaunchModes): boolean {
-  const parsed = LaunchModesSchema.safeParse(effective ?? workflowById(form.workflows, workflowId)?.launchModes);
-  if (!parsed.success || parsed.data.state === "unverified") return false;
-  if (parsed.data.state === "preview-only") return dryRun === true;
-  return parsed.data.supportsDryRun || dryRun === false;
-}
-function canReplay(form: Draft, recovery: ReturnType<typeof lifecycleView>["recovery"], actorId: string): boolean {
-  if (recovery === null) return false;
-  try {
-    const plan = readLaunchVerificationPlan(window.sessionStorage, actorId);
-    return retainedModeAllowed(form, recovery.target.workflowId, plan?.dryRun);
-  } catch { return false; }
-}
-function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs, facts: { warningFacts: WarningFacts; currentMode: RefObject<EffectiveMode | undefined> }): Omit<RunDialogEffects, "autoStart"> {
+function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs,
+  facts: { warningFacts: WarningFacts; currentMode: RefObject<EffectiveMode | undefined> }): Omit<RunDialogEffects, "autoStart"> {
   const { launchService, toast, commandBindingRef } = form;
   const { onOpenChange } = options;
   return {
@@ -78,7 +65,7 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       if (binding === undefined || binding.scope.readOnlyReason !== undefined) return Promise.reject(new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE"));
       const current = facts.currentMode.current;
       const effective = command.target.workflowId === form.workflowId && current !== undefined && current.planId === command.target.startPlanId ? current.modes : undefined;
-      if (!retainedModeAllowed(form, command.target.workflowId, verification?.dryRun, effective)) return Promise.reject(new Error("RUN_LAUNCH_MODE_UNAVAILABLE"));
+      if (!retainedModeAllowed(form.workflows, command.target.workflowId, verification?.dryRun, effective)) return Promise.reject(new Error("RUN_LAUNCH_MODE_UNAVAILABLE"));
       return launchService.submit(command, binding, verification);
     },
     dismissRecovery: command => dismissLaunchRecovery(window.sessionStorage, command),
@@ -90,7 +77,6 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
 }
 
 type DialogView = ReturnType<typeof visibleRunDialog>;
-
 function sourceFacts(view: DialogView) {
   const load = view.source.kind === "rerun" ? view.source.load : undefined;
   const ready = load?.state === "ready" ? load : undefined;
@@ -186,7 +172,6 @@ function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, ref
 }
 
 type LifecycleMachine = ReturnType<typeof useLifecycleMachine>;
-
 export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRef: RefObject<(() => void) | null>, currentMode: RefObject<EffectiveMode | undefined>) {
   const { open, hidden, catalog, rerunSource, rerunInOneClick } = options;
   const form = useRunStartDraft(options);
@@ -211,5 +196,5 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     form.launchService, form.routed, form.setCustomizeSteps, form.pdfInput.reset, form.update, send, form.setPickerQuery]);
   const closeAndReset = useCloseAndReset(form, options, send, refs);
   useDraftKeptNotice(open, refs);
-  return { ...form, ...machine, authority, drawn, replayAllowed: canReplay(form, machine.recovery, options.actorId), draftKept: refs.draftKept, closeAndReset, pickWorkflow };
+  return { ...form, ...machine, authority, drawn, replayAllowed: canReplay(form.workflows, machine.recovery, options.actorId), draftKept: refs.draftKept, closeAndReset, pickWorkflow };
 }

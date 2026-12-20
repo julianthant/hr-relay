@@ -5,6 +5,8 @@ import workStudy from "./run-dialog-work-study.json" with { type: "json" };
 import separations from "./run-dialog-separations.json" with { type: "json" };
 import onboarding from "./run-dialog-onboarding.json" with { type: "json" };
 import { FIXTURE_BOOTSTRAP } from "./fixture-bootstrap.js";
+import { FIXTURE_CHATGPT_OCR_AVAILABLE, FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "./fixture-chatgpt-account.js";
+import { never, RUN_DIALOG_READY, runDialogClient } from "./run-dialog-story-fixtures.js";
 import { REGENERATE_RUN_DIALOG_WORKFLOWS, serializeRunDialogWorkflow } from "./run-dialog-workflow-fixtures.js";
 
 it("the Run dialog's saved bootstrap is the served fixture bootstrap", () => {
@@ -27,4 +29,20 @@ it("the intake sessions saved for the Run dialog stories are the served fixture 
   const { FIXTURE_INTAKE_IDS, FIXTURE_INTAKE_SESSIONS } = await import("./fixture-intake.js");
   const saved = await import("./run-dialog-intake-sessions.json", { with: { type: "json" } });
   assert.deepEqual(saved.default, JSON.parse(JSON.stringify({ ids: FIXTURE_INTAKE_IDS, sessions: FIXTURE_INTAKE_SESSIONS })));
+});
+
+it("the story client serves scripted methods and defaults but refuses an unscripted method", async () => {
+  const defaults = runDialogClient();
+  assert.deepEqual(await defaults.readPreflight(), RUN_DIALOG_READY);
+  assert.deepEqual(await defaults.checkChatGptAccount(), FIXTURE_CHATGPT_OCR_AVAILABLE);
+  const scripted = runDialogClient({ checkChatGptAccount: async () => FIXTURE_CHATGPT_OCR_SIGNED_OUT });
+  assert.deepEqual(await scripted.checkChatGptAccount(), FIXTURE_CHATGPT_OCR_SIGNED_OUT);
+  assert.deepEqual(await scripted.readPreflight(), RUN_DIALOG_READY);
+  assert.throws(() => scripted.intakeSession, /client\.intakeSession, which it does not serve/u);
+});
+
+it("the pending story answer remains unsettled through the next event loop turn", async () => {
+  const pending = Symbol("pending");
+  const observed = await Promise.race([never(), new Promise(resolve => setImmediate(() => resolve(pending)))]);
+  assert.equal(observed, pending);
 });

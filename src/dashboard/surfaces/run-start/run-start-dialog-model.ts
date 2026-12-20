@@ -144,7 +144,10 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const continuing = useOneClickStart(oneClickAllowed, oneClickReady, submitRef, lifecycle);
   const explicit = useRef(false);
   const modeKey = JSON.stringify([rawLifecycle.launchModes, lifecycle.launchModes]);
-  useEffect(() => { continuing.current = false; explicit.current = false; }, [modeKey, continuing]);
+  useEffect(() => {
+    continuing.current = false;
+    explicit.current = false;
+  }, [modeKey, continuing]);
   const submit = !derived.dialogView.primary.enabled ? null : () => {
     try {
       const event = derived.dialogView.primary.event(derived.primaryInput);

@@ -17,7 +17,12 @@ function UnavailableChecks({ message, onRecheck }: { message: string; onRecheck:
   return <FailureNotice sentence={message} action={onRecheck === null ? undefined : { label: "Check again", onClick: onRecheck }} />;
 }
 
-export function RunChecksStage({ checks, preflightOnly = false, onFix, onRecheck }: { checks: RunChecksState; preflightOnly?: boolean; onFix: (item: RunCheckRow) => void; onRecheck: (() => void) | null }) {
+export function RunChecksStage({ checks, preflightOnly = false, onFix, onRecheck }: {
+  checks: RunChecksState;
+  preflightOnly?: boolean;
+  onFix: (item: RunCheckRow) => void;
+  onRecheck: (() => void) | null;
+}) {
   const rows = checks.state === "ready" ? checks.rows : [];
   const problems = rows.filter(row => row.verdict !== "pass");
   const passed = preflightOnly ? "External preflight passed" : "All checks passed";
@@ -33,7 +38,10 @@ export function RunChecksStage({ checks, preflightOnly = false, onFix, onRecheck
       </div>
     </div>
     {checks.state === "unavailable" && <UnavailableChecks message={checks.message} onRecheck={onRecheck} />}
-    {checks.state === "ready" && problems.length === 0 && <RunList label="Check results"><RunListRow title={preflightOnly ? <span aria-hidden>{passed}</span> : "Ready to start"} lead={<Check aria-hidden className={`${dsIcon.lg} text-ui-positive`} />} /></RunList>}
+    {checks.state === "ready" && problems.length === 0 && <RunList label="Check results">
+      <RunListRow title={preflightOnly ? <span aria-hidden>{passed}</span> : "Ready to start"}
+        lead={<Check aria-hidden className={`${dsIcon.lg} text-ui-positive`} />} />
+    </RunList>}
     {checks.state === "ready" && problems.length > 0 && <RunList label="Check results">
       {problems.map(item =>
         <RunListRow key={item.check} title={<span data-run-check={item.check} tabIndex={-1} className="outline-none">{item.title}</span>} description={item.description} wrapNote><RowEnd item={item} onFix={onFix} /></RunListRow>)}

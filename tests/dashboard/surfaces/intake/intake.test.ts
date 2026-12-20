@@ -33,7 +33,6 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 });
 
-/** The takeover's own root — the `section` the frame renders and names. */
 function frameOf(label: string): HTMLElement {
   const node = document.querySelector(`section[aria-label="${label}"]`);
   assert.ok(node instanceof HTMLElement, `no takeover frame is labelled "${label}"`);

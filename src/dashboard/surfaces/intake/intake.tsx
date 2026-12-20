@@ -227,7 +227,10 @@ function IntakeSessionWorkspace({
           pending={pending}
           rejectionReview={rejectionReviewEligibility(resource.session, reviewedRejectionKey)}
           onValidate={() => issue(resource.session, { type: "validate-intake" }, "validate")}
-          onRun={() => { if (!choice.blocked) issue(resource.session, { type: "enqueue-intake-manifest", payload: { dryRun, ...(resource.session.reviewBinding === undefined ? {} : { reviewBinding: resource.session.reviewBinding }) } }, "run"); }}
+          onRun={() => {
+            if (!choice.blocked) issue(resource.session, { type: "enqueue-intake-manifest",
+              payload: { dryRun, ...(resource.session.reviewBinding === undefined ? {} : { reviewBinding: resource.session.reviewBinding }) } }, "run");
+          }}
         />
       )}
     </TakeoverFrame>
