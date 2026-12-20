@@ -26,6 +26,10 @@ function approvedSignerFields(record: z.output<typeof ApprovedOcrRecordInputSche
     throw new Error("The approved signer must come from an oath record.");
   }
   const answer = (path: string) => record.fields.answers.find(value => value.path === path);
+  const signed = record.fields.answers.filter(value => value.path === "employeeSigned");
+  if (signed.length !== 1 || signed[0]?.state !== "read" || signed[0].value !== true) {
+    throw new Error("The approved oath signer requires a confirmed employee signature.");
+  }
   const name = answer("printedName");
   const date = answer("signatureDate");
   if (name?.state !== "read" || typeof name.value !== "string" || name.value.trim().length === 0) {

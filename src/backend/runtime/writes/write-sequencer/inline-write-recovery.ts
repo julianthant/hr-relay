@@ -149,6 +149,9 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
   let verdict: RuntimeProbeVerdict;
   let probeCompletedAt: number;
   try {
+    if (absenceOperator !== undefined && commitContract.writeSafety.idempotency.recoveryAbsence.kind === "unprovable") {
+      throw new Error(commitContract.writeSafety.idempotency.recoveryAbsence.reason);
+    }
     if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
     verdict = await services.probe.runLiveProbe({ context, commitContract, commitInput,
       ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });

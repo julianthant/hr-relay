@@ -88,7 +88,7 @@ it.each(["before", "after"] as const)("rechecks a lost Save response without ano
   expect(intent?.status).toBe("parked");
   const before = f.events.length;
   const report = await f.recheck();
-  expect(f.events.slice(before)).toEqual(["crm", "employment", "profile-read", "profile-read"]);
+  expect(f.events.slice(before)).toEqual(["profile-read"]);
   expect(f.events.filter(event => event === "save")).toHaveLength(1);
   const settled = intent === undefined ? undefined : f.database.authority.writeIntents.get(intent.writeIntentId);
   expect(settled?.status).toBe(failSave === "after" ? "committed" : "parked");
@@ -108,6 +108,32 @@ it("reuses a verified exact persisted date without repeating Save", async () => 
   const rerun = await f.again();
   expect(f.events.filter(event => event === "save")).toHaveLength(1);
   expect(rerun.run?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+});
+
+it.each([{ dates: [] }, { dates: [OATH_TARGET.signatureDate] }])("refuses a different date against a completed employee slot: %j", async ({ dates }) => {
+  const f = await world.run({ dates });
+  const before = f.events.filter(event => event === "save").length;
+  const competing = await f.again({ emplId: OATH_TARGET.emplId, signatureDate: "2026-11-02" });
+  expect(competing.run?.lifecycle).not.toMatchObject({ state: "terminal", outcome: "done" });
+  expect(f.events.filter(event => event === "save")).toHaveLength(before);
+  expect(f.database.authority.writeIntents.listByRun(f.runId)).toEqual(f.intents);
+});
+
+it("keeps the original date on recheck after a changed CRM witness and a fresh executor", async () => {
+  const options = { failSave: "wrong-date" as const, witness: CrmOathWitnessSchema.parse({
+    state: "signed", emplId: OATH_TARGET.emplId, displayedName: OATH_TARGET.expectedName,
+    employmentDate: "2026-10-01", signatureDate: OATH_TARGET.signatureDate, signatureTime: "1:27 PM", recordId: "fixture-oath-record",
+  }) };
+  const f = await world.run(options);
+  const intent = f.intents[0];
+  if (intent?.status !== "parked") throw new Error("Expected an uncertain signer Save");
+  options.witness = CrmOathWitnessSchema.parse({ ...options.witness, signatureDate: "2026-11-02" });
+  const before = f.events.length;
+  const report = await f.recheck();
+  expect(report.outcomes[0]?.state).toBe("parked-write");
+  expect(f.events.slice(before)).toEqual(["profile-read"]);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(f.database.authority.writeIntents.get(intent.writeIntentId)).toMatchObject({ status: "parked", generation: intent.generation, currentAttemptId: intent.currentAttemptId });
 });
 
 it.each([{ employmentName: "Other, Person" }, { unknownEmployment: true }, { wrongEmployee: true }])("refuses unproved independent UCPath identity or employment: %j", async options => {
@@ -133,8 +159,11 @@ it("rejects operator absence resolution when a missing row cannot prove a lost S
   expect(f.database.authority.runs.get(parked.envelope.runId)).toEqual(parked);
 });
 
-it("keeps the original fence when a stale absence command reaches the current signer executor", async () => {
-  const f = await world.run({ failSave: "before" });
+it.each(["before", "wrong-date"] as const)("keeps the original fence when a stale absence command reaches the current signer executor: %s", async failSave => {
+  const options = { failSave, witness: CrmOathWitnessSchema.parse({ state: "signed", emplId: OATH_TARGET.emplId, displayedName: OATH_TARGET.expectedName,
+    employmentDate: "2026-10-01", signatureDate: OATH_TARGET.signatureDate, signatureTime: "1:27 PM", recordId: "fixture-oath-record" }) };
+  const f = await world.run(options);
+  options.witness = CrmOathWitnessSchema.parse({ ...options.witness, signatureDate: "2026-11-02" });
   const intent = f.intents[0];
   const parked = f.run;
   if (parked === undefined || intent?.status !== "parked") throw new Error("Expected a retained parked signer and intent");
