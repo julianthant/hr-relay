@@ -373,6 +373,22 @@ result and two animation frames. The target must serve a matching step-note sear
 The report contains timings, match counts, failures, and host load. It omits the fixture
 values. Each SHA runs in a temporary worktree.
 
+## Commit to event stream
+
+On the main Mac, run the seeded model counts under timing custody at both loads.
+
+```sh
+for runs in 913 18260; do
+  node --import tsx scripts/bench/read-lanes.ts --seeded --model-counts --seed-runs "$runs"
+done
+```
+
+The report includes the commit, host load and seed size. After the counts workload, the probe
+toggles a seeded worker slot five times. Each `streamUpdates` sample measures from transaction
+return to the encoded SSE frame at the server. It checks the committed sequence and the
+worker directive before reporting bytes and delivery time. Report all samples against the
+50 ms target at 913 runs and report the 18,260-run figures separately.
+
 ## Read-lane start benchmark (G2)
 
 Use a snapshot as described above.

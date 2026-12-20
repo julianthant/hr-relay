@@ -14,7 +14,7 @@ import { G4LogRunSchema } from "./read-lanes-log-push.js";
 import { serveG4 } from "./read-lanes-g4-backend.js";
 import { withBenchClone } from "./profile-clone.js";
 import { bindSeededStore, runReadBench } from "./seeded-store.js";
-import { reportedSeedMix, SEEDED_OPTIONS, seededProfile } from "./seeded-store-options.js";
+import { reportedSeedMix, SEEDED_OPTIONS, seededProfile, seededSizeFromOptions } from "./seeded-store-options.js";
 import { admitG4Copy, G4_SAMPLES, measureG4 } from "./read-lanes-measurement.js";
 import { runG4Workload } from "./read-lanes-queue-admission.js";
 import { startG4AdmissionBackend } from "./read-lanes-queue-backend.js";
@@ -164,7 +164,8 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   } else {
     await runReadBench({ profile, entry: entryPath, values, run: async workspace => {
       if (measureMode === "counts") {
-        process.stdout.write(`${JSON.stringify({ seedMix: reportedSeedMix(values), ...await measure("A", workspace, "counts") })}\n`);
+        process.stdout.write(`${JSON.stringify({ commit: benchGit(), load: loadavg(), seed: seededSizeFromOptions(values),
+          seedMix: reportedSeedMix(values), ...await measure("A", workspace, "counts") })}\n`);
         return;
       }
       const runs = z.coerce.number().int().min(1).max(10).parse(values.runs ?? "3");

@@ -401,24 +401,17 @@ subscription states are `connecting`, `live`, `reconnecting`, `degraded`, and `s
 `notification-publication`, and `run-notes`.
 The client holds projection generation and `pc:<number>` cursor. A generation change resets both
 snapshot and cursor. A snapshot behind the held cursor is stale; a same-cursor snapshot replaces
-the day. Every `snapshot` and `change` has its own cursor and names `position`, the timeline
-position the projection had folded. A `change` names `after`, the cursor of the previous `snapshot`
-or `change` sent on that connection, and may carry one queue-row replacement, removal or revision as `day`.
-The backend combines timeline commit notifications from the same event-loop turn. The Queue fold
-updates changed runs and their ancestors from one admitted storage snapshot. When linked rows or
-batch presentation have to move together, the fold publishes a day snapshot. A family is a
-delegating run with its children, an OCR run, or a continued run. The model lane builds the day from committed runs, worker slots, pools and batches. It reads
-additional evidence and archived rows in a snapshot at the same change sequence. The backend
-serves the published body only while the model is live and the worker revision still matches.
-A rebuild clears cached days. A read waits up to ten seconds or the caller’s earlier deadline
-and fails with `DASHBOARD_READ_MODEL_UNAVAILABLE` if the model stays unavailable.
-A heartbeat is a claimed run whose heartbeat time moved and whose storage changes touched only its
-run row; any other revision is a substantive change. A family heartbeat publishes an
-`advance-queue-revision` patch that carries the run, its new row revision and update time, and no
-row. The stream sends it to every connected day. A client that holds the row at a lower revision
-applies the revision to the row's revision, update time, pause control and action versions; a day
-without the row, or with an equal or higher revision, ignores it. A background
-worker poll compares its result with the Queue's live-run facts at the admitted storage position.
+the day. Each `snapshot` and `change` carries a cursor and a storage position.
+A `change` names the previous cursor on the connection in `after`.
+
+The dashboard pins the subscribed Queue day and optional run panel in the read model.
+After the opening handoff, the stream takes the day and panel directly from each committed
+model frame. A changed day arrives as a snapshot at the model sequence. A panel from the
+same frame travels with it. A panel-only update arrives as a rows-only change.
+The stream holds delivery during a model rebuild and sends `generation-changed` when the
+new generation goes live. A degraded model closes the stream with `DASHBOARD_READ_MODEL_UNAVAILABLE`.
+A reconnect across a day snapshot starts with a fresh snapshot.
+
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is
 resumable while every retained change above the presented cursor is still held; the server then
@@ -468,10 +461,8 @@ order. A full queue still resets the connection if the next entry cannot replace
 A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
 whole log as one page, and the available captures, identity-gate, parked-write, failure and
 workbook-writes sections, read by the same queries the run routes serve, or `refused` with the wire
-error the route would have answered. The row rides every envelope that carries the run's queue row,
-the handoff, and a rows-only `change` when the projection folds records that still need a full panel
-refresh. Rows are never retained or replayed. The hub reads each run's panel one read at a
-time in envelope order, and each connection's outbox hands envelopes out in cursor order once its
+error the route would have answered. Rows are never retained or replayed. The hub verifies captures for each pushed
+panel and shares the result across connections to that run. Each outbox hands envelopes out in cursor order once its
 own rows are in, so one connection's slow read holds no other connection. A read is cut off after
 5 s and sent as a retryable refusal; a timed-out or failed read is read again every 5 s while a
 connection still has the run open. A cut-off read's cause row names the phase it was in and the time
