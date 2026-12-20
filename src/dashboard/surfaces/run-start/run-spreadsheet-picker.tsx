@@ -64,7 +64,10 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
   const found = worksheets.filter(worksheet => worksheet.sheetName.toLowerCase().includes(needle)).toReversed();
   const names = worksheets.filter(worksheet => picked.includes(worksheet.sheetId)).map(worksheet => worksheet.sheetName);
   const text = names.length === 0 ? "Choose worksheet" : names.length === 1 ? names[0] : `${names.length} worksheets`;
-  return <DropdownMenu open={open} onOpenChange={nextOpen => { setOpen(nextOpen); if (nextOpen) setQuery(""); }}>
+  return <DropdownMenu open={open} onOpenChange={nextOpen => {
+    setOpen(nextOpen);
+    if (nextOpen) setQuery("");
+  }}>
     <DropdownMenuTrigger asChild><Button variant="outline" size="sm" disabled={disabled} aria-label={mode === "one" ? `${owner} worksheet, ${names[0] ?? "none chosen"}` : `${owner} worksheets, ${names.length === 0 ? "none chosen" : text}`}
       className="ds-menu-trigger max-w-48 min-w-0" iconAfter={<ChevronDown aria-hidden className={dsIcon.sm} />}><span className="min-w-0 truncate">{text}</span></Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="w-64" onKeyDownCapture={event => handleSearchMenuKey(event, search.current, () => setOpen(false))}>
