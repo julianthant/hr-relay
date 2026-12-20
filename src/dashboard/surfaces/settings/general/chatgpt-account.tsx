@@ -42,7 +42,8 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
   const erroring = failure !== undefined && plan === undefined && !signingIn;
   const button = (label: string, onClick: () => void, action?: PendingAction) => <Button variant="secondary" data-destructive={action === "sign-out" || undefined}
     disabled={readOnly || pending !== undefined} loading={action !== undefined && pending === action} onClick={onClick}>{label}</Button>;
-  const link = (label: string, href: string, iconAfter?: ReactNode) => readOnly ? <Button variant="secondary" disabled>{label}</Button> : <ButtonLink variant="secondary" href={href} target="_blank" rel="noopener noreferrer" iconAfter={iconAfter}>{label}</ButtonLink>;
+  const link = (label: string, href: string, iconAfter?: ReactNode) => readOnly ? <Button variant="secondary" disabled>{label}</Button>
+    : <ButtonLink variant="secondary" href={href} target="_blank" rel="noopener noreferrer" iconAfter={iconAfter}>{label}</ButtonLink>;
   const identity = () => {
     if (displayed.state === "connected") {
       const email = displayed.email !== "" && <span className="min-w-0 truncate text-[color:var(--ds-fg-muted)]" title={displayed.email}>{displayed.email}</span>;
