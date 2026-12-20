@@ -15,7 +15,11 @@ export function useKeepFocusInDialog(active: boolean): void {
   const arriving = useRef<EventTarget | null>(null);
   useEffect(() => {
     const dialog = active ? document.querySelector<HTMLElement>(DIALOG) : null;
-    if (dialog === null) { held.current = false; arriving.current = null; return; }
+    if (dialog === null) {
+      held.current = false;
+      arriving.current = null;
+      return;
+    }
     const focused = document.activeElement;
     if (focused !== null && focused !== document.body && !disabledButton(focused)) held.current = dialog.contains(focused);
     else if (held.current && !landing(arriving.current)) dialog.focus({ preventScroll: true });

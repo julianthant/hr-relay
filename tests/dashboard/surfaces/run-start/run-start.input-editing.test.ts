@@ -119,7 +119,10 @@ it("retains the Search removal node through normalization and lets removal super
   assert.equal(remove.isConnected, true);
   await act(async () => box.focus());
   await dialog.type("Example, Person; 10000001");
-  await act(async () => { remove.focus(); remove.click(); });
+  await act(async () => {
+    remove.focus();
+    remove.click();
+  });
   assert.equal(box.value, "10000001");
   assert.equal(document.activeElement === box, true);
   assert.equal(dialog.disabled("Next"), false);
