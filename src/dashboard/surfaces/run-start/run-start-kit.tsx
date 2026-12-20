@@ -16,7 +16,7 @@ export interface CheckSheet {
 export type ReferenceWorksheet = SheetWorksheet;
 
 export interface RunReferenceSheet {
-  readonly requiredFields: readonly string[]; readonly sheets: readonly ReferenceSheet[];
+  readonly requiredFields: readonly string[]; readonly optionalFields?: readonly string[] | undefined; readonly sheets: readonly ReferenceSheet[];
   readonly chosenLibraryId?: string | undefined; readonly chosenSheetIds: readonly string[]; readonly several: boolean;
   readonly worksheets: readonly ReferenceWorksheet[];
   readonly onPick: (libraryId: string) => void; readonly onWorksheets: (sheetIds: readonly string[]) => void; readonly onRemove: () => void;
@@ -28,7 +28,8 @@ function referenceDescription(reference: RunReferenceSheet | undefined): string 
   if (reference === undefined) return "Optional.";
   const fields = reference.requiredFields;
   if (fields.length < 2) return "";
-  return `Choose a worksheet with ${fields.slice(0, -1).join(", ")} and ${fields.at(-1)}.`;
+  const optional = reference.optionalFields ?? [];
+  return `Choose a worksheet with ${fields.slice(0, -1).join(", ")} and ${fields.at(-1)}.${optional.length === 0 ? "" : ` Optional: ${optional.join(", ")}.`}`;
 }
 
 function missingFields({ requiredFields }: RunReferenceSheet): string {

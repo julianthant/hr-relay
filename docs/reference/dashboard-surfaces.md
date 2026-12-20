@@ -922,7 +922,8 @@ their runtime acceptance checks.
 For Process EID, choose a saved spreadsheet and one or more worksheets. Removing the spreadsheet
 blocks Next until a compatible worksheet is selected. Relay supplies the fixed `roster` value
 internally and starts one operation over the selected worksheets. Lived Name, Transaction Number
-and Employee ID are required. Relay captures Legal Name when mapped. Caller-supplied roster values
+and Employee ID are required. Legal Name is optional and Relay captures it when mapped. The Start
+screen lists the selected spreadsheet and worksheets. Caller-supplied roster values
 are refused. Start binds the selected version, stable row IDs and data-row order without exposing
 a source file path. Results retain row outcomes and link a new workbook; neither the original
 worksheets nor UCPath are modified.

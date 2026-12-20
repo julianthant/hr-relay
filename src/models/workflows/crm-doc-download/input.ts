@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CrmDocumentSubjectSchema } from "../../systems/crm/documents.js";
 import { defineCanonicalInput } from "../../workflow/canonical-input.js";
-import { splitPeopleBatch, type InputParserSpec } from "../../workflow/ingress.js";
+import { splitPeopleBatch, type InputParserSpec } from "../../workflow/ingress-parser.js";
 
 const people = CrmDocumentSubjectSchema.array().min(1).refine(values =>
   new Set(values.map(subject => `${subject.kind}:${subject.value.toLowerCase()}`)).size === values.length, "CRM people must be unique")

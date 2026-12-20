@@ -10,6 +10,8 @@ import { createStartPlanService } from "../../../../src/backend/runs/commands/st
 import { projectStartRows, projectStartSteps, startRowWire } from "../../../../src/backend/runs/start/step-selection.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
+import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
+import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { parseRunWorkbookReference } from "../../../../src/models/dashboard/workbooks.js";
 import { CRM_DOCUMENT_ROSTER_FIELDS } from "../../../../src/models/workflows/crm-doc-download/documents.js";
@@ -152,16 +154,18 @@ it("selects the mapped sample roster without typing, keeps its version on return
     const sources = compatible.workflows.find(item => item.workflowId === id)?.sources;
     assert.deepEqual(sources?.map(source => [source.libraryId, source.sheetId, source.version]), [[book.libraryId, "roster", book.version]]);
   }
-  const dialog = await h.openDialog(h.stubClient({
+  const client = h.stubClient({
     workbookList: async () => [], workbookCatalog: async () => catalog, workbookTypes: async () => authority.workbooks.types(),
     workbookCompatibility: async () => library.compatibility([flow]),
     readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: "Sample dashboard" }),
     submitStartPlan: async () => assert.fail("sample planning is unavailable"),
     executeCommand: async () => assert.fail("sample execution is unavailable"),
-  }), { workflows: [workflow], panelWorkflowId: flow.id });
+  });
+  const dialog = await h.openDialog(client, { workflows: [workflow], panelWorkflowId: flow.id });
   await h.settle();
   assert.equal(document.querySelectorAll("textarea").length, 0);
   assert.match(dialog.text(), /Lived name.*Transaction.*Employee ID/iu);
+  assert.match(dialog.text(), /Optional: Legal name/iu);
   assert.equal(dialog.disabled("Next"), true);
   await dialog.press("Add spreadsheet");
   const search = document.querySelector<HTMLInputElement>('input[aria-label="Find a spreadsheet"]');
@@ -175,10 +179,30 @@ it("selects the mapped sample roster without typing, keeps its version on return
   await dialog.press("Next");
   await h.settle();
   assert.equal(dialog.stage(), "Start");
+  assert.ok(dialog.text().includes(book.name));
+  assert.match(dialog.text(), /Worksheets.*Roster/u);
   assert.equal(dialog.disabled("Start run"), true);
   await dialog.press("1 Input");
   assert.ok(dialog.text().includes(book.name));
   await dialog.press(`Remove ${book.name}`);
   assert.equal(dialog.disabled("Next"), true);
   assert.equal(library.read(book.libraryId).version, book.version);
+  await h.cleanup();
+  const snapshot = RerunValuesSnapshotSchema.parse({
+    source: { runId: RUN_DIALOG_RERUN_SOURCE.runId, version: RUN_DIALOG_RERUN_SOURCE.expectedVersion, workflow: flow.id,
+      descriptorVersion: flow.version, contractFingerprint: h.HASH, outcome: "done", dryRun: false, priority: "interactive", browserMode: "headless" },
+    sourceInput: { state: "available", value: { source: "roster" } },
+    spreadsheets: [{ typeId: flow.workbookReference.id, libraryId: book.libraryId, sheetId: "roster" }],
+    steps: [], values: [], transactions: [],
+  });
+  const rerun = await h.openDialog({ ...client, rerunValues: async () => ({ state: "available", snapshot }) },
+    { workflows: [workflow], panelWorkflowId: flow.id, rerunSource: RUN_DIALOG_RERUN_SOURCE });
+  for (let wait = 0; wait < 6; wait += 1) await h.settle();
+  assert.equal(rerun.stage(), "Steps");
+  assert.ok(rerun.text().includes(book.name));
+  assert.equal(document.querySelectorAll("textarea").length, 0);
+  await rerun.press("Next");
+  assert.equal(rerun.stage(), "Start");
+  assert.ok(rerun.text().includes(book.name));
+  assert.equal(rerun.disabled("Start run"), true);
 });

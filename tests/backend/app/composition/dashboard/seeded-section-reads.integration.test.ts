@@ -19,6 +19,7 @@ import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/r
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
+import { WorkbookCompatibilitySchema } from "../../../../../src/models/dashboard/workbook-compatibility.js";
 import { WorkbookLibraryCatalogSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { DASHBOARD_UNHANDLED_ERROR } from "../../../../../src/models/events/debug-report.js";
 import { ProfileDuoKeysReadSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
@@ -348,6 +349,7 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.deepEqual(await read("/api/v1/preflight"), sample);
     const preflightPath = (workflowId: string) => `/api/v1/preflight?selection=${encodeURIComponent(JSON.stringify({ workflowId }))}`;
     assert.deepEqual(await read(preflightPath("person-lookup")), sample);
+    assert.deepEqual(await read(preflightPath("process-eid")), sample);
     assert.deepEqual(await read(preflightPath("unknown-workflow")), { state: "unavailable", code: "PREFLIGHT_READ_FAILED",
       reason: "Preflight workflow is not registered." });
     const lifecycle = ApplicationLifecycleSchema.parse(await read("/api/v1/application-lifecycle"));
@@ -380,6 +382,14 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     assert.ok(activity.rows.some(row => row.label.includes("Proposed")));
     const catalog = WorkbookLibraryCatalogSchema.parse(await read("/api/v1/workbooks/catalog"));
     assert.ok(catalog.some(entry => entry.name === "Sample Work Study Roster.xlsx"));
+    const onboarding = catalog.find(entry => entry.name === "Sample Onboarding Tracker.xlsx");
+    assert.ok(onboarding);
+    const compatibility = WorkbookCompatibilitySchema.parse(await read("/api/v1/workbooks/compatibility"));
+    const processEid = compatibility.workflows.find(workflow => workflow.workflowId === "process-eid");
+    assert.deepEqual(processEid?.requiredWorkbookFields, ["livedName", "transactionNumber", "eid"]);
+    assert.deepEqual(processEid?.workbookReference?.optionalFields, ["fullName"]);
+    assert.deepEqual(processEid?.sources.map(source => [source.libraryId, source.sheetId, source.version]),
+      [[onboarding.libraryId, "roster", onboarding.version]]);
     for (const body of [
       JSON.stringify({ source: "sharepoint", url: "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/roster.xlsx", name: "Refused sync" }),
       "{",

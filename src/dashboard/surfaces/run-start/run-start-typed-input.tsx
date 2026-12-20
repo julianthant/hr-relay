@@ -1,7 +1,8 @@
 import type { RefObject, ReactNode } from "react";
 import { CircleAlert, X } from "lucide-react";
 import { startTransition, useId } from "react";
-import { splitPeopleBatch, type InputRunSurface, type TypedDateControl, type TypedInputDraft } from "../../../models/workflow/ingress.js";
+import { splitPeopleBatch } from "../../../models/workflow/ingress-parser.js";
+import type { InputRunSurface, TypedDateControl, TypedInputDraft } from "../../../models/workflow/ingress.js";
 import { cn } from "../../lib/class-names.js";
 import { DateInput, IconButton, Textarea } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";

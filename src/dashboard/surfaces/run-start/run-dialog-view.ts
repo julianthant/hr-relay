@@ -98,7 +98,9 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const plan = view.shown?.plan ?? null;
   const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, input.preview.entries, isRerun) : null;
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason, planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null];
-  const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered(input));
+  const worksheetInput = input.inputRun.state === "present" && input.inputRun.surface.worksheetInput !== undefined;
+  const awaitingWorksheet = worksheetInput && Object.keys(input.draft.referenceSelections).length === 0;
+  const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered(input) || awaitingWorksheet);
   const { primary } = runDialogControls(view, gates, fingerprint);
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
