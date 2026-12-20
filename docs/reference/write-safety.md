@@ -314,6 +314,14 @@ Relay hides the absence action and rejects the command with the contract's reaso
 repeated negative reads leave the write parked. A prior absence settlement cannot authorize another
 attempt under this policy. A positive recheck can still confirm the original write.
 
+For a receipt recheck, the planner reads the native checkpoint history up to the original park.
+It uses only records available before the fence and evaluates branches from those records.
+An earlier transaction needs this run's committed proof for the same step and permanent key.
+A completed child needs the original manifest, ordered membership and terminal evidence.
+The worker verifies the child plan without admitting children. It never runs an earlier task
+or submission to fill a gap. Only a confirmed settlement lets later steps continue under
+their usual admission checks.
+
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 
 `requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence` in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck settlement also requires the current running worker claim. The original parked browser attempt remains immutable. The recheck request audit and settled intent authenticate confirmation history and canonical receipts through the recovery-probe proof source.

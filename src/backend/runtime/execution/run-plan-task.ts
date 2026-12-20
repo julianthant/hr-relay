@@ -116,10 +116,9 @@ function skipTask(p: Planning, node: TaskRuntimeNode) {
 
 function taskCheckpoint(p: Planning, node: TaskRuntimeNode, flags: ReplayFlags) {
   const { deps, envelope, runId } = p.context;
-  const { payPathRecheckInputs, postWriteReview, reviewCheckpoint } = p;
+  const { postWriteReview, reviewCheckpoint } = p;
   const { retainedAccounting, recheckAncestor } = flags;
-  return postWriteReview !== undefined ? reviewCheckpoint(node)
-    : recheckAncestor ? payPathRecheckInputs?.get(node.id)
+  return postWriteReview !== undefined || recheckAncestor ? reviewCheckpoint(node)
     : retainedAccounting || node.uses === CompareReferenceFields && envelope.continuation === undefined
     ? deps.authority.authority.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, node.id, envelope.attempt)
       .filter(record => record.runId === runId).at(-1)

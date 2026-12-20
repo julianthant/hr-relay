@@ -1,6 +1,6 @@
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
 import { originalCheckpoint, RunContinuationRefusedError, readContinuationGate, validateRunContinuation } from "../../storage/sqlite/run-continuation.js";
-import { timelineCheckpointReference } from "../../../models/events/timeline.js";
+import { recheckInputs } from "./recheck-evidence.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
@@ -17,9 +17,7 @@ import { orderOnlyOmission } from "../../../models/workflow/step-omission.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
 import { delegationEvidenceOutput, resolveDelegationEvidenceOutput } from "../../../models/run/result.js";
-import { lifecycleCommandId } from "../../runs/lifecycle/run-record-service.js";
 import type { ChildRunRuntimeNode, RunExecutionContext, RunExecutionState, TaskRuntimeNode } from "./run-execution-contract.js";
-import { requestedParkedWriteRecheck } from "./run-execution-write.js";
 
 type PlanEntry =
   | Readonly<{ mode: "execute" }>
@@ -31,7 +29,7 @@ type PlanEntry =
 
   | Readonly<{ mode: "omitted" }>
   | Readonly<{ mode: "manual" }>
-  | Readonly<{ mode: "replay-child"; evidence: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }> }>
+  | Readonly<{ mode: "replay-child"; recheck?: true; evidence: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }> }>
   | Readonly<{ mode: "replay-gate"; record: GateResultRecord }>;
 function inactive(node: RuntimeFlowNode | undefined, read: (ids: readonly NodeId[]) => RuntimeScope) {
   return (node?.kind === "task" || node?.kind === "gate" && node.resolvedBy === "operator")
@@ -82,52 +80,6 @@ function sourceReader(context: RunExecutionContext, continuationSources: ReturnT
       protectedInputBindings: retainedRunProtectedBindings(source) };
   };
   return sourceScopeFor;
-}
-
-function recheckInputs(context: RunExecutionContext, startIndex: number | undefined, startNode: RuntimeFlowNode | undefined) {
-  const { deps, initial, claim, descriptor, envelope, runId, nodes } = context;
-  const startsAtPayPath = startNode?.kind === "transaction" && startNode.commit.uses.id === "ucpath/submit-paypath-work-study";
-  return !startsAtPayPath ? undefined : deps.authority.withAuthorityTransaction?.(repositories => {
-    const request = requestedParkedWriteRecheck(repositories, initial, startNode);
-    if (request?.command.type !== "recheck-write") return undefined;
-    const { intent } = request;
-    const ancestors = new Set(nodes.slice(0, startIndex).filter(node => node.kind === "task").map(node => node.id));
-    const checkpoints = new Map<string, RunCheckpointRecord>();
-    const fencedAt = Date.parse(intent.fencedAt);
-    const matches = (payload: { runId: string; workflow: string; attempt: number }, writtenAt: string, occurredAt: string) =>
-      payload.runId === runId && payload.workflow === descriptor.id && payload.attempt === envelope.attempt
-        && !(Date.parse(occurredAt) > fencedAt || Date.parse(writtenAt) > fencedAt);
-    const parked = (payload: { writeIntentId: string; generation: number }) =>
-      payload.writeIntentId === intent.writeIntentId && payload.generation === intent.generation;
-    const collect = (page: ReturnType<typeof repositories.timelineEvents.page>) => {
-      for (const { eventId, source, payload, occurredAt } of page) {
-        if (source.kind !== "native") continue;
-        if (payload.kind === "write-parked" && parked(payload)) return true;
-        if (payload.kind !== "checkpoint-recorded" && payload.kind !== "checkpoint-replayed") continue;
-        const reference = payload.checkpoint;
-        if (!matches(payload, reference.writtenAt, occurredAt)
-          || payload.claimGeneration >= claim.claimGeneration
-          || !ancestors.has(reference.nodeId)) continue;
-        if (payload.kind === "checkpoint-replayed" && eventId !== lifecycleCommandId("timeline-checkpoint-replayed", {
-          runId, nodeId: reference.nodeId, claimGeneration: payload.claimGeneration,
-        })) throw new RunContinuationRefusedError("paypath-recheck-replay-identity-mismatch");
-        const record = repositories.runCheckpoints.get({ workflowId: descriptor.id, itemId: envelope.itemId,
-          nodeId: reference.nodeId, attempt: reference.attempt, claimGeneration: reference.claimGeneration });
-        if (record === undefined || canonicalJsonStringify(timelineCheckpointReference(record)) !== canonicalJsonStringify(reference)) {
-          throw new RunContinuationRefusedError("paypath-recheck-checkpoint-unavailable");
-        }
-        checkpoints.set(reference.nodeId, record);
-      }
-      return false;
-    };
-    for (let after = 0; ;) {
-      const page = repositories.timelineEvents.page({ runId, after, limit: 1000 });
-      if (collect(page)) return checkpoints;
-      const last = page.at(-1);
-      if (last === undefined || page.length < 1000) return checkpoints;
-      after = last.cursor;
-    }
-  });
 }
 
 function delegationSchemaChanged(context: RunExecutionContext, node: ChildRunRuntimeNode,
@@ -186,24 +138,26 @@ function resumePoint(context: RunExecutionContext, problems: string[]) {
   const startAt = envelope.startAt;
   const startIndex = startPosition(context, problems);
   const startNode = startIndex === undefined ? undefined : nodes[startIndex];
-  const payPathRecheckInputs = recheckInputs(context, startIndex, startNode);
+  const recheck = recheckInputs(context, startIndex, startNode);
+  const recheckCheckpoints = recheck?.checkpoints;
   const previousNode = startIndex === undefined ? undefined : nodes[startIndex - 1];
-  const resolvedResumeGate = resumeGate(context, startNode, previousNode);
+  const resolvedResumeGate = recheckCheckpoints === undefined ? resumeGate(context, startNode, previousNode) : undefined;
   const ownGateResume = resolvedResumeGate?.runId === runId;
   const reviewComparison = ownGateResume && resolvedResumeGate !== undefined ? referenceComparisonForGate(resolvedResumeGate.nodeId) : undefined;
   const postWriteReview = reviewComparison !== undefined && !envelope.dryRun
     && nodes.slice(0, startIndex).some(node => node.kind === "transaction")
     ? originalCheckpoint(deps.authority.authority, initial, reviewComparison, Number(claim.claimGeneration) - 1) : undefined;
-  const reviewCheckpoint = (node: RuntimeFlowNode) => postWriteReview === undefined ? undefined
+  const reviewCheckpoint = (node: RuntimeFlowNode) => recheckCheckpoints !== undefined ? recheckCheckpoints.get(node.id) : postWriteReview === undefined ? undefined
     : originalCheckpoint(deps.authority.authority, initial, node.id, postWriteReview.claimGeneration);
   const reviewSkippedBranches = new Set<string>();
   const retainedTransaction = (node: RuntimeFlowNode) => node.kind === "transaction"
-    && (payPathRecheckInputs !== undefined && node === startNode
+    && (recheckCheckpoints !== undefined && (node === startNode || recheckCheckpoints.has(node.id))
       || postWriteReview !== undefined && nodes.indexOf(node) < (startIndex ?? 0)
       || envelope.continuation?.checkpoints.some(row => row.nodeId === node.id) === true);
   const pendingCommits = nodes.filter(node => node.kind === "transaction" && !retainedTransaction(node)
     && !omissionPlan.omitted.has(String(node.id)) && !omissionPlan.manual.has(String(node.id)) && !omissionPlan.asserted.has(String(node.id))).map(node => node.id);
-  return { startAt, startIndex, payPathRecheckInputs, resolvedResumeGate, ownGateResume, postWriteReview, reviewCheckpoint, reviewSkippedBranches, retainedTransaction, pendingCommits };
+  return { recheck, retainedContext: postWriteReview !== undefined || recheckCheckpoints !== undefined, startAt, startIndex,
+    resolvedResumeGate, ownGateResume, postWriteReview, reviewCheckpoint, reviewSkippedBranches, retainedTransaction, pendingCommits };
 }
 
 function publicationNodes({ nodes, envelope }: RunExecutionContext) {

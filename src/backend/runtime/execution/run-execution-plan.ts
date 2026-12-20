@@ -8,6 +8,7 @@ import { projectTransactionOutcome, type RuntimeFlowNode } from "../../../models
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
+import { authenticatePriorWrite, authenticateRecheckGate } from "./recheck-evidence.js";
 import { delegationEvidenceOutput } from "../../../models/run/result.js";
 import type { RunExecutionContext, RunExecutionState } from "./run-execution-contract.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
@@ -52,6 +53,7 @@ function replayGate(p: Planning, node: Extract<RuntimeFlowNode, { kind: "gate" }
   const { deps, initial, envelope, runId } = p.context;
   const { outputs } = p.state;
   const { problems, plan, continuationSources } = p;
+  if (p.recheck !== undefined) authenticateRecheckGate(p.context, stored, p.recheck.fencedAt);
   if ((stored.runId !== runId && !envelope.continuation?.gates.some(row => row.runId === stored.runId && row.nodeId === node.id))
     || String(stored.nodeId) !== String(node.id) || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "gate-result",
     id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, deriveSchemaHash(node.result,
@@ -70,16 +72,18 @@ function replayGate(p: Planning, node: Extract<RuntimeFlowNode, { kind: "gate" }
 function planControl(p: Planning, node: RuntimeFlowNode, explicit: boolean) {
   const { deps } = p.context;
   const { outputs } = p.state;
-  const { problems, ownGateResume, postWriteReview, plan, completedOwnDelegation } = p;
+  const { problems, ownGateResume, plan, completedOwnDelegation } = p;
   if (node.kind === "branch" || node.kind === "parallel") return planBranch(p, node);
-  if (explicit && ownGateResume && node.kind === "child-run" && node.await === "terminal") {
+  const recheck = p.recheck !== undefined;
+  const retained = p.retainedContext;
+  if (explicit && (ownGateResume || recheck) && node.kind === "child-run" && node.await === "terminal") {
     const evidence = completedOwnDelegation(node);
-    if (postWriteReview !== undefined) outputs[String(node.id)] = JsonValueSchema.parse(delegationEvidenceOutput(
+    if (retained) outputs[String(node.id)] = JsonValueSchema.parse(delegationEvidenceOutput(
       evidence, node.target.result, deps.authority.runLifecycle?.evidenceSchemaHash));
-    plan.set(String(node.id), { mode: "replay-child", evidence });
+    plan.set(String(node.id), { mode: "replay-child", evidence, ...(recheck ? { recheck: true } : {}) });
     return;
   }
-  if (node.kind === "transaction" && postWriteReview !== undefined) return planWrite(p, node);
+  if (node.kind === "transaction" && retained) return planWrite(p, node);
   if (explicit) {
     problems.push(
       `cannot resume across ${node.kind} node "${node.id}"; its recovery/reuse semantics `
@@ -93,14 +97,15 @@ function planControl(p: Planning, node: RuntimeFlowNode, explicit: boolean) {
 
 function planBranch(p: Planning, node: RuntimeFlowNode) {
   const { outputs, scopeFor } = p.state;
-  const { problems, postWriteReview, reviewSkippedBranches, plan } = p;
-  if (postWriteReview !== undefined && node.kind === "branch") {
+  const { problems, reviewSkippedBranches, plan } = p;
+  if (p.retainedContext && node.kind === "branch") {
     if (node.dependsOn.some(id => !Object.hasOwn(outputs, id) && plan.get(id)?.mode !== "skipped-condition")) {
-      problems.push(`missing settled context for branch "${node.id}" before the reference review`);
+      problems.push(`missing settled context for branch "${node.id}" before resume`);
       return;
     }
     const selected = node.choose(scopeFor(node.dependsOn));
     if (!Object.hasOwn(node.cases, selected)) throw new RunContinuationRefusedError("run-gate-resume-branch-unavailable");
+    if (p.recheck !== undefined) outputs[node.id] = JsonValueSchema.parse({ selected });
     for (const [key, targets] of Object.entries(node.cases)) {
       if (key !== selected) targets.forEach(target => reviewSkippedBranches.add(target));
     }
@@ -118,12 +123,13 @@ function planWrite(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transact
     implFingerprint: taskImplFingerprint(node.commit.uses), outputSchemaHash: deriveSchemaHash(TransactionOutcomeSchema, "output"),
   }), TransactionOutcomeSchema);
   if (!loaded.found) {
-    problems.push(`missing settled write "${node.id}" before the reference review: ${loaded.detail}`);
+    problems.push(`missing settled write "${node.id}" before resume: ${loaded.detail}`);
     return;
   }
   if (checkpoint === undefined) throw new Error(`node "${node.id}" checkpoint load reported found, but the repository returned no stored row`);
   const record = checkpoint;
-  outputs[String(node.id)] = JsonValueSchema.parse(projectTransactionOutcome(node.commit.uses, loaded.output, "Reference review resume",
+  if (p.recheck !== undefined) authenticatePriorWrite(p.context, node, record, p.state.scopeFor(node.dependsOn));
+  outputs[String(node.id)] = JsonValueSchema.parse(projectTransactionOutcome(node.commit.uses, loaded.output, "Transaction resume",
     { checkpoint: record, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash }));
   checkpointRecords.set(String(node.id), record);
   plan.set(String(node.id), { mode: "replay", record });
@@ -158,7 +164,7 @@ function planAssertion(p: Planning, node: RuntimeFlowNode) {
     plan.set(String(node.id), { mode: "skipped-condition" });
     return;
   }
-  const own = readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true);
+  const own = p.recheck === undefined ? readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true) : p.recheck.checkpoints.get(node.id);
   const ownRecord = own === undefined ? undefined : RunCheckpointRecordSchema.parse(own);
   const replay = ownRecord !== undefined
     && ownRecord.assertion !== undefined
@@ -172,11 +178,11 @@ function planAssertion(p: Planning, node: RuntimeFlowNode) {
 
 function inRegion(p: Planning, node: RuntimeFlowNode, index: number, retainedAccounting: boolean) {
   const { envelope } = p.context;
-  const { startIndex, resolvedResumeGate, ownGateResume, postWriteReview, reviewSkippedBranches, plan } = p;
+  const { startIndex, resolvedResumeGate, ownGateResume, reviewSkippedBranches, plan } = p;
   const explicit = startIndex !== undefined && envelope.continuation === undefined;
   const inAncestorRegion = retainedAccounting || envelope.continuation !== undefined || (explicit
     ? index < (startIndex ?? 0) || ownGateResume && index === startIndex && node.id === resolvedResumeGate?.nodeId : p.ancestorRegionOpen);
-  if (postWriteReview !== undefined && (reviewSkippedBranches.has(node.id) || node.dependsOn.some(id => reviewSkippedBranches.has(id)))) {
+  if (p.retainedContext && (reviewSkippedBranches.has(node.id) || node.dependsOn.some(id => reviewSkippedBranches.has(id)))) {
     reviewSkippedBranches.add(node.id);
     plan.set(String(node.id), { mode: "skipped-branch" });
     return false;
@@ -191,7 +197,7 @@ function inRegion(p: Planning, node: RuntimeFlowNode, index: number, retainedAcc
 function planNode(p: Planning, node: RuntimeFlowNode, index: number) {
   const { envelope } = p.context;
   const { accounting } = p.state;
-  const { startIndex, payPathRecheckInputs, plan, completedOwnDelegation, publicationRegion } = p;
+  const { startIndex, recheck, plan, completedOwnDelegation, publicationRegion } = p;
   if (planOmission(p, node)) return;
   if (publicationRegion.has(String(node.id))) {
     plan.set(String(node.id), { mode: "execute" });
@@ -208,10 +214,29 @@ function planNode(p: Planning, node: RuntimeFlowNode, index: number) {
   }
   const explicit = startIndex !== undefined && envelope.continuation === undefined;
   if (!inRegion(p, node, index, retainedAccounting)) return;
-  const recheckAncestor = payPathRecheckInputs !== undefined && index < (startIndex ?? 0);
+  const recheckAncestor = recheck !== undefined && index < (startIndex ?? 0);
   if (node.kind === "task") return prepareTask(p, node, { explicit, retainedAccounting, recheckAncestor });
   if (node.kind === "gate") return planGate(p, node, explicit);
   planControl(p, node, explicit);
+}
+
+function requireReadOnlyRecheck(p: Planning) {
+  if (p.recheck === undefined) return;
+  if (p.startAt === undefined || p.plan.get(p.startAt)?.mode !== "execute" || p.patchedInserts.length > 0) {
+    throw new RunContinuationRefusedError("recheck-target-not-active");
+  }
+  requireRetainedAncestors(p);
+}
+
+function requireRetainedAncestors(p: Planning) {
+  for (const node of p.context.nodes.slice(0, p.startIndex)) {
+    const entry = p.plan.get(node.id);
+    if (entry === undefined || entry.mode === "execute" && node.kind !== "branch" && node.kind !== "parallel"
+      || entry.mode === "asserted" && entry.replay === undefined || entry.mode === "replay-child" && !entry.recheck
+      || entry.mode === "replay" && entry.patches !== undefined) {
+      throw new RunContinuationRefusedError("recheck-prerequisite-not-retained");
+    }
+  }
 }
 
 function finishPlan(p: Planning) {
@@ -264,9 +289,10 @@ export function prepareRunPlan(
   const p = planning(context, state, problems);
   for (const [index, node] of context.nodes.entries()) planNode(p, node, index);
   finishPlan(p);
+  requireReadOnlyRecheck(p);
   const { startAt, startIndex, retainedTransaction, patchedInserts, plan, continuationAuthority, memberRetry, boundAt, sourceScopeFor, reachesChild, completedOwnDelegation } = p;
   return {
     plan, patchedInserts, continuationAuthority, memberRetry, boundAt, sourceScopeFor, reachesChild,
-    startAt, startIndex, completedOwnDelegation, retainedTransaction,
+    startAt, startIndex, completedOwnDelegation, retainedTransaction, recheckCheckpoints: p.recheck?.checkpoints,
   };
 }

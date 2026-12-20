@@ -37,6 +37,7 @@ interface RoundTrip {
   readonly enqueue: (runId?: string, attempt?: number) => void;
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
   readonly resume: () => Promise<WorkerLoopReport>;
+  readonly restart: () => { database: AuthorityDatabase; resume: () => Promise<WorkerLoopReport> };
   readonly spans: RecordingEmitter["events"];
 }
 
@@ -119,7 +120,16 @@ function fixtureResources() {
     roots.splice(0);
     if (failures.length > 0) throw new AggregateError(failures, "parked write fixture cleanup failed");
   }
-  return { roots, openDatabases, cleanup, open };
+  function reopen(database: AuthorityDatabase, clock: TestClock) {
+    const profile = profiles.get(database);
+    assert.ok(profile);
+    const successor = profile.renewAfterSessionChange(database, clock);
+    profiles.delete(database);
+    profiles.set(successor, profile);
+    openDatabases[openDatabases.indexOf(database)] = successor;
+    return successor;
+  }
+  return { roots, openDatabases, cleanup, open, reopen };
 }
 
 function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<ReturnType<typeof fixtureResources>["open"]>>,
@@ -196,7 +206,7 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
 }
 
 export function createParkedWriteRoundTripTestWorld() {
-  const { roots, openDatabases, cleanup, open } = fixtureResources();
+  const { roots, openDatabases, cleanup, open, reopen } = fixtureResources();
   async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor,
     commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
     const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
@@ -218,7 +228,11 @@ export function createParkedWriteRoundTripTestWorld() {
       return resume();
     };
     const resume = workerResume(prepared, executionDescriptor);
-    return { profile, database, clock, world, kernel, enqueue, park, resume, spans: recorded.events };
+    const restart = () => {
+      const successor = reopen(database, clock);
+      return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
+    };
+    return { profile, database, clock, world, kernel, enqueue, park, resume, restart, spans: recorded.events };
   }
 
   return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };

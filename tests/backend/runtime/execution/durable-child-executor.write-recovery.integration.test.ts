@@ -475,8 +475,7 @@ it("still refuses a delegated child whose transaction explicitly does not suppor
   assert.equal(f.driver.events.some(event => event.startsWith("commit-click:")), false);
 });
 
-for (const dryRun of [false, true]) {
-it(`resumes an approved gate at its next node after a completed child with dryRun ${String(dryRun)}`, async () => {
+async function approvedChild(dryRun: boolean) {
   const f = await fixture("gate-resume", dryRun);
   f.driver.probeResults.push(absentProbeEvidence(f.clock.now().toISOString()));
   const parked = await f.execution.execute(f.run, world.SIGNAL);
@@ -498,6 +497,36 @@ it(`resumes an approved gate at its next node after a completed child with dryRu
   const approved = f.execution.kernel.execute(command);
   assert.equal(approved.state, "applied", JSON.stringify(approved));
   assert.equal(f.database.authority.runs.get(f.run.envelope.runId)?.envelope.startAt, "write");
+  return { f, command, child, childResult, children, manifests };
+}
+
+it("rechecks a lost receipt against the approved child without another admission or click", async () => {
+  const { f, children, manifests, child, childResult } = await approvedChild(false);
+  f.driver.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("receipt lost"); };
+  const { run } = await f.execution.execute(f.run, world.SIGNAL);
+  assert.ok(run?.lifecycle.state === "parked-write");
+  const intent = f.database.authority.writeIntents.get(run.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
+  const command = { commandId: randomUUID(), family: "run", type: "recheck-write", source: "dashboard", requestedBy: "local-operator",
+    requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId,
+      bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } };
+  assert.equal(f.execution.kernel.execute(command).state, "applied");
+  f.driver.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
+  const done = await f.execution.execute(f.run, world.SIGNAL);
+  assert.ok(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome === "done", JSON.stringify(done.run?.lifecycle));
+  assert.deepEqual(f.database.authority.runs.listChildren(run.envelope.runId), children);
+  assert.deepEqual(f.database.authority.runResults.get(child.envelope.runId), childResult);
+  assert.deepEqual(f.database.authority.delegationManifests.listByParentRun(run.envelope.runId), manifests);
+  assert.equal(f.driver.events.filter(event => event === "prepare").length, 1);
+  assert.equal(f.driver.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  assert.equal(f.driver.events.filter(event => event === "probe").length, 2);
+  assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
+});
+
+for (const dryRun of [false, true]) {
+it(`resumes an approved gate at its next node after a completed child with dryRun ${String(dryRun)}`, async () => {
+  const { f, command, child, childResult, children, manifests } = await approvedChild(dryRun);
   const done = await f.execution.execute(f.run, world.SIGNAL);
   assert.ok(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome === "done",
     JSON.stringify(f.database.authority.failures.listByRun(f.run.envelope.runId).map(failure => ({ code: failure.code, summary: failure.summary, stack: failure.debug?.stack }))));

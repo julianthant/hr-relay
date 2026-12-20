@@ -291,7 +291,9 @@ export function phasedWriteFixture() {
   const prepare = { uses: WriteFixturePrepare, bind: ({ input }: { input: z.output<typeof WriteFixtureInput> }) => ({ eid: input.eid }) };
   const options = { prepare, dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000 } as const;
   const graph = flow(WriteFixtureInput)
-    .transaction("draft", { ...options, dependsOn: [], commit: { uses: WriteFixtureSaveCommit, bind: prepare.bind } })
+    .branch("select", { dependsOn: [], choose: () => "draft", cases: { draft: ["draft"], skip: ["unused"] } })
+    .step("unused", WriteFixtureProbe, { dependsOn: ["select"], replay: "always-rerun", bind: prepare.bind })
+    .transaction("draft", { ...options, dependsOn: ["select"], commit: { uses: WriteFixtureSaveCommit, bind: prepare.bind } })
     .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["draft"], commit: { uses: commit, bind: prepare.bind } })
     .build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output });
   return { descriptor: defineWorkflowDescriptor({ ...descriptorMetadata({}, WriteFixtureCanonicalInput), flow: graph }), commit };
