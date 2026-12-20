@@ -6,7 +6,7 @@ import { resolve as resolve_m1 } from "node:path";
 import { TooltipProvider as TooltipProvider_m0 } from '../../../../src/dashboard/ds/ui.js';
 import { act as act_m0,createElement as createElement_m0 } from 'react';
 import { createRoot as createRoot_m0 } from 'react-dom/client';
-import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as describe_m0,describe as describe_m1,expect as expect_m1,it as it_m0,it as it_m1 } from 'vitest';
+import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe,describe as describe_m1,expect as expect_m1,it as it_m0,it as it_m1 } from 'vitest';
 import { LogPanel as LogPanel_m0 } from '../../../../src/dashboard/surfaces/run-detail/log-panel.js';
 import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js';
 import { FilingAttemptLinks, MemberRunControls } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
@@ -36,7 +36,7 @@ const typeInto = (input: HTMLInputElement, text: string) => act_m0(async () => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
-describe_m0('compact run headers', () => {
+describe('compact run headers', () => {
 beforeEach_m0(_beforeEachFixture0);
 afterEach_m0(_afterEachFixture1);
 
