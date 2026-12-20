@@ -12,6 +12,7 @@ import type { composeActivity } from "./activity.js";
 import { createCopySamples } from "./copy-samples.js";
 import { composeNotificationReads } from "./notification-wiring.js";
 import { composeQueueSummaries } from "./queue-summaries.js";
+import { queueProcessFacts } from "./queue-process-facts.js";
 import { createOperatorProjection } from "./queue.js";
 
 const readableDescriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
@@ -46,9 +47,10 @@ export function composeDashboardReads(input: DashboardReadInput) {
     const members = input.snapshotWorkers?.() ?? [];
     return samples === undefined ? members : [...members, ...samples.views()];
   };
-  const projection = createOperatorProjection({ timeline: input.timeline, workerMembers,
+  const queueFacts = queueProcessFacts(workerMembers, input.startupPending ?? (() => false), samples);
+  const projection = createOperatorProjection({ queueFacts, timeline: input.timeline, workerMembers,
     ...(input.startupPending === undefined ? {} : { workerStartupPending: input.startupPending }),
     stateRoot, clock, appVersion: input.appVersion, descriptorSetHash: input.setHash, ledger: input.ledger, database: history,
     descriptors: readableDescriptors, reader: servedReader, workerBaseline: "rebuild", ...(readLanes === undefined ? {} : { readLanes }), ...(samples === undefined ? {} : { samples }) });
-  return { samples, projection, workerMembers, notificationReads: composeNotificationReads(database, history) };
+  return { samples, projection, workerMembers, queueFacts, notificationReads: composeNotificationReads(database, history) };
 }

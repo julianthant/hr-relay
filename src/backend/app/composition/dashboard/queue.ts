@@ -130,10 +130,9 @@ export function createAssistantSessionRead(lanes: Pick<DashboardReadLanes, "read
   };
 }
 
-function createDayLane(lanes: DashboardReadLanes, ...inputs: Parameters<typeof queueProcessFacts>): DashboardDayLane {
+function createDayLane(lanes: DashboardReadLanes, facts: ReturnType<typeof queueProcessFacts>): DashboardDayLane {
   const { model } = lanes;
   if (model === undefined) throw new Error("dashboard-queue-model-required");
-  const facts = queueProcessFacts(...inputs);
   const slots = new Map<string, AbortController>();
   return { processRevision: () => facts().revision, async read(day, request) {
     if (request.slot === undefined || request.signal?.aborted === true) return readQueueDay(model, day, request, facts());
@@ -150,11 +149,11 @@ function createDayLane(lanes: DashboardReadLanes, ...inputs: Parameters<typeof q
   } };
 }
 
-export function createOperatorProjection(input: OperatorProjectionInput & { readLanes?: DashboardReadLanes;
+export function createOperatorProjection(input: OperatorProjectionInput & { readLanes?: DashboardReadLanes; queueFacts?: ReturnType<typeof queueProcessFacts>;
   samples?: Pick<CopySamples, "slots" | "leases" | "dayFacts"> }) {
-  const { readLanes, ...projection } = input;
+  const { readLanes, queueFacts, ...projection } = input;
   if (readLanes === undefined) return createOperatorQueueProjection(projection);
   if (input.workerMembers === undefined) throw new Error("queue-day-lane-worker-members-required");
   return createOperatorQueueProjection({ ...projection,
-    dayLane: createDayLane(readLanes, input.workerMembers, input.workerStartupPending ?? (() => false), input.samples) });
+    dayLane: createDayLane(readLanes, queueFacts ?? queueProcessFacts(input.workerMembers, input.workerStartupPending ?? (() => false), input.samples)) });
 }

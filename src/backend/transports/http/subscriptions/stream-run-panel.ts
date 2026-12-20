@@ -38,7 +38,6 @@ export interface DashboardStreamRunPanels {
     project(runId: RunId, records: readonly TimelineEventRecord[]): readonly z.output<typeof NoteWireSchema>[];
   };
 }
-
 function defaultSchedule(delayMs: number, task: () => void): () => void {
   const timer = setTimeout(task, delayMs);
   timer.unref();
@@ -192,7 +191,8 @@ export class StreamRunPanels {
       phases = traceRunReadPhases(read.controller.signal, this.#context.clock);
       cancelDeadline = this.#schedule(ROW_READ_DEADLINE_MS, timedOut);
       const late = (): boolean => this.#context.clock.monotonicMs() - startedAt >= ROW_READ_DEADLINE_MS;
-      new Promise<Extract<RunPanel, { state: "available" }>>(resolve => resolve((pushed ?? runPanels.read)(key, read.controller.signal))).then(
+      new Promise<Extract<RunPanel, { state: "available" }>>(resolve => resolve(pushed === undefined
+        ? runPanels.read(key, read.controller.signal) : pushed(key, read.controller.signal))).then(
         value => {
           if (late()) timedOut();
           else finish({ model: "run-panel", key, value }, false);

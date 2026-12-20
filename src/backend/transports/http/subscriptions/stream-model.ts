@@ -10,6 +10,7 @@ import type { DashboardStreamRunPanels } from "./stream-run-panel.js";
 type Sources = Parameters<typeof onProjectionChange>[0];
 type Live = Extract<ModelFrame, { state: "live" }>;
 export interface ModelStream extends Pick<DashboardReadLanes, "model" | "onModelFrame"> {
+  queueFacts?(): { revision: number; facts: unknown };
   panel?(id: RunId, body: string, signal: AbortSignal): ReturnType<DashboardStreamRunPanels["read"]>;
 }
 
@@ -29,7 +30,7 @@ function snapshot(sources: Sources, day: string, view: ViewBody, position: numbe
 interface Pinned {
   readonly key: ViewKey;
   seq: number;
-  body?: string;
+  value?: string | number;
 }
 
 interface Topic {
@@ -44,8 +45,9 @@ function changed(frame: Live, pin: Pinned | undefined) {
   if (view === undefined) return undefined;
   const seq = view.bodySeq ?? frame.seq;
   if (seq < pin.seq) return undefined;
-  const updated = seq > pin.seq || (pin.body !== undefined && pin.body !== view.body);
-  pin.body = view.body;
+  const value = pin.key.startsWith("queue-day:") ? view.processRevision : view.body;
+  const updated = seq > pin.seq || (pin.value !== undefined && pin.value !== value);
+  pin.value = value;
   pin.seq = seq;
   return updated ? view : undefined;
 }
@@ -67,6 +69,7 @@ function deliver(sources: Sources, stream: ModelStream, frame: Live, owners: Map
     }
     updates.set(owner, day === undefined ? undefined : days.get(owner.day));
   }
+  if (updates.size === 0) return;
   const reads = sources.runPanels.readsFor(recipients, (id, signal) => {
     const body = panels.get(id);
     if (body === undefined || stream.panel === undefined) throw new DashboardReadModelError();
@@ -85,6 +88,43 @@ function boundary(sources: Sources, reset: boolean) {
   const number = cursorNumber(cursor);
   if (number === undefined) throw new DashboardReadModelError();
   sources.replay.retain({ kind: "snapshot", cursorNumber: number });
+}
+
+function watchWorkerFacts(stream: ModelStream, owners: Map<StreamOutbox, Topic>, fail: (owner: StreamOutbox, error: unknown) => void) {
+  const { model, queueFacts } = stream;
+  if (model === undefined || queueFacts === undefined) return;
+  let revision = queueFacts().revision;
+  return () => {
+    const first = owners.entries().next().value;
+    if (first === undefined || model.position().state !== "live") return;
+    const current = queueFacts();
+    if (revision === current.revision) return;
+    revision = current.revision;
+    const [owner, topic] = first;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, owner.monthCountRead.signal]);
+    void model.open(topic.day.key, signal, { revision, facts: JSON.stringify(current.facts) })
+      .catch((error: unknown) => { if (!signal.aborted) fail(owner, error); })
+      .finally(() => controller.abort());
+  };
+}
+
+function pinTopics(owner: StreamOutbox, position: number, stream: ModelStream, context: {
+  owners: Map<StreamOutbox, Topic>; fail: (owner: StreamOutbox, error: unknown) => void;
+}) {
+  const signal = owner.monthCountRead.signal;
+  if (signal.aborted) return;
+  const { model } = stream;
+  if (model === undefined) throw new DashboardReadModelError();
+  const topic: Topic = { day: { key: `queue-day:${owner.day}`, seq: position },
+    ...(owner.run === undefined ? {} : { panel: { key: `run-panel:${owner.run}`, seq: position } }) };
+  context.owners.set(owner, topic);
+  signal.addEventListener("abort", () => { context.owners.delete(owner); }, { once: true });
+  const rejected = (error: unknown) => { if (!signal.aborted) context.fail(owner, error); };
+  const current = stream.queueFacts?.();
+  const queue = current === undefined ? undefined : { revision: current.revision, facts: JSON.stringify(current.facts) };
+  void model.open(topic.day.key, signal, queue).catch(rejected);
+  if (topic.panel !== undefined) void model.open(topic.panel.key, signal).catch(rejected);
 }
 
 export function subscribeModelStream(stream: ModelStream, sources: Sources, close: (owner: StreamOutbox) => void) {
@@ -115,25 +155,20 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
       boundary(sources, true);
       return;
     }
-    if (seq !== frame.seq && owners.size === 0) boundary(sources, false);
+    if (seq !== frame.seq && !frame.views.some(view => view.key.startsWith("queue-day:") && view.pinned)) boundary(sources, false);
     seq = frame.seq;
     try { deliver(sources, stream, frame, owners); }
     catch (error) { for (const owner of sources.subscribers) fail(owner, error); }
   });
-  return { unsubscribe, connect(owner: StreamOutbox, position: number) {
-    const signal = owner.monthCountRead.signal;
-    const topic: Topic = { day: { key: `queue-day:${owner.day}`, seq: position },
-      ...(owner.run === undefined ? {} : { panel: { key: `run-panel:${owner.run}`, seq: position } }) };
-    if (!signal.aborted) {
-      owners.set(owner, topic);
-      signal.addEventListener("abort", () => { owners.delete(owner); }, { once: true });
-      const rejected = (error: unknown) => { if (!signal.aborted) fail(owner, error); };
-      void model.open(topic.day.key, signal).catch(rejected);
-      if (topic.panel !== undefined) void model.open(topic.panel.key, signal).catch(rejected);
-    }
-    return () => {
-      const failure = failures.get(owner);
-      if (failure !== undefined) throw failure;
-    };
-  } };
+  const refreshWorkers = watchWorkerFacts(stream, owners, fail);
+  return {
+    unsubscribe, refreshWorkers,
+    connect(owner: StreamOutbox, position: number) {
+      pinTopics(owner, position, stream, { owners, fail });
+      return () => {
+        const failure = failures.get(owner);
+        if (failure !== undefined) throw failure;
+      };
+    },
+  };
 }

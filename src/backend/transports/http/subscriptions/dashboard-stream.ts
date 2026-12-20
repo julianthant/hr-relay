@@ -104,6 +104,7 @@ export class DashboardStreamHub {
     if (deps.modelStream !== undefined) this.#model = subscribeModelStream(deps.modelStream, sources, owner => this.#closeSubscriber(owner));
     this.#disposeProjection = deps.projection.onChange(change => {
       if (this.#model === undefined || change.kind === "generation") onProjectionChange(sources, change);
+      else if (change.kind === "snapshot") this.#model.refreshWorkers?.();
     });
     this.#disposeNotes = this.#runPanels.subscribeNotes();
     this.#disposePublications = subscribePublications(deps, sources);

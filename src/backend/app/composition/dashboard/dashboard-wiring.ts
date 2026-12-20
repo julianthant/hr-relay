@@ -57,10 +57,10 @@ function initialReads(ctx: Startup) {
     publishQueued: () => { throw new Error("isolated-history-read-only"); }, resolveDescriptor: descriptors.resolve });
   const ledger = createTransactionHistory(history.authority);
   const { activity, activityPopulation, reports, readActivityDocument } = composeActivity({ database: history, clock, descriptors, ledger, readLanes, readLogTiming: true });
-  const { samples, projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports, clock, stateRoot,
+  const { samples, projection, workerMembers, queueFacts, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports, clock, stateRoot,
     appVersion, setHash, binding: admission.profileBinding, readLanes, timeline: foldOnlyTimeline(history.authority.timelineEvents),
     snapshotWorkers: () => workerState.snapshotWorkers(), startupPending: id => workerState.startupPending(id) });
-  return { subscriptionAccount, assistantAccess, ocrAccount, history, reader, activity, activityPopulation, reports, readActivityDocument, samples, projection, workerMembers, notificationReads, workerState };
+  return { subscriptionAccount, assistantAccess, ocrAccount, history, reader, activity, activityPopulation, reports, readActivityDocument, samples, projection, workerMembers, queueFacts, notificationReads, workerState };
 }
 
 type Reads = Startup & ReturnType<typeof initialReads>;
@@ -128,7 +128,7 @@ function dashboardShell(ctx: DashboardServices) {
     notificationPublications: composeModelPublications({ notificationInbox, clock, readLanes }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
-    modelStream: { ...readLanes, panel: (id, body, signal) => pushedRunPanel(runDetailDeps, id, body, signal) },
+    modelStream: { ...readLanes, queueFacts: ctx.queueFacts, panel: (id, body, signal) => pushedRunPanel(runDetailDeps, id, body, signal) },
     runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus,
       committedNotes: {
         subscribe: listener => logWriter.onTimelineCommitted(notes => {
