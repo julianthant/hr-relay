@@ -3,11 +3,15 @@ import { createCrmOnboardingDriver } from "../../../../../src/backend/systems/cr
 import { fixturePage } from "./interpreter-page.js";
 import { OATH_TARGET } from "../../../../support/fixtures/oath-signature.js";
 
-function crmFixture(options: { signed?: boolean; eid?: string; firstDay?: string; timestamp?: string; duplicate?: boolean; historyHeader?: readonly string[]; historyRows?: readonly (readonly string[])[]; outerHistoryRows?: readonly (readonly string[])[] } = {}) {
+function crmFixture(options: {
+  signed?: boolean; eid?: string; firstDay?: string; timestamp?: string; duplicate?: boolean;
+  historyHeader?: readonly string[]; historyRows?: readonly (readonly string[])[]; outerHistoryRows?: readonly (readonly string[])[];
+} = {}) {
   const row = [options.timestamp ?? "11/1/2026 1:27 PM", "Fixture", "ProcessStageText", "Pending", "Witness Ceremony Oath New Hire Signed"] as const;
   const record = { eid: options.eid ?? OATH_TARGET.emplId, firstName: "Alex", lastName: "Example", firstDayOfService: options.firstDay ?? "11/05/2026", dateSigned: "11/02/2026" };
   return fixturePage({ searches: { [OATH_TARGET.emplId]: [{ fullName: OATH_TARGET.expectedName, rawStage: "Completed", recordId: "oath-record" }] },
-    records: { "oath-record": record }, historyHeader: options.historyHeader, outerHistoryRows: options.outerHistoryRows, histories: { "oath-record": options.historyRows ?? (options.signed === false ? [] : options.duplicate === true ? [row, row] : [row]) } });
+    records: { "oath-record": record }, historyHeader: options.historyHeader, outerHistoryRows: options.outerHistoryRows,
+    histories: { "oath-record": options.historyRows ?? (options.signed === false ? [] : options.duplicate === true ? [row, row] : [row]) } });
 }
 
 describe("CRM Oath Signature witness read", () => {
