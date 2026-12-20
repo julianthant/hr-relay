@@ -51,7 +51,6 @@ function requestInit(context: TransportContext, accept: string, init: RequestIni
     },
   };
 }
-
 const requestCancelled = (signal: AbortSignal | null | undefined, cause: unknown): boolean =>
   signal?.aborted === true && (Object.is(cause, signal.reason) || cause instanceof DOMException && cause.name === "AbortError");
 function requestFailure(path: string, init: RequestInit | undefined, cause: unknown, status?: number): Error {
