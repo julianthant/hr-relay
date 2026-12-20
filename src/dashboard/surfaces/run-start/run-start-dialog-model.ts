@@ -104,6 +104,14 @@ function oneClickReadyOf({ snapshot, workflowId }: Lifecycle, checks: Checks): b
   return snapshot !== null && snapshot.source.workflow === workflowId && checks.state.state !== "checking";
 }
 
+function refusedStart(refusable: boolean, { dialogView, primaryInput }: ReturnType<typeof runStartDerived>, send: Lifecycle["send"]): (() => void) | null {
+  if (!refusable) return null;
+  return () => {
+    const event = dialogView.primary.event({ ...primaryInput, authority: { state: "replaced" } });
+    if (event.type === "start") send(event);
+  };
+}
+
 export function useRunStartDialog(props: RunStartDialogProps) {
   const { onFixCheck, rerun } = props;
   const options = lifecycleOptionsOf(props);
@@ -126,15 +134,18 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
   useKeepFocusInDialog(lifecycle.drawn);
   const continuing = useOneClickStart(allowed, oneClickReady, submitRef, lifecycle);
+  const explicit = useRef(false);
   const submit = !derived.dialogView.primary.enabled ? null : () => {
     try {
       const event = derived.dialogView.primary.event(derived.primaryInput);
       if (event.type === "start") continuing.current = allowed;
+      explicit.current = event.type === "start" && lifecycle.view.unattended === undefined;
       send(event);
     } catch (caught) { lifecycle.setRequestProblem(caught instanceof Error ? caught.message : String(caught)); }
   };
   submitRef.current = submit;
-  autoStart.current = allowed && continuing.current ? submit : null;
+  const refusable = open && !hidden && explicit.current && checks.readOnlyReason === undefined && derived.primaryInput.authority.state === "replaced";
+  autoStart.current = allowed && continuing.current ? submit : refusedStart(refusable && submit !== null, derived, send);
   useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
   return { lifecycle, checks, fixCheck, submit, ...derived };
 }
