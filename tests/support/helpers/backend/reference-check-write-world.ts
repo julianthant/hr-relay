@@ -1,3 +1,4 @@
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import assert from "node:assert/strict";
 import { referenceCheckLines, referenceGateId } from "./reference-check-lines.js";
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
@@ -98,6 +99,8 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
   const execution = canonicalChildExecution(deps, database, path, { resolve, options: { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
     resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
       adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
+        publicationSource: () => { const source = resolve(run.envelope.workflow); assert.ok(source);
+          return { workflowId: source.id, workflowLabel: source.label, partitionDay: searchPartitionDay(new Date(run.envelope.enqueuedAt)) }; },
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
           readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) } });
   return { database, clock, execution, h, descriptor, resolve, stateRoot, library };
@@ -124,6 +127,6 @@ export function createReferenceCheckWriteWorld() {
       assert.ok(settled);
       return settled;
     };
-    return { database, clock, stateRoot, start, execute, spreadsheet, ...reviewActions(prepared) };
+    return { database, clock, stateRoot, start, execute, step: execution.step, spreadsheet, ...reviewActions(prepared) };
   } };
 }

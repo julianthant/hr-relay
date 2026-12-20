@@ -416,7 +416,12 @@ remain ambiguous. Captures retain typed values, including dates, and keep worksh
 
 Keyed reads return the requested matches. An empty key list captures no rows. Full-roster reads
 use `mode: "all"` and capture every data row in worksheet order, including duplicates. Their separate
-schema makes full-roster captures read-only.
+schema makes full-roster captures read-only. A workflow may also declare `optionalFields`: an
+unmapped optional field is omitted, while a mapped one is captured alongside all required fields.
+Duplicate optional mappings refuse capture. Required coverage remains strict, and Start checks the
+selected library version before binding the immutable snapshot. Process EID uses this for Legal
+Name while requiring Lived Name, Transaction Number and Employee ID. Its source order is the
+captured data-row order, not an inferred physical Excel row number.
 
 A browser selection carries the library ID, worksheet ID and current content revision. Workflows
 that support physical-row selection can also bind a row coordinate. Planning captures the worksheet's

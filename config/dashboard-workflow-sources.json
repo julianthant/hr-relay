@@ -9,5 +9,8 @@
   "emergency-contact": "served",
   "onbase": "hidden",
   "i9-check-start": "served",
-  "crm-doc-download": "hidden"
+  "crm-doc-download": "hidden",
+  "process-eid": "served",
+  "process-eid-row": "hidden",
+  "process-eid-results": "hidden"
 }

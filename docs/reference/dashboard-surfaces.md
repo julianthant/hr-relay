@@ -887,3 +887,12 @@ Details uses the same confirmation. Lost cancellation responses prevent another 
 draft.
 Live enrollment, closure and account publication need
 their runtime acceptance checks.
+
+## Process EID roster input
+
+Process EID uses the existing Run input and Spreadsheets source picker. The `roster` entry starts
+one operation over selected saved worksheets. Required mappings are Lived Name, Transaction Number
+and Employee ID; optional Legal Name is captured only when mapped. Caller-supplied roster values
+are refused. Start binds the selected version, stable row IDs and data-row order without exposing
+a source file path. Results retain row outcomes and link a new workbook; neither the original
+worksheets nor UCPath are modified.

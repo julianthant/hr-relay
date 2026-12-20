@@ -1,0 +1,80 @@
+import { WorkflowCodeSchema } from "../../../src/models/workflow/presentation.js";
+import { ReadWorkbookResult } from "../../../src/models/processing/workbooks/read-result.js";
+import { ProcessEidResult } from "../../../src/models/workflows/process-eid/result.js";
+import { ReadProcessEidRoster } from "../../../src/models/workflows/process-eid/read-roster.js";
+import { ProcessEidCanonicalValue } from "../../../src/models/workflows/process-eid/input.js";
+import { expect, it } from "vitest";
+import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
+import { processEidWorkflow } from "../../../src/workflows/process-eid/workflow.js";
+import { processEidRowWorkflow } from "../../../src/workflows/process-eid-row/workflow.js";
+import { ProcessEidRowResult } from "../../../src/models/workflows/process-eid-row/match-employee.js";
+import { matchEmployeeTask } from "../../../src/workflows/process-eid-row/tasks/match-employee.js";
+import { verifyRowTask } from "../../../src/workflows/process-eid-row/tasks/verify-row.js";
+import { processEidContext, processEidRow, processEidLookup } from "../../support/fixtures/process-eid.js";
+
+it("process-eid/roster — compiles read-only roster delegation with cancellation and per-row settlement", () => {
+  expect(WorkflowCodeSchema.safeParse("arbitrary free text").success).toBe(false);
+  expect(WorkflowCodeSchema.safeParse("PE").success).toBe(false);
+  const parent = compileWorkflow(processEidWorkflow).descriptor;
+  const child = compileWorkflow(processEidRowWorkflow).descriptor;
+  const delegation = descriptorRuntimeNodes(parent).find(node => node.kind === "child-run");
+  expect(delegation?.kind).toBe("child-run");
+  if (delegation?.kind !== "child-run") throw new Error("missing child edge");
+  expect(delegation.join).toBe("all-settled");
+  expect(delegation.policy).toMatchObject({ cascadeCancel: "cascade", onChildFailed: "allow-partial", afterChildRetry: "resume-parent" });
+  expect(descriptorRuntimeNodes(child).every(node => node.kind !== "transaction")).toBe(true);
+});
+
+it.each(["found", "pending", "not-found"] as const)("retains exact row identity for %s", async state => {
+  const lookup = state === "not-found" ? { state, transactionNumber: processEidRow.transactionNumber } as const
+    : { ...processEidLookup, emplId: state === "pending" ? null : "10000001" };
+  const input = matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup });
+  const result = await matchEmployeeTask.impl.run({ input, ctx: processEidContext() });
+  expect(result).toMatchObject({ state, row: processEidRow, emplId: state === "found" ? "10000001" : null });
+});
+
+it("process-eid/mismatch — withholds mismatched names and rejects duplicate rows before UCPath", () => {
+  const input = matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup: { ...processEidLookup, ucpathName: "Unrelated Differentperson" } });
+  expect(() => matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toThrow(/PROCESS_EID_NAME_MISMATCH/u);
+  expect(() => verifyRowTask.impl.run({ input: { ...processEidRow, conflictRows: [8] }, ctx: processEidContext() })).toThrow(/PROCESS_EID_ROSTER_CONFLICT/u);
+});
+
+it("propagates cancellation without a lookup outcome", () => {
+  const controller = new AbortController(); controller.abort(new Error("cancelled"));
+  expect(() => verifyRowTask.impl.run({ input: processEidRow, ctx: processEidContext(controller.signal) })).toThrow(/cancelled/u);
+});
+
+it("process-eid/duplicate — refuses a repeated transaction before any browser read", () => {
+  expect(() => verifyRowTask.impl.run({ input: { ...processEidRow, conflictRows: [2] }, ctx: processEidContext() })).toThrow(/PROCESS_EID_ROSTER_CONFLICT/u);
+});
+it("process-eid/match — prefers the exact legal spelling over a similar lived name", async () => {
+  const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName: "Jordan Stone", legalName: "Jordan Stoney" }, lookup: { ...processEidLookup, ucpathName: "Jordan Stoney" } });
+  expect(await matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toMatchObject({ nameMatch: "same", matchedAgainst: "legal" });
+});
+it("process-eid/transaction — refuses a different transaction even when its person matches", () => {
+  const input = matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup: { ...processEidLookup, transactionNumber: "T009000002" } });
+  expect(() => matchEmployeeTask.impl.run({ input, ctx: processEidContext() })).toThrow(/PROCESS_EID_TRANSACTION_UNREADABLE/u);
+});
+
+it("publishes a separate result workbook with no ID for failed rows and preserves captured identities", async () => {
+  const matched = ProcessEidRowResult.parse(await matchEmployeeTask.impl.run({ input: matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup: processEidLookup }), ctx: processEidContext() }));
+  const { livedName: _lived, legalName: _legal, transactionNumber: _transaction, conflictRows: _conflicts, ...sourceRow } = processEidRow;
+  const roster = ReadProcessEidRoster.output.parse({ rows: [{ ...processEidRow, sourceOrder: 2 }], skipped: [{ ...sourceRow, rowId: "earlier-skipped", sourceOrder: 1, reason: "assigned-id" }], hasRows: true });
+  const members = ProcessEidResult.shape.members.parse([{ state: "done", runId: "00000000-0000-4000-8000-000000000001", itemId: "00000000-0000-4000-8000-000000000003", output: { ...matched, row: roster.rows[0] } }]);
+  const descriptor = compileWorkflow(processEidWorkflow).descriptor;
+  const publish = descriptorRuntimeNodes(descriptor).find(node => node.id === "read-results");
+  if (publish?.kind !== "child-run") throw new Error("missing publication task");
+  const input = ProcessEidCanonicalValue.parse({ source: "roster", roster });
+  const command = ReadWorkbookResult.input.parse(publish.bind({ input, outputs: { "read-roster": roster, members } }));
+  expect("kind" in command).toBe(false);
+  if ("kind" in command) throw new Error("Source roster must never be patched");
+  expect(command.table.rows[1].values).toContain("10000001");
+  expect(command.table.rows[1].values).toContain(processEidRow.rowId);
+  expect(command.table.rows.map(row => row.values[4])).toEqual([1, 2]);
+  const failed = ProcessEidResult.shape.members.parse([{ state: "failed", runId: "00000000-0000-4000-8000-000000000001", itemId: "00000000-0000-4000-8000-000000000003", failureId: "00000000-0000-4000-8000-000000000002" }]);
+  const withheld = ReadWorkbookResult.input.parse(publish.bind({ input, outputs: { "read-roster": roster, members: failed } }));
+  if ("kind" in withheld) throw new Error("Source roster must never be patched");
+  expect(withheld.table.rows[1].values).not.toContain("10000001");
+  expect(withheld.table.rows[1].values).toContain("failed");
+});

@@ -7,6 +7,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Workflow | What it does | Systems | Status |
 | --- | --- | --- | --- |
 | Person Lookup | Finds an employee by name or employee ID and reports whether they are active | UCPath, CRM | Running |
+| Process EID | Reads saved onboarding worksheets and reports missing employee IDs from exact transactions | UCPath | In review |
 | Separations | Processes a separation request end to end: reads the request, checks timecards, files the termination, completes the request | Kuali, Kronos, UCPath | Running |
 | Emergency Contact | Reads scanned emergency-contact forms, waits for my review, then updates each person's record and files the form | UCPath, OnBase | In review |
 | Onboarding | Pulls a new hire's onboarding record, finds them in UCPath and starts their I-9 | CRM, UCPath, I-9 Complete | In review |
@@ -24,6 +25,23 @@ automating.
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json) decides
 which workflows the dashboard offers. One more, Check in UCPath, is reachable only through the
 Assistant.
+
+## Process EID
+
+Choose onboarding worksheets saved in Spreadsheets, with Lived Name, Transaction Number and
+Employee ID mapped. Legal Name is optional. Start Process EID with `roster`. Relay captures every
+data row in the selected worksheet order and retains its workbook version and stable row ID.
+
+Rows with an existing numeric employee ID or an invalid transaction number are skipped. Repeated
+transaction numbers fail their affected rows before UCPath opens. Each eligible row reads the exact
+UCPath transaction and compares its sole hire name against the lived and optional legal spelling.
+The best result is reported as same, similar or different; similar retains the source matcher’s
+two-edit token boundary. A mismatch or ambiguous page assigns no ID. Pending IDs remain pending.
+
+The run publishes a separate results workbook with row identities and outcomes, including failed
+children. A recovered child produces a new results workbook and leaves the earlier one available.
+Retry keeps successful reads; restart the batch to read a changed transaction again. It changes neither UCPath nor the source worksheets and does not need SharePoint. Live
+selector verification and operator sign-off remain pending.
 
 ## A workflow is a declaration
 
@@ -54,6 +72,7 @@ Queue as rows under it. A child never starts on its own. A parent must declare t
 
 | Parent | Delegates to |
 | --- | --- |
+| Process EID | one `process-eid-row` per eligible captured roster row |
 | Emergency Contact | `ocr`, then one `emergency-contact-member` per approved person |
 | `emergency-contact-member` | `onbase`, which files the page |
 | I-9 Check | `ocr`, then one `i9-check` per approved person |

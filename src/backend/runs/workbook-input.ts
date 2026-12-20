@@ -1,3 +1,5 @@
+import { ProcessEidCanonicalInput, ProcessEidInput, ProcessEidCanonicalValue } from "../../models/workflows/process-eid/input.js";
+import { bindProcessEidRoster } from "../../rules/process-eid/roster.js";
 import type { SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import { OnboardingCanonicalInput, OnboardingCanonicalValueSchema, OnboardingInput } from "../../models/workflows/onboarding/input.js";
@@ -40,13 +42,27 @@ const ocrInputBinding = Object.freeze({
     return { ...input, roster, rosterChoice: conflicts.size === 0 ? "not-required" : "required" };
   },
 });
+const processEidInputBinding = Object.freeze({
+  sourceToIngress(source: unknown) {
+    const { roster: _roster, ...input } = ProcessEidCanonicalValue.parse(source);
+    return ProcessEidInput.parse(input);
+  },
+  assertSubmission(input: unknown) {
+    if (input !== null && typeof input === "object" && Object.hasOwn(input, "roster")) throw new Error("Process EID roster values are captured by Relay");
+  },
+  bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined) {
+    const parsed = ProcessEidInput.parse(input);
+    if (references === undefined) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+    return { ...parsed, roster: bindProcessEidRoster(references) };
+  },
+});
 interface WorkbookInputBinding {
   sourceToIngress?(this: void, source: unknown): unknown;
   assertSubmission(input: unknown): void;
   bind(input: unknown, references: readonly SchemaBoundCanonicalValue[] | undefined, capturedAt: string): unknown;
 }
 const workbookInputBindings: ReadonlyMap<object, WorkbookInputBinding> = new Map<object, WorkbookInputBinding>([
-  [OnboardingCanonicalInput, onboardingInputBinding], [OcrCanonicalInput, ocrInputBinding], [EmergencyContactCanonicalInput, ocrInputBinding],
+  [ProcessEidCanonicalInput, processEidInputBinding], [OnboardingCanonicalInput, onboardingInputBinding], [OcrCanonicalInput, ocrInputBinding], [EmergencyContactCanonicalInput, ocrInputBinding],
 ]);
 
 export function workbookInputBinding(canonicalInput: object) {

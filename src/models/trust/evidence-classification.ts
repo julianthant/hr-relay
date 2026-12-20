@@ -46,6 +46,7 @@ export const EvidenceFieldClassificationSchema = z.strictObject({
 export type EvidenceFieldClassification = z.infer<typeof EvidenceFieldClassificationSchema>;
 
 export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassification[] = Object.freeze([
+  ...ucpathReadEvidence.processEidEvidence,
   ...workStudyRows,
   ...separationsReferenceRows,
   ...ocrAndIntakeRows,

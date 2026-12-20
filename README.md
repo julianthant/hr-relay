@@ -27,6 +27,7 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | Workflow | What it does | Status |
 | --- | --- | --- |
 | Person Lookup | Finds an employee and reports whether they are active | Running |
+| Process EID | Reads saved onboarding worksheets and reports employee IDs from exact UCPath transactions | In review |
 | Separations | Processes a separation request end to end across Kuali, Kronos and UCPath | Running |
 | Emergency Contact | Reads scanned forms, waits for my review, then updates each record | In review |
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |

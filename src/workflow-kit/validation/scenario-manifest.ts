@@ -12,6 +12,7 @@ export const DASHBOARD_SCENARIO_FILE_PATTERN =
   /^tests\/scenario\/dashboard\/[a-z0-9-]+\/[a-z0-9-]+\.scenario\.test\.ts$/u;
 
 export const INTEGRATION_SCENARIO_FILES = [
+  "tests/workflows/process-eid/workflow.test.ts",
   "tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts",
   "tests/workflows/emergency-contact-member/workflow.integration.test.ts",
   "tests/workflows/emergency-contact-member/workflow.save.integration.test.ts",
@@ -57,6 +58,12 @@ const PERSON_LOOKUP_FILE = workflowStructuralScenarioPath("person-lookup", defin
 const I9_LOOKUP_FILE = workflowStructuralScenarioPath("i9-lookup", defineWorkflowRole({ kind: "standalone" }));
 
 export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchema.array().parse([
+  { scenarioId: "process-eid/roster", file: "tests/workflows/process-eid/workflow.test.ts" },
+  { scenarioId: "process-eid/match", file: "tests/workflows/process-eid/workflow.test.ts" },
+  { scenarioId: "process-eid/mismatch", file: "tests/workflows/process-eid/workflow.test.ts" },
+  { scenarioId: "process-eid/transaction", file: "tests/workflows/process-eid/workflow.test.ts" },
+  { scenarioId: "process-eid/duplicate", file: "tests/workflows/process-eid/workflow.test.ts" },
+
   { scenarioId: "ocr/approved-snapshot", file: "tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts" },
   { scenarioId: "emergency-contact/unambiguous-addition", file: "tests/workflows/emergency-contact-member/workflow.integration.test.ts" },
   { scenarioId: "emergency-contact/exact-existing-effect", file: "tests/workflows/emergency-contact-member/workflow.integration.test.ts" },
