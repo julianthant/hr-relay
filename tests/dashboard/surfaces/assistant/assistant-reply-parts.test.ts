@@ -4,9 +4,11 @@ import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, it } from "vitest";
 import { builtinEnvironments } from "vitest/runtime";
+import { assistantProposalParts } from "../../../../src/backend/assistant/typed-proposals.js";
 import { AssistantReplyParts } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { SESSION_CHIP_STATE } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
+import { AssistantProposalOperationSchema, AssistantReplyPartsSchema, AssistantSessionViewSchema,
+  type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
 
 const environment = await builtinEnvironments.jsdom.setup(globalThis, {});
 const { createRoot } = await import("react-dom/client");
@@ -47,6 +49,18 @@ it("draws every inline kind in one message with its bullets", async () => {
   assert.equal(link.textContent, "Show in Queue");
   await act(async () => link.click());
   assert.deepEqual(view.opened, [TARGET]);
+  assert.deepEqual(view.stopped, []);
+});
+
+it("renders a Separations dry-run confirmation and its stopping point", async () => {
+  const operation = AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: "separations", submission: { documentNumber: "4510" }, reviewed: "a".repeat(64) });
+  const parts = assistantProposalParts({ label: "Start Separations", dryRun: true, options: null, effect: "Stops before the commit: Clear Pending Terminations.", rows: [{ title: "Sample Dana", display: { kind: "document", documentNumber: "4510" }, operation }] });
+  const { host } = await draw(parts);
+  assert.match(host.textContent ?? "", /Dry run, saves nothing\./u);
+  assert.match(host.textContent ?? "", /Stops before the commit: Clear Pending Terminations\./u);
+  assert.match(host.textContent ?? "", /Reply yes to start this dry run, or tell me what to change\./u);
+  assert.doesNotMatch(host.textContent ?? "", /file it|save all/u);
+  assert.equal(host.querySelectorAll("button").length, 0);
 });
 
 it.each([false, true])("shows one cross-check chip with 20 of 45 rows and one Stop until requested (%s)", async stopping => {

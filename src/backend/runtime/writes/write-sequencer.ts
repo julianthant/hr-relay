@@ -1,3 +1,4 @@
+import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { rethrowIfOwnerLost } from "../../runs/lifecycle/run-record-service.js";
 import { hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 import { completeProtectedWrite } from "./mandatory-saved-verification.js";
@@ -16,11 +17,11 @@ import type { TransactionDriverOperation, WriteSequencerDependencies } from "./w
 import { observeStagedSubject, stageWritePage } from "./write-sequencer/write-staging.js";
 import { FenceLostRaceError, fenceWrite, prepareWriteFence, refuseRequestedCancellation } from "./write-sequencer/write-fence.js";
 import { verifySavedEffect } from "./write-sequencer/saved-effect-verification.js";
-import { admitTransaction } from "./write-sequencer/transaction-admission.js";
+import { admitTransaction, validateReviewWrite } from "./write-sequencer/transaction-admission.js";
 import { executeTransactionPreview } from "./write-sequencer/transaction-preview.js";
 import { aggregateSecondaryFailure, authorityReason, PostFenceWriteFailure, requireSuccessfulCommit, unprovedTransactionLease } from "./write-sequencer/write-failure.js";
 import type { TransactionDryRunPreview } from "../../../rules/write-safety/write-safety-primitives.js";
-import { createSequencerRuntime } from "./write-runtime.js";
+import { createSequencerRuntime, systemOf } from "./write-runtime.js";
 import type { SequencerRuntime } from "./write-runtime.js";
 
 export { assertMintedMutationCapability as assertSequencerMintedMutationCapability };
@@ -60,6 +61,13 @@ type CommitPlan = Readonly<{
   deliverCommitEnd: () => void;
 }>;
 type CommitCustody = { retainedIntent: AttemptingIntent | undefined; commitEnd: ExecutorSpanEvent | undefined };
+
+export function validateReviewCheckpoint(
+  authority: Pick<WriteSequencerDependencies["authority"], "authority" | "runLifecycle">,
+  context: WriteSequencerContext, stored: RunCheckpointRecord,
+): void {
+  validateReviewWrite(authority, systemOf, context, stored);
+}
 
 export function createWriteSequencer(deps: WriteSequencerDependencies): ProductionWriteSequencer {
   const runtime = createSequencerRuntime(deps, (...args) => deps.sessions.withDriver(...args));

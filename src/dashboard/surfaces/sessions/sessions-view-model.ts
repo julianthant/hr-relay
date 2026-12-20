@@ -30,7 +30,7 @@ export type SessionWorker = Readonly<{
   browsersNote?: string;
   browsers: readonly Readonly<{ id: string; label: string; name?: string; state: SessionBrowserState; reason?: string }>[];
 }>;
-export type SessionsViewState = Readonly<{ state: "ready"; workers: readonly SessionWorker[]; stale?: true }>
+export type SessionsViewState = Readonly<{ state: "ready"; workers: readonly SessionWorker[]; stale?: true; readOnlyReason?: string }>
   | Readonly<{ state: "loading" }> | Readonly<{ state: "unavailable"; reason: string; diagnostic?: unknown }>;
 export function sessionsUnavailable(diagnostic?: unknown): SessionsViewState {
   return { state: "unavailable", reason: formatErrorCatalogFailure(createErrorCatalogFailure("SESSIONS_UNAVAILABLE", {})).text,

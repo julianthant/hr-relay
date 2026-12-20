@@ -63,6 +63,18 @@ A throwing, ambiguous, or unknown pre-write probe raises `WriteSafetyAuthorityEr
 
 A positive probe is not trusted without parsing. The sequencer parses both the declared proof and the full output reconstructed from it. An existing `committed` or `observed-present` intent also requires valid stored schema identities and proof before reuse.
 
+When a one-time key omits requested details, declare `writeSafety.matchesRetainedProof(input, proof)`
+and set `idempotency.repeat` to `"forbidden"`. The task must confirm that the parsed proof covers
+the validated request. Relay checks positive probes before preview or admission, checks the commit
+receipt and any required readback separately, and checks recovery probes and retained receipts
+before settlement or replay. Retained proof must belong to the same task. Missing or conflicting
+details stop reuse and leave a fenced write parked. They never prove absence or authorize a retry.
+
+Checkpoint replay always compares the saved output with the output reconstructed from the proof.
+A committed checkpoint must match the confirmation publication for the exact intent generation and
+write attempt. Reference review rebuilds each branch choice from retained dependencies and refuses
+a conflicting selection or a saved checkpoint on an excluded path before replaying the write.
+
 ## 3. Permanent identity and storage
 
 `deriveIdempotencyKeyDigest` derives the permanent digest from the system and exact natural key using the `hrauto:permanent-write-key:v1` domain. `WriteIntentRecordSchema` re-derives the key and binding-proof digests from stored fields.
@@ -162,6 +174,12 @@ profile dialog leaves the save uncertain and held for review.
 ### Explicit repetition
 
 A source-bound rerun can carry exact server-owned repeat authorization. Ordinary completed-proof reuse remains the behavior when that authorization is absent.
+
+A one-time transaction declares `writeSafety.idempotency.repeat` as `"forbidden"`.
+If the selected operation already has a verified receipt or confirmed presence, Rerun refuses a
+second submission. The sequencer also rejects a matching repeat acknowledgment before it creates
+an occurrence key or opens the browser. Original submissions, unchanged checkpoint replay and
+parked-write recovery keep their existing checks.
 
 `executeTransaction` checks the source warning set against the current node, task, system, natural-business-key digest, and completion evidence. Missing or stale acknowledgment refuses. A newly discovered relevant completion requires acknowledgment rather than silently becoming prior-work reuse.
 
@@ -300,7 +318,46 @@ The check retains its actual registered task callback across task deadlines and 
 `createWriteResolutionExecutor` provides two arms:
 
 - `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. Valid present proof settles the intent with `proofSource: "recovery-probe"`, writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
-- `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Valid proof of a saved write settles the original generation. Fresh absence for the exact key permits the current build to prepare, observe and fence a new generation. An inconclusive read keeps the write parked.
+- When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Valid proof of a saved write settles the original generation. Fresh absence for the exact key permits the current build to prepare, observe and fence a new generation. An inconclusive read keeps the write parked.
+
+A commit with `writeSafety.idempotency.recoveryAbsence.kind` set to `unprovable` can use an empty form
+to start its first attempt. Once a write has been attempted, the same form cannot prove that it failed.
+Relay hides the absence action and rejects the command with the contract's reason. Queued checks and
+repeated negative reads leave the write parked. A prior absence settlement cannot authorize another
+attempt under this policy. A positive recheck can still confirm the original write.
+
+For a receipt recheck, the planner reads the native checkpoint history up to the original park.
+After pause and resume, continuation validation still applies. Only steps before the parked transaction
+can replay as prerequisites. The transaction checks its receipt and later steps follow normal admission.
+The planner uses only records available before the fence and evaluates branches from those records.
+A recovered run can use an approval only from its validated continuation, with compatible
+input and the original gate evidence. An operator gate needs the matching applied command,
+actor and result. Its audit must name the original gate and run and advance only that gate
+from the parked version to the next version. Workbook choices also need a completed selection.
+An intermediate row choice cannot authorize replay.
+Every gate needs its native resolution event and the corresponding lifecycle command and audit
+that queued the original run at that next version. A recovery run cannot supply its own resume
+as evidence for an inherited gate.
+A source gate needs the declared provider and attempt, with the same correlation key and
+digest derived from the run input and dependency outputs. The provider, source event ID,
+original run, gate and parked version identify the native resolution event. Its workflow,
+attempt, trace, timestamps and result hash must match the original settlement. A rewritten
+checkpoint fingerprint alone cannot authorize a probe. Neither resolver can stand in for the other.
+An earlier transaction needs this run's committed proof for the same step and permanent key.
+A completed child needs the original manifest, ordered membership and terminal evidence.
+The worker verifies the child plan without admitting children. It never runs an earlier task
+or submission to fill a gap. If a prerequisite fails verification, the same worker releases
+the checked request and parks the original attempt for a fresh operator decision.
+The same rule covers refusal during target admission while the claim, intent and request
+are still unchanged. A committed receipt cannot return to this hold.
+After confirmation, an operator gate may reuse the settled write only when the gate or
+its dependent resume step requires it. If the recovered write bound its key from an
+`always-rerun` read, the planner verifies that key against the original read alone.
+The native record must precede the matching park, fall at or before the fence and agree
+with the retained checkpoint for that run and attempt. Missing or conflicting evidence
+blocks the resume. The worker runs the read again for later steps, even within its
+freshness limit. A stale checkpoint still blocks a dependent submission.
+Later steps keep their usual admission checks.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 

@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { BackfillGapObservationSchema } from "../../../runs/notifications/backfill-gap.js";
 import { createActivityPopulationService } from "../../../runs/queries/activity-population.js";
@@ -50,7 +49,7 @@ function mountSeededIdentity(app: DashboardApp, label: string): void {
 
 export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups: StartupCleanup[]): void {
   const { database, history, admission, account, presentationTimeline, activityTiming } = store;
-  const { stateRoot, artifactRoot, profileBinding: binding } = admission;
+  const { stateRoot, profileBinding: binding } = admission;
   const { authority } = history;
   const clock = systemClock;
   const appVersion = PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version;
@@ -75,10 +74,10 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
       observeSources: observerUnavailable, onStatusChange: observerUnavailable, stop: observerUnavailable },
     notificationTarget: createHistoryNotificationTarget(history, reader, notificationDescriptors),
   });
-  const preflight = composeSeededPreflight({ database, clock, ids: systemIdFactory, stateRoot, artifactRoot, setHash });
+  const preflight = composeSeededPreflight();
   const { routes } = composeShellReads({ database: history, sourceIdentity, projection, clock, actorLabel, appVersion, descriptorSetHash: setHash,
     workbookCompatibility: workflows => projectWorkbookCompatibilityFromRepository(database.authority.workbooks, workflows),
-    preflightReport: preflight.dashboard,
+    preflightReport: undefined,
   });
   const hub = createDashboardStreamHub({ projection, clock, notificationList: notifications.streamList,
     notificationStatus: { read: () => ({ state: "ready", pending: 0 }), onChange: () => () => undefined },

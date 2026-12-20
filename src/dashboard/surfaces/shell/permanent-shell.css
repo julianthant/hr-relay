@@ -31,7 +31,7 @@
 .rail-scroll { scrollbar-width: none; }
 .workflow-rail-group li + li { margin-top: var(--ds-space-hair); }
 .workflow-rail-group { display: flex; flex-direction: column; gap: 2px; }
-.workflow-rail h3 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 8px 6px; color: var(--ds-sidebar-grey); font-size: 14px; font-weight: 400; }
+.workflow-rail h3 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 8px 6px; color: var(--ds-fg-muted); font-size: 14px; font-weight: 400; }
 .workflow-rail button { display: flex; width: 100%; height: 32px; align-items: center; gap: 8px; padding: 0 8px 0 30px; border: 0; border-radius: 10px; color: var(--ds-sidebar-fg); font-size: var(--ds-text-ui); font-weight: 400; text-align: left; cursor: pointer; }
 .workflow-rail button:hover { background: var(--ds-surface-3); }
 .workflow-rail button[aria-current="page"] { background: var(--ds-surface-selected); }
@@ -49,6 +49,7 @@
 .workflow-rail[data-collapsed] button { position: relative; background: color-mix(in srgb, var(--ds-fg) 5%, transparent); width: 28px; height: 28px; justify-content: center; gap: 0; padding: 0; border-radius: 8px; color: var(--ui-secondary); }
 .workflow-rail[data-collapsed] button:hover { background: var(--ds-surface-3); color: var(--ui-primary); }
 .workflow-rail[data-collapsed] button[aria-current="page"] { color: var(--ui-primary); }
+.workflow-rail[data-collapsed] button[aria-current="page"]::before { content: ""; position: absolute; left: -9px; width: 3px; height: 14px; border-radius: 2px; background: var(--ds-accent); }
 
 .dashboard-panel-columns { display: grid; height: 100%; min-height: 0; grid-template-columns: var(--ds-w-queue-column) minmax(0,1fr); gap: var(--ds-space-cozy); padding: var(--ds-space-cozy); background: var(--ui-canvas); }
 .dashboard-queue-column, .dashboard-log-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }

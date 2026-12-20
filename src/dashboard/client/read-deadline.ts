@@ -34,10 +34,10 @@ export function readWithDeadline<Value>(read: (signal: AbortSignal) => Promise<V
       fail(signal?.reason ?? new DOMException("Read cancelled", "AbortError"));
     };
     const timer = setTimeout(() => {
-      controller.abort();
       const expired = code === "READBACK_DEADLINE" ? new Error(code)
         : new DashboardClientError({ kind: "network", code, message: ERROR_CATALOG[code].text });
       expiredReads.add(expired);
+      controller.abort(expired);
       finish(() => reject(expired));
     }, milliseconds);
     if (signal?.aborted) { cancel(); return; }

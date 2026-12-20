@@ -165,6 +165,13 @@ describe("Onboarding captured roster admission and row choice", () => {
     assert.throws(() => authenticateOnboardingRosterChoice({ ...repositories,
       commands: { ...repositories.commands, get: () => changedCommand } }, current, gate));
     const audit = repositories.commandAudits.findByCommand(actual.commandId); assert.ok(audit);
+    assert.equal(authenticateOnboardingRosterChoice(repositories, current, gate, "recheck").row.binding.rowId, "people-person");
+    const withoutTransition = { ...repositories, commandAudits: {
+      ...repositories.commandAudits, findByCommand: () => ({ ...audit, versionChanges: [] }),
+    } };
+    assert.equal(authenticateOnboardingRosterChoice(withoutTransition, current, gate).row.binding.rowId, "people-person");
+    assert.throws(() => authenticateOnboardingRosterChoice(withoutTransition, current, gate, "recheck"),
+      { code: "RUN_CONTINUATION_REFUSED", message: "recheck-gate-approval-unproved" });
     assert.throws(() => authenticateOnboardingRosterChoice({ ...repositories, commandAudits: {
       ...repositories.commandAudits, findByCommand: () => ({ ...audit, request: changedCommand }),
     } }, current, gate));

@@ -13,7 +13,8 @@ describe("metadata-only failure reports", () => {
     const expired = { state: "unavailable", code: "PREFLIGHT_EVIDENCE_EXPIRED", reason: "Readiness expired.", lastCompleted: report };
     const missing = { state: "unavailable", code: "PREFLIGHT_EVIDENCE_MISSING", reason: "Preflight evidence is unavailable for this exact scope; re-check readiness." };
     const stale = { state: "unavailable", code: "PREFLIGHT_EVIDENCE_STALE", reason: "Run prerequisites changed; re-check readiness." };
-    for (const body of [expired, missing, stale]) {
+    const sample = { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: "The sample dashboard is read-only." };
+    for (const body of [expired, missing, stale, sample]) {
       assert.equal(debugFailureOutcome(body, 200, route), undefined);
       assert.equal(debugFailureOutcomes(body, 200, route).length, 0);
       assert.equal(debugFailureOutcome(body, 200, "/api/v1/settings")?.reason, "operation-failed");

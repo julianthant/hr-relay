@@ -1,3 +1,4 @@
+import type { RunCheckpointRecord } from "../../../../models/workflow/checkpoint.js";
 import { RunRecordSchema } from "../../../../models/run/record.js";
 import { RepeatOccurrenceSchema, repeatEvidenceDigest, repeatOccurrenceKey, repeatProofDigest } from "../../../../models/run/rerun.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
@@ -14,8 +15,8 @@ import { currentBuildId } from "../../build-id.js";
 import { requestedParkedWriteRecheck, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
-import type { createSettledWriteReuse } from "./settled-write-reuse.js";
-import type { createTransactionProbe } from "./transaction-probe.js";
+import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
+import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
@@ -84,7 +85,6 @@ function bindRealTransaction(context: WriteSequencerContext) {
       + "here with dryRun means a caller routed a preview into the commit path.",
     );
   }
-  // Check the durable dry-run envelope independently of caller context before any fence or click.
   if (envelope.dryRun) {
     throw new TaskError(commitContract.id, "capability-unavailable",
       `run ${envelope.runId} was enqueued as a dry run; transaction node "${node.id}" refuses to fence or `
@@ -95,7 +95,6 @@ function bindRealTransaction(context: WriteSequencerContext) {
     throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Dry-run samples cannot authorize a real submission.");
   }
 
-  // Bind both task inputs before reading retained write state or acquiring a browser.
   const commitInput: unknown = commitContract.input.parse(node.commit.bind(context.scope));
   const prepareInput: unknown = prepareContract.input.parse(node.prepare.bind(context.scope));
   if (containsDryRunSample(commitInput) || containsDryRunSample(prepareInput)) {
@@ -124,7 +123,10 @@ function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
 
 type Admission = ReturnType<typeof readAdmission>;
 
-function derivePermanentWriteKey(ports: AdmissionPorts, input: Admission) {
+type ReplayBinding = Pick<Admission, "node" | "commitContract" | "commitInput" | "sourceBound" | "run" | "envelope">;
+type ReplayDeps = Parameters<typeof validateSettledCheckpoint>[0];
+
+function derivePermanentWriteKey(ports: Pick<AdmissionPorts, "systemOf">, input: ReplayBinding) {
   const { node, commitContract, commitInput, sourceBound, run } = input;
   const system = ports.systemOf(commitContract.id);
   const keyRaw: unknown = Reflect.apply(commitContract.writeSafety.idempotency.key, undefined, [commitInput]);
@@ -139,8 +141,13 @@ function derivePermanentWriteKey(ports: AdmissionPorts, input: Admission) {
       warningDigest: sourceBound.warningDigest,
       ...(repeatBindings.length === 0 ? {} : { protectedBindings: repeatBindings }),
       baselineEvidence: consent.map(({ writeIntentId, evidenceDigest }) => ({ writeIntentId, evidenceDigest })) });
-  if (occurrence !== undefined && sourceBound?.acknowledgment !== sourceBound?.warningDigest) {
-    throw new Error("confirmation-required: repeat acknowledgment is missing or stale");
+  if (occurrence !== undefined) {
+    if (commitContract.writeSafety.idempotency.repeat === "forbidden") {
+      throw new TaskError(commitContract.id, "capability-unavailable", "Rerun cannot repeat a one-time transaction. Check the original receipt.");
+    }
+    if (sourceBound?.acknowledgment !== sourceBound?.warningDigest) {
+      throw new Error("confirmation-required: repeat acknowledgment is missing or stale");
+    }
   }
   const key = occurrence === undefined ? naturalKey
     : IdempotencyKeySchema.parse(repeatOccurrenceKey(businessKeyDigest, occurrence.confirmationCommandId, String(node.id)));
@@ -150,7 +157,7 @@ function derivePermanentWriteKey(ports: AdmissionPorts, input: Admission) {
 
 type PermanentWriteKey = ReturnType<typeof derivePermanentWriteKey>;
 
-function assertOccurrenceConsent(deps: AdmissionDeps, input: Admission, identity: PermanentWriteKey): void {
+function assertOccurrenceConsent(deps: ReplayDeps, input: ReplayBinding, identity: PermanentWriteKey): void {
   const { sourceBound, envelope } = input;
   const { system, businessKeyDigest, key, consent, repeatBindings } = identity;
   const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest);
@@ -192,10 +199,25 @@ function refuseBlockingIntent(
   return decision;
 }
 
+export function validateReviewWrite(
+  authority: ReplayDeps["authority"], systemOf: AdmissionPorts["systemOf"], context: WriteSequencerContext,
+  stored: RunCheckpointRecord,
+): void {
+  const bound = bindRealTransaction(context);
+  const { envelope, commitContract, commitInput } = bound;
+  if (stored.runId !== envelope.runId || stored.nodeId !== context.node.id) throw new Error("Reference review checkpoint owner changed");
+  const input = { ...bound, sourceBound: envelope.sourceBound };
+  const identity = derivePermanentWriteKey({ systemOf }, input);
+  assertOccurrenceConsent({ authority }, input, identity);
+  validateSettledCheckpoint({ authority }, { context, commitContract, commitInput, stored, envelope, ...identity });
+}
+
 async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {
   const { context, commitContract, commitInput, envelope, recheck, absenceOperator } = input;
   const { system, key, keyDigest } = identity;
   let durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
+  if (durable?.status === "retryable" && policy.kind === "unprovable") throw new Error(policy.reason);
   let resolvedProbeAt: number | undefined;
   if (recheck !== undefined) {
     if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {
@@ -225,7 +247,7 @@ function assertProbeRepeatEvidence(input: Admission, identity: PermanentWriteKey
   const { commitContract } = input;
   const { repeatBindings, consent } = identity;
   const completion = commitContract.writeSafety.completion;
-  const proof = completion.proofSchema.parse(Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
+  const proof = parseMatchingProof(input, Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
   const evidenceDigest = repeatProofDigest({ schemaHash: deriveSchemaHash(completion.proofSchema, "output"),
     value: JsonValueSchema.parse(proof) }, repeatBindings);
   if (!consent?.some((warning) => warning.evidenceDigest === evidenceDigest)) {
@@ -279,7 +301,7 @@ function settleAlreadyDiscovered(
   }
   const completion = commitContract.writeSafety.completion;
   const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-  const proof = completion.proofSchema.parse(proofRaw);
+  const proof = parseMatchingProof(input, proofRaw);
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
   const now = IsoInstantSchema.parse(deps.clock.now().toISOString());

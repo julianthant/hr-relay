@@ -8,8 +8,10 @@ import { systemClock } from "../../src/rules/time/clock.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import type { ReadModel } from "../../src/backend/storage/sqlite/read-model/read-model.js";
 import type { DashboardReadLanes } from "../../src/backend/storage/sqlite/dashboard-read-host.js";
-import { KEYLESS_MODEL_TABLES, readKeylessRows } from "../../src/backend/storage/sqlite/read-model/model-entities.js";
+import { readKeylessRows } from "../../src/backend/storage/sqlite/read-model/model-entities.js";
 import { initializeKeylessWorkload, writeKeylessWorkload } from "./read-lanes-keyless-workload.js";
+
+const KEYLESS_MODEL_TABLES = ["notifications", "notification_states", "worker_pools", "worker_slots", "auth_leases"] as const;
 
 function keylessInvalidations(database: AuthorityDatabase, after: number) {
   return database.withAuthorityReadSnapshot(() => {

@@ -1,3 +1,4 @@
+import { useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, RotateCcw, Trash2 } from "lucide-react";
 import { cn } from "../../../lib/class-names.js";
@@ -98,6 +99,7 @@ export function OutcomeActionButton({
   omitKeys?: readonly string[];
 }) {
   const action = outcomeAction(actions);
+  const reason = useDashboardReadOnlyReason();
   if (!action || omitKeys?.includes(action.key)) return null;
 
   if (action.key === "open-gate") {
@@ -133,6 +135,7 @@ export function OutcomeActionButton({
         e.stopPropagation();
         void onAction(action, target);
       }}
+      disabled={action.kind === "command" && reason !== undefined}
       className={cn(intentPill(action.intent, "sm"), "font-sans", className)}
     >
       {action.label}
@@ -156,10 +159,12 @@ export function ConfirmCommandDialog({
   pending,
   onCancel,
   onConfirm,
+  restoreFocus,
 }: {
   pending: PendingCommand | null;
   onCancel: () => void;
   onConfirm: (pending: PendingCommand) => void;
+  restoreFocus: (event: Event, trigger: PendingCommand["triggerElement"]) => void;
 }) {
   const confirm = pending?.action.confirm;
   if (pending === null || confirm === undefined) return null;
@@ -177,12 +182,7 @@ export function ConfirmCommandDialog({
         : undefined)}
       confirmLabel={isDelete ? pending.action.label : confirm.confirmLabel}
       onConfirm={() => onConfirm(pending)}
-      onCloseAutoFocus={(e) => {
-        if (pending.triggerElement?.isConnected) {
-          e.preventDefault();
-          pending.triggerElement.focus();
-        }
-      }}
+      onCloseAutoFocus={event => restoreFocus(event, pending.triggerElement)}
     />
   );
 }

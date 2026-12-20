@@ -1,0 +1,27 @@
+import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
+import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+
+for (const viewport of DESKTOP_VIEWPORTS) {
+  test.describe(`workflow sidebar at ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport, scenario: "live-lifecycle" });
+
+    test("the collapsed sidebar marks the current workflow independently of keyboard focus", async ({ dashboard, failures, page }) => {
+      failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
+      await dashboard.open();
+      const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+      if (await collapse.isVisible()) await collapse.click();
+      await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+      const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup" });
+      const current = dashboard.workflows.locator('button[aria-current="page"]');
+      await expect(current).toHaveAccessibleName("Person Lookup");
+      await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
+      await dashboard.openWorkflow("Separations");
+      await page.keyboard.press("Shift+Tab");
+      await expect(lookup).toBeFocused();
+      await expect(lookup).toHaveCSS("content", "none", { pseudo: "before" });
+      await expect(current).toHaveAccessibleName("Separations");
+      await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
+      await expect(current).toHaveCSS("height", "14px", { pseudo: "before" });
+    });
+  });
+}

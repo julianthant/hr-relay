@@ -11,7 +11,7 @@ import {
   type AssistantControllerHistory, type Binding,
 } from './assistant-controller-state.js';
 import { createTurnQueue } from './assistant-turn-queue-model.js';
-import { choosePreference, stageAttachment, stopSession } from './assistant-controller-commands.js';
+import { choosePreference, controllerActions, stageAttachment, stopSession } from './assistant-controller-commands.js';
 import { controllerAction, type ProgressTimer } from './assistant-respond-model.js';
 import { accountPresentation, useAccountAccess, type AccountAccess } from './assistant-account-model.js';
 
@@ -19,7 +19,6 @@ const SESSION_POLL_MS = 500;
 const PROGRESS_POLL_MS = 500;
 const WATCH_POLL_MS = 15_000;
 const progressTimer: ProgressTimer = run => setTimeout(run, PROGRESS_POLL_MS);
-
 export function createAssistantController(client: AssistantQueries, initialBinding: Binding, history?: AssistantControllerHistory) {
   const ctx = createControllerContext(client, initialBinding, history);
   return Object.freeze({
@@ -41,7 +40,6 @@ export function createAssistantController(client: AssistantQueries, initialBindi
   });
 }
 type Controller = ReturnType<typeof createAssistantController>;
-
 const WATCH_LINES = { finished: 'Open the chat for the run.', failed: 'Open the chat for the run.', 'needs-you': 'It waits for you. Open the chat for the run.' } as const;
 const WATCH_TONES = { finished: 'success', failed: 'danger', 'needs-you': 'warning' } as const;
 export function watchToast({ id, state, title }: AssistantRunWatchEvent): Parameters<NonNullable<Binding["toast"]>>[0] {
@@ -68,11 +66,11 @@ function useControllerBinding(controller: Controller, controllers: Map<string, C
   }, [controller, controllers, binding, accountPort]);
 }
 
-function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>, history: AssistantHistory | undefined): void {
+function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>, history: AssistantHistory | undefined, writable: boolean): void {
   useEffect(() => () => {
-    if (controller.snapshot().turn.state === 'waiting') controller.action({ type: 'cancel' });
+    if (writable && controller.snapshot().turn.state === 'waiting') controller.action({ type: 'cancel' });
     else controller.abort();
-  }, [controller]);
+  }, [controller, writable]);
   useEffect(() => {
     if (history === undefined || !controller.snapshot().restored || controller.snapshot().turnQueue !== undefined) return;
     const request = new AbortController();
@@ -158,6 +156,9 @@ function useModelCatalog(client: AssistantQueries, readModels: boolean, accountA
   return models;
 }
 
+function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["snapshot"]>, writable: boolean): boolean {
+  return writable && state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
+}
 type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "preferenceChanged" | "toast" | "onNavigation"> & {
   shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean;
 }>;
@@ -165,7 +166,9 @@ type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "prefere
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
   const { subjectRef, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
   const access = useAccountAccess();
-  const { accountBinding, accountPort, readChecking } = access;
+  const { accountBinding, accountPort, readOnlyReason } = access;
+  const writable = readOnlyReason === undefined;
+  const liveHistory = writable ? history : undefined;
   const authorityKey = useMemo(() => ({
     authority, account: accountBinding, shellMounted, scope: commands?.scope, executor: commands?.executor, feedback: commands?.feedback,
   }), [authority, accountBinding, shellMounted, commands?.scope, commands?.executor, commands?.feedback]);
@@ -173,28 +176,24 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     [authorityKey, subjectRef, commands, preferenceChanged, toast, onNavigation]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   useControllerBinding(controller, controllers, binding, accountPort);
-  useControllerLifecycle(controller, controllers, history);
-  useRunWatch(history, toast);
+  useControllerLifecycle(controller, controllers, liveHistory, writable);
+  useRunWatch(liveHistory, toast);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
-  useSessionPolling(client, controller, history, sessionRunIds(state));
+  useSessionPolling(client, controller, liveHistory, sessionRunIds(state));
   const { turnQueue } = state;
-  const servedQueue = turnQueue !== undefined && client.assistantChangeTurn !== undefined;
+  const servedQueue = hasServedQueue(client, state, writable);
   useQueuePolling(controller, readModels, servedQueue, turnQueue?.activeId != null || (turnQueue?.items.length ?? 0) > 0);
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
   return {
-    state, canCompose: account.accountAvailable, models, authorityKey, stageAttachment: controller.stage, stop: controller.stop,
-    chooseModel: (preference: AssistantModelPreference) => readChecking() ? Promise.resolve() : controller.choose(preference),
+    state, canCompose: account.accountAvailable, models, authorityKey, ...controllerActions(controller, access),
     forgetSession: (id: string) => {
       controllers.get(id)?.retire();
       controllers.delete(id);
     },
-    onAction: (action: AssistantAction) => {
-      if (!readChecking() || action.type !== 'send' && action.type !== 'retry') controller.action(action);
-    },
     queue,
     ...account,
-    accountRetry: () => { void accountPort.refresh?.(); },
+    accountRetry: () => { if (writable) void accountPort.refresh?.(); },
   };
 }

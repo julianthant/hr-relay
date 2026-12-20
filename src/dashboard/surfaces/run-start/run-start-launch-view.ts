@@ -60,7 +60,7 @@ export function runStartDerived({ lifecycle, checks, preview, openRows, typedOcr
     input: { ...lifecycle, typedInputRef, preview },
     stepsView: { ...lifecycle, ...gates, openRows, manualRows: draft.manualRows, copiedOmissions: draft.copiedOmissions },
   });
-  const notice = launchNotice(lifecycle, gates, dialogView.planRefusal, readiness.spreadsheetsError);
+  const notice = launchNotice(lifecycle, gates, dialogView.planRefusal, readiness.spreadsheetsError) ?? (checks.readOnlyReason === undefined ? null : { sentence: checks.readOnlyReason });
   const primaryInput: RunDialogPrimaryInput = { gates: gates.gates, authority: lifecycle.authority(), planRequest, prepare: target => lifecycle.launchService.prepareFinal(target) };
   return { gates, dialogView, notice, primaryInput, spreadsheetsReading: readiness.spreadsheetsReading };
 }

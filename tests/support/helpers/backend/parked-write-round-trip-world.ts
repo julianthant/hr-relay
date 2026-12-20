@@ -1,3 +1,6 @@
+import type { GateSourceRuntime } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
+import { eligibilityRead, sourceBoundReadStores } from "../../fixtures/source-bound-read-fixtures.js";
+import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
@@ -16,7 +19,7 @@ import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/w
 import { createWriteSequencer, type WriteSequencerHooks } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { LOCAL_OPERATOR_ACTOR_ID, WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
-import { type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import {
@@ -36,7 +39,8 @@ interface RoundTrip {
   readonly kernel: CommandKernel;
   readonly enqueue: (runId?: string, attempt?: number) => void;
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
-  readonly resume: () => Promise<WorkerLoopReport>;
+  readonly resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport>;
+  readonly restart: () => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly spans: RecordingEmitter["events"];
 }
 
@@ -119,13 +123,27 @@ function fixtureResources() {
     roots.splice(0);
     if (failures.length > 0) throw new AggregateError(failures, "parked write fixture cleanup failed");
   }
-  return { roots, openDatabases, cleanup, open };
+  function reopen(database: AuthorityDatabase, clock: TestClock) {
+    const profile = profiles.get(database);
+    assert.ok(profile);
+    const successor = profile.renewAfterSessionChange(database, clock);
+    profiles.delete(database);
+    profiles.set(successor, profile);
+    openDatabases[openDatabases.indexOf(database)] = successor;
+    return successor;
+  }
+  return { roots, openDatabases, cleanup, open, reopen };
 }
 
 function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<ReturnType<typeof fixtureResources>["open"]>>,
-  resolutionDescriptor: AnyWorkflowDescriptor, resolutionHooks?: WriteSequencerHooks) {
+  resolutionDescriptor: AnyWorkflowDescriptor, resolutionHooks?: WriteSequencerHooks, commit?: Parameters<typeof buildWriteFixtureRegistry>[1]) {
   const world = createWriteFixtureWorld();
-  const stores = buildWriteFixtureRegistry(world);
+  const writes = buildWriteFixtureRegistry(world, commit);
+  const reads = sourceBoundReadStores(world, undefined, undefined, eligibilityRead);
+  const stores = descriptorRuntimeNodes(resolutionDescriptor).some(node => node.kind === "task" && node.uses === eligibilityRead)
+    ? defineTaskStoreRegistry([...reads.stores, ...writes.stores], {
+      scenarioIds: [...reads.corpus.scenarioIds, ...writes.corpus.scenarioIds], tasks: [...reads.corpus.tasks, ...writes.corpus.tasks],
+    }) : writes;
   const sessions = writeFixtureSessions(world);
   const scheduler = new ManualScheduler(clock);
   const ids = sequentialIdFactory("c");
@@ -159,7 +177,8 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
 
 function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
   executionDescriptor: typeof writeFixtureDescriptor) {
-  return () => runWorkerLoop({
+  return (gateSources?: GateSourceRuntime) => runWorkerLoop({
+      ...(gateSources && { gateSources }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
       workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
       workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
@@ -196,9 +215,10 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
 }
 
 export function createParkedWriteRoundTripTestWorld() {
-  const { roots, openDatabases, cleanup, open } = fixtureResources();
-  async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor): Promise<RoundTrip> {
-    const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks);
+  const { roots, openDatabases, cleanup, open, reopen } = fixtureResources();
+  async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor,
+    commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
+    const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
     const { profile, database, clock, active, world, kernel, recorded } = prepared;
     const enqueue = (runId?: string, attempt = 1) => {
       const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId }));
@@ -217,7 +237,11 @@ export function createParkedWriteRoundTripTestWorld() {
       return resume();
     };
     const resume = workerResume(prepared, executionDescriptor);
-    return { profile, database, clock, world, kernel, enqueue, park, resume, spans: recorded.events };
+    const restart = () => {
+      const successor = reopen(database, clock);
+      return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
+    };
+    return { profile, database, clock, world, kernel, enqueue, park, resume, restart, spans: recorded.events };
   }
 
   return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };

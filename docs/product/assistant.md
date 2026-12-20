@@ -29,7 +29,8 @@ The example uses sample data from `npm run dashboard -- --seeded`.
   [`src/backend/assistant/plugins/`](../../src/backend/assistant/plugins), one per area: runs,
   people, workflows, spreadsheets, notifications, sessions, settings and more.
 - A proposal is text until I answer it with a short, explicit yes. Relay reads that yes itself; a
-  model call can never count as one.
+  model call can never count as one. A dry-run proposal names the step where it stops and asks me
+  to start the dry run. A read-only run asks me to start the read.
 - Each row is claimed once and must still match the plan I reviewed. Relay checks that again at the
   moment the command is applied.
 - Starts and reruns go through the same planner as the Run dialog, as a dry run where the workflow

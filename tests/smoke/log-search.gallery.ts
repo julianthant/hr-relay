@@ -1,8 +1,52 @@
-/** Log search in real Chromium: the count is what is painted, one match is current, and moving to a match shows it. jsdom has no CSS.highlights. */
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import type { Page } from "@playwright/test";
 
-/** How many ranges are painted, and whether the current one is inside the log's visible box. */
+for (const viewport of DESKTOP_VIEWPORTS) {
+  test(`opening Logs shows the pending decision without focusing its actions at ${viewport.width}`, async ({ mount, page }) => {
+    await page.setViewportSize(viewport);
+    await mount("run-panel/decision/review-before-write");
+    const form = page.getByRole("form", { name: "Review before writing" });
+    await expect(form).toBeInViewport({ ratio: 1 });
+    await expect(form.getByRole("button", { name: "Confirm" })).toBeEnabled();
+    await expect(form.locator(":focus")).toHaveCount(0);
+    const logs = page.getByRole("region", { name: "Run logs", exact: true });
+    await logs.press("Home");
+    await expect.poll(() => logs.evaluate(node => node.scrollTop)).toBe(0);
+    await expect(form).not.toBeInViewport();
+    await page.getByRole("button", { name: "Jump to latest" }).click();
+    await expect(form).toBeInViewport({ ratio: 1 });
+  });
+}
+
+const writeFailures = [
+  ["not-attempted", "Read separation document", "The document did not finish loading.", "No write attempted", "Retry step"],
+  ["prepared", "File termination", "The date field could not be filled.", "Not submitted", "Correct date"],
+  ["attempting", "File termination", "UCPath disconnected before returning a result.", "Result unknown · do not submit again", null],
+  ["committed", "Verify termination", "The transaction page could not be opened.", "Submitted · do not submit again", "Mark as failed"],
+  ["verified", "Finalize Kuali document", "The comments field could not be found.", "UCPath termination already verified", "Mark as failed"],
+  ["unknown", "Verify termination", "No reliable submission result is available.", "Result unknown · do not submit again", null],
+] as const;
+
+for (const viewport of [...DESKTOP_VIEWPORTS, { width: 1440, height: 900 }]) {
+  for (const [state, title, reason, submission, action] of writeFailures) {
+    test(`opening Logs shows the ${state} write explanation at ${viewport.width}`, async ({ mount, page }) => {
+      await page.setViewportSize(viewport);
+      await mount(`run-panel/write/${state}`);
+      const card = page.getByRole("form", { name: title, exact: true });
+      await expect(card.getByRole("heading", { name: title })).toBeInViewport({ ratio: 1 });
+      await expect(card.getByText(`${reason} ${submission}`, { exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(card).not.toBeFocused();
+      await expect(card.locator(":focus")).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Cancel run" })).toBeVisible();
+      if (action) await expect(card.getByRole("button", { name: action, exact: true })).toBeVisible();
+      else await expect(card.getByRole("button", { name: "Confirm" })).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Retry step" })).toHaveCount(state === "not-attempted" ? 1 : 0);
+      await expect(page.locator('[data-decision-state="failed"]').getByRole("button", { name: /Enlarge screenshot captured at/ })).toHaveCount(3);
+    });
+  }
+}
+
 const painted = (page: Page) => page.evaluate(() => {
   const current = [...(CSS.highlights.get("log-match-current") ?? [])] as Range[];
   const box = current[0]?.getBoundingClientRect();
