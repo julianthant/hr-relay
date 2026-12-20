@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it, vi } from 'vitest';
+import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { useAssistantController, watchToast } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory, useAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { DashboardAccessContext } from '../../../../src/dashboard/state/client-context-model.js';
@@ -74,7 +75,10 @@ it('keeps History pending through rapid access recovery and rejects stale store 
     const historyReads = [Promise.resolve(list), revoked.promise, recovered.promise];
     const signals: (AbortSignal | undefined)[] = [];
     const conversation = vi.fn(server.client.assistantConversation.bind(server.client));
-    const client = { ...server.client, assistantHistoryWrite: writes, assistantConversation: conversation,
+    const assistantRespond = vi.fn<AssistantQueries['assistantRespond']>(async () => {
+      throw new Error('History recovery must not send a chat turn');
+    });
+    const client = { ...server.client, assistantRespond, assistantHistoryWrite: writes, assistantConversation: conversation,
       assistantModelPreference: async () => AssistantModelPreferenceViewSchema.parse({ profileId: server.profileId, epoch: 1, revision: 0,
         preference: { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } }),
       assistantHistory(signal?: AbortSignal) {
@@ -120,6 +124,7 @@ it('keeps History pending through rapid access recovery and rejects stale store 
     await act(async () => { await fresh.chats.create(); });
     assert.equal(writes.mock.calls.length, 1);
     assert.equal(writes.mock.calls[0]?.[1]?.aborted, false);
+    assert.equal(assistantRespond.mock.calls.length, 0);
   } finally {
     server.close();
   }
