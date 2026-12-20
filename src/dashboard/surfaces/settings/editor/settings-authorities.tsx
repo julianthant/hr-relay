@@ -36,7 +36,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
     {authority.rows.filter(row => row.name === "ucpathUserId" || row.name === "ucpathPassword").map(row => {
       const description = PROTECTED_DESCRIPTION[row.name] ?? row.purpose;
       return embedded
-        ? <ProtectedPencilRow key={row.name} editor={editor} name={row.name} label={row.name === "ucpathUserId" ? "Username" : "Password"} thing={UNIVERSITY_CREDENTIAL_LABELS[row.name] ?? row.label} description={description} />
+        ? <ProtectedPencilRow key={row.name} editor={editor} name={row.name} label={UNIVERSITY_CREDENTIAL_LABELS[row.name] ?? row.label} description={description} />
         : <ProtectedSettingField key={row.name} editor={editor} name={row.name} description={description} />;
     })}
   </FormGroup>

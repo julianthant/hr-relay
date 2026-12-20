@@ -1,7 +1,8 @@
 import { Pencil, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
-import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useContext, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { z } from "zod";
 import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
+import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import { useToasts } from "../../../ds/primitives/toast-model.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
@@ -46,6 +47,7 @@ function Group({ label, description, children }: { label: string; description?: 
 export function AccountSettings({ page, ucpath, credentialsNotice, credentialsReady, deleteAccount }: {
   page: AccountPage; credentialsReady?: boolean; ucpath: ReactNode; credentialsNotice?: ReactNode; deleteAccount: ReactNode }) {
   const { duoKeys, duoNotSetUp, onDuoSetup } = page;
+  const access = useContext(DashboardAccessContext);
   const [saved, setSaved] = useState<{ readonly base: string; readonly values: AccountValues } | undefined>();
   const base = JSON.stringify(page.values);
   const values = saved?.base === base ? saved.values : page.values;
@@ -79,14 +81,10 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
       }}><FormGroup label="Duo security keys">
         {duoNotSetUp ? <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo"
           description={credentialsReady === undefined ? undefined : credentialsReady ? "Not set up" : "Save your UCSD username and password first."}
-          value={onDuoSetup && credentialsReady !== undefined ? <FirstDuoSetup ready={credentialsReady} begin={onDuoSetup} /> : "Not set up"} /></div>
-          : <DuoSecurityKeys port={duoKeys} onSetup={onDuoSetup} />}
+          value={onDuoSetup && credentialsReady !== undefined ? <FirstDuoSetup key={access} ready={access === "installed" && credentialsReady} begin={onDuoSetup} /> : "Not set up"} /></div>
+          : <DuoSecurityKeys key={access} port={duoKeys} onSetup={onDuoSetup} />}
       </FormGroup></div>
     </BodySection>
-    {(values.name !== undefined || values.initials !== undefined) && <Group label="Personal details">
-      {details("Name", values.name, next => { const [firstName = "", ...rest] = next.split(/\s+/u); return { name: { firstName, lastName: rest.join(" ") } }; })}
-      {details("Initials", values.initials, initials => ({ initials }))}
-    </Group>}
     <Group label="Workflow configuration" description="Names workflows put on the forms they file.">
       {details("Timekeeper name", values.timekeeper, timekeeperName => ({ timekeeperName }), "profile.displayName")}
       {details("Timekeeper initials", values.timekeeperInitials, timekeeperInitials => ({ timekeeperInitials }), "profile.initials")}
@@ -100,6 +98,7 @@ function FirstDuoSetup({ ready, begin }: { ready: boolean; begin: NonNullable<Ac
   const [opening, setOpening] = useState(false);
   const [failure, setFailure] = useState<string>();
   const start = async (trigger: HTMLButtonElement) => {
+    if (!ready || opening) return;
     setFailure(undefined);
     setOpening(true);
     try { setFailure(await begin(() => trigger.isConnected)); }
@@ -112,61 +111,67 @@ function FirstDuoSetup({ ready, begin }: { ready: boolean; begin: NonNullable<Ac
 }
 
 type KeyDialog = { readonly owner: DuoKeysPort; readonly kind: DuoKeyChange["kind"]; readonly key: SecurityKey; readonly trigger: HTMLButtonElement };
-function DuoRowValue({ loaded, unavailable, failedRead, ready, setupRef, onSetup, onRetry }: {
+
+function DuoRowValue({ loaded, unavailable, failedRead, ready, setupRef, onSetup, onRetry, disabled }: {
   loaded: boolean; unavailable: boolean; failedRead: boolean; ready: boolean;
-  setupRef: RefObject<HTMLButtonElement | null>; onSetup: (() => void) | undefined; onRetry: () => void;
+  setupRef: RefObject<HTMLButtonElement | null>; onSetup: (() => void) | undefined; onRetry: () => void; disabled: boolean;
 }) {
   return <span className="inline-flex items-center justify-end gap-3">
     {loaded ? null
       : unavailable ? <span>Duo keys unavailable</span>
       : <span role="status" aria-label="Loading Duo security keys"><Skeleton className="h-3 w-16" /></span>}
-    {loaded && onSetup !== undefined && <IconButton ref={setupRef} label={ready ? "Set up again" : "Set up"} variant="ghost" size="sm"
+    {loaded && onSetup !== undefined && <IconButton ref={setupRef} label={ready ? "Set up again" : "Set up"} variant="ghost" size="sm" disabled={disabled}
       icon={ready ? <RefreshCw aria-hidden className={dsIcon.sm} /> : <Plus aria-hidden className={dsIcon.sm} />} onClick={onSetup} />}
     {failedRead && <IconButton label="Retry" variant="ghost" size="sm" icon={<RotateCw aria-hidden className={dsIcon.sm} />} onClick={onRetry} />}
   </span>;
 }
 
-function DuoKeyRow({ securityKey, onSelect }: { securityKey: SecurityKey; onSelect: (kind: DuoKeyChange["kind"], trigger: HTMLButtonElement) => void }) {
+function DuoKeyRow({ securityKey, onSelect, disabled }: { securityKey: SecurityKey; disabled: boolean; onSelect: (kind: DuoKeyChange["kind"], trigger: HTMLButtonElement) => void }) {
   const name = securityKey.name ?? `Key ${securityKey.shortId}`;
   const used = securityKey.lastUsedAt === undefined ? "" : ` · Last used ${formatInstantDate(securityKey.lastUsedAt)}`;
   return <ResultRow label={<span className="break-words">{name}</span>}
     description={`Added ${formatInstantDate(securityKey.addedAt)}${used}`}
     value={<span className="inline-flex items-center gap-2">
-      <IconButton label={`Rename ${name}`} variant="ghost" size="sm" icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={event => onSelect("rename", event.currentTarget)} />
-      <IconButton label={`Remove ${name}`} variant="ghost" size="sm" icon={<Trash2 aria-hidden className={dsIcon.sm} />} onClick={event => onSelect("remove", event.currentTarget)} />
+      <IconButton label={`Rename ${name}`} variant="ghost" size="sm" disabled={disabled} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={event => onSelect("rename", event.currentTarget)} />
+      <IconButton label={`Remove ${name}`} variant="ghost" size="sm" disabled={disabled} icon={<Trash2 aria-hidden className={dsIcon.sm} />} onClick={event => onSelect("remove", event.currentTarget)} />
     </span>} />;
 }
 
-function setupOpener(onSetup: (() => Promise<string | undefined>) | undefined, toast: ReturnType<typeof useToasts>["toast"]): (() => void) | undefined {
+function setupOpener(onSetup: AccountPage["onDuoSetup"], toast: ReturnType<typeof useToasts>["toast"], present: () => boolean): (() => void) | undefined {
   if (onSetup === undefined) return undefined;
   return () => {
-    void onSetup().then(failure => { if (failure !== undefined) toast({ tone: "danger", title: "Duo setup not opened", description: failure }); });
+    if (!present()) return;
+    void onSetup(present).then(failure => { if (present() && failure !== undefined) toast({ tone: "danger", title: "Duo setup not opened", description: failure }); });
   };
 }
 
-function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () => Promise<string | undefined> }) {
+function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: AccountPage["onDuoSetup"] }) {
   const { list, setList, currentOwner, refresh } = useDuoKeyList(port);
   const [selected, select] = useState<KeyDialog>();
+  const readOnly = useContext(DashboardAccessContext) !== "installed";
+  const row = useRef<HTMLDivElement>(null);
+  const present = () => !readOnly && row.current?.isConnected === true;
   const setup = useRef<HTMLButtonElement>(null);
   const { toast } = useToasts();
   const [pending, setPending] = useState<readonly PendingKey[]>([]);
   const queued = useRef<Promise<number>>(Promise.resolve(0));
   const state = list?.owner === port ? list : undefined;
   const snapshot = state?.state === "ready" ? state.snapshot : undefined;
-  const dialog = selected?.owner === port ? selected : undefined;
+  const dialog = !readOnly && selected?.owner === port ? selected : undefined;
   const saving = pending.filter(change => change.owner === port);
   const keys = withPending(snapshot?.keys ?? [], saving);
   const change = (next: PendingKey, shownRevision: number): void => {
     const before = saving.length > 0 ? queued.current : Promise.resolve(shownRevision);
     setPending(current => [...current, next]);
-    queued.current = before.then(revision => sendKeyChange(next, revision, { currentOwner, setList, refresh, toast })).finally(() => setPending(current => current.filter(item => item !== next)));
+    queued.current = before.then(revision => present() ? sendKeyChange(next, revision, { currentOwner, setList, refresh, toast }) : revision)
+      .finally(() => setPending(current => current.filter(item => item !== next)));
   };
-  const openSetup = setupOpener(onSetup, toast);
+  const openSetup = setupOpener(onSetup, toast, present);
   const failedRead = state?.state === "failed";
   return <>
-    <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
-      failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} />} /></div>
-    {port !== undefined && keys.map(key => <DuoKeyRow key={key.id} securityKey={key} onSelect={(kind, trigger) => select({ owner: port, kind, key, trigger })} />)}
+    <div ref={row} data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
+      failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} disabled={readOnly} />} /></div>
+    {port !== undefined && keys.map(key => <DuoKeyRow key={key.id} securityKey={key} disabled={readOnly} onSelect={(kind, trigger) => select({ owner: port, kind, key, trigger })} />)}
     {dialog !== undefined && snapshot !== undefined && <DuoKeyDialog active={dialog} close={() => select(current => current === dialog ? undefined : current)}
       focusFallback={() => setup.current?.focus({ preventScroll: true })} submit={name => change({ owner: dialog.owner, kind: dialog.kind, keyId: dialog.key.id, name }, snapshot.revision)} />}
   </>;

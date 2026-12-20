@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { PROFILE_ONBOARDING_STATE, type PublicProfileState } from "../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../client/index.js";
 import type { ChatGptAccountQueries } from "../client/queries/chatgpt-account-queries.js";
 import { createPersonPreferences, type PersonPreferencesOwner } from "../state/person-preferences-model.js";
+import { DashboardAccessContext } from "../state/client-context-model.js";
 import { useBootstrap } from "../state/use-bootstrap.js";
 import type { AccountPage } from "../surfaces/settings/account/account-settings.js";
 import { sameSessionAccount } from "../surfaces/settings/account/account-session.js";
@@ -83,7 +84,9 @@ export function useDashboardRouting({ profile }: DashboardSession): WorkspaceNav
 }
 
 export function useSessionPreferences({ client, active }: DashboardSession, preview: PersonPreferencesOwner | undefined): PersonPreferencesOwner {
-  const profileId = active?.profileId, epoch = active?.epoch, mode = active !== undefined ? "person" : "signed-out";
+  const access = useContext(DashboardAccessContext);
+  const profileId = active?.profileId, epoch = active?.epoch;
+  const mode = active === undefined ? "signed-out" : access === "installed" ? "person" : access;
   const request = useMemo(() => ({ client, profileId, epoch, mode } as const), [client, profileId, epoch, mode]);
   const preferences = useMemo(() => preview ?? createPersonPreferences(request.mode), [request, preview]);
   const previous = useRef(preferences);

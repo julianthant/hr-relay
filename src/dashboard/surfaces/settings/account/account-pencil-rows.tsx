@@ -1,6 +1,7 @@
 import { Pencil } from "lucide-react";
-import { useRef, useState, type ComponentType, type FormEvent } from "react";
+import { useContext, useRef, useState, type ComponentType, type FormEvent } from "react";
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, IconButton, Input, ResultRow } from "../../../ds/ui.js";
+import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 
 type Close = Readonly<{ close: () => void }>;
@@ -10,14 +11,16 @@ export function PencilRow<P extends object>({ label, description, shown, pencilL
   Form: ComponentType<P & Close>; formProps: P;
 }) {
   const [open, setOpen] = useState(false);
+  const readOnly = useContext(DashboardAccessContext) !== "installed";
+  if (readOnly && open) setOpen(false);
   const pencil = useRef<HTMLButtonElement>(null);
   const close = (): void => setOpen(false);
   return <>
     <ResultRow label={label} description={description} value={<span className="inline-flex items-center justify-end gap-3">
       <span className="text-ui-primary">{shown}</span>
-      <IconButton ref={pencil} type="button" label={pencilLabel} variant="ghost" size="sm" icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
+      <IconButton ref={pencil} type="button" label={pencilLabel} variant="ghost" size="sm" disabled={readOnly} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
     </span>} />
-    {open && <Dialog open onOpenChange={next => { if (!next) close(); }}>
+    {open && !readOnly && <Dialog open onOpenChange={next => { if (!next) close(); }}>
       <DialogContent size="sm" className="settings-edit-dialog" title={title} onCloseAutoFocus={event => {
         event.preventDefault();
         pencil.current?.focus({ preventScroll: true });

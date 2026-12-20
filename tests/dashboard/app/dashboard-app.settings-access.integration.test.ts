@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { afterEach, it, vi } from "vitest";
+import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
+import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.js";
+import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
+import type { DashboardEnvironment } from "../../../src/models/dashboard/environment.js";
+import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
+import { createFixtureBff } from "../../support/helpers/dashboard/served-fixtures/fixture-bff.js";
+import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
+import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
+
+const mounted = createDashboardAppMount();
+const INSTALLED = { kind: "installed", profile: "development" } as const;
+afterEach(async () => {
+  await mounted.dispose();
+  vi.restoreAllMocks();
+});
+
+async function openSettings(environment: () => Promise<DashboardEnvironment>) {
+  const { app } = createFixtureBff();
+  const effects: string[] = [];
+  const bootHistory: string[] = [];
+  const profileChanges: unknown[] = [];
+  let booting = true;
+  let allowInstalledEdit = false;
+  const popup = vi.spyOn(window, "open").mockImplementation(() => null);
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+    const path = new URL(url).pathname;
+    if (booting && path === "/api/v1/assistant/history" && init?.method === "POST") {
+      bootHistory.push(path);
+      return app.request(url, init);
+    }
+    const mutation = ["POST", "DELETE", "PATCH", "PUT"].includes(init?.method ?? "GET");
+    if (mutation || /secret|password|credentials|path-picker|sign-in/u.test(path)) {
+      effects.push(path);
+      if (allowInstalledEdit && path === "/api/v1/profile/account/details" && typeof init?.body === "string") {
+        profileChanges.push(JSON.parse(init.body));
+        return Response.json({ state: "changed", account: { name: "Synthetic Edited", initials: "SE", timekeeper: "Synthetic Edited", timekeeperInitials: "ST", lastSignedInAt: "2026-11-10T08:30:00-08:00" } });
+      }
+      return Response.json({ code: "FIXTURE_UNAVAILABLE" }, { status: 503 });
+    }
+    return app.request(url, init);
+  } });
+  const sampleClient = { ...client, environment, subscribeDay(input: Parameters<typeof client.subscribeDay>[0]) {
+    input.onDay(FIXTURE_DAY_WIRE);
+    input.onState({ state: "live" });
+    return { select() {}, close() {} };
+  } };
+  window.history.replaceState(null, "", "?settings=general");
+  await mounted.mountSurface(sampleClient, createElement(EnvironmentLabel, null, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION })));
+  await loadLazyPages();
+  await vi.waitFor(() => assert.ok(document.querySelector('[data-settings-path="preferences.preventSleepWhileRunning"]')));
+  assert.deepEqual(effects, [], "boot made no Settings or credential request");
+  assert.ok(bootHistory.every(path => path === "/api/v1/assistant/history"));
+  booting = false;
+  return { effects, popup, profileChanges, permitInstalledEdit: () => { allowInstalledEdit = true; } };
+}
+
+function settingsContent(): HTMLElement {
+  const content = document.querySelector<HTMLElement>("#dashboard-settings-content");
+  assert.ok(content);
+  return content;
+}
+
+function control(selector: string): HTMLElement {
+  const node = settingsContent().querySelector<HTMLElement>(selector);
+  assert.ok(node, selector);
+  return node;
+}
+
+function button(label: string): HTMLButtonElement {
+  const found = [...settingsContent().querySelectorAll("button")].find(node => node.getAttribute("aria-label") === label || node.textContent?.trim() === label);
+  assert.ok(found, label);
+  return found;
+}
+
+async function activate(node: HTMLElement) {
+  await act(async () => {
+    node.focus();
+    node.click();
+  });
+}
+
+async function openSection(section = "Account", target = '[aria-label="Edit timekeeper name"]') {
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search settings"]');
+  assert.ok(search);
+  await act(async () => {
+    search.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, section);
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await vi.waitFor(() => assert.ok(settingsContent().querySelector(target)));
+}
+
+it("keeps General and Account controls read-only from keyboard navigation in a sample", async () => {
+  const { effects, popup } = await openSettings(async () => ({ ...INSTALLED, scenario: "everyday" }));
+  assert.equal(settingsContent().textContent?.match(/Sample dashboard is read-only/gu)?.length, 1);
+  assert.equal(settingsContent().getAttribute("aria-describedby"), "settings-access-notice");
+  const fullAccess = control('[data-settings-path="assistant.fullAccess"] input');
+  assert.ok(fullAccess.matches(":disabled"));
+  assert.match(fullAccess.closest(".ds-switch-row")?.textContent ?? "", /Full access/u);
+  const machine = control('[data-settings-path="preferences.preventSleepWhileRunning"] input');
+  assert.ok(machine.matches(":disabled"));
+  const path = control('[data-settings-path="paths.downloadsDir"] button');
+  assert.ok(path.matches(":disabled"));
+  assert.ok(button("Connect").disabled);
+  await activate(machine);
+  await activate(path);
+  await activate(button("Connect"));
+  await openSection();
+  assert.match(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
+  for (const removed of ["Edit name", "Edit initials", "Edit username", "Change Relay password"]) {
+    assert.equal(settingsContent().querySelector(`[aria-label="${removed}"]`), null);
+  }
+  for (const label of ["Edit timekeeper name", "Edit timekeeper initials", "Edit UCSD username", "Edit UCSD password", "Set up again", "Rename Smoke security key", "Remove Smoke security key", "Erase Relay data"]) {
+    const action = button(label);
+    assert.ok(action.disabled, label);
+    await activate(action);
+  }
+  assert.ok(document.querySelector('[role="dialog"]') === null, "no account action dialog opens");
+  assert.ok(document.querySelector('input[type="password"]') === null, "no password input opens");
+  assert.deepEqual(effects, []);
+  assert.equal(popup.mock.calls.length, 0);
+});
+
+it("leaves settings locked until environment recovery admits installed actions", async () => {
+  const pending = Promise.withResolvers<DashboardEnvironment>();
+  let reads = 0;
+  const { effects, popup, profileChanges, permitInstalledEdit } = await openSettings(() => ++reads === 1 ? pending.promise : Promise.resolve(INSTALLED));
+  const machine = () => control('[data-settings-path="preferences.preventSleepWhileRunning"] input');
+  assert.ok(machine().matches(":disabled"));
+  assert.ok(button("Connect").disabled);
+  await openSection();
+  assert.ok(button("Edit timekeeper name").disabled);
+  assert.ok(button("Edit UCSD password").disabled);
+  await activate(button("Edit UCSD password"));
+  await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
+  const notice = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
+  assert.ok(notice);
+  assert.ok(button("Edit timekeeper name").disabled);
+  assert.ok(button("Erase Relay data").disabled);
+  assert.ok(document.querySelector('[role="dialog"]') === null, "no account action dialog opens");
+  assert.deepEqual(effects, []);
+  assert.equal(popup.mock.calls.length, 0);
+  const retry = notice.querySelector<HTMLButtonElement>("button");
+  assert.ok(retry);
+  await activate(retry);
+  await vi.waitFor(() => assert.ok(!button("Edit timekeeper name").disabled));
+  await openSection("General", '[data-settings-path="preferences.preventSleepWhileRunning"]');
+  assert.ok(!machine().matches(":disabled"));
+  assert.equal(button("Connect").disabled, false);
+  await openSection();
+  assert.equal(button("Edit timekeeper name").disabled, false);
+  await activate(button("Edit timekeeper name"));
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  const input = dialog.querySelector<HTMLInputElement>('input[aria-label="Timekeeper name"]');
+  assert.ok(input);
+  permitInstalledEdit();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "Synthetic Edited");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const save = [...dialog.querySelectorAll("button")].find(item => item.textContent === "Save");
+  assert.ok(save);
+  await activate(save);
+  await vi.waitFor(() => assert.match(settingsContent().textContent ?? "", /Synthetic Edited/u));
+  assert.deepEqual(effects, ["/api/v1/profile/account/details"]);
+  assert.deepEqual(profileChanges, [{ timekeeperName: "Synthetic Edited" }]);
+});

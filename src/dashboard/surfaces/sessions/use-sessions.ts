@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { createSessionPreviewPort } from "./session-preview-port.js";
 import { useSessionAddFeedback, useSessionPreviewCommands } from "./session-preview-command-model.js";
 import type { SessionCommandBinding, SessionPreviewCommandPort } from "./session-preview-contract.js";
 import { sessionsFromDay, sessionsUnavailable, type SessionsViewState } from "./sessions-view-model.js";
+import { DashboardAccessContext } from "../../state/client-context-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type SessionsHarness = (catalog: readonly WorkflowCatalogEntry[]) => Readonly<{ initial: SessionsViewState; port: SessionPreviewCommandPort }>;
@@ -29,6 +30,7 @@ function namedSessions(data: SessionsViewState, catalog: readonly WorkflowCatalo
 
 export function useSessions({ catalog, harness, binding }: { catalog: readonly WorkflowCatalogEntry[]; harness?: SessionsHarness; binding?: SessionCommandBinding }) {
   const { toast } = useToasts();
+  const access = useContext(DashboardAccessContext);
   const harnessed = useMemo(() => harness?.(catalog), [harness, catalog]);
   const { day, shownDay, stale } = useHeldDay(binding);
   const initial = useMemo((): SessionsViewState => {
@@ -36,14 +38,16 @@ export function useSessions({ catalog, harness, binding }: { catalog: readonly W
     if (binding === undefined) return sessionsUnavailable();
     if (shownDay !== undefined) {
       const sessions = sessionsFromDay(shownDay, catalog, binding.now());
-      return stale && sessions.state === "ready" ? { ...sessions, stale: true } : sessions;
+      if (sessions.state !== "ready") return sessions;
+      const readOnlyReason = access === "installed" ? undefined : access === "sample" ? "Sample dashboard is read-only." : "Dashboard environment is unavailable.";
+      return { ...sessions, ...(stale ? { stale: true } : {}), ...(readOnlyReason === undefined ? {} : { readOnlyReason }) };
     }
     return day?.state === "failed" ? sessionsUnavailable(day.error) : { state: "loading" };
-  }, [harnessed, binding, shownDay, stale, catalog, day]);
-  const current = useMemo(() => ({ binding, catalog }), [binding, catalog]);
+  }, [harnessed, binding, shownDay, stale, catalog, day, access]);
+  const current = useMemo(() => ({ binding: access === "installed" ? binding : undefined, catalog }), [binding, catalog, access]);
   const currentRef = useRef(current); currentRef.current = current;
   const servedPort = useMemo(() => createSessionPreviewPort(() => currentRef.current), []);
-  const scope = useMemo(() => ({ scope: binding?.scope, workflowId: binding?.workflowId }), [binding?.scope, binding?.workflowId]);
+  const scope = useMemo(() => ({ scope: binding?.scope, workflowId: binding?.workflowId, access }), [binding?.scope, binding?.workflowId, access]);
   const commands = useSessionPreviewCommands(initial, catalog, harnessed ? harnessed.port : servedPort, binding === undefined || harnessed ? undefined : { snapshot: binding.dayState.day, scope, actorId: binding.scope.actorId,
     onRefused: title => toast({ tone: "danger", title, duration: 6000 }) });
   useSessionAddFeedback(commands.operations.add);

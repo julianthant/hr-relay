@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
+import { DashboardAccessContext } from "../../../../../src/dashboard/state/client-context-model.js";
 import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { AccountSettings, type AccountPage } from "../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
 import type { DuoKeyChangeResult } from "../../../../../src/models/profiles/public-profile.js";
@@ -16,7 +17,7 @@ afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; 
 
 const values = { name: "Jordan Lee", initials: "JL", timekeeper: "Casey Morgan Park", timekeeperInitials: "CMP", lastSignedInAt: IsoInstantSchema.parse("2026-11-01T10:00:00.000Z") };
 const key = { id: "a".repeat(64), name: "Relay Work Key", shortId: "aB12cd34", addedAt: "2026-11-01T10:00:00.000Z" };
-async function mount(over: Partial<AccountPage>): Promise<void> {
+async function mount(over: Partial<AccountPage>, credentialsReady?: boolean) {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -24,7 +25,10 @@ async function mount(over: Partial<AccountPage>): Promise<void> {
     duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change: async () => { throw new Error("unexpected Duo key change"); } },
     details: async () => ({ state: "changed", account: values }),
     ...over };
-  await act(async () => root?.render(createElement(ToastProvider, { children: createElement(AccountSettings, { page, ucpath: null, deleteAccount: null }) })));
+  const render = (access: "installed" | "sample" | "unavailable") => act(async () => root?.render(createElement(DashboardAccessContext, { value: access },
+    createElement(ToastProvider, { children: createElement(AccountSettings, { page, credentialsReady, ucpath: null, deleteAccount: null }) }))));
+  await render("installed");
+  return render;
 }
 const button = (name: string) => document.body.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
 const duoRow = () => [...document.querySelectorAll(".ds-field-label")].find(node => node.textContent === "Duo")?.closest(".ds-result-row");
@@ -53,6 +57,30 @@ describe("Settings > Account Security group", () => {
     assert.equal(button("Set up"), null);
     assert.equal(button("Set up again"), null);
     assert.ok(button("Edit timekeeper initials"));
+  });
+
+  it("holds first Duo setup in sample or unavailable access and ignores an earlier Begin", async () => {
+    const pending = Promise.withResolvers<void>();
+    const begin = vi.fn(async (present?: () => boolean) => {
+      await pending.promise;
+      if (present?.()) return "Stale setup result";
+      return undefined;
+    });
+    const render = await mount({ duoNotSetUp: true, onDuoSetup: begin }, true);
+    const start = () => host?.querySelector<HTMLButtonElement>('[data-settings-path="security.duo"] button');
+    await act(async () => start()?.click());
+    assert.equal(begin.mock.calls.length, 1);
+    assert.equal(start()?.disabled, true);
+    for (const access of ["sample", "unavailable"] as const) {
+      await render(access);
+      assert.equal(start()?.textContent, "Set up Duo");
+      assert.equal(start()?.disabled, true);
+      await act(async () => start()?.click());
+    }
+    await render("installed");
+    await act(async () => pending.resolve());
+    assert.equal(begin.mock.calls.length, 1);
+    assert.doesNotMatch(text(), /Stale setup result/u);
   });
 
   it("offers Set up again as an icon with no status text", async () => {

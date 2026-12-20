@@ -32,6 +32,7 @@ type GateFacts = Readonly<{
   supportsDryRun: boolean;
   dryRun: boolean;
   checks: { state: RunChecksState };
+  installed: boolean;
   launchStages: ReturnType<typeof runStartStages>;
   currentStage: RunStartStage;
 }>;
@@ -114,7 +115,7 @@ export function runStartGates(facts: GateFacts) {
     next: adjacentRunStartStage(launchStages, currentStage, "next"), inputBlocked: blockedReason !== null || spreadsheets.checkPending,
     stepsBlocked: stepsBlockedReason !== null, optionsBlocked: pdfFields.optionsBlockedReason !== null,
     ...rerunGates,
-    checksBlocked: runChecksBlocked(checks.state),
+    checksBlocked: !facts.installed || runChecksBlocked(checks.state),
     path: launchStages.map(stage => stage.label),
     omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun ? { dryRun } : {}),
   };

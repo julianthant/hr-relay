@@ -93,7 +93,7 @@ The assistant's selected subject reference is the visible served run. The servic
 
 Exact Employee ID queries read schema-bound canonical Person Lookup inputs on single and delegated member runs, including queued rows without name checkpoints. They exclude protected subjects, operation parents and previews. The read scans every canonical page within the existing 10,000-row corpus bound, refuses incomplete or stale scans, and orders matching candidates newest first. Multiple candidates stay explicit; the five-row tool limit reports more results. Labels use workflow, retained run number when present, Employee ID, enqueue time and attempt only on the server; the model receives reference tokens. Protected selected rows keep the existing protected-subject label.
 
-Bootstrap projects the admitted person registry name as the actor label. Appearance uses that label with the existing person/epoch preference owner and claims saved state only after confirmed settings readback. Preference commands use `source: person-preferences`; the ordinary editor recovers only its own `settings-surface` attempts, so simultaneous preference saves cannot become ordinary editor retries.
+Bootstrap projects the admitted person registry name as the actor label. Appearance uses that label with the existing person/epoch preference owner and claims saved state only after confirmed settings readback. The typed environment response identifies a read-only sample by its scenario. Sample workflow selection stays local to the mounted dashboard. Other person preference changes are unavailable with a read-only explanation. Sample Sessions expose retained cards without scheduling idle refreshes or sending worker commands. An unavailable environment read has a bounded deadline and offers Retry. Worker actions, preference changes, ordinary and protected Settings saves, and account and connection actions require a successful environment read identifying an installed profile. General does not initiate connection checks while the environment is unavailable or a sample. Preference commands in installed profiles use `source: person-preferences`; the ordinary editor recovers only its own `settings-surface` attempts, so simultaneous preference saves cannot become ordinary editor retries.
 
 ## Static workflow source policy
 
@@ -607,6 +607,9 @@ uses the same Duo operations for the first key and replacement. After saving bot
 begin setup against the active workspace. A saved password does not establish a university session.
 The setup step `ready` means the key can be committed. Read profile state and the key list after
 commit or cancellation. A lost reply leaves the outcome uncertain until readback.
+After resume, only the current session for the same workspace can cancel an older first-key draft.
+It cannot continue or commit that draft. Resume settles an interrupted cancellation when safe.
+Start a new setup after checking the workspace and keys.
 
 Opening advances the session generation by the same rule as resume and ignores the password
 lockout. Concurrent reads join that opening. A proof from before it stays valid for the rest of the
@@ -665,12 +668,18 @@ timekeeper name and initials it captured.
 
 ### Workspace startup and legacy setup recovery
 
-An active workspace opens before Duo enrollment. Account details can omit names and initials.
-The dashboard never starts a new sign-up request.
+An active workspace opens before Duo enrollment. A headerless opening can show the seeded
+dashboard after the typed environment read confirms a sample. Installed openings require the
+profile credential. Settings keeps editing and Duo actions disabled until installed access is
+confirmed. Account shows UCSD credentials, Duo, and optional workflow timekeeper fields. Existing
+profile identity remains available for attribution. The dashboard never starts a new sign-up request.
 
 For a legacy draft, the dashboard retains the tab's draft credential for state reads and
-operation-scoped recovery requests. Closing a setup popup preserves the draft. Whole-draft
-cancellation returns signed-out after canonical custody and erasure proof.
+operation-scoped recovery. Duo start, confirm and cancel use the issued operation and attempt.
+Closing a setup popup preserves the draft. Whole-draft cancellation returns signed-out after
+canonical custody and erasure proof. Confirmed cancellation clears the cached startup refusal so
+the next uncredentialed read can open a workspace. Failed or uncertain cancellation retains the
+refusal. Duo completion and entering Ready leave publication for explicit Finish.
 
 The Ready Finish callback invokes `completeProfileOnboarding({operationId})`. Backend receipts for
 the security key, proved provider closure and explicit Finish precede

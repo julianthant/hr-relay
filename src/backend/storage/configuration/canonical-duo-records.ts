@@ -41,7 +41,7 @@ function duoPersistence({ read, readHead, admission, headPath, publish, publishR
     if (!operation?.first || operation.commit || discard !== (operation.abort !== undefined) || record.keyChanges?.length
       || record.credentials.some(row => row.scope.accountId !== accountId)
       || !discard && read("protected")?.revision !== operation.first.protectedRevision) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
-    return operation.first;
+    return { binding: operation.first, draft: operation.draft };
   }
   function publishHead(head: Head, key: Buffer, changes: Readonly<Partial<Pick<Head, "counters" | "retired" | "duoRemoval">>>, stage?: string): number {
     const { mac: _mac, ...priorBody } = head;

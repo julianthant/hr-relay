@@ -13,14 +13,14 @@ type AddContext = Readonly<{
 }>;
 
 export function requestControl(data: SessionsViewState, perform: Perform, target: string, action: SessionControl): void {
-  if (data.state === "ready" && data.stale) return;
+  if (data.state === "ready" && (data.stale || data.readOnlyReason !== undefined)) return;
   const worker = data.state === "ready" ? data.workers.find(item => item.id === target) : undefined;
   void perform({ id: crypto.randomUUID(), target, action, ...(worker?.authority === undefined ? {} : { authorityKey: sessionWorkerAuthorityKey(worker.authority) }) });
 }
 
 export function requestAdd(context: AddContext, workflow: string, count: number): void {
   const { data, catalog, operationsRef, ordinal, perform } = context;
-  if (data.state === "ready" && data.stale) return;
+  if (data.state === "ready" && (data.stale || data.readOnlyReason !== undefined)) return;
   if (!Number.isSafeInteger(count) || count < 1 || !catalog.some(item => item.id === workflow)) throw new Error("SESSION_ADD_INVALID");
   if (operationsRef.current.add?.state === "pending") return;
   const first = ordinal.current;

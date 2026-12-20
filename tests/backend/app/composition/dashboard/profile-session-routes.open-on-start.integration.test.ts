@@ -205,6 +205,43 @@ it("saves synthetic university credentials from Settings without a Relay identit
   }
 });
 
+it("opens a fresh workspace after authorized cancellation clears a cached draft refusal", async () => {
+  const f = await publicProfileShellFixture();
+  const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
+    backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  const origin = `http://127.0.0.1:${String(app.port)}`;
+  const post = (path: string, body: unknown, headers: HeaderValues = {}) => fetch(origin + "/api/v1/profile/" + path, {
+    method: "POST", headers: { origin, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
+  });
+  const read = async () => PublicProfileStateSchema.parse(await (await fetch(origin + statePath)).json());
+  try {
+    const signup = await post("sign-up", { ...login, firstName: "Fixture", lastName: "Operator", ucpathUsername: login.email, ucpathPassword: login.password });
+    const draft = PublicProfileStateSchema.parse(await signup.json()), credential = signup.headers.get("x-relay-session");
+    assert.ok(draft.state === "onboarding" && credential);
+    const before = f.machine.readProfileRegistry();
+    const operations = f.machine.machine.readProfileOperations();
+    const refusal = { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" };
+    assert.deepEqual(await read(), refusal);
+    assert.equal((await post("onboarding/cancel", { operationId: draft.operationId })).status, 409);
+    assert.deepEqual(await read(), refusal);
+    assert.deepEqual(f.machine.readProfileRegistry(), before);
+    assert.deepEqual(f.machine.machine.readProfileOperations(), operations);
+    const cancelled = await post("onboarding/cancel", { operationId: draft.operationId }, { "x-relay-session": credential });
+    assert.equal(cancelled.status, 200);
+    assert.deepEqual(await cancelled.json(), { state: "signed-out" });
+    assert.deepEqual(f.machine.machine.readProfileOperations(), []);
+    const opened = await read();
+    assert.ok(opened.state === "active" && opened.profileId !== draft.profileId);
+    assert.ok(opened.account);
+    assert.deepEqual(Object.keys(opened.account), ["lastSignedInAt"]);
+    assert.equal(f.machine.readProfileRegistry().profiles.length, 1);
+  } finally {
+    await app.stop();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 it("opens one empty workspace for concurrent cold reads and starts fresh after verified erase", async () => {
   const f = await publicProfileShellFixture();
   const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
@@ -221,6 +258,7 @@ it("opens one empty workspace for concurrent cold reads and starts fresh after v
     const state = PublicProfileStateSchema.parse(await first.json());
     assert.ok(state.state === "active", JSON.stringify(state));
     assert.equal(state.duoState, "not-set-up");
+    assert.ok(state.account);
     assert.deepEqual(Object.keys(state.account), ["lastSignedInAt"]);
     assert.deepEqual(await second.json(), state);
     assert.equal(f.machine.readProfileRegistry().profiles.length, 1);

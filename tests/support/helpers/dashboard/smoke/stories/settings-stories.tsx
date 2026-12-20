@@ -14,10 +14,10 @@ type RuntimeState = EditableSettingsWire["runtimeStatus"]["state"];
 type CredentialStore = EditableSettingsWire["protectedSettings"]["state"];
 type PlanUsage = Extract<ChatGptAccountSnapshot, { state: "connected" }>["planUsage"];
 type SearchState = "results" | "none" | "reading" | "unavailable";
-type DialogName = "edit-name" | "edit-name-refused"
+type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
   | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-refused";
 
-type AccountAction = "name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
+type AccountAction = "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
 type Notice = "restart-required" | "opened-for-check" | "setting-unavailable";
 
 interface Scene {
@@ -164,8 +164,8 @@ const still = async (page: Page): Promise<void> => {
 const refusedDetails: AccountStub = { details: { state: "refused", code: "PROFILE_NAME_REFUSED" } };
 const onAccount = (title: string, play: Scene["play"], ready: string, extra: Partial<Scene> = {}): Story => scene(title, { section: "account", ...(play === undefined ? {} : { play }), story: { ready }, ...extra });
 const DIALOG = {
-  "edit-name": onAccount("Editing the account name", click("Edit name"), '[role="dialog"]'),
-  "edit-name-refused": onAccount("A name change the server refused", then(click("Edit name"), type("Name", "Jordan Q Lee"), click("Save"), still), '[role="dialog"] [role="alert"], [role="dialog"] [data-slot="field-error"]', { host: { account: refusedDetails } }),
+  "edit-timekeeper-name": onAccount("Editing the timekeeper name", click("Edit timekeeper name"), '[role="dialog"]'),
+  "edit-timekeeper-name-refused": onAccount("A name change the server refused", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save"), still), '[role="dialog"] [role="alert"], [role="dialog"] [data-slot="field-error"]', { host: { account: refusedDetails } }),
   "edit-credential": onAccount("Editing the UCSD username", click("Edit UCSD username"), '[role="dialog"]'),
   "disconnect-chatgpt": scene("Asked to disconnect ChatGPT", { host: { chatGpt: { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" } }, play: click("Disconnect"), story: { ready: 'text="Disconnect ChatGPT?"' } }),
   "delete-account": onAccount("Asked to delete the account", click("Erase Relay data"), 'role=dialog[name="Erase Relay data"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
@@ -175,7 +175,7 @@ const DIALOG = {
 } satisfies Record<DialogName, Story>;
 
 const ACTION = {
-  "name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit name"), type("Name", "Jordan Q Lee"), click("Save")), 'text="Name not saved"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
+  "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")), 'text="Timekeeper name not saved"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
   "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Duo setup not opened/', { host: { account: { duo: "Couldn't open Duo setup." } } }),
   "duo-key-removed": onAccount("A security key removed", then(click("Remove Work security key"), click("Remove")), 'text="Security key removed"'),
   "duo-key-not-removed": onAccount("A security key removal that was refused", then(click("Remove Work security key"), click("Remove")), 'text="Security key not removed"', { host: { account: { duoChange: { state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" } } } }),
@@ -197,7 +197,7 @@ const DUO_KEYS = {
   unavailable: duoKeys("Duo security keys unavailable", "unavailable", 'text="Duo keys unavailable"'),
   "one-key": duoKeys("One Duo security key", WORK_KEY, 'text="Work security key"'),
   "several-keys": duoKeys("Several Duo security keys", [...WORK_KEY, { id: "b".repeat(64), shortId: "bC34de56", addedAt: "2026-09-02T12:00:00.000Z" }], 'text="Key bC34de56"'),
-  rename: duoKeys("Rename a Duo security key", WORK_KEY, 'text="Rename security key"', then(click("Rename Work security key"), type("Name", "Office security key"))),
+  rename: duoKeys("Rename a Duo security key", WORK_KEY, 'text="Rename security key"', then(click("Rename Work security key"), type("Timekeeper name", "Office security key"))),
   "confirm-removal": duoKeys("Confirm removal of a Duo security key", WORK_KEY, 'text="Remove security key?"', click("Remove Work security key")),
   "last-key-removed": duoKeys("The last Duo security key was removed", WORK_KEY, 'role=button[name="Set up"s]', then(click("Remove Work security key"), finishDuoRemoval)),
 } satisfies Record<DuoKeysStory, Story>;

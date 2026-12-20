@@ -130,7 +130,7 @@ describe("canonical notification producers", () => {
         f.clock.advanceWall(1000);
         failRun(f, seed, "REPEATED_TEST_FAILURE");
       }
-      const lanes = createComposedDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, lanes: ["navigation", "model"] });
+      const lanes = createComposedDashboardReadHost({ admission: syntheticStateRoot(f.root), database: f.db, clock: f.clock, start: "parallel", lanes: ["navigation", "model"] });
       try {
         const model = lanes.model;
         if (model === undefined) throw new Error("missing notification model");

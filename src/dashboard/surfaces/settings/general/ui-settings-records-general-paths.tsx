@@ -1,6 +1,7 @@
+import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { Form } from "@heroui/react";
 import { SavingMark } from "../editor/settings-controls.js";
-import { useRef,useState,type ReactNode } from "react";
+import { useContext,useRef,useState,type ReactNode } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
 import {BodySection,Button,DateInput,Dialog,DialogContent,DialogFooter,Field,FormGroup,Input,PageHeading,Select,Switch, Notice, ResultRow, FailureNotice } from "../../../ds/ui.js";
@@ -121,6 +122,8 @@ function CompactSettingsForm({ editor, appearance }: { editor: Editor; appearanc
 
 export function DeleteAccountControl({ presentation }: { presentation: DeleteAccountPresentation }) {
   const [confirming, setConfirming] = useState(false);
+  const readOnly = useContext(DashboardAccessContext) !== "installed";
+  if (readOnly && confirming) setConfirming(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const deleting = presentation.state === "deleting";
@@ -128,8 +131,8 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : presentation.state === "unavailable" ? "Not available right now." : undefined;
   return <BodySection title="Local data" description="Erase this workspace and open a blank dashboard."><FormGroup label="Account">
     <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined}>{note}</span>}
-      value={<Button ref={trigger} variant="danger" disabled={presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase Relay data"}</Button>} />
-    <Dialog open={confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
+      value={<Button ref={trigger} variant="danger" disabled={readOnly || presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase Relay data"}</Button>} />
+    <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent title="Erase Relay data" size="sm"
         description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. Relay will open a blank dashboard. You can’t undo this. Devices remain registered in Duo."
         onOpenAutoFocus={event => {
@@ -139,7 +142,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
         onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }}>
         <DialogFooter>
           <Button ref={cancel} variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button>
-          <Button variant="danger" onClick={() => { if (presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button>
+          <Button variant="danger" onClick={() => { if (!readOnly && presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

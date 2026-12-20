@@ -47,7 +47,7 @@ export function beginDuoReenrol(ctx: SessionContext, token: string): DuoReenrolS
     const session = requireSession(ctx, token);
     if ("state" in session) throw new ProfileSessionRefusedError(session.code);
     const open = reenrolmentFor(ctx, session.profileId);
-    if (open !== undefined) return reenrolState(ctx, requireReenrol(ctx, token, open.operationId, open.abort !== undefined).operation);
+    if (open !== undefined) return reenrolState(ctx, requireReenrol(ctx, token, open.operationId, open.abort ? "inspect" : "continue").operation);
     const row = ctx.registry.read().profiles.find(entry => entry.profileId === session.profileId);
     const operationId = randomUUID();
     const first = row?.registration.workspace && row.duoState === "not-set-up"
@@ -64,7 +64,7 @@ export function beginDuoReenrol(ctx: SessionContext, token: string): DuoReenrolS
 }
 
 export function readDuoReenrol(ctx: SessionContext, token: string, operationId: string): DuoReenrolState {
-  return withProfileLock(ctx.machineRoot, () => reenrolState(ctx, requireReenrol(ctx, token, operationId, true).operation));
+  return withProfileLock(ctx.machineRoot, () => reenrolState(ctx, requireReenrol(ctx, token, operationId, "inspect").operation));
 }
 
 export async function showDuoReenrolBrowser(ctx: SessionContext, token: string, operationId: string): Promise<DuoReenrolState> {
@@ -106,8 +106,8 @@ export async function cancelDuoReenrolAttempt(ctx: SessionContext, { token, oper
 }
 
 export async function cancelDuoReenrol(ctx: SessionContext, token: string, operationId: string): Promise<ActiveProfileSession> {
-  const { session } = requireReenrol(ctx, token, operationId, true);
-  await abandonDuoReenrol(ctx, operationId, () => requireReenrol(ctx, token, operationId, true).operation);
+  const { session } = requireReenrol(ctx, token, operationId, "cancel");
+  await abandonDuoReenrol(ctx, operationId, () => requireReenrol(ctx, token, operationId, "cancel").operation);
   return { state: "active", token, epoch: session.epoch, profileId: session.profileId };
 }
 

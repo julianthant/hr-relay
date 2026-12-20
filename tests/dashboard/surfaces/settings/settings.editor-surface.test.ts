@@ -200,13 +200,13 @@ describe("editable Settings surface", () => {
     const values = { name: "Synthetic Operator", initials: "SO", timekeeper: "Synthetic Operator", timekeeperInitials: "SO", lastSignedInAt: "2026-08-28T08:00:00-08:00" };
     const page = (username?: string) => ({ values: { ...values, ...(username === undefined ? {} : { username }) }, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) as never });
     let host = await mountSettingsPage(client, "account", { accountPage: page("relay.person@ucsd.edu") });
-    assert.doesNotMatch(host.textContent ?? "", /Usernamerelay\.person@ucsd\.edu/u);
-    assert.match(host.textContent ?? "", /Usernameucpath\.person@ucsd\.edu/u);
+    assert.doesNotMatch(host.textContent ?? "", /UCSD usernamerelay\.person@ucsd\.edu/u);
+    assert.match(host.textContent ?? "", /UCSD usernameucpath\.person@ucsd\.edu/u);
     assert.doesNotMatch(document.body.innerHTML, /saved-ucpath-secret/u);
     act(() => root?.unmount()); host.remove();
     host = await mountSettingsPage(client, "account", { accountPage: page() });
-    assert.doesNotMatch(host.textContent ?? "", /UsernameShown after your next sign-in/u);
-    assert.match(host.textContent ?? "", /Usernameucpath\.person@ucsd\.edu/u);
+    assert.doesNotMatch(host.textContent ?? "", /UCSD usernameShown after your next sign-in/u);
+    assert.match(host.textContent ?? "", /UCSD usernameucpath\.person@ucsd\.edu/u);
     assert.doesNotMatch(document.body.innerHTML, /saved-ucpath-secret/u);
   });
 

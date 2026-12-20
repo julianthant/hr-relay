@@ -52,8 +52,6 @@ const settle = () => act(async () => { await new Promise(resolve => setTimeout(r
 const text = () => document.body.textContent ?? "";
 
 const FIELDS = [
-  { row: "Name", pencil: "Edit name", title: "Edit name", value: "Jordan Lee" },
-  { row: "Initials", pencil: "Edit initials", title: "Edit initials", value: "JL" },
   { row: "Timekeeper name", pencil: "Edit timekeeper name", title: "Edit timekeeper name", value: "Casey Morgan Park" },
   { row: "Timekeeper initials", pencil: "Edit timekeeper initials", title: "Edit timekeeper initials", value: "CMP" },
 ] as const;
@@ -69,45 +67,41 @@ describe("Settings > Account details rows", () => {
     dialogButton("Save");
   });
 
-  it("saves a new name as first and last name, closes the dialog and shows the served account", async () => {
-    const sent: ProfileDetailsChangeRequest[] = [];
-    await mount(async request => { sent.push(request); return { state: "changed", account: account({ name: "Sam Rivera", initials: "SR" }) }; });
-    await click("Edit name");
-    await typeInto("Name", "Sam Rivera");
-    await press("Save");
-    await settle();
-    assert.deepEqual(sent, [{ name: { firstName: "Sam", lastName: "Rivera" } }]);
-    assert.equal(dialog() === null, true);
-    assert.match(text(), /NameSam Rivera/u);
-    assert.match(text(), /InitialsSR/u);
+  it("keeps stored identity off Account while showing workflow attribution fields", async () => {
+    await mount(async () => ({ state: "changed", account: account() }));
+    assert.equal(pencil("Edit name"), null);
+    assert.equal(pencil("Edit initials"), null);
+    assert.doesNotMatch(text(), /Jordan Lee|Personal details/u);
+    assert.match(text(), /Timekeeper nameCasey Morgan Park/u);
+    assert.match(text(), /Timekeeper initialsCMP/u);
   });
 
-  it("saves initials, timekeeper name and timekeeper initials with the writes the inline edit sent", async () => {
+  it("saves the workflow-specific timekeeper name and initials", async () => {
     const sent: ProfileDetailsChangeRequest[] = [];
     await mount(async request => { sent.push(request); return { state: "changed", account: account() }; });
-    for (const [pencilLabel, row, value] of [["Edit initials", "Initials", "JXL"], ["Edit timekeeper name", "Timekeeper name", "Alex Kim"], ["Edit timekeeper initials", "Timekeeper initials", "CP"]] as const) {
+    for (const [pencilLabel, row, value] of [["Edit timekeeper name", "Timekeeper name", "Alex Kim"], ["Edit timekeeper initials", "Timekeeper initials", "CP"]] as const) {
       await click(pencilLabel);
       await typeInto(row, value);
       await press("Save");
       await settle();
     }
-    assert.deepEqual(sent, [{ initials: "JXL" }, { timekeeperName: "Alex Kim" }, { timekeeperInitials: "CP" }]);
+    assert.deepEqual(sent, [{ timekeeperName: "Alex Kim" }, { timekeeperInitials: "CP" }]);
   });
 
   it("keeps Save off until the value is non-empty and changed, and sends nothing while it is off", async () => {
     const sent: unknown[] = [];
     await mount(async request => { sent.push(request); return { state: "changed", account: account() }; });
-    await click("Edit initials");
+    await click("Edit timekeeper initials");
     assert.equal(dialogButton("Save").disabled, true);
-    for (const value of ["  ", "JL", " JL "]) {
-      await typeInto("Initials", value);
+    for (const value of ["  ", "CMP", " CMP "]) {
+      await typeInto("Timekeeper initials", value);
       assert.equal(dialogButton("Save").disabled, true, `Save with "${value}"`);
     }
     await press("Save");
     await settle();
     assert.deepEqual(sent, []);
     assert.ok(dialog());
-    await typeInto("Initials", "JQ");
+    await typeInto("Timekeeper initials", "JQ");
     assert.equal(dialogButton("Save").disabled, false);
   });
 
@@ -128,30 +122,33 @@ describe("Settings > Account details rows", () => {
   it("closes the dialog once a retried value is saved", async () => {
     let result: ProfileDetailsChangeResult = { state: "refused", code: "PROFILE_INITIALS_REFUSED" };
     await mount(async () => result);
-    await click("Edit initials");
-    await typeInto("Initials", "!!");
+    await click("Edit timekeeper initials");
+    await typeInto("Timekeeper initials", "!!");
     await press("Save");
     await settle();
-    result = { state: "changed", account: account({ initials: "AB" }) };
-    await typeInto("Initials", "AB");
+    result = { state: "changed", account: account({ timekeeperInitials: "AB" }) };
+    await typeInto("Timekeeper initials", "AB");
     await press("Save");
     await settle();
     assert.equal(dialog() === null, true);
-    assert.match(text(), /InitialsAB/u);
+    assert.match(text(), /Timekeeper initialsAB/u);
   });
 
-  it("reads a lost reply back and shows the saved name with no message", async () => {
+  it("reads a lost reply back and shows the saved timekeeper name with no message", async () => {
     const reads: string[] = [];
-    await mount(async () => { throw new Error("offline"); }, async () => { reads.push("read"); return account({ name: "Sam Rivera" }); });
+    await mount(async () => { throw new Error("offline"); }, async () => {
+      reads.push("read");
+      return account({ timekeeper: "Sam Rivera" });
+    });
     await settle();
     reads.length = 0;
-    await click("Edit name");
-    await typeInto("Name", "Sam Rivera");
+    await click("Edit timekeeper name");
+    await typeInto("Timekeeper name", "Sam Rivera");
     await press("Save");
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     assert.equal(reads.length, 1);
     assert.equal(dialog() === null, true);
-    assert.match(text(), /NameSam Rivera/u);
+    assert.match(text(), /Timekeeper nameSam Rivera/u);
     assert.doesNotMatch(text(), /not saved|not confirmed/u);
   });
 
@@ -159,30 +156,30 @@ describe("Settings > Account details rows", () => {
     let reads = 0, aborts = 0;
     await mount(async () => { throw new Error("offline"); }, async (signal?: AbortSignal) => {
       reads++;
-      if (reads > 1) return account({ name: "Sam Rivera" });
+      if (reads > 1) return account({ timekeeper: "Sam Rivera" });
       signal?.addEventListener("abort", () => { aborts++; }, { once: true });
       return new Promise(() => undefined);
     });
-    await click("Edit name");
-    await typeInto("Name", "Sam Rivera");
+    await click("Edit timekeeper name");
+    await typeInto("Timekeeper name", "Sam Rivera");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       await press("Save");
       await act(async () => { await vi.advanceTimersByTimeAsync(3400); });
       assert.equal(aborts, 1);
-      assert.match(text(), /NameSam Rivera/u);
+      assert.match(text(), /Timekeeper nameSam Rivera/u);
       assert.equal(dialog() === null, true);
     } finally { vi.useRealTimers(); }
   });
 
-  it("reads a lost reply back and keeps the old name with one failure toast when the change did not land", async () => {
+  it("reads a lost reply back and keeps the old timekeeper name with one failure toast when the change did not land", async () => {
     await mount(async () => { throw new Error("offline"); }, async () => account());
-    await click("Edit name");
-    await typeInto("Name", "Sam Rivera");
+    await click("Edit timekeeper name");
+    await typeInto("Timekeeper name", "Sam Rivera");
     await press("Save");
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 2700)); });
-    assert.match(text(), /NameJordan Lee/u);
-    assert.equal(text().match(/Name not saved/gu)?.length, 1);
+    assert.match(text(), /Timekeeper nameCasey Morgan Park/u);
+    assert.equal(text().match(/Timekeeper name not saved/gu)?.length, 1);
     assert.doesNotMatch(text(), new RegExp(ERROR_CATALOG.COMMAND_OUTCOME_UNCERTAIN.text.slice(0, 30), "u"));
   });
 

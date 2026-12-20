@@ -1286,12 +1286,16 @@ Settings → Account starts a `duo-reenrol` operation beside the active session.
 workspace with Duo not yet set up needs both saved UCSD fields and an authenticated empty Duo
 record. The first operation binds its draft account to the current session generation and protected
 Settings revision. Changing that revision requires cancelling the draft and starting again.
-A missing credential file blocks enrollment. Replacement still needs a ready key or the receipt
+Relay accepts a revision-zero empty record only after authenticating the file. A missing or damaged
+file blocks enrollment. Replacement still needs a ready key or the receipt
 for removing the last key.
 
 The draft owner stages the proved security key. Workflows can use only the existing ready set.
 Commit checks the ceremony and confirmation. For a first key the authenticated intent also covers
-the operation, generation and protected revision. Relay publishes the key, marks the same workspace
+the operation, session generation, protected revision and a digest of the draft and its attempts.
+Only one completed attempt may follow closed retries. Its generation, account, browser scope and
+credential must match the staged key. Duplicate attempts and unresolved outcomes block publication.
+Relay publishes the key, marks the same workspace
 ready for Duo and then removes the journal. Stopped recovery checks the same proof before completing
 an interrupted publication. Cancellation leaves the workspace and its history intact.
 

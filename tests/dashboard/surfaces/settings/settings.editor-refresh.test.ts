@@ -67,13 +67,13 @@ it("keeps an explicit username Save visible and unsent until the held re-read la
     executeCommand: (request: unknown) => { writes.push(request); return Promise.reject(new Error("held")); } } as unknown as DashboardClient;
   function PencilProbe() {
     const editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) });
-    return createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "Username", thing: "UCPath username", description: "Login name." });
+    return createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "UCSD username", description: "Login name." });
   }
   const render = mountReopenable(client, () => createElement(PencilProbe));
   await render(true); await render(false); await render(true);
   await vi.waitFor(() => { assert.equal(calls, 2); });
   assert.ok(host);
-  await act(async () => (host?.querySelector('button[aria-label="Edit UCPath username"]') as HTMLButtonElement | null)?.click());
+  await act(async () => (host?.querySelector('button[aria-label="Edit UCSD username"]') as HTMLButtonElement | null)?.click());
   const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
   assert.ok(input);
   await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
@@ -103,15 +103,15 @@ it("keeps a refused username off the closed row and unsent when the Password edi
   function TwoRows() {
     const editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) });
     return createElement("div", null,
-      createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "Username", thing: "UCPath username", description: "Login name." }),
-      createElement(ProtectedPencilRow, { editor, name: "ucpathPassword", label: "Password", thing: "UCPath password", description: "Secret." }));
+      createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "UCSD username", description: "Login name." }),
+      createElement(ProtectedPencilRow, { editor, name: "ucpathPassword", label: "UCSD password", description: "Secret." }));
   }
   const render = mountReopenable(client, () => createElement(TwoRows));
   await render(true);
   const row = () => host?.querySelector('[data-settings-path="protected.ucpathUserId"]')?.textContent ?? "";
   const pencil = (label: string) => host?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-  await vi.waitFor(() => { assert.ok(pencil("Edit UCPath username")); });
-  await act(async () => pencil("Edit UCPath username")?.click());
+  await vi.waitFor(() => { assert.ok(pencil("Edit UCSD username")); });
+  await act(async () => pencil("Edit UCSD username")?.click());
   const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
   assert.ok(input);
   await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
@@ -121,7 +121,7 @@ it("keeps a refused username off the closed row and unsent when the Password edi
   await act(async () => overlayButton("Save").click());
   await vi.waitFor(() => { assert.equal(writes.length, 1); });
   await vi.waitFor(() => { assert.match(row(), new RegExp(String(stored))); });
-  await act(async () => pencil("Edit UCPath password")?.click());
+  await act(async () => pencil("Edit UCSD password")?.click());
   await act(async () => overlayButton("Cancel").click());
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 2000)); });
   assert.equal(writes.length, 1, "canceling Password sends no command");
