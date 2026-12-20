@@ -27,24 +27,46 @@ export function provedModelStep(input: { readonly withProvedSource: <Result>(rea
 
 export type QueueViewFactory = (history: Parameters<typeof createModelReplica>[0]["history"], stateRoot: string) => QueueView;
 
-export async function runModelLane(port: MessagePort, input: unknown, notifications?: NotificationView, queue?: QueueViewFactory): Promise<void> {
+function deferredQueue(load: (() => Promise<QueueViewFactory>) | undefined, history: Parameters<QueueViewFactory>[0], root: string, schedule: () => void) {
+  let render: QueueView | undefined;
+  let loading = false;
+  function open(request: ModelRequest) {
+    if (request.kind !== "model-open" || !request.key.startsWith("queue-day:") || load === undefined || loading || render !== undefined) return;
+    loading = true;
+    void load().then(factory => factory(history, root)).then(view => {
+      render = view;
+    }, (cause: unknown) => {
+      render = () => { throw new Error("dashboard-queue-view-load-failed", { cause }); };
+    }).finally(() => {
+      loading = false;
+      schedule();
+    });
+  }
+  const view: QueueView = input => {
+    if (render === undefined) throw new Error("dashboard-queue-view-unregistered");
+    return render(input);
+  };
+  return { open, view, loading: () => loading };
+}
+
+export async function runModelLane(port: MessagePort, input: unknown, notifications?: NotificationView, loadQueue?: () => Promise<QueueViewFactory>): Promise<void> {
   const { start, gate, activity } = LaneDataSchema.parse(input);
   if (gate.length !== laneGate.GATE_LENGTH || !(gate.buffer instanceof SharedArrayBuffer)) throw new Error("read-model-gate-invalid");
   const lane = admitReadLane(start);
   const { native, history } = openReadLane(lane, 250);
-  const send = (reply: LaneReply) => port.postMessage(reply);
   const outbox: ModelFrame[] = [];
   const runs = retainRunView({ native, history, start: lane.start }, schedule);
+  const queue = deferredQueue(loadQueue, history, lane.start.stateRoot, schedule);
   const model = createModelReplica({ closing: () => modelCloseRequested(activity),
     activity: phase => noteLaneActivity(activity, `read model ${phase}`), runView: runs.view, database: native, history, notifications,
-    ...(queue === undefined ? {} : { queueView: queue(history, lane.start.stateRoot) }), emit: frame => { outbox.push(frame); } });
-  const sendFrame = (frame: ModelFrame) => send({ kind: "model", frame });
+    queueView: queue.view, emit: frame => { outbox.push(frame); } });
+  const sendFrame = (frame: ModelFrame) => port.postMessage({ kind: "model", frame } satisfies LaneReply);
   const reading = laneGate.readingAt(laneGate.laneIndex("model"));
   let work: NodeJS.Immediate | undefined, closed = false, waiting = false;
   const leave = () => { Atomics.store(gate, reading, 0); Atomics.notify(gate, reading); };
   function step() {
     work = undefined;
-    if (closed || modelCloseRequested(activity)) return;
+    if (closed || queue.loading() || modelCloseRequested(activity)) return;
     Atomics.store(gate, reading, 1);
     if (Atomics.load(gate, laneGate.GATE_FLAG) !== 0) {
       leave();
@@ -70,9 +92,10 @@ export async function runModelLane(port: MessagePort, input: unknown, notificati
       noteLaneActivity(activity, "closed");
       return;
     }
+    queue.open(request);
     model.request(request);
     if (request.kind !== "model-touch") schedule();
   });
-  send({ kind: "ready" });
+  port.postMessage({ kind: "ready" } satisfies LaneReply);
   schedule();
 }

@@ -295,6 +295,6 @@ export function runReadLaneWorker(readModules: ReadonlyMap<string, () => Promise
   const { start, activity } = LaneDataSchema.parse(data);
   if (ReadLaneStartSchema.safeParse(start).data?.lane === "model") {
     noteLaneActivity(activity, "loading model-lane.js");
-    void Promise.all([import("./read-model/model-lane.js"), loadNotifications?.(), queue?.()]).then(([lane, views, factory]) => lane.runModelLane(port, data, views?.notificationView, factory));
+    void Promise.all([import("./read-model/model-lane.js"), loadNotifications?.()]).then(([lane, views]) => lane.runModelLane(port, data, views?.notificationView, queue));
   } else runReadLane(port, data, readModules, warm);
 }
