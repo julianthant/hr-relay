@@ -163,7 +163,7 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
       openPortal: () => step(() => client.openProfileDuoReenrolPortal(id)),
       start: method => step(() => client.startProfileDuoReenrol({ ...id, method })),
       confirmDuo: confirmation => step(() => client.confirmProfileDuoReenrol(confirmRequest(confirmation))),
-      resume: refused, submit: refused });
+      submit: refused });
   }, [client, current, finish, reenrolSwitch, setDraft, state, unavailable, scope]);
   return { port,
     begin(this: void): Promise<string | undefined> {

@@ -2,7 +2,10 @@
 
 How Relay opens, how it signs in to university systems, and how Fast Duo answers Duo prompts without a phone.
 
-## One sign-in
+## First-run setup
+
+One person uses each installation. In **Set up Relay**, I enter my first and last name and my
+UCPath username and password. I then enroll a Duo security key and open the dashboard.
 
 Relay opens my workspace when it starts, without asking for an email or password. My operating
 system login is the only gate. If more than one person is set up in the installation, Relay refuses
@@ -24,9 +27,9 @@ Duo lets an account add a security key as a sign-in method. Fast Duo makes Relay
 key. It has two parts: a browser extension that Relay loads into the Chromium sessions it owns,
 and a Duo signer in Relay's backend.
 
-![Once, at sign-up, I add a security key on my Duo device page and the Fast Duo extension answers the registration; the Duo signer in Relay's backend stores the new key in the encrypted credential store. At every sign-in after that, the Duo prompt asks for the security key, the extension catches the request in the page and forwards the public challenge to the Duo signer, and the signer returns a signed answer that the extension hands back to Duo.](../images/fast-duo.svg)
+![Once, at setup, I add a security key on my Duo device page and the Fast Duo extension answers the registration; the Duo signer in Relay's backend stores the new key in the encrypted credential store. At every sign-in after that, the Duo prompt asks for the security key, the extension catches the request in the page and forwards the public challenge to the Duo signer, and the signer returns a signed answer that the extension hands back to Duo.](../images/fast-duo.svg)
 
-**Enrollment happens once, during sign-up.**
+**Enrollment happens once, during setup.**
 
 1. Relay opens my Duo device page in a browser it owns. I am signed in as myself.
 2. I choose to add a security key. Duo asks the browser to register one.

@@ -1,16 +1,16 @@
 import { Pencil, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { z } from "zod";
 import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import { useToasts } from "../../../ds/primitives/toast-model.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import type { ProfileDetailsChangeRequestSchema, ProfileDetailsChangeResultSchema } from "../../../../models/profiles/public-profile.js";
-import { formatDayTime, formatInstantDate } from "../../../lib/date-format.js";
+import { formatInstantDate } from "../../../lib/date-format.js";
 import { readBack } from "../../../app/commands/command-readback.js";
 import { DuoKeyNameSchema, type DuoKeyChange } from "../../../../models/config/duo-credential-store.js";
 import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
-import { EditTextDialog, PencilRow, RelayLoginRows, type RelayLogin } from "./account-pencil-rows.js";
+import { EditTextDialog, PencilRow } from "./account-pencil-rows.js";
 import { sendKeyChange, useDuoKeyList, withPending, type DuoKeysPort, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
 
 export interface AccountValues {
@@ -22,7 +22,7 @@ export interface AccountValues {
   readonly lastSignedInAt: string;
   readonly username?: string | undefined;
 }
-export interface AccountPage { readonly values: AccountValues; readonly duoKeys?: DuoKeysPort; readonly onDuoSetup?: () => Promise<string | undefined>; readonly details: (request: ProfileDetailsChangeRequest) => Promise<ProfileDetailsChangeResult>; readonly readAccount?: (signal?: AbortSignal) => Promise<AccountValues | undefined>; readonly login: Omit<RelayLogin, "username"> }
+export interface AccountPage { readonly values: AccountValues; readonly duoKeys?: DuoKeysPort; readonly onDuoSetup?: () => Promise<string | undefined>; readonly details: (request: ProfileDetailsChangeRequest) => Promise<ProfileDetailsChangeResult>; readonly readAccount?: (signal?: AbortSignal) => Promise<AccountValues | undefined> }
 export type ProfileDetailsChangeRequest = z.infer<typeof ProfileDetailsChangeRequestSchema>;
 export type ProfileDetailsChangeResult = z.infer<typeof ProfileDetailsChangeResultSchema>;
 
@@ -37,19 +37,12 @@ function Group({ label, description, notice, children }: { label: string; descri
   return <BodySection title={label} description={description}>{notice !== undefined && <div className="my-[var(--ds-space-section)]">{notice}</div>}<FormGroup label={label}>{children}</FormGroup></BodySection>;
 }
 
-export function AccountSettings({ page, username, ucpath, credentialsNotice, deleteAccount }: { page: AccountPage; username: string | undefined; ucpath: ReactNode; credentialsNotice?: ReactNode; deleteAccount: ReactNode }) {
-  const { duoKeys, onDuoSetup, login } = page;
+export function AccountSettings({ page, ucpath, credentialsNotice, deleteAccount }: { page: AccountPage; ucpath: ReactNode; credentialsNotice?: ReactNode; deleteAccount: ReactNode }) {
+  const { duoKeys, onDuoSetup } = page;
   const [saved, setSaved] = useState<{ readonly base: string; readonly values: AccountValues } | undefined>();
   const base = JSON.stringify(page.values);
   const values = saved?.base === base ? saved.values : page.values;
   const { toast } = useToasts();
-  const [read, setRead] = useState<AccountValues | undefined>();
-  const readAccount = useRef(page.readAccount);
-  useEffect(() => {
-    let live = true;
-    void readAccount.current?.().then(account => { if (live) setRead(account); }, () => undefined);
-    return () => { live = false; };
-  }, []);
   const save = async (request: ProfileDetailsChangeRequest, title: string): Promise<string | undefined> => {
     let result: ProfileDetailsChangeResult;
     try { result = await page.details(request); } catch { result = { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" }; }
@@ -68,19 +61,17 @@ export function AccountSettings({ page, username, ucpath, credentialsNotice, del
     return settingsPath === undefined ? row : <div data-settings-path={settingsPath}>{row}</div>;
   };
   return <section className="settings-compact-page settings-account-page">
-    <PageHeading title="Account" description="Sign-in details and protected workflow configuration." />
-    <Group label="Relay account" description="How you sign in to Relay.">
+    <PageHeading title="Account" description="Your details, UCPath credentials and workflow settings." />
+    <Group label="Personal details">
       {details("Name", values.name, next => { const [firstName = "", ...rest] = next.split(/\s+/u); return { name: { firstName, lastName: rest.join(" ") } }; })}
-      <RelayLoginRows login={{ ...login, username: read === undefined ? username : read.username }} />
       {details("Initials", values.initials, initials => ({ initials }))}
-      <ResultRow label="Last signed in" value={<span className="text-ui-primary">{formatDayTime(values.lastSignedInAt)}</span>} />
     </Group>
     {ucpath}
     <Group label="Workflow configuration" description="Names workflows put on the forms they file." notice={credentialsNotice}>
       {details("Timekeeper name", values.timekeeper, timekeeperName => ({ timekeeperName }), "profile.displayName")}
       {details("Timekeeper initials", values.timekeeperInitials, timekeeperInitials => ({ timekeeperInitials }), "profile.initials")}
     </Group>
-    <Group label="Security" description="Duo security keys for signing in.">
+    <Group label="Security" description="Duo security keys for university sign-in.">
       <DuoSecurityKeys port={duoKeys} onSetup={onDuoSetup} />
     </Group>
     {deleteAccount}

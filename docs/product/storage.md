@@ -7,6 +7,11 @@ data folder. An installation holds one person, with their own database, browser 
 encrypted credentials. Relay opens that person when it starts, so my operating system login is what
 guards them. Two people who share a machine each use their own operating system user.
 
+During setup, Relay saves my name and UCPath credentials and enrolls a Duo security key.
+**Settings → Account → Erase Relay data** asks for confirmation before removing my local
+runs, history, settings, credentials and keys. Relay then returns to **Set up Relay**.
+Removing a local key does not remove the device from Duo.
+
 ## What one machine holds
 
 ![One machine has an installation registry and, for each person, their own database, files and encrypted credentials. The OS keychain holds the keys that unlock the credentials. The backup service copies each database every hour, on quit and before an upgrade, and verifies every copy. Startup can restore a missing or unusable database when it has proof of the source's writes.](../images/storage.svg)

@@ -42,60 +42,40 @@ function DuoMethodPill({ state }: { state: keyof typeof duoMethodLabels }) {
 
 const FIELDS: Readonly<Record<keyof OnboardingDetails, readonly [label: string, type: string, autoComplete: string]>> = {
   firstName: ["First name", "text", "given-name"], lastName: ["Last name", "text", "family-name"],
-  email: ["Work email", "email", "username"], password: ["Password", "password", "new-password"],
   ucpathUsername: ["UCPath username", "text", "off"], ucpathPassword: ["UCPath password", "password", "off"],
 };
 type CredentialProps = Readonly<{ form: CredentialForm; actions: ReturnType<typeof credentialActions>; submitting: boolean }>;
 
 function CredentialField({ name, form, actions, submitting }: CredentialProps & { name: keyof OnboardingDetails }) {
   const [label, type, autoComplete] = FIELDS[name];
-  const signup = form.formStep === "signup", email = type === "email";
   const shared = {
-    name, autoComplete: name === "password" && !signup ? "current-password" : autoComplete, maxLength: 160, required: true, disabled: submitting, value: form.details[name] ?? "", size: "lg" as const,
+    name, autoComplete, maxLength: name === "firstName" || name === "lastName" ? 64 : 160, required: true, disabled: submitting, value: form.details[name] ?? "", size: "lg" as const,
     onChange: (event: ChangeEvent<HTMLInputElement>) => actions.change(name, event.target.value),
     onBlur: () => actions.leave(name),
   };
-  return <Field label={label} error={form.errors[name]} description={signup && name === "password" ? "Use at least 8 characters" : undefined}>
+  return <Field label={label} error={form.errors[name]}>
     {type === "password" ? <SecretField {...shared} label={label} />
-      : <Input {...shared} type={type} spellCheck={email ? false : undefined} inputMode={email ? "email" : undefined} />}
+      : <Input {...shared} type={type} spellCheck={false} />}
   </Field>;
 }
 
-function submitLabel(signup: boolean, ucpath: boolean, submitting: boolean): string {
-  if (submitting) return signup ? "Creating profile…" : "Logging in…";
-  if (!signup) return "Log in";
-  return ucpath ? "Create profile" : "Continue";
-}
-
 type CredentialsStepProps = Omit<CredentialProps, "submitting"> & {
-  page: PageScope; problem: string | undefined; formRef: RefObject<HTMLFormElement | null>; onSwitch: (next: FormStep) => Promise<void>;
+  page: PageScope; problem: string | undefined; formRef: RefObject<HTMLFormElement | null>;
 };
 
-export function CredentialsStep({ page, problem, formRef, onSwitch, ...shared }: CredentialsStepProps) {
-  const { form, actions } = shared;
+export function CredentialsStep({ page, problem, formRef, ...shared }: CredentialsStepProps) {
+  const { actions } = shared;
   const { submitting } = page.submission;
   const field = (name: keyof OnboardingDetails) => <CredentialField name={name} {...shared} submitting={submitting} />;
-  const signup = form.formStep === "signup", ucpathStep = signup && form.ucpath;
-  const other = signup ? "login" : "signup";
-  const submit = <BusyButton className={ucpathStep ? undefined : "self-start"} type="submit" busy={submitting} disabled={submitting || page.port.unavailable}>
-    {submitLabel(signup, form.ucpath, submitting)}
-  </BusyButton>;
-  return <><form ref={formRef} className="auth-form" noValidate onSubmit={event => void actions.submit(event)}>
-    {ucpathStep && <>{field("ucpathUsername")}{field("ucpathPassword")}</>}
-    {!ucpathStep && <>{signup && <div className="name-row">{field("firstName")}{field("lastName")}</div>}{field("email")}{field("password")}</>}
+  return <form ref={formRef} className="auth-form" noValidate onSubmit={event => void actions.submit(event)}>
+    <div className="name-row">{field("firstName")}{field("lastName")}</div>
+    {field("ucpathUsername")}{field("ucpathPassword")}
     {problem && <FormError>{problem}</FormError>}
     <FormError>{page.messages.formError}</FormError>
-    {ucpathStep ? <footer className="actions">
-      <Button variant="ghost" size="lg" type="button" disabled={submitting} onClick={actions.back}>Back</Button>
-      {submit}
-    </footer> : submit}
-  </form><div className="switch-row">
-    <span>{signup ? "Already have a profile?" : "New to Relay?"}</span>
-    <a tabIndex={0} className="text-link" aria-disabled={submitting || undefined} href={`?onboarding=${other}`} onClick={event => {
-      event.preventDefault();
-      void onSwitch(other);
-    }}>{signup ? "Log in" : "Sign up"}</a>
-  </div></>;
+    <BusyButton className="self-start" type="submit" busy={submitting} disabled={submitting || page.port.unavailable}>
+      {submitting ? "Setting up…" : "Continue"}
+    </BusyButton>
+  </form>;
 }
 
 function openWindowTitle({ waiting, stillWaiting }: DuoWindow): string {
@@ -153,7 +133,7 @@ export function DuoStep(props: DuoStepProps) {
     {setupWindow && <DuoWindowState duo={duo} setup={setupWindow} keyAdded={keyAdded} />}
     <footer className="actions">
       <BusyButton variant="ghost" busy={cancelling} disabled={submission.submitting || submission.completionUnknown || !draft || port.unavailable}
-        onClick={event => cancellation.request("login", event.currentTarget)}>{cancelling ? "Cancelling…" : "Cancel sign-up"}</BusyButton>
+        onClick={event => cancellation.request("setup", event.currentTarget)}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>
       <DuoPrimaryButton {...props} />
     </footer>
   </>;
@@ -179,14 +159,14 @@ export function CancelSignupDialog({ cancellation: { open, trigger, target, dism
     onConfirm(target.next);
   };
   return <Dialog open={open} onOpenChange={next => { if (!next) dismiss(); }}>
-    <DialogContent size="sm" title="Cancel sign-up?"
+    <DialogContent size="sm" title="Cancel setup?"
       description="Your unfinished profile and entered credentials are removed from this computer. Devices already added stay in Duo." onCloseAutoFocus={event => {
         event.preventDefault();
         (trigger.current?.isConnected && !trigger.current.hasAttribute("disabled") ? trigger.current : heading.current)?.focus();
       }}>
       <DialogFooter>
         <Button variant="secondary" autoFocus onClick={dismiss}>Keep setting up</Button>
-        <Button variant="danger" onClick={confirm}>Cancel sign-up</Button>
+        <Button variant="danger" onClick={confirm}>Cancel setup</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

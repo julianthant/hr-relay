@@ -4,8 +4,8 @@ import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profil
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { authoritySentence, profileFailureSentence, signInSentence, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
-import { failedState, heldLogout } from "./onboarding-profile-state.js";
-import { clearedPasswords, type Cancellation, type CredentialForm, type FormStep, type OnboardingFocus, type SignInMessages, type Submission } from "./onboarding-page-model.js";
+import { failedState } from "./onboarding-profile-state.js";
+import { type Cancellation, type CredentialForm, type FormStep, type OnboardingFocus, type SignInMessages, type Submission } from "./onboarding-page-model.js";
 
 export type PageScope = Readonly<{ port: ServedOnboardingPort; onStep: (step: OnboardingStep) => void; onDashboard: () => void; messages: SignInMessages; submission: Submission }>;
 
@@ -52,40 +52,9 @@ export function sessionActions({ port, onStep, onDashboard, messages, submission
   };
 }
 
-function clearPasswords({ formStep, details, setForms }: CredentialForm, always: boolean) {
-  setForms(current => always || current[formStep] === details ? clearedPasswords(current, formStep) : current);
-}
-
-function applyResult({ onStep, onDashboard, messages }: PageScope, form: CredentialForm, focus: OnboardingFocus, result: PublicProfileState) {
-  const signup = form.formStep === "signup";
-  if (result.state === PROFILE_ONBOARDING_STATE) {
-    clearPasswords(form, true);
-    onStep(result.step);
-    return;
-  }
-  if (result.state === "signed-out") {
-    clearPasswords(form, false);
-    onStep("login");
-    return;
-  }
-  if (heldLogout(result)) return;
-  if (signup || result.state !== "active") {
-    messages.setLoginError(failedState(result) ? profileFailureSentence(result) : operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"));
-    if (!signup) {
-      clearPasswords(form, true);
-      focus.focusPassword.current = true;
-    }
-    return;
-  }
-  clearPasswords(form, false);
-  if (result.duoState === "ready") onDashboard();
-  else onStep("duo");
-}
-
 export function credentialActions(scope: PageScope, form: CredentialForm, focus: OnboardingFocus) {
   const { port, messages, submission } = scope;
-  const { formStep, details, errors, ucpath, setForms, setErrors, setUcpath } = form;
-  const signup = formStep === "signup";
+  const { details, errors, setDetails, setErrors } = form;
   const rejected = (next: OnboardingErrors): boolean => {
     setErrors(next);
     messages.clearError();
@@ -93,15 +62,11 @@ export function credentialActions(scope: PageScope, form: CredentialForm, focus:
     focus.form.current?.querySelector<HTMLInputElement>(`[name="${Object.keys(next)[0]}"]`)?.focus();
     return true;
   };
-  const check = (name: keyof OnboardingDetails, value: OnboardingDetails) => setErrors(current => ({ ...current, [name]: port.validate(formStep, value)[name] }));
+  const check = (name: keyof OnboardingDetails, value: OnboardingDetails) => setErrors(current => ({ ...current, [name]: port.validate(value)[name] }));
   return {
-    back: () => {
-      messages.clearError();
-      setUcpath(false);
-    },
     change: (name: keyof OnboardingDetails, value: string) => {
       const next = { ...details, [name]: value };
-      setForms(current => ({ ...current, [formStep]: next }));
+      setDetails(next);
       messages.clearError();
       if (errors[name]) check(name, next);
     },
@@ -109,18 +74,14 @@ export function credentialActions(scope: PageScope, form: CredentialForm, focus:
     submit: async (event: FormEvent<HTMLFormElement>): Promise<void> => {
       event.preventDefault();
       if (submission.busy.current || port.unavailable) return;
-      const next = port.validate(formStep, details);
-      if (signup && !ucpath) {
-        delete next.ucpathUsername;
-        delete next.ucpathPassword;
-        if (!rejected(next)) setUcpath(true);
-        return;
-      }
+      const next = port.validate(details);
       if (rejected(next)) return;
       await submission.run(async current => {
         try {
-          const result = await port.submit(formStep, details);
-          if (current()) applyResult(scope, form, focus, result);
+          const result = await port.submit(details);
+          if (!current()) return;
+          if (result.state === PROFILE_ONBOARDING_STATE) scope.onStep(result.step);
+          else messages.setLoginError(failedState(result) ? profileFailureSentence(result) : authoritySentence());
         } finally {
           if (current()) messages.setDismissed(undefined);
         }

@@ -23,8 +23,8 @@ async function mount(over: Partial<AccountPage>): Promise<void> {
   const page: AccountPage = { values, onDuoSetup: async () => undefined,
     duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change: async () => { throw new Error("unexpected Duo key change"); } },
     details: async () => ({ state: "changed", account: values }),
-    login: { changePassword: async () => ({ state: "changed" }), changeUsername: async () => ({ state: "changed" }) }, ...over };
-  await act(async () => root?.render(createElement(ToastProvider, { children: createElement(AccountSettings, { page, username: "jordan.lee@ucsd.edu", ucpath: null, deleteAccount: null }) })));
+    ...over };
+  await act(async () => root?.render(createElement(ToastProvider, { children: createElement(AccountSettings, { page, ucpath: null, deleteAccount: null }) })));
 }
 const button = (name: string) => document.body.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
 const duoRow = () => [...document.querySelectorAll(".ds-field-label")].find(node => node.textContent === "Duo")?.closest(".ds-result-row");
@@ -108,11 +108,11 @@ describe("Settings > Account Security group", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /Duo name unrecorded/u);
   });
 
-  it("puts the last sign-in date alone at the row edge", async () => {
+  it("omits local login details while keeping workflow configuration", async () => {
     await mount({});
-    const label = [...document.querySelectorAll(".ds-field-label")].find(node => node.textContent === "Last signed in");
-    const value = label?.closest(".ds-result-row")?.querySelector(".ds-result-row-value");
-    assert.ok(value); assert.equal(value.querySelectorAll("*").length, 1);
+    assert.doesNotMatch(document.body.textContent ?? "", /Last signed in|Relay username|Relay password|How you sign in/u);
+    assert.match(document.body.textContent ?? "", /Timekeeper initials/u);
+    assert.equal(document.querySelector('[aria-label="Edit username"]'), null);
   });
 
   it("cancels the stalled key read and recovers the lost removal reply", async () => {

@@ -1,7 +1,4 @@
-/** Settings surface stories: the page's read, its sections, the notices over them, search, the guarded exit, every save outcome,
- * the ChatGPT account, the Account page's edit dialogs, credentials and delete account. The real page runs on an in-page server
- * that answers the Settings reads and save commands. Settings' sidebar lists General, Account and Keyboard only (settings-model.ts);
- * Spreadsheets, Explorer and Analytics come back with dashboard-audit-fixes-04. */
+
 import type { Page } from "@playwright/test";
 import type { ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
@@ -17,10 +14,10 @@ type RuntimeState = EditableSettingsWire["runtimeStatus"]["state"];
 type CredentialStore = EditableSettingsWire["protectedSettings"]["state"];
 type PlanUsage = Extract<ChatGptAccountSnapshot, { state: "connected" }>["planUsage"];
 type SearchState = "results" | "none" | "reading" | "unavailable";
-type DialogName = "edit-name" | "edit-name-refused" | "edit-username" | "edit-username-refused" | "change-password" | "change-password-refused"
+type DialogName = "edit-name" | "edit-name-refused"
   | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-refused";
-/** What a press on the Account page comes back as, once the dialog or button has closed. */
-type AccountAction = "password-changed" | "password-not-confirmed" | "name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
+
+type AccountAction = "name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
 type Notice = "restart-required" | "opened-for-check" | "setting-unavailable";
 
 interface Scene {
@@ -31,7 +28,6 @@ interface Scene {
   readonly story?: Partial<Story>;
 }
 
-/** The page's own heading is the ready point unless the story says what it waits on. */
 function scene(title: string, input: Scene = {}): Story {
   return {
     title,
@@ -46,10 +42,10 @@ const click = (name: string | RegExp, exact = true) => async (page: Page): Promi
   await page.getByRole("button", { name, exact }).first().click();
 };
 const then = (...steps: readonly ((page: Page) => Promise<void>)[]) => async (page: Page): Promise<void> => { for (const step of steps) await step(page); };
-/** Waits for the editable settings to arrive: the General page's failures switch is on screen. */
+
 const WINDOW = '[data-settings-path="preferences.notifications.failures"] [role="switch"]';
 const loaded = async (page: Page): Promise<void> => { await page.locator(WINDOW).waitFor(); };
-/** The immediate-save edit every save story makes: the failures switch starts on, so one press is a change. */
+
 const chooseWindow = async (page: Page): Promise<void> => {
   await loaded(page);
   await page.locator(WINDOW).click();
@@ -62,7 +58,6 @@ const LOAD = {
   loaded: scene("General, every setting read", { play: loaded }),
 } satisfies Record<EditableSettingsState["state"], Story>;
 
-/** The edit every refresh story makes: the Job end date typed into while the re-read is held. */
 const JOB_END = 'text="Job end date"';
 const editDuringReread = async (page: Page): Promise<void> => {
   const month = page.getByRole("spinbutton", { name: /^month, Job end date/ }).first();
@@ -88,7 +83,6 @@ const SECTION = {
   keyboard: scene("Keyboard page", { section: "keyboard", story: { ready: 'text="Reset all to defaults"' } }),
 } satisfies Record<Section, Story>;
 
-// "empty" needs a sidebar with no entries; the page always lists General, Account and Keyboard, so no person can reach it.
 const RESOLUTION = {
   open: scene("A section that exists", { play: loaded }),
   unknown: scene("A link to a section that does not exist opens General", { section: "nowhere", play: loaded }),
@@ -104,7 +98,6 @@ const CREDENTIALS = {
   unknown: scene("Account with the credential store unavailable", { section: "account", server: { credentials: "unavailable" }, story: { ready: 'text=/Credentials unavailable/' } }),
 } satisfies Record<CredentialStore, Story>;
 
-/** Combinations a person meets on the Account page's credential rows. */
 type CredentialCombo = "none-saved";
 const CREDENTIAL_COMBO = {
   "none-saved": scene("Account with no UCPath sign-in saved", { section: "account", server: { credentials: "empty" }, story: { ready: 'text="Not set"' } }),
@@ -120,7 +113,6 @@ const SAVE = {
   unconfirmed: saveStory("A save whose answer was lost", { save: "lost" }, 'text=/Settings weren.t saved/'),
 } satisfies Record<SettingsSaveState["state"], Story>;
 
-/** Saves that land with something to say. */
 type SaveCombo = "replayed" | "restart-required";
 const SAVE_COMBO = {
   replayed: saveStory("A save that was already saved", { save: "replayed" }, 'text=/Already saved /'),
@@ -149,14 +141,13 @@ const PLAN = {
 const deleting = (title: string, deleteAccount: DeleteAccountPresentation, ready: string): Story =>
   scene(title, { section: "account", host: { deleteAccount }, story: { ready } });
 const DELETE = {
-  unavailable: deleting("Delete account not available", { state: "unavailable" }, 'text="Not available right now."'),
-  ready: deleting("Delete account ready", { state: "ready", onConfirm: () => undefined }, 'button:has-text("Delete")'),
-  deleting: deleting("Account being deleted", { state: "deleting" }, 'text="Deleting your account…"'),
+  unavailable: deleting("Erase Relay data not available", { state: "unavailable" }, 'text="Not available right now."'),
+  ready: deleting("Erase Relay data ready", { state: "ready", onConfirm: () => undefined }, 'button:has-text("Erase Relay data")'),
+  deleting: deleting("Erasing Relay data", { state: "deleting" }, 'text="Erasing Relay data…"'),
   refused: deleting("Account deletion refused", { state: "refused", message: "Couldn't delete your account." }, 'text="Couldn\'t delete your account."'),
   uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Couldn't confirm the deletion. Reopen Relay to check." }, 'text="Couldn\'t confirm the deletion. Reopen Relay to check."'),
 } satisfies Record<DeleteAccountPresentation["state"], Story>;
 
-/** Typing leaves focus in the search box; a click on the sidebar title puts the keyboard walk back at the top of the page, as a user's Tab would start. */
 const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByRole("heading", { name: "Settings", exact: true }).click(); });
 const SEARCH = {
   results: scene("Search with matching settings", { play: then(loaded, find("browser")), story: { ready: '[role="status"]:has-text("found")' } }),
@@ -165,33 +156,24 @@ const SEARCH = {
   unavailable: scene("Search after settings could not be read", { server: { read: "fail" }, play: find("zzzz"), story: { ready: 'text="Settings fields unavailable"' } }),
 } satisfies Record<SearchState, Story>;
 
-/** The Save just pressed is still under the pointer, which fills it in its hover color; move the pointer off it and let the fill settle, so the story is measured at the accent. */
 const still = async (page: Page): Promise<void> => {
   await page.mouse.move(1, 1);
   await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined))));
 };
 const refusedDetails: AccountStub = { details: { state: "refused", code: "PROFILE_NAME_REFUSED" } };
-const refusedLogin: AccountStub = { login: { state: "refused", code: "PROFILE_CURRENT_PASSWORD_REFUSED" } };
 const onAccount = (title: string, play: Scene["play"], ready: string, extra: Partial<Scene> = {}): Story => scene(title, { section: "account", ...(play === undefined ? {} : { play }), story: { ready }, ...extra });
 const DIALOG = {
   "edit-name": onAccount("Editing the account name", click("Edit name"), '[role="dialog"]'),
   "edit-name-refused": onAccount("A name change the server refused", then(click("Edit name"), type("Name", "Jordan Q Lee"), click("Save"), still), '[role="dialog"] [role="alert"], [role="dialog"] [data-slot="field-error"]', { host: { account: refusedDetails } }),
-  "edit-username": onAccount("Editing the Relay username", click("Edit username"), '[role="dialog"]'),
-  "edit-username-refused": onAccount("A username change with the wrong password", then(click("Edit username"), type("Current password", "wrong"), type("New username", "jordan@ucsd.edu"), click("Save"), still), '[role="dialog"] [role="alert"], [role="dialog"] [data-slot="field-error"]', { host: { account: refusedLogin } }),
-  "change-password": onAccount("Changing the Relay password", click("Change Relay password"), '[role="dialog"]'),
-  "change-password-refused": onAccount("A password change with the wrong password", then(click("Change Relay password"), type("Current password", "wrong"), type("New password", "a-new-password"), type("Confirm new password", "a-new-password"), click("Save"), still), '[role="dialog"] [role="alert"], [role="dialog"] [data-slot="field-error"]', { host: { account: refusedLogin } }),
   "edit-credential": onAccount("Editing the UCPath username", click("Edit UCPath username"), '[role="dialog"]'),
   "disconnect-chatgpt": scene("Asked to disconnect ChatGPT", { host: { chatGpt: { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" } }, play: click("Disconnect"), story: { ready: 'text="Disconnect ChatGPT?"' } }),
-  "delete-account": onAccount("Asked to delete the account", click("Delete"), 'role=dialog[name="Delete Account"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
+  "delete-account": onAccount("Asked to delete the account", click("Erase Relay data"), 'role=dialog[name="Erase Relay data"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
   "discard-changes": scene("Asked to discard unsaved changes", { server: { save: "never" }, play: then(chooseWindow, click("Close settings")), story: { ready: 'text="Discard changes?"' } }),
   "edit-shortcut": scene("Editing a keyboard shortcut", { section: "keyboard", play: click(/^Edit .* shortcut 1$/u, false), story: { ready: 'text="Edit shortcut"' } }),
   "edit-shortcut-refused": scene("A shortcut the page refused", { section: "keyboard", play: then(click(/^Edit .* shortcut 1$/u, false), async page => { await page.getByLabel("Shortcut keys").press("r"); }, click("Save")), story: { ready: 'text="Edit shortcut"' } }),
 } satisfies Record<DialogName, Story>;
 
-const fillPassword = then(click("Change Relay password"), type("Current password", "current-password"), type("New password", "a-new-password"), type("Confirm new password", "a-new-password"), click("Save"));
 const ACTION = {
-  "password-changed": onAccount("The Relay password changed", fillPassword, 'text="Relay password changed"'),
-  "password-not-confirmed": onAccount("A password change whose answer was lost", fillPassword, 'text="Relay password change not confirmed"', { host: { account: { login: { state: "unknown", code: "PROFILE_LOGIN_CHANGE_UNKNOWN" } } } }),
   "name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit name"), type("Name", "Jordan Q Lee"), click("Save")), 'text="Name not saved"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
   "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Duo setup not opened/', { host: { account: { duo: "Couldn't open Duo setup." } } }),
   "duo-key-removed": onAccount("A security key removed", then(click("Remove Work security key"), click("Remove")), 'text="Security key removed"'),
@@ -232,7 +214,6 @@ const PERMISSION = {
     story: { ready: `${FULL_ACCESS} input:checked:enabled` } }),
 } satisfies Record<"off" | "on", Story>;
 
-/** The Account page when its settings read fails: the credential recovery notice, with one sentence of guidance. */
 const CREDENTIAL_RECOVERY = {
   "read-failed": scene("Credentials that could not be read", { section: "credentials", server: { read: "fail" }, story: { ready: 'text="Credentials unavailable; reopen Settings to try again."' } }),
 } satisfies Record<"read-failed", Story>;

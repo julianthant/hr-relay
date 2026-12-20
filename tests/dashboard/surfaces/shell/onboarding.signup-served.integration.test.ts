@@ -16,11 +16,10 @@ import { syntheticOnboardingDuo } from "../../../support/helpers/admission-fixtu
 import { publicProfileShellFixture } from "../../../support/helpers/backend/public-profile-shell.js";
 
 
-it("signs up through the real form with both pairs, stores the UCPath pair and signs in with the Relay pair only", async () => {
+it("sets up through the real form, stores only UCPath credentials and opens the workspace on a fresh read", async () => {
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
-  // The backend runs in the node environment; the form gets a DOM only for this test, set up before React loads.
-  const jsdom = "jsdom"; // a variable specifier: jsdom ships no types
+  const jsdom = "jsdom";
   const { JSDOM } = await import(jsdom) as { JSDOM: new (html: string, options: { url: string }) => { window: object } };
   const dom = new JSDOM("<!doctype html><body></body>", { url: "http://localhost/" });
   const { keys, originals } = populateGlobal(globalThis, dom.window, { bindFunctions: true });
@@ -36,16 +35,16 @@ it("signs up through the real form with both pairs, stores the UCPath pair and s
     const states: PublicProfileState[] = [];
     const steps: OnboardingStep[] = [];
     const port = createServedOnboardingPort(client, state => { states.push(state); });
-    await act(async () => root.render(createElement(Onboarding, { step: "signup", onStep: step => steps.push(step), onDashboard: () => undefined, port })));
+    await act(async () => root.render(createElement(Onboarding, { step: "setup", onStep: step => steps.push(step), onDashboard: () => undefined, port })));
     const type = async (name: string, value: string) => {
       const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`); assert.ok(input, name);
       await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
     };
-    assert.ok(!host.querySelector('input[name="ucpathUsername"]'), "UCPath fields wait for step 2");
-    const relay = { email: "fixture@ucsd.edu", password: "relay-fixture-password" }, ucpath = { username: "ucpath-sso@ucsd.edu", password: "ucpath-fixture-password" };
-    await type("firstName", "Fixture"); await type("lastName", "Operator"); await type("email", relay.email); await type("password", relay.password);
-    await act(async () => { host.querySelector<HTMLFormElement>("form")?.requestSubmit(); });
-    assert.equal(host.querySelector("h1")?.textContent, "UCPath login");
+    assert.ok(host.querySelector('input[name="ucpathUsername"]'), "UCPath fields appear on the first step");
+    const ucpath = { username: "ucpath-sso@ucsd.edu", password: "ucpath-fixture-password" };
+    await type("firstName", "Fixture"); await type("lastName", "Operator");
+    assert.equal(host.querySelector("h1")?.textContent, "Set up Relay");
+    assert.deepEqual([...host.querySelectorAll("input")].map(input => input.name), ["firstName", "lastName", "ucpathUsername", "ucpathPassword"]);
     await act(async () => { host.querySelector<HTMLFormElement>("form")?.requestSubmit(); });
     assert.deepEqual(steps, [], "UCPath fields are required");
     assert.ok(host.querySelector('input[name="ucpathUsername"][aria-invalid="true"]') ?? host.textContent?.includes("Enter your UCPath username."));
@@ -58,9 +57,7 @@ it("signs up through the real form with both pairs, stores the UCPath pair and s
     assert.ok(confirmed.state === "onboarding" && confirmed.step === "ready");
     const active = await client.completeProfileOnboarding({ operationId: draft.operationId }); assert.ok(active.state === "active", JSON.stringify(active));
     const fresh = createDashboardClient({ baseUrl: `http://127.0.0.1:${runtime.port}` });
-    assert.equal((await fresh.signInProfile({ email: ucpath.username, password: ucpath.password })).state, "refused");
-    assert.equal((await fresh.signInProfile({ email: relay.email, password: ucpath.password })).state, "refused");
-    assert.equal((await fresh.signInProfile(relay)).state, "active");
+    assert.equal((await fresh.readProfileSession()).state, "active");
     await runtime.stop(); runtime = undefined;
     const machine = acquireEntrypointAdmission(fixture.root, "exclusive", fixture.lifetime);
     const owner = machine.profiles.admitProfile(active.profileId);
@@ -71,7 +68,6 @@ it("signs up through the real form with both pairs, stores the UCPath pair and s
     } finally { owner.release(); machine.release(); }
   } finally {
     await act(async () => root.unmount()); host.remove();
-    // Restore properties by descriptor so Node's lazy global getters stay lazy.
     for (const key of keys) Reflect.deleteProperty(globalThis, key);
     for (const [key, descriptor] of originals) Object.defineProperty(globalThis, key, descriptor);
     await runtime?.stop(); fixture.machine.release(); rmSync(fixture.root, { recursive: true, force: true });

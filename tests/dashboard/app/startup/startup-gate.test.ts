@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-import { profileActivationResponse } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
 import assert from "node:assert/strict";
-import { act } from "react";
 import { it, vi } from "vitest";
 import { active, dashboardServer, never, start } from "./startup-harness.js";
 
@@ -16,32 +14,16 @@ it("shows the loading screen, not the sign-in page, while the session is unknown
   } finally { await app.stop(); }
 });
 
-it("resumes a signed-in start behind the loading screen without ever mounting the sign-in page", async () => {
-  let resumed: ((response: Response) => void) | undefined;
-  const app = await start({
-    "/api/v1/profile/state": () => Response.json({ state: "signed-out", resumable: true }),
-    "/api/v1/profile/resume": () => new Promise<Response>(resolve => { resumed = resolve; }),
-  });
-  try {
-    assert.equal(loadingLabel(app.host), "Starting Relay");
-    assert.equal(app.host.querySelector("form") === null, true);
-    assert.ok(resumed, "the resume starts from the loading screen");
-    await act(async () => resumed?.(profileActivationResponse(active)));
-    assert.equal(loadingLabel(app.host), undefined);
-    assert.equal(app.signInFrames(), 0);
-  } finally { await app.stop(); }
-});
-
 it("hands a signed-in start to the dashboard without ever mounting the sign-in page", async () => {
   let resumes = 0;
   const server = dashboardServer();
   const app = await start({
-    "/api/v1/profile/state": () => Response.json(resumes === 0 ? { state: "signed-out", resumable: true } : active),
-    "/api/v1/profile/resume": () => { resumes++; return profileActivationResponse(active); },
+    "/api/v1/profile/state": () => Response.json(active),
+    "/api/v1/profile/resume": () => { resumes++; throw new Error("unexpected resume"); },
   }, server);
   try {
     await vi.waitFor(() => assert.ok(app.host.querySelector(".dashboard-shell")));
-    assert.equal(resumes, 1);
+    assert.equal(resumes, 0);
     assert.equal(loadingLabel(app.host), undefined);
     assert.equal(app.signInFrames(), 0);
     assert.equal(app.host.querySelector(".hub-onboarding") === null, true);
@@ -52,22 +34,20 @@ it("hands a signed-in start to the dashboard without ever mounting the sign-in p
   } finally { await app.stop(); }
 });
 
-it("shows the sign-in page when nobody is signed in", async () => {
+it("opens setup even without a signup hint", async () => {
   const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "signed-out", signUpRequired: false }) });
   try {
-    assert.equal(app.host.querySelector("h1")?.textContent, "Log in to Relay");
+    assert.equal(app.host.querySelector("h1")?.textContent, "Set up Relay");
     assert.equal(loadingLabel(app.host), undefined);
   } finally { await app.stop(); }
 });
 
-it("shows the sign-in page with the failure when the resume is refused", async () => {
-  const app = await start({
-    "/api/v1/profile/state": () => Response.json({ state: "signed-out", resumable: true }),
-    "/api/v1/profile/resume": () => Response.json({ state: "signed-out" }),
-  });
+it("shows the catalog reason and reload action for a refused start", async () => {
+  const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: "2 people are set up in this installation. Relay opens for only one." }) });
   try {
-    assert.equal(app.host.querySelector("h1")?.textContent, "Log in to Relay");
-    assert.equal(loadingLabel(app.host), undefined);
+    assert.match(app.host.textContent ?? "", /Couldn.t start Relay.*Reload/u);
+    assert.equal(app.host.querySelector("[data-start-failure-cause]")?.textContent, "2 people are set up in this installation. Relay opens for only one.");
+    assert.equal(app.host.querySelector("form"), null);
   } finally { await app.stop(); }
 });
 
@@ -75,19 +55,6 @@ it("shows the existing failure state, not an endless loader, when the session re
   const app = await start({ "/api/v1/profile/state": () => { throw new TypeError("synthetic read failure"); } });
   try {
     assert.equal(loadingLabel(app.host), undefined);
-    assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /./);
-  } finally { await app.stop(); }
-});
-
-it("resumes once when the resume request fails and shows the existing failure on sign-in", async () => {
-  const app = await start({
-    "/api/v1/profile/state": () => Response.json({ state: "signed-out", resumable: true }),
-    "/api/v1/profile/resume": () => { throw new TypeError("synthetic resume failure"); },
-  });
-  try {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-    assert.equal(app.paths.filter(path => path === "/api/v1/profile/resume").length, 1);
-    assert.equal(app.host.querySelector("h1")?.textContent, "Log in to Relay");
     assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /./);
   } finally { await app.stop(); }
 });

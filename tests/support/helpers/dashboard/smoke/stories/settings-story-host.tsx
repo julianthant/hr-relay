@@ -8,7 +8,6 @@ import { DeleteAccountControl } from "../../../../../../src/dashboard/surfaces/s
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
 import { IsoInstantSchema } from "../../../../../../src/rules/identity/ids.js";
 import type { AccountPage, AccountValues, ProfileDetailsChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
-import type { ProfileLoginChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-pencil-rows.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../../../src/models/profiles/public-profile.js";
 import { FrontendBootstrapWireSchema } from "../../../../../../src/models/dashboard/bootstrap.js";
 import { ActorIdSchema } from "../../../../../../src/rules/identity/ids.js";
@@ -55,14 +54,12 @@ export const DUO_WORK_KEY = { id: "a".repeat(64), shortId: "aB12cd34", name: "Wo
 
 export interface AccountStub {
   readonly details?: ProfileDetailsChangeResult;
-  readonly login?: ProfileLoginChangeResult;
   readonly duo?: string;
   readonly duoKeys?: DuoKeysSnapshot["keys"] | "loading" | "unavailable";
   readonly duoChange?: DuoKeyChangeResult;
 }
 
 export function accountPageStub(stub: AccountStub = {}): AccountPage {
-  const login = stub.login ?? { state: "changed" };
   const keys = stub.duoKeys ?? [DUO_WORK_KEY];
   let snapshot: DuoKeysSnapshot = { revision: 1, keys: typeof keys === "string" ? [] : keys };
   return {
@@ -79,7 +76,6 @@ export function accountPageStub(stub: AccountStub = {}): AccountPage {
         return Promise.resolve({ state: "changed", snapshot });
       },
     },
-    login: { changePassword: () => Promise.resolve(login), changeUsername: () => Promise.resolve(login), readUsername: () => Promise.resolve("jordan.lee@ucsd.edu") },
   };
 }
 

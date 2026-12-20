@@ -193,19 +193,19 @@ describe("editable Settings surface", () => {
     assert.ok(date.querySelector('button[aria-label="Choose job end date"]'));
   });
 
-  it("shows the served Relay username and the saved UCPath username each in its own row, with no password in the page", async () => {
+  it("shows only the saved UCPath username even with a legacy Relay username, with no password in the page", async () => {
     const transport = await settingsClient([], "lost");
     assert.equal(transport.authority.protectedApply({ ucpathUserId: { set: "ucpath.person@ucsd.edu" }, ucpathPassword: { set: "saved-ucpath-secret" } }).state, "applied");
     const client = transport.client;
     const values = { name: "Synthetic Operator", initials: "SO", timekeeper: "Synthetic Operator", timekeeperInitials: "SO", lastSignedInAt: "2026-08-28T08:00:00-08:00" };
-    const page = (username?: string) => ({ values: { ...values, ...(username === undefined ? {} : { username }) }, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) as never, login: { changePassword: async () => ({ state: "changed" }) as never, changeUsername: async () => ({ state: "changed" }) as never } });
+    const page = (username?: string) => ({ values: { ...values, ...(username === undefined ? {} : { username }) }, details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) as never });
     let host = await mountSettingsPage(client, "account", { accountPage: page("relay.person@ucsd.edu") });
-    assert.match(host.textContent ?? "", /Usernamerelay\.person@ucsd\.edu/u);
+    assert.doesNotMatch(host.textContent ?? "", /Usernamerelay\.person@ucsd\.edu/u);
     assert.match(host.textContent ?? "", /Usernameucpath\.person@ucsd\.edu/u);
     assert.doesNotMatch(document.body.innerHTML, /saved-ucpath-secret/u);
     act(() => root?.unmount()); host.remove();
     host = await mountSettingsPage(client, "account", { accountPage: page() });
-    assert.match(host.textContent ?? "", /UsernameShown after your next sign-in/u);
+    assert.doesNotMatch(host.textContent ?? "", /UsernameShown after your next sign-in/u);
     assert.match(host.textContent ?? "", /Usernameucpath\.person@ucsd\.edu/u);
     assert.doesNotMatch(document.body.innerHTML, /saved-ucpath-secret/u);
   });
@@ -216,7 +216,7 @@ describe("editable Settings surface", () => {
     const transport = await settingsClient(applied);
     const host = await mountSettingsPage(transport.client, "account", { accountPage:
       { values: { name: "Synthetic Operator", initials: "SO", timekeeper: "Synthetic Operator", timekeeperInitials: "SO", lastSignedInAt: "2026-08-28T08:00:00-08:00" },
-        details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }), login: { changePassword: async () => ({ state: "changed" }), changeUsername: async () => ({ state: "changed" }) } } });
+        details: async () => ({ state: "refused", code: "PROFILE_INITIALS_REFUSED" }) } });
     const open = async (): Promise<HTMLInputElement> => {
       const pencil = host?.querySelector<HTMLButtonElement>('button[aria-label="Edit UCPath username"]');
       assert.ok(pencil);

@@ -16,7 +16,7 @@ export interface AppRouteState {
   readonly section?: string;
   readonly start: boolean;
   readonly onboardingSetup?: "fast" | "duo";
-  readonly onboarding?: "login" | "signup" | "duo" | "ready";
+  readonly onboarding?: "setup" | "duo" | "ready";
   readonly intake?: string;
   readonly explore?: string;
   readonly catalog?: string;
@@ -41,8 +41,8 @@ function parseOnboarding(params: URLSearchParams, route: MutableRoute): void {
   const setup = params.get("onboardingSetup"), onboarding = params.get(PROFILE_ONBOARDING_ROUTE_KEY);
   if (setup === "fast" || setup === "duo") route.onboardingSetup = setup;
   else if (setup !== null) route.viewInvalid = true;
-  if (onboarding === "login" || onboarding === "signup" || onboarding === "duo" || onboarding === "ready") route.onboarding = onboarding;
-  else if (onboarding !== null) route.viewInvalid = true;
+  if (onboarding === "setup" || onboarding === "duo" || onboarding === "ready") route.onboarding = onboarding;
+  else if (onboarding !== null && onboarding !== "login" && onboarding !== "signup") route.viewInvalid = true;
 }
 
 function parseView(params: URLSearchParams, route: MutableRoute): void {

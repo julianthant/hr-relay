@@ -15,7 +15,9 @@ const UNSERVED_START_FAILURE = "Relay did not say why. Wait a minute, then reloa
 
 type DashboardScreenProps = Omit<WorkspaceInput, "profile" | "boot"> & Readonly<{ session: DashboardSession }>;
 
-function BootFailure({ code }: { code: string | undefined }) {
+function BootFailure({ session: { startupFailure, bootstrap } }: { session: DashboardSession }) {
+  const code = bootstrap.state === "failed" ? bootstrap.error.code : undefined;
+  const reason = startupFailure ?? (code === undefined ? UNSERVED_START_FAILURE : operatorFailureSentence(code));
   return (
     <main
       data-mock-ready="failed"
@@ -24,7 +26,7 @@ function BootFailure({ code }: { code: string | undefined }) {
       <div className="w-full max-w-[560px]">
         <FailureNotice sentence="Couldn't start Relay."
           action={{ label: "Reload", onClick: () => window.location.reload() }} />
-        <p data-start-failure-cause="" className="mt-2 px-3 text-[12px] leading-[18px] text-ui-muted">{code === undefined ? UNSERVED_START_FAILURE : operatorFailureSentence(code)}</p>
+        <p data-start-failure-cause="" className="mt-2 px-3 text-[12px] leading-[18px] text-ui-muted">{reason}</p>
       </div>
     </main>
   );
@@ -44,7 +46,7 @@ function profileOf(session: DashboardSession): WorkspaceInput["profile"] {
 }
 
 export function DashboardScreen({ session, ...workspace }: DashboardScreenProps) {
-  const { publicProfile, duoReenrol, startup, active, boot, bootstrap } = session, { route, setRoute } = workspace.navigation;
+  const { publicProfile, duoReenrol, active, boot } = session, { route, setRoute } = workspace.navigation;
   const openDashboard = (): void => setRoute({ start: false });
   switch (dashboardScreen(session, route)) {
     case "invalid-link":
@@ -53,18 +55,12 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
       return <OnboardingSetup page="fast" port={duoReenrol.port ?? publicProfile.port} />;
     case "startup":
       return <StartupLoading />;
-    case "sign-in":
-      return <Onboarding step={onboardingStep(session, route)} authenticated={active !== undefined} port={publicProfile.port}
-        {...signInProblems(session.profile, Boolean(publicProfile.failure) || startup.unavailable, publicProfile.signInRefusal)}
-        onStep={onboarding => {
-          session.setSignUpChosen(onboarding === "signup");
-          setRoute({ start: false, onboarding });
-        }} onDashboard={openDashboard} />;
     case "profile-onboarding":
-      return <Onboarding step={route.onboarding ?? "login"} port={publicProfile.port} authenticated={active !== undefined}
+      return <Onboarding step={onboardingStep(session)} authenticated={active !== undefined} port={publicProfile.port}
+        {...signInProblems(session.profile, publicProfile.failure, publicProfile.signInRefusal)}
         onStep={onboarding => setRoute({ start: false, onboarding })} onDashboard={openDashboard} />;
     case "boot-failure":
-      return <BootFailure code={bootstrap.state === "failed" ? bootstrap.error.code : undefined} />;
+      return <BootFailure session={session} />;
     case "workspace":
       return boot === undefined ? null : <StartupLoading startDeadline={session.owner?.startDeadline}>
         <ViewNavigationProvider route={route} setRoute={setRoute}>

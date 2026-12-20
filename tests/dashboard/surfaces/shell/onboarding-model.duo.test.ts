@@ -41,10 +41,10 @@ it("signup can only settle a draft, never a premature active session", async () 
   let value: unknown = onboardingDraft();
   const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async () => profileActivationResponse(value) });
   const served = createServedOnboardingPort(client, state => settled.push(state));
-  const details = { firstName: "Test", lastName: "Operator", email: "test@example.invalid", password: "synthetic-test-password", ucpathUsername: "test-sso", ucpathPassword: "synthetic-ucpath-password" };
-  assert.equal((await served.submit("signup", details)).state, "onboarding");
+  const details = { firstName: "Test", lastName: "Operator", ucpathUsername: "test-sso", ucpathPassword: "synthetic-ucpath-password" };
+  assert.equal((await served.submit(details)).state, "onboarding");
   value = { state: "active", profileId: onboardingDraft().profileId, epoch: 1, duoState: "ready" };
-  await assert.rejects(served.submit("signup", details));
+  await assert.rejects(served.submit(details));
   assert.equal(settled.length, 1);
 });
 
@@ -295,20 +295,20 @@ for (const code of ["PROFILE_LOGOUT_BLOCKED", "PROFILE_SIGN_IN_REFUSED", "BROWSE
   const paths: string[] = [];
   const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async url => {
     const path = new URL(url).pathname; paths.push(path);
-    return Response.json(path.endsWith("/sign-in") ? { state: "refused", code } : reads[Math.min(paths.filter(value => value.endsWith("/state")).length, reads.length) - 1]);
+    return Response.json(path.endsWith("/sign-up") ? { state: "refused", code } : reads[Math.min(paths.filter(value => value.endsWith("/state")).length, reads.length) - 1]);
   } });
   const host = document.createElement("div"), root = createRoot(host);
   let session!: ReturnType<typeof usePublicProfileSession>;
   function Probe() { session = usePublicProfileSession(client, true); return null; }
-  const details = { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password", ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" };
+  const details = { firstName: "Fixture", lastName: "Operator", ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" };
   try {
     await act(async () => root.render(createElement(Probe)));
     assert.deepEqual(session.state, { state: "refused", code });
     const closure = code === "BROWSER_CLOSURE_UNPROVED";
     assert.equal(session.port.unavailable, closure);
-    if (closure) await assert.rejects(session.port.submit("login", details), /ONBOARDING_SCOPE_REPLACED/);
-    else await act(async () => { assert.deepEqual(await session.port.submit("login", details), { state: "refused", code }); });
-    assert.equal(paths.filter(path => path.endsWith("/sign-in")).length, closure ? 0 : 1);
+    if (closure) await assert.rejects(session.port.submit(details), /ONBOARDING_SCOPE_REPLACED/);
+    else await act(async () => { assert.deepEqual(await session.port.submit(details), { state: "refused", code }); });
+    assert.equal(paths.filter(path => path.endsWith("/sign-up")).length, closure ? 0 : 1);
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     if (code === "PROFILE_SIGN_IN_REFUSED") {
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });

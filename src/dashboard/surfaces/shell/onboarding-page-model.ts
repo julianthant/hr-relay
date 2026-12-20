@@ -1,10 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ProfileOnboardingBrowser } from "../../../models/profiles/public-profile.js";
-import { authoritySentence, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
+import type { OnboardingDetails, OnboardingErrors, OnboardingStep, ServedOnboardingPort } from "./onboarding-model.js";
 import { useDuoBrowser, useStillWaiting } from "./onboarding-duo-model.js";
 
-export type FormStep = "login" | "signup";
-type CredentialForms = Record<FormStep, OnboardingDetails>;
+export type FormStep = "setup";
 type SetupWindow = ProfileOnboardingBrowser | { state: "checking"; generation: number };
 type UnknownCancellation = { operationId: string; profileId: string; readRevision: number };
 export type SignInMessages = ReturnType<typeof useSignInMessages>;
@@ -14,10 +13,7 @@ export type OnboardingFocus = ReturnType<typeof useOnboardingFocus>;
 export type CredentialForm = ReturnType<typeof useCredentialForm>;
 export type DuoWindow = ReturnType<typeof useDuoWindow>;
 
-const EMPTY_DETAILS: OnboardingDetails = { firstName: "", lastName: "", email: "", password: "" };
-
-export const clearedPasswords = (forms: CredentialForms, formStep: FormStep): CredentialForms =>
-  ({ ...forms, [formStep]: { ...forms[formStep], password: "", ...(formStep === "signup" ? { ucpathPassword: "" } : {}) } });
+const EMPTY_DETAILS: OnboardingDetails = { firstName: "", lastName: "", ucpathUsername: "", ucpathPassword: "" };
 
 export function useSignInMessages(problem: string | undefined, signInProblem: string | undefined) {
   const [loginError, setLoginError] = useState("");
@@ -83,52 +79,31 @@ export function useCancellation(port: ServedOnboardingPort) {
     } };
 }
 
-export function useResume(resumable: boolean, port: ServedOnboardingPort, onStep: (step: OnboardingStep) => void, { setLoginError }: SignInMessages): boolean {
-  const [resuming, setResuming] = useState(resumable);
-  const resumeStarted = useRef(false);
-  useEffect(() => {
-    if (!resumable || resumeStarted.current) return;
-    resumeStarted.current = true;
-    void port.resume().then(result => { if (result.state !== "active") onStep("login"); },
-      () => {
-        setLoginError(authoritySentence());
-        onStep("login");
-      }).finally(() => setResuming(false));
-  }, [resumable, port, onStep, setLoginError]);
-  return resuming;
-}
-
-export function useOnboardingFocus(step: OnboardingStep, submitting: boolean) {
+export function useOnboardingFocus(step: OnboardingStep, submitting: boolean, error: string | undefined) {
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
-  const focusPassword = useRef(false);
-  useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [step]);
+  useEffect(() => { heading.current?.focus(); }, [step]);
   useEffect(() => {
-    if (submitting || !focusPassword.current) return;
-    focusPassword.current = false;
-    form.current?.querySelector<HTMLInputElement>('[name="password"]')?.focus();
-  }, [submitting]);
-  return { heading, form, focusPassword };
+    if (error && !submitting && document.activeElement === document.body) form.current?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
+  }, [error, submitting]);
+  return { heading, form };
 }
 
 export function useCredentialForm(step: OnboardingStep, signInProblem: string | undefined, submission: Submission, { setLoginError, setDismissed }: SignInMessages) {
-  const [forms, setForms] = useState<CredentialForms>({ login: EMPTY_DETAILS, signup: { ...EMPTY_DETAILS, ucpathUsername: "", ucpathPassword: "" } });
+  const [details, setDetails] = useState(EMPTY_DETAILS);
   const [errors, setErrors] = useState<OnboardingErrors>({});
-  const [ucpath, setUcpath] = useState(false);
   const previousStep = useRef(step);
   useLayoutEffect(() => {
     const previous = previousStep.current;
     if (previous === step) return;
     previousStep.current = step;
     submission.reset();
-    setUcpath(false);
-    if (previous === "login" || previous === "signup") setForms(current => clearedPasswords(current, previous));
+    setDetails(EMPTY_DETAILS);
     setErrors({});
     setLoginError("");
     setDismissed(signInProblem);
   }, [step, signInProblem, submission, setLoginError, setDismissed]);
-  const formStep: FormStep = step === "login" ? "login" : "signup";
-  return { formStep, details: forms[formStep], errors, ucpath, setForms, setErrors, setUcpath };
+  return { details, errors, setDetails, setErrors };
 }
 
 function currentWindow({ unavailable, onboarding }: ServedOnboardingPort): SetupWindow | undefined {

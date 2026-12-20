@@ -18,36 +18,38 @@ async function mount(node: ReturnType<typeof createElement>): Promise<void> {
 }
 const triggers = () => [...(host?.querySelectorAll("button") ?? [])];
 
-describe("Settings > Account Delete card", () => {
-  it("is one titled row: a Delete Account title, no description, a filled red Delete", async () => {
+describe("Settings > Account erasure", () => {
+  it("shows local data in one row with a destructive Erase Relay data button", async () => {
     await mount(createElement("div", null,
       createElement(DeleteAccountControl, { presentation: { state: "ready", onConfirm: () => {} } }),
-      createElement("span", { id: "reference" }, createElement(Button, { variant: "danger" }, "Delete"))));
+      createElement("span", { id: "reference" }, createElement(Button, { variant: "danger" }, "Erase Relay data"))));
     const section = host?.firstElementChild as HTMLElement;
-    assert.equal(section.querySelector("h1, h2, h3, h4")?.textContent, "Delete Account");
+    assert.equal(section.querySelector("h1, h2, h3, h4")?.textContent, "Local data");
     const card = section.querySelector<HTMLElement>('[role="group"]') as HTMLElement;
-    assert.equal(card.textContent, "Delete accountDelete");
+    assert.equal(card.textContent, "Runs, history and settingsErase Relay data");
     const button = card.querySelector("button");
-    assert.equal(button?.textContent, "Delete");
+    assert.equal(button?.textContent, "Erase Relay data");
     assert.equal(button?.className, host?.querySelector("#reference button")?.className);
   });
 
-  it("Delete opens the existing confirm, and only its Delete account button confirms", async () => {
+  it("opens with Cancel focused and requires explicit confirmation of local erasure", async () => {
     const confirmed: string[] = [];
     await mount(createElement(DeleteAccountControl, { presentation: { state: "ready", onConfirm: () => { confirmed.push("confirmed"); } } }));
     await act(async () => triggers()[0]?.click());
     const dialog = document.body.querySelector('[role="dialog"]');
     assert.ok(dialog);
-    assert.equal(dialog.querySelector("h1, h2, h3, h4")?.textContent, "Delete Account");
+    assert.equal(dialog.querySelector("h1, h2, h3, h4")?.textContent, "Erase Relay data");
+    assert.match(dialog.textContent ?? "", /runs, history, settings, saved UCPath credentials and Duo keys/u);
+    assert.equal(document.activeElement?.textContent, "Cancel");
     assert.deepEqual(confirmed, []);
-    await act(async () => [...dialog.querySelectorAll("button")].find(item => item.textContent === "Delete account")?.click());
+    await act(async () => [...dialog.querySelectorAll("button")].find(item => item.textContent === "Erase Relay data")?.click());
     assert.deepEqual(confirmed, ["confirmed"]);
   });
 
   it("keeps the deleting and failure notes visible and the button off", async () => {
     await mount(createElement(DeleteAccountControl, { presentation: { state: "deleting" } }));
-    assert.equal(triggers()[0]?.textContent, "Deleting…");
+    assert.equal(triggers()[0]?.textContent, "Erasing…");
     assert.equal(triggers()[0]?.disabled, true);
-    assert.match(host?.textContent ?? "", /Deleting your account…/u);
+    assert.match(host?.textContent ?? "", /Erasing Relay data…/u);
   });
 });

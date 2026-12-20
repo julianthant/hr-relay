@@ -583,17 +583,9 @@ admission, HTTP listeners, notification producers or account providers. The same
 retains stopped exclusive custody through source inspection, verified backup, migration and current
 readback. A person-specific upgrade refusal holds that profile while boot continues for other people. Unproved native closure or unavailable machine maintenance custody can stop startup.
 
-Successful password sign-in or authenticated onboarding completion returns two headers. The dashboard sends
-`x-relay-session` on protected requests to its exact origin. It stores `x-relay-resume` in that
-origin's local storage and presents it to the profile state and resume endpoints. The proof is
-bound to the installation, profile, session generation and origin, including the port.
-
-An enrolled tab reads `/api/v1/profile/state` and posts to `/api/v1/profile/resume` when the
-response reports `resumable`. During a cold mount, tabs with a valid proof for the preceding
-generation can join that mount and receive credentials for the new generation. The browser holds
-an origin-wide lock through resume and storage of the successor proof. A tab starting during that
-exchange waits for the proof before reading state or posting its own resume. Signing in to the mounted profile retains
-its generation, and a failed sign-in leaves the selection intact.
+The dashboard reads `/api/v1/profile/state` without sending a resume proof. A fresh active read or
+completed setup supplies the session credential for protected requests to the exact origin.
+Setup and ready installations both ignore retired login links.
 
 The first state read without a valid proof opens the installation's one ready person and answers
 `active`. It advances the session generation by the same rule as resume and ignores the password
@@ -610,14 +602,11 @@ Log out and account deletion always need the issued credential, to start and to 
 stale credential is refused, and so is a request without one whose `sec-fetch-site` names another
 site.
 
-When logout or account deletion starts, the initiating tab saves its session credential in session
-storage. After a reload in the same runtime, submitting the login form with the original profile's
-password continues its pending ordinary logout. The server checks the tab credential, password
-lockout, profile, generation and original logout operation or completion receipt. The form returns
-to signed-out after closure. Account deletion requires its explicit confirmation, profile and epoch.
-Successful sign-out clears the tab's continuation credential and the origin's resume proof.
+**Erase Relay data** requires explicit confirmation, the issued credential, profile and epoch.
+The tab preserves its continuation credential during erasure. A confirmed signed-out result
+returns to setup. The dashboard offers no local password or username controls.
 
-Relay password sign-in checks the Relay email and password against the profile's verifier. The
+The backend-only Relay password sign-in route checks the Relay email and password against the profile's verifier. The
 profile's UCPath login is saved separately in protected Settings.
 `POST /api/v1/profile/account/password` `{currentPassword, newPassword}` and
 `POST /api/v1/profile/account/username` `{currentPassword, newUsername}` change it for the current
@@ -674,14 +663,14 @@ sign-up draft already exists. There is no existing-data claim route or form stat
 Before composing profile runtime, dashboard startup migrates a pre-profile flat store into an empty
 profile installation. The backup and deletion contract lives in `clock-config-secrets.md`.
 
-Returning to Details or login cancels the whole draft through canonical credential erasure after
+Confirming **Cancel setup** cancels the whole draft through canonical credential erasure after
 provider closure. Startup removes leftover unfinished drafts through the same path, after proving
 onboarding browser roots unused. A recorded Finish completes publication at startup instead.
 Local profile credentials and Duo material are removed; devices already enrolled at Duo remain there.
-A stale or signed-out public session returns to login and does not reopen a retained draft.
+A stale or signed-out public session returns to setup and does not reopen a retained draft.
 
-The typed profile client parses defined wire errors into public refusal codes. Login and sign-up
-render the refusal's catalog sentence; network reachability failures use the connection-failed catalog sentence. Other client exceptions retain the authority-unavailable sentence.
+The typed profile client parses defined wire errors into public refusal codes. A refused startup
+shows the catalog reason and Reload. Setup refusals stay on the form and network reachability failures use the connection-failed catalog sentence. Other client exceptions retain the authority-unavailable sentence.
 Show setup browser may refresh unavailable public authority with the current draft credential, then shows only
 that same operation and profile. Unknown method outcomes stay unknown while that draft is active.
 Show focuses the owned extension tab or recreates that tab once in the same live context. A closed

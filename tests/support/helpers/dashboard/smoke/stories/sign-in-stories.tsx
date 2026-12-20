@@ -20,21 +20,14 @@ function SignInPage({ scene }: { scene: SignInScene }) {
   return <div data-app-root="" data-demo-theme="dark" className="flex h-screen min-h-[var(--ds-h-desktop-min)] min-w-[var(--ds-w-desktop-min)] flex-col overflow-hidden bg-[color:var(--ds-surface-page)] text-[color:var(--ds-fg)]">
     <TooltipProvider>{scene.setup !== undefined
       ? <OnboardingSetup page={scene.setup} port={port} />
-      : <Onboarding step={scene.step ?? "login"} onStep={noop} onDashboard={noop} port={port} authenticated={false} resumable={scene.resumable === true}
+      : <Onboarding step={scene.step ?? "setup"} onStep={noop} onDashboard={noop} port={port} authenticated={false}
         {...(problems.problem === undefined ? {} : { problem: problems.problem })} {...(problems.signInProblem === undefined ? {} : { signInProblem: problems.signInProblem })} />}</TooltipProvider>
   </div>;
 }
 
 async function fillDetails(page: Page, scene: SignInScene): Promise<void> {
-  const fill = async () => { for (const [label, value] of SIGN_IN_DETAILS) {
-    const input = page.getByLabel(label, { exact: true });
-    if (await input.count() > 0) await input.fill(value);
-  } };
-  if (scene.fill === true || scene.ucpath === true) await fill();
-  if (scene.ucpath === true) {
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    if (scene.fill === true) await fill();
-  }
+  if (!scene.fill) return;
+  for (const [label, value] of SIGN_IN_DETAILS) await page.getByLabel(label, { exact: true }).fill(value);
 }
 
 async function play(page: Page, scene: SignInScene): Promise<void> {
@@ -45,12 +38,12 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
     await page.getByRole("button", { name, exact: true }).last().click();
   }
   if (scene.wait !== undefined) await page.clock.runFor(scene.wait);
-  if (scene.submit === true) await page.getByRole("button", { name: scene.step === "signup" ? scene.ucpath === true ? "Create profile" : "Continue" : "Log in" }).click();
+  if (scene.submit === true) await page.getByRole("button", { name: "Continue" }).click();
   if (scene.confirm === true) await page.getByRole("button", { name: "Add this device" }).click();
-  if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel sign-up") return;
+  if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel setup") return;
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" });
   if (pressedInDialog) {
-    const trigger = page.getByRole("button", { name: /^(Cancel sign-up|Cancelling…)$/u });
+    const trigger = page.getByRole("button", { name: /^(Cancel setup|Cancelling…)$/u });
     const target = await trigger.isDisabled() ? page.getByRole("heading", { name: "Set up Duo", exact: true }) : trigger;
     await target.and(page.locator(":focus")).waitFor();
   }
@@ -64,42 +57,34 @@ function scene(title: string, input: SignInScene, shows?: string): Story {
   const waits = input.wait !== undefined;
   const ready = shows !== undefined ? `text="${shows}"` : input.confirm === true ? '[role="dialog"]'
     : input.setup !== undefined ? 'h1:has-text("Set up Duo"), h2:has-text("Set up Duo")'
-    : input.step === "signup" ? `button:has-text("${input.ucpath === true ? "Create profile" : "Continue"}")` : input.step === "ready" ? 'button:has-text("Go to dashboard")'
-    : input.step === "duo" ? '[aria-label="Duo methods"]' : 'button:has-text("Log in")';
+    : input.step === "ready" ? 'button:has-text("Go to dashboard")'
+    : input.step === "duo" ? '[aria-label="Duo methods"]' : 'button:has-text("Continue")';
   return { title, render: () => <SignInPage scene={input} />, ready, play: page => play(page, input), ...(waits ? { clock: true as const } : {}) };
 }
 
 const STEP = {
-  login: scene("Log in, nothing typed", { step: "login" }),
-  signup: scene("Sign up, nothing typed", { step: "signup" }),
+  setup: scene("Set up Relay", { step: "setup" }),
   duo: scene("Duo step, nothing started", { step: "duo", draft: duoDraft("idle") }),
   ready: scene("Setup finished, ready for the dashboard", { step: "ready", draft: duoDraft("complete") }),
 } satisfies Record<OnboardingStep, Story>;
 
 const SESSION = {
-  "signed-out": scene("Signed out of a machine with no profile", { step: "signup", session: { state: "signed-out", signUpRequired: true } }),
-  error: scene("The session could not be read", { step: "login", session: { state: "error", code: ErrorCodeSchema.parse("PROFILE_AUTHORITY_UNAVAILABLE") } }),
-  cancelling: scene("A log out still settling", { step: "login", session: { state: "cancelling", operationId: OPERATION } }),
-  onboarding: scene("A sign-up part way through Duo", { step: "duo", draft: duoDraft("pending"), session: duoDraft("pending") }),
-  refused: scene("A sign-in the session refused", { step: "login", session: { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" } }),
+  "signed-out": scene("Signed out of a machine with no profile", { step: "setup", session: { state: "signed-out", signUpRequired: true } }),
+  error: scene("The session could not be read", { step: "setup", session: { state: "error", code: ErrorCodeSchema.parse("PROFILE_AUTHORITY_UNAVAILABLE") } }),
+  cancelling: scene("A log out still settling", { step: "setup", session: { state: "cancelling", operationId: OPERATION } }),
+  onboarding: scene("Setup part way through Duo", { step: "duo", draft: duoDraft("pending"), session: duoDraft("pending") }),
+  refused: scene("A setup request the session refused", { step: "setup", session: { state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" } }),
 } satisfies Record<SessionState, Story>;
 
-type SignInProblem = "authority-unavailable" | "logout-blocked" | "logout-incomplete" | "browser-closure-unproved" | "resuming" | "wrong-password" | "field-errors" | "sign-up-field-errors";
+type SignInProblem = "authority-unavailable" | "logout-blocked" | "logout-incomplete" | "browser-closure-unproved" | "setup-refused" | "field-errors";
 const PROBLEM = {
-  "authority-unavailable": scene("Relay could not reach the profile", { step: "login", authorityUnavailable: true }),
-  "logout-blocked": scene("A log out blocked by a running profile", { step: "login", session: { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" } }),
-  "logout-incomplete": scene("A log out that did not finish", { step: "login", session: { state: "signed-out", logoutIncomplete: true } }),
-  "browser-closure-unproved": scene("The last browser was not proved closed", { step: "login", session: { state: "error", code: ErrorCodeSchema.parse("BROWSER_CLOSURE_UNPROVED") } }),
-  resuming: scene("Opening the workspace of a person still signed in", { step: "login", resumable: true }, "Opening your workspace…"),
-  "wrong-password": scene("A sign-in answered with a wrong password", { step: "login", refuse: true, fill: true, press: ["Log in"] }, "Wrong email or password"),
-  "field-errors": scene("Log in sent empty", { step: "login", submit: true }),
-  "sign-up-field-errors": scene("Sign up sent empty", { step: "signup", submit: true }),
+  "authority-unavailable": scene("Relay could not reach the profile", { step: "setup", authorityUnavailable: true }),
+  "logout-blocked": scene("A log out blocked by a running profile", { step: "setup", session: { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" } }),
+  "logout-incomplete": scene("A log out that did not finish", { step: "setup", session: { state: "signed-out", logoutIncomplete: true } }),
+  "browser-closure-unproved": scene("The last browser was not proved closed", { step: "setup", session: { state: "error", code: ErrorCodeSchema.parse("BROWSER_CLOSURE_UNPROVED") } }),
+  "setup-refused": scene("Setup refused", { step: "setup", refuse: true, fill: true, press: ["Continue"] }, "The profile is unavailable."),
+  "field-errors": scene("Setup sent empty", { step: "setup", submit: true }),
 } satisfies Record<SignInProblem, Story>;
-
-const UCPATH = {
-  "ucpath-empty": scene("Sign up, UCPath login not typed", { step: "signup", ucpath: true }),
-  "ucpath-errors": scene("UCPath login sent empty", { step: "signup", ucpath: true, submit: true }),
-} satisfies Record<string, Story>;
 
 const METHOD = {
   unavailable: scene("Security key cannot be set up from here", { step: "duo", draft: duoDraft("unavailable") }),
@@ -120,16 +105,15 @@ const BROWSER = {
   failed: scene("Setup window failed to open", withBrowser({ state: "failed", generation: 1, code: "DUO_SETUP_OPEN_FAILED" })),
 } satisfies Record<BrowserState, Story>;
 
-type InFlight = "logging-in" | "creating-profile" | "opening-slow" | "waiting-slow" | "cancel-confirm" | "cancelling" | "cancel-no-reply"
+type InFlight = "creating-profile" | "opening-slow" | "waiting-slow" | "cancel-confirm" | "cancelling" | "cancel-no-reply"
   | "finishing" | "finish-no-reply" | "opening-dashboard";
 const ACTION = {
-  "logging-in": scene("Log in sent, waiting for an answer", { step: "login", fill: true, press: ["Log in"] }, "Logging in…"),
-  "creating-profile": scene("Sign up sent, waiting for an answer", { step: "signup", ucpath: true, fill: true, press: ["Create profile"] }, "Creating profile…"),
+  "creating-profile": scene("Setup sent, waiting for an answer", { step: "setup", fill: true, press: ["Continue"] }, "Setting up…"),
   "opening-slow": scene("Setup window taking longer than usual", { step: "duo", draft: duoDraft("idle", { state: "opening", generation: 1 }), wait: 10_000 }, "Still opening setup window…"),
   "waiting-slow": scene("Duo taking longer than usual", { step: "duo", draft: duoDraft("pending"), wait: 10_000 }, "Still waiting for Duo to add Security key"),
-  "cancel-confirm": scene("Asked to confirm cancelling the sign-up", { step: "duo", draft: duoDraft("pending"), press: ["Cancel sign-up"] }, "Cancel sign-up?"),
-  cancelling: scene("Cancelling the sign-up", { step: "duo", draft: duoDraft("pending"), press: ["Cancel sign-up", "Cancel sign-up"] }, "Cancelling…"),
-  "cancel-no-reply": scene("No reply to cancelling the sign-up", { step: "duo", noReply: true, draft: duoDraft("pending"), press: ["Cancel sign-up", "Cancel sign-up"] },
+  "cancel-confirm": scene("Asked to confirm cancelling setup", { step: "duo", draft: duoDraft("pending"), press: ["Cancel setup"] }, "Cancel setup?"),
+  cancelling: scene("Cancelling setup", { step: "duo", draft: duoDraft("pending"), press: ["Cancel setup", "Cancel setup"] }, "Cancelling…"),
+  "cancel-no-reply": scene("No reply to cancelling setup", { step: "duo", noReply: true, draft: duoDraft("pending"), press: ["Cancel setup", "Cancel setup"] },
     "No reply from Relay. Reload the page to check."),
   finishing: scene("Finish setup sent, waiting for an answer", { step: "duo", draft: duoDraft("complete"), press: ["Finish setup"] }, "Finishing…"),
   "finish-no-reply": scene("No reply to Finish setup", { step: "duo", noReply: true, draft: duoDraft("complete"), press: ["Finish setup"] },
@@ -157,4 +141,4 @@ const SETUP = {
   "reenrol-cancelling": scene("Cancelling setting Duo up again", { setup: "fast", reenrol: true, draft: duoDraft("complete"), press: ["Cancel setup"] }, "Cancelling…"),
 } satisfies Record<SetupWindow, Story>;
 
-export const SIGN_IN_STORIES = defineSurface("sign-in", { step: STEP, session: SESSION, problem: PROBLEM, ucpath: UCPATH, method: METHOD, browser: BROWSER, action: ACTION, setup: SETUP });
+export const SIGN_IN_STORIES = defineSurface("sign-in", { step: STEP, session: SESSION, problem: PROBLEM, method: METHOD, browser: BROWSER, action: ACTION, setup: SETUP });

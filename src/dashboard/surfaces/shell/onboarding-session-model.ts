@@ -37,7 +37,10 @@ function useSessionCore(client: DashboardClient, enabled: boolean, setSettlement
       else this.fail();
     },
     fail: () => setSettlement(current => current?.client === client ? { ...current, failure: true } : { client, failure: true }),
-    restart: failure => setSettlement({ client, failure }),
+    restart: failure => {
+      initialRead.current = true;
+      setSettlement({ client, failure });
+    },
   }), [client, enabled, setSettlement, setReadRevision]);
   useEffect(() => {
     live.current = enabled;
@@ -146,8 +149,7 @@ function useSessionPort(core: SessionCore, { state, onboarding, failure }: Retur
       });
     };
     return { validate: validateOnboarding, onboarding, unavailable, authorityScope: scope, readRevision,
-      submit: (step, details) => run(port => port.submit(step, details)),
-      resume: () => run(port => port.resume()),
+      submit: details => run(port => port.submit(details)),
       complete: () => run(port => port.complete()), cancel: () => run(port => port.cancel()),
       cancelDuo: (method, attemptId) => run(port => port.cancelDuo(method, attemptId)),
       reopenBrowser: () => run(port => port.reopenBrowser(), "browser"),
@@ -171,5 +173,5 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
   useAwaitingSessionPoll(core, waitFlags(state, failure));
   const port = useSessionPort(core, view, readRevision);
   const servedPort = useMemo<ServedOnboardingPort>(() => refusal === undefined ? port : Object.freeze({ ...port, refusal }), [port, refusal]);
-  return { ...account, state, failure, port: servedPort, signInRefusal };
+  return { ...account, state, failure, refusal, port: servedPort, signInRefusal };
 }

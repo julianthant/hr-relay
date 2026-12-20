@@ -149,16 +149,16 @@ it("runs diagnostics after focus and before queue and title geometry checks", ()
 });
 
 it("leaves a normal sign-in scene action unanswered", async () => {
-  const pending = sceneStubPort({ step: "login" }).cancel();
+  const pending = sceneStubPort({ step: "setup" }).cancel();
   assert.equal(await Promise.race([pending.then(() => "answered"), new Promise(resolve => setImmediate(resolve, "pending"))]), "pending");
 });
 
-it("requires the exact refusal text for a wrong-password scene", () => {
-  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/problem/wrong-password").ready, 'text="Wrong email or password"');
+it("requires the exact refusal text for a setup-refused scene", () => {
+  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/problem/setup-refused").ready, 'text="The profile is unavailable."');
 });
 
 it("resets focus after dialog dismissal restores its trigger", async () => {
-  await page.setContent('<button>Cancel sign-up</button><div role="dialog" hidden><button>Cancel sign-up</button></div>');
+  await page.setContent('<button>Cancel setup</button><div role="dialog" hidden><button>Cancel setup</button></div>');
   await page.evaluate(() => {
     const [trigger, confirm] = document.querySelectorAll("button");
     const dialog = document.querySelector("div");
@@ -180,6 +180,6 @@ it("resets focus after dialog dismissal restores its trigger", async () => {
 });
 
 it("uses a scene control until a finished-state message is declared", () => {
-  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/step/login").ready, 'button:has-text("Log in")');
-  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/action/logging-in").ready, 'text="Logging in…"');
+  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/step/setup").ready, 'button:has-text("Continue")');
+  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/action/creating-profile").ready, 'text="Setting up…"');
 });

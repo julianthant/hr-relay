@@ -21,8 +21,15 @@ async function mount(deletion: () => Promise<Response>) {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
-    if (path === "/api/v1/profile/state") return Response.json({ state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready", account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL", lastSignedInAt: "2026-11-10T08:30:00-08:00" } });
+    const headers = new Headers(init?.headers);
+    if (path === "/api/v1/profile/state") {
+      assert.equal(headers.has("x-relay-resume"), false);
+      return Response.json({ state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready", account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL", lastSignedInAt: "2026-11-10T08:30:00-08:00" } }, {
+        headers: { "x-relay-session": "synthetic-session", "x-relay-resume": "synthetic-proof" },
+      });
+    }
     if (path === "/api/v1/profile/delete-account") {
+      assert.equal(headers.get("x-relay-session"), "synthetic-session");
       const body = init?.body;
       assert.ok(typeof body === "string");
       requests.push({ path, body: JSON.parse(body) as unknown });
@@ -51,26 +58,26 @@ function button(name: string, within: ParentNode = document): HTMLButtonElement 
 it("enables the served account control and deletes only after explicit confirmation", async () => {
   const response = Promise.withResolvers<Response>();
   const { requests } = await mount(() => response.promise);
-  const trigger = button("Delete");
+  const trigger = button("Erase Relay data");
   assert.equal(trigger.disabled, false);
   assert.doesNotMatch(document.querySelector('[aria-label="Account"]')?.textContent ?? "", /Try again when connected/u);
   assert.deepEqual(requests, []);
   await act(async () => trigger.click());
   const cancelledDialog = document.querySelector('[role="dialog"]');
   assert.ok(cancelledDialog);
-  assert.ok(cancelledDialog.textContent?.includes("Delete Account"));
+  assert.ok(cancelledDialog.textContent?.includes("Erase Relay data"));
   await act(async () => button("Cancel", cancelledDialog).click());
   assert.deepEqual(requests, []);
   assert.equal(document.querySelector('[role="dialog"]') === null, true);
   await act(async () => trigger.click());
   const dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
-  await act(async () => button("Delete account", dialog).click());
+  await act(async () => button("Erase Relay data", dialog).click());
   assert.deepEqual(requests, [{ path: "/api/v1/profile/delete-account", body: { confirmed: true,
     expectedProfileId: "00000000-0000-4000-8000-000000000001", expectedEpoch: 1 } }]);
-  assert.equal(button("Deleting…").disabled, true);
-  assert.match(document.querySelector('[aria-label="Account"]')?.textContent ?? "", /Deleting your account…/u);
+  assert.equal(button("Erasing…").disabled, true);
+  assert.match(document.querySelector('[aria-label="Account"]')?.textContent ?? "", /Erasing Relay data…/u);
   await act(async () => response.resolve(Response.json({ state: "signed-out", signUpRequired: true })));
-  await vi.waitFor(() => assert.equal(document.querySelector("h1")?.textContent, "Create your profile"));
+  await vi.waitFor(() => assert.equal(document.querySelector("h1")?.textContent, "Set up Relay"));
   assert.equal(document.querySelector('[aria-label="Account"]') === null, true);
   assert.equal(requests.length, 1);
 });
@@ -81,19 +88,19 @@ for (const outcome of ["refused", "error", "cancelling", "lost"] as const) it(`k
     return Response.json(outcome === "cancelling" ? { state: "cancelling", operationId: "00000000-0000-4000-8000-000000000002" }
       : { state: outcome, code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
   });
-  await act(async () => button("Delete").click());
+  await act(async () => button("Erase Relay data").click());
   const dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
-  await act(async () => button("Delete account", dialog).click());
+  await act(async () => button("Erase Relay data", dialog).click());
   const message = operatorFailureSentence("PROFILE_ACCOUNT_DELETION_REFUSED");
   assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent, message);
-  assert.equal(button("Delete").disabled, true);
-  await act(async () => button("Delete").click());
+  assert.equal(button("Erase Relay data").disabled, true);
+  await act(async () => button("Erase Relay data").click());
   for (const name of ["General", "Account"]) {
     const link = [...document.querySelectorAll<HTMLAnchorElement>(".settings-nav-group a")].find(candidate => candidate.textContent === name);
     assert.ok(link); await act(async () => link.click());
   }
   assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent, message);
-  assert.equal(button("Delete").disabled, true);
-  assert.doesNotMatch(document.body.textContent ?? "", /private transport diagnostic|Create your profile/u);
+  assert.equal(button("Erase Relay data").disabled, true);
+  assert.doesNotMatch(document.body.textContent ?? "", /private transport diagnostic|Set up Relay/u);
   assert.equal(requests.length, 1);
 });

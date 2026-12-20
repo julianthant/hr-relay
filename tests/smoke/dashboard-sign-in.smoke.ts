@@ -1,55 +1,49 @@
 import type { Page, TestInfo } from "@playwright/test";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
-import { FIXTURE_LOGIN, startSignedOut } from "../support/helpers/dashboard/served-fixtures/seeded-signed-out.js";
 
 test.use({ scenario: "live-lifecycle" });
 
-test("wrong password clears on Sign up and a successful login reveals the complete dashboard", async ({ dashboard, page, seeded }, testInfo) => {
-  const signIn = Promise.withResolvers<void>();
+test("a retired login link opens setup or the complete workspace from public state", async ({ dashboard, page, seeded }, testInfo) => {
   const boot = Promise.withResolvers<void>();
-  const variant = await startSignedOut(seeded.baseUrl, signIn.promise);
-  const url = new URL("/", variant.baseUrl);
+  const setup = Promise.withResolvers<void>();
+  const url = new URL("/?onboarding=login", seeded.baseUrl);
   url.searchParams.set("day", seeded.day);
-  const signInError = page.getByRole("alert").filter({ hasText: "Wrong email or password" });
-  const password = page.getByLabel("Password", { exact: true });
-  const submit = page.getByRole("button", { name: "Log in", exact: true });
   try {
+    await page.route("**/api/v1/profile/state", route => route.fulfill({ json: { state: "signed-out" } }));
+    await page.route("**/api/v1/profile/sign-up", async route => {
+      await setup.promise;
+      await route.fulfill({ json: { state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" } });
+    });
+    await page.goto(url.toString());
+    await expect(page.getByRole("heading", { name: "Set up Relay" })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Log in" })).toHaveCount(0);
+    await expect(page.getByLabel("Work email")).toHaveCount(0);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByLabel("First name", { exact: false })).toBeFocused();
+    for (const name of ["firstName", "lastName", "ucpathUsername", "ucpathPassword"]) await page.locator('input[name="' + name + '"]').fill("fixture");
+    await page.locator('input[name="ucpathPassword"]').press("Enter");
+    const waiting = page.getByRole("button", { name: "Setting up…" });
+    await expect(waiting).toBeDisabled();
+    await expect(waiting).toHaveAttribute("aria-busy", "true");
+    setup.resolve();
+    await expect(page.getByRole("alert")).toHaveText("The profile is unavailable.");
+    await expect(page.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await page.unroute("**/api/v1/profile/state");
     await page.route("**/api/v1/bootstrap", async route => {
       await boot.promise;
       await route.continue();
     });
-    await page.goto(url.toString());
-    await expect(page.getByRole("heading", { name: "Log in to Relay" })).toBeVisible();
-    await page.getByLabel("Work email").fill(FIXTURE_LOGIN.email);
-    await password.fill("wrong-password");
-    await submit.click();
-    await expect(signInError).toBeVisible();
-    await page.getByRole("link", { name: "Sign up" }).click();
-    await expect(page.getByRole("heading", { name: "Create your profile" })).toBeVisible();
-    await expect(signInError).toHaveCount(0);
-    await page.getByRole("link", { name: "Log in" }).click();
-    await expect(signInError).toHaveCount(0);
-
-    await page.getByLabel("Work email").fill(FIXTURE_LOGIN.email);
-    await password.fill(FIXTURE_LOGIN.password);
-    await submit.click();
-    const waiting = page.getByRole("button", { name: "Logging in…" });
-    await expect(waiting).toBeDisabled();
-    await expect(waiting).toHaveAttribute("aria-busy", "true");
-
-    const loader = page.getByRole("status", { name: "Starting Relay" });
+    await page.reload();
     const row = `[data-demo-row-id="${dashboard.runId("doneRun")}"]`;
-    signIn.resolve();
-    await expect(loader).toBeVisible();
+    await expect(page.getByRole("status", { name: "Starting Relay" })).toBeVisible();
     await expect(dashboard.sidebar).toBeHidden();
     await checkStartup(page, dashboard, testInfo, { boot, row });
     await dashboard.settleReads();
   } finally {
-    signIn.resolve();
+    setup.resolve();
     boot.resolve();
-    try { await page.close(); }
-    finally { await variant.close(); }
+    await page.close();
   }
 });
 
