@@ -16,7 +16,7 @@ describe("Oath Signature workflow", () => {
     const save = nodes.find(node => node.id === "signature-save");
     expect(save).toMatchObject({ kind: "transaction", prepare: { uses: { id: "ucpath/stage-oath-signature" } },
       commit: { uses: { id: "ucpath/save-oath-signature", writeSafety: { completion: { verify: { taskId: "ucpath/verify-oath-signature" } },
-        idempotency: { probe: { taskId: "ucpath/match-oath-signature" } } } } } });
+        idempotency: { probe: { taskId: "ucpath/match-oath-signature" }, repeat: "forbidden", recoveryAbsence: { kind: "unprovable" } } } } } });
     expect(Object.isFrozen(registration)).toBe(true);
   });
   it("compiles each registered step proof", () => {

@@ -1,3 +1,4 @@
+import { UcpathContactSetSchema } from "./emergency-contacts.js";
 import { z } from "zod";
 import { DateOnlySchema, EidSchema, IsoInstantSchema } from "../../../rules/identity/ids.js";
 
@@ -7,7 +8,7 @@ export const OathProfileSchema = z.strictObject({
   emplId: EidSchema,
   displayedName: z.string().min(1),
   pageStateId: z.literal("ucpath.oath.profile-ready"),
-  observation: z.enum(["persisted", "staged"]),
+  observation: UcpathContactSetSchema.shape.observation,
   dates: z.array(DateOnlySchema).max(100),
   explicitEmpty: z.boolean(),
   observedAt: IsoInstantSchema,

@@ -17,5 +17,5 @@ export const UcpathSaveOathSignature = defineTaskContract({ id: taskId("ucpath/s
       outputFromProof: (proof: z.output<typeof OathProofSchema>) => ({ proof }) },
     idempotency: { probe: { taskId: TaskIdSchema.parse("ucpath/match-oath-signature"), effect: "read" }, key: oathSignatureKey,
       repeat: "forbidden",
-      recoveryAbsence: { kind: "operator-only", reason: "Oath Signature Save has no accepted live recovery-absence authority." } },
+      recoveryAbsence: { kind: "unprovable", reason: "An empty Oath Signature row cannot prove that a previous Save failed." } },
   }, example: { proof: oathProofExample } });

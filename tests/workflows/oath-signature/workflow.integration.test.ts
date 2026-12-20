@@ -1,3 +1,4 @@
+import { requestOathResolution, staleOathResolutionDescriptor } from "../../support/helpers/backend/oath-signature-recovery.js";
 import { afterEach, expect, it } from "vitest";
 import { createOathSignatureWorld, oathCompiled } from "../../support/helpers/backend/oath-signature-world.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
@@ -115,4 +116,37 @@ it.each([{ employmentName: "Other, Person" }, { unknownEmployment: true }, { wro
   expect(f.events).not.toContain("prepare");
   expect(f.events).not.toContain("save");
   expect(f.intents).toEqual([]);
+});
+
+it("rejects operator absence resolution when a missing row cannot prove a lost Save never happened", async () => {
+  const f = await world.run({ failSave: "before" });
+  const intent = f.intents[0];
+  expect(intent?.status).toBe("parked");
+  const parked = f.run;
+  if (parked === undefined || intent === undefined) throw new Error("Expected a retained parked signer and intent");
+  const result = requestOathResolution({ database: f.database, clock: f.clock, parked, descriptor: oathCompiled.descriptor }, "resolve-write-absent");
+  if (result.state !== "rejected") throw new Error("Oath absence resolution must be rejected");
+  expect(result.code).toBe("policy-refused");
+  expect(result.message).toContain("An empty Oath Signature row cannot prove");
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(f.database.authority.writeIntents.get(intent.writeIntentId)).toEqual(intent);
+  expect(f.database.authority.runs.get(parked.envelope.runId)).toEqual(parked);
+});
+
+it("keeps the original fence when a stale absence command reaches the current signer executor", async () => {
+  const f = await world.run({ failSave: "before" });
+  const intent = f.intents[0];
+  const parked = f.run;
+  if (parked === undefined || intent?.status !== "parked") throw new Error("Expected a retained parked signer and intent");
+  const attempts = f.database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+  const result = requestOathResolution({ database: f.database, clock: f.clock, parked, descriptor: staleOathResolutionDescriptor() }, "resolve-write-absent");
+  expect(result.state).toBe("applied");
+  expect(f.database.authority.runs.get(f.runId)?.lifecycle.state).toBe("queued");
+  const observed = await f.execution.execute(parked, new AbortController().signal);
+  expect(observed.outcomes[0]?.state).toBe("parked-write");
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(f.database.authority.writeIntents.get(intent.writeIntentId)).toMatchObject({
+    status: "parked", generation: intent.generation, currentAttemptId: intent.currentAttemptId,
+  });
+  expect(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId)).toEqual(attempts);
 });

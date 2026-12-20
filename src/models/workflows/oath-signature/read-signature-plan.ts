@@ -6,10 +6,11 @@ import { CrmOathWitnessSchema } from "../../systems/crm/read-oath-witness.js";
 import { OathTargetSchema } from "../../systems/ucpath/oath-signature.js";
 import { OathSignatureInputSchema } from "./input.js";
 import { OATH_REFUSAL_CODES } from "./refusal.js";
+import { OathSkipReasonSchema } from "./result.js";
 
 const OathSignaturePlanSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("ready"), target: OathTargetSchema }),
-  z.strictObject({ state: z.literal("skipped"), emplId: EidSchema, reason: z.enum(["no-crm-record", "oath-not-signed"]) }),
+  z.strictObject({ state: z.literal("skipped"), emplId: EidSchema, reason: OathSkipReasonSchema }),
 ]);
 export const oathPlanPolicy = { effect: "read", subject: { kind: "none", reason: "Derives a date-bound signer plan from authenticated identity and employment evidence." },
   errorCodes: OATH_REFUSAL_CODES,
