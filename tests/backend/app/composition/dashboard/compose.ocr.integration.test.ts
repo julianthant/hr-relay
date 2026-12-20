@@ -14,6 +14,7 @@ import type { DashboardApp } from "../../../../../src/backend/transports/http/ro
 import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { chatGptFixture, completedOcrStream } from "../../../../support/helpers/chatgpt-account-fixtures.js";
+import { notificationFirstPasses } from "../../../../support/helpers/dashboard/notification-first-passes.js";
 import { faultAuthoritySnapshot, assertHttpFaultOnly, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
 
 function traceHealthWorker(lifetime: Awaited<ReturnType<typeof createBoundProfileFixture>>["lifetime"]) {
@@ -54,6 +55,9 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   const writerFactory = vi.spyOn(logs, "startLogWriter");
   try {
+    let healthOutcome: string | undefined;
+    const nextPass = notificationFirstPasses();
+    void nextPass().then(outcome => { healthOutcome = outcome; });
     dashboard = await composeDashboardRuntime({ lifetimeLock: profile.lifetime, admission: profile.machine, profile: { runtime, token: active.token },
       repoRoot: profile.workspace, clock: transport.clock, isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {},
       loopDelay: exactHttpFaultLoopDelay,
@@ -107,8 +111,11 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
       visit(""); return files;
     };
     const context = runtime.storage.selectedContext(active.token);
-    await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
-      || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
+    await vi.waitFor(() => {
+      assert.equal(healthOutcome, "completed", "initial notification pass must settle before the OCR snapshot");
+      assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
+        || context.database.authority.notificationHealth.get(concern) !== undefined));
+    }, { timeout: 30_000, interval: 50 });
     const metadata = context.database.getMeta(), generation = metadata.authorityGeneration;
     const faultOwner = { database: context.database, stateRoot: profile.stateRoot, debug: debugRecords };
     using mirror = new DatabaseSync(join(profile.stateRoot, "dashboard.db"), { readOnly: true });
