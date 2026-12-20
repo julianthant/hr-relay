@@ -565,3 +565,31 @@ it('keeps the tag filter after opening a matching row and returning', async () =
   assert.ok(host.querySelector('button[aria-label="Filter by tag"]'));
   assert.equal(host.querySelector('li[aria-label="Imported contacts.xlsx"]') === null, true);
 });
+
+it.each([
+  ['fails', () => Promise.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' }))],
+  ['is still pending', () => new Promise<never>(() => {})],
+] as const)('requests one file picker from installed Import while the catalog read %s', async (state, workbookCatalog) => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
+  try {
+    await render({ ...client, workbookCatalog });
+    if (state === 'fails') await vi.waitFor(() => assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./u));
+    await click(button('Import'));
+    await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.startsWith('From this computer')));
+    assert.equal(picker.mock.calls.length, 1);
+  } finally { picker.mockRestore(); }
+});
+
+it.each([{ catalogRefreshing: true }, { catalogError: 'down' }])('copies an installed mapping while the catalog reports %o', async state => {
+  wiring.adapter.snapshot = vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: [], ...state }));
+  wiring.adapter.copyMapping = vi.fn(async () => ({ state: 'confirmed' }));
+  const sheet = (id: string) => ({ id, name: id, width: 1, hidden: [], headerRow: 1, rows: [{ id: `${id}-h`, cells: [{ value: 'Email' }] }],
+    columnBindings: [{ id: `${id}-email`, sourceColumn: 0, sourceHeader: 'Email', fieldId: 'email', basis: 'manual' as const }] });
+  wiring.draft = { document: { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [sheet('a'), sheet('b')] } };
+  await render();
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  await click(button('Use for all 2 worksheets'));
+  await vi.waitFor(() => assert.deepEqual(wiring.adapter.copyMapping.mock.calls, [['roster', 'a']]));
+});

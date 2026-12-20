@@ -171,3 +171,34 @@ it('settles an earlier unconfirmed change before sending the next one', async ()
   assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
   assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'pin' }]);
 });
+
+it.each([{ catalogLoading: true }, { catalogRefreshing: true }, { catalogError: 'down' }])('holds library changes but keeps SharePoint import while the installed catalog reports %o', async state => {
+  wiring.adapter.snapshot = vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending, ...state }));
+  await render();
+  await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
+  await openMenu('Keys.xlsx');
+  await click(byText('[role="menuitem"]', 'Rename'));
+  assert.equal(document.body.querySelector('[role="dialog"]'), null);
+  assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
+  await click(byText('button', 'Import'));
+  await click(byText('[role="menuitem"]', 'SharePoint linkStays in sync'));
+  await type(document.body.querySelector('input[aria-label="Workbook link"]'), LINK);
+  await type(document.body.querySelector('input[aria-label="Name"]'), 'Roster 2');
+  await click(byText('button', 'Add'));
+  assert.deepEqual(wiring.adapter.importSharePoint?.mock.calls, [[{ source: 'sharepoint', url: LINK, name: 'Roster 2' }]]);
+});
+
+it('restores the list scroll and the opened row focus when Back is chosen while the spreadsheet is still opening', async () => {
+  wiring.adapter.draft = vi.fn(() => undefined);
+  wiring.adapter.close = vi.fn();
+  Object.defineProperty(host, 'scrollTop', { configurable: true, writable: true, value: 240 });
+  await render();
+  await click(host.querySelector('li[aria-label="Keys.xlsx"]'));
+  assert.ok(host.querySelector('[role="status"][aria-busy="true"][aria-label="Opening Keys.xlsx"]'));
+  assert.equal(host.scrollTop, 0);
+  assert.equal(document.activeElement, byText('button', 'Back'));
+  await click(byText('button', 'Back'));
+  await vi.waitFor(() => assert.equal(document.activeElement, host.querySelector('li[aria-label="Keys.xlsx"]')));
+  assert.equal(host.scrollTop, 240);
+  assert.deepEqual(wiring.adapter.close.mock.calls, [['keys']]);
+});

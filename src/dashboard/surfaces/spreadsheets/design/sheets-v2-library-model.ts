@@ -128,7 +128,7 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { notice, 
 
 interface SheetNavigation { readonly setOpenId: SetOpenId; readonly access: SheetAccess }
 
-export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { notice, canEdit } }: SheetNavigation, { added, failed }: SheetToasts) {
+export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { notice, canChange } }: SheetNavigation, { added, failed }: SheetToasts) {
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
   if (notice && dialog) setDialog(undefined);
   const settled = async (work: Promise<LibraryChangeResult>, done?: string, failure = "Couldn't save the change") => {
@@ -142,15 +142,15 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
     else added('Change recorded', result.message, 'sheets-recorded');
     return false;
   };
-  const change = (id: string, edit: WorkbookLibraryAction['change'], done?: string, failure?: string) => canEdit() ? settled(writeLibrary(adapter, id, edit, canEdit), done, failure) : Promise.resolve(false);
+  const change = (id: string, edit: WorkbookLibraryAction['change'], done?: string, failure?: string) => canChange() ? settled(writeLibrary(adapter, id, edit, canChange), done, failure) : Promise.resolve(false);
   const setTags = async (id: string, tags: readonly string[]) => {
-    if (!canEdit()) return;
-    const result = await writeTags(adapter, id, { tags, canEdit });
+    if (!canChange()) return;
+    const result = await writeTags(adapter, id, { tags, canEdit: canChange });
     if (result && result.state !== 'recorded') await settled(Promise.resolve(result), undefined, "Couldn't save the tags");
   };
   const menu = (id: string, action: MenuAction) => {
     const sheet = sheets.find(item => item.id === id);
-    if (!canEdit() || !sheet) return;
+    if (!canChange() || !sheet) return;
     if (action === 'sync') void change(id, { kind: 'sync' }, `Synced ${sheet.name}`, `Couldn't sync ${sheet.name}`);
     else if (action === 'pin') void change(id, { kind: sheet.pinned ? 'unpin' : 'pin' });
     else setDialog({ kind: action, id });
@@ -159,7 +159,7 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
   const dialogActions = (target: Sheet) => ({
     rename: (name: string) => void change(target.id, { kind: 'rename', name }),
     clone: async (name: string) => {
-      if (!canEdit()) return 'Changes are unavailable. Try again when the library is ready.';
+      if (!canChange()) return 'Changes are unavailable. Try again when the library is ready.';
       const result = await adapter.cloneLibrary(target.id, { name });
       if (result.state !== 'confirmed') return result.message;
       added(`Cloned ${target.name}`);

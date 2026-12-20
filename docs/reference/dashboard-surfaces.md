@@ -644,7 +644,9 @@ Spreadsheets lists the served library and workflow outputs. The list supports se
 
 The sample dashboard and an unavailable environment allow library search, tag filtering, workbook reads
 and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
-an installed environment. Queued changes check access again before sending.
+an installed environment. Queued changes check access again before sending. On an installed environment,
+Import and mapping edits stay available while the library list loads, refreshes or fails to load.
+Library changes, including pins, tags, renames, links, Sync, clones and removals, wait for a current list.
 
 Opening a row moves focus to Back. A failed open announces the problem and offers Retry.
 Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.

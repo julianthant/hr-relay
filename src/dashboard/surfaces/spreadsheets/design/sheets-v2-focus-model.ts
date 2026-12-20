@@ -138,9 +138,9 @@ export function useSheetView() {
   const [openId, setOpenId] = useViewState('spreadsheet', null);
   const wiring = useSpreadsheetWiringAdapter(true, openId, true);
   const [focus] = useState(createSheetFocus);
-  const access = useSheetAccess(wiring.adapter, () => {
+  const access = useSheetAccess(wiring.adapter, focus.mounted, () => {
     const { catalogLoading, catalogRefreshing, catalogError } = wiring.adapter.snapshot();
-    return focus.mounted() && !catalogLoading && !catalogRefreshing && !catalogError;
+    return !catalogLoading && !catalogRefreshing && !catalogError;
   });
   return { openId, setOpenId, wiring, focus, access };
 }
