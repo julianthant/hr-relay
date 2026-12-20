@@ -315,7 +315,9 @@ repeated negative reads leave the write parked. A prior absence settlement canno
 attempt under this policy. A positive recheck can still confirm the original write.
 
 For a receipt recheck, the planner reads the native checkpoint history up to the original park.
-It uses only records available before the fence and evaluates branches from those records.
+After pause and resume, continuation validation still applies. Only steps before the parked transaction
+can replay as prerequisites. The transaction checks its receipt and later steps follow normal admission.
+The planner uses only records available before the fence and evaluates branches from those records.
 An operator gate needs the matching applied approval command. A source gate needs the
 declared provider and attempt, with the same correlation key and digest derived from the
 run input and dependency outputs. Neither resolver can stand in for the other.

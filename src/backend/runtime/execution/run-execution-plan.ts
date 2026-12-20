@@ -178,18 +178,26 @@ function planAssertion(p: Planning, node: RuntimeFlowNode) {
   if (replay !== undefined) outputs[String(node.id)] = JsonValueSchema.parse(replay.output.value);
 }
 
+function explicitResume(p: Planning) {
+  return p.startIndex !== undefined && (p.recheck?.active === true || p.context.envelope.continuation === undefined);
+}
+
+function isAncestor(p: Planning, node: RuntimeFlowNode, index: number, retainedAccounting: boolean) {
+  const { startIndex, resolvedResumeGate, ownGateResume } = p;
+  if (p.recheck?.active) return startIndex !== undefined && index < startIndex;
+  if (retainedAccounting || p.context.envelope.continuation !== undefined) return true;
+  if (startIndex === undefined) return p.ancestorRegionOpen;
+  return index < startIndex || ownGateResume && index === startIndex && node.id === resolvedResumeGate?.nodeId;
+}
+
 function inRegion(p: Planning, node: RuntimeFlowNode, index: number, retainedAccounting: boolean) {
-  const { envelope } = p.context;
-  const { startIndex, resolvedResumeGate, ownGateResume, reviewSkippedBranches, plan } = p;
-  const explicit = startIndex !== undefined && envelope.continuation === undefined;
-  const inAncestorRegion = retainedAccounting || envelope.continuation !== undefined || (explicit
-    ? index < (startIndex ?? 0) || ownGateResume && index === startIndex && node.id === resolvedResumeGate?.nodeId : p.ancestorRegionOpen);
+  const { reviewSkippedBranches, plan } = p;
   if (p.retainedContext && (reviewSkippedBranches.has(node.id) || node.dependsOn.some(id => reviewSkippedBranches.has(id)))) {
     reviewSkippedBranches.add(node.id);
     plan.set(String(node.id), { mode: "skipped-branch" });
     return false;
   }
-  if (!inAncestorRegion) {
+  if (!isAncestor(p, node, index, retainedAccounting)) {
     plan.set(String(node.id), { mode: "execute" });
     return false;
   }
@@ -201,7 +209,6 @@ function approvalRead(p: Planning, node: RuntimeFlowNode) {
 }
 
 function planNode(p: Planning, node: RuntimeFlowNode, index: number) {
-  const { envelope } = p.context;
   const { accounting } = p.state;
   const { startIndex, recheck, plan, completedOwnDelegation, publicationRegion } = p;
   if (planOmission(p, node)) return;
@@ -218,7 +225,7 @@ function planNode(p: Planning, node: RuntimeFlowNode, index: number) {
     plan.set(String(node.id), { mode: "replay-child", evidence: completedOwnDelegation(node) });
     return;
   }
-  const explicit = startIndex !== undefined && envelope.continuation === undefined;
+  const explicit = explicitResume(p);
   if (!inRegion(p, node, index, retainedAccounting)) return;
   const recheckAncestor = recheck !== undefined && index < (startIndex ?? 0) && !approvalRead(p, node);
   if (node.kind === "task") return prepareTask(p, node, { explicit, retainedAccounting, recheckAncestor });

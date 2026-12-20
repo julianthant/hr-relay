@@ -284,3 +284,37 @@ it("uses the approved inputs without rereading eligibility when a later submissi
   assert.equal(database.authority.writeIntents.get(writeIntentId)?.status, "committed");
   assert.deepEqual(world.events.slice(offset).filter(event => /read:|probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
 });
+
+it("probes a parked write once after pause and resume without repeating submission", async () => {
+  const h = await roundTrip();
+  const { database, kernel, world } = h;
+  const runId = WRITE_FIXTURE_RUN_ID;
+  h.enqueue();
+  for (const type of ["pause", "resume"]) {
+    const run = database.authority.runs.get(runId);
+    assert.ok(run);
+    assert.equal(kernel.execute({ commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator",
+      source: "dashboard", family: "run", type, target: { runId, expectedVersion: run.version } }).state, "applied");
+  }
+  assert.ok(database.authority.runs.get(runId)?.envelope.continuation);
+  world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost submission receipt"); };
+  await h.resume();
+  const parked = database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write" && parked.envelope.continuation);
+  const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
+  assert.ok(intent?.status === "parked");
+  assert.equal(kernel.execute(resolutionCommand("recheck-write", { runId, expectedVersion: parked.version,
+    writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {})).state, "applied");
+  assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  const restarted = h.restart();
+  const offset = world.events.length;
+  world.probeResults.push({ state: "present", proof: world.commitOutput });
+  await restarted.resume();
+  assert.deepEqual(world.events.slice(offset).filter(event => /probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
+  assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  const settled = restarted.database.authority.writeIntents.get(intent.writeIntentId);
+  assert.ok(settled?.status === "committed" && settled.currentAttemptId === intent.currentAttemptId && settled.generation === intent.generation);
+  const run = restarted.database.authority.runs.get(runId);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+});
