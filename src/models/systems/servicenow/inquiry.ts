@@ -21,7 +21,7 @@ export const inquiryExample = InquiryTargetSchema.parse({ document: OCR_INPUT_EX
 export const inquiryProofExample = InquiryProofSchema.parse({ ticketNumber: "HRC0000001", attachment: { ...inquiryExample, ticketNumber: "HRC0000001" } });
 export const inquirySubject = { kind: "none", reason: "One HR inquiry covers the complete reviewed PDF, without a single employee target." } as const;
 export const inquiryErrors = ["OATH_INQUIRY_UNPROVED"] as const;
-export const inquiryScenarios = ["oath-upload/inquiry", "oath-upload/unknown"];
+export const inquiryScenarios: readonly [string, ...string[]] = ["oath-upload/inquiry", "oath-upload/unknown"];
 export function sameInquiry(target: InquiryTarget, proof: InquiryProof) {
   return target.fileName === proof.attachment.fileName && canonicalJsonStringify(target.document) === canonicalJsonStringify(proof.attachment.document);
 }
