@@ -4,6 +4,7 @@ import type { ChangeEntry } from "../../../../../src/backend/storage/sqlite/auth
 import type { ModelFrame } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import { createModelReplica } from "../../../../../src/backend/storage/sqlite/read-model/model-replica.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
+import { IsoInstantSchema } from "../../../../../src/rules/identity/ids.js";
 import { NOW, UUID_1 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { runViewSource } from "../../../../support/helpers/backend/run-view-source.js";
@@ -145,7 +146,8 @@ it.each([false, true])("publishes the final lifecycle read with close during ser
 it.each(["dependency", "stringify", "native snapshot"])("stops superseded lifecycle work at the %s barrier", barrier => {
   let closing = false, phase = "", groups = 0, serialized = 0;
   const trace: string[] = [], frames: ModelFrame[] = [];
-  const pause = { origin: "operator", state: "paused", commandId: UUID_1, requestedAt: NOW, pausedAt: NOW } as const;
+  const at = IsoInstantSchema.parse(NOW);
+  const pause = { origin: "operator", state: "paused", commandId: UUID_1, requestedAt: at, pausedAt: at } as const;
   const rows = [41, 42].map(seed => ({ ...runRecordOf({ seed }), pause: { ...pause, toJSON() {
     serialized++;
     if (barrier === "stringify") closing = true;
