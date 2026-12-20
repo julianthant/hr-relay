@@ -350,7 +350,8 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
     const assertSplitArchives = async () => {
       const failures = f.db.authority.failures.listByRun(runId);
       assert.equal(result.state, "done", JSON.stringify(failures.map(failure => failure.summary)));
-      const terminal = f.db.authority.runResults.get(runId); assert.ok(terminal);
+      const terminal = f.db.authority.runResults.get(runId);
+      assert.ok(terminal);
       const output = ReadCrmWorksheetArchives.output.parse(terminal.result.value);
       assert.deepEqual([output.worksheetCount, output.personCount, output.documentCount], [2, 2, 2]);
       assert.deepEqual(output.worksheets.map(sheet => [sheet.referenceDigest, sheet.worksheetId, sheet.worksheetName, sheet.people.map(person => person.rowId)]), [
@@ -515,28 +516,31 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       }
       inspect?.({ f, runId, itemId: entry.itemId });
     };
-
     const retryDownload = async () => {
       assert.equal(downloads, 2);
-      const failed = f.db.authority.runs.get(runId); assert.ok(failed?.lifecycle.state === "terminal");
+      const failed = f.db.authority.runs.get(runId);
+      assert.ok(failed?.lifecycle.state === "terminal");
       const command = CommandRequestSchema.parse({ commandId: world.nextCommandId(), requestedAt: f.clock.now().toISOString(),
         requestedBy: "local-operator", source: "run-detail", family: "run", type: "retry", target: { runId, expectedVersion: failed.version } });
       const applied = h.kernel.execute(command);
       assert.equal(applied.state, "applied");
-      const successor = f.db.authority.runs.listByWorkflow(descriptor.id).find(candidate => candidate.envelope.retryOf === runId); assert.ok(successor);
+      const successor = f.db.authority.runs.listByWorkflow(descriptor.id).find(candidate => candidate.envelope.retryOf === runId);
+      assert.ok(successor);
       assert.deepEqual(successor.input.workbookReferences, failed.input.workbookReferences);
       assert.equal(successor.envelope.continuation, undefined);
       assert.equal(h.kernel.execute(command).state, "already-applied");
       runId = successor.envelope.runId;
       await resumeRun(true);
       assert.equal(result.state, "done");
-      const terminal = f.db.authority.runResults.get(runId); assert.ok(terminal);
+      const terminal = f.db.authority.runResults.get(runId);
+      assert.ok(terminal);
       const output = ReadCrmWorksheetArchives.output.parse(terminal.result.value);
       assert.deepEqual([output.worksheetCount, output.personCount, output.documentCount], [1, 2, 2]);
       const archive = await JSZip.loadAsync(readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, "July 6", "July 6.zip")));
       assert.deepEqual(Object.keys(archive.files), ["Fixture, Legal EID/Signed Offer Letter.pdf", "Fixture, Second EID/Signed Offer Letter.pdf"]);
       for (const [index, name] of Object.keys(archive.files).entries()) {
-        const document = archive.file(name); assert.ok(document);
+        const document = archive.file(name);
+        assert.ok(document);
         assert.deepEqual(await document.async("nodebuffer"), Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}`));
       }
       for (const nodeId of ["workbook-reference", "document-rows"]) assert.equal(f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, nodeId)?.runId, runId);
@@ -546,7 +550,6 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`)?.state, "ready");
       assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
     };
-
     const finishRun = async () => {
       if (manualOmission) return assertManualOmission();
       if (mode === "split-blank") resolveBlankRow();
@@ -577,7 +580,6 @@ it("requires dependent omissions when worksheet row resolution is entered by han
 it.each(["missing", "download-failed", "cancelled"] as const)("publishes no collection for %s", mode => runCrm(mode));
 
 it("retries a partially downloaded batch against its captured roster and publishes one complete successor archive", () => runCrm("retry-download"));
-
 it("authenticates batch choices in the retained reference step proof", () => {
   const proof = STEP_PROOF_MODULES.find(module => module.descriptor.id === "crm-doc-download-reference"); assert.ok(proof);
   return runCrm("ambiguous", proof.descriptor);
