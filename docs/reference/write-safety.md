@@ -87,6 +87,7 @@ Natural keys remain private authority data. Public projections use digest refere
 
 | Contract | Natural key | Probe | Saved-effect verifier | Negative recovery |
 | --- | --- | --- | --- | --- |
+| `new-kronos/save-pay-rule` | `new-kronos:pay-rule\|<emplId>\|<effectiveDate>` | `new-kronos/match-pay-rule` | `new-kronos/verify-pay-rule` | `operator-only` |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
@@ -99,8 +100,14 @@ Natural keys remain private authority data. Public projections use digest refere
 
 These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
+`src/models/systems/new-kronos/save-pay-rule.ts`,
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
+
+Pay rule changes reserve one employee and effective date, independent of the proposed code.
+The People editor must confirm the employee, current rule and proposed row. A receipt requires
+one matching code on that date after reopening People. The verifier opens it again independently.
+A lost response, missing saved row or conflicting verification leaves the write parked for review.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any

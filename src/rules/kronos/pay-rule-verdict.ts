@@ -1,0 +1,33 @@
+import { payRuleKey, PayRuleVerdictSchema, type PayRuleVerdict } from "../../models/systems/new-kronos/match-pay-rule.js";
+import { PAY_RULE_READY, PEOPLE_DISPLAYED_EID, type PayRuleRead, type PayRuleTarget } from "../../models/ui/new-kronos-pay-rule.js";
+import { redactedEvidenceId } from "../redaction/redaction.js";
+import { sha256Hex } from "../validation/sha256.js";
+import { deriveIdempotencyKeyDigest } from "../write-safety/write-safety.js";
+
+export function payRuleVerdict(target: PayRuleTarget, read: PayRuleRead): PayRuleVerdict {
+  const { emplId, observedAt, rows } = read;
+  const { effectiveDate, currentPayRule, newPayRule } = target;
+  const unknown = (reason: string) => PayRuleVerdictSchema.parse({ state: "unknown", reason, observedAt });
+  if (emplId !== target.emplId) return unknown("The People editor shows a different employee");
+  const queryDigest = sha256Hex(["new-kronos:pay-rule:v1", emplId, effectiveDate, currentPayRule, newPayRule].join("\0"));
+  const evidence = (index: number) => `observation:${redactedEvidenceId("new-kronos-pay-rule", [queryDigest, observedAt, String(index)])}`;
+  const dated = rows.filter(row => row.effectiveDate === effectiveDate);
+  if (dated.length > 1) return PayRuleVerdictSchema.parse({
+    state: "ambiguous", matches: dated.length, observedAt, queryDigest, evidence: dated.map((_, index) => evidence(index)),
+  });
+  if (dated[0] !== undefined) {
+    if (dated[0].code !== newPayRule) return unknown("A different rule has the same effective date");
+    return PayRuleVerdictSchema.parse({ state: "present", proof: {
+      kind: "new-kronos-pay-rule", emplId, effectiveDate: dated[0].effectiveDate, payRule: dated[0].code, source: "people-reload",
+    } });
+  }
+  const latest = rows.toSorted((a, b) => b.effectiveDate.localeCompare(a.effectiveDate))[0];
+  if (latest === undefined || latest.effectiveDate >= effectiveDate || latest.code !== currentPayRule
+    || rows.filter(row => row.effectiveDate === latest.effectiveDate).length !== 1) {
+    return unknown("The current pay rule or its effective date disagrees with the roster");
+  }
+  return PayRuleVerdictSchema.parse({ state: "absent", evidence: {
+    idempotencyKeyDigest: deriveIdempotencyKeyDigest("new-kronos", payRuleKey(target)), queryDigest,
+    source: PEOPLE_DISPLAYED_EID, sourceState: PAY_RULE_READY, observedAt, evidenceRef: evidence(0),
+  } });
+}

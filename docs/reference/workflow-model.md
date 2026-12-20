@@ -850,6 +850,16 @@ These workflow captures are required even when `captureBrowserScreenshots` is fa
 Person Lookup declares no transaction or publication preview boundary. Its optional workbook
 reference check can open a review gate.
 
+## 9. Kronos Pay Rules
+
+`kronos-pay-rule` matches one employee ID to one row of the retained July 2026 election worksheet.
+The election step checks the union, UKG rule, election and update flag. An unchanged or unrecognized
+election finishes with the reason before any browser work. A change replaces one CT or OT segment.
+
+The update step checks the employee and existing rules in People. An exact entry for July 1, 2026
+finishes as already saved. A conflicting entry stops the run. A dry run stages the rule and date
+without saving. The [write contract](write-safety.md#current-write-keys) governs Save and recovery.
+
 ## Not built yet
 
 - Adding or changing a delegation requires verification of its registered targets, durable fan-out,

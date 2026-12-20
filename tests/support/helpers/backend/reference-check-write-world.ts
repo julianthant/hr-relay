@@ -99,6 +99,7 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
     resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
       adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
+          read: command => runWorkbooks.read(run, command),
           readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) } });
   return { database, clock, execution, h, descriptor, resolve, stateRoot, library };
 }

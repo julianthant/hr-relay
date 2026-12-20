@@ -1,9 +1,8 @@
 # New Kronos store
 
-This store only reads employee search and the separation timecard. It has no commit capability or
-external-commit registry elements. Raw browser operations stay in `driver/`; tasks use the one
-task-safe declaration. Search is one page visit; opening/proving/ranging/reading the timecard is
-another. Do not split one inseparable visit into tasks that assume an unproven browser state.
+This store owns employee search, separation timecards and pay rules in People. Keep browser
+operations in `driver/` and bind tasks to the store's declaration. Use separate visits for search
+and the timecard. Keep page-dependent operations together so a task never assumes an open editor.
 
 ## Invariants
 
@@ -24,6 +23,10 @@ another. Do not split one inseparable visit into tasks that assume an unproven b
 - Prove replacement on a prefilled range field as well as an empty one; synchronous DOM writes alone do not prove framework settlement.
 - Browser-state-producing reads use `always-rerun`; checkpoint replay restores values, not an open timecard.
 - Prove login with the application cookie and absent sign-in forms; a host match alone is insufficient.
+- Start a pay rule read from Home and prove the employee in the People editor. Refuse an incomplete
+  grid, conflicting dates and unexpected pending edits. Check both staged cells and the employee
+  again before Save. Require the write sequencer's capability. Prove the saved row on a fresh visit.
+  A disabled Save button alone cannot confirm a rule. Leave an uncertain write for operator review.
 
 Before driver changes, read `session.ts` and the relevant `driver/` source.
 Read the assigned workflow brief for workflow behavior;

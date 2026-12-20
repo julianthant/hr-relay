@@ -310,7 +310,7 @@ Navigation and state changes that prove one page form one operation. A separate 
 Optional facts declare absence. Evidence classification and provenance cover the entire output,
 including fields the first consumer ignores. Business judgments belong in pure folds.
 
-### 2.9 New Kronos reads
+### 2.9 New Kronos timecards and pay rules
 
 `new-kronos/search-employee` and `new-kronos/read-separation-timecard` use separate page visits.
 Employee Search waits for every result card to show a nonblank label with no unresolved template
@@ -325,7 +325,13 @@ A widget reaching its scroll limit does not prove a complete set.
 `driver/interpreter.ts` reads headers from the same data container as the body cells,
 compares their counts, and resolves columns by name. A global or pinned header row cannot supply
 the body column offsets. Unrecognized pay codes remain in `unclassifiedPayCodes`.
-The store has read tasks and no commit family.
+
+`new-kronos/match-pay-rule` and `new-kronos/verify-pay-rule` open People from a fresh search.
+They check the employee in the editor and compare the full dated rule list with the election.
+`new-kronos/stage-pay-rule` fills one empty row and reads the code and effective date back.
+`new-kronos/save-pay-rule` checks the staged values and employee again, then uses the write
+sequencer's capability for one Save. Both the receipt and the independent verifier require the
+exact new row on a fresh visit. A dry run stops after preparation and identity verification.
 
 ### 2.10 Kuali task families
 

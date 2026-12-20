@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { describe, it } from "vitest";
+import { PayRuleReadSchema, PayRuleTargetSchema } from "../../../src/models/ui/new-kronos-pay-rule.js";
+import { payRuleKey } from "../../../src/models/systems/new-kronos/match-pay-rule.js";
+import { payRuleVerdict } from "../../../src/rules/kronos/pay-rule-verdict.js";
+import { deriveIdempotencyKeyDigest } from "../../../src/rules/write-safety/write-safety.js";
+
+const target = PayRuleTargetSchema.parse({ emplId: "10000001", currentPayRule: "SX-8-CT-30", newPayRule: "SX-8-OT-30", effectiveDate: "2026-07-01" });
+const previous = { code: target.currentPayRule, effectiveDate: "2025-07-01" };
+const saved = { code: target.newPayRule, effectiveDate: target.effectiveDate };
+const read = { emplId: target.emplId, observedAt: "2026-08-03T18:00:00.000Z", rows: [previous] };
+
+describe("New Kronos pay rule proof", () => {
+  it("binds absence to the employee and campaign when the current code agrees", () => {
+    const result = payRuleVerdict(target, PayRuleReadSchema.parse(read));
+    assert.equal(result.state, "absent");
+    assert.equal(result.evidence.idempotencyKeyDigest, deriveIdempotencyKeyDigest("new-kronos", payRuleKey(target)));
+    assert.equal(payRuleKey(target), payRuleKey({ ...target, currentPayRule: target.newPayRule, newPayRule: target.currentPayRule }));
+  });
+
+  it("proves a saved rule only on the exact employee and effective date", () => {
+    const result = payRuleVerdict(target, PayRuleReadSchema.parse({ ...read, rows: [previous, saved] }));
+    assert.equal(result.state, "present");
+    assert.deepEqual(result.proof, { kind: "new-kronos-pay-rule", emplId: target.emplId, effectiveDate: target.effectiveDate,
+      payRule: target.newPayRule, source: "people-reload" });
+  });
+
+  it.each([
+    { emplId: "10000002", rows: [saved] },
+    { rows: [{ ...previous, code: "SX-8-CT-60" }] },
+    { rows: [{ ...previous, effectiveDate: target.effectiveDate }] },
+    { rows: [previous, { ...saved, effectiveDate: "2026-08-01" }] },
+    { rows: [previous, previous] },
+  ])("refuses stale, conflicting and wrong-person results %o", override => {
+    assert.equal(payRuleVerdict(target, PayRuleReadSchema.parse({ ...read, ...override })).state, "unknown");
+  });
+
+  it("keeps duplicate entries ambiguous even with matching codes", () => {
+    const result = payRuleVerdict(target, PayRuleReadSchema.parse({ ...read, rows: [saved, saved] }));
+    assert.equal(result.state, "ambiguous");
+    assert.equal(new Set(result.evidence).size, 2);
+  });
+
+  it("rejects empty or malformed reads", () => {
+    assert.throws(() => PayRuleReadSchema.parse({ ...read, rows: [] }));
+    assert.throws(() => PayRuleReadSchema.parse({ ...read, rows: [{ code: "", effectiveDate: "2026-07-01" }] }));
+    assert.throws(() => PayRuleReadSchema.parse({ ...read, rows: [{ code: "SX-8-OT-30", effectiveDate: "2026-06-31" }] }));
+  });
+});

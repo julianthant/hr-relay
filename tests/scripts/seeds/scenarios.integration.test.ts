@@ -73,7 +73,8 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
         expect(names.every(name => name.state === "present" && /^Synthetic [A-Z][a-z]+$/u.test(name.value)), workflowId).toBe(true);
       }
     }
-    expect(workbooks).toHaveLength(7);
+    expect(workbooks).toHaveLength(8);
+    expect(workbooks).toContain("Sample Overtime Elections.xlsx");
     expect(referenceGate).toMatchObject({ state: "open", decision: {
       title: "Legal name differs from the spreadsheet",
       context: "Sample reference roster › Spring 2026, row 14",

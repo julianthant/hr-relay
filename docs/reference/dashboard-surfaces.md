@@ -317,6 +317,10 @@ unavailable rather than looking like a successful receipt.
 and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
 activation, and refusal/recovery stays visible inside the launcher.
 
+Kronos Pay Rules takes employee IDs and the July 2026 election worksheet. Each run checks one
+employee against the selected worksheet version. Logs shows the election decision, including the
+reason when no update applies. A dry run stops with the rule and effective date staged in People.
+
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
 When every check passes it announces All checks passed, and the visible row says Ready to start. Rerun shows source outcomes and retains lineage while creating a

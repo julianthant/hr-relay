@@ -6,6 +6,8 @@ import { AssistantProposalSnapshotSchema, assistantProposalDigest, type Assistan
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { WorkbookLibraryOriginSchema } from "../../src/models/dashboard/workbook-library.js";
 import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
+import { spreadsheetField } from "../../src/models/fields/workbook-fields.js";
+import { ELECTION_FIELDS } from "../../src/models/workflows/kronos-pay-rule/election.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../src/rules/validation/canonical-json.js";
@@ -26,6 +28,7 @@ export function demoRunInput(workflowId: string, state: string): unknown {
 type Authority = AuthorityDatabase["authority"];
 type Seed = Readonly<{ now: Date; profileId: string }>;
 const demoId = (...parts: string[]) => deriveStableUuid("relay-docs-demo", parts.join("/"));
+const elections = "Sample Overtime Elections.xlsx";
 
 const books = [
   ["Sample Work Study Roster.xlsx", "Award status", ["Verified", "Pending review", "Verified", "Not awarded"], ["Work Study", "Fall 2026"], true, 2],
@@ -35,6 +38,7 @@ const books = [
   ["Sample Emergency Contacts.xlsx", "Form status", ["Updated", "Scan to review", "Updated", "Missing phone"], ["Emergency Contact"], false, 196],
   ["Sample Hiring Plan.xlsx", "Plan status", ["Approved", "Draft", "Approved", "Waiting on budget"], ["Onboarding", "Fall 2026"], false, 410],
   ["Sample Timekeeper Contacts.xlsx", "Timecard group", ["Group A", "Group B"], [], false, 1130],
+  [elections, "Election", ["CASH", "NONE", "CT"], ["Timekeeping"], true, 1],
 ] as const;
 const [rosterBook, , lookupBook] = books;
 const bookState = (states: readonly string[], index: number) => states[index % states.length];
@@ -51,14 +55,20 @@ function lookupOrigin({ now, profileId }: Seed) {
 function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
   const at = seed.now.toISOString(), current = new Map<string, string>();
   for (const [name, column, states, tags, pinned, hours] of books) {
-    const values = [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
+    const values = name === elections
+      ? [ELECTION_FIELDS.map(id => spreadsheetField(id).label), ...demoPeople.map(([person], index) =>
+        [String(10_000_001 + index), person, "SX", "SX-8-CT-30", "CT", bookState(states, index), ""])]
+      : [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
+    const mapping = name === elections ? { columnBindings: ELECTION_FIELDS.map((fieldId, sourceColumn) => ({
+      id: fieldId, fieldId, sourceColumn, sourceHeader: spreadsheetField(fieldId).label, basis: "header",
+    })) } : {};
     const origin = name === lookupBook[0] ? lookupOrigin(seed) : { kind: "local" as const };
-    const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin })));
+    const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin, ...mapping })));
     current.set(name, libraryId);
     if (repository.read(libraryId) === undefined) {
       const savedAt = new Date(seed.now.getTime() - hours * 3_600_000).toISOString();
       const workbook = { name, libraryId, themes: [], hasFormulas: false,
-        sheets: [{ id: "roster", name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1,
+        sheets: [{ id: "roster", name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1, ...mapping,
           rows: values.map((cells, index) => ({ id: `row-${index + 1}`, cells: cells.map(value => ({ value })) })) }] };
       repository.create(SavedWorkbookSchema.parse({ libraryId, version: 1, createdAt: savedAt, savedAt, workbook }), origin);
     }

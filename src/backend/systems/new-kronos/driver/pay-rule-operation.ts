@@ -1,0 +1,170 @@
+import type { Frame } from "playwright";
+import type { z } from "zod";
+import {
+  PayRuleTargetSchema, PEOPLE_DISPLAYED_EID, type PayRuleDriverSchema, type PayRuleTarget,
+} from "../../../../models/ui/new-kronos-pay-rule.js";
+import { payRuleVerdict } from "../../../../rules/kronos/pay-rule-verdict.js";
+import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { assertMintedMutationCapability } from "../../../../workflow-kit/mutation-capability.js";
+import { recordBrowserAction } from "../../browser-shared/action-notes.js";
+import { clickWithMutationCapability } from "../../browser-shared/mutation-click.js";
+import { CONTROL_TIMEOUT_MS, NewKronosDriverError, pollUntil, type KronosVisit } from "./driver-controls.js";
+import { gridDate, peopleEmployee, readPeopleGrid } from "./pay-rule-grid.js";
+import { payRuleUi as ui } from "./pay-rule-ui-registry.js";
+import { assertPerson, openPayRules, peopleClick, peopleFrame } from "./people-visit.js";
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function monthIndex(title: string) {
+  const parts = /^([A-Za-z]+) (\d{4})$/u.exec(title);
+  const month = MONTHS.indexOf(parts?.[1] ?? "");
+  if (month < 0 || !parts?.[2]) throw new NewKronosDriverError("Unrecognized pay rule calendar title");
+  return Number(parts[2]) * 12 + month;
+}
+
+async function setCalendarMonth(visit: KronosVisit, root: Frame, target: PayRuleTarget) {
+  const calendar = ui.calendar(root);
+  const heading = calendar.locator(".jqx-calendar-title-content");
+  const month = Number(target.effectiveDate.slice(0, 4)) * 12 + Number(target.effectiveDate.slice(5, 7)) - 1;
+  visit.assertCurrent();
+  let shown = monthIndex((await heading.innerText({ timeout: CONTROL_TIMEOUT_MS })).trim());
+  for (let attempt = 0; shown !== month && attempt < 36; attempt++) {
+    const delta = shown > month ? -1 : 1;
+    const arrow = calendar.locator(delta < 0 ? ".jqx-icon-arrow-left" : ".jqx-icon-arrow-right");
+    await peopleClick(visit, arrow, "new-kronos.people.calendar-month");
+    const moved = await pollUntil(visit.clock, 5000, async () => {
+      visit.assertCurrent();
+      const next = monthIndex((await heading.innerText({ timeout: CONTROL_TIMEOUT_MS })).trim());
+      return next === shown + delta ? next : null;
+    });
+    if (moved.value === null) throw new NewKronosDriverError("Pay rule calendar did not advance one month");
+    shown = moved.value;
+  }
+  if (shown !== month) throw new NewKronosDriverError("The pay rule month is out of range");
+}
+
+async function setEffectiveDate(visit: KronosVisit, root: Frame, target: PayRuleTarget) {
+  const cell = ui.editorCells(root).nth(3);
+  await peopleClick(visit, cell, "new-kronos.people.effective-date");
+  await peopleClick(visit, ui.calendarButton(root), "new-kronos.people.calendar");
+  await setCalendarMonth(visit, root, target);
+  const day = String(Number(target.effectiveDate.slice(-2)));
+  const date = ui.calendar(root).locator(".jqx-calendar-cell-month:not(.jqx-calendar-cell-othermonth)").filter({ hasText: new RegExp(`^\\s*${day}\\s*$`, "u") });
+  await peopleClick(visit, date, "new-kronos.people.calendar-day");
+  visit.assertCurrent();
+  await ui.dateInput(root).press("Enter", { timeout: CONTROL_TIMEOUT_MS });
+  visit.assertCurrent();
+  recordBrowserAction("pressed", "new-kronos.people.confirm-date");
+  const committed = await pollUntil(visit.clock, 5000, async () => {
+    visit.assertCurrent();
+    const text = (await cell.innerText({ timeout: CONTROL_TIMEOUT_MS })).trim();
+    return text && gridDate(text) === target.effectiveDate ? true : null;
+  });
+  if (!committed.value) throw new NewKronosDriverError("The effective date did not reach the pay rule grid");
+}
+
+async function chooseRule(visit: KronosVisit, root: Frame, target: PayRuleTarget) {
+  visit.assertCurrent();
+  const cells = ui.editorCells(root);
+  if (!await cells.nth(2).isVisible() && await ui.add(root).isVisible()) {
+    await peopleClick(visit, ui.add(root), "new-kronos.people.add-row");
+    await cells.nth(2).waitFor({ state: "visible", timeout: CONTROL_TIMEOUT_MS });
+    await assertPerson(visit, root, target);
+  }
+  const values = await cells.allTextContents();
+  if (values.length !== 4 || values[2]?.trim() !== "" || values[3]?.trim() !== "") {
+    throw new NewKronosDriverError("The expected empty pay rule row is unavailable");
+  }
+  const code = cells.nth(2);
+  await peopleClick(visit, code, "new-kronos.people.pay-rule");
+  visit.assertCurrent();
+  await ui.lookup(root).dispatchEvent("click", undefined, { timeout: CONTROL_TIMEOUT_MS });
+  visit.assertCurrent();
+  recordBrowserAction("clicked", "new-kronos.people.lookup");
+  visit.assertCurrent();
+  await ui.search(root).fill(target.newPayRule, { timeout: CONTROL_TIMEOUT_MS });
+  visit.assertCurrent();
+  recordBrowserAction("typed", "new-kronos.people.search-rule");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await peopleClick(visit, ui.result(root, target.newPayRule), "new-kronos.people.select-rule");
+    await peopleClick(visit, ui.confirm(root), "new-kronos.people.confirm-rule");
+    const selected = await pollUntil(visit.clock, 5000, async () => {
+      visit.assertCurrent();
+      return (await code.innerText({ timeout: CONTROL_TIMEOUT_MS })).trim() === target.newPayRule ? true : null;
+    });
+    if (selected.value) {
+      visit.assertCurrent();
+      await ui.confirm(root).waitFor({ state: "hidden", timeout: CONTROL_TIMEOUT_MS });
+      return;
+    }
+    await assertPerson(visit, root, target);
+    if (!await ui.confirm(root).isVisible()) break;
+  }
+  throw new NewKronosDriverError("The selected code did not reach the pay rule grid");
+}
+
+async function stagedValues(visit: KronosVisit, root: Frame, target: PayRuleTarget) {
+  const rows = await readPeopleGrid(visit, root);
+  const [before, after] = rows;
+  if (rows.length !== 2 || !before || !after || before.effectiveDate >= target.effectiveDate
+    || before.code !== target.currentPayRule || after.code !== target.newPayRule || after.effectiveDate !== target.effectiveDate) {
+    throw new NewKronosDriverError("The current and proposed pay rules disagree with the staged election");
+  }
+  visit.assertCurrent();
+  if (!await ui.save(root).isEnabled({ timeout: CONTROL_TIMEOUT_MS })) throw new NewKronosDriverError("No staged pay rule is ready to save");
+  const emplId = await peopleEmployee(visit, root);
+  await assertPerson(visit, root, target);
+  return PayRuleTargetSchema.parse({ emplId, currentPayRule: before.code, newPayRule: after.code, effectiveDate: after.effectiveDate });
+}
+
+async function stage(visit: KronosVisit, target: PayRuleTarget) {
+  const { root, read } = await openPayRules(visit, target);
+  if (read.rows.length !== 1 || payRuleVerdict(target, read).state !== "absent") {
+    throw new NewKronosDriverError("The current rule changed before staging");
+  }
+  await assertPerson(visit, root, target);
+  await chooseRule(visit, root, target);
+  await assertPerson(visit, root, target);
+  await setEffectiveDate(visit, root, target);
+  return { root, values: await stagedValues(visit, root, target) };
+}
+
+export function payRuleOperations(visit: KronosVisit): z.output<typeof PayRuleDriverSchema> {
+  let staged: Awaited<ReturnType<typeof stage>> | undefined;
+  return {
+    async read(id) {
+      if (id !== PEOPLE_DISPLAYED_EID) throw new NewKronosDriverError("Unknown People observation");
+      return peopleEmployee(visit, peopleFrame(visit));
+    },
+    async readPayRules(input) {
+      staged = undefined;
+      return (await openPayRules(visit, PayRuleTargetSchema.parse(input))).read;
+    },
+    async stagePayRule(input) {
+      staged = undefined;
+      staged = await stage(visit, PayRuleTargetSchema.parse(input));
+      return staged.values;
+    },
+    async savePayRule(input, capability) {
+      assertMintedMutationCapability(capability);
+      const current = staged;
+      staged = undefined;
+      if (!current || canonicalJsonStringify(input) !== canonicalJsonStringify(current.values)) {
+        throw new NewKronosDriverError("The requested pay rule is not staged on this visit");
+      }
+      const { root, values } = current;
+      await stagedValues(visit, root, values);
+      const save = ui.save(root);
+      visit.assertCurrent();
+      await clickWithMutationCapability(capability, save, CONTROL_TIMEOUT_MS);
+      visit.assertCurrent();
+      recordBrowserAction("clicked", "new-kronos.people.save");
+      const settled = await pollUntil(visit.clock, 20_000, async () => {
+        visit.assertCurrent();
+        return await save.getAttribute("disabled", { timeout: CONTROL_TIMEOUT_MS }) !== null ? true : null;
+      });
+      if (!settled.value) throw new NewKronosDriverError("People did not acknowledge Save");
+      await assertPerson(visit, root, values);
+    },
+  };
+}
