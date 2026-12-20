@@ -148,7 +148,10 @@ it("normalizes transfer entries without dropping dates or positions from request
   assert.deepEqual(previewRunInput(surface, first).submissions, [{ emplId: first }]);
   await dialog.type(` ${first}, ${second};
 ${first} `);
-  await act(async () => { box.focus(); box.blur(); });
+  await act(async () => {
+    box.focus();
+    box.blur();
+  });
   assert.equal(box.value, `${first}
 ${second}`);
   assert.match(document.querySelector('[aria-label="Parsed input"]')?.textContent ?? "", /2 runs/u);
