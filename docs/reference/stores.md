@@ -365,7 +365,11 @@ Process EID reads approved all-row spreadsheet captures and delegates one read-o
 eligible row. The parent publishes a new results workbook through `workbooks/read-result`; it
 never patches a source workbook. A hidden `process-eid-results` child binds the exact result table to its own immutable publication.
 A recovered member produces a fresh publication child and workbook while preserving the earlier
-workbook. Retry retains successful upstream reads; restart reads a changed transaction again.
+workbook. Retry retains successful upstream reads. Restart reads a changed transaction again.
+
+Process EID refuses pre-existing no-match, detail or grid evidence before submitting the search.
+It checks the Smart HR counter against the rows and expands partial results with View All before
+accepting a unique exact transaction. Missing or contradictory evidence stops the lookup.
 
 | Task ID | Purpose | Freshness |
 | --- | --- | --- |

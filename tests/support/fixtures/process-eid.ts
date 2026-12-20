@@ -4,12 +4,13 @@ import { TransactionEmployeeResult } from "../../../src/models/systems/ucpath/re
 export const processEidRow = ProcessEidRowInput.parse(PROCESS_EID_ROW_EXAMPLE);
 export const processEidLookup = TransactionEmployeeResult.parse({ state: "found", transactionNumber: processEidRow.transactionNumber,
   ucpathName: processEidRow.livedName, emplId: "10000001", approvalStatus: "Approved", effectiveDate: "2026-09-28" });
-export function processEidReference(options: { legal?: boolean; eid?: string; duplicate?: boolean } = {}) {
+export function processEidReference(options: { legal?: boolean; eid?: string; duplicate?: boolean; skipped?: number } = {}) {
   const fields = ["livedName", "transactionNumber", "eid", ...(options.legal === false ? [] : ["fullName"])];
   const row = (rowId: string, values: Record<string, string>) => ({ key: `fixture-sheet#${rowId}`, state: "matched", matches: [{ sheetId: "fixture-sheet", rowId, values }] });
   const name: Record<string, string> = options.legal === false ? {} : { fullName: "Jordan Legalname" };
   const rows = [row("fixture-row", { livedName: "Jordan Sampleworker", transactionNumber: "T009000001", eid: options.eid ?? "Pending", ...name }),
     ...(options.duplicate ? [row("assigned-row", { livedName: "Another Person", transactionNumber: "T009000001", eid: "10000002", ...name })] : [])];
+  for (let i = 0; i < (options.skipped ?? 0); i++) rows.push(row(`skipped-${i}`, { livedName: "", transactionNumber: "", eid: "", ...name }));
   return bindRunWorkbookReference({ typeId: "process-eid-roster", libraryId: "fixture-library", sheetId: "fixture-sheet", expectedVersion: 1, mode: "all", fields }, {
     libraryId: "fixture-library", version: 1, worksheets: [{ sheetId: "fixture-sheet", name: "Roster" }],
     type: { id: "process-eid-roster", name: "Roster", keyFieldId: "transactionNumber", fields, defaultWorkbookId: null }, rows,

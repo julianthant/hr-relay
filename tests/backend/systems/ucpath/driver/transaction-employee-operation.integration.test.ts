@@ -6,7 +6,7 @@ import { processEidPageHtml } from "../../../../support/fixtures/process-eid-pag
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ headless: true }); });
 afterAll(async () => { await browser?.close(); });
-it.each(["found", "grid", "pending", "not-found"] as const)("reads the exact transaction from synthetic %s", async mode => {
+it.each(["found", "grid", "paged", "delayed", "pending", "not-found"] as const)("reads the exact transaction from synthetic %s", async mode => {
   const page = await browser.newPage();
   try {
     await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml(mode) }));
@@ -15,7 +15,7 @@ it.each(["found", "grid", "pending", "not-found"] as const)("reads the exact tra
       : { state: "found", transactionNumber: "T009000001", ucpathName: "Jordan Sampleworker", emplId: mode === "pending" ? null : "10000001" });
   } finally { await page.close(); }
 });
-it.each(["multiple", "wrong", "conflicting"] as const)("refuses synthetic %s transaction evidence", async mode => {
+it.each(["multiple", "wrong", "conflicting", "stale", "hidden-duplicate", "incomplete"] as const)("refuses synthetic %s transaction evidence", async mode => {
   const page = await browser.newPage();
   try {
     await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml(mode) }));

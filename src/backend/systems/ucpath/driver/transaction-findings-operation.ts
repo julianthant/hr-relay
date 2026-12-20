@@ -82,7 +82,7 @@ async function readFindingCounter(assertCurrent: () => void, page: Page): Promis
   return { last, total };
 }
 
-async function ensureCompleteFindingList(assertCurrent: () => void, page: Page, expectedReported?: number): Promise<number> {
+export async function ensureCompleteFindingList(assertCurrent: () => void, page: Page, expectedReported?: number): Promise<number> {
   await waitForUcpathFindingState(assertCurrent, page, UCPATH_SS_SMART_HR_FINDINGS_LIST_READY);
   assertCurrent();
   if (await resolveUcpathElement(page, UCPATH_SS_SMART_HR_RECEIPT_DISPLAY).count() !== 0

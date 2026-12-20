@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
@@ -36,6 +39,49 @@ async function fixture(ucpathName = "Jordan Sampleworker") {
     [[processEidRow.livedName, processEidRow.transactionNumber, ""]]);
   return { ...f, sessions, reads: () => reads, failNextRead: () => { failNext = true; }, sheet: { ...sheet, typeId: PROCESS_EID_ROSTER_TYPE } };
 }
+
+async function legalFixture() {
+  const f = await fixture("Avery Legalperson");
+  const sheet = f.spreadsheet("Legal roster", "Roster", ["livedName", "transactionNumber", "eid", "fullName"],
+    [[processEidRow.livedName, processEidRow.transactionNumber, "", "Avery Legalperson"]]);
+  return { ...f, sheet: { ...sheet, typeId: PROCESS_EID_ROSTER_TYPE } };
+}
+
+it("confirms a four-field plan and publishes an ID matching only the legal spelling", async () => {
+  const f = await legalFixture();
+  const run = f.start({ source: "roster" }, [f.sheet]);
+  await f.execute(run);
+  const result = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
+  assert.ok(result.workbook && "libraryId" in result.workbook);
+  const cells = f.database.authority.workbooks.read(result.workbook.libraryId)?.workbook.sheets[0].rows[1].cells;
+  assert.equal(cells?.[6].value, "Avery Legalperson");
+  assert.equal(cells?.[11].value, "legal");
+  assert.equal(cells?.[12].value, "10000001");
+  assert.equal(f.database.authority.workbooks.read(f.sheet.libraryId)?.version, f.sheet.expectedVersion);
+});
+
+it("requires a new plan when Legal Name is unmapped between planning and confirmation", async () => {
+  const f = await legalFixture();
+  const active = f.database.authority.runtimeConfig.get();
+  assert.ok(active);
+  const planner = createStartPlanService({ authority: f.database, authorityRead: f.database, descriptors: { resolve },
+    workbooks: f.library, clock: f.clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: LOCAL_OPERATOR_ACTOR_ID,
+    configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId });
+  const plan = planner.plan({ workflowId: parent.id, submissions: [{ source: "roster" }], dryRun: false,
+    workbookReferences: [f.sheet], selectedStepKeys: parent.timeline.map(step => step.key) });
+  assert.equal(plan.planned.length, 1);
+  const current = f.library.read(f.sheet.libraryId);
+  const changed = structuredClone(current.workbook);
+  changed.sheets[0].columnBindings = changed.sheets[0].columnBindings?.map(binding =>
+    binding.fieldId === "fullName" ? { ...binding, fieldId: null, basis: "unmapped" } : binding);
+  f.library.save(f.sheet.libraryId, current.version, changed);
+  const result = f.kernel.execute({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
+    requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: f.clock.now().toISOString(),
+    target: { workflowId: parent.id, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
+  assert.equal(result.state, "rejected");
+  assert.equal(result.code, "replan-required");
+  assert.equal(f.sessions.opens(), 0);
+});
 
 it("executes captured roster children and publishes a separate workbook without HR writes", async () => {
   const f = await fixture();
