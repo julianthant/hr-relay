@@ -119,8 +119,8 @@ it("keeps General and Account controls read-only from keyboard navigation in a s
     assert.ok(action.disabled, label);
     await activate(action);
   }
-  assert.equal(document.querySelector('[role="dialog"]'), null);
-  assert.equal(document.querySelector('input[type="password"]'), null);
+  assert.ok(document.querySelector('[role="dialog"]') === null, "no account action dialog opens");
+  assert.ok(document.querySelector('input[type="password"]') === null, "no password input opens");
   assert.deepEqual(effects, []);
   assert.equal(popup.mock.calls.length, 0);
 });
@@ -141,7 +141,7 @@ it("leaves settings locked until environment recovery admits installed actions",
   assert.ok(notice);
   assert.ok(button("Edit name").disabled);
   assert.ok(button("Delete").disabled);
-  assert.equal(document.querySelector('[role="dialog"]'), null);
+  assert.ok(document.querySelector('[role="dialog"]') === null, "no account action dialog opens");
   assert.deepEqual(effects, []);
   assert.equal(popup.mock.calls.length, 0);
   const retry = notice.querySelector<HTMLButtonElement>("button");
