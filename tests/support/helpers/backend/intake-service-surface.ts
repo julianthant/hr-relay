@@ -91,7 +91,8 @@ function intakeDependenciesFor(
 
 function kernelFor(database: AuthorityDatabase, clock: TestClock, parser: PreparedIntakeParser) {
   const spans = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
-  const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("e"), publishQueued: (run, publication) => {
+  const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("e"),
+    resolveDescriptor: descriptors.resolve, publishQueued: (run, publication) => {
     if (publication === undefined) throw new Error("command-created run lacks queue presentation");
     spans.emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
   } });

@@ -1,7 +1,17 @@
 import { RerunRefusedError } from "./rerun-source.js";
-import { workflowDefinitionOf } from "../../../workflow-kit/workflow-definition.js";
+import { workflowDefinitionOf, type AnyWorkflowDefinition } from "../../../workflow-kit/workflow-definition.js";
 import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
+import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { descriptorRuntimeNodes, workflowDelegatedDescriptor, workflowDryRunSupport, type AnyWorkflowDescriptor, type WorkflowDryRunSupport } from "../../../workflow-kit/workflow.js";
+
+function retainModeSkip(
+  skip: AnyWorkflowDefinition["modeSkipsTransaction"],
+  root: boolean,
+  node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
+): AnyWorkflowDefinition["modeSkipsTransaction"] {
+  if (skip !== undefined && (!root || skip.nodeId !== node.id || skip.commit !== node.commit.uses)) return undefined;
+  return skip;
+}
 
 export function launchModes(descriptor: AnyWorkflowDescriptor): LaunchModes {
   const supportsDryRun = workflowDryRunSupport(descriptor).state === "supported";
@@ -18,7 +28,7 @@ export function launchModes(descriptor: AnyWorkflowDescriptor): LaunchModes {
       if (launch?.state !== "preview-only" || !supportsDryRun) {
         return { state: "unverified", supportsDryRun, reason: "Relay cannot verify a supported launch mode for this workflow." };
       }
-      if (skip !== undefined && (workflow !== descriptor || skip.nodeId !== node.id || skip.commit !== node.commit.uses)) skip = undefined;
+      skip = retainModeSkip(skip, workflow === descriptor, node);
       reasons.add(launch.reason);
       stops.add(launch.stopPoint);
     }

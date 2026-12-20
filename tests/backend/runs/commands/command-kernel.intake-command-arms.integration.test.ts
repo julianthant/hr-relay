@@ -78,20 +78,19 @@ async function harness(sessionOverrides: Record<string, unknown> = {}, preReserv
   }
 
   let descriptor = intakeFixtureDescriptor;
+  const resolveDescriptor = (workflowId: string) => {
+    if (workflowId === INTAKE_FIXTURE_WORKFLOW_ID) return descriptor;
+    if (workflowId === INTAKE_SERIAL_WORKFLOW_ID) return intakeSerialFixtureDescriptor;
+    return undefined;
+  };
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
+    lifecycle: new RunRecordService({ database, clock, resolveDescriptor, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
     clock,
     ids: sequentialIdFactory("b"),
     configIdentity: { configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: UUID_1 },
-    descriptors: {
-      resolve: (workflowId) => {
-        if (workflowId === INTAKE_FIXTURE_WORKFLOW_ID) return descriptor;
-        if (workflowId === INTAKE_SERIAL_WORKFLOW_ID) return intakeSerialFixtureDescriptor;
-        return undefined;
-      },
-    },
+    descriptors: { resolve: resolveDescriptor },
     writeResolution: {
       recheck: () => { throw new Error("unused"); },
       resolveAbsent: () => { throw new Error("unused"); },
@@ -583,6 +582,7 @@ describe("enqueue-intake-manifest — the fan-out", () => {
     assert.equal(result.state, "rejected");
     assert.equal(result.state === "rejected" ? result.code : "", "policy-refused");
 
+    assert.match(result.state === "rejected" ? result.message : "", /already has an active run/u);
     assert.equal(database.authority.intakeManifests.findBySource(HASH_A).length, 0, "no manifest survives");
     const survivingRow1 = database.authority.runs.listByItem({
       workflow: INTAKE_SERIAL_WORKFLOW_ID,
