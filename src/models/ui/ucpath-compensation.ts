@@ -16,7 +16,7 @@ export const CompensationTargetSchema = CompensationJobSchema.omit({ jobCode: tr
 export const COMPENSATION_STAGED = PageStateIdSchema.parse("ucpath.paypath.compensation-staged");
 export const CompensationStagedSchema = z.strictObject({ pageStateId: z.literal(COMPENSATION_STAGED), target: CompensationTargetSchema,
   displayedName: z.string().min(1), observedAt: IsoInstantSchema });
-export const CompensationProofSchema = CompensationTargetSchema.extend({ kind: z.literal("ucpath-paypath-compensation"),
+export const CompensationProofSchema = CompensationTargetSchema.extend({ expectedName: z.string().min(1).refine(name => name === name.trim()), kind: z.literal("ucpath-paypath-compensation"),
   transactionId: z.string().regex(/^P\d{6,}$/u), workflowStatus: z.literal("Submitted"), requestStatus: z.enum(["Pending Approval", "Approved"]),
   source: z.literal("paypath-linked-saved-detail-read") });
 export const CompensationProbeReadSchema = z.discriminatedUnion("state", [
