@@ -467,6 +467,8 @@ displays its reason. An unknown workflow still fails the read.
 One-click Rerun requires installed access from the original click through submission.
 Losing access or opening Settings ends automatic launch. Returning to the dialog requires
 an explicit Start and a fresh provider check when the run needs OCR.
+An explicit Start without a usable command binding keeps the dialog and its inputs and shows the
+`DASHBOARD_AUTHORITY_REPLACED` alert. It sends and retains no submission.
 The environment also gates Start and Rerun submission, readiness preparation, queue and Logs mutations, decision commands, notification changes and Assistant commands. A refused environment never dispatches these writes or records a new command attempt. Assistant History reads saved conversations without importing, creating or selecting on the server. The displayed selection is local while the dashboard is read-only.
 
 An access transition invalidates the Assistant History resource. After access returns, History waits for a fresh read. Run command and rename dialogs close when their command scope changes. Focus returns to the launching control if it can receive focus, or to the dashboard main region. After recovery the operator opens a new confirmation or rename dialog. An open inline queue rename also discards its draft on access loss, including blur during field removal, and requires a new edit after recovery.
