@@ -30,7 +30,7 @@ afterEach(async () => {
 });
 
 const render = (...children: ReactNode[]) =>
-  act(async () => root.render(createElement(TooltipProvider, { delayDuration: 0 }, ...children)));
+  act(async () => root.render(createElement(TooltipProvider, { delayDuration: 0, children: null }, ...children)));
 
 it('renders the spreadsheet button variants and reserves primary for Rename in its dialog', async () => {
   const rename = vi.fn(async (_name: string) => undefined);
