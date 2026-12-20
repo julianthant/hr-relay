@@ -28,6 +28,10 @@ export const PayRuleProofSchema = z.strictObject({
 });
 export type PayRuleProof = z.output<typeof PayRuleProofSchema>;
 
+export function matchesPayRuleReceipt(target: PayRuleTarget, receipt: PayRuleProof): boolean {
+  return target.emplId === receipt.emplId && target.effectiveDate === receipt.effectiveDate && target.newPayRule === receipt.payRule;
+}
+
 export const PayRuleDriverSchema = z.strictObject({
   read: z.custom<(id: ObservationId) => Promise<string>>(value => typeof value === "function"),
   readPayRules: z.custom<(target: PayRuleTarget) => Promise<PayRuleRead>>(value => typeof value === "function"),

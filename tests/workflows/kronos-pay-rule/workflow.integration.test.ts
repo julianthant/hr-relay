@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
-import { ELECTION_FIELDS, ELECTION_ROSTER_ID } from "../../../src/models/workflows/kronos-pay-rule/election.js";
+import { ELECTION_FIELDS, ELECTION_ROSTER_ID, PayRulePlanSchema } from "../../../src/models/workflows/kronos-pay-rule/election.js";
 import { PayRuleResultSchema } from "../../../src/models/workflows/kronos-pay-rule/result.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { RunTerminalEvidenceResultSchema } from "../../../src/models/run/result.js";
@@ -161,8 +161,12 @@ it.each([
   assert.deepEqual(PayRuleResultSchema.parse(reused.result).receipt, PayRuleResultSchema.parse(first.result).receipt);
   for (const dryRun of [true, false]) {
     const changed = await f.run(dryRun, true);
-    const { workflow, itemId } = changed.started.envelope;
-    assert.deepEqual(runCheckpoints.listByAttempt(workflow, itemId, "save-rule", changed.started.envelope.attempt).filter(row => row.runId === changed.runId), []);
+    const { workflow, itemId, attempt } = changed.started.envelope;
+    const checkpoints = (node: string) => runCheckpoints.listByAttempt(workflow, itemId, node, attempt).filter(row => row.runId === changed.runId);
+    const plan = PayRulePlanSchema.parse(checkpoints("election-plan")[0]?.output.value);
+    assert.ok(plan.state === "change");
+    assert.equal(plan.target.newPayRule, reverse ? saved.code : before.code);
+    assert.deepEqual(checkpoints("save-rule"), []);
     assert.ok(changed.failures.length);
     assert.equal(RunTerminalEvidenceResultSchema.parse(changed.result).kind, "failed-evidence");
     assert.deepEqual(changed.intents, []);

@@ -34,7 +34,7 @@ const group = Object.freeze({
 } as const);
 
 export function buildElection(author: WorkflowAuthor<typeof PayRuleInput>) {
-  const call = reuseTask(group, { id: "election-roster", contract: ReadWorkbookReference, replay: "checkpoint" },
+  const call = reuseTask(group, { id: "election-roster", contract: ReadWorkbookReference, replay: "always-rerun" },
     (input: { emplId: string }) => ({ typeId: ELECTION_ROSTER_ID, keys: [input.emplId] }));
   const roster = author.task(call.identity, [], call.bind);
   const plan = author.task(defineStepEntries(group).task("election-plan", ReadElection, { replay: "always-rerun" }), [roster],

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TaskIdSchema, taskId } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
-import { PayRuleProofSchema, PayRuleTargetSchema, type PayRuleProof } from "../../ui/new-kronos-pay-rule.js";
+import { matchesPayRuleReceipt, PayRuleProofSchema, PayRuleTargetSchema, type PayRuleProof } from "../../ui/new-kronos-pay-rule.js";
 import { payRuleKey, payRuleProofExample, payRuleSubject } from "./match-pay-rule.js";
 
 const output = z.strictObject({ receipt: PayRuleProofSchema });
@@ -12,6 +12,7 @@ export const NewKronosSavePayRule = defineTaskContract({
   errorCodes: ["unexpected-page-state", "subject-mismatch", "staged-value-mismatch"],
   scenarios: ["kronos-pay-rule/transaction", "kronos-pay-rule/uncertain"],
   writeSafety: {
+    matchesRetainedProof: matchesPayRuleReceipt,
     completion: {
       kind: "save-verify", verify: { taskId: TaskIdSchema.parse("new-kronos/verify-pay-rule"), effect: "read" },
       proofSchema: PayRuleProofSchema,
@@ -20,6 +21,7 @@ export const NewKronosSavePayRule = defineTaskContract({
       outputFromProof: (proof: PayRuleProof) => ({ receipt: proof }),
     },
     idempotency: {
+      repeat: "forbidden",
       probe: { taskId: TaskIdSchema.parse("new-kronos/match-pay-rule"), effect: "read" }, key: payRuleKey,
       recoveryAbsence: { kind: "unprovable", reason: "The People editor can lag after Save. A missing row cannot prove the earlier Save did not occur." },
     },

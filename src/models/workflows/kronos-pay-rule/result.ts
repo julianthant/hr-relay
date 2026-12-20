@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PayRuleProofSchema } from "../../ui/new-kronos-pay-rule.js";
+import { matchesPayRuleReceipt, PayRuleProofSchema } from "../../ui/new-kronos-pay-rule.js";
 import { PayRulePlanSchema } from "./election.js";
 
 export const PayRuleResultSchema = z.strictObject({
@@ -7,6 +7,5 @@ export const PayRuleResultSchema = z.strictObject({
 }).refine(result => {
   if (result.state === "skipped") return result.plan.state === "skipped" && result.receipt === undefined;
   if (result.plan.state !== "change" || !result.receipt) return false;
-  const { target } = result.plan;
-  return target.emplId === result.receipt.emplId && target.effectiveDate === result.receipt.effectiveDate && target.newPayRule === result.receipt.payRule;
+  return matchesPayRuleReceipt(result.plan.target, result.receipt);
 }, "The saved rule must match the employee, election and effective date");

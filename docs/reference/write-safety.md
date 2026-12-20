@@ -110,6 +110,8 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
 Pay rule changes reserve one employee and effective date, independent of the proposed code.
+A receipt must match the employee, date and complete elected rule before preview or reuse.
+An opposite election stops for review. Rerun cannot authorize a second Save for that date.
 The People editor must confirm the employee, current rule and proposed row. A receipt requires
 one matching code on that date after reopening People. The verifier opens it again independently.
 A lost response, missing saved row or conflicting verification leaves the write parked for review.
