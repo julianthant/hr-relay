@@ -1,5 +1,7 @@
-import { readRunCheckpoint, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { readAttemptOrContinuationCheckpoint, readRunCheckpoint, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import { ReadWorkbookReference } from "../../../models/processing/workbooks/read-reference.js";
+import { ReadCrmDocumentRows } from "../../../models/workflows/crm-doc-download/read-document-rows.js";
 import { CompareReferenceFields } from "../../../models/processing/workbooks/reference-fields.js";
 import { auditCheckpointFreshness, loadCheckpoint, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { applyCheckpointPatches } from "../checkpoints/checkpoint-patch.js";
@@ -118,13 +120,15 @@ function taskCheckpoint(p: Planning, node: TaskRuntimeNode, flags: ReplayFlags) 
   const { deps, envelope, runId } = p.context;
   const { payPathRecheckInputs, postWriteReview, reviewCheckpoint } = p;
   const { retainedAccounting, recheckAncestor } = flags;
-  return postWriteReview !== undefined ? reviewCheckpoint(node)
-    : recheckAncestor ? payPathRecheckInputs?.get(node.id)
-    : retainedAccounting || node.uses === CompareReferenceFields && envelope.continuation === undefined
-    ? deps.authority.authority.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, node.id, envelope.attempt)
-      .filter(record => record.runId === runId).at(-1)
-    : readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true,
-      node.when?.of.from === "reference" ? node.when.of.typeId : undefined);
+  if (postWriteReview !== undefined) return reviewCheckpoint(node);
+  if (recheckAncestor) return payPathRecheckInputs?.get(node.id);
+  if (retainedAccounting) return deps.authority.authority.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, node.id, envelope.attempt)
+    .filter(record => record.runId === runId).at(-1);
+  if (node.uses === CompareReferenceFields || node.uses === ReadWorkbookReference || node.uses === ReadCrmDocumentRows) {
+    return readAttemptOrContinuationCheckpoint(deps.authority.authority, envelope, String(node.id));
+  }
+  return readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true,
+    node.when?.of.from === "reference" ? node.when.of.typeId : undefined);
 }
 
 function planTask(p: Planning, node: TaskRuntimeNode, flags: ReplayFlags) {

@@ -55,7 +55,7 @@ import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-s
 import { importWorkbook } from "../../../src/rules/spreadsheets/workbook-io.js";
 import { CRM_DOCUMENT_RECORDS_FIXTURE, crmDocumentWorkbookFixture } from "../../support/fixtures/crm-doc-download.js";
 
-async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing" | "download-failed" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
+async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing" | "download-failed" | "retry-download" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
   inspect?: (world: { f: Awaited<ReturnType<typeof foundationFixture>>; runId: string; itemId: string }) => void) {
   const f = await foundationFixture(), controller = new AbortController();
@@ -168,7 +168,8 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       const runId = singleAppliedRunId(start);
       return { entry, runId };
     };
-    const { entry, runId } = startRun();
+    const { entry, runId: initialRunId } = startRun();
+    let runId = initialRunId;
     const ports = testWorkerPorts(f.db, f.clock, { path: f.path, descriptor, poolIndex: 1 });
     const slot = f.db.authority.workerSlots.list(descriptor.id).find(slot => slot.poolIndex === 1); assert.ok(slot);
     const claimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: slot.workerId });
@@ -209,7 +210,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       }, async readIdocs(request: Parameters<typeof driver.readIdocs>[0]) {
         downloads++;
         if (mode === "manual-search") assert.equal(request.recordId, downloads === 1 ? "one" : "two");
-        if (mode === "download-failed") throw new Error("fixture download failed");
+        if (mode === "download-failed" || mode === "retry-download" && downloads === 2) throw new Error("fixture download failed");
         if (mode === "cancelled") { controller.abort(new Error("fixture cancellation")); throw controller.signal.reason; }
         return driver.readIdocs(request);
       } };
@@ -463,7 +464,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`), undefined);
         assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, "July 6", "July 6.zip")), false);
         if (mode === "missing") { assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0); }
-        if (mode === "download-failed") assert.equal(failures[0]?.code, "CRM_DOCUMENT_DOWNLOAD_FAILED");
+        if (mode === "download-failed" || mode === "retry-download") assert.equal(failures[0]?.code, "CRM_DOCUMENT_DOWNLOAD_FAILED");
         if (mode === "cancelled") { assert.equal(downloads, 1); assert.equal(result.state, "abandoned"); if (result.state === "abandoned") assert.equal(result.reason, "fixture cancellation"); }
       }
       assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
@@ -515,6 +516,37 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       inspect?.({ f, runId, itemId: entry.itemId });
     };
 
+    const retryDownload = async () => {
+      assert.equal(downloads, 2);
+      const failed = f.db.authority.runs.get(runId); assert.ok(failed?.lifecycle.state === "terminal");
+      const command = CommandRequestSchema.parse({ commandId: world.nextCommandId(), requestedAt: f.clock.now().toISOString(),
+        requestedBy: "local-operator", source: "run-detail", family: "run", type: "retry", target: { runId, expectedVersion: failed.version } });
+      const applied = h.kernel.execute(command);
+      assert.equal(applied.state, "applied");
+      const successor = f.db.authority.runs.listByWorkflow(descriptor.id).find(candidate => candidate.envelope.retryOf === runId); assert.ok(successor);
+      assert.deepEqual(successor.input.workbookReferences, failed.input.workbookReferences);
+      assert.equal(successor.envelope.continuation, undefined);
+      assert.equal(h.kernel.execute(command).state, "already-applied");
+      runId = successor.envelope.runId;
+      await resumeRun(true);
+      assert.equal(result.state, "done");
+      const terminal = f.db.authority.runResults.get(runId); assert.ok(terminal);
+      const output = ReadCrmWorksheetArchives.output.parse(terminal.result.value);
+      assert.deepEqual([output.worksheetCount, output.personCount, output.documentCount], [1, 2, 2]);
+      const archive = await JSZip.loadAsync(readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, "July 6", "July 6.zip")));
+      assert.deepEqual(Object.keys(archive.files), ["Fixture, Legal EID/Signed Offer Letter.pdf", "Fixture, Second EID/Signed Offer Letter.pdf"]);
+      for (const [index, name] of Object.keys(archive.files).entries()) {
+        const document = archive.file(name); assert.ok(document);
+        assert.deepEqual(await document.async("nodebuffer"), Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}`));
+      }
+      for (const nodeId of ["workbook-reference", "document-rows"]) assert.equal(f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, nodeId)?.runId, runId);
+      assert.equal(f.db.authority.artifactOutbox.listPending().length, 0);
+      assert.equal(downloads, 4);
+      assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${initialRunId}`), undefined);
+      assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`)?.state, "ready");
+      assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+    };
+
     const finishRun = async () => {
       if (manualOmission) return assertManualOmission();
       if (mode === "split-blank") resolveBlankRow();
@@ -528,6 +560,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       }
       if (mode === "ambiguous" || mode === "split-blank") await resumeRun(true);
       await assertCompletion();
+      if (mode === "retry-download") await retryDownload();
     };
     await finishRun();
   } finally { await manager?.closeAll("worker-stop"); await resources?.stop(); for (const database of world.openDatabases.splice(0)) database.close(); await f.dispose(); }
@@ -542,6 +575,8 @@ it("publishes nothing and logs Done outside Relay when worksheet packaging is of
 it("uses operator-entered CRM records for the workbook lookup and downloads", () => runCrm("manual-search"));
 it("requires dependent omissions when worksheet row resolution is entered by hand", () => runCrm("manual-reference"));
 it.each(["missing", "download-failed", "cancelled"] as const)("publishes no collection for %s", mode => runCrm(mode));
+
+it("retries a partially downloaded batch against its captured roster and publishes one complete successor archive", () => runCrm("retry-download"));
 
 it("authenticates batch choices in the retained reference step proof", () => {
   const proof = STEP_PROOF_MODULES.find(module => module.descriptor.id === "crm-doc-download-reference"); assert.ok(proof);
