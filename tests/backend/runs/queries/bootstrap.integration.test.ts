@@ -32,8 +32,8 @@ import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/pr
 import { StorageAuthoritySummarySchema } from "../../../../src/models/storage/storage-status.js";
 import { PreflightReportSchema } from "../../../../src/models/preflight/preflight.js";
 
-import { fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
-import { workflowDryRunSupport } from '../../../../src/workflow-kit/workflow.js';
+import { fixtureChildDescriptor, fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
+import { bindWorkflowDelegationTargets, workflowDryRunSupport } from '../../../../src/workflow-kit/workflow.js';
 
 {
 
@@ -124,6 +124,7 @@ describe("bootstrap start-surface block", () => {
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
+          launchModes: { state: "live", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" },
           readiness: descriptor.requiredWorkbookFields.length === 0
             ? { scope: "workbook-sources", state: "ready" }
             : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",
@@ -269,6 +270,7 @@ function depsOf(
   world: DashboardWorld,
   storage: Readonly<{ authorityReachable: boolean }>,
 ): BootstrapQueryDeps {
+  bindWorkflowDelegationTargets([fixtureDescriptor, fixtureChildDescriptor]);
   return {
     appVersion: "0.1.0",
     clock: manualClock(AT),

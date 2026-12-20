@@ -65,7 +65,7 @@ export const FixtureStage = defineTaskContract({
 export const FixtureCommit = defineTaskContract({
   id: TaskIdSchema.parse("ucpath/submit-termination"),
   title: "Submit Termination",
-  effect: "commit" as const,
+  effect: "commit" as const, launch: { state: "live" },
   input: SubjectInput,
   output: ProofSchema,
   errorCodes: ["submit-failed", "wrong-subject"] as const,
@@ -118,7 +118,6 @@ const FixtureCanonicalInput = defineCanonicalInput(
   [{ eid: "10800000", mode: "write" }, { eid: "10800001", mode: "read-only", notes: ["a"] }],
 );
 
-/** Derived per child, from the note — never an array index or a run id. */
 export function fixtureChildItemId(input: { readonly note: string }): ItemId {
   const suffix = [...input.note]
     .map((character) => character.codePointAt(0)?.toString(16) ?? "0")

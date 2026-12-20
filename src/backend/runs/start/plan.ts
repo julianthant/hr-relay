@@ -1,5 +1,5 @@
 import { WorkbookActiveSelectionSchema } from "../../../models/dashboard/workbook-library.js";
-import { type ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
+import type { ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
 import { admitProtectedInput, hasProtectedSubject, protectedSubjectDisplay, protectedSubjectMatchKey } from "./protected-input.js";
 import { errorText } from "../lifecycle/support.js";
 import type { ProtectedSecretSource } from "../../../models/config/secrets.js";
@@ -29,6 +29,7 @@ import { z } from "zod";
 import { workbookInputBinding } from "../workbooks.js";
 import { assertStartStepOmissionInputs } from "./step-selection.js";
 
+import { launchRefusal } from "./launch-modes.js";
 import { planInput } from "./plan-input.js";
 
 export interface StartPlannerDeps {
@@ -187,7 +188,7 @@ function prepareStart(deps: StartPlannerDeps, request: StartPlanRequest) {
 
   const captureReference = interruptedRun === undefined ? deps.workbooks?.createReferenceCapture() : undefined;
   const inputBinding = workbookInputBinding(descriptor.canonicalInput);
-  return { request, deps, rawSubmissions, typedDates, admittedSubmissions, planning, now, ingressSchemaHash,
+  return { request, deps, modeRefusal: launchRefusal(descriptor, request.dryRun), rawSubmissions, typedDates, admittedSubmissions, planning, now, ingressSchemaHash,
     canonicalSchemaHash, resolvedInstance, captureReference, inputBinding, selections, omittedSteps };
 }
 
@@ -207,6 +208,10 @@ function planEntry(context: StartContext, batch: StartBatch, index: number, rawI
     return;
   }
 
+  if (context.modeRefusal !== undefined) {
+    refuse("capability-unavailable", context.modeRefusal);
+    return;
+  }
   const plannedInput = planInput(context, index, rawInput, refuse);
   if (plannedInput === undefined) return;
   const { input } = plannedInput;

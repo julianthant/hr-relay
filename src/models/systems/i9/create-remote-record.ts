@@ -5,7 +5,7 @@ import { I9RemoteTargetSchema, I9RemoteProofSchema, I9_PROFILE_SUBJECT, I9_REMOT
 
 const Output = z.strictObject({ receipt: I9RemoteProofSchema });
 export const I9CreateRemoteRecord = defineTaskContract({
-  id: taskId("i9/create-remote-record"), title: "Create remote I-9 record", effect: "commit",
+  id: taskId("i9/create-remote-record"), title: "Create remote I-9 record", effect: "commit", launch: { state: "live" },
   input: I9RemoteTargetSchema, output: Output, errorCodes: ["I9_WRITE_REFUSED"],
   subject: { kind: "person", expected: { fromInput: ContractFieldPathSchema.parse("expectedName"), identity: "name" },
     observe: I9_PROFILE_SUBJECT, match: "normalized-exact-name", requiredAt: "after-prepare-before-fence" },

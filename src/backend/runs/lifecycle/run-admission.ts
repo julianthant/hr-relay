@@ -1,3 +1,4 @@
+import { launchRefusal } from "../start/launch-modes.js";
 import type { z } from "zod";
 import { RunRecordSchema } from "../../../models/run/record.js";
 import type { DelegationPlan } from "../../../models/workflow/delegation.js";
@@ -59,6 +60,12 @@ export abstract class RunAdmission extends RunInterrupts {
       if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
       if (!this.runtimeMatches(request.runtimeConfig)) return refused({ reason: "runtime-stale" });
       if (!runSettingsAvailable(repositories, request)) return refused({ reason: "runtime-stale" });
+      if (this.dependencies.resolveDescriptor !== undefined) {
+        const descriptor = this.dependencies.resolveDescriptor(request.workflow);
+        if (descriptor === undefined || launchRefusal(descriptor, request.dryRun, request.parent !== undefined) !== undefined) {
+          return refused({ reason: "policy-refused" });
+        }
+      }
       const runId = RunIdSchema.parse(this.dependencies.ids.uuid());
       if (repositories.deletedRuns.get(runId) !== undefined) return refused({ reason: "tombstoned" });
       if (repositories.runs.get(runId) !== undefined) return refused({ reason: "identity-conflict", field: "runId" });

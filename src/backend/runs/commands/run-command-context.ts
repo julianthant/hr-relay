@@ -1,3 +1,4 @@
+import { launchRefusal } from "../start/launch-modes.js";
 import { stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
@@ -31,6 +32,11 @@ function requireWorkflowDescriptor(resolver: WorkflowDescriptorResolver, request
 export function resolveDescriptorOrReject(dependencies: CommandKernelDependencies, request: CommandRequest, workflowId: string): AnyWorkflowDescriptor {
   const resolver = request.family === "gate" ? dependencies.readableDescriptors ?? dependencies.descriptors : dependencies.descriptors;
   return requireWorkflowDescriptor(resolver, request, workflowId);
+}
+
+export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkflowDescriptor, dryRun: boolean): void {
+  const reason = launchRefusal(descriptor, dryRun);
+  if (reason !== undefined) reject(request, "policy-refused", reason);
 }
 
 export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
