@@ -147,7 +147,12 @@ describe("Intake effect readback through the typed transport", () => {
 });
 
 let capturedExecutor: CommandExecutor | undefined;
-function Harness({ client, adopt, capture, sessionId }: { sessionId: string; client: ReturnType<typeof createDashboardClient>; adopt: (session: IntakeSessionWire) => void; capture: (value: ReturnType<typeof useIntakeCommands>) => void }) {
+function Harness({ client, adopt, capture, sessionId }: {
+  sessionId: string;
+  client: ReturnType<typeof createDashboardClient>;
+  adopt: (session: IntakeSessionWire) => void;
+  capture: (value: ReturnType<typeof useIntakeCommands>) => void;
+}) {
   capturedExecutor = useDashboardCommandBinding()?.executor;
   capture(useIntakeCommands(client, sessionId, adopt));
   return null;
@@ -163,7 +168,9 @@ async function mount(client: ReturnType<typeof createDashboardClient>, capture: 
   { actorId = ACTOR, requestKey = 0, visible = true, unsubscribed = false, today, sessionId = FIXTURE_INTAKE_MAPPING.intakeSessionId }: MountOptions = {}) {
   if (root === undefined) { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); }
   await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId, requestKey,
-    children: visible ? (unsubscribed || today !== undefined ? createElement(UnsubscribedDay, { today, children: createElement(Harness, { client, adopt, capture, sessionId }) }) : createElement(Harness, { client, adopt, capture, sessionId })) : null }) })); });
+    children: visible ? (unsubscribed || today !== undefined
+      ? createElement(UnsubscribedDay, { today, children: createElement(Harness, { client, adopt, capture, sessionId }) })
+      : createElement(Harness, { client, adopt, capture, sessionId })) : null }) })); });
 }
 
 function receiptResponse(mode: string, record: IntakeCommandResultWire): Response {
@@ -268,7 +275,8 @@ describe("mounted Intake shares retained executor attempts", () => {
   it("retains a lost reply across unmount and reads its exact receipt without dispatch", async () => {
     const sent: IntakeRequest[] = [];
     const before = FIXTURE_INTAKE_MAPPING;
-    const client = clientFor(url => url.includes("/commands/") ? { state: "recorded", appliedVersion: before.expectedVersion + 1, request: { ...sent[0], requestedAt: "2026-08-03T17:15:00.000Z" }, result: applied(sent[0]) } : validated(before), command => {
+    const client = clientFor(url => url.includes("/commands/") ? { state: "recorded", appliedVersion: before.expectedVersion + 1,
+      request: { ...sent[0], requestedAt: "2026-08-03T17:15:00.000Z" }, result: applied(sent[0]) } : validated(before), command => {
       sent.push(command);
       if (sent.length === 1) throw new Error("private transport cause");
       return applied(command);
@@ -315,7 +323,10 @@ describe("mounted Intake shares retained executor attempts", () => {
             const request = IntakeCommandRequestSchema.parse(JSON.parse(init.body));
             sent.push(request);
             const response = await authority.post(request);
-            if (mode === "delayed") { await laterEdit(); return response; }
+            if (mode === "delayed") {
+              await laterEdit();
+              return response;
+            }
             throw new Error("lost response");
           }
           if (!url.includes("/commands/")) {

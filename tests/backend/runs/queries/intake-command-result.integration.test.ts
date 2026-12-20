@@ -57,7 +57,9 @@ describe("intake command readback", () => {
     const applied = CommandResultSchema.parse(await h.send(id, before.expectedVersion, "exclude-intake-row", payload));
     const noOp = CommandResultSchema.parse(await h.send(id, before.expectedVersion + 1, "exclude-intake-row", payload));
     const later = CommandResultSchema.parse(await h.send(id, before.expectedVersion + 1, "exclude-intake-row", { sourceRow: 2, reason: "Later review" }));
-    assert.equal(applied.state, "applied"); assert.equal(noOp.state, "applied"); assert.equal(later.state, "applied");
+    assert.equal(applied.state, "applied");
+    assert.equal(noOp.state, "applied");
+    assert.equal(later.state, "applied");
     const generation = h.database.getMeta().authorityGeneration;
     const query = createIntakeCommandResultQuery(h.database);
     assert.deepEqual(query(id, applied.commandId), { state: "recorded", request: h.database.authority.commands.get(applied.commandId), result: applied, appliedVersion: before.expectedVersion + 1 });

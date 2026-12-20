@@ -50,9 +50,10 @@ describe("the intake session read", () => {
     const session = await client.intakeSession(FIXTURE_INTAKE_IDS.mapping);
     assert.equal(session.intakeSessionId, FIXTURE_INTAKE_IDS.mapping);
     assert.equal(calls[0].url, `http://bff.test/api/v1/intake/${FIXTURE_INTAKE_IDS.mapping}`);
-    // Suggestions ride BESIDE bindings and are never folded into them (§2.5).
     assert.equal(session.bindings.length, 1);
     assert.equal(session.suggestions.length > session.bindings.length, true);
+    assert.deepEqual(session.bindings, FIXTURE_INTAKE_MAPPING.bindings);
+    assert.deepEqual(session.suggestions, FIXTURE_INTAKE_MAPPING.suggestions);
   });
 
   it("fails loud when the server sends something the contract does not admit", async () => {
@@ -88,7 +89,9 @@ describe("exact intake command readback", () => {
   it("refuses wrong session, request/result command identity, and pending records", async () => {
     for (const body of [
       { state: "recorded", appliedVersion: 2, request: { ...request, commandId: "838b193e-2d63-463c-9e7f-9f0691b65820" }, result: { ...result, commandId: "838b193e-2d63-463c-9e7f-9f0691b65820" } },
-      { state: "recorded", appliedVersion: 2, request: { ...request, target: { ...request.target, intakeSessionId: FIXTURE_INTAKE_IDS.validated } }, result: { ...result, affectedTargets: [{ family: "intake", intakeSessionId: FIXTURE_INTAKE_IDS.validated }] } },
+      { state: "recorded", appliedVersion: 2,
+        request: { ...request, target: { ...request.target, intakeSessionId: FIXTURE_INTAKE_IDS.validated } },
+        result: { ...result, affectedTargets: [{ family: "intake", intakeSessionId: FIXTURE_INTAKE_IDS.validated }] } },
       { state: "recorded", appliedVersion: 2, request, result: { ...result, commandId: "838b193e-2d63-463c-9e7f-9f0691b65820" } },
       { state: "recorded", appliedVersion: 2, request, result: { state: "pending", commandId } },
     ]) {
