@@ -84,13 +84,22 @@ export function captureRunContinuation(repositories: ContinuationRepositories, r
 export function matchesGateSettlement(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord) {
   const expected = settledGateResume(repositories.timelineEvents, run, gate);
   if (expected === undefined) return false;
-  const { commandId, runId, expectedVersion } = expected;
+  const { commandId } = expected;
   const command = repositories.lifecycleJournal.getCommand(commandId);
   if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "transition"
     || command.commandId !== commandId || command.recordedAt < gate.resolvedAt
     || canonicalJsonStringify(command.request) !== canonicalJsonStringify(expected)) return false;
   validateNativeLifecycleRequest(command);
   const audit = repositories.lifecycleJournal.findAuditByCommand(commandId);
+  return matchesGateResumeAudit(audit, command, expected);
+}
+
+function matchesGateResumeAudit(
+  audit: ReturnType<AuthorityRepositories["lifecycleJournal"]["findAuditByCommand"]>,
+  command: Extract<ReturnType<AuthorityRepositories["lifecycleJournal"]["getCommand"]>, { kind: "run-lifecycle" }>,
+  expected: NonNullable<ReturnType<typeof settledGateResume>>,
+) {
+  const { commandId, runId, expectedVersion } = expected;
   if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || String(audit.auditId) !== commandId
     || audit.completedAt < command.recordedAt || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return false;
   return audit.result.kind === "run" && audit.result.runId === runId

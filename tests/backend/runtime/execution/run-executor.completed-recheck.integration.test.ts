@@ -423,7 +423,7 @@ it("probes once after restart using the interrupted run's original approval", as
   assert.ok(done?.lifecycle.state === "terminal" && done.lifecycle.outcome === "done");
 });
 
-it.each(["missing resolution", "mismatched resume", "mismatched source resume"] as const)(
+it.each(["missing resolution", "mismatched resume", "mismatched source resume", "missing resume audit", "mismatched resume version"] as const)(
   "holds the recovered attempt before probing with a %s", async damage => {
     const external = damage === "mismatched source resume";
     const { restarted, world, original, writeIntentId, intentGeneration, runId, clock } = await restartedApprovedWrite(external);
@@ -454,6 +454,10 @@ it.each(["missing resolution", "mismatched resume", "mismatched source resume"] 
         assert.equal(audit.result.runId, gate.runId);
         assert.equal(audit.result.appliedVersion, gate.expectedVersion + 1);
         intercepted = true;
+        if (damage === "missing resume audit") return undefined;
+        if (damage === "mismatched resume version") {
+          return { ...audit, result: { ...audit.result, appliedVersion: PositiveIntSchema.parse(gate.expectedVersion + 2) } };
+        }
         return { ...audit, result: { ...audit.result, runId } };
       } },
     }));
