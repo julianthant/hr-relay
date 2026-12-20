@@ -55,7 +55,7 @@ it("refuses direct Windows account deletion before credential capture and preser
 });
 
 it("refuses authenticated Windows account deletion without logging out and keeps ordinary logout usable", async () => {
-  const f = await createBoundProfileFixture();
+  const f = await createBoundProfileFixture({ sharedMachine: true });
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine,
     isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
     env: {}, clock, preflightRunnerFactory: healthyRuntimePreflightRunners });
@@ -63,9 +63,16 @@ it("refuses authenticated Windows account deletion without logging out and keeps
   const post = (path: string, body: unknown, credential?: string) => fetch(`${base}${path}`, { method: "POST",
     headers: { "content-type": "application/json", origin: base, ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
   try {
+    let healthOutcome: string | undefined;
+    void notificationFirstPasses()().then(outcome => { healthOutcome = outcome; });
     const login = await post("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
     const active = PublicProfileStateSchema.parse(await login.json()); assert.ok(active.state === "active");
-    const credential = login.headers.get("x-relay-session"); assert.ok(credential); await vi.waitFor(() => { using state = new DatabaseSync(f.path, { readOnly: true }); assert.ok(state.prepare("SELECT 1 FROM notification_states WHERE id='wal-growth'").get()); }, { timeout: 5_000 });
+    const credential = login.headers.get("x-relay-session"); assert.ok(credential);
+    await vi.waitFor(() => {
+      assert.equal(healthOutcome, "completed");
+      using state = new DatabaseSync(f.path, { readOnly: true });
+      assert.ok(state.prepare("SELECT 1 FROM notification_states WHERE id='wal-growth'").get());
+    }, { timeout: 5_000 });
     const durableAccountFiles = () => Object.fromEntries(Object.entries(files(f.workspace)).filter(([path]) =>
       path !== ".tracker/data/logs/boot.jsonl" && !path.endsWith("state.db-shm")));
     const before = durableAccountFiles(), profile = f.machine.readProfileRegistry();
@@ -84,7 +91,7 @@ it("refuses authenticated Windows account deletion without logging out and keeps
 });
 
 it.each(["other-profile", "new-epoch"] as const)("refuses stale shared-credential %s deletion before Windows custody admission", async replacement => {
-  const f = await createBoundProfileFixture();
+  const f = await createBoundProfileFixture({ sharedMachine: true });
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine,
     isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
     env: {}, clock, onboardingDuo: syntheticOnboardingDuo(), preflightRunnerFactory: healthyRuntimePreflightRunners });

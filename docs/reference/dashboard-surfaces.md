@@ -229,7 +229,10 @@ Linked Queue navigation rechecks the destination day, run detail and workflow id
 rows can open Logs and existing gate review without public catalog selection or a source-policy switch.
 Served OCR Records uses the authenticated review section and revision-bound command paths.
 
-Served Retry opens Rerun for the exact source. Deletion clears the deleted run's Logs and Records selection after acknowledgment.
+On a failed standalone run, Retry step in Logs opens the same Rerun review as Queue when the
+failure shows no write attempt and both actions match the current run revision. Opening the
+review sends no command. Child retries, batch retries and value corrections keep their own controls.
+Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
 The served branch uses `useDashboardDay` only when the composition has served data sources.
 Loading has a Queue skeleton; invalid date, failed read, empty workflow catalog, and unavailable
