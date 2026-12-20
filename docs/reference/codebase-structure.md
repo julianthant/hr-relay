@@ -685,7 +685,8 @@ The authority database binds `createAssistantM1HistoryRepository` for structured
 
 `src/backend/runs/queries/run-retry.ts` owns read-only Lookup batch-root Retry eligibility. The Queue composition supplies it through the projection authority port. Native commands retain mutation authority.
 
-Process EID keeps captured-roster binding and the pinned name matcher in `src/rules/process-eid/`.
+Process EID keeps captured-roster binding and its two-token rule in `src/rules/process-eid/`.
+It delegates Unicode name normalization and one-to-one name comparison to `src/rules/matching/name-match.ts`.
 `src/workflows/process-eid/` delegates approved rows and publishes a separate result workbook;
 `src/workflows/process-eid-row/` rejects duplicate transactions, reads UCPath and compares names.
 `src/workflows/process-eid-results/` binds one result table to one immutable publication child,

@@ -9,11 +9,19 @@ describe("Process EID source name matching", () => {
     ["Jordan Sampleworker", "Jorxxx Sampleworker", "different"],
     ["", "Jordan Sampleworker", "different"],
     ["Lee Lee", "Lee Ray", "different"],
+    ["Míra 林", "林, Mi\u0301ra", "same"],
+    ["Mira नीला", "Mira नाला", "similar"],
+    ["Ma\u0301ra", "Ma\u0301ra", "different"],
+    ["Ab林cd", "Ab林cd", "different"],
+    ["林 明", "明 林", "same"],
   ])("compares %s against %s as %s", (left, right, tier) => expect(processEidNameTier(left, right)).toBe(tier));
 
   it("requires more than one token per spelling before accepting an identity", () => {
     expect(processEidNameTier("lee", "lee")).toBe("different");
     expect(processEidNameTier("lee ray", "lee")).toBe("different");
+    expect(processEidNameMatch("Ab林cd", { livedName: "Ab cd", legalName: "Ab林cd" })).toEqual({
+      tier: "different", matchedAgainst: "none",
+    });
     expect(processEidNameMatch("lee ray", { livedName: "lee", legalName: "ray" })).toEqual({
       tier: "different", matchedAgainst: "none",
     });
