@@ -8,6 +8,7 @@ import { WireErrorSchema } from "../../../models/dashboard/primitives.js";
 import { acquireRuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { startDashboardHttpServer } from "../../transports/http/http-server.js";
 import type { DashboardApp } from "../../transports/http/routes/api.js";
+import { localRequestIngress, validLoopback } from "../composition/dashboard/local-request.js";
 import { mountSeededReads } from "../composition/dashboard/seeded-reads.js";
 import { openSeededStore } from "../composition/dashboard/seeded-store.js";
 import type { StartupCleanup } from "../composition/dashboard/runtime-contracts.js";
@@ -27,26 +28,35 @@ export function seededClosureCode(closed: Promise<void>): Promise<number> {
   return closed.then(() => 0, () => 1);
 }
 
-async function serveSeededDashboard({ backendPort, lockPort, storeDirectory }: Omit<SeededLaunch, "frontendPort">) {
+export function seededDashboardApp(store: ReturnType<typeof openSeededStore>, ports: { backendPort: number; frontendPort?: number },
+  cleanups: StartupCleanup[], readScenario: () => string) {
+  const app: DashboardApp = new Hono();
+  const local = localRequestIngress(request => validLoopback(request, ports.backendPort, ports.frontendPort));
+  app.get("/api/v1/profile/state", local, c => {
+    c.header("Cache-Control", "no-store");
+    return c.json(store.profile);
+  });
+  app.get("/api/v1/environment", local, c => {
+    c.header("Cache-Control", "no-store");
+    const scenario = readScenario();
+    return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile, scenario }));
+  });
+  if (store.database !== undefined) mountSeededReads(app, store, cleanups);
+  app.notFound(c => c.json(WireErrorSchema.parse({ state: "error", code: "ROUTE_NOT_FOUND",
+    message: `no route serves ${c.req.method} ${c.req.path}`, retryable: false }), 404));
+  return app;
+}
+
+async function serveSeededDashboard({ backendPort, frontendPort, lockPort, storeDirectory }: Omit<SeededLaunch, "frontendPort"> & { frontendPort?: number }) {
   const lock = await acquireRuntimeLifetimeLock(lockPort);
   const cleanups: StartupCleanup[] = [() => lock.close()];
   try {
     useCopySigninFixtureWorkspace(storeDirectory);
     const store = openSeededStore(storeDirectory, lock, cleanups);
-    const app: DashboardApp = new Hono();
-    app.get("/api/v1/profile/state", c => {
-      c.header("Cache-Control", "no-store");
-      return c.json(store.profile);
-    });
-    app.get("/api/v1/environment", c => {
-      c.header("Cache-Control", "no-store");
-      const scenario = readFileSync(join(storeDirectory, SEEDED_FOLDER_MARKERS.store), "utf8");
-      return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile, scenario }));
-    });
-    if (store.database !== undefined) mountSeededReads(app, store, cleanups);
-    app.notFound(c => c.json(WireErrorSchema.parse({ state: "error", code: "ROUTE_NOT_FOUND",
-      message: `no route serves ${c.req.method} ${c.req.path}`, retryable: false }), 404));
+    const ports = { backendPort, frontendPort };
+    const app = seededDashboardApp(store, ports, cleanups, () => readFileSync(join(storeDirectory, SEEDED_FOLDER_MARKERS.store), "utf8"));
     const server = await startDashboardHttpServer({ app, port: backendPort });
+    ports.backendPort = server.port;
     cleanups.push(() => server.close());
     let stopping: Promise<void> | undefined;
     return { backendPort: server.port, lockPort: lock.port, stop: () => stopping ??= closeSeeded(cleanups) };
