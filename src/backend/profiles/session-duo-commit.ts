@@ -61,15 +61,27 @@ export function prepareDuoReenrolCommit(ctx: SessionContext, operation: DuoReenr
   return intent;
 }
 
+function firstPublicationUncertain(ctx: SessionContext, operation: DuoReenrolOperation, intent: DuoReenrolCommitIntent, witness: {
+  registry: ReturnType<SessionContext["registry"]["read"]>;
+  stopped: boolean;
+  retired: boolean;
+  first: NonNullable<DuoReenrolOperation["first"]>;
+  proof: ReturnType<typeof firstDuoProof>;
+  profileId: string;
+}): boolean {
+  const { registry, stopped, retired, first, proof, profileId } = witness;
+  return !firstDuoSelectionMatches(registry, operation, stopped)
+    || !retired && first.protectedRevision !== universityRevision(ctx, profileId) || intent.retireIds.length || intent.stagedIds.length !== 1
+    || intent.first?.proofDigest !== proof.proofDigest || intent.stagedIds[0] !== proof.credentialId;
+}
+
 export function publishDuoCommit(ctx: SessionContext, operation: DuoReenrolOperation, intent: DuoReenrolCommitIntent, stopped = false): void {
   const { profileId, operationId, first } = operation;
   if (first) {
     const proof = firstDuoProof(operation.draft);
     const registry = ctx.registry.read(), row = registry.profiles.find(entry => entry.profileId === profileId);
     const retired = stopped && registry.activeProfileId === null;
-    if (!row?.registration.workspace || !firstDuoSelectionMatches(registry, operation, stopped)
-      || !retired && first.protectedRevision !== universityRevision(ctx, profileId) || intent.retireIds.length || intent.stagedIds.length !== 1
-      || intent.first?.proofDigest !== proof.proofDigest || intent.stagedIds[0] !== proof.credentialId) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
+    if (!row?.registration.workspace || firstPublicationUncertain(ctx, operation, intent, { registry, stopped, retired, first, proof, profileId })) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
     if (retired) {
       const settled = settleRetiredFirstDuo(ctx.admission, operation, true);
       if (settled.head !== "applied" || settled.record !== "applied") throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
