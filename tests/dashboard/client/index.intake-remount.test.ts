@@ -35,6 +35,8 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
     for (const open of [2, 3]) {
       await h.render(false);
       await h.render();
+      assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…");
+      assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|It may or may not have been saved/u);
       const check = h.button("Check what happened");
       await flush(() => {
         check.click();
@@ -59,6 +61,7 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
       : { state: "applied", commandId: sent.commandId, affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] };
     await flush(() => finish(Response.json(reply)));
 
+    assert.doesNotMatch(h.host.textContent ?? "", /Waiting for Relay to answer/u);
     assert.equal(document.activeElement === close, true);
     assert.equal(mapping.getAttribute("aria-selected"), "true");
     assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent/u);
@@ -209,11 +212,17 @@ it("releases Check after reopening during a receipt read started on a new day re
   const { commandId } = IntakeCommandRequestSchema.parse(h.calls[0]);
   await h.render(true, 1);
   await flush(() => h.button("Check what happened").click());
-  await h.render(false, 1);
-  await h.render(true, 1);
-  assert.equal(h.button("Check what happened").disabled, true);
-  assert.equal(h.button("Re-validate").disabled, true);
+  for (const reopen of [1, 2]) {
+    await h.render(false, 1);
+    await h.render(true, 1);
+    assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…", `reopen ${reopen}`);
+    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|It may or may not have been saved/u);
+    assert.equal(h.button("Check what happened").disabled, true);
+    assert.equal(h.button("Re-validate").disabled, true);
+  }
   await flush(() => finishCheck(Response.json({ state: "unavailable" })));
+  assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
+  assert.doesNotMatch(h.host.textContent ?? "", /Waiting for Relay to answer/u);
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.button("Re-validate").disabled, true);
   assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent|Nothing was saved/u);

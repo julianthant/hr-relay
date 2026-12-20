@@ -10,10 +10,17 @@ import {
 import { INTAKE_REVIEW_COPY, intakeReadinessBlockers, startRunsLabel, type RejectionReviewEligibility } from "./intake-review-model.js";
 import { IdentifierPopover } from "./manifest.js";
 
-type Recovery = Readonly<{ busy: boolean; onCheck: (() => void) | undefined; onReload: () => void }>;
+type Recovery = Readonly<{ busy: boolean; waiting: boolean; onCheck: (() => void) | undefined; onReload: () => void }>;
 
-function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem; recovery: Recovery }>) {
-  const view = intakeProblemView(problem);
+function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem | null; recovery: Recovery }>) {
+  if (recovery.waiting) {
+    return <div><Button size="sm" variant="secondary" disabled>{INTAKE_STATUS_COPY.check}</Button></div>;
+  }
+  const awaitingResult = problem?.kind === "lost-reply" || problem?.kind === "unverified";
+  const shown: CommandProblem | null = recovery.onCheck !== undefined && !awaitingResult
+    ? { kind: "unverified", message: "" } : problem;
+  if (shown === null) return null;
+  const view = intakeProblemView(shown);
   const label = view.action === "check" ? INTAKE_STATUS_COPY.check : INTAKE_STATUS_COPY.reload;
   const run = view.action === "check" ? recovery.onCheck : recovery.onReload;
   const action = view.action === undefined || run === undefined ? undefined
@@ -34,10 +41,9 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
   problem: CommandProblem | null; pending: string | null; reloading: boolean; readFailed: boolean; checkPending: boolean;
   onCheck: (() => void) | undefined; onReload: () => void;
 }>) {
-  const awaitingResult = problem?.kind === "lost-reply" || problem?.kind === "unverified";
-  const shown: CommandProblem | null = onCheck !== undefined && !awaitingResult
-    ? { kind: "unverified", message: "" } : problem;
-  const announcement = intakeStatusAnnouncement(pending, readFailed, reloading);
+  const waiting = checkPending && pending === null;
+  const statusPending = pending ?? (checkPending ? "check" : null);
+  const announcement = intakeStatusAnnouncement(statusPending, readFailed, reloading);
   return (
     <div
       data-intake-status=""
@@ -45,7 +51,7 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
       className={cn(
         "flex flex-col gap-[var(--ds-space-tight)]",
         dsFocus,
-        announcement === undefined && shown === null && "sr-only",
+        announcement === undefined && problem === null && onCheck === undefined && "sr-only",
       )}
     >
       <span role="status" className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>
@@ -58,9 +64,7 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
           </Button>
         </div>
       )}
-      {shown !== null && (
-        <ProblemBanner problem={shown} recovery={{ busy: pending !== null || reloading || checkPending, onCheck, onReload }} />
-      )}
+      <ProblemBanner problem={problem} recovery={{ busy: statusPending !== null || reloading, waiting, onCheck, onReload }} />
     </div>
   );
 }
