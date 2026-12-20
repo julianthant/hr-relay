@@ -49,6 +49,7 @@
 .workflow-rail[data-collapsed] button { position: relative; background: color-mix(in srgb, var(--ds-fg) 5%, transparent); width: 28px; height: 28px; justify-content: center; gap: 0; padding: 0; border-radius: 8px; color: var(--ui-secondary); }
 .workflow-rail[data-collapsed] button:hover { background: var(--ds-surface-3); color: var(--ui-primary); }
 .workflow-rail[data-collapsed] button[aria-current="page"] { color: var(--ui-primary); }
+.workflow-rail[data-collapsed] button[aria-current="page"]::before { content: ""; position: absolute; left: -9px; width: 3px; height: 14px; border-radius: 2px; background: var(--ds-accent); }
 
 .dashboard-panel-columns { display: grid; height: 100%; min-height: 0; grid-template-columns: var(--ds-w-queue-column) minmax(0,1fr); gap: var(--ds-space-cozy); padding: var(--ds-space-cozy); background: var(--ui-canvas); }
 .dashboard-queue-column, .dashboard-log-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }

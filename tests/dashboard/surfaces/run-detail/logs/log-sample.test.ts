@@ -73,6 +73,40 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('compact run headers', () => {
+  it.each(['current', 'stale retry', 'stale link', 'no link', 'unknown write', 'held', 'child', 'different run'] as const)(
+    'opens the served Rerun review from Retry step only for the current failed run (%s)', state => {
+      const run: MockRun = { id: 'failed-lookup', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
+      const link = { key: 'rerun', label: 'Rerun', kind: 'navigation', navigate: { kind: 'rerun', expectedVersion: state === 'stale link' ? 2 : 3 },
+        intent: 'primary', icon: 'retry', placement: ['footer', 'menu'] };
+      const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'),
+        parent: state === 'child' ? queueParentFixture('00000000-0000-4000-8000-000000000901') : null,
+        status: 'failed', rowRevision: 3, actions: state === 'no link' ? [] : [link] });
+      const send = { via: 'action', actionKey: 'retry-failed-step' };
+      const served = { type: 'failed-retryable', title: 'A step failed', options: [{ id: 'retry', label: 'Retry step', hint: 'Nothing was written.', send }] };
+      const failure = { failureId: 'failed', runId: state === 'different run' ? 'other' : row.runId, writeState: state === 'unknown write' ? 'unknown' : 'not-attempted',
+        decision: served, retry: { key: send.actionKey, expectedVersion: state === 'stale retry' ? 2 : 3 } };
+      const onAction = vi.fn(), onDecision = vi.fn();
+      useRunWiring.mockReturnValue({ state: 'loaded', failure, onDecision: state === 'held' ? undefined : onDecision,
+        snapshot: { detail: { header: { title: 'Lookup' }, availableSections: ['logs', 'failure'] }, logs: {}, unavailableEvidence: [] } });
+      projectRunLogs.mockReturnValue({ timeline: [], steps: [{ id: 'failed', time: '09:00', title: 'Lookup', entries: [
+        { kind: 'decision', id: 'failed', time: '09:00', decision: { title: 'Lookup', state: 'failed', served } }] }] });
+      const host = document.createElement('div');
+      document.body.append(host);
+      const root = createRoot(host);
+      try {
+        act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
+        const retry = [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry step');
+        assert.ok(retry);
+        assert.equal(retry.disabled, state !== 'current' && state !== 'child');
+        act(() => retry.click());
+        assert.deepEqual(onAction.mock.calls, state === 'current' ? [[link, { runId: row.runId, expectedVersion: 3 }]] : []);
+        assert.equal(onDecision.mock.calls.length, state === 'child' ? 1 : 0);
+      } finally {
+        act(() => root.unmount());
+        host.remove();
+      }
+    });
+
   it('does not attach queue facts to an unrelated standalone log scenario', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
