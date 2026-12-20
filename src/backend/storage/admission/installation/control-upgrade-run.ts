@@ -51,12 +51,10 @@ function writeBrowserStage({ intentPath, backupDirectory, inventory, validateCon
     return proof.plan === undefined ? [] : [{ profileId: profile.profileId, plan: proof.plan }];
   });
   const backups = pending.document.profiles.map(profile => ({ profileId: profile.profileId, directory: `${pending.operationId}.${profile.profileId}.authority` }));
-  // Reserve the fixed stage witness and each bounded 64 KB backup manifest before effects.
   const backingUp = { ...before, phase: "backing-up" as const, credentials, backups };
   assertControlUpgradeReceiptCapacity(backingUp, 256 + backups.length * 64_128);
   const stage = join(backupDirectory, `${pending.operationId}.browser.stage`), bytes = Buffer.from(publishedBrowserJson(pending.browsers));
   const digest = createHash("sha256").update(bytes).digest("hex");
-  // Bind the bytes while preparing so replay can recognize a stage written before the phase advances.
   if (browserStageDigest === undefined) writeControlUpgradeReceipt(intentPath, { ...pending, browserStageDigest: digest });
   if (browserStageDigest === undefined || !lstatMaybe(stage)) writePrivateStage(stage, bytes);
   else fsyncPath(stage);

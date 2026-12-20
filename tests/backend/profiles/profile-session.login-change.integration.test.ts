@@ -44,7 +44,6 @@ function inject(mode: "before" | "flush" | "flush-unread" | "close" | "close-unr
   vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
     if (failRead && String(path).endsWith("profile-verifiers.json")) { failRead = false; throw new Error("injected readback failure"); }
     if (failNextOpen && String(path).includes("/credentials/")) { failNextOpen = false; throw new Error("injected ownership readback failure"); }
-    // Verifier reads go through a descriptor, so the read-back fault is injected at its open.
     if (failRead && String(path).endsWith("profile-verifiers.json")) { failRead = false; throw new Error("injected readback failure"); }
     return open(path, flags, mode);
   });

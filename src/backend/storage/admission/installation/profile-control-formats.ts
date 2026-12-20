@@ -30,7 +30,9 @@ const StoppedPriorProfileContinuitySchema = z.discriminatedUnion("schemaVersion"
 const StoppedCurrentProfileContinuitySchema = PriorProfileContinuitySchema.extend({ schemaVersion: z.literal(3), duo: z.array(DuoContinuityRowSchema).max(10_000),
   completedRestores: z.array(CompletedRestoreCustodySchema).max(10_000).refine(rows => new Set(rows.map(row => row.operationId)).size === rows.length) })
   .refine(value => value.completedRestores.every(row => row.profile.installationId === value.installationId));
-const StoppedProfileRegistryRowV4Schema = ProfileRegistryRowSchema.omit({ relayEmail: true }).required({ firstName: true, lastName: true, initials: true, timekeeperName: true, timekeeperInitials: true }).extend({ registration: ProfileRegistryRowSchema.shape.registration.omit({ workspace: true }).extend({
+const StoppedProfileRegistryRowV4Schema = ProfileRegistryRowSchema.omit({ relayEmail: true })
+  .required({ firstName: true, lastName: true, initials: true, timekeeperName: true, timekeeperInitials: true })
+  .extend({ registration: ProfileRegistryRowSchema.shape.registration.omit({ workspace: true }).extend({
   onboardingCompletion: ProfileOnboardingCompletionSchema.omit({ loginFree: true }).extend({ touch: z.strictObject({ receiptDigest: z.string().regex(/^[0-9a-f]{64}$/u),
     softwareInterceptionDisabled: z.literal(true), operatorConfirmedAt: ProfileOnboardingCompletionSchema.shape.finishedAt.optional() }).optional() }).optional() }) });
 export const StoppedProfileRegistryDocumentV4Schema = ProfileRegistryDocumentSchema.extend({ schemaVersion: z.literal(4), profiles: z.array(StoppedProfileRegistryRowV4Schema) });

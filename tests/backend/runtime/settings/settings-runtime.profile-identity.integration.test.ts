@@ -37,7 +37,11 @@ describe("workflow timekeeper identity after a profile details edit", () => {
     assert.equal(timekeeper(before), "Alex Rivera");
 
     assert.equal(session.changeDetails(alex.token, { name: { firstName: "Alexis", lastName: "Rivers" }, initials: "AXR", timekeeperName: "Lex Rivers" }).state, "changed");
-    const identity = () => { const admitted = readAdmittedProfileIdentity(machine.machine, owner); assert.ok(admitted); return [admitted.displayName, admitted.initials]; };
+    const identity = () => {
+      const admitted = readAdmittedProfileIdentity(machine.machine, owner);
+      assert.ok(admitted);
+      return [admitted.displayName, admitted.initials];
+    };
     assert.deepEqual(identity(), ["Lex Rivers", "AR"]);
     assert.equal(session.changeDetails(alex.token, { timekeeperInitials: "LXR" }).state, "changed");
     assert.deepEqual(identity(), ["Lex Rivers", "LXR"]);
