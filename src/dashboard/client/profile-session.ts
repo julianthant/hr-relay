@@ -52,10 +52,19 @@ export class ProfileSession {
   async read(transport: DashboardTransport, signal?: AbortSignal): Promise<PublicProfileState> {
     const dispatched = this.authority, requested = this.activation;
     const path = "/api/v1/profile/state";
+    const current = () => dispatched === this.authority && requested === this.activation && !requested.pending;
+    const readState = () => transport.requestJsonResponse(path, signal === undefined ? undefined : { signal });
     return this.credentials.withProofLock(async () => {
-      const response = await transport.requestJsonResponse(path, signal === undefined ? undefined : { signal });
-      const state = parseProfileState(response.body);
-      if (dispatched === this.authority && requested === this.activation && !requested.pending) {
+      const draft = this.credentials.stateDraft();
+      let response = await readState();
+      let state = parseProfileState(response.body);
+      if (draft !== null && response.ok && state.state === "signed-out" && state.signUpRequired === false
+        && !state.logoutIncomplete && !state.resumable && current() && this.credentials.stateDraft() === draft) {
+        this.credentials.saveDraft(null);
+        response = await readState();
+        state = parseProfileState(response.body);
+      }
+      if (current()) {
         const session = response.headers.get("x-relay-session"), proof = response.headers.get("x-relay-resume");
         if (state.state === "active" && (session !== null || proof !== null)) {
           if (!session || !proof) throw schemaError(path, "missing profile credential");
@@ -101,6 +110,7 @@ export class ProfileSession {
     if (state.state === "active") {
       if (next === null || proof === null) throw schemaError(path, "missing profile credential");
       this.credentials.activate(next, proof);
+      if (path === "/api/v1/profile/onboarding/complete") this.credentials.saveDraft(null);
       this.authority = { profileId: state.profileId, epoch: state.epoch };
     } else if (state.state === PROFILE_ONBOARDING_STATE) {
       if (next === null) throw schemaError(path, "missing onboarding credential");

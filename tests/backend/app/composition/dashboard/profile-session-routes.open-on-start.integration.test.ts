@@ -1,3 +1,6 @@
+import type { FetchLike } from "../../../../../src/dashboard/client/transport.js";
+import { JSDOM } from "jsdom";
+import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { fixturePerson } from "../../../../support/helpers/backend/historical-profile.js";
 import assert from "node:assert/strict";
 import { copyFileSync, rmSync } from "node:fs";
@@ -16,7 +19,7 @@ import { PublicProfileStateSchema } from "../../../../../src/models/profiles/pub
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
-import { publicProfileShellFixture } from "../../../../support/helpers/backend/public-profile-shell.js";
+import { publicProfileShellFixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
 
 const at = "2026-11-04T12:00:00.000Z";
 const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
@@ -257,4 +260,81 @@ it("keeps the startup refusal of a held person on every read", async () => {
     failure.mockRestore();
     await world.close();
   }
+});
+
+function setupTab(baseUrl: string, credential: string) {
+  const { window } = new JSDOM("", { url: baseUrl });
+  Object.defineProperty(window.navigator, "locks", { value: { request: (_key: string, run: () => unknown) => run() } });
+  window.sessionStorage.setItem("relay.profile.draft", credential);
+  return {
+    window,
+    reload: (fetchImpl: FetchLike) => {
+      vi.stubGlobal("window", window);
+      try { return createDashboardClient({ baseUrl, fetchImpl }); }
+      finally { vi.unstubAllGlobals(); }
+    },
+  };
+}
+
+it.each(["received", "lost"])("opens the mounted workspace on same-tab reload after a %s Finish reply", async reply => {
+  const f = await publicProfileShellFixture();
+  const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
+    backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  const baseUrl = `http://127.0.0.1:${app.port}`;
+  try {
+    const { credential, draft } = await readyPublicSignUp(baseUrl, "confirmed", null);
+    const { window, reload } = setupTab(baseUrl, credential);
+    const calls: string[] = [];
+    let published = false;
+    const clientForTab = () => reload(async (url, init) => {
+      const path = new URL(url).pathname;
+      const header = new Headers(init?.headers).get("x-relay-session");
+      calls.push(path === statePath ? header === null ? "open" : "draft" : path);
+      const response = await fetch(url, init);
+      if (init?.method === "POST" && reply === "lost") {
+        published = PublicProfileStateSchema.parse(await response.json()).state === "active";
+        throw new Error("lost Finish reply");
+      }
+      return response;
+    });
+    const client = clientForTab();
+    try {
+      assert.equal((await client.readProfileSession()).state, "onboarding");
+      assert.equal(window.sessionStorage.getItem("relay.profile.draft"), credential);
+      const finish = client.completeProfileOnboarding({ operationId: draft.operationId });
+      if (reply === "lost") {
+        await assert.rejects(finish);
+        assert.equal(published, true);
+      } else assert.equal((await finish).state, "active");
+      assert.equal(window.sessionStorage.getItem("relay.profile.draft"), reply === "lost" ? credential : null);
+      assert.equal((await clientForTab().readProfileSession()).state, "active");
+      assert.equal(window.sessionStorage.getItem("relay.profile.draft"), null);
+      assert.deepEqual(calls, ["draft", "/api/v1/profile/onboarding/complete", ...(reply === "lost" ? ["draft"] : []), "open"]);
+    } finally { window.close(); }
+  } finally {
+    await app.stop();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it.each(["signed-out", "multiple", "startup", "transport"])("preserves the %s outcome of one state read after draft rejection", async outcome => {
+  const { window, reload } = setupTab("http://127.0.0.1", "fixture-draft");
+  const signedOut = { state: "signed-out", signUpRequired: false };
+  const result = outcome === "multiple" ? twoPeople : outcome === "startup" ? { state: "error", code: "INTERNAL_FAILURE" } : signedOut;
+  const requests: (string | null)[] = [];
+  try {
+    window.localStorage.setItem("relay.profile.resume", "fixture-proof");
+    const client = reload(async (url, init) => {
+      assert.equal(new URL(url).pathname, statePath);
+      requests.push(new Headers(init?.headers).get("x-relay-session"));
+      if (requests.length === 1) return Response.json(signedOut);
+      if (outcome === "transport") throw new TypeError("state unavailable");
+      return Response.json(result, { status: outcome === "startup" ? 500 : 200 });
+    });
+    if (outcome === "transport") await assert.rejects(client.readProfileSession());
+    else assert.deepEqual(await client.readProfileSession(), result);
+    assert.deepEqual(requests, ["fixture-draft", null]);
+    assert.equal(window.localStorage.getItem("relay.profile.resume"), "fixture-proof");
+  } finally { window.close(); }
 });

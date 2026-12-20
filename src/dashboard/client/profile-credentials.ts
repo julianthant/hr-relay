@@ -31,6 +31,10 @@ export class ProfileCredentials {
     return credential === null ? {} : { "x-relay-session": credential };
   }
 
+  stateDraft(): string | null {
+    return this.session === null ? this.draft() : null;
+  }
+
   invalidate(): void {
     this.session = null;
   }
