@@ -23,6 +23,15 @@ function upgradeEmail(ctx: SessionContext, row: ProfileRegistryRow, signIn?: Sig
   return verifiedEmail(ctx, row, record, signIn);
 }
 
+function recordLogin(ctx: SessionContext, row: ProfileRegistryRow, signIn?: SignIn): boolean {
+  const relayEmail = upgradeEmail(ctx, row, signIn);
+  if (signIn !== undefined) {
+    if (relayEmail !== undefined) ctx.verifiers.clearFailures(row.profileId);
+    ctx.registry.update(row.profileId, { ...(relayEmail === undefined ? {} : { relayEmail }), lastSignedInAt: signIn.at, lifecycle: "ready" });
+  } else if (row.relayEmail === undefined && relayEmail !== undefined) ctx.registry.update(row.profileId, { relayEmail });
+  return relayEmail !== undefined;
+}
+
 function activate(ctx: SessionContext, profileId: string) {
   const epoch = ctx.registry.advanceSession(profileId, "profile-activated");
   ctx.sessions.clear();
@@ -45,13 +54,9 @@ export function admitSignedIn(ctx: SessionContext, profileId: string, signIn?: S
       const leftover = reenrolmentFor(ctx, profileId);
       if (leftover?.abort !== undefined && leftover.commit === undefined) discardDuoReenrol(ctx, leftover);
     }
-    const relayEmail = upgradeEmail(ctx, row, signIn);
-    if (signIn !== undefined) {
-      if (relayEmail !== undefined) ctx.verifiers.clearFailures(profileId);
-      ctx.registry.update(profileId, { ...(relayEmail === undefined ? {} : { relayEmail }), lastSignedInAt: signIn.at, lifecycle: "ready" });
-    } else if (row.relayEmail === undefined && relayEmail !== undefined) ctx.registry.update(profileId, { relayEmail });
+    const hasRelayLogin = recordLogin(ctx, row, signIn);
     const token = randomUUID();
-    ctx.sessions.set(token, { ...active, hasRelayLogin: relayEmail !== undefined });
+    ctx.sessions.set(token, { ...active, hasRelayLogin });
     return { state: "active", token, epoch: active.epoch, profileId };
   } catch (error) {
     ctx.sessions.clear();

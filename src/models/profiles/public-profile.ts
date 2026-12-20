@@ -42,7 +42,7 @@ const SetupRequestSchema = z.strictObject({
   ucpathUsername: ProtectedValueSchemas.ucpathUserId,
   ucpathPassword: ProtectedValueSchemas.ucpathPassword,
 });
-export const ProfileSignUpRequestSchema = z.union([SetupRequestSchema, SetupRequestSchema.extend(ProfileLoginRequestSchema.shape)]);
+export const ProfileSignUpRequestSchema = z.union([SetupRequestSchema, ProfileLoginRequestSchema.extend(SetupRequestSchema.shape)]);
 export type ProfileLoginRequest = z.infer<typeof ProfileLoginRequestSchema>;
 export type ProfileSignUpRequest = z.infer<typeof ProfileSignUpRequestSchema>;
 export const RELAY_SIGN_IN_FIELD_MAX = 160;
