@@ -55,7 +55,7 @@ it("refuses direct Windows account deletion before credential capture and preser
 });
 
 it("refuses authenticated Windows account deletion without logging out and keeps ordinary logout usable", async () => {
-  const f = await createBoundProfileFixture();
+  const f = await createBoundProfileFixture({ sharedMachine: true });
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine,
     isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
     env: {}, clock, preflightRunnerFactory: healthyRuntimePreflightRunners });
@@ -84,7 +84,7 @@ it("refuses authenticated Windows account deletion without logging out and keeps
 });
 
 it.each(["other-profile", "new-epoch"] as const)("refuses stale shared-credential %s deletion before Windows custody admission", async replacement => {
-  const f = await createBoundProfileFixture();
+  const f = await createBoundProfileFixture({ sharedMachine: true });
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine,
     isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
     env: {}, clock, onboardingDuo: syntheticOnboardingDuo(), preflightRunnerFactory: healthyRuntimePreflightRunners });
