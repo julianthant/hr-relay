@@ -10,7 +10,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { matchesFencedKey } from "../writes/write-input-rebuild.js";
+import { matchesFencedKey } from "../writes/write-resolution-binding.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
 
 export function authenticatePriorWrite(context: RunExecutionContext, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
