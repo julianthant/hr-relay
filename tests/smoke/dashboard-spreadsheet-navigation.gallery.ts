@@ -39,6 +39,19 @@ for (const viewport of VIEWPORTS) {
       await expect(row).toBeFocused();
     });
 
+    test("names the failed sync status and exposes its explanation by keyboard", async ({ page }) => {
+      await mount(page, "spreadsheets/catalog/sample");
+      const row = page.getByRole("listitem", { name: "Hiring tracker.xlsx", exact: true });
+      const status = row.getByRole("status", { name: "Sync failed", exact: true });
+      await row.focus();
+      await page.keyboard.press("Tab");
+      await expect(status).toBeFocused();
+      await expect(status).toHaveCSS("outline-style", "solid");
+      await expect(status).toHaveAccessibleDescription(/Sync did not finish\. Start Sync again\./u);
+      await page.keyboard.press("Shift+Tab");
+      await expect(row).toBeFocused();
+    });
+
     test("opens an installed workbook by keyboard and keeps library edits available", async ({ page }) => {
       await mount(page, "spreadsheets/catalog/loaded");
       await expect(page.getByRole("button", { name: "Import", exact: true })).toBeVisible();

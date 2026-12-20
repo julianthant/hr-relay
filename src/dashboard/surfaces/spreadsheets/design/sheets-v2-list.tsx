@@ -20,7 +20,7 @@ function SourceCell({ sheet, readOnly }: { sheet: Sheet; readOnly?: boolean }) {
       : <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className={`${LINK} sv2-row-title`} onClick={event => event.stopPropagation()}>
         <span className="truncate">SharePoint</span><ExternalLink aria-hidden className={`${dsIcon.sm} shrink-0`} />
       </a>}
-    {sheet.sync && <div className="sv2-row-desc truncate"><SyncStatus sheet={sheet} /></div>}
+    {sheet.sync && <div className="sv2-row-desc"><SyncStatus sheet={sheet} /></div>}
   </>;
   return <span>{sheet.run ? 'Run output' : 'Imported'}</span>;
 }
