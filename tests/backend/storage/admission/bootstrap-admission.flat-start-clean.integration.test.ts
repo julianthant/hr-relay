@@ -1,3 +1,4 @@
+import { composeHistoricalRuntime } from "../../../support/helpers/backend/historical-runtime.js";
 import { withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
 import { acquireFlatArchiveFixture } from "../../../support/helpers/storage/flat-archive-admission.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
@@ -10,25 +11,28 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { acquireDashboardEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { retainedStorageBackup, StorageBackupSchema, file, hash } from "../../../../src/backend/storage/maintenance/existing-data-backup-files.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { createHistoricalFlatProfileFixture } from "../../../support/fixtures/storage/historical-flat-profile-fixture.js";
 
-async function assertFreshSignUp(machine: Awaited<ReturnType<typeof acquireDashboardEntrypointAdmission>>) {
-  const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock });
+async function assertFreshWorkspace(machine: Awaited<ReturnType<typeof acquireDashboardEntrypointAdmission>>) {
+  const profile = composeHistoricalRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock });
   try {
-    const draft = profile.storage.session.signUp(withFixtureUcpath({ firstName: "Fresh", lastName: "Fixture",
+    const draft = profile.historical.signUp(withFixtureUcpath({ firstName: "Fresh", lastName: "Fixture",
       email: "fresh-fixture@ucsd.edu", password: "disposable-new-password", createdAt: systemClock.now().toISOString() }));
     assert.equal(draft.state, "onboarding");
     assert.deepEqual(machine.readProfileRegistry().profiles, []);
     if (draft.state !== "onboarding") throw new Error("fresh draft required");
     assert.deepEqual(await profile.storage.session.cancelOnboarding(draft.token, draft.operationId), { state: "signed-out" });
     assert.equal(existsSync(join(machine.stateRoot, "profiles", draft.profileId)), false);
+    const opened = profile.storage.session.openInstallationPerson({ at: systemClock.now().toISOString(), createWorkspace: true });
+    assert.equal(opened.state, "active");
+    assert.notEqual(opened.profileId, draft.profileId);
+    assert.equal(machine.readProfileRegistry().profiles[0]?.registration.workspace, true);
   } finally { await profile.logout.close(); }
 }
 
-it("backs up a flat store without credentials, starts empty, and accepts an ordinary fresh sign-up", async () => {
+it("backs up a flat store without credentials, starts empty, and opens a fresh workspace", async () => {
   const f = await createHistoricalFlatProfileFixture();
   try {
     const machine = await acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime);
@@ -47,7 +51,7 @@ it("backs up a flat store without credentials, starts empty, and accepts an ordi
       assert.equal(completed.phase, "complete"); assert.equal(completed.operationId, record.operationId);
       assert.ok(completed.result);
       assert.equal(completed.result.registryDigest, hash(Buffer.from(canonicalJsonStringify(machine.readProfileRegistry()))));
-      await assertFreshSignUp(machine);
+      await assertFreshWorkspace(machine);
     } finally { machine.release(); }
     const restarted = await acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime);
     assert.deepEqual(restarted.readProfileRegistry().profiles, []); restarted.release();

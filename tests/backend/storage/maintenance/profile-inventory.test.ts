@@ -11,7 +11,7 @@ const profileId = randomUUID(), operationId = randomUUID(), accountId = randomUU
 const root = { profileId, owner: { operationId, accountId, providerGeneration: 1 } };
 const reenrol = { schemaVersion: 1, kind: "duo-reenrol", operationId, profileId, createdAt: "2026-11-13T12:00:00.000Z",
   draft: { accountId, generation: 1, attempts: [] } };
-const signUp = { schemaVersion: 2, kind: "sign-up", operationId, profileId, commandId: randomUUID(), writeId: randomUUID(), emailKey: "a".repeat(64),
+const signUp = { schemaVersion: 2, kind: "sign-up", operationId, profileId, commandId: randomUUID(), writeId: randomUUID(),
   firstName: "Synthetic", lastName: "Operator", createdAt: "2026-11-13T12:00:00.000Z", commandFingerprint: "b".repeat(64), phase: "applying",
   credentials: { operationId: randomUUID(), keyId: randomUUID(), generation: 1, phase: "ready" }, onboarding: { accountId, generation: 1, attempts: [] } };
 

@@ -55,7 +55,7 @@ function files(store: Store) {
   const { control, stateRoot, binding } = store;
   const machine = join(stateRoot, "machine"), name = `stopped-store-${binding.profileId}`;
   if (!noSymlinkAncestry(control, new Map()) || !noSymlinkAncestry(machine, new Map())) throw new StoreWitnessRefused("root");
-  const key = readPrivateFile(join(machine, "profile-pepper"), { label: "lock", maxBytes: 32 });
+  const key = readPrivateFile(join(machine, "authority-seal-key"), { label: "lock", maxBytes: 32 });
   if (key?.bytes.length !== 32) throw new StoreWitnessRefused("key");
   return { enrolled: join(control, name + ".enrolled"), pin: join(control, name + ".pin"), witness: join(machine, name + ".json"), lock: name + ".lock", key: key.bytes };
 }

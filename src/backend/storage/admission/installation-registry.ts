@@ -1,7 +1,8 @@
 import type { PrivateFileLock } from "../configuration/credential-safe-file.js";
 import { createProfileRegistryProof } from "./installation/profile-registry-proof.js";
 import { createStoppedProfileLogout, observeColdLogoutLifetime } from "./installation/stopped-profile-logout.js";
-import { preflightProfileFormats, readStoppedRegistry } from "./installation/profile-control-preflight.js";
+import { readStoppedRegistry } from "./installation/stopped-login-conversion.js";
+import { preflightProfileFormats } from "./installation/profile-control-preflight.js";
 import { createMachineRegistry } from "./installation/machine-registry.js";
 import { createProfileAccountDeletion } from "./installation/profile-account-deletion.js";
 import { createProfileDraftPublication, prepareIncompleteProfileDraft } from "./installation/profile-draft.js";

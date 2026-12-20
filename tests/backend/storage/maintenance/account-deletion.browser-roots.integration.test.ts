@@ -1,3 +1,5 @@
+import { composeHistoricalRuntime } from "../../../support/helpers/backend/historical-runtime.js";
+import { fixturePerson } from "../../../support/helpers/backend/historical-profile.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -5,7 +7,6 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -15,7 +16,7 @@ import { admitCommandBrowser, commandProfileDirectory, createBrowserRoots } from
 import { AccountDeletionSchema } from "../../../../src/backend/storage/maintenance/account-deletion.js";
 import { fixedLayoutEntries } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
 vi.mock("../../../../src/backend/storage/maintenance/process-closure.js", async load => ({
@@ -33,12 +34,12 @@ async function fixture(commands = false) {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "deletion-browser-format-")));
   let lifetime = await RuntimeLifetimeLock.acquire(0), machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
   mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
-  const stateRoot = machine.stateRoot, runtime = composeProfileRuntime({ admission: machine, clock: systemClock,
+  const stateRoot = machine.stateRoot, runtime = composeHistoricalRuntime({ admission: machine, clock: systemClock,
     hostFacts: { primaryDisplay: null }, onboardingDuo: syntheticOnboardingDuo() });
   const retainedBrowsers: BrowserRoot[] = [];
   async function signup(email: string) {
-    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
-      password: "disposable-fixture-password", createdAt: systemClock.now().toISOString() })));
+    const active = await fixturePerson(machine, runtime.historical, { firstName: "Fixture", lastName: "Operator", email,
+      password: "disposable-fixture-password", createdAt: systemClock.now().toISOString() });
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("actual signup required");
     if (commands) {
       const context = runtime.storage.selectedContext(active.token), profileRoot = join(context.admission.stateRoot, "browsers");
@@ -54,10 +55,10 @@ async function fixture(commands = false) {
       fs.rmdirSync(join(profileRoot, "commands"));
     }
     await runtime.logout.drainForLogout(active.token);
-    const pending = runtime.storage.session.logOut(active.token, { at: systemClock.now().toISOString() });
+    const pending = runtime.storage.settlement.beginErasure(active.token, { at: systemClock.now().toISOString() });
     if (pending.state !== "cancelling" || pending.operationId === undefined) throw new Error("actual logout required");
     await runtime.logout.awaitClosurePreparation(active.profileId);
-    assert.equal(runtime.storage.session.resumeLogout(pending.operationId).state, "signed-out");
+    assert.equal(runtime.storage.settlement.resumeLogout(pending.operationId).state, "signed-out");
     return { profileId: active.profileId, operationId: pending.operationId };
   }
   const other = await signup("other@ucsd.edu"), target = await signup("fixture@ucsd.edu");
@@ -87,7 +88,7 @@ for (const partial of [false, true]) it(`continues a captured predecessor deleti
     return unlink(path);
   }); syncBuiltinESMExports();
   try {
-    assert.throws(() => f.runtime.storage.session.deleteLoggedOutAccount(f.target.operationId)); assert.ok(boundary);
+    assert.throws(() => f.runtime.storage.settlement.deleteLoggedOutAccount(f.target.operationId)); assert.ok(boundary);
     spy.mockRestore(); syncBuiltinESMExports();
     const captured = AccountDeletionSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
     assert.equal(captured.pending, true); assert.equal(captured.cursor, 0); assert.equal(existsSync(boundary), !partial);

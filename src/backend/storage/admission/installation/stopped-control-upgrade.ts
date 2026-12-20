@@ -1,3 +1,4 @@
+import { convertStoppedLogin } from "./stopped-login-conversion.js";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -73,7 +74,7 @@ function holdUpgrade({ workspacePath, restore, lifetime, heldLease, acquireLease
   const intentPath = join(control, "profile-control-upgrade.json"), backupDirectory = join(control, "profile-control-upgrades");
   try {
     const marker = readProfileEvidence(markerPath, z.strictObject({ schemaVersion: z.number().int() }));
-    if (marker.schemaVersion !== 10 || lstatMaybe(intentPath)) assertMaintenanceCustodyAvailable("schema-upgrade");
+    if (marker.schemaVersion !== 11 || lstatMaybe(intentPath)) assertMaintenanceCustodyAvailable("schema-upgrade");
   } catch (error) {
     if (ownsLease) {
       try { restore.release(); lease.release(); }
@@ -126,7 +127,7 @@ export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgra
   const { lease, resolvedLocator: locator, control, markerPath, intentPath, registryPath, held } = upgrade;
   const inventory = createControlUpgradeInventory(held);
   const { controlEvidence, retainedEvidence, readRetained, validateControl } = upgradeEvidence(upgrade, inventory);
-  const readRegistry = () => source.readMachineRegistry(control, locator, false);
+  const readRegistry = () => { held(); convertStoppedLogin(control, locator, true); return source.readMachineRegistry(control, locator, false); };
   const ports = { ...upgrade, controlEvidence, validateControl };
   return Object.freeze({
     installationId: locator.installationId,
@@ -136,8 +137,8 @@ export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgra
     machineControlCurrent(): boolean {
       held();
       const observedMarker = readProfileEvidence(markerPath, z.strictObject({ schemaVersion: z.number().int() }));
-      if (![2, 3, 4, 5, 6, 7, 8, 9, 10].includes(observedMarker.schemaVersion)) fail("profile-control-upgrade-pending-conversion-unsupported");
-      return observedMarker.schemaVersion === 10;
+      if (![2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(observedMarker.schemaVersion)) fail("profile-control-upgrade-pending-conversion-unsupported");
+      return observedMarker.schemaVersion === 11;
     },
     upgradeIntentPresent(): boolean {
       held();

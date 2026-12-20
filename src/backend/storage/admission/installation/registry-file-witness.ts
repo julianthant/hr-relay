@@ -85,11 +85,11 @@ export async function asyncRegistryWitness(control: string, locator: Installatio
     security: capture.nativePaths === undefined ? "" : parts.map(part => part.security).join("|") };
 }
 
-function profileEvidencePaths(control: string, locator: InstallationLocator): readonly string[] {
+function profileEvidencePaths(control: string, locator: InstallationLocator, stopped = false): readonly string[] {
   const machine = join(locator.stateRoot, "machine");
   return [join(control, "installation.json"), join(control, "locator.json"), join(control, "profile-registry.json"),
     markerPath(locator.stateRoot), markerPath(locator.artifactRoot), join(machine, "profiles.json"),
-    join(machine, "profile-registry-version.json"), join(machine, "profile-verifiers.json"), join(machine, "profile-pepper")];
+    join(machine, "profile-registry-version.json"), ...(stopped ? [join(machine, "profile-verifiers.json"), join(machine, "profile-pepper")] : [join(machine, "authority-seal-key")])];
 }
 
 export function observeDashboardReadCustody(control: string, locator: InstallationLocator, database: string): (() => boolean) | undefined {
@@ -130,9 +130,9 @@ export function observeDashboardReadCustody(control: string, locator: Installati
   });
 }
 
-export function profileObservation(control: string, locator: InstallationLocator): string {
+export function profileObservation(control: string, locator: InstallationLocator, stopped = false): string {
   const operations = profileOperationInventory(locator.stateRoot);
-  const files = profileEvidencePaths(control, locator).map(path => {
+  const files = profileEvidencePaths(control, locator, stopped).map(path => {
     assertNoSymlinkComponents(path);
     const file = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576 });
     if (file === undefined) fail("profile-registry-evidence-missing");

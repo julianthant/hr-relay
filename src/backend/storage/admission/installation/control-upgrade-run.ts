@@ -51,12 +51,10 @@ function writeBrowserStage({ intentPath, backupDirectory, inventory, validateCon
     return proof.plan === undefined ? [] : [{ profileId: profile.profileId, plan: proof.plan }];
   });
   const backups = pending.document.profiles.map(profile => ({ profileId: profile.profileId, directory: `${pending.operationId}.${profile.profileId}.authority` }));
-  // Reserve the fixed stage witness and each bounded 64 KB backup manifest before effects.
   const backingUp = { ...before, phase: "backing-up" as const, credentials, backups };
   assertControlUpgradeReceiptCapacity(backingUp, 256 + backups.length * 64_128);
   const stage = join(backupDirectory, `${pending.operationId}.browser.stage`), bytes = Buffer.from(publishedBrowserJson(pending.browsers));
   const digest = createHash("sha256").update(bytes).digest("hex");
-  // Bind the bytes while preparing so replay can recognize a stage written before the phase advances.
   if (browserStageDigest === undefined) writeControlUpgradeReceipt(intentPath, { ...pending, browserStageDigest: digest });
   if (browserStageDigest === undefined || !lstatMaybe(stage)) writePrivateStage(stage, bytes);
   else fsyncPath(stage);
@@ -77,7 +75,7 @@ function prepareRun(ports: UpgradeRunPorts, receiver: UpgradeRunReceiver, plan: 
     const pending = hasIntent ? readControlUpgradeReceipt(intentPath) : undefined;
     const priorDocument = pending?.priorDocument ?? (current ? undefined : readProfileEvidence(registryPath, StoppedProfileRegistryDocumentSchema));
     const profiles = (priorDocument ?? readRegistry()).profiles;
-    const runtimeAccess = profiles.some(row => row.registration.onboardingCompletion === undefined)
+    const runtimeAccess = profiles.some(row => (row.registration.onboardingCompletion === undefined && !("workspace" in row.registration && row.registration.workspace)))
       ? "onboarding-incomplete" as const : "unchanged" as const;
     if (priorDocument === undefined) return { state: "current" as const, runtimeAccess, profileCount: profiles.length };
     if (pending === undefined) {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ProfileRegistryDocumentSchema } from "../../../../models/profiles/profile.js";
+import { StoppedRegistryV5Schema as ProfileRegistryDocumentSchema } from "./profile-control-formats.js";
 import { FileIdentitySchema } from "../../../../models/storage/file-identity.js";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import { CanonicalCredentialConversionPlanSchema } from "../../configuration/canonical-credential-store.js";
@@ -36,7 +36,6 @@ export const ControlUpgradeCommonSchema = z.strictObject({ schemaVersion: z.lite
   retained: z.array(RetainedControlUpgradeEntrySchema),
   sourceEvidence: z.string().max(16 * 1024 * 1024) });
 
-/** One receipt per browser-roots document version; publishing starts only once every person's backup is verified. */
 export function controlUpgradeReceiptSchema<Browsers extends z.ZodType>(browsersSchema: Browsers) {
   const common = ControlUpgradeCommonSchema.extend({ browsers: browsersSchema });
   return z.discriminatedUnion("phase", [
@@ -51,10 +50,6 @@ export type StoppedControlUpgradeReceipt = z.infer<typeof StoppedControlUpgradeR
 export type ControlUpgradePhase = StoppedControlUpgradeReceipt["phase"];
 export type ControlUpgradeEvent = "plan-browsers" | "stage-browsers" | "publish" | "publish-credentials" | "finish";
 
-/**
- * What each replayed step does in each receipt phase: run it, skip it because a later phase shows it already ran, or refuse.
- * Publishing re-runs on replay and rewrites the same receipt; nothing rolls back.
- */
 const CONTROL_UPGRADE_TRANSITIONS = deepFreeze({
   preparing: { "plan-browsers": "run", "stage-browsers": "run", publish: "refused", "publish-credentials": "refused", finish: "refused" },
   "backing-up": { "plan-browsers": "passed", "stage-browsers": "passed", publish: "run", "publish-credentials": "refused", finish: "refused" },

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { ProfileOperationSchema, ProfileRegistryDocumentSchema, type ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
+import { convertStoppedLogin } from "./stopped-login-conversion.js";
+import { ProfileRegistryDocumentSchema } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { readPrivateFile } from "../../configuration/credential-safe-file.js";
 import { fsyncPath } from "../../private-path.js";
@@ -10,18 +11,17 @@ import { lstatMaybe } from "../process-root.js";
 import { assertCompletedRestoreCustody, JournalSchema } from "./authority-restore-evidence.js";
 import { atomicJson, fail, readProfileEvidence, readStrict } from "./control-files.js";
 import { readControlUpgradeReceipt } from "./control-upgrade-receipt.js";
-import { assertPriorRegistryLogicalBinding, priorControlUpgradeEvidence, validateStoppedControlUpgrade } from "./control-upgrade-source.js";
+import { assertPriorRegistryLogicalBinding, validateStoppedControlUpgrade } from "./control-upgrade-source.js";
 import { preflightFlatStartClean } from "./flat-start-clean.js";
 import { hasLocalAdmission } from "./lease-custody.js";
 import { rawLocator, type InstallationLocator } from "./locator-records.js";
 import {
-  ProfileContinuitySchema, StoppedLogicalProfileContinuitySchema, StoppedProfileContinuitySchema, StoppedProfileOperationSchema,
+  StoppedOperationV5Schema as ProfileOperationSchema, StoppedRegistryV5Schema, ProfileContinuitySchema, StoppedProfileContinuitySchema, StoppedProfileOperationSchema,
   StoppedProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentV3Schema, StoppedProfileRegistryDocumentV4Schema,
   StoppedRestoreProfileContinuitySchema, securityKeyOnlyOperation, securityKeyOnlyRegistry, seededTimekeeperInitials,
 } from "./profile-control-formats.js";
 import { prepareIncompleteProfileDraft } from "./profile-draft.js";
 import { assertBrowserFormats, assertProfileOperationFormats, ProfilePublicationSchema, profileRegistryWitness } from "./profile-registry-evidence.js";
-import { profileObservation } from "./registry-file-witness.js";
 
 function upgradeRestoreControl(control: string, locator: InstallationLocator): void {
   if (hasLocalAdmission(control)) fail("restore-control-upgrade-admission-busy");
@@ -49,7 +49,6 @@ function upgradeRestoreControl(control: string, locator: InstallationLocator): v
 }
 const RegistryInitialsUpgradeIntentSchema = z.strictObject({ schemaVersion: z.literal(1), priorDocument: StoppedProfileRegistryDocumentV3Schema,
   document: StoppedProfileRegistryDocumentV4Schema, prior: ProfileContinuitySchema, current: ProfileContinuitySchema });
-/** Registry version 3 to 4 (marker 8 to 9). The intent fixes both documents first, so a stop at any later step finishes the same upgrade. */
 function upgradeRegistryTimekeeperInitials(control: string, locator: InstallationLocator): void {
   if (hasLocalAdmission(control)) fail("registry-initials-upgrade-admission-busy");
   const registryPath = join(locator.stateRoot, "machine", "profiles.json"), witnessPath = join(control, "profile-registry.json"),
@@ -75,9 +74,8 @@ function upgradeRegistryTimekeeperInitials(control: string, locator: Installatio
   unlinkSync(intentPath); fsyncPath(control);
 }
 const SecurityKeyOnlyUpgradeIntentSchema = z.strictObject({ schemaVersion: z.literal(1), priorDocument: StoppedProfileRegistryDocumentV4Schema,
-  document: ProfileRegistryDocumentSchema, prior: ProfileContinuitySchema, current: ProfileContinuitySchema,
+  document: StoppedRegistryV5Schema, prior: ProfileContinuitySchema, current: ProfileContinuitySchema,
   operations: z.array(z.strictObject({ operationId: z.uuid(), prior: StoppedProfileOperationSchema, next: ProfileOperationSchema })).max(10_000) });
-/** Registry version 4 to 5 (marker 9 to 10): Duo is security-key only. Stored operations lose their `touch` attempts, then the registry its retired `touch` receipts. */
 function upgradeSecurityKeyOnly(control: string, locator: InstallationLocator): void {
   if (hasLocalAdmission(control)) fail("security-key-upgrade-admission-busy");
   const machine = join(locator.stateRoot, "machine"), registryPath = join(machine, "profiles.json"), witnessPath = join(control, "profile-registry.json"),
@@ -102,13 +100,13 @@ function upgradeSecurityKeyOnly(control: string, locator: InstallationLocator): 
   const step = (value: unknown, before: unknown, after: unknown): number => canonicalJsonStringify(value) === canonicalJsonStringify(before) ? 0
     : canonicalJsonStringify(value) === canonicalJsonStringify(after) ? 1 : fail("security-key-upgrade-source-changed");
   const steps = [...intent.operations.map(row => step(readStrict(operationPath(row.operationId), z.union([StoppedProfileOperationSchema, ProfileOperationSchema])), row.prior, row.next)),
-    step(readStrict(registryPath, z.union([StoppedProfileRegistryDocumentV4Schema, ProfileRegistryDocumentSchema])), intent.priorDocument, intent.document),
+    step(readStrict(registryPath, z.union([StoppedProfileRegistryDocumentV4Schema, StoppedRegistryV5Schema])), intent.priorDocument, intent.document),
     step(readStrict(witnessPath, ProfileContinuitySchema), intent.prior, intent.current),
     readStrict(versionPath, z.strictObject({ schemaVersion: z.union([z.literal(9), z.literal(10)]) })).schemaVersion === 10 ? 1 : 0];
   if (steps.some((done, index) => index > 0 && done > (steps[index - 1] ?? 0))) fail("security-key-upgrade-prefix-invalid");
   for (const row of intent.operations) atomicJson(operationPath(row.operationId), row.next);
   atomicJson(registryPath, intent.document);
-  if (canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, intent.document)) !== canonicalJsonStringify(intent.current)) fail("security-key-upgrade-source-changed");
+  if (canonicalJsonStringify(profileRegistryWitness(locator.installationId, registryPath, intent.document, ProfileOperationSchema)) !== canonicalJsonStringify(intent.current)) fail("security-key-upgrade-source-changed");
   atomicJson(witnessPath, intent.current); atomicJson(versionPath, { schemaVersion: 10 });
   unlinkSync(intentPath); fsyncPath(control);
 }
@@ -144,8 +142,9 @@ export function preflightProfileFormats(control: string, workspace: string, stop
   }
   if (stoppedForward) { upgradeRestoreControl(control, locator); upgradeRegistryTimekeeperInitials(control, locator); upgradeSecurityKeyOnly(control, locator); }
   const marker = readProfileEvidence(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() }));
-  if (marker.schemaVersion === 10) assertBrowserFormats({ control, machine, resolvedLocator: locator }, stoppedForward, restoreOperationId);
-  reconcileProfileControl({ control, machine, resolvedLocator: locator }, marker.schemaVersion, stoppedForward);
+  if (marker.schemaVersion === 10 || marker.schemaVersion === 11) assertBrowserFormats({ control, machine, resolvedLocator: locator }, stoppedForward, restoreOperationId);
+  if (!lstatMaybe(join(control, "profile-control-upgrade.json"))) convertStoppedLogin(control, locator, stoppedForward);
+  reconcileProfileControl({ control, machine, resolvedLocator: locator }, readStrict(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() })).schemaVersion, stoppedForward);
 }
 
 type ProfileControlPaths = Readonly<{ control: string; machine: string; resolvedLocator: InstallationLocator }>;
@@ -159,27 +158,11 @@ function reconcileProfileControl({ control, machine, resolvedLocator: locator }:
     validateStoppedControlUpgrade(control, locator, readControlUpgradeReceipt(pending));
     return;
   }
-  if (markerVersion === 10) return assertCurrentProfileFormats(control, machine, locator);
+  if (markerVersion === 11) return assertCurrentProfileFormats(control, machine, locator);
   if (!stoppedForward) fail("profile-control-upgrade-required");
   if (![2, 3, 4, 5, 6].includes(markerVersion)) fail("profile-control-upgrade-pending-conversion-unsupported");
   for (const name of ["profile-publication.json", "journal.json"]) if (lstatMaybe(join(control, name))) fail("profile-control-upgrade-pending-conversion-unsupported");
   const prior = readProfileEvidence(join(control, "profile-registry.json"), StoppedProfileContinuitySchema);
   if (markerVersion !== prior.schemaVersion + 1) fail("profile-control-upgrade-prior-mismatch");
   assertPriorRegistryLogicalBinding(locator, prior, readProfileEvidence(join(machine, "profiles.json"), StoppedProfileRegistryDocumentSchema));
-}
-
-export function readStoppedRegistry(control: string, locator: InstallationLocator, stoppedControlForward: boolean,
-  assertHeld: () => void): ProfileRegistryDocument | undefined {
-  if (stoppedControlForward
-    && readProfileEvidence(join(locator.stateRoot, "machine", "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() })).schemaVersion === 5) {
-    if (lstatMaybe(join(control, "profile-publication.json")) || lstatMaybe(join(control, "profile-control-upgrade.json"))) fail("profile-registry-publication-pending");
-    const before = profileObservation(control, locator);
-    const prior = readProfileEvidence(join(control, "profile-registry.json"), StoppedLogicalProfileContinuitySchema);
-    const document = readProfileEvidence(join(locator.stateRoot, "machine", "profiles.json"), StoppedProfileRegistryDocumentV3Schema);
-    priorControlUpgradeEvidence({ resolvedLocator: locator, prior, document });
-    assertHeld();
-    if (before !== profileObservation(control, locator)) fail("profile-registry-observation-changed");
-    return securityKeyOnlyRegistry(seededTimekeeperInitials(document));
-  }
-  return undefined;
 }

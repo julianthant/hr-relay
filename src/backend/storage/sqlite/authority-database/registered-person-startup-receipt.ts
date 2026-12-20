@@ -73,7 +73,7 @@ function receiptPath({ machine, databasePath }: Pick<ReceiptOwner, "machine" | "
 }
 
 function receiptMac(owner: ReceiptOwner, receipt: Receipt): Buffer | undefined {
-  const path = join(owner.machine.stateRoot, "machine", "profile-pepper");
+  const path = join(owner.machine.stateRoot, "machine", "authority-seal-key");
   owner.machine.checks.assertStateRoot(path);
   const key = readPrivateFile(path, { label: "lock", maxBytes: 32 });
   if (key?.bytes.length !== 32) return undefined;

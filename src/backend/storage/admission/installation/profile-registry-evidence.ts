@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { FileIdentitySchema } from "../../../../models/storage/file-identity.js";
 import {
-  ProfileOperationSchema, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOperationSchema, type ProfileRegistryDocument,
+  ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileRegistryDocument,
 } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { BrowserRootsSchema, parseStoppedBrowserRootUpgradeSource } from "../../browser-root-contract.js";
@@ -22,16 +22,15 @@ const ProfileAuthorityFilesSchema = z.array(z.strictObject({ suffix: z.enum(["",
   file: CanonicalCredentialPublicationSourceSchema.shape.head.optional() }));
 const DraftMembershipSchema = z.array(z.strictObject({ path: z.string(), directory: z.boolean(), ...FileIdentitySchema.shape, size: z.number(),
   mode: z.number(), modified: z.number(), changed: z.number() }));
-export const ProfilePublicationSchema = z.lazy(() => z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("onboarding-finish"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
-    operation: SignUpOperationSchema, priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema,
-    priorVerifiers: ProfileVerifierDocumentSchema, verifiers: ProfileVerifierDocumentSchema,
-    credentials: CanonicalCredentialPublicationSourceSchema, pepper: CanonicalCredentialPublicationSourceSchema.shape.head, databases: ProfileAuthorityFilesSchema }),
+const FinishSchema = z.strictObject({ kind: z.literal("onboarding-finish"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
+  operation: SignUpOperationSchema, priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema,
+  seal: CanonicalCredentialPublicationSourceSchema.shape.head, credentials: CanonicalCredentialPublicationSourceSchema, databases: ProfileAuthorityFilesSchema });
+export const ProfilePublicationSchema = z.lazy(() => z.union([
+  FinishSchema,
   z.strictObject({ kind: z.literal("incomplete-profile-draft"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
     capture: z.strictObject({ operation: SignUpOperationSchema, credentials: CanonicalCredentialPublicationSourceSchema,
       membership: DraftMembershipSchema, databases: ProfileAuthorityFilesSchema }),
-    priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema,
-    priorVerifiers: ProfileVerifierDocumentSchema, verifiers: ProfileVerifierDocumentSchema }),
+    priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema }),
   z.strictObject({ kind: z.literal("draft-abort"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
     capture: z.strictObject({ operation: SignUpOperationSchema, head: CanonicalCredentialPublicationSourceSchema.shape.head.optional(), membership: DraftMembershipSchema, databases: ProfileAuthorityFilesSchema }) }),
   z.strictObject({ kind: z.literal("profile"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
@@ -54,7 +53,7 @@ export function profileOperationInventory(machineRoot: string, schema: z.ZodType
   }));
 }
 
-export function profileRegistryWitness(installationId: string, path: string, document: ProfileRegistryDocument | StoppedProfileRegistryDocumentV4 | StoppedProfileRegistryDocumentV3,
+export function profileRegistryWitness(installationId: string, path: string, document: Pick<ProfileRegistryDocument, "installationId" | "revision" | "sessionGeneration"> | StoppedProfileRegistryDocumentV4 | StoppedProfileRegistryDocumentV3,
   operationSchema?: z.ZodType<{ operationId: string }>) {
   privateFile(path);
   if (document.installationId !== installationId) fail("profile-registry-installation-mismatch");
@@ -68,12 +67,8 @@ export function readProfilePublicationSource(control: string, locator: Installat
   const path = join(locator.stateRoot, "machine", "profiles.json");
   if (lstatMaybe(join(control, "profile-control-upgrade.json"))) fail("profile-control-upgrade-pending");
   assertNoSymlinkComponents(path);
-  readProfileEvidence(join(locator.stateRoot, "machine", "profile-registry-version.json"), z.strictObject({ schemaVersion: z.literal(10) }));
+  readProfileEvidence(join(locator.stateRoot, "machine", "profile-registry-version.json"), z.strictObject({ schemaVersion: z.literal(11) }));
   const document = readProfileEvidence(path, ProfileRegistryDocumentSchema);
-  readProfileEvidence(join(locator.stateRoot, "machine", "profile-verifiers.json"), ProfileVerifierDocumentSchema);
-  const pepperPath = join(locator.stateRoot, "machine", "profile-pepper");
-  const pepper = readPrivateFile(pepperPath, { label: "lock", maxBytes: 32 });
-  if (pepper === undefined || pepper.bytes.byteLength !== 32) fail("profile-verifier-evidence-invalid");
   const witnessPath = join(control, "profile-registry.json");
   const witness = readProfileEvidence(witnessPath, ProfileContinuitySchema);
   return { path, document, witnessPath, witness };

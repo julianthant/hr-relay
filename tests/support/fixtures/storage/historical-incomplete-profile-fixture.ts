@@ -19,15 +19,15 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
+import { historicalPorts } from "../../helpers/backend/historical-draft.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createCanonicalCredentials, CanonicalCredentialHeadSchema } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { FakeKeyringEntry } from "../../helpers/credential-keychain-fake.js";
 import { Entry } from "@napi-rs/keyring";
-import { createSyntheticVerifier, emailKey, passwordMatches } from "../../../../src/backend/storage/configuration/synthetic-verifier.js";
-import { deriveProfileNames, advanceProfileRegistryDocument, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
+import { deriveProfileNames, advanceProfileRegistryDocument, ProfileRegistryDocumentSchema, SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { prepareUnenrolledPredecessor, createBoundProfileFixture, boundProfileCredentials } from "../../helpers/admission-fixture.js";
@@ -138,10 +138,10 @@ async function closedSignup() {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const machine = acquireEntrypointAdmission(root, "exclusive", lifetime), processLockRoot = join(root, rebuildRuntimeIsolation.processLockRoot);
   mkdirSync(processLockRoot, { recursive: true, mode: 0o700 });
-  const profile = composeProfileRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock: systemClock });
+  const { session } = historicalPorts({ admission: machine, machineRoot: machine.stateRoot, clock: systemClock });
   const fields = { ...historicalIncompleteProfileFields, createdAt: new Date().toISOString() };
-  const signup = { ...fields, ucpathUsername: fields.email, ucpathPassword: fields.password };
-  const draft = profile.storage.session.signUp(signup); if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
+  const signup = { firstName: fields.firstName, lastName: fields.lastName, createdAt: fields.createdAt, ucpathUsername: fields.email, ucpathPassword: fields.password };
+  const draft = session.signUp(signup); if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
   const stateRoot = machine.stateRoot, profileRoot = join(stateRoot, "profiles", draft.profileId), machineRoot = join(stateRoot, "machine");
   const operationPath = join(machineRoot, "operations", `${draft.operationId}.json`), registryPath = join(machineRoot, "profiles.json"), verifierPath = join(machineRoot, "profile-verifiers.json");
   const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
@@ -158,7 +158,7 @@ async function closedSignup() {
   const nativeKey = FakeKeyringEntry.snapshot().find(([storedAccount]) => storedAccount === `Relay:${account}`);
   assert.ok(nativeKey); const secret = nativeKey[1], key = Buffer.from(secret, "base64");
   assert.equal(key.length, 32); assert.equal(createHash("sha256").update(key).digest("hex"), head.key.keyDigest);
-  admission.release(); await profile.logout.close(); machine.release();
+  admission.release(); await session.closeOnboarding(); session.close(); machine.release();
   assertClosedWorkspace(root);
   return { root, lifetime, fields, draft, stateRoot, profileRoot, machineRoot, operationPath, registryPath, verifierPath,
     operation, original, installationId, keyPath, head, secret, key, entry, processLockRoot };
@@ -174,9 +174,10 @@ function writePredecessor(signup: Signup, options: ProfileOptions) {
   const registry = advanceProfileRegistryDocument(priorRegistry, { sessionGeneration: priorRegistry.sessionGeneration + 1, activeProfileId: options.wiped === true ? null : draft.profileId,
     profiles: [{ profileId: draft.profileId, ...deriveProfileNames(fields.firstName, fields.lastName),
       registration: { operationId: operation.operationId, commandId: operation.commandId, writeId: operation.writeId, credentialRevision: original.record.revision },
-      createdAt: operation.createdAt, lastSignedInAt: operation.createdAt, credentialState: options.wiped === true ? "wiped" : "saved", duoState: "not-set-up", lifecycle: "ready" }] });
-  const priorFormatRegistry = { ...registry, schemaVersion: 3, profiles: registry.profiles.map(({ timekeeperInitials: _seeded, ...row }) => row) };
-  const verifier = createSyntheticVerifier(readFileSync(join(machineRoot, "profile-pepper")), fields.email, fields.password);
+      createdAt: operation.createdAt, credentialState: options.wiped === true ? "wiped" : "saved", duoState: "not-set-up", lifecycle: "ready" }] });
+  const priorFormatRegistry = { ...registry, schemaVersion: 3, profiles: registry.profiles.map(({ timekeeperInitials: _seeded, ...row }) => ({ ...row, lastSignedInAt: row.createdAt })) };
+  renameSync(join(machineRoot, "authority-seal-key"), join(machineRoot, "profile-pepper"));
+  const verifier = { emailKey: "a".repeat(64), salt: "b".repeat(32), passwordVerifier: "c".repeat(64) };
   fixtureJson(verifierPath, { schemaVersion: 1, profiles: [{ profileId: draft.profileId, ...verifier, consecutiveFailures: 0 }] });
   fixtureJson(registryPath, priorFormatRegistry);
   assert.equal(SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8"))).operationId, operation.operationId);
@@ -254,8 +255,6 @@ function restoreRegisteredTables(database: DatabaseSync, sourceVersion: number) 
 
 function verifyRegistration(stateRoot: string, profileId: string) {
   const machineRoot = join(stateRoot, "machine");
-  const verifier = ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(machineRoot, "profile-verifiers.json"), "utf8"))).profiles.find(profile => profile.profileId === profileId);
-  assert.ok(verifier);
-  assert.equal(verifier.emailKey, emailKey(readFileSync(join(machineRoot, "profile-pepper")), "fixture@ucsd.edu"));
-  assert.equal(passwordMatches("disposable-fixture-password", verifier), true);
+  assert.equal(existsSync(join(machineRoot, "profile-verifiers.json")), false);
+  assert.ok(ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(join(machineRoot, "profiles.json"), "utf8"))).profiles.some(row => row.profileId === profileId));
 }

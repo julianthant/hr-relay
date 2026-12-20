@@ -1,3 +1,4 @@
+import { stoppedLoginFiles } from "../../../support/fixtures/storage/stopped-login.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -17,7 +18,6 @@ const TOUCH_RECEIPT = { receiptDigest: "c".repeat(64), softwareInterceptionDisab
 
 type Paths = { registry: string; control: string; marker: string; intent: string; operations: string };
 
-/** Rewrites the registry and every operation file, then the witness that binds them, so only the stored formats can refuse. */
 function writeStore(paths: Paths, document: unknown, operations: readonly { operationId: string }[]): void {
   writeFileSync(paths.registry, JSON.stringify(document));
   mkdirSync(paths.operations, { recursive: true, mode: 0o700 });
@@ -28,7 +28,6 @@ function writeStore(paths: Paths, document: unknown, operations: readonly { oper
   writeFileSync(paths.control, JSON.stringify({ ...witness, digest: sha256(document), operations: inventory }));
 }
 
-/** A stopped machine with one profile, rewritten to the version 4 registry an older build left: each completion holds a Touch ID receipt, marker 9. */
 async function versionFourMachine(operations: (profileId: string) => readonly { operationId: string }[] = () => []) {
   const world = await createProfileSessionWorld();
   const session = world.open();
@@ -41,9 +40,10 @@ async function versionFourMachine(operations: (profileId: string) => readonly { 
   const paths: Paths = { registry: join(machine, "profiles.json"), marker: join(machine, "profile-registry-version.json"), operations: join(machine, "operations"),
     control: join(control, "profile-registry.json"), intent: join(control, "security-key-only-upgrade.json") };
   const current = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(paths.registry, "utf8")));
-  const expected = { ...current, profiles: current.profiles.map(({ relayEmail: _relayEmail, ...row }) => row) };
+  const expected = current;
+  stoppedLoginFiles(machine, [alex.profileId]);
   assert.ok(expected.profiles.every(row => row.registration.onboardingCompletion !== undefined));
-  const prior = { ...expected, schemaVersion: 4, profiles: expected.profiles.map(row => ({ ...row,
+  const prior = { ...expected, schemaVersion: 4, profiles: expected.profiles.map(row => ({ ...row, lastSignedInAt: row.createdAt,
     registration: { ...row.registration, onboardingCompletion: { ...row.registration.onboardingCompletion, touch: TOUCH_RECEIPT } } })) };
   writeStore(paths, prior, operations(alex.profileId));
   writeFileSync(paths.marker, JSON.stringify({ schemaVersion: 9 }));
@@ -86,7 +86,6 @@ function reenrol(profileId: string, attempts: readonly ReturnType<typeof attempt
     draft: { accountId: randomUUID(), generation: 1, attempts }, ...(aborted ? { abort: { abortedAt: "2026-09-06T13:05:00.000Z" } } : {}) };
 }
 
-/** The security-key attempt as the current schema stores it: the retired ceremony mechanism fields are gone. */
 function keyOnly(row: ReturnType<typeof attempt>) {
   const { ceremony, ...rest } = row;
   return { ...rest, ...(ceremony === undefined ? {} : { ceremony: { credentialId: ceremony.credentialId, requestId: ceremony.requestId } }) };
@@ -94,11 +93,11 @@ function keyOnly(row: ReturnType<typeof attempt>) {
 
 function assertUpgraded(machine: Awaited<ReturnType<typeof versionFourMachine>>): void {
   assert.deepEqual(readJson(machine.paths.registry), machine.expected);
-  assert.deepEqual(readJson(machine.paths.marker), { schemaVersion: 10 });
+  assert.deepEqual(readJson(machine.paths.marker), { schemaVersion: 11 });
   assert.equal(existsSync(machine.paths.intent), false);
 }
 
-describe("profile registry version 4 to 5 upgrade (security key only)", () => {
+describe("profile registry version 4 to 6 upgrade (security key only)", () => {
   it("drops each completion's Touch ID receipt at startup and changes nothing else", async () => {
     const machine = await versionFourMachine();
     assert.throws(() => acquireEntrypointAdmission(machine.workspace, "shared", machine.lifetime), /profile-control-upgrade-required/u);
@@ -135,7 +134,7 @@ describe("profile registry version 4 to 5 upgrade (security key only)", () => {
     assert.equal(existsSync(machine.paths.intent), false);
   });
 
-  it("reads the version 5 registry unchanged at the next startup", async () => {
+  it("reads the version 6 registry unchanged at the next startup", async () => {
     const machine = await versionFourMachine(profileId => [reenrol(profileId, [attempt("key", "pending"), attempt("touch", "closed")])]);
     startup(machine);
     const paths = [machine.paths.registry, machine.paths.control, machine.paths.marker, ...readdirSync(machine.paths.operations).map(name => join(machine.paths.operations, name))];

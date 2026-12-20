@@ -12,16 +12,14 @@ export const ProfileOnboardingCompletionSchema = z.strictObject({
 
 export const ProfileRegistryRowSchema = z.strictObject({
   profileId: ProfileIdSchema,
-  registration: z.strictObject({ operationId: z.uuid(), commandId: z.uuid(), writeId: z.uuid(), credentialRevision: z.number().int().positive(),
+  registration: z.strictObject({ workspace: z.literal(true).optional(), operationId: z.uuid(), commandId: z.uuid(), writeId: z.uuid(), credentialRevision: z.number().int().positive(),
     onboardingCompletion: ProfileOnboardingCompletionSchema.optional() }),
-  relayEmail: z.string().min(1).max(254).optional(),
-  firstName: NameSchema,
-  lastName: NameSchema,
-  initials: ProfileIdentitySchema.shape.initials,
-  timekeeperName: ProfileDisplayNameSchema,
-  timekeeperInitials: ProfileIdentitySchema.shape.initials,
+  firstName: NameSchema.optional(),
+  lastName: NameSchema.optional(),
+  initials: ProfileIdentitySchema.shape.initials.optional(),
+  timekeeperName: ProfileDisplayNameSchema.optional(),
+  timekeeperInitials: ProfileIdentitySchema.shape.initials.optional(),
   createdAt: IsoInstantSchema,
-  lastSignedInAt: IsoInstantSchema,
   credentialState: z.enum(["saved", "wiped"]),
   duoState: z.enum(["not-set-up", "pending", "ready"]),
   lifecycle: z.enum(["ready", "cancelling"]),
@@ -30,29 +28,34 @@ export const ProfileRegistryRowSchema = z.strictObject({
 export type ProfileRegistryRow = z.infer<typeof ProfileRegistryRowSchema>;
 
 export const ProfileRegistryDocumentSchema = z.strictObject({
-  schemaVersion: z.literal(5),
+  schemaVersion: z.literal(6),
   installationId: z.uuid(),
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  profiles: z.array(ProfileRegistryRowSchema),
+  profiles: z.array(ProfileRegistryRowSchema.refine(row => row.registration.workspace
+    ? row.registration.onboardingCompletion === undefined && row.registration.credentialRevision === 1
+      && row.migratedFromLegacy === undefined && row.firstName === undefined
+      && row.lastName === undefined && row.initials === undefined && row.duoState !== "pending"
+    : row.firstName !== undefined && row.lastName !== undefined && row.initials !== undefined
+      && row.timekeeperName !== undefined && row.timekeeperInitials !== undefined, "profile-registration-invalid")),
   sessionGeneration: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   activeProfileId: ProfileIdSchema.nullable(),
 });
 export type ProfileRegistryDocument = z.infer<typeof ProfileRegistryDocumentSchema>;
 
 export function readyPeople(profiles: readonly ProfileRegistryRow[]): readonly ProfileRegistryRow[] {
-  return profiles.filter(row => row.lifecycle === "ready" && row.registration.onboardingCompletion !== undefined);
+  return profiles.filter(row => row.lifecycle === "ready" && (row.registration.workspace || row.registration.onboardingCompletion !== undefined));
 }
 
 const ProfileSelectionChangeReasonSchema = z.enum([
-  "profile-activated", "profile-sign-in-refused", "profile-logout-requested", "profile-logout-continuation",
+  "profile-activated", "profile-activation-refused", "profile-logout-requested", "profile-logout-continuation",
   "profile-registry-published", "profile-incomplete-reclassified", "profile-authority-restored", "profile-startup-held",
 ]);
 export type ProfileSelectionChangeReason = z.infer<typeof ProfileSelectionChangeReasonSchema>;
 export const PROFILE_SELECTION_CHANGE_CALLERS = Object.freeze({
-  "profile-activated": "src/backend/profiles/profile-session.ts:activate",
-  "profile-sign-in-refused": "src/backend/profiles/profile-session.ts:admitSignedIn",
-  "profile-logout-requested": "src/backend/profiles/profile-session.ts:logOut",
-  "profile-logout-continuation": "src/backend/profiles/profile-session.ts:continueLogout",
+  "profile-activated": "src/backend/profiles/session-open.ts:activate",
+  "profile-activation-refused": "src/backend/profiles/session-open.ts:activatePerson",
+  "profile-logout-requested": "src/backend/profiles/session-logout.ts:beginErasure",
+  "profile-logout-continuation": "src/backend/profiles/session-logout.ts:continueLogout",
   "profile-registry-published": "src/backend/storage/admission/admission.ts:publishProfileRegistry",
   "profile-incomplete-reclassified": "src/backend/storage/admission/installation.ts:prepareIncompleteProfileDraft",
   "profile-authority-restored": "src/backend/storage/admission/installation.ts:settleAuthorityRestore",
@@ -87,16 +90,3 @@ export const ProfileAuthoritySnapshotSchema = z.strictObject({
 export type ProfileAuthoritySnapshot = z.infer<typeof ProfileAuthoritySnapshotSchema>;
 export const ProfileDatabaseBindingSchema = z.strictObject({ installationId: z.uuid(), profileId: ProfileIdSchema });
 export type ProfileDatabaseBinding = z.infer<typeof ProfileDatabaseBindingSchema>;
-const ProfileVerifierRowSchema = z.strictObject({
-  profileId: ProfileIdSchema,
-  emailKey: z.string().regex(/^[0-9a-f]{64}$/u),
-  salt: z.string().regex(/^[0-9a-f]{32}$/u),
-  passwordVerifier: z.string().regex(/^[0-9a-f]{64}$/u),
-  consecutiveFailures: z.number().int().nonnegative(),
-  lockedUntilMs: z.number().int().nonnegative().optional(),
-});
-
-export const ProfileVerifierDocumentSchema = z.strictObject({
-  schemaVersion: z.literal(1),
-  profiles: z.array(ProfileVerifierRowSchema),
-});

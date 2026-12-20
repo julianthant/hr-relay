@@ -154,7 +154,7 @@ export function assertFlatStartCleanFiles(source: FlatArchiveSource, intent: Fla
 
 function checkPublication(paths: ReadonlySet<string>, entries: ReadonlyMap<string, ReturnType<typeof unpublishedDraftAbortMembership>[number]>,
   known: ReadonlySet<string>, intent: FlatStartCleanIntent) {
-  const publication = new Set(["profile/machine", ...["browser-roots.json", "profile-registry-version.json", "profiles.json", "profile-verifiers.json", "profile-pepper"].map(name => `profile/machine/${name}`)]);
+  const publication = new Set(["profile/machine", ...["browser-roots.json", "profile-registry-version.json", "profiles.json", "authority-seal-key"].map(name => `profile/machine/${name}`)]);
   for (const path of paths) {
     if (intent.phase !== "erasing" && publication.has(path)) {
       const member = entries.get(path);

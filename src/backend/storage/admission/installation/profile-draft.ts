@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { rmSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { advanceProfileRegistryDocument, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOperationSchema, type ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
+import { advanceProfileRegistryDocument, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { canonicalCredentialHeadReading, CanonicalCredentialHeadSchema, type CanonicalCredentialPublicationSourceSchema } from "../../configuration/canonical-credential-store.js";
 import { credentialKeyCustody } from "../../configuration/credential-key-custody.js";
@@ -29,7 +29,7 @@ function assertIncompleteDraftTarget(locator: InstallationLocator, intent: Incom
   const { capture, priorDocument } = intent, operation = capture.operation;
   const target = priorDocument.profiles.find(row => row.profileId === operation.profileId);
   if (intent.installationId !== locator.installationId || binding.installationId !== locator.installationId || binding.profileId !== operation.profileId
-    || target === undefined || target.registration.onboardingCompletion !== undefined || target.duoState !== "not-set-up" || target.migratedFromLegacy !== undefined
+    || target === undefined || (target.registration.onboardingCompletion !== undefined || target.registration.workspace) || target.duoState !== "not-set-up" || target.migratedFromLegacy !== undefined
     || target.registration.operationId !== operation.operationId || target.registration.commandId !== operation.commandId || target.registration.writeId !== operation.writeId) fail("profile-incomplete-reclassification-invalid");
 }
 
@@ -39,11 +39,10 @@ function assertIncompleteDraftOperation(operation: IncompleteDraft["capture"]["o
 }
 
 function assertIncompleteDraftDelta(intent: IncompleteDraft): void {
-  const { capture: { operation }, priorDocument, document, priorVerifiers, verifiers } = intent;
+  const { capture: { operation }, priorDocument, document } = intent;
   if (canonicalJsonStringify(document) !== canonicalJsonStringify(advanceProfileRegistryDocument(priorDocument, { profiles: priorDocument.profiles.filter(row => row.profileId !== operation.profileId),
       activeProfileId: priorDocument.activeProfileId === operation.profileId ? null : priorDocument.activeProfileId, sessionGeneration: priorDocument.sessionGeneration + 1 }))
-    || canonicalJsonStringify(verifiers) !== canonicalJsonStringify({ ...priorVerifiers, profiles: priorVerifiers.profiles.filter(row => row.profileId !== operation.profileId) })
-    || priorVerifiers.profiles.filter(row => row.profileId === operation.profileId).length !== 1) fail("profile-incomplete-reclassification-invalid");
+    || priorDocument.profiles.filter(row => row.profileId === operation.profileId).length !== 1) fail("profile-incomplete-reclassification-invalid");
 }
 
 function assertIncompleteDraftSources(locator: InstallationLocator, intent: IncompleteDraft, root: string,
@@ -58,15 +57,9 @@ function assertIncompleteDraftSources(locator: InstallationLocator, intent: Inco
   for (const source of sources) if (!sameControlUpgradeFile(source.path, source.file, 25 * 1024 * 1024)) fail("profile-incomplete-source-changed");
 }
 
-function assertIncompleteDraftOrder({ isPrior, isNext, verifierPrior, verifierNext, operationPresent }: Readonly<{
-  isPrior: boolean; isNext: boolean; verifierPrior: boolean; verifierNext: boolean; operationPresent: boolean;
-}>): void {
-  if (!isPrior && !isNext || !verifierPrior && !verifierNext || !operationPresent && (!isPrior || !verifierPrior) || isNext && !verifierNext) fail("profile-incomplete-reclassification-order-invalid");
-}
-
 export function prepareIncompleteProfileDraft(control: string, locator: InstallationLocator,
   intent: IncompleteDraft): () => void {
-  const { capture, prior, priorDocument, document, priorVerifiers, verifiers } = intent, operation = capture.operation;
+  const { capture, prior, priorDocument, document } = intent, operation = capture.operation;
   const binding = { installationId: locator.installationId, profileId: operation.profileId };
   assertIncompleteDraftTarget(locator, intent, binding);
   assertIncompleteDraftOperation(operation);
@@ -75,20 +68,18 @@ export function prepareIncompleteProfileDraft(control: string, locator: Installa
     || prior.generation !== priorDocument.sessionGeneration || prior.revision !== priorDocument.revision) fail("profile-incomplete-prior-changed");
   const root = join(locator.stateRoot, "profiles", operation.profileId), registryPath = join(locator.stateRoot, "machine", "profiles.json");
   assertIncompleteDraftSources(locator, intent, root, binding);
-  const currentDocument = readProfileEvidence(registryPath, ProfileRegistryDocumentSchema), verifierPath = join(locator.stateRoot, "machine", "profile-verifiers.json");
-  const currentVerifiers = readProfileEvidence(verifierPath, ProfileVerifierDocumentSchema), operationPath = join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`);
+  const currentDocument = readProfileEvidence(registryPath, ProfileRegistryDocumentSchema);
+  const operationPath = join(locator.stateRoot, "machine", "operations", `${operation.operationId}.json`);
   const operationPresent = lstatMaybe(operationPath) !== undefined;
   if (operationPresent && canonicalJsonStringify(readProfileEvidence(operationPath, SignUpOperationSchema)) !== canonicalJsonStringify(operation)) fail("profile-incomplete-operation-changed");
   const isPrior = canonicalJsonStringify(currentDocument) === canonicalJsonStringify(priorDocument), isNext = canonicalJsonStringify(currentDocument) === canonicalJsonStringify(document);
-  const verifierPrior = canonicalJsonStringify(currentVerifiers) === canonicalJsonStringify(priorVerifiers), verifierNext = canonicalJsonStringify(currentVerifiers) === canonicalJsonStringify(verifiers);
-  assertIncompleteDraftOrder({ isPrior, isNext, verifierPrior, verifierNext, operationPresent });
+  if (!isPrior && !isNext || !operationPresent && !isPrior) fail("profile-incomplete-reclassification-order-invalid");
   const current = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
   const next = profileRegistryWitness(locator.installationId, registryPath, currentDocument);
   if (canonicalJsonStringify(current) !== canonicalJsonStringify(prior) && (!isNext || !operationPresent || canonicalJsonStringify(current) !== canonicalJsonStringify(next))) fail("profile-incomplete-control-changed");
   return () => {
     const revalidate = () => { prepareIncompleteProfileDraft(control, locator, intent); };
     revalidate(); if (!operationPresent) atomicJson(operationPath, operation);
-    revalidate(); if (verifierPrior) atomicJson(verifierPath, verifiers);
     revalidate(); if (isPrior) prepareRegistryWrite(locator, currentDocument, document, "profile-incomplete-reclassified")();
     revalidate(); atomicJson(join(control, "profile-registry.json"), profileRegistryWitness(locator.installationId, registryPath, document));
     revalidate(); unlinkSync(join(control, "profile-publication.json")); fsyncPath(control);
@@ -198,11 +189,9 @@ function reclassifyDraft({ control, resolvedLocator: locator, mode, assertHeld, 
     if (mode !== "exclusive") fail("profile-incomplete-stopped-authority-required");
     const before = readRegistry(), capture = requireRuntimeAdmission(profile).stopped.readIncompleteProfileRegistration(owner);
     const prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
-    const priorVerifiers = readProfileEvidence(join(locator.stateRoot, "machine", "profile-verifiers.json"), ProfileVerifierDocumentSchema);
     const intent = ProfilePublicationSchema.parse({ kind: "incomplete-profile-draft", schemaVersion: 1, installationId: locator.installationId, prior, capture,
       priorDocument: before, document: advanceProfileRegistryDocument(before, { profiles: before.profiles.filter(row => row.profileId !== capture.operation.profileId), activeProfileId: before.activeProfileId === capture.operation.profileId ? null : before.activeProfileId,
-        sessionGeneration: before.sessionGeneration + 1 }), priorVerifiers,
-      verifiers: { ...priorVerifiers, profiles: priorVerifiers.profiles.filter(row => row.profileId !== capture.operation.profileId) } });
+        sessionGeneration: before.sessionGeneration + 1 }) });
     if (intent.kind !== "incomplete-profile-draft") fail("profile-incomplete-reclassification-invalid");
     if (canonicalJsonStringify(profile.stopped.readIncompleteProfileRegistration(owner, capture.operation)) !== canonicalJsonStringify(capture)) fail("profile-incomplete-source-changed");
     atomicJson(join(control, "profile-publication.json"), intent);

@@ -1,5 +1,6 @@
+import { stoppedLoginFiles } from "../../../support/fixtures/storage/stopped-login.js";
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -35,7 +36,7 @@ it(`continues a captured V1 browser journal at cold stopped startup after ${boun
   write(control, { ...initial, schemaVersion: 5, digest: createHash("sha256").update(canonicalJsonStringify(priorRegistry)).digest("hex"), completedRestores: [] });
   write(marker, { schemaVersion: 6 }); fs.unlinkSync(browsers);
   for (const name of ["credential-keys", "duo-credentials"]) mkdirSync(join(state, "machine", name), { recursive: true, mode: 0o700 });
-  if (!existsSync(join(state, "machine", "profile-pepper"))) writeFileSync(join(state, "machine", "profile-pepper"), randomBytes(32), { mode: 0o600 });
+  stoppedLoginFiles(join(state, "machine"), []);
   const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
     rename(source, target);
     const path = String(target);

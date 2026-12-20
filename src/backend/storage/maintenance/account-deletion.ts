@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { lstatSync, readdirSync, rmdirSync, unlinkSync } from "node:fs";
 import { z } from "zod";
-import { advanceProfileRegistryDocument, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema } from "../../../models/profiles/profile.js";
+import { advanceProfileRegistryDocument, ProfileRegistryDocumentSchema } from "../../../models/profiles/profile.js";
 import { credentialHeadStateOf } from "../../../rules/storage/credential-head.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { BrowserRootsSchema, StoppedBrowserRootsV1Schema, StoppedBrowserRootsV2Schema } from "../browser-root-contract.js";
@@ -28,7 +28,6 @@ const RelativePath = z.string().min(1).refine(path => !path.includes("\\") && pa
 export const AccountDeletionSchema = z.strictObject({
   schemaVersion: z.literal(1), installationId: z.uuid(), operationId: z.uuid(), profileId: z.uuid(),
   priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema,
-  priorVerifiers: ProfileVerifierDocumentSchema, verifiers: ProfileVerifierDocumentSchema,
   priorBrowsers: BrowserRootsSchema, browsers: BrowserRootsSchema,
   head: CanonicalCredentialHeadSchema, headFile: FileSchema, duoFile: FileSchema,
   roots: z.array(z.strictObject({ path: RelativePath, entries: z.array(FixedLayoutEntrySchema) })),
@@ -56,7 +55,7 @@ function write(path: string, value: unknown): void {
 }
 function paths(location: Location, profileId: string) {
   const machine = join(location.stateRoot, "machine");
-  return { registry: join(machine, "profiles.json"), verifiers: join(machine, "profile-verifiers.json"),
+  return { registry: join(machine, "profiles.json"),
     browsers: join(machine, "browser-roots.json"), head: join(machine, "credential-keys", `${profileId}.json`),
     duo: join(machine, "duo-credentials", `${profileId}.json`) };
 }
@@ -85,14 +84,18 @@ export function assertAccountDeletionRetainedBackups(control: string, location: 
   }
 }
 
+function assertDeletionOwner(document: AccountDeletion["priorDocument"], profileId: string) {
+  const rows = document.profiles.filter(row => row.profileId === profileId);
+  if (rows.length !== 1 || rows[0]?.lifecycle !== "ready") throw new Error("account-deletion-session-changed");
+}
+
 export function captureAccountDeletion(location: Location, document: z.infer<typeof ProfileRegistryDocumentSchema>, profileId: string, epoch: number): AccountDeletion {
-  const row = document.profiles.find(row => row.profileId === profileId), files = paths(location, profileId);
-  if (document.activeProfileId !== null || document.sessionGeneration !== epoch || row?.lifecycle !== "ready") throw new Error("account-deletion-session-changed");
+  assertDeletionOwner(document, profileId);
+  const files = paths(location, profileId);
+  if (document.activeProfileId !== null || document.sessionGeneration !== epoch) throw new Error("account-deletion-session-changed");
   assertMaintenanceCustodyAvailable("account-deletion");
-  const priorVerifiers = ProfileVerifierDocumentSchema.parse(json(files.verifiers));
   const priorBrowsers = BrowserRootsSchema.parse(json(files.browsers));
   if (priorBrowsers.installationId !== location.installationId || priorBrowsers.roots.some(root => root.profileId === profileId && (root.launch.state !== "closed" || root.native !== undefined))) throw new Error("account-deletion-browser-closure-unproved");
-  if (priorVerifiers.profiles.filter(row => row.profileId === profileId).length !== 1) throw new Error("account-deletion-verifier-missing");
   const head = CanonicalCredentialHeadSchema.parse(json(files.head));
   if (credentialHeadStateOf(head, "unread") !== "active" || head.installationId !== location.installationId || head.profileId !== profileId || head.key.installationId !== location.installationId || head.key.profileId !== profileId) throw new Error("account-deletion-credentials-changed");
   credentialKeyCustody.read(head.key);
@@ -102,7 +105,6 @@ export function captureAccountDeletion(location: Location, document: z.infer<typ
   if (withReadonlyAuthoritySnapshot(join(location.stateRoot, "profiles", profileId, "state.db"), readUnresolvedRestoreWrites).length !== 0) throw new Error("account-deletion-unresolved-write");
   return AccountDeletionSchema.parse({ schemaVersion: 1, installationId: location.installationId, operationId: randomUUID(), profileId,
     priorDocument: document, document: advanceProfileRegistryDocument(document, { profiles: document.profiles.filter(row => row.profileId !== profileId), sessionGeneration: epoch + 1 }),
-    priorVerifiers, verifiers: { ...priorVerifiers, profiles: priorVerifiers.profiles.filter(row => row.profileId !== profileId) },
     priorBrowsers, browsers: { ...priorBrowsers, revision: priorBrowsers.revision + 1, roots: priorBrowsers.roots.filter(root => root.profileId !== profileId) },
     head, headFile: witness(files.head), duoFile: witness(files.duo), roots: roots.map(path => ({ path, entries: fixedLayoutEntries(join(location.stateRoot, path)) })), cursor: 0, credentialCursor: 0, pending: false });
 }
@@ -169,7 +171,7 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
     assertHeld();
     if (!same(json(journal), plan)) throw new Error("account-deletion-journal-changed");
     registry.validate(plan.priorDocument, plan.document);
-    for (const [path, prior, next] of [[files.registry, plan.priorDocument, plan.document], [files.verifiers, plan.priorVerifiers, plan.verifiers], [files.browsers, plan.priorBrowsers, plan.browsers]] as const) {
+    for (const [path, prior, next] of [[files.registry, plan.priorDocument, plan.document], [files.browsers, plan.priorBrowsers, plan.browsers]] as const) {
       const observed = json(path);
       if (!same(observed, prior) && !same(observed, next)) throw new Error("account-deletion-control-changed");
     }
@@ -200,7 +202,6 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
     removeExactPath(path, expected, true, "account-deletion-credential-changed"); fsyncPath(dirname(path));
     plan = { ...plan, credentialCursor: plan.credentialCursor + 1, pending: false }; write(journal, plan);
   }
-  current(); write(files.verifiers, plan.verifiers);
   current(); write(files.browsers, plan.browsers);
   current(); write(files.registry, plan.document);
   current(); registry.publish();
@@ -208,12 +209,12 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
 }
 
 function validateDeletionPlan(location: Location, plan: DeletionPlan) {
+  assertDeletionOwner(plan.priorDocument, plan.profileId);
   if (plan.installationId !== location.installationId || plan.priorDocument.installationId !== location.installationId || plan.priorDocument.activeProfileId !== null
     || plan.head.installationId !== location.installationId || plan.head.profileId !== plan.profileId
     || plan.head.key.installationId !== location.installationId || plan.head.key.profileId !== plan.profileId || credentialHeadStateOf(plan.head, "unread") !== "active"
     || !same(plan.document, advanceProfileRegistryDocument(plan.priorDocument, { profiles: plan.priorDocument.profiles.filter(row => row.profileId !== plan.profileId),
       sessionGeneration: plan.priorDocument.sessionGeneration + 1 }))
-    || !same(plan.verifiers, { ...plan.priorVerifiers, profiles: plan.priorVerifiers.profiles.filter(row => row.profileId !== plan.profileId) })
     || !same(plan.browsers, { ...plan.priorBrowsers, revision: plan.priorBrowsers.revision + 1, roots: plan.priorBrowsers.roots.filter(row => row.profileId !== plan.profileId) })
     || plan.priorBrowsers.roots.some(root => root.profileId === plan.profileId && (root.launch.state !== "closed" || root.native !== undefined))) throw new Error("account-deletion-plan-invalid");
 }

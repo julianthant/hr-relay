@@ -44,7 +44,7 @@ export function prepareInstallationControl(control: string, workspace: string, m
 }
 
 export function flatStartCleanPepper(control: string, locator: InstallationLocator, intent: FlatStartCleanIntent) {
-  const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`), target = join(locator.stateRoot, "machine", "profile-pepper");
+  const stage = join(control, `.flat-start-clean-${intent.operationId}.pepper`), target = join(locator.stateRoot, "machine", "authority-seal-key");
   noSymlinkAncestry(dirname(stage), new Map()); noSymlinkAncestry(dirname(target), new Map());
   const prepared = readPrivateFile(stage, { label: "lock", maxBytes: 32 }), published = readPrivateFile(target, { label: "lock", maxBytes: 32 });
   const pepper = prepared ?? published;
@@ -57,18 +57,17 @@ export function initializeMachineRegistry(control: string, locator: Installation
   const directory = join(locator.stateRoot, "machine");
   if (!lstatMaybe(directory)) { createPrivateDirectory(directory, { mode: 0o700 }); fsyncPath(locator.stateRoot); }
   privateDirectory(directory);
-  const allowed = ["browser-roots.json", "profile-registry-version.json", "profiles.json", "profile-verifiers.json", "profile-pepper"];
+  const allowed = ["browser-roots.json", "profile-registry-version.json", "profiles.json", "authority-seal-key"];
   if (readdirSync(directory).some(name => !allowed.includes(name))) fail("profile-machine-initialization-membership-refused");
   const publish = (path: string, value: unknown) => {
     if (!lstatMaybe(path)) atomicJson(path, value);
     else if (canonicalJsonStringify(readStrict(path, z.unknown())) !== canonicalJsonStringify(value)) fail("profile-machine-initialization-changed");
   };
-  const document = ProfileRegistryDocumentSchema.parse({ schemaVersion: 5, installationId: locator.installationId, revision: 0, profiles: [], activeProfileId: null, sessionGeneration: 0 });
+  const document = ProfileRegistryDocumentSchema.parse({ schemaVersion: 6, installationId: locator.installationId, revision: 0, profiles: [], activeProfileId: null, sessionGeneration: 0 });
   publish(join(directory, "browser-roots.json"), BrowserRootsSchema.parse({ schemaVersion: 3, installationId: locator.installationId, revision: 0, nextHandle: 1, nextGeneration: 1, roots: [] }));
-  publish(join(directory, "profile-registry-version.json"), { schemaVersion: 10 });
+  publish(join(directory, "profile-registry-version.json"), { schemaVersion: 11 });
   publish(join(directory, "profiles.json"), document);
-  publish(join(directory, "profile-verifiers.json"), { schemaVersion: 1, profiles: [] });
-  const pepperPath = join(directory, "profile-pepper");
+  const pepperPath = join(directory, "authority-seal-key");
   if (flat !== undefined) {
     const { stage, target } = flatStartCleanPepper(control, locator, flat);
     if (!lstatMaybe(target)) { renameSync(stage, target); fsyncPath(control); fsyncPath(directory); }

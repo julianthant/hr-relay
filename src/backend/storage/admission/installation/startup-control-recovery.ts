@@ -33,7 +33,7 @@ function captureCurrentControlRemovals({ lifetime, workspace, options, coldLogou
   { control, machine, resolvedLocator: locator, removals }: StartupFiles): void {
   const marker = lstatMaybe(join(machine, "profile-registry-version.json")) === undefined ? undefined
     : readProfileEvidence(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() }));
-  if (marker?.schemaVersion !== 10 || lstatMaybe(join(control, "profile-control-upgrade.json"))) return;
+  if (marker?.schemaVersion !== 11 || lstatMaybe(join(control, "profile-control-upgrade.json"))) return;
   if (lstatMaybe(join(control, "account-deletion.json"))) {
     finishAccountDeletion(control, locator, () => {
       lifetime.assertStartupWorkspace(workspace);
