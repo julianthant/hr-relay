@@ -14,7 +14,7 @@ import { TRANSACTION_OUTCOME_SCHEMA_HASH } from "./write-commit.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
-type ReuseDeps = Pick<WriteSequencerDependencies, "authority">;
+type ReuseDeps = { readonly authority: Pick<WriteSequencerDependencies["authority"], "authority" | "runLifecycle"> };
 type ReuseServices = Readonly<{
   probe: Pick<ReturnType<typeof createTransactionProbe>, "requireFreshI9ReuseProof" | "requireHistoricalContactPresent">;
   settlement: Pick<ReturnType<typeof createWriteSettlement>, "settleAlreadyPresent">;
@@ -155,6 +155,10 @@ function replayCheckpoint(
     output: JsonValueSchema.parse(output),
     proof: JsonValueSchema.parse(proof),
   };
+}
+
+export function validateSettledCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput): void {
+  replayCheckpoint(deps, input, intentMatchingCheckpoint(deps, input));
 }
 
 async function replaySettledCheckpoint(deps: ReuseDeps, services: ReuseServices, input: CheckpointReplayInput): Promise<unknown> {

@@ -1,3 +1,4 @@
+import type { RunCheckpointRecord } from "../../../../models/workflow/checkpoint.js";
 import { RunRecordSchema } from "../../../../models/run/record.js";
 import { RepeatOccurrenceSchema, repeatEvidenceDigest, repeatOccurrenceKey, repeatProofDigest } from "../../../../models/run/rerun.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
@@ -14,7 +15,7 @@ import { currentBuildId } from "../../build-id.js";
 import { requestedParkedWriteRecheck, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
-import type { createSettledWriteReuse } from "./settled-write-reuse.js";
+import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
 import type { createTransactionProbe } from "./transaction-probe.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
@@ -122,7 +123,10 @@ function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
 
 type Admission = ReturnType<typeof readAdmission>;
 
-function derivePermanentWriteKey(ports: AdmissionPorts, input: Admission) {
+type ReplayBinding = Pick<Admission, "node" | "commitContract" | "commitInput" | "sourceBound" | "run" | "envelope">;
+type ReplayDeps = Parameters<typeof validateSettledCheckpoint>[0];
+
+function derivePermanentWriteKey(ports: Pick<AdmissionPorts, "systemOf">, input: ReplayBinding) {
   const { node, commitContract, commitInput, sourceBound, run } = input;
   const system = ports.systemOf(commitContract.id);
   const keyRaw: unknown = Reflect.apply(commitContract.writeSafety.idempotency.key, undefined, [commitInput]);
@@ -153,7 +157,7 @@ function derivePermanentWriteKey(ports: AdmissionPorts, input: Admission) {
 
 type PermanentWriteKey = ReturnType<typeof derivePermanentWriteKey>;
 
-function assertOccurrenceConsent(deps: AdmissionDeps, input: Admission, identity: PermanentWriteKey): void {
+function assertOccurrenceConsent(deps: ReplayDeps, input: ReplayBinding, identity: PermanentWriteKey): void {
   const { sourceBound, envelope } = input;
   const { system, businessKeyDigest, key, consent, repeatBindings } = identity;
   const siblings = deps.authority.authority.writeIntents.listByBusinessKey(system, businessKeyDigest);
@@ -193,6 +197,19 @@ function refuseBlockingIntent(
     );
   }
   return decision;
+}
+
+export function validateReviewWrite(
+  authority: ReplayDeps["authority"], systemOf: AdmissionPorts["systemOf"], context: WriteSequencerContext,
+  stored: RunCheckpointRecord,
+): void {
+  const bound = bindRealTransaction(context);
+  const { envelope, commitContract, commitInput } = bound;
+  if (stored.runId !== envelope.runId || stored.nodeId !== context.node.id) throw new Error("Reference review checkpoint owner changed");
+  const input = { ...bound, sourceBound: envelope.sourceBound };
+  const identity = derivePermanentWriteKey({ systemOf }, input);
+  assertOccurrenceConsent({ authority }, input, identity);
+  validateSettledCheckpoint({ authority }, { context, commitContract, commitInput, stored, envelope, ...identity });
 }
 
 async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, input: Admission, identity: PermanentWriteKey) {

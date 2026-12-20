@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import { previewRerunWarnings, RerunRefusedError } from "../../../../src/backend/runs/start/rerun.js";
-import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { validateReviewCheckpoint, WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { repeatEvidenceDigest } from "../../../../src/models/run/rerun.js";
 import { ProtectedInputBindingsSchema } from "../../../../src/models/write-safety/protected-input.js";
@@ -149,6 +149,38 @@ function matchingContext(context: ReturnType<typeof contextFor>, eid: string) {
   const uses = { ...commit.uses, writeSafety: { ...writeSafety, idempotency, matchesRetainedProof } };
   return { ...context, node: { ...context.node, commit: { uses, bind: () => input.parse({ eid }) } } };
 }
+
+it("validates the saved repeat occurrence instead of its original receipt during reference review", async () => {
+  const { h, repeat, proof, baseline } = await authorizedRepeat();
+  const context = contextFor(repeat.run, repeat.claim);
+  h.world.commitOutput = { ...proof, transactionId: "T234567" };
+  await h.execute(context);
+  const { workflow, itemId, runId } = repeat.run.envelope;
+  const stored = h.database.authority.runCheckpoints.latest(workflow, itemId, context.node.id);
+  assert.ok(stored?.runId === runId);
+  h.world.events.length = 0;
+  validateReviewCheckpoint(h.database, context, stored);
+  assert.deepEqual(intentByKey(h.database), baseline);
+  assert.deepEqual(h.world.events, []);
+});
+
+it("checks saved request details before reference review can replay a one-time receipt", async () => {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock);
+  const context = contextFor(run, claim);
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  h.world.commitOutput = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
+  await h.execute(context);
+  const stored = h.database.authority.runCheckpoints.latest(run.envelope.workflow, run.envelope.itemId, context.node.id);
+  assert.ok(stored);
+  const retained = intentByKey(h.database);
+  h.world.events.length = 0;
+  const review = (eid: string) => validateReviewCheckpoint(h.database, matchingContext(context, eid), stored);
+  assert.throws(() => review("10000002"), /retained proof does not match/u);
+  review(WRITE_FIXTURE_EID);
+  assert.deepEqual(intentByKey(h.database), retained);
+  assert.deepEqual(h.world.events, []);
+});
 
 it.each(["committed", "observed-present"] as const)("checks the current request before reusing the %s receipt", async status => {
   const h = await harness();

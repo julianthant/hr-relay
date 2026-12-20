@@ -11,7 +11,7 @@ import { createWriteSettlement } from "./write-sequencer/write-settlement.js";
 import { createTransactionProbe } from "./write-sequencer/transaction-probe.js";
 import { createTransactionTaskSteps } from "./write-sequencer/transaction-task-steps.js";
 
-function systemOf(taskId: string) {
+export function systemOf(taskId: string) {
   return BrowserSystemIdSchema.parse(taskId.slice(0, taskId.lastIndexOf("/")));
 }
 

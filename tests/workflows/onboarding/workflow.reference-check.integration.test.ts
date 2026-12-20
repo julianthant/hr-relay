@@ -1,3 +1,4 @@
+import { UcpathHireProofSchema } from "../../../src/models/ui/ucpath-hire.js";
 import assert from "node:assert/strict";
 import { referenceCheckLines } from "../../support/helpers/backend/reference-check-lines.js";
 import { randomUUID } from "node:crypto";
@@ -206,6 +207,32 @@ describe("Onboarding reference spreadsheet check", () => {
     const done = await f.reviewThenRun(f.current(root));
     assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done");
     assert.equal(f.commits(), 1);
+  });
+
+  it("refuses a different durable receipt on post-write reference review without resubmitting", async () => {
+    const f = await fixture({ mode: "new-hire", newHireReceiptEid: PERSON.emplId });
+    const root = f.start([f.checkSheet("Reference roster", "Hires", ["email", "eid"], [[f.key, "10000009"]])]);
+    const parked = await f.reviewThenRun(root);
+    assert.ok(parked.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "reference-field-review-hire-receipt");
+    assert.equal(f.continueReference(root).state, "applied");
+    const intents = f.database.authority.writeIntents;
+    const before = intents.listByRun(root.envelope.runId);
+    const commits = f.commits();
+    f.setRepositoryView(repositories => ({ ...repositories, writeIntents: { ...repositories.writeIntents,
+      findByPermanentKey(system, key) {
+        const intent = repositories.writeIntents.findByPermanentKey(system, key);
+        if (intent?.status !== "committed" || intent.system !== "ucpath") return intent;
+        const proof = UcpathHireProofSchema.parse(intent.completionProof.value);
+        return { ...intent, completionProof: { ...intent.completionProof, value: { ...proof, emplId: "10000009" } } };
+      },
+    } }));
+    const resumed = (await f.rawExecution.execute(f.current(root), signal())).run;
+    f.setRepositoryView(undefined);
+    assert.ok(resumed?.lifecycle.state === "terminal" && resumed.lifecycle.outcome === "failed");
+    assert.equal(f.database.authority.failures.listByRun(root.envelope.runId).at(-1)?.code, "RUN_CONTINUATION_REFUSED");
+    assert.equal(f.commits(), commits);
+    assert.deepEqual(intents.listByRun(root.envelope.runId), before);
+    assert.deepEqual(f.repository.runOperations(root.envelope.runId), []);
   });
 
   it("reviews the assigned Employee ID from the hire receipt and resumes without resubmitting", async () => {

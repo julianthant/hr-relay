@@ -12,6 +12,8 @@ import { delegationEvidenceOutput } from "../../../models/run/result.js";
 import type { RunExecutionContext, RunExecutionState } from "./run-execution-contract.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { planning, type Planning } from "./run-plan-context.js";
+import { rethrowIfOwnerLost } from "../../runs/lifecycle/run-record-service.js";
+import { validateReviewCheckpoint } from "../writes/write-sequencer.js";
 import { prepareTask } from "./run-plan-task.js";
 
 export type RunExecutionPlan = ReturnType<typeof prepareRunPlan>;
@@ -123,6 +125,17 @@ function planWrite(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transact
   }
   if (checkpoint === undefined) throw new Error(`node "${node.id}" checkpoint load reported found, but the repository returned no stored row`);
   const record = checkpoint;
+  const run = record.runId === p.context.runId ? p.context.initial : p.continuationSources.find(source => source.envelope.runId === record.runId);
+  if (run === undefined || deps.authority.withAuthorityTransaction === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
+  const scope = p.sourceScopeFor(record.runId, node.dependsOn, p.boundAt(record), { reader: node.id });
+  try {
+    deps.authority.withAuthorityTransaction(authority => validateReviewCheckpoint({
+      authority, ...(deps.authority.runLifecycle === undefined ? {} : { runLifecycle: deps.authority.runLifecycle }),
+    }, { descriptor, node, run, claim: p.context.claim, scope, dryRun: false, signal: p.context.input.signal }, record));
+  } catch (cause) {
+    rethrowIfOwnerLost(cause);
+    throw new RunContinuationRefusedError("run-reference-review-write-proof-mismatch", { cause });
+  }
   outputs[String(node.id)] = JsonValueSchema.parse(projectTransactionOutcome(node.commit.uses, loaded.output, "Reference review resume",
     { checkpoint: record, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash }));
   checkpointRecords.set(String(node.id), record);
