@@ -7,7 +7,8 @@ import { builtinEnvironments } from "vitest/runtime";
 import { assistantProposalParts } from "../../../../src/backend/assistant/proposal-display.js";
 import { AssistantReplyParts } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { SESSION_CHIP_STATE } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { AssistantProposalOperationSchema, AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
+import { AssistantProposalOperationSchema, AssistantReplyPartsSchema, AssistantSessionViewSchema,
+  type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
 
 const environment = await builtinEnvironments.jsdom.setup(globalThis, {});
 const { createRoot } = await import("react-dom/client");
