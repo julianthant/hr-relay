@@ -56,6 +56,31 @@ it("refuses an enqueued dry run even when the caller requests a real write", asy
   assert.equal(intentByKey(h.database), undefined);
 });
 
+it.each(["commit", "prepare"] as const)("binds the %s input before probing or reusing a completed write", async arm => {
+  const { h, repeat, baseline } = await authorizedRepeat();
+  const context = contextFor(repeat.run, repeat.claim);
+  const bind = () => { throw new Error("binding refused"); };
+  const node = { ...context.node, [arm]: { ...context.node[arm], bind } };
+  await assert.rejects(h.execute({ ...context, node }), /binding refused/u);
+  assert.deepEqual(h.world.events, []);
+  assert.deepEqual(intentByKey(h.database), baseline);
+});
+
+it("rejects an immutable retired key before probing a new one-time transaction", async () => {
+  const { h, baseline, repeat } = await authorizedRepeat();
+  const context = contextFor(repeat.run, repeat.claim, oneTimeWriteDescriptor());
+  const { commit } = context.node;
+  const { writeSafety } = commit.uses;
+  const idempotency = { ...writeSafety.idempotency, key: () => "replacement-fixture-key",
+    retiredKeys: [{ key: writeSafety.idempotency.key, reason: "The earlier target is incomplete." }] };
+  const uses = { ...commit.uses, writeSafety: { ...writeSafety, idempotency } };
+  const node = { ...context.node, commit: { ...commit, uses } };
+  await assert.rejects(h.execute({ ...context, node }), /immutable retired-key intent/u);
+  assert.deepEqual(h.world.events, []);
+  assert.deepEqual(h.database.authority.writeIntents.listByRun(repeat.run.envelope.runId), []);
+  assert.deepEqual(intentByKey(h.database), baseline);
+});
+
 it("refuses a repeat of a one-time transaction while planning and before an acknowledged replay can prepare", async () => {
   const { h, baseline, repeat } = await authorizedRepeat();
   const descriptor = oneTimeWriteDescriptor();
