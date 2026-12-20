@@ -9,6 +9,12 @@ describe("Process EID captured roster rows", () => {
     expect(result.rows[0]).toMatchObject({ rowId: "fixture-row", sheetId: "fixture-sheet", sourceOrder: 1, conflictRows: [2], legalName: "Jordan Legalname" });
     expect(result.skipped[0]).toMatchObject({ rowId: "assigned-row", reason: "assigned-id" });
   });
+  it("bounds duplicate evidence while retaining the independent transaction", () => {
+    const { rows } = bindProcessEidRoster([processEidReference({ repeated: 6664 })]);
+    expect(rows).toHaveLength(6665);
+    expect(rows[0].conflictRows).toEqual([]);
+    expect(rows.slice(1).every(row => row.conflictRows.length === 1 && row.conflictRows[0] === (row.sourceOrder === 2 ? 3 : 2))).toBe(true);
+  });
   it("hashes the complete source once for eligible and skipped rows", () => {
     const source = processEidReference({ duplicate: true });
     const expected = digest.sha256Hex(canonicalJsonStringify(source));

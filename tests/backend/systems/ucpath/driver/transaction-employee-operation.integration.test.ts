@@ -1,12 +1,14 @@
 import { chromium, type Browser } from "playwright";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { readTransactionEmployeeOnPage } from "../../../../../src/backend/systems/ucpath/driver/transaction-employee-operation.js";
+import * as registry from "../../../../../src/backend/systems/ucpath/driver/registry-locators.js";
+import { UCPATH_SS_SMART_HR_RESULT_TRANSACTION_ID } from "../../../../../src/models/ui/ucpath-transaction-findings.js";
 import { processEidPageHtml } from "../../../../support/fixtures/process-eid-page.js";
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch({ headless: true }); });
 afterAll(async () => { await browser?.close(); });
-it.each(["found", "grid", "paged", "delayed", "pending", "not-found"] as const)("reads the exact transaction from synthetic %s", async mode => {
+it.each(["found", "grid", "paged", "delayed", "transient", "pending", "not-found"] as const)("reads the exact transaction from synthetic %s", async mode => {
   const page = await browser.newPage();
   try {
     await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml(mode) }));
@@ -21,6 +23,33 @@ it.each(["multiple", "wrong", "conflicting", "stale", "hidden-duplicate", "incom
     await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml(mode) }));
     await expect(readTransactionEmployeeOnPage(() => {}, page, { transactionNumber: "T009000001" })).rejects.toThrow();
   } finally { await page.close(); }
+});
+it("refuses an exact duplicate next to an alphanumeric cell before opening a row", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml("adjacent") }));
+    await expect(readTransactionEmployeeOnPage(() => {}, page, { transactionNumber: "T009000001" })).rejects.toThrow(/duplicate exact/u);
+    expect(await page.locator("tr").count()).toBe(2);
+  } finally { await page.close(); }
+});
+it("refuses a transaction cell that changes between binding and opening", async () => {
+  const page = await browser.newPage();
+  const cell = registry.resolveUcpathFindingIndexedElement(page, UCPATH_SS_SMART_HR_RESULT_TRANSACTION_ID, 0);
+  const resolve = vi.spyOn(registry, "resolveUcpathFindingIndexedElement").mockReturnValueOnce(cell);
+  try {
+    const read = cell.innerText.bind(cell);
+    vi.spyOn(cell, "innerText").mockImplementationOnce(async () => {
+      const original = await read();
+      await cell.evaluate(node => { node.textContent = "T009000002"; });
+      return original;
+    });
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml("grid") }));
+    await expect(readTransactionEmployeeOnPage(() => {}, page, { transactionNumber: "T009000001" })).rejects.toThrow(/changed before opening/u);
+    expect(await page.locator("tr").count()).toBe(1);
+  } finally {
+    resolve.mockRestore();
+    await page.close();
+  }
 });
 it("propagates cancellation before browser navigation", async () => {
   const page = await browser.newPage();

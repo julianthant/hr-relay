@@ -182,3 +182,23 @@ it("publishes a new immutable results workbook after a member retry", async () =
   assert.equal(corrected.state, "found");
   assert.equal(corrected.emplId, "10000001");
 });
+
+it("publishes the independent row while refusing repeated transactions before lookup", async () => {
+  const f = await fixture();
+  const sheet = f.spreadsheet("Mixed roster", "Roster", ["livedName", "transactionNumber", "eid"], [
+    ["First Sample", "T009000002", ""],
+    [processEidRow.livedName, processEidRow.transactionNumber, ""],
+    ["Second Sample", "T009000002", ""],
+  ]);
+  const run = f.start({ source: "roster" }, [{ ...sheet, typeId: PROCESS_EID_ROSTER_TYPE }]);
+  let settled = await f.execute(run);
+  for (let remaining = 3; remaining > 0 && settled.lifecycle.state !== "terminal"; remaining--) settled = await f.execute(run);
+  assert.equal(settled.lifecycle.state, "terminal", JSON.stringify(f.database.authority.runs.listChildren(run.envelope.runId).map(row => row.lifecycle.state)));
+  assert.deepEqual(f.database.authority.failures.listByRun(run.envelope.runId).map(failure => failure.summary), []);
+  const result = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
+  assert.deepEqual(result.members.map(member => member.state), ["failed", "done", "failed"]);
+  assert.equal(f.reads(), 1);
+  assert.ok(result.workbook && "libraryId" in result.workbook);
+  const rows = f.database.authority.workbooks.read(result.workbook.libraryId)?.workbook.sheets[0].rows;
+  assert.deepEqual(rows?.slice(1).map(row => row.cells[12].value), ["", "10000001", ""]);
+});

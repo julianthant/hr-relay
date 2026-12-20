@@ -38,13 +38,21 @@ function captureRows(bounds: readonly SchemaBoundCanonicalValue[]) {
   return captured;
 }
 
-export function bindProcessEidRoster(bounds: readonly SchemaBoundCanonicalValue[]): z.output<typeof ProcessEidRoster> {
-  const captured = captureRows(bounds);
+function transactionPositions(captured: ReturnType<typeof captureRows>) {
   const transactions = new Map<string, number[]>();
   for (const [index, row] of captured.entries()) {
     const transaction = text(row.values.transactionNumber).toUpperCase();
-    if (/^T\d{4,}$/u.test(transaction)) transactions.set(transaction, [...transactions.get(transaction) ?? [], index]);
+    if (!/^T\d{4,}$/u.test(transaction)) continue;
+    const positions = transactions.get(transaction);
+    if (!positions) transactions.set(transaction, [index + 1]);
+    else if (positions.length === 1) positions.push(index + 1);
   }
+  return transactions;
+}
+
+export function bindProcessEidRoster(bounds: readonly SchemaBoundCanonicalValue[]): z.output<typeof ProcessEidRoster> {
+  const captured = captureRows(bounds);
+  const transactions = transactionPositions(captured);
   const rows: z.input<typeof ProcessEidRoster>["rows"] = [], skipped: z.input<typeof ProcessEidRoster>["skipped"] = [];
   for (const [index, row] of captured.entries()) {
     const eid = text(row.values.eid), transactionNumber = text(row.values.transactionNumber).toUpperCase();
@@ -59,8 +67,11 @@ export function bindProcessEidRoster(bounds: readonly SchemaBoundCanonicalValue[
     }
     const livedName = text(row.values.livedName) || text(row.values.fullName), legalName = text(row.values.fullName);
     if (!livedName) throw new Error("Process EID roster transaction has no lived or legal name");
+    const positions = transactions.get(transactionNumber);
+    if (!positions) throw new Error("Process EID transaction is missing from the roster index");
+    const conflict = positions[0] === index + 1 ? positions[1] : positions[0];
     rows.push({ ...row.binding, livedName, ...(legalName && legalName !== livedName ? { legalName } : {}), transactionNumber,
-      conflictRows: (transactions.get(transactionNumber) ?? []).filter(other => other !== index).map(other => other + 1) });
+      conflictRows: conflict === undefined ? [] : [conflict] });
   }
   return ProcessEidRoster.parse({ rows, skipped, hasRows: captured.length > 0 });
 }
