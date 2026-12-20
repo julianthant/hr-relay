@@ -8,7 +8,11 @@ import { DuoReenrolOperationSchema } from "../../../src/models/profiles/profile.
 import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
 
 const worlds: Awaited<ReturnType<typeof createProfileSessionWorld>>[] = [];
-afterEach(async () => { vi.restoreAllMocks(); syncBuiltinESMExports(); for (const world of worlds.splice(0)) await world.close(); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  syncBuiltinESMExports();
+  for (const world of worlds.splice(0)) await world.close();
+});
 const at = "2026-09-06T12:00:00.000Z";
 
 async function draft() {
@@ -100,4 +104,52 @@ it.each(["substituted", "duplicate", "stale"])("holds %s first enrollment proof 
   assert.deepEqual(world.open().reconcileDuoReenrolCommits().map(row => row.error.code), ["PROFILE_DUO_REENROL_UNCERTAIN"]);
   assert.equal(world.machine.readProfileRegistry().profiles[0]?.duoState, "not-set-up");
   assert.deepEqual(store.readProfileOperations(), [operation]);
+});
+
+it("rediscovers only cancellation after resume without a retained operation ID", async () => {
+  const { world, session, token, profileId } = await setup();
+  const { installationId, sessionGeneration: epoch } = world.machine.readProfileRegistry();
+  const active = session.resumeSignedInProfile({ at, expected: { installationId, profileId, epoch } });
+  assert.ok(active.state === "active");
+  const stale = { code: "PROFILE_SESSION_STALE" };
+  assert.throws(() => session.beginDuoReenrol(token), stale);
+  const recovered = session.beginDuoReenrol(active.token);
+  assert.equal(recovered.cancelOnly, true);
+  assert.equal(recovered.step, "duo");
+  assert.equal(recovered.methods.key.state, "unavailable");
+  assert.equal(recovered.methods.key.attemptId, undefined);
+  const { operationId } = recovered;
+  await assert.rejects(session.startDuoReenrol(active.token, operationId, "key"), stale);
+  await assert.rejects(session.commitDuoReenrol(active.token, operationId), stale);
+  await session.cancelDuoReenrol(active.token, operationId);
+  assert.deepEqual(session.readDuoKeys(active.token).keys, []);
+  assert.notEqual(session.beginDuoReenrol(active.token).operationId, operationId);
+});
+
+it.each(["missing", "damaged"])("withholds cancellation discovery for a %s Duo record", async kind => {
+  const { world, session, profileId } = await draft();
+  const active = session.resumeSignedInProfile({ at });
+  assert.ok(active.state === "active");
+  const file = join(world.machineRoot, "machine", "duo-credentials", profileId + ".json");
+  const before = world.machine.machine.readProfileOperations();
+  renameSync(file, file + ".original");
+  if (kind === "damaged") writeFileSync(file, "{}", { mode: 0o600 });
+  assert.throws(() => session.beginDuoReenrol(active.token), { code: "DUO_CREDENTIAL_UNAVAILABLE" });
+  assert.deepEqual(world.machine.machine.readProfileOperations(), before);
+});
+
+it("serializes concurrent cancellation of a rediscovered empty first draft", async () => {
+  const { world, session } = await draft();
+  const active = session.resumeSignedInProfile({ at });
+  assert.ok(active.state === "active");
+  const before = world.machine.machine.readProfileOperations();
+  const recovered = session.beginDuoReenrol(active.token);
+  assert.equal(recovered.cancelOnly, true);
+  assert.deepEqual(session.beginDuoReenrol(active.token), recovered);
+  assert.deepEqual(world.machine.machine.readProfileOperations(), before);
+  assert.equal(world.machine.readProfileRegistry().sessionGeneration, active.epoch);
+  const cancel = () => session.cancelDuoReenrol(active.token, recovered.operationId);
+  await Promise.all([cancel(), assert.rejects(cancel(), { code: "PROFILE_DUO_REENROL_BUSY" })]);
+  assert.deepEqual(world.machine.machine.readProfileOperations(), []);
+  assert.equal(session.beginDuoReenrol(active.token).cancelOnly, undefined);
 });

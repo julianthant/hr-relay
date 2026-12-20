@@ -40,6 +40,12 @@ export function changeDuoKey(ctx: SessionContext, token: string, change: DuoKeyC
   });
 }
 
+function cancellationState(ctx: SessionContext, token: string, operationId: string): DuoReenrolState {
+  const { operation } = requireReenrol(ctx, token, operationId, "cancel");
+  if (duoStore(ctx, operation.profileId).readSettings().keys.length > 0) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+  return reenrolState(ctx, operation, true);
+}
+
 export function beginDuoReenrol(ctx: SessionContext, token: string): DuoReenrolState {
   ctx.admission.assertWritable();
   ctx.admission.lifetime.assertRuntimeAvailable();
@@ -47,6 +53,7 @@ export function beginDuoReenrol(ctx: SessionContext, token: string): DuoReenrolS
     const session = requireSession(ctx, token);
     if ("state" in session) throw new ProfileSessionRefusedError(session.code);
     const open = reenrolmentFor(ctx, session.profileId);
+    if (open?.first && open.first.epoch < session.epoch) return cancellationState(ctx, token, open.operationId);
     if (open !== undefined) return reenrolState(ctx, requireReenrol(ctx, token, open.operationId, open.abort ? "inspect" : "continue").operation);
     const row = ctx.registry.read().profiles.find(entry => entry.profileId === session.profileId);
     const operationId = randomUUID();
