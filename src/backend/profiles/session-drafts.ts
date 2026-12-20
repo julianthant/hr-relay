@@ -64,7 +64,7 @@ export function assertPublishedFinish(operation: SignUpOperation, registration: 
 
 export function settleSignUp(ctx: SessionContext, operation: SignUpOperation, proof?: StartupRegistrationProof): string {
   ctx.admission.assertWritable();
-  assertFinishedProfileOnboarding(operation);
+  if (!operation.workspace) assertFinishedProfileOnboarding(operation);
   if (operation.phase !== "publishing") { operation = { ...operation, phase: "publishing" }; writeOperation(ctx, operation); }
   const profile = ctx.admission.profiles.admitProfilePublication(operation.operationId);
   try { ctx.registry.publishSignUp(operation, profile, proof); }

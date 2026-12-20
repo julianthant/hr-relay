@@ -1,5 +1,6 @@
 import { fixturePerson } from "../../../../support/helpers/backend/historical-profile.js";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { copyFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
@@ -11,7 +12,9 @@ import { createProfileRegistry } from "../../../../../src/backend/profiles/regis
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createProfileVerifiers } from "../../../../../src/backend/storage/configuration/verifier-store.js";
 import * as settingsMaintenance from "../../../../../src/backend/storage/maintenance/protected-settings-upgrade.js";
+import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/protected-settings.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
@@ -173,16 +176,72 @@ it("stays signed out after a log out until the next start", async () => {
   } finally { await world.close(); }
 });
 
-it("still asks for sign-up when nobody is registered", async () => {
+it("saves synthetic university credentials from Settings without a Relay identity or Duo approval", async () => {
   const f = await publicProfileShellFixture();
   const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
-    backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+    backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners, shutdownBackup: async () => {} });
+  const origin = `http://127.0.0.1:${String(app.port)}`;
   try {
-    for (let read = 0; read < 2; read++) {
-      const response = await fetch(`http://127.0.0.1:${String(app.port)}${statePath}`);
-      assert.deepEqual(await response.json(), { state: "signed-out", signUpRequired: true });
-    }
+    const opened = await fetch(origin + statePath), session = opened.headers.get("x-relay-session");
+    const before = PublicProfileStateSchema.parse(await opened.json());
+    assert.ok(before.state === "active" && session);
+    const saved = await fetch(origin + "/api/v1/commands", { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": session },
+      body: JSON.stringify({ commandId: randomUUID(), requestedAt: new Date().toISOString(), requestedBy: "local-operator",
+        source: "settings-surface", family: "settings", type: "apply-protected-settings", target: { expectedRevision: 1 },
+        payload: { protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, writeId: randomUUID(),
+          entries: { ucpathUserId: { set: login.email }, ucpathPassword: { set: login.password } } } }) });
+    assert.equal(saved.status, 200);
+    assert.partialDeepStrictEqual(await saved.json(), { state: "applied" });
+    const after = PublicProfileStateSchema.parse(await (await fetch(origin + statePath, { headers: { "x-relay-session": session } })).json());
+    assert.deepEqual(after, { ...before, account: { ...before.account, ucpathUsername: login.email } });
   } finally {
+    await app.stop();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it("opens one empty workspace for concurrent cold reads and starts fresh after verified erase", async () => {
+  const f = await publicProfileShellFixture();
+  const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
+    backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  const origin = `http://127.0.0.1:${String(app.port)}`;
+  const read = () => fetch(origin + statePath, { headers: { connection: "close" } });
+  const census = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(command => {
+    assert.ok(command === "/bin/ps" || command === "/usr/sbin/lsof");
+    return { pid: 0, output: [], stdout: command === "/bin/ps" ? " 123 synthetic-worker\n" : "p123\nfcwd\ntDIR\nn/synthetic-other\n",
+      stderr: "", status: 0, signal: null };
+  });
+  try {
+    const [first, second] = await Promise.all([read(), read()]);
+    const state = PublicProfileStateSchema.parse(await first.json());
+    assert.ok(state.state === "active", JSON.stringify(state));
+    assert.equal(state.duoState, "not-set-up");
+    assert.deepEqual(Object.keys(state.account), ["lastSignedInAt"]);
+    assert.deepEqual(await second.json(), state);
+    assert.equal(f.machine.readProfileRegistry().profiles.length, 1);
+    const session = first.headers.get("x-relay-session");
+    assert.ok(session);
+    const erased = await fetch(origin + "/api/v1/profile/delete-account", { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": session },
+      body: JSON.stringify({ confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch }) });
+    if (process.platform !== "darwin") {
+      assert.deepEqual(await erased.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+      assert.equal(f.machine.readProfileRegistry().profiles[0]?.profileId, state.profileId);
+      assert.equal(census.mock.calls.length, 0);
+      return;
+    }
+    assert.deepEqual(await erased.json(), { state: "signed-out", signUpRequired: true });
+    assert.ok(census.mock.calls.length >= 2);
+    assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
+    assert.equal((await fetch(origin + "/api/v1/bootstrap", { headers: { "x-relay-session": session } })).status, 401);
+    const next = PublicProfileStateSchema.parse(await (await read()).json());
+    assert.ok(next.state === "active" && next.profileId !== state.profileId);
+    assert.equal(next.duoState, "not-set-up");
+    assert.equal(f.machine.readProfileRegistry().profiles.length, 1);
+  } finally {
+    census.mockRestore();
     await app.stop();
     f.machine.release();
     rmSync(f.root, { recursive: true, force: true });

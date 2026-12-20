@@ -595,8 +595,16 @@ an origin-wide lock through resume and storage of the successor proof. A tab sta
 exchange waits for the proof before reading state or posting its own resume. Signing in to the mounted profile retains
 its generation, and a failed sign-in leaves the selection intact.
 
-The first state read without a valid proof opens the installation's one ready person and answers
-`active`. It advances the session generation by the same rule as resume and ignores the password
+A same-origin state read without a session credential or valid resume proof opens the installation's
+one ready workspace and answers `active`. A genuinely empty installation creates a workspace with
+its own bound database and empty canonical encrypted credential records under the profile lock.
+The fresh response has `duoState: "not-set-up"` and its account contains only `lastSignedInAt`.
+The bootstrap actor identifies the local operator role. The account has no personal display name.
+Settings → Account stores UCSD credentials through the protected Settings command. Missing
+credentials, Duo and timekeeper details still block workflows that require them. The existing Duo
+re-enrolment contract requires a ready Duo registration.
+
+Opening advances the session generation by the same rule as resume and ignores the password
 lockout. Concurrent reads join that opening. A proof from before it stays valid for the rest of the
 process. Relay opens once per process and keeps the outcome, so a held person or a failed start
 answers with the same refusal on every read. After a log out the process stays signed out until the
@@ -616,6 +624,8 @@ password continues its pending ordinary logout. The server checks the tab creden
 lockout, profile, generation and original logout operation or completion receipt. The form returns
 to signed-out after closure. Account deletion requires its explicit confirmation, profile and epoch.
 Successful sign-out clears the tab's continuation credential and the origin's resume proof.
+After confirmed erase, the next uncredentialed state read creates and opens a new workspace.
+Pending erase retains its existing recovery state.
 
 Relay password sign-in checks the Relay email and password against the profile's verifier. The
 profile's UCPath login is saved separately in protected Settings.
@@ -652,7 +662,10 @@ the new values. Separations signs its Kuali and date-change comments with the st
 initials, admitted with the name from one identity read. A run already planned or started keeps the
 timekeeper name and initials it captured.
 
-### Profile onboarding boundary
+### Legacy profile onboarding boundary
+
+Dashboard startup uses the workspace state read. The existing sign-up and draft endpoints retain
+their wire contract and exact-operation recovery.
 
 Details returns canonical `onboarding` state and a draft credential in `x-relay-session`. The
 dashboard keeps it in the tab's session storage for draft state reads and onboarding requests.

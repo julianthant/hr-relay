@@ -1,12 +1,14 @@
 import type { SessionContext } from "./session-context.js";
-import { type ProfileRegistryRow, type SignUpOperation, type ProfileDetailsChange, profileDetailsPatch, readyPeople } from "../../models/profiles/profile.js";
-import { type SignIn, storeFor, releaseOrdinary, admittedProfile, readOperations, refusal, deleteOperation, requireSession, checkLoginPassword, openLogout, cancelling, accountOf } from "./session-authority.js";
+import { type ProfileRegistryRow, type SignUpOperation, type ProfileDetailsChange, profileDetailsPatch } from "../../models/profiles/profile.js";
+import { writeOperation, type SignIn, storeFor, releaseOrdinary, admittedProfile, readOperations, refusal, deleteOperation, requireSession, checkLoginPassword, openLogout, cancelling, accountOf } from "./session-authority.js";
 import { restoreInterruptedLogin, type RelayLogin, type RelayLoginChange, changeRelayLogin, RelayLoginOutcomeUnknownError } from "./login-change.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import type { ActiveProfileSession, ProfileRefusal, ProfileCancelling } from "./profile-session.js";
-import { reenrolmentFor, assertPublishedFinish } from "./session-drafts.js";
+import { initialDocument } from "../storage/configuration/credential-store.js";
+import { initializeCanonicalCredentials } from "../storage/configuration/canonical-credential-store.js";
+import { settleSignUp, reenrolmentFor, assertPublishedFinish } from "./session-drafts.js";
 import { discardDuoReenrol } from "./session-duo-commit.js";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { withProfileLock } from "./registry.js";
@@ -14,10 +16,14 @@ import { multiplePeopleRefusal, type ProfileAccount } from "../../models/profile
 
 type LoginChangeResult = { readonly state: "changed"; readonly durability?: "unconfirmed"; readonly failure?: unknown } | { readonly state: "unknown"; readonly failure: unknown } | ProfileRefusal;
 
+function loginFreeRegistration(row: ProfileRegistryRow): boolean {
+  return row.registration.workspace === true || row.registration.onboardingCompletion?.loginFree === true;
+}
+
 function upgradeEmail(ctx: SessionContext, row: ProfileRegistryRow, signIn?: SignIn): string | undefined {
   const store = storeFor(ctx, row.profileId);
   const hasVerifier = ctx.verifiers.has(row.profileId), login = signIn?.login;
-  if (row.registration.onboardingCompletion?.loginFree) {
+  if (loginFreeRegistration(row)) {
     if (hasVerifier || row.relayEmail !== undefined || row.migratedFromLegacy || login !== undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
     store.read();
     return undefined;
@@ -74,14 +80,23 @@ export function admitSignedIn(ctx: SessionContext, profileId: string, signIn?: S
   }
 }
 
+function settlePublishedRegistration(ctx: SessionContext, row: ProfileRegistryRow): boolean {
+  const pending = readOperations(ctx).filter((entry): entry is SignUpOperation => entry.kind === "sign-up");
+  const [operation] = pending;
+  if (operation === undefined) return true;
+  if (pending.length !== 1 || operation.profileId !== row.profileId) return false;
+  if (operation.workspace) settleSignUp(ctx, operation);
+  else {
+    assertPublishedFinish(operation, row.registration);
+    releaseOrdinary(ctx, row.profileId);
+    deleteOperation(ctx, operation.operationId);
+  }
+  return true;
+}
+
 function admitExistingProfile(ctx: SessionContext, row: ProfileRegistryRow, at: ReturnType<typeof IsoInstantSchema.parse>,
   login?: RelayLogin): ActiveProfileSession | ProfileRefusal | ProfileCancelling {
-  const finishing = readOperations(ctx).filter((entry): entry is SignUpOperation => entry.kind === "sign-up" && entry.profileId === row.profileId && entry.onboarding !== undefined);
-  if (finishing.length > 1) return refusal("PROFILE_AUTHORITY_UNAVAILABLE");
-  for (const operation of finishing) {
-    assertPublishedFinish(operation, row.registration);
-    releaseOrdinary(ctx, row.profileId); deleteOperation(ctx, operation.operationId);
-  }
+  if (!settlePublishedRegistration(ctx, row)) return refusal("PROFILE_TRANSITION_BLOCKED");
   const selection = ctx.registry.read();
   if (selection.activeProfileId !== null && selection.activeProfileId !== row.profileId) return refusal("PROFILE_TRANSITION_BLOCKED");
   const closure = ctx.input.sessionChange?.(row.profileId);
@@ -158,20 +173,41 @@ export function signIn(ctx: SessionContext, fields: { readonly email: string; re
 }
 
 function admitWithoutPassword(ctx: SessionContext, row: ProfileRegistryRow, at: SignIn["at"]) {
-  if (row.registration.onboardingCompletion === undefined) return refusal("PROFILE_TRANSITION_BLOCKED");
+  if (row.registration.onboardingCompletion === undefined && !row.registration.workspace) return refusal("PROFILE_TRANSITION_BLOCKED");
   const pending = openLogout(ctx, row.profileId);
   if (row.lifecycle === "cancelling" || pending !== undefined) return cancelling(pending?.operationId);
   return admitExistingProfile(ctx, row, at);
 }
 
-export function openInstallationPerson(ctx: SessionContext, fields: { readonly at: string }): ActiveProfileSession | ProfileRefusal | ProfileCancelling {
+function createWorkspace(ctx: SessionContext, at: string) {
+  const pending = readOperations(ctx).filter(entry => entry.kind !== "logout" || entry.phase !== "complete");
+  const [prior] = pending;
+  if (ctx.registry.read().activeProfileId !== null || pending.length > 1 || prior !== undefined && (prior.kind !== "sign-up" || !prior.workspace)) {
+    return refusal("PROFILE_TRANSITION_BLOCKED");
+  }
+  let operation = prior ?? ctx.admission.machine.beginProfileSignUp({
+    workspace: true, emailKey: null, createdAt: at, commandFingerprint: randomBytes(32).toString("hex"),
+  });
+  if (operation.phase === "applying") {
+    ctx.registry.ensureRoot(operation.profileId);
+    const profile = admittedProfile(ctx, operation.profileId), initial = initialDocument();
+    initializeCanonicalCredentials(ctx.admission, profile, operation, { revision: initial.record.revision, value: initial });
+    operation = { ...operation, credentials: { ...operation.credentials, phase: "ready", protectedRevision: initial.record.revision } };
+    writeOperation(ctx, operation);
+  }
+  return admitSignedIn(ctx, settleSignUp(ctx, operation));
+}
+
+export function openInstallationPerson(ctx: SessionContext, fields: { readonly at: string; readonly createWorkspace?: boolean }): ActiveProfileSession | ProfileRefusal | ProfileCancelling {
   const at = IsoInstantSchema.parse(fields.at);
   ctx.admission.assertWritable();
   ctx.admission.lifetime.assertRuntimeAvailable();
   return withProfileLock(ctx.machineRoot, () => {
     const { profiles } = ctx.registry.read(), severalPeople = multiplePeopleRefusal(profiles);
     if (severalPeople !== undefined) return severalPeople;
-    const row = readyPeople(profiles).at(0) ?? profiles.at(0);
+    if (profiles.length > 1) return refusal("PROFILE_TRANSITION_BLOCKED");
+    const row = profiles.at(0);
+    if (row === undefined && fields.createWorkspace) return createWorkspace(ctx, at);
     return row === undefined ? refusal("PROFILE_AUTHORITY_UNAVAILABLE") : admitWithoutPassword(ctx, row, at);
   });
 }
@@ -206,6 +242,7 @@ export function changeDetails(ctx: SessionContext, token: string, change: Profil
     if ("state" in session) return session;
     const row = ctx.registry.read().profiles.find(entry => entry.profileId === session.profileId);
     if (row === undefined) return refusal("PROFILE_AUTHORITY_UNAVAILABLE");
+    if (row.registration.workspace && (change.name !== undefined || change.initials !== undefined)) return refusal("PROFILE_DISPLAY_NAME_REFUSED");
     const account = accountOf(ctx, { ...row, ...checked.patch });
     ctx.registry.update(session.profileId, checked.patch);
     return { state: "changed", account };

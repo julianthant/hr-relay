@@ -89,7 +89,7 @@ function assertDeletionVerifier(document: AccountDeletion["priorDocument"], veri
   const rows = document.profiles.filter(row => row.profileId === profileId), row = rows[0];
   if (rows.length !== 1 || row?.lifecycle !== "ready") throw new Error("account-deletion-session-changed");
   const count = verifiers.profiles.filter(entry => entry.profileId === profileId).length;
-  if (row.registration.onboardingCompletion?.loginFree) {
+  if (row.registration.workspace || row.registration.onboardingCompletion?.loginFree) {
     if (row.relayEmail !== undefined || row.migratedFromLegacy || count !== 0) throw new Error("account-deletion-verifier-conflict");
   } else if (count !== 1) throw new Error("account-deletion-verifier-missing");
 }

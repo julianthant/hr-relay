@@ -80,7 +80,7 @@ export function startupOpening(ctx: ProfileContext, mountActive: ReturnType<type
     sessions.transitioning = true;
     try {
       const { installationId, activeProfileId, sessionGeneration } = machine.readProfileRegistry();
-      const result = profileRuntime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
+      const result = profileRuntime.storage.session.openInstallationPerson({ createWorkspace: true, at: clock.now().toISOString() });
       if (result.state !== "active") {
         const { code, busyCounts } = result;
         return { status: PROFILE_WAIT_CODES.has(code) ? 409 : 200, body: PublicProfileStateSchema.parse({ state: "refused", code, busyCounts }) };

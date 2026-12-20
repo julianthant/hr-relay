@@ -33,7 +33,7 @@ export function prepareWriteSafety(input: Pick<DashboardRuntimeResources, "admis
   return { writeResolution, artifacts };
 }
 
-export function composeWriteSafety(input: Pick<DashboardRuntimeResources, "admission" | "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
+export function composeWriteSafety(input: Pick<DashboardRuntimeResources, "admission" | "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string | undefined; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
   readLanes?: DashboardReadLanes; waitForRunLogs?: LogWriter["waitForRunLogs"];
   timeline?: RunDetailQueryDeps["timeline"] }) {
   const { admission, database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;

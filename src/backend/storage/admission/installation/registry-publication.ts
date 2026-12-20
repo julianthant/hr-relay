@@ -81,9 +81,9 @@ type RegistryMutation = Readonly<{ document: ProfileRegistryDocument; held: Priv
 
 function stableSignUp(operation: SignUpOperation) {
   return { operationId: operation.operationId, profileId: operation.profileId,
-    commandId: operation.commandId, writeId: operation.writeId, emailKey: operation.emailKey, firstName: operation.firstName,
-    lastName: operation.lastName, createdAt: operation.createdAt, commandFingerprint: operation.commandFingerprint,
-    relay: operation.relay ?? null,
+    commandId: operation.commandId, writeId: operation.writeId, emailKey: operation.emailKey, firstName: operation.firstName ?? null,
+    lastName: operation.lastName ?? null, createdAt: operation.createdAt, commandFingerprint: operation.commandFingerprint,
+    relay: operation.relay ?? null, workspace: operation.workspace ?? null,
     credentials: { operationId: operation.credentials.operationId, keyId: operation.credentials.keyId, generation: operation.credentials.generation } };
 }
 
@@ -97,7 +97,7 @@ function assertSignUpUnchanged(before: SignUpOperation, input: SignUpOperation):
 
 export function assertSetupAvailable(stateRoot: string, document: ProfileRegistryDocument, completing?: SignUpOperation): void {
   if (document.profiles.some(row => row.profileId !== completing?.profileId)
-    || readProfileOperations(stateRoot, ProfileOperationSchema).some(row => row.kind === "sign-up" && row.operationId !== completing?.operationId)) {
+    || readProfileOperations(stateRoot, ProfileOperationSchema).some(row => row.operationId !== completing?.operationId && (row.kind === "sign-up" || completing?.workspace && (row.kind !== "logout" || row.phase !== "complete")))) {
     fail("profile-already-set-up");
   }
 }
@@ -113,7 +113,7 @@ function assertProfileOperation(stateRoot: string, document: ProfileRegistryDocu
   const path = join(stateRoot, "machine", "operations", `${input.operationId}.json`);
   if (!lstatMaybe(path)) {
     assertNewProfileOperation(document, input, creating);
-    if (creating) assertSetupAvailable(stateRoot, document);
+    if (creating && input.kind === "sign-up") assertSetupAvailable(stateRoot, document, input);
     return;
   }
   const before = readStrict(path, ProfileOperationSchema);
@@ -132,6 +132,10 @@ function assertDuoOperationUnchanged(before: DuoOperation, input: DuoOperation):
     || before.abort !== undefined && canonicalJsonStringify(input.abort) !== canonicalJsonStringify(before.abort)) fail("profile-duo-reenrol-intent-changed");
 }
 
+function retainedRegistration({ lifecycle: _lifecycle, lastSignedInAt: _lastSignedInAt, firstName: _firstName, lastName: _lastName, initials: _initials, timekeeperName: _timekeeperName, timekeeperInitials: _timekeeperInitials, ...retained }: ProfileRegistryDocument["profiles"][number]) {
+  return retained;
+}
+
 function assertRetainedProfiles(before: ProfileRegistryDocument, document: ProfileRegistryDocument): void {
   if (document.profiles.length !== before.profiles.length || document.profiles.some(row => {
     const original = before.profiles.find(prior => prior.profileId === row.profileId);
@@ -139,9 +143,7 @@ function assertRetainedProfiles(before: ProfileRegistryDocument, document: Profi
     const { relayEmail: priorEmail, ...prior } = original;
     const { relayEmail: nextEmail, ...next } = row;
     return priorEmail !== nextEmail && nextEmail === undefined
-      || canonicalJsonStringify({ ...next, lifecycle: prior.lifecycle, lastSignedInAt: prior.lastSignedInAt,
-        firstName: prior.firstName, lastName: prior.lastName, initials: prior.initials, timekeeperName: prior.timekeeperName,
-        timekeeperInitials: prior.timekeeperInitials }) !== canonicalJsonStringify(prior);
+      || canonicalJsonStringify(retainedRegistration(next)) !== canonicalJsonStringify(retainedRegistration(prior));
   })) fail("profile-registry-registration-required");
 }
 
@@ -192,7 +194,7 @@ class RegistryPublisher implements RegistryPublication {
     const operation = SignUpOperationSchema.parse({ ...fields, schemaVersion: 2, kind: "sign-up", phase: "applying",
       operationId, profileId, commandId: randomUUID(), writeId: randomUUID(),
       credentials: { operationId, keyId: randomUUID(), generation: 1, phase: "planned" },
-      onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });
+      ...(fields.workspace ? {} : { onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } }) });
     this.#publishOperation(operation, true);
     return operation;
   };

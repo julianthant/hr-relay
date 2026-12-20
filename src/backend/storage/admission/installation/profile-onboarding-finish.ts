@@ -55,7 +55,15 @@ function assertOnboardingRegistryDelta(locator: InstallationLocator, intent: Fin
     || canonicalJsonStringify(document) !== canonicalJsonStringify(advanceProfileRegistryDocument(priorDocument, { profiles: [...priorDocument.profiles, added] }))) fail("profile-onboarding-finish-invalid");
 }
 
+function assertWorkspaceFields(added: ProfileRegistryRow, operation: SignUpOperation): void {
+  if (!added.registration.workspace || added.duoState !== "not-set-up" || added.lifecycle !== "ready" || added.credentialState !== "saved"
+    || added.createdAt !== operation.createdAt || added.lastSignedInAt !== operation.createdAt || added.timekeeperName !== undefined
+    || added.timekeeperInitials !== undefined || operation.credentials.protectedRevision !== 1) fail("profile-workspace-invalid");
+  assertPublishedRegistration(added, operation, 1);
+}
+
 function assertOnboardingProfileFields(added: ProfileRegistryRow, operation: SignUpOperation): void {
+  if (operation.workspace) return assertWorkspaceFields(added, operation);
   if (added.firstName !== operation.firstName || added.lastName !== operation.lastName || added.createdAt !== operation.createdAt
     || added.lifecycle !== "ready" || added.credentialState !== "saved" || added.duoState !== "ready"
     || added.registration.operationId !== operation.operationId || added.registration.commandId !== operation.commandId
@@ -167,7 +175,7 @@ function assertPublishedRegistration(row: ProfileRegistryRow, operation: SignUpO
   if (row.registration.operationId !== operation.operationId || row.registration.commandId !== operation.commandId
     || row.registration.writeId !== operation.writeId || row.registration.credentialRevision !== revision
     || (operation.emailKey === null || operation.relay !== undefined) && row.relayEmail !== operation.relay?.email
-    || canonicalJsonStringify(row.registration.onboardingCompletion) !== canonicalJsonStringify(profileOnboardingCompletion(operation))) fail("profile-signup-intent-mismatch");
+    || (operation.workspace ? !row.registration.workspace : canonicalJsonStringify(row.registration.onboardingCompletion) !== canonicalJsonStringify(profileOnboardingCompletion(operation)))) fail("profile-signup-intent-mismatch");
 }
 
 function prepareVerifierBinding(locator: InstallationLocator, operation: SignUpOperation, login: CapturedRegistration["login"]) {
@@ -189,11 +197,14 @@ function prepareRegistrationIntent({ control, resolvedLocator: locator, operatio
   const root = join(locator.stateRoot, "profiles", operation.profileId);
   assertCanonicalProfileBinding(join(root, "state.db"), { installationId: locator.installationId, profileId: operation.profileId });
   const binding = prepareVerifierBinding(locator, operation, captured.login);
-  const row = ProfileRegistryRowSchema.parse({ profileId: operation.profileId, ...deriveProfileNames(operation.firstName, operation.lastName),
+  const names = operation.workspace ? {} : deriveProfileNames(
+    ProfileRegistryRowSchema.shape.firstName.unwrap().parse(operation.firstName),
+    ProfileRegistryRowSchema.shape.lastName.unwrap().parse(operation.lastName));
+  const row = ProfileRegistryRowSchema.parse({ profileId: operation.profileId, ...names,
     registration: { operationId: operation.operationId, commandId: operation.commandId, writeId: operation.writeId,
-      credentialRevision: captured.revision, onboardingCompletion: profileOnboardingCompletion(operation) },
+      credentialRevision: captured.revision, ...(operation.workspace ? { workspace: true } : { onboardingCompletion: profileOnboardingCompletion(operation) }) },
     ...(operation.relay === undefined ? {} : { relayEmail: operation.relay.email }),
-    createdAt: operation.createdAt, lastSignedInAt: operation.createdAt, credentialState: "saved", duoState: "ready", lifecycle: "ready" }),
+    createdAt: operation.createdAt, lastSignedInAt: operation.createdAt, credentialState: "saved", duoState: operation.workspace ? "not-set-up" : "ready", lifecycle: "ready" }),
     next = advanceProfileRegistryDocument(before, { profiles: [...before.profiles, row] }),
     prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);
   const intent = ProfilePublicationSchema.parse({ kind: "onboarding-finish", schemaVersion: 1, installationId: locator.installationId,
