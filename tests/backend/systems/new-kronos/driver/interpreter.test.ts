@@ -212,7 +212,7 @@ describe("timecard grid structural completeness", () => {
 
   it("rejects a malformed date beside an In punch instead of carrying forward the preceding day", async () => {
     const dataRows = [{ key: "day-1", cells: empty }, { key: "day-2", cells: punches }];
-    await assert.rejects(readGrid({ headers, dateRows: [dateRows[0]!, { key: "day-2", label: "Tue 6/2 or 6/3" }], dataRows }),
+    await assert.rejects(readGrid({ headers, dateRows: [dateRows[0], { key: "day-2", label: "Tue 6/2 or 6/3" }], dataRows }),
       /Ambiguous timecard date/u);
   });
 
