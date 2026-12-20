@@ -97,7 +97,8 @@ describe('confirmed Settings feedback through the current editor', () => {
     await act(async () => controller().protectedEditor.update('ucpathUserId', 'private-blur-sentinel'));
     assert.equal(commands.length, 0); assert.deepEqual(notices, []); assert.deepEqual(problems, []);
     await act(async () => input.blur());
-    assert.equal(commands.length, 1); assert.deepEqual(notices, [{ key: 'settings-save', title: 'Saved UCPath username' }]);
+    assert.equal(commands.length, 1);
+    assert.deepEqual(notices, [{ key: 'settings-save', title: 'Saved UCSD username' }]);
     assert.equal(controller().protectedEditor.save.state, 'applied');
     assert.equal(controller().protectedEditor.dirtyCount, 0);
     assert.deepEqual(problems, []);
@@ -212,7 +213,6 @@ describe('confirmed Settings feedback through the current editor', () => {
     await act(async () => vi.advanceTimersByTimeAsync(2500));
     assert.equal(controller().dirtyCount, 0);
     assert.deepEqual(notices, []); assert.deepEqual(problems, [FAILURE]);
-    // The failed save re-reads the backend; the page unlocks only once that fresh read is held.
     for (let flush = 0; flush < 20 && controller().locked; flush++) await act(async () => vi.advanceTimersByTimeAsync(0));
     assert.equal(reads, 6, 'one acknowledgement read, four mismatch checks and one final refresh');
     assert.equal(controller().locked, false);

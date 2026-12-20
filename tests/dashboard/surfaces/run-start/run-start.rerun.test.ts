@@ -21,16 +21,53 @@ const drawn = () => document.querySelector(".launch-dialog") !== null;
 async function openOneClick(served: Partial<DashboardClient>, extra: Readonly<{ rerunInOneClick?: boolean; workflow?: RunStartWorkflow; source?: typeof snapshot; warns?: boolean }> = {}) {
   const { rerunInOneClick = true, workflow = typed, source = finished, warns = false } = extra;
   const plans: StartPlanRequest[] = [], commands: unknown[] = [], drawnAtCommand: boolean[] = [], applied: string[] = [];
+  const previews: ReturnType<typeof RerunWarningRequestSchema.parse>[] = [];
   const dialog = await h.openDialog(h.stubClient({
     submitStartPlan: async request => { plans.push(StartPlanRequestSchema.parse(request)); return planFor(request); },
     executeCommand: async command => { commands.push(command); drawnAtCommand.push(drawn()); return h.APPLIED; },
     rerunValues: async () => ({ state: "available", snapshot: source }),
-    previewRerunWarnings: async request => RerunWarningWireSchema.parse({ workflowId: workflow.workflowId, rerun: { source: RerunWarningRequestSchema.parse(request).source, warningDigest: h.HASH,
-      warnings: warns ? [{ nodeId: workflow.steps[0].key, taskId: "ucpath/save-row", system: "ucpath", businessKeyDigest: h.HASH, writeIntentId: "d1000000-0000-4000-8000-000000000001", evidenceDigest: h.HASH }] : [] } }),
+    previewRerunWarnings: async request => {
+      const preview = RerunWarningRequestSchema.parse(request);
+      previews.push(preview);
+      return RerunWarningWireSchema.parse({ workflowId: workflow.workflowId, rerun: { source: preview.source, warningDigest: h.HASH,
+        warnings: warns ? [{ nodeId: workflow.steps[0].key, taskId: "ucpath/save-row", system: "ucpath", businessKeyDigest: h.HASH, writeIntentId: "d1000000-0000-4000-8000-000000000001", evidenceDigest: h.HASH }] : [] } });
+    },
     ...served,
   }), { workflows: [workflow], panelWorkflowId: workflow.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick }, workflowId => applied.push(workflowId));
-  return { dialog, plans, commands, drawnAtCommand, applied };
+  return { dialog, plans, commands, drawnAtCommand, applied, previews };
 }
+
+it.each([true, false])("returns from missing Duo to explicit rerun review with one-click eligibility %s", async rerunInOneClick => {
+  const pending = Promise.withResolvers<typeof h.READY>();
+  const refreshed = Promise.withResolvers<typeof h.READY>();
+  let read = pending;
+  const { dialog, plans, commands, previews } = await openOneClick({ readPreflight: () => read.promise }, { rerunInOneClick });
+  const fixes: unknown[] = [];
+  const props = { settingsFix: { duoNotSetUp: true, open: (section: string, target?: string) => fixes.push([section, target]) } };
+  await dialog.rerender(props);
+  if (!rerunInOneClick) await dialog.press("Next");
+  await act(async () => pending.resolve(h.readiness([{ check: "browser.duo-key", status: "fail" }])));
+  await settleAll();
+  assert.deepEqual(fixes, [["account", "security.duo"]]);
+  assert.equal(previews.length, 0);
+  await dialog.rerender({ ...props, hidden: true });
+  read = refreshed;
+  await dialog.rerender({ settingsFix: { ...props.settingsFix, duoNotSetUp: false } });
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  await act(async () => refreshed.resolve(h.READY));
+  await settleAll();
+  assert.deepEqual([plans.length, commands.length, h.closed.length], [0, 0, 0]);
+  assert.equal(previews.length, 0);
+  assert.equal(dialog.disabled("Start live run"), false);
+  await dialog.press("Start live run");
+  await settleLong();
+  assert.deepEqual([plans.length, commands.length], [1, 1]);
+  assert.deepEqual(previews, [{ workflowId: typed.workflowId, source: {
+    runId: finished.source.runId, expectedVersion: finished.source.version, intent: "rerun",
+    selectedStepKeys: plans[0].rerunSource?.selectedStepKeys,
+  } }]);
+});
 
 describe("a one-click rerun", () => {
   it("queues a finished run once, undrawn, and Enter meanwhile asks for nothing", async () => {

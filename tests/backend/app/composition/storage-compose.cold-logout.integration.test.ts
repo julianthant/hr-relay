@@ -10,7 +10,8 @@ import * as settingsMaintenance from "../../../../src/backend/storage/maintenanc
 import { CredentialMaintenanceHold } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { captureProfileCredentialFixture, installPredecessorProfileCredentials } from "../../../support/helpers/predecessor-profile-credentials.js";
-import { createProfileSession } from "../../../../src/backend/profiles/profile-session.js";
+import { stoppedLoginStore } from "../../../support/fixtures/storage/stopped-login.js";
+import { createProfileSessionPorts } from "../../../../src/backend/profiles/profile-session.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
@@ -21,7 +22,7 @@ import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema } fro
 import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { runLogoutSettlementCase } from "../../../support/helpers/credential-source-retention.js";
-import { createBoundProfileFixture, finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/profile-session-routes.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
@@ -47,13 +48,13 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
   const canonical = createCanonicalCredentials(f.admission);
   const records = ["protected", "duo", "chatgpt"] as const;
   const values = records.map(kind => { const record = canonical.readRecord(kind); assert.ok(record); return record; });
-  const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
+  const { session, settlement } = createProfileSessionPorts({ machineRoot: f.machine.stateRoot, admission: f.machine,
     activity: { hasUnquiescedWork: () => true },
     prepareLogout: () => {
       assert.ok(database);
       return { source: database.logout.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
     } });
-  const active = session.signIn(fields);
+  const active = session.openInstallationPerson(fields);
   assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("fixture activation refused");
   const owner = f.machine.profiles.admitProfile(active.profileId);
   const database = AuthorityDatabase.open(owner, { path: f.path, openMode: "read-write", migrationOwner: "cold-logout", busyTimeoutMs: 250 },
@@ -75,10 +76,11 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
   }) : undefined;
   syncBuiltinESMExports();
   try {
-    if (phase === "admitted") assert.throws(() => session.logOut(active.token, { at: fields.at }), error => error === interruption);
-    else assert.equal(session.logOut(active.token, { at: fields.at }).state, "cancelling");
+    if (phase === "admitted") assert.throws(() => settlement.beginErasure(active.token, { at: fields.at }), error => error === interruption);
+    else assert.equal(settlement.beginErasure(active.token, { at: fields.at }).state, "cancelling");
   } finally { fault?.mockRestore(); syncBuiltinESMExports(); }
-  const pending = session.logoutOperations()[0]; assert.ok(pending);
+  const pending = settlement.logoutOperations()[0];
+  assert.ok(pending);
   const operationPath = join(f.machine.stateRoot, "machine", "operations", `${pending.operationId}.json`);
   const readOperation = () => LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
   if (phase === "incomplete") f.machine.machine.publishProfileOperation({ ...readOperation(), phase });
@@ -93,7 +95,9 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
   return { f, clock, active, database, operation, operationPath, readOperation, binding, retained,
     assertRetained() { for (const item of retained) assert.deepEqual(readFileSync(item.path), item.bytes); },
     async restart(mode: "exclusive" | "shared" = "exclusive", startup = false) {
+      const root = f.machine.stateRoot;
       await stop();
+      if (startup) stoppedLoginStore(root, f.workspace);
       const lifetime = await RuntimeLifetimeLock.acquire(f.lifetime.port);
       if (startup) await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
       const machine = acquireEntrypointAdmission(f.workspace, mode, lifetime);
@@ -106,13 +110,10 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
 it("finishes cold logout under shared dashboard admission, signs in again and shuts down cleanly", async () => {
   const f = await fixture(), stopped = await f.restart("shared");
   try {
-    const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
-    assert.equal(authorized.state, "authorized");
-    if (authorized.state !== "authorized") throw new Error("fixture continuation refused");
-    assert.equal(authorized.resume().state, "cancelling");
+    assert.equal(stopped.runtime.storage.settlement.resumeLogout(f.operation.operationId).state, "cancelling");
     await stopped.runtime.logout.awaitClosurePreparation(f.active.profileId);
-    assert.equal(stopped.runtime.storage.session.resumeLogout(f.operation.operationId).state, "signed-out");
-    assert.equal(stopped.runtime.storage.session.signIn(fields).state, "active");
+    assert.equal(stopped.runtime.storage.settlement.resumeLogout(f.operation.operationId).state, "signed-out");
+    assert.equal(stopped.runtime.storage.session.openInstallationPerson(fields).state, "active");
     f.assertRetained();
     await stopped.runtime.logout.close("shutdown");
   } finally { await stopped.close(); }
@@ -128,36 +129,27 @@ for (const interrupted of [false, true]) it(`settles a boot-observed unfinished 
     assert.equal(existsSync(f.operationPath), false);
     assert.equal(machine.readProfileRegistry().profiles[0]?.lifecycle, "ready");
     if (interrupted) {
-      assert.throws(() => runtime.storage.session.signIn(fields), { code: "PROFILE_STARTUP_CONVERSION_REFUSED" });
+      assert.throws(() => runtime.storage.session.openInstallationPerson(fields), { code: "PROFILE_STARTUP_CONVERSION_REFUSED" });
       f.assertRetained(); await runtime.logout.close("shutdown"); machine.release();
       await initializeRegisteredPersonStores(f.f.workspace, stopped.lifetime, { primaryDisplay: null }, f.clock);
       machine = acquireEntrypointAdmission(f.f.workspace, "shared", stopped.lifetime);
       runtime = composeProfileRuntime({ admission: machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
     }
-    assert.equal(runtime.storage.session.signIn(fields).state, "active");
+    assert.equal(runtime.storage.session.openInstallationPerson(fields).state, "active");
     f.assertRetained();
   } finally { failure?.mockRestore(); await runtime.logout.close("shutdown"); machine.release(); await stopped.close(); }
 });
 
-it("settles cold logout after restart and serves authenticated Dashboard reads after sign-in", async () => {
-  const f = await fixture(), stopped = await f.restart("shared");
+it("settles cold logout after restart and serves authenticated Dashboard reads without a login", async () => {
+  const f = await fixture(), stopped = await f.restart("shared", true);
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.f.workspace, name));
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
     app = await composeDashboardApplication({ admission: stopped.machine, lifetimeLock: stopped.lifetime, repoRoot: f.f.workspace,
       isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, clock: f.clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
     const base = `http://127.0.0.1:${app.port}`;
-    const post = async (path: string, body: unknown) => {
-      const response = await fetch(`${base}/api/v1/profile/${path}`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) });
-      return { status: response.status, body: PublicProfileStateSchema.parse(await response.json()), headers: response.headers };
-    };
-    assert.deepEqual(await (await fetch(`${base}/api/v1/profile/state`)).json(), { state: "signed-out", signUpRequired: false, logoutIncomplete: true });
-    const signup = await post("sign-up", withFixtureUcpath({ email: fields.email, password: fields.password, firstName: "New", lastName: "Fixture" }));
-    assert.equal(signup.status, 200);
-    assert.deepEqual(signup.body, { state: "refused", code: "PROFILE_LOGOUT_INCOMPLETE" });
-    assert.equal((await post("sign-in", { email: fields.email, password: fields.password })).body.state, "cancelling");
-    await vi.waitFor(() => assert.equal(existsSync(f.operationPath), false));
-    const result = await post("sign-in", { email: fields.email, password: fields.password });
+    const response = await fetch(base + "/api/v1/profile/state");
+    const result = { status: response.status, body: PublicProfileStateSchema.parse(await response.json()), headers: response.headers };
     assert.equal(result.status, 200); assert.equal(result.body.state, "active");
     const credential = result.headers.get("x-relay-session");
     assert.ok(credential);
@@ -174,10 +166,7 @@ it("closes shared runtime after an ordinary failed cold job while preserving unf
   const f = await fixture(), stopped = await f.restart("shared"), primary = new Error("synthetic pre-open failure");
   const failure = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout").mockRejectedValueOnce(primary);
   try {
-    const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
-    assert.equal(authorized.state, "authorized");
-    if (authorized.state !== "authorized") throw new Error("fixture continuation refused");
-    assert.equal(authorized.resume().state, "cancelling");
+    assert.equal(stopped.runtime.storage.settlement.resumeLogout(f.operation.operationId).state, "cancelling");
     await assert.rejects(stopped.runtime.logout.awaitClosurePreparation(f.active.profileId), error => error === primary);
     await stopped.runtime.logout.close("shutdown");
     assert.equal(existsSync(f.operationPath), true); f.assertRetained();
@@ -189,10 +178,7 @@ it("reports an ordinary pre-open cold job failure, permits a fresh login continu
   const failure = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout").mockRejectedValueOnce(primary);
   try {
     const begin = () => {
-      const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
-      assert.equal(authorized.state, "authorized");
-      if (authorized.state !== "authorized") throw new Error("fixture continuation refused");
-      return authorized.resume();
+      return stopped.runtime.storage.settlement.resumeLogout(f.operation.operationId);
     };
     assert.equal(begin().state, "cancelling");
     await assert.rejects(stopped.runtime.logout.awaitClosurePreparation(f.active.profileId), error => error === primary);
@@ -200,8 +186,8 @@ it("reports an ordinary pre-open cold job failure, permits a fresh login continu
     failure.mockRestore();
     assert.equal(begin().state, "cancelling");
     await stopped.runtime.logout.awaitClosurePreparation(f.active.profileId);
-    assert.equal(stopped.runtime.storage.session.resumeLogout(f.operation.operationId).state, "signed-out");
-    assert.equal(stopped.runtime.storage.session.signIn(fields).state, "active");
+    assert.equal(stopped.runtime.storage.settlement.resumeLogout(f.operation.operationId).state, "signed-out");
+    assert.equal(stopped.runtime.storage.session.openInstallationPerson(fields).state, "active");
     await stopped.runtime.logout.close("shutdown");
   } finally { failure.mockRestore(); await stopped.close(); }
 });
@@ -218,8 +204,7 @@ it("returns the real schema-4 login hold over HTTP and closes the application af
     app = await composeDashboardApplication({ admission: machine, lifetimeLock: lifetime, repoRoot: f.workspace,
       isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {} });
     const base = `http://127.0.0.1:${app.port}`, generation = machine.readProfileRegistry().sessionGeneration;
-    const response = await fetch(`${base}/api/v1/profile/sign-in`, { method: "POST", headers: { origin: base, "content-type": "application/json" },
-      body: JSON.stringify({ email: fields.email, password: fields.password }) });
+    const response = await fetch(base + "/api/v1/profile/state");
     assert.equal(response.status, 409);
     assert.deepEqual(await response.json(), { state: "error", code: "CREDENTIAL_CONVERSION_REQUIRED" });
     assert.equal(machine.readProfileRegistry().activeProfileId, null);
@@ -238,10 +223,6 @@ it("keeps schema-4 login refused until stopped startup converts a ready saved pr
   const f = await createBoundProfileFixture(), clock = manualClock(new Date(fields.at));
   const source = captureProfileCredentialFixture(f.admission), profileId = f.admission.profileBinding.profileId;
   createProfileRegistry(f.machine).advanceSession(null);
-  const otherFields = { email: "other@ucsd.edu", password: "disposable-other-password", at: fields.at };
-  const setup = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine, clock, onboardingDuo: syntheticOnboardingDuo() });
-  await finishProfileOnboarding(setup, setup.signUp(withFixtureUcpath({ ...otherFields, firstName: "Other", lastName: "Fixture", createdAt: fields.at })));
-  setup.close(); createProfileRegistry(f.machine).advanceSession(null);
   await f.closeController();
   installPredecessorProfileCredentials(source, "FX");
   const lifetime = await RuntimeLifetimeLock.acquire(0);
@@ -249,9 +230,9 @@ it("keeps schema-4 login refused until stopped startup converts a ready saved pr
   let runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
   try {
     assert.equal(machine.readProfileRegistry().profiles[0]?.credentialState, "saved");
-    assert.equal(runtime.storage.session.logoutOperations().length, 0);
+    assert.equal(runtime.storage.settlement.logoutOperations().length, 0);
     const generation = machine.readProfileRegistry().sessionGeneration;
-    assert.throws(() => runtime.storage.session.signIn(fields), error => error instanceof CredentialMaintenanceHold && error.code === "CREDENTIAL_CONVERSION_REQUIRED");
+    assert.throws(() => runtime.storage.session.openInstallationPerson(fields), error => error instanceof CredentialMaintenanceHold && error.code === "CREDENTIAL_CONVERSION_REQUIRED");
     assert.equal(machine.readProfileRegistry().activeProfileId, null);
     assert.equal(machine.readProfileRegistry().sessionGeneration, generation + 2);
     await runtime.logout.close("shutdown"); machine.release();
@@ -266,21 +247,12 @@ it("keeps schema-4 login refused until stopped startup converts a ready saved pr
     assert.deepEqual(readFileSync(join(f.stateRoot, "credentials", "protected.json")), bytes);
     machine = acquireEntrypointAdmission(f.workspace, "shared", lifetime);
     runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-    assert.throws(() => runtime.storage.session.signIn(fields), { code: "PROFILE_STARTUP_CONVERSION_REFUSED" });
-    const other = runtime.storage.session.signIn(otherFields);
-    assert.equal(other.state, "active");
-    if (other.state !== "active") throw new Error("unaffected profile login refused");
-    await runtime.logout.drainForLogout(other.token);
-    const logout = runtime.storage.session.logOut(other.token, { at: fields.at });
-    assert.equal(logout.state, "cancelling");
-    if (logout.state !== "cancelling" || logout.operationId === undefined) throw new Error("unaffected profile logout refused");
-    await runtime.logout.awaitClosurePreparation(other.profileId);
-    assert.equal(runtime.storage.session.resumeLogout(logout.operationId).state, "signed-out");
+    assert.throws(() => runtime.storage.session.openInstallationPerson(fields), { code: "PROFILE_STARTUP_CONVERSION_REFUSED" });
     await runtime.logout.close("shutdown"); machine.release();
     await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
     machine = acquireEntrypointAdmission(f.workspace, "shared", lifetime);
     runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-    const active = runtime.storage.session.signIn(fields);
+    const active = runtime.storage.session.openInstallationPerson(fields);
     assert.equal(active.state, "active");
     if (active.state !== "active") throw new Error("converted fixture login refused");
     assert.equal(active.profileId, profileId);
@@ -294,19 +266,16 @@ for (const phase of ["admitted", "cancelling", "incomplete"] as const) it(`finis
   const f = await fixture(phase), stopped = await f.restart();
   try {
     assert.throws(() => stopped.runtime.storage.selectedContext(f.active.token));
-    const authorized = stopped.runtime.storage.session.authorizeLogoutContinuation(fields);
-    assert.equal(authorized.state, "authorized"); if (authorized.state !== "authorized") throw new Error("fresh verifier refused continuation");
-    assert.equal(authorized.resume().state, "cancelling");
-    assert.equal(authorized.resume().state, "refused");
+    assert.equal(stopped.runtime.storage.settlement.resumeLogout(f.operation.operationId).state, "cancelling");
     await stopped.runtime.logout.awaitClosurePreparation(f.active.profileId);
-    assert.equal(stopped.runtime.storage.session.resumeLogout(f.operation.operationId).state, "signed-out");
+    assert.equal(stopped.runtime.storage.settlement.resumeLogout(f.operation.operationId).state, "signed-out");
     assert.equal(existsSync(f.operationPath), false);
     const registry = stopped.machine.readProfileRegistry(), row = registry.profiles.find(value => value.profileId === f.active.profileId);
     assert.equal(registry.activeProfileId, null); assert.equal(registry.sessionGeneration, f.active.epoch + 1);
     assert.equal(row?.credentialState, "saved"); assert.equal(row?.lifecycle, "ready");
     f.assertRetained();
     assert.throws(() => stopped.runtime.storage.selectedContext(f.active.token));
-    const active = stopped.runtime.storage.session.signIn(fields);
+    const active = stopped.runtime.storage.session.openInstallationPerson(fields);
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("retained credentials did not allow sign-in");
     const context = stopped.runtime.storage.selectedContext(active.token), canonical = createCanonicalCredentials(context.admission);
     assert.deepEqual(f.records.map(kind => canonical.readRecord(kind)), f.values);
@@ -321,10 +290,8 @@ it("refuses a second composition under the same live controller before a stopped
   const resume = vi.spyOn(AuthorityDatabase.stopped, "resumePendingLogout");
   try {
     const before = readFileSync(f.f.path), operation = readFileSync(f.operationPath);
-    const authorized = runtime.storage.session.authorizeLogoutContinuation(fields);
-    assert.equal(authorized.state, "authorized"); if (authorized.state !== "authorized") throw new Error("fresh verifier refused continuation");
-    assert.throws(() => authorized.resume(), /profile-logout-cold-source-unobserved/u);
-    assert.equal(authorized.resume().state, "refused"); assert.equal(resume.mock.calls.length, 0);
+    assert.throws(() => runtime.storage.settlement.resumeLogout(f.operation.operationId), /profile-logout-cold-source-unobserved/u);
+    assert.equal(resume.mock.calls.length, 0);
     assert.deepEqual(readFileSync(f.f.path), before); assert.deepEqual(readFileSync(f.operationPath), operation);
     f.assertRetained();
     assert.equal(f.database.getMeta().profileId, f.active.profileId);
@@ -345,11 +312,11 @@ for (const dimension of ["sessionGeneration", "source", "operationId"] as const)
   } finally { await stopped.close(); }
 });
 
-it("does not issue ordinary authority from an incorrect cold verifier", async () => {
+it("does not issue ordinary authority from an unsettled cold operation", async () => {
   const f = await fixture(), stopped = await f.restart();
   try {
     const operation = readFileSync(f.operationPath), before = readFileSync(f.f.path);
-    assert.equal(stopped.runtime.storage.session.authorizeLogoutContinuation({ ...fields, password: "incorrect-synthetic-password" }).state, "refused");
+    assert.equal(stopped.runtime.storage.session.openInstallationPerson(fields).state, "cancelling");
     assert.throws(() => stopped.runtime.storage.selectedContext(f.active.token));
     assert.deepEqual(readFileSync(f.operationPath), operation); assert.deepEqual(readFileSync(f.f.path), before); f.assertRetained();
   } finally { await stopped.close(); }

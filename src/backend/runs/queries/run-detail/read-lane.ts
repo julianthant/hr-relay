@@ -101,7 +101,7 @@ function composedResources(laneResources: WeakMap<AuthorityDatabase, ComposedLan
   compose: (context: LaneComposeContext, facts: ProcessFacts) => RunDetailLaneResources): ComposedLaneResources {
   const held = laneResources.get(context.history);
   if (held !== undefined) return held;
-  const facts: ProcessFacts = { operatorName: "", workers: [] };
+  const facts: ProcessFacts = { workers: [] };
   const resources = { ...compose(context, facts), noteScanCache: createRunNoteScanCache(), facts };
   laneResources.set(context.history, resources);
   return resources;
@@ -207,7 +207,8 @@ export async function requestRunRead(
   await binding.waitForRunLogs?.(runIds, signal);
   signal?.throwIfAborted();
   if (deps.operatorName === undefined) throw new Error("run-read-lane-operator-name-missing");
-  const facts = { operatorName: deps.operatorName(), workers: needsWorkers(parsed) ? workersOf(deps) : [] };
+  const operatorName = deps.operatorName();
+  const facts = { ...(operatorName === undefined ? {} : { operatorName }), workers: needsWorkers(parsed) ? workersOf(deps) : [] };
   const key = JSON.stringify(facts);
   if (key !== binding.facts) {
     binding.facts = key;

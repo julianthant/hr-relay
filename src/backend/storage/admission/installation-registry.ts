@@ -1,7 +1,7 @@
 import type { PrivateFileLock } from "../configuration/credential-safe-file.js";
 import { createProfileRegistryProof } from "./installation/profile-registry-proof.js";
 import { createStoppedProfileLogout, observeColdLogoutLifetime } from "./installation/stopped-profile-logout.js";
-import { preflightProfileFormats, readStoppedRegistry } from "./installation/profile-control-preflight.js";
+import { convertStoppedLogin, readStoppedRegistry, preflightProfileFormats } from "./installation/profile-control-preflight.js";
 import { createMachineRegistry } from "./installation/machine-registry.js";
 import { createProfileAccountDeletion } from "./installation/profile-account-deletion.js";
 import { createProfileDraftPublication, prepareIncompleteProfileDraft } from "./installation/profile-draft.js";
@@ -30,9 +30,10 @@ function prepareLeaseMethods({ control, workspace, mode, lifetime, options, cold
   function assertCurrentLocator(): void {
     if (!equalLocator(readLocator(control, workspace), locator)) fail("profile-machine-authority-changed");
   }
+  const readStartupRegistry = () => readStoppedRegistry(control, locator, options?.stoppedControlForward === true, assertHeld);
   const { reads: registryReads, proofInvalidation } = createProfileRegistryProof({
     control, workspace, resolvedLocator: locator, assertHeld, retainSourceClosure, mutate,
-    readStoppedRegistry: () => readStoppedRegistry(control, locator, options?.stoppedControlForward === true, assertHeld),
+    readStoppedRegistry: readStartupRegistry,
     assertCurrentLocator,
     readMachineRegistry: recoverPublication => readMachineRegistry(control, locator, recoverPublication),
     stoppedControlForward: () => options?.stoppedControlForward === true,
@@ -42,7 +43,7 @@ function prepareLeaseMethods({ control, workspace, mode, lifetime, options, cold
     return custody.mutate(callback, proofInvalidation);
   }
   const { withRegistryMutation, ...registryPublication } = createRegistryPublication({
-    control, resolvedLocator: locator, mutate, assertCurrentLocator, readCurrentRegistry: () => readMachineRegistry(control, locator),
+    control, mode, resolvedLocator: locator, mutate, assertCurrentLocator, readCurrentRegistry: () => readMachineRegistry(control, locator),
     assertMutationHeld: held => { assertHeld(); lifetime.assertRuntimeAvailable(); held.assertHeld(); },
   });
   const publishRegistration = createProfileOnboardingFinish({ control, resolvedLocator: locator, assertCurrentLocator,
@@ -58,8 +59,8 @@ function prepareLeaseMethods({ control, workspace, mode, lifetime, options, cold
   const deleteProfileAccount = createProfileAccountDeletion({ control, resolvedLocator: locator, assertHeld, readRegistry, mutate });
   const logout = createStoppedProfileLogout({ control, workspace, resolvedLocator: locator, lifetime, assertHeld, assertCurrentLocator,
     readLocator, readRegistry, openProfilePublicationRead, coldLogoutObservations, mutate });
-  return { registryReads, registryPublication, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
+  return { registryReads, registryPublication, readStartupRegistry, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
     abortUnpublishedProfile, deleteProfileAccount, logout, publishRegistration };
 }
 
-export { readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime, preflightProfileFormats, prepareRegistryWrite };
+export { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime, preflightProfileFormats, prepareRegistryWrite };

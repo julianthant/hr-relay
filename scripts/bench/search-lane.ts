@@ -182,7 +182,7 @@ async function measureCopy(workspace: string, repeats: number) {
     const machine = benchAdmission(workspace, "exclusive", lock);
     try {
       const { activeProfileId } = machine.readProfileRegistry();
-      if (activeProfileId === null) throw new Error("search-lane-bench-sign-in-required");
+      if (activeProfileId === null) throw new Error("search-lane-bench-workspace-required");
       const admission = machine.profiles.admitProfile(activeProfileId);
       return await measureProfile(admission);
     } finally { machine.release(); }

@@ -19,7 +19,7 @@ describe("profile details edit", () => {
     assert.equal(session.prepareCurrentStorage(alex.token).state, "available");
 
     const restarted = machine.open();
-    assert.equal(restarted.resumeSignedInProfile({ at: "2026-09-06T12:05:00.000Z" }).state, "active");
+    assert.equal(restarted.openInstallationPerson({ at: "2026-09-06T12:05:00.000Z" }).state, "active");
     const row = machine.machine.readProfileRegistry().profiles.find(entry => entry.profileId === alex.profileId);
     assert.deepEqual([row?.firstName, row?.lastName, row?.initials, row?.timekeeperName], ["Alexis", "Rivers", "AXR", "Lex Rivers"]);
   });
@@ -86,7 +86,7 @@ describe("profile details edit", () => {
     assert.deepEqual(relettered.state === "changed" && [relettered.account.timekeeper, relettered.account.timekeeperInitials, relettered.account.initials], ["Lex Rivers Day", "LXR", "AR"]);
 
     const restarted = machine.open();
-    assert.equal(restarted.resumeSignedInProfile({ at: "2026-09-06T12:05:00.000Z" }).state, "active");
+    assert.equal(restarted.openInstallationPerson({ at: "2026-09-06T12:05:00.000Z" }).state, "active");
     assert.deepEqual([row(alex.profileId)?.timekeeperName, row(alex.profileId)?.timekeeperInitials], ["Lex Rivers Day", "LXR"]);
     assert.deepEqual(row(sam.profileId), samBefore);
   });

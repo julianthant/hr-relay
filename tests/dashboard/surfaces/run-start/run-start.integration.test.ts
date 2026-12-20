@@ -123,14 +123,28 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     assert.equal(document.querySelector('[role="dialog"]') !== null, true); assert.equal(text().includes(formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_AUTHORITY_REPLACED", {})).text), true, "missing binding shows fixed authority feedback");
   });
 
+  it.each(["sample", "unavailable"] as const)("blocks Start when access is %s despite a ready check", async access => {
+    const h = await setup();
+    const source = await h.completeSource();
+    const replaceBinding = await mount(h, source);
+    await press("Next");
+    await vi.waitFor(() => assert.equal(button("Start live run").disabled, false));
+    await replaceBinding(h.client, { access });
+    const start = button("Start live run");
+    assert.equal(start.disabled, true);
+    await act(async () => start.click());
+    assert.equal(h.finalCommands.length, 0);
+    assert.equal(window.sessionStorage.length, 0);
+  });
+
   it("a failed readiness check keeps Rerun's Start off", async () => {
     const h = await setup(); const source = await h.completeSource();
     const failing = { state: "present", report: { configFingerprint: "a".repeat(64), descriptorFingerprint: "a".repeat(64), checkedAt: "2026-08-26T21:00:00.000Z", requestedCapabilities: ["dashboard.serve"],
-      results: [{ status: "fail", check: "secrets.ucpath-sso", summary: "The UCPath password is missing.", blocks: ["dashboard.serve"], remediation: "Add it." }] } };
+      results: [{ status: "fail", check: "filesystem.health", summary: "Relay is out of disk space.", blocks: ["dashboard.serve"], remediation: "Free up space." }] } };
     const client = { ...h.client, readPreflight: async () => failing } as unknown as typeof h.client;
     await mount(h, source, client); await press("Next");
-    for (let wait = 0; wait < 20 && !text().includes("Add password"); wait += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-    assert.ok(text().includes("The UCPath password is missing.")); assert.equal(button("Start live run").disabled, true); assert.equal(h.finalCommands.length, 0);
+    for (let wait = 0; wait < 20 && !text().includes("Free up space"); wait += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    assert.ok(text().includes("Free up space")); assert.equal(button("Start live run").disabled, true); assert.equal(h.finalCommands.length, 0);
   });
 });
 

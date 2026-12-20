@@ -20,7 +20,6 @@ import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
-import { createProfileVerifiers } from "../../../../src/backend/storage/configuration/verifier-store.js";
 import { prepareStoppedBackupClosure } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
 import { backupStoppedAuthority, upgradeProfileAtStartup, upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -399,10 +398,9 @@ it("excludes a new signup operation while READY maintenance custody is held", as
   const owner = await f.machine.upgrade.forStoppedProfileUpgrade({ browserClosure: profileBrowserClosure, profileId: f.claim, restore, clock: systemClock, hostFacts });
   try {
     const before = storageTree(f.stateRoot);
-    const emailKey = createProfileVerifiers(f.machine.stateRoot).emailKeyFor(`${randomUUID()}@example.invalid`);
     const registry = f.machine.readProfileRegistry();
     assert.throws(() => f.machine.machine.beginProfileSignUp({ firstName: "Upgrade", lastName: "Pending", createdAt: IsoInstantSchema.parse(systemClock.now().toISOString()),
-      emailKey, commandFingerprint: "a".repeat(64) }), /offline-maintenance-busy/u);
+      commandFingerprint: "a".repeat(64) }), /offline-maintenance-busy/u);
     assert.deepEqual(f.machine.readProfileRegistry(), registry);
     owner.assertLive();
     assert.deepEqual(storageTree(f.stateRoot), before);

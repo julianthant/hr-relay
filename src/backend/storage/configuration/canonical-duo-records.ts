@@ -20,16 +20,28 @@ export function removalRecord(record: DuoCredentialRecord, removal: Pick<NonNull
 }
 
 function duoPersistence({ read, readHead, admission, headPath, publish, publishRecord }: CredentialWrites) {
-  function readDuo(): Readonly<{ revision: number; record: DuoCredentialRecord }> {
+  function readDuo(allowInitial = false): Readonly<{ revision: number; record: DuoCredentialRecord }> {
     const frame = read("duo");
+    if (frame === undefined && allowInitial) return { revision: 0, record: { credentials: [] } };
     if (frame === undefined) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
     return { revision: frame.revision, record: DuoCredentialRecordSchema.parse(frame.value) };
   }
-  function assertReenrolAccount(record: DuoCredentialRecord, accountId: string): void {
+  function assertReenrolAccount(record: DuoCredentialRecord, accountId: string, discard = false) {
     const ready = record.credentials.filter(row => row.state === "ready");
-    if (ready.some(row => row.scope.accountId === accountId)
-      || ready.length === 0 && !record.keyChanges?.some(change => change.kind === "remove")) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
-    if (ready.length === 0) admission.assertProfileRuntime();
+    if (ready.some(row => row.scope.accountId === accountId)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+    if (ready.length > 0) return undefined;
+    if (record.keyChanges?.some(change => change.kind === "remove")) {
+      admission.assertProfileRuntime();
+      return undefined;
+    }
+    return firstEnrollment(record, accountId, discard);
+  }
+  function firstEnrollment(record: DuoCredentialRecord, accountId: string, discard: boolean) {
+    const operation = admission.machine.firstDuoOperation(accountId);
+    if (!operation?.first || operation.commit || discard !== (operation.abort !== undefined) || record.keyChanges?.length
+      || record.credentials.some(row => row.scope.accountId !== accountId)
+      || !discard && read("protected")?.revision !== operation.first.protectedRevision) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+    return { binding: operation.first, draft: operation.draft };
   }
   function publishHead(head: Head, key: Buffer, changes: Readonly<Partial<Pick<Head, "counters" | "retired" | "duoRemoval">>>, stage?: string): number {
     const { mac: _mac, ...priorBody } = head;
@@ -43,7 +55,7 @@ function duoPersistence({ read, readHead, admission, headPath, publish, publishR
       counters: head.counters.filter(counter => !ids.includes(counter.credentialId)) }, stage);
   }
   function publishDuo(expectedRevision: number, value: DuoCredentialRecord, stage?: string): number {
-    if (read("duo")?.revision !== expectedRevision) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+    if ((read("duo")?.revision ?? 0) !== expectedRevision) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
     const { head, key } = readHead(), next = DuoCredentialRecordSchema.parse(value);
     if (!publishable(head, next)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
     return publishRecord("duo", { head, key }, deepFreeze({ revision: increment(expectedRevision), value: next }), stage).revision;

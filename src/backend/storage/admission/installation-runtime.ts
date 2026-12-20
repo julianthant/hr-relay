@@ -16,11 +16,11 @@ import type { ExclusiveInstallationLease, InstallationLease, InstallationLeaseId
 import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, type FreshInitializer } from "./installation/installation-adoption.js";
 import { createStoppedProfileUpgrade } from "./installation/stopped-profile-upgrade.js";
 import { createFlatStartClean } from "./installation/flat-start-clean.js";
-import { initializeInstallationWorkspace } from "./installation/startup-control-recovery.js";
+import { initializeInstallationWorkspace, settleLoginControl } from "./installation/startup-control-recovery.js";
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 import { assertIssuedInstallationLease, assertRestoreHeld, issueInstallationLease, openLeaseCustody } from "./installation/lease-custody.js";
 import { CONTROL, equalLocator, fail, readLocator, type RuntimePair } from "./installation-locator.js";
-import { readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime, preflightProfileFormats, prepareRegistryWrite } from "./installation-registry.js";
+import { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime, preflightProfileFormats, prepareRegistryWrite } from "./installation-registry.js";
 
 export type { ExclusiveInstallationLease, InstallationLease } from "./installation/installation-types.js";
 export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
@@ -63,7 +63,14 @@ export function acquireInstallation(workspacePath: string, mode: InstallationMod
   const workspace = admitInstallationWorkspace(workspacePath, mode, lifetime, options);
   const coldLogoutObservations = observeColdLogoutLifetime(lifetime);
   assertStoppedStartup(workspace, mode, lifetime, options);
-  try { preflightProfileFormats(join(workspace, CONTROL), workspace, options?.stoppedControlForward === true, options?.recoverAuthorityRestore?.operationId); }
+  const root = join(workspace, CONTROL);
+  try { preflightProfileFormats(root, workspace, options?.stoppedControlForward === true, {
+    restoreOperationId: options?.recoverAuthorityRestore?.operationId,
+    settle: locator => settleLoginControl(root, locator, () => {
+      assertStoppedStartup(workspace, mode, lifetime, options);
+      if (!equalLocator(readLocator(root, workspace), locator)) fail("profile-machine-authority-changed");
+    }),
+  }); }
   catch (error) { lifetime.retainSourceClosure(error); throw error; }
   if (lifetime instanceof RuntimeLifetimeLock) initializeInstallationWorkspace({
     lifetime, workspace, options, coldLogoutObservations, readLocator: readInstallationLocator, readMachineRegistry,
@@ -140,7 +147,7 @@ function acquireCustody({ control, workspace, mode, lifetime, options }: LeaseIn
 
 export type LeaseCustody = ReturnType<typeof acquireCustody>;
 function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput, custody: LeaseCustody,
-  { registryReads, registryPublication, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
+  { registryReads, registryPublication, readStartupRegistry, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
     abortUnpublishedProfile, deleteProfileAccount, logout, publishRegistration }: ReturnType<typeof prepareLeaseMethods>): InstallationLease {
   const { resolvedLocator: locator, publicLocator, assertHeld, retainSourceClosure } = custody;
   return Object.freeze({
@@ -154,6 +161,7 @@ function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput,
     assertOfflineMaintenance: custody.assertOfflineMaintenance,
     assertFixedProcessLockRoot: custody.assertFixedProcessLockRoot,
     ...createFlatStartClean({ control, workspace, resolvedLocator: locator, assertHeld, readRegistry, assertStoppedMachineMaintenance, mutate,
+      convertLogin: (lease, restore) => convertStoppedLogin(control, locator, true, { lease, restore }),
       locatorCurrent: () => equalLocator(readLocator(control, workspace), locator) }),
     ...registryReads,
     reclassifyIncompleteProfile(profile: RuntimeAdmission) { reclassifyDraft(profile, this); },
@@ -167,7 +175,7 @@ function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput,
       });
     },
     abortUnpublishedProfile,
-    ...createStoppedProfileUpgrade({ control, resolvedLocator: locator, mode, assertHeld, mutate, readRegistry,
+    ...createStoppedProfileUpgrade({ control, resolvedLocator: locator, mode, assertHeld, mutate, readStartupRegistry, readRegistry,
       locatorCurrent: () => equalLocator(readLocator(control, workspace), locator) }),
     assertColdPendingLogout: logout.assertColdPendingLogout,
     capturePendingProfileLogout: logout.capturePendingProfileLogout,
@@ -194,6 +202,7 @@ function assembleExclusiveLease({ control, workspace, options }: LeaseInput, cus
     ...shared,
     ...createAuthorityRestore({
       control, workspace, resolvedLocator: locator, assertHeld, assertRestoreHeld: assertLocalRestoreHeld, mutate,
+      recoveryId: options?.recoverAuthorityRestore?.operationId,
       recovers: restore => options?.recoverAuthorityRestore?.restoreAdmission === restore,
       readRegistry: () => readMachineRegistry(control, locator, false),
       publishInvalidatedRegistry: (before, next) => prepareRegistryWrite(locator, before, next, "profile-authority-restored")(),
@@ -216,6 +225,10 @@ export function assertStoppedMachineMaintenance(lease: InstallationLease, restor
 }
 
 export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
-  return openStoppedProfileControlUpgrade({ workspacePath, restore, lifetime, heldLease, readLocator, readMachineRegistry,
+  return openStoppedProfileControlUpgrade({ workspacePath, restore, lifetime, heldLease, readLocator,
+    readMachineRegistry(control, locator, lease) {
+      convertStoppedLogin(control, locator, true, { lease, restore });
+      return readMachineRegistry(control, locator, false);
+    },
     acquireLease: workspace => acquireInstallation(workspace, "exclusive", lifetime, { stoppedControlForward: true, offlineOperation: restore }) });
 }
