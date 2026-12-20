@@ -622,6 +622,5 @@ Failed-lease diagnostic screenshots remain separate from required workflow captu
 ## 10. Not built yet
 
 - SharePoint, Old Kronos, and ServiceNow need concrete bindings and task families for their planned workflows.
-- New Kronos pay-rule work needs its own explicit commit family, protected transaction, probe, and verifier.
 - OCR needs the operator's ChatGPT connection before `ocr.extract` can execute.
 - Workflow wiring needs defined task failure codes and corresponding dashboard text at each new failure seam.
