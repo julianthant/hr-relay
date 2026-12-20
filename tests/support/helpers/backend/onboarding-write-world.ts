@@ -126,6 +126,19 @@ const remoteOnlyDescriptor = defineWorkflowDescriptor({
   }).build({ schema: I9CreateRemoteRecord.output, dependsOn: ["remote-create"], derive: ({ outputs }) => outputs["remote-create"].output }),
 });
 
+function onboardingWriteDrivers(
+  options: Partial<Parameters<typeof createDeterministicI9Driver>[0]>,
+  hireOptions: Omit<Parameters<typeof deterministicHireOperations>[0], "now"> | undefined,
+) {
+  const driver = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: WRITE_FIXTURE_NOW, ...options });
+  const hire = deterministicHireOperations({ now: WRITE_FIXTURE_NOW, ...hireOptions });
+  const baseUcpath = createDeterministicUcpathPersonOrgDriver();
+  const ucpath = { ...baseUcpath, ...hire, read: async (id: Parameters<typeof baseUcpath.read>[0]) =>
+    id === UCPATH_HIRE_SUBJECT ? hire.readHireSubject() : baseUcpath.read(id) };
+  const sessions = sessionFactoryHarness({ i9: () => driver, ucpath: () => ucpath });
+  return { driver, hire, sessions };
+}
+
 export function createOnboardingWriteWorld() {
   const disposers: (() => Promise<void>)[] = [];
   async function harness(options: Partial<Parameters<typeof createDeterministicI9Driver>[0]> = {}, hireOptions?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">) {
@@ -134,12 +147,7 @@ export function createOnboardingWriteWorld() {
     const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, { clock });
     disposers.push(async () => { database.close(); await profile.close(); });
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-    const driver = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: WRITE_FIXTURE_NOW, ...options });
-    const hire = deterministicHireOperations({ now: WRITE_FIXTURE_NOW, ...hireOptions });
-    const baseUcpath = createDeterministicUcpathPersonOrgDriver();
-    const ucpath = { ...baseUcpath, ...hire, read: async (id: Parameters<typeof baseUcpath.read>[0]) =>
-      id === UCPATH_HIRE_SUBJECT ? hire.readHireSubject() : baseUcpath.read(id) };
-    const sessions = sessionFactoryHarness({ i9: () => driver, ucpath: () => ucpath });
+    const { driver, hire, sessions } = onboardingWriteDrivers(options, hireOptions);
     const scheduler = new ManualScheduler(clock), ids = sequentialIdFactory("c"), log = recordingLogger().log;
     const emitter = recordingTimelineEmitter(database, clock);
     const captures: string[] = [];
