@@ -134,8 +134,11 @@ describe("canonical notification producers", () => {
       try {
         const model = lanes.model;
         if (model === undefined) throw new Error("missing notification model");
-        const read = createModelNotificationSourceReader(model);
-        const first = await read();
+        const readSources = createModelNotificationSourceReader(model);
+        const read = (stage: string) => readSources().catch((cause: unknown) => {
+          throw new Error(`Notification read failed: ${stage}`, { cause });
+        });
+        const first = await read("initial failures");
         expect(first.observations.map(item => item.event.kind)).toEqual(["run-failed", "run-failed", "run-failed", "repeating-failure"]);
 
         const now = f.clock.now().toISOString();
@@ -143,7 +146,7 @@ describe("canonical notification producers", () => {
         f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
           occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
         expect(f.db.getMeta().authorityGeneration).toBeGreaterThan(generation);
-        expect(await read()).toEqual({ observations: [], diagnostics: [] });
+        expect(await read("after the unrelated commit")).toEqual({ observations: [], diagnostics: [] });
 
         const earlier = first.observations[0], repeated = first.observations[3].event;
         if (earlier.event.kind !== "run-failed" || repeated.kind !== "repeating-failure") throw new Error("fixture failure observations missing");
@@ -151,9 +154,9 @@ describe("canonical notification producers", () => {
         const event = { ...repeated, failureId, runId };
         const source = { identity: sha256Hex(`notification-occurrence:repeating-failure:${failureId}`), occurredAt: earlier.source.occurredAt };
         await f.inbox.publish(event, source);
-        expect((await read()).observations).toEqual(first.observations);
+        expect((await read("after publishing the repeating failure")).observations).toEqual(first.observations);
         await f.inbox.publish(earlier.event, earlier.source);
-        expect((await read()).observations).toEqual(first.observations.slice(1));
+        expect((await read("after publishing the first run failure")).observations).toEqual(first.observations.slice(1));
       } finally { await lanes.close(); }
     } finally { await f.close(); }
   });
