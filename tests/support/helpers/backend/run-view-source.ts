@@ -27,12 +27,24 @@ export function runViewSource(rows: RunRecord[]) {
       runs: { listPage: () => rows, get: (id: string) => rows.find(row => row.envelope.runId === id),
         admission: () => { return { state: readTable("commands") ? "draining" : "open" }; }, quitAdmission: () => undefined },
       runtimeConfig: { get: () => undefined }, artifactOutbox: { listPending: empty },
-      notificationPublications: { list: empty }, notifications: { listByActor: () => { readTable("notifications"); return []; } }, notificationHealth: { get: () => undefined },
+      notificationPublications: { list: empty },
+      notifications: { listByActor: () => {
+        readTable("notifications");
+        return [];
+      } },
+      notificationHealth: { get: () => undefined },
       workerPools: { list: empty }, workerSlots: { list: () => readTable("worker_slots") ? [{ state: "retired" }] : [] },
       runSessions: { list: () => readTable("run_batches") ? [{ grouping: "batch" }] : [] },
       writeIntents: { ...list, get: () => undefined }, evidenceReceipts: list, failures: list, runStateFacts: { list: empty },
       runResults: { get: () => undefined }, dependencies: { listByParentRun: empty, groups: empty },
-      gateResults: { listByRun: () => { readTable("gate_results"); return [...gates]; } }, runCheckpoints: { listByItem: () => { readTable("run_checkpoints"); return [...checkpoints]; } },
+      gateResults: { listByRun: () => {
+        readTable("gate_results");
+        return [...gates];
+      } },
+      runCheckpoints: { listByItem: () => {
+        readTable("run_checkpoints");
+        return [...checkpoints];
+      } },
     },
   } as unknown as AuthorityDatabase;
   return { database, readTable, gates, checkpoints, entries };

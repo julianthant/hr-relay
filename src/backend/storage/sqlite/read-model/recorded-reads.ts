@@ -72,11 +72,31 @@ export class RecordedRuns<T> extends Map<string, T> {
     if (current) current.scan = true;
   }
 
-  override keys() { this.scan(); return super.keys(); }
-  override values() { this.scan(); return super.values(); }
-  override entries() { this.scan(); return super.entries(); }
-  override [Symbol.iterator]() { this.scan(); return super[Symbol.iterator](); }
-  override get size() { this.scan(); return super.size; }
+  override keys() {
+    this.scan();
+    return super.keys();
+  }
+
+  override values() {
+    this.scan();
+    return super.values();
+  }
+
+  override entries() {
+    this.scan();
+    return super.entries();
+  }
+
+  override [Symbol.iterator]() {
+    this.scan();
+    return super[Symbol.iterator]();
+  }
+
+  override get size() {
+    this.scan();
+    return super.size;
+  }
+
   override forEach(callback: (value: T, key: string, map: Map<string, T>) => void, thisArg?: unknown) {
     this.scan();
     super.forEach(callback, thisArg);
