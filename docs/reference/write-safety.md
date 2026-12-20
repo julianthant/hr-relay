@@ -163,6 +163,12 @@ profile dialog leaves the save uncertain and held for review.
 
 A source-bound rerun can carry exact server-owned repeat authorization. Ordinary completed-proof reuse remains the behavior when that authorization is absent.
 
+A one-time transaction declares `writeSafety.idempotency.repeat` as `"forbidden"`.
+If the selected operation already has a verified receipt or confirmed presence, Rerun refuses a
+second submission. The sequencer also rejects a matching repeat acknowledgment before it creates
+an occurrence key or opens the browser. Original submissions, unchanged checkpoint replay and
+parked-write recovery keep their existing checks.
+
 `executeTransaction` checks the source warning set against the current node, task, system, natural-business-key digest, and completion evidence. Missing or stale acknowledgment refuses. A newly discovered relevant completion requires acknowledgment rather than silently becoming prior-work reuse.
 
 Interrupted Rerun and same-run Resume may carry authenticated continuation. The planner validates retained transaction inputs and exact

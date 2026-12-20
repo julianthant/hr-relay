@@ -48,6 +48,10 @@ The effect adds these fields and capabilities.
 | `prepare` | `checkpoint: "in-memory-only"`. | Stages ephemeral browser state within a transaction. No mutation token. |
 | `commit` | Required `writeSafety`. | Receives `MutationCapability` through the protected transaction path. |
 
+For a one-time commit, set `writeSafety.idempotency.repeat` to `"forbidden"`.
+The natural key must cover every attempt at that operation. A repeat acknowledgment cannot
+authorize another submission. See [Write safety](write-safety.md) for receipt and replay rules.
+
 `src/rules/identity/ids.ts` owns the closed system identities. Browser namespaces are `ucpath`,
 `crm`, `onbase`, `kuali`, `servicenow`, `i9`, `new-kronos`, `old-kronos`, and `sharepoint`.
 Service namespaces are `extraction`, `normalization`, `ocr`, `roster`, and `workbooks`.
