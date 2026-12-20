@@ -216,3 +216,23 @@ it("reads a settlement only while the observed run is terminal", async () => {
   expect(publish(runRecordOf({ seed, version: 3 }))).toMatchObject({ seq: 2, body: "null" });
   expect(lookups).toBe(1);
 });
+
+it("reports notification activity counts without subscribing the view to those counts", () => {
+  const row = runRecordOf({ seed: 85 });
+  const { database, entries } = runViewSource([row]);
+  const activity: string[] = [], frames: ModelFrame[] = [];
+  const replica = createModelReplica({
+    database, history: database, emit: frame => { frames.push(frame); },
+    activity: phase => { activity.push(phase); },
+    notifications: { update: () => false, render: () => [] },
+  });
+  replica.step();
+  replica.step();
+  expect(activity).toContainEqual(expect.stringMatching(/^notifications snapshot .*\(0 notices, 1 runs\)$/u));
+  expect(frames.at(-1)?.views.map(view => view.key)).toContain("notifications");
+  entries.push({ table: "notifications", op: "update", rowKey: ["fixture"], keys: [], seq: 1 },
+    { table: "runs", op: "update", rowKey: ["fixture"], keys: [`run:${row.envelope.runId}`], seq: 2 });
+  replica.step();
+  expect(frames.at(-1)).toMatchObject({ state: "live", seq: 2 });
+  expect(frames.at(-1)?.views.map(view => view.key)).not.toContain("notifications");
+});
