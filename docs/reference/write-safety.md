@@ -63,6 +63,11 @@ A throwing, ambiguous, or unknown pre-write probe raises `WriteSafetyAuthorityEr
 
 A positive probe is not trusted without parsing. The sequencer parses both the declared proof and the full output reconstructed from it. An existing `committed` or `observed-present` intent also requires valid stored schema identities and proof before reuse.
 
+When a one-time key omits requested details, declare `writeSafety.matchesRetainedProof(input, proof)`
+and set `idempotency.repeat` to `"forbidden"`. Preview, execution and checkpoint replay require the
+same task and a positive comparison of the validated request and receipt. A mismatch stops the run.
+It leaves the original intent intact and provides no evidence of absence.
+
 ## 3. Permanent identity and storage
 
 `deriveIdempotencyKeyDigest` derives the permanent digest from the system and exact natural key using the `hrauto:permanent-write-key:v1` domain. `WriteIntentRecordSchema` re-derives the key and binding-proof digests from stored fields.

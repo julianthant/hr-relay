@@ -22,13 +22,7 @@ async function authorizedRepeat() {
   await h.execute(contextFor(original.run, original.claim));
   const baseline = intentByKey(h.database);
   assert.ok(baseline?.status === "committed");
-  const current = h.database.authority.runs.get(original.run.envelope.runId);
-  assert.ok(current);
-  const source = h.database.authority.runs.transition({
-    runId: current.envelope.runId, expectedVersion: current.version, claim: original.claim, now: WRITE_FIXTURE_NOW,
-    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: WRITE_FIXTURE_NOW },
-  });
-  assert.ok(source.state === "applied");
+  const source = cancelRun(h, original);
 
   const protectedBindings = ProtectedInputBindingsSchema.parse([{ kind: "test-data-local", inputPath: "documentNumber",
     name: "separationsKualiFinalizationCanaryDocumentNumber", sourceId: randomUUID() }]);
@@ -37,8 +31,8 @@ async function authorizedRepeat() {
     evidenceDigest: repeatEvidenceDigest(baseline, protectedBindings) };
   const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId: randomUUID() }));
   const repeat = claimRunning(h.database, h.clock, { ...queued, envelope: { ...queued.envelope,
-    attempt: 2, retryOf: current.envelope.runId, sourceBound: {
-      source: { runId: current.envelope.runId, expectedVersion: source.run.version, intent: "rerun", selectedStepKeys: [WRITE_FIXTURE_NODE_ID] },
+    attempt: 2, retryOf: original.run.envelope.runId, sourceBound: {
+      source: { runId: original.run.envelope.runId, expectedVersion: source.run.version, intent: "rerun", selectedStepKeys: [WRITE_FIXTURE_NODE_ID] },
       warnings: [warning], acknowledgment: "a".repeat(64), warningDigest: "a".repeat(64),
       confirmationCommandId: randomUUID(), protectedBindings,
     } } });
@@ -149,18 +143,18 @@ for (const repeatedReceipt of ["same", "new"] as const) {
 function matchingContext(context: ReturnType<typeof contextFor>, eid: string) {
   const { commit } = context.node;
   const { writeSafety, input } = commit.uses;
-  const idempotency = { ...writeSafety.idempotency, key: () => WRITE_FIXTURE_KEY };
+  const idempotency = { ...writeSafety.idempotency, repeat: "forbidden" as const, key: () => WRITE_FIXTURE_KEY };
   const matchesRetainedProof = (request: unknown, proof: unknown) =>
     WriteFixtureCommit.input.parse(request).eid === WriteFixtureCommit.output.parse(proof).documentNumber;
   const uses = { ...commit.uses, writeSafety: { ...writeSafety, idempotency, matchesRetainedProof } };
   return { ...context, node: { ...context.node, commit: { uses, bind: () => input.parse({ eid }) } } };
 }
 
-it.each(["committed", "observed-present"] as const)("checks the current request before reusing a %s receipt", async status => {
+it.each(["committed", "observed-present"] as const)("checks the current request before reusing the %s receipt", async status => {
   const h = await harness();
   const descriptor = oneTimeWriteDescriptor();
   const original = claimRunning(h.database, h.clock);
-  const context = contextFor(original.run, original.claim, descriptor);
+  const context = contextFor(original.run, original.claim);
   const proof = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
   h.world.probeResults.push(status === "committed" ? absentProbeEvidence(WRITE_FIXTURE_NOW) : { state: "present", proof });
   h.world.commitOutput = proof;
@@ -171,11 +165,13 @@ it.each(["committed", "observed-present"] as const)("checks the current request 
   const mismatch = /retained proof does not match/u;
   await assert.rejects(h.execute(matchingContext(context, "10000002")), mismatch);
   assert.deepEqual(await h.execute(matchingContext(context, WRITE_FIXTURE_EID)), first);
+  cancelRun(h, original);
   const rehearsal = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: true }));
   const dry = contextFor(rehearsal.run, rehearsal.claim, descriptor, true);
   await assert.rejects(h.executeDryRun(matchingContext(dry, "10000002")), mismatch);
   const preview = await h.executeDryRun(matchingContext(dry, WRITE_FIXTURE_EID));
   assert.deepEqual(preview.outcome, { state: "already-present", proofSource: "durable-intent" });
+  cancelRun(h, rehearsal);
   const fresh = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
   const next = contextFor(fresh.run, fresh.claim, descriptor);
   const changed = matchingContext(next, "10000002");
@@ -184,5 +180,25 @@ it.each(["committed", "observed-present"] as const)("checks the current request 
   const matched = matchingContext(next, WRITE_FIXTURE_EID);
   assert.deepEqual(await h.execute(matched), { disposition: "already-present", proofSource: "durable-intent", proof, output: proof });
   assert.deepEqual(intentByKey(h.database), retained);
+  assert.deepEqual(h.world.events, []);
+});
+
+function cancelRun(h: Awaited<ReturnType<typeof harness>>, original: ReturnType<typeof claimRunning>) {
+  const current = h.database.authority.runs.get(original.run.envelope.runId);
+  assert.ok(current);
+  const source = h.database.authority.runs.transition({
+    runId: current.envelope.runId, expectedVersion: current.version, claim: original.claim, now: WRITE_FIXTURE_NOW,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: WRITE_FIXTURE_NOW },
+  });
+  assert.ok(source.state === "applied");
+  return source;
+}
+
+it("refuses a source-bound preview of a one-time receipt even after acknowledgment", async () => {
+  const { h, repeat, baseline } = await authorizedRepeat();
+  const run = RunRecordSchema.parse({ ...repeat.run, envelope: { ...repeat.run.envelope, dryRun: true } });
+  const dry = contextFor(run, repeat.claim, oneTimeWriteDescriptor(), true);
+  await assert.rejects(h.executeDryRun(matchingContext(dry, "10000002")), /one-time transaction/u);
+  assert.deepEqual(intentByKey(h.database), baseline);
   assert.deepEqual(h.world.events, []);
 });
