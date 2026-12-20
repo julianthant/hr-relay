@@ -112,18 +112,26 @@ export function originalCheckpoint(repositories: Pick<AuthorityRepositories, "ru
   return reference === undefined ? undefined : retainedCheckpoint(repositories, source.envelope, reference);
 }
 
+function ownRunCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints">, envelope: RunEnvelope, nodeId: string) {
+  return repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
+    .filter(row => row.runId === envelope.runId).at(-1);
+}
+
+export function readAttemptOrContinuationCheckpoint(repositories: Parameters<typeof readRunCheckpoint>[0], envelope: RunEnvelope, nodeId: string) {
+  return envelope.continuation === undefined ? ownRunCheckpoint(repositories, envelope, nodeId)
+    : readRunCheckpoint(repositories, envelope, nodeId, true);
+}
+
 export function readRunCheckpoint(repositories: Pick<AuthorityRepositories, "runCheckpoints"> & { readonly runs?: Pick<AuthorityRepositories["runs"], "get">; readonly lifecycleJournal?: Pick<AuthorityRepositories["lifecycleJournal"], "findContinuationIssue">; readonly gateResults?: AuthorityRepositories["gateResults"] }, envelope: RunEnvelope, nodeId: string, freshTasks = false, referenceTypeId?: string) {
   if (envelope.continuation !== undefined) {
     if (repositories.runs === undefined || repositories.gateResults === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
     validateRunContinuation({ ...repositories, runs: repositories.runs, gateResults: repositories.gateResults }, envelope);
-    const own = repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
-      .filter(row => row.runId === envelope.runId).at(-1);
+    const own = ownRunCheckpoint(repositories, envelope, nodeId);
     if (own !== undefined) return own;
     const reference = envelope.continuation.checkpoints.find(row => row.nodeId === nodeId);
     return reference === undefined ? undefined : retainedCheckpoint(repositories, envelope, reference);
   }
-  const own = () => repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
-    .filter((checkpoint) => checkpoint.runId === envelope.runId).at(-1);
+  const own = () => ownRunCheckpoint(repositories, envelope, nodeId);
   if (envelope.sourceBound !== undefined || freshTasks && envelope.recovery === "restart-from-start") return own();
   const latest = repositories.runCheckpoints.latest(envelope.workflow, envelope.itemId, nodeId, envelope.runId);
   if (!freshTasks || latest === undefined || latest.runId === envelope.runId) return latest;
