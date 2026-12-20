@@ -360,6 +360,18 @@ describe("scenario coverage", () => {
     );
   });
 
+  it("admits the standalone OCR integration in the manifest and rejects a walk path", () => {
+    const scenarioId = "standalone-ocr/no-roster-review";
+    const file = "tests/workflows/standalone-ocr/workflow.integration.test.ts";
+    assert.equal(ExecutableScenarioSpecSchema.parse({ scenarioId, file }).file, file);
+    assert.throws(() => ExecutableScenarioSpecSchema.parse({
+      scenarioId, file: `${SCENARIO_ROOT}/operator-lifecycle.walk.test.ts`,
+    }));
+    assert.throws(() => ExecutableScenarioSpecSchema.parse({
+      scenarioId, file: "tests/workflows/standalone-ocr/unregistered.integration.test.ts",
+    }));
+  });
+
   it("catches a claim corpus that drifted from the graph it covers", () => {
     const points = workflowProjections(fixtureDescriptor).coveragePoints;
     const dropped = fullClaims(points.map((point) => point.id)).slice(1);
