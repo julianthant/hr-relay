@@ -34,19 +34,34 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, o
   problem: CommandProblem | null; pending: string | null; reloading: boolean; readFailed: boolean;
   onCheck: (() => void) | undefined; onReload: () => void;
 }>) {
-  const announcement = readFailed ? INTAKE_STATUS_COPY.readFailed
-    : pending !== null ? INTAKE_STATUS_COPY.pending : reloading ? INTAKE_STATUS_COPY.reloading : undefined;
+  const awaitingResult = problem?.kind === "lost-reply" || problem?.kind === "unverified";
+  const shown: CommandProblem | null = onCheck !== undefined && !awaitingResult
+    ? { kind: "unverified", message: "" } : problem;
+  const announcement = pending !== null ? INTAKE_STATUS_COPY.pending
+    : readFailed ? INTAKE_STATUS_COPY.readFailed : reloading ? INTAKE_STATUS_COPY.reloading : undefined;
   return (
     <div
       data-intake-status=""
       tabIndex={-1}
-      className={cn("flex flex-col gap-[var(--ds-space-tight)]", dsFocus, announcement === undefined && problem === null && "sr-only")}
+      className={cn(
+        "flex flex-col gap-[var(--ds-space-tight)]",
+        dsFocus,
+        announcement === undefined && shown === null && "sr-only",
+      )}
     >
       <span role="status" className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>
         {announcement !== undefined && <span key={announcement} ref={holdStatusFocus}>{announcement}</span>}
       </span>
-      {readFailed && <div><Button size="sm" variant="secondary" onClick={onReload}>{INTAKE_STATUS_COPY.retry}</Button></div>}
-      {problem !== null && <ProblemBanner problem={problem} recovery={{ busy: pending !== null, onCheck, onReload }} />}
+      {readFailed && (
+        <div>
+          <Button size="sm" variant="secondary" disabled={pending !== null} onClick={onReload}>
+            {INTAKE_STATUS_COPY.retry}
+          </Button>
+        </div>
+      )}
+      {shown !== null && (
+        <ProblemBanner problem={shown} recovery={{ busy: pending !== null || reloading, onCheck, onReload }} />
+      )}
     </div>
   );
 }

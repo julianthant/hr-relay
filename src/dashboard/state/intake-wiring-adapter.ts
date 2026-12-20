@@ -33,7 +33,7 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
   const commands = useIntakeCommands(client, sessionId, adopt);
   const { setProblem } = commands;
   const reload = useCallback(() => {
-    setProblem(null);
+    setProblem(problem => problem?.kind === "conflict" ? null : problem);
     setGeneration(value => value + 1);
   }, [setProblem]);
   const owner = useMemo(() => ({ client, sessionId, commandView: commands.commandView, generation }), [client, sessionId, commands.commandView, generation]);

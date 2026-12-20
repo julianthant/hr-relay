@@ -28,7 +28,7 @@ type IntakeProblemView = Readonly<{
 export const INTAKE_STATUS_COPY = Object.freeze({
   pending: "Waiting for Relay to answer…",
   reloading: "Reading the latest session…",
-  readFailed: "Could not read the latest session. Retry to continue editing.",
+  readFailed: "Could not read the latest session.",
   check: "Check what happened",
   reload: "Reload the session",
   retry: "Retry reading the session",

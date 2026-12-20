@@ -134,17 +134,28 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
 
 function SessionBody(props: StageProps) {
   const { resource, session, busy, issue, problem, recovery, pending, reloading, reload } = props.wiring;
-  if (resource.state === "loading") return <IntakeSkeleton />;
-  if (session === undefined) return <FailureNotice sentence="Session not readable; reload and try again." />;
+  if (recovery === null && session === undefined) {
+    return resource.state === "loading" ? <IntakeSkeleton />
+      : <FailureNotice sentence="Session not readable; reload and try again." />;
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
-      <SourceBand
-        session={session}
-        busy={busy}
-        onInspect={(selection) => issue(session, { type: "inspect-intake", payload: selection }, "inspect")}
+      {session !== undefined && (
+        <SourceBand
+          session={session}
+          busy={busy}
+          onInspect={(selection) => issue(session, { type: "inspect-intake", payload: selection }, "inspect")}
+        />
+      )}
+      <IntakeCommandStatus
+        problem={problem}
+        pending={pending}
+        reloading={reloading || resource.state === "loading"}
+        readFailed={resource.state === "failed"}
+        onCheck={recovery?.retry}
+        onReload={reload}
       />
-      <IntakeCommandStatus problem={problem} pending={pending} reloading={reloading} readFailed={resource.state === "failed"} onCheck={recovery?.retry} onReload={reload} />
-      <StageTabs session={session} {...props} />
+      {session !== undefined && <StageTabs session={session} {...props} />}
     </div>
   );
 }
