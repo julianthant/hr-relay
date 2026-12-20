@@ -910,9 +910,16 @@ their runtime acceptance checks.
 
 ## Process EID roster input
 
-Process EID uses the existing Run input and Spreadsheets source picker. The `roster` entry starts
-one operation over selected saved worksheets. Required mappings are Lived Name, Transaction Number
-and Employee ID; optional Legal Name is captured only when mapped. Caller-supplied roster values
+For Process EID, choose a saved spreadsheet and one or more worksheets. Removing the spreadsheet
+blocks Next until a compatible worksheet is selected. Relay supplies the fixed `roster` value
+internally and starts one operation over the selected worksheets. Lived Name, Transaction Number
+and Employee ID are required. Relay captures Legal Name when mapped. Caller-supplied roster values
 are refused. Start binds the selected version, stable row IDs and data-row order without exposing
 a source file path. Results retain row outcomes and link a new workbook; neither the original
 worksheets nor UCPath are modified.
+
+The everyday sample includes a mapped onboarding tracker. You can review a selection but cannot
+start a sample run. The tracker also carries the email and name fields for CRM Document Download.
+When that workflow is available, separate employee IDs or emails with commas, semicolons or new
+lines. The preview counts people in a single batch. The original batch goes to the planner as
+one submission.

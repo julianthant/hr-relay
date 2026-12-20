@@ -144,6 +144,7 @@ function InputSource({ scope }: { scope: InputScope }) {
       <EmptyState className="p-[var(--ds-space-base)]" icon={<Keyboard aria-hidden className={dsIcon.lg} />} title="No typed start for this workflow" description={inputRun.reason} />
     </Well>;
   }
+  if (inputRun.surface.worksheetInput !== undefined) return null;
   return <TypedInput
     surface={inputRun.surface}
     workflowId={view.workflowId}

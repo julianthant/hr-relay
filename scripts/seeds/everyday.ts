@@ -5,6 +5,8 @@ import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend
 import { AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantM1Settlement, type AssistantProposalSnapshot } from "../../src/models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { WorkbookLibraryOriginSchema } from "../../src/models/dashboard/workbook-library.js";
+import { spreadsheetField } from "../../src/models/fields/workbook-fields.js";
+import { CRM_DOCUMENT_ROSTER_FIELDS } from "../../src/models/workflows/crm-doc-download/documents.js";
 import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
@@ -36,7 +38,7 @@ const books = [
   ["Sample Hiring Plan.xlsx", "Plan status", ["Approved", "Draft", "Approved", "Waiting on budget"], ["Onboarding", "Fall 2026"], false, 410],
   ["Sample Timekeeper Contacts.xlsx", "Timecard group", ["Group A", "Group B"], [], false, 1130],
 ] as const;
-const [rosterBook, , lookupBook] = books;
+const [rosterBook, onboardingBook, lookupBook] = books;
 const bookState = (states: readonly string[], index: number) => states[index % states.length];
 
 function lookupOrigin({ now, profileId }: Seed) {
@@ -48,17 +50,34 @@ function lookupOrigin({ now, profileId }: Seed) {
     workflowLabel: run.workflow.label, rowCount: demoPeople.length, rowSubject: "person" });
 }
 
+function onboardingSheet(column: string, states: readonly string[]) {
+  const fields = ["livedName", "transactionNumber", "eid", "fullName", ...CRM_DOCUMENT_ROSTER_FIELDS, "roster.notes"];
+  const headers = fields.map(id => spreadsheetField(id).label);
+  headers[headers.length - 1] = column;
+  const rows = demoPeople.map(([name, eid, email], index) => {
+    const [last, first] = name.split(" ");
+    const lived = index === 0 ? "Sammy" : first;
+    return [`${lived} ${last}`, `T${String(9000001 + index).padStart(9, "0")}`, index === 0 ? "" : eid,
+      `${first} ${last}`, email, first, last, "", lived, last, "", bookState(states, index)];
+  });
+  return { values: [headers, ...rows], columnBindings: fields.map((fieldId, index) => ({
+    id: `column-${index}`, sourceColumn: index, sourceHeader: headers[index], fieldId, basis: "manual" as const,
+  })) };
+}
+
 function seedWorkbooks(repository: Authority["workbooks"], seed: Seed): string {
   const at = seed.now.toISOString(), current = new Map<string, string>();
   for (const [name, column, states, tags, pinned, hours] of books) {
-    const values = [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
+    const mapped = name === onboardingBook[0] ? onboardingSheet(column, states) : undefined;
+    const values = mapped?.values ?? [["Name", "EID", "Email", column], ...demoPeople.map((person, index) => [...person, bookState(states, index)])];
     const origin = name === lookupBook[0] ? lookupOrigin(seed) : { kind: "local" as const };
-    const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin })));
+    const libraryId = demoId(name, sha256Hex(canonicalJsonStringify({ values, tags, pinned, origin, ...(mapped && { columnBindings: mapped.columnBindings }) })));
     current.set(name, libraryId);
     if (repository.read(libraryId) === undefined) {
       const savedAt = new Date(seed.now.getTime() - hours * 3_600_000).toISOString();
       const workbook = { name, libraryId, themes: [], hasFormulas: false,
         sheets: [{ id: "roster", name: "Roster", hidden: [], width: values[0]?.length, headerRow: 1,
+          ...(mapped && { columnBindings: mapped.columnBindings }),
           rows: values.map((cells, index) => ({ id: `row-${index + 1}`, cells: cells.map(value => ({ value })) })) }] };
       repository.create(SavedWorkbookSchema.parse({ libraryId, version: 1, createdAt: savedAt, savedAt, workbook }), origin);
     }

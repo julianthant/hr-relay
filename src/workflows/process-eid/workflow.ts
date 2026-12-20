@@ -16,7 +16,7 @@ export const processEidWorkflow = defineWorkflow({
   identity: { matchKey: input => JSON.stringify(input.roster === undefined ? []
     : [...input.roster.rows, ...input.roster.skipped].map(row => [row.sourceDigest, row.sheetId, row.rowId])) },
   presentation: { title: () => "Onboarding roster", subtitle: () => "Read-only employee ID lookup" },
-  surfaces: { inputRun: { placeholder: "Enter roster after choosing saved worksheets",
+  surfaces: { inputRun: { worksheetInput: ProcessEidInput.shape.source.value, placeholder: "Choose saved onboarding worksheets",
     parser: { split: { kind: "whole-text" }, rules: [{ when: { kind: "otherwise" }, emit: "source" }] },
     examples: [{ key: "roster", label: "Local roster", text: "roster", note: "Reads a roster without changing it" }],
   } }, details: [], verdicts: [], steps: processEidRosterDefinition.build,
