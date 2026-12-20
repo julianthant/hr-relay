@@ -1,5 +1,3 @@
-/** Assistant reply parts: every part kind, inline kind and session chip state, plus the longest content the schema allows, in the shipped panel's 480px.
- * The parts are mounted directly; the served panel stories in assistant-stories.tsx show them through the controller. */
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import type { SessionChipState } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
@@ -43,7 +41,7 @@ const PART = {
   text: scene("One sentence", [say(plain("Their employee ID is "), { kind: "value", value: "10101010" }, plain("."))]),
   bullets: scene("A sentence and its bullets", [say(plain("Two runs need you:")), list([[LINK, plain(" · identity review")], [{ kind: "link", label: "Brooks, Dana", target: TARGET }, plain(" · save contact")]])]),
   session: scene("A running session", [SESSION], view("running")),
-  answered: scene("The line recording a typed yes", [say(plain("Reply yes to file it, or tell me what to change.")),
+  answered: scene("The line recording a typed yes", [say(plain("Reply yes to start this read-only run, or tell me what to change.")),
     { kind: "answered", attribution: { kind: "assistant", requestedBy: "local-operator", profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "session", actionId: ID } }, at: AT }]),
 } satisfies Record<AssistantReplyPart["kind"], Story>;
 
