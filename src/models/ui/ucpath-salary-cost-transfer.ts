@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { probeVerdictSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import { DateOnlySchema, FingerprintSchema, IsoInstantSchema, PageStateIdSchema } from "../../rules/identity/ids.js";
 import { SalaryCostTransferRequest } from "../workflows/salary-cost-transfer/input.js";
 
@@ -36,3 +37,4 @@ const SctSubmissionTarget = z.strictObject({ phase: z.literal("submit"), validat
 export const SctTarget = z.discriminatedUnion("phase", [SctDraftTarget, SctRunTarget, SctValidationTarget, SctSubmissionTarget]);
 export const SctProof = z.discriminatedUnion("phase", [SctDraftProof, SctRunProof, SctValidationProof, SctSubmissionProof]);
 export const SctStaged = z.strictObject({ stagedPageState: z.literal(SCT_STAGED_STATE), phase: SctPhase, targetDigest: FingerprintSchema });
+export const SctVerdict = probeVerdictSchema(SctProof);

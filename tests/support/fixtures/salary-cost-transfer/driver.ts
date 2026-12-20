@@ -4,8 +4,7 @@ import { UcpathReadJobSummary } from "../../../../src/models/systems/ucpath/read
 import { payrollExample } from "../../../../src/models/systems/ucpath/read-sct-payroll.js";
 import type { UcpathStoreDriver } from "../../../../src/models/ui/ucpath-driver.js";
 import { UcpathJobSummarySchema } from "../../../../src/models/ui/ucpath-job-summary.js";
-import { SCT_DISPLAYED_NAME, SCT_STAGED_STATE, SctProof, type SctTarget } from "../../../../src/models/ui/ucpath-salary-cost-transfer.js";
-import { SctVerdict } from "../../../../src/models/ui/ucpath-salary-cost-transfer-driver.js";
+import { SCT_DISPLAYED_NAME, SCT_STAGED_STATE, SctProof, SctVerdict, type SctTarget } from "../../../../src/models/ui/ucpath-salary-cost-transfer.js";
 import { type Fingerprint, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { sctIdempotencyKey, sctTargetDigest } from "../../../../src/rules/salary-cost-transfer/plan.js";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";

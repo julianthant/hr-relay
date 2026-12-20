@@ -1,9 +1,12 @@
 import type { Page } from "playwright";
-import type { UcpathSalaryCostTransferDriver } from "../../../../models/ui/ucpath-salary-cost-transfer-driver.js";
+import type { UcpathStoreDriver } from "../../../../models/ui/ucpath-driver.js";
 import { IsoInstantSchema } from "../../../../rules/identity/ids.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { sctPage } from "./salary-cost-transfer-page.js";
 import { readSctPayroll } from "./salary-cost-transfer-payroll.js";
+
+type UcpathSalaryCostTransferDriver = Pick<UcpathStoreDriver,
+  "readSalaryCostTransferPayroll" | "stageSalaryCostTransfer" | "probeSalaryCostTransfer" | "commitSalaryCostTransfer" | "readSalaryCostTransferSubject">;
 
 async function refuse(): Promise<never> {
   throw new Error("SCT_SUBJECT_UNVERIFIED: UCPath has no verified independent employee observation on this transfer page. No action was taken.");

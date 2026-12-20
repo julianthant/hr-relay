@@ -1,6 +1,6 @@
 import { taskId } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
-import { SctVerdict } from "../../ui/ucpath-salary-cost-transfer-driver.js";
+import { SctVerdict } from "../../ui/ucpath-salary-cost-transfer.js";
 import { SctPhaseInput, stagedSubject } from "./stage-sct-phase.js";
 
 export const sctRead = {
