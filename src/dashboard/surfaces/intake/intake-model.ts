@@ -51,11 +51,6 @@ function servedDetail(reply: CommandExecutionReply | undefined): { readonly deta
   return reply !== undefined && "message" in reply && typeof reply.message === "string" ? { detail: reply.message } : {};
 }
 
-function unknownKind(outcome: UnsettledOutcome): "lost-reply" | "unverified" {
-  const lost = outcome.kind === "uncertain" && outcome.reply === undefined && outcome.feedback.code === "COMMAND_OUTCOME_UNCERTAIN";
-  return lost ? "lost-reply" : "unverified";
-}
-
 export function intakeCommandProblem(outcome: UnsettledOutcome): CommandProblem {
   const attempt = commandAttemptView(outcome);
   const message = outcome.feedback.text;
@@ -69,7 +64,11 @@ export function intakeCommandProblem(outcome: UnsettledOutcome): CommandProblem 
     }
     case "superseded": return { kind: "conflict", applied: true, message };
     case "call-refused": case "not-sent": return { kind: "not-sent", message, cause: outcome };
-    default: return { kind: unknownKind(outcome), message, cause: outcome };
+    case "unknown": {
+      const lost = outcome.reply === undefined && attempt.feedback.code === "COMMAND_OUTCOME_UNCERTAIN";
+      return { kind: lost ? "lost-reply" : "unverified", message, cause: outcome };
+    }
+    default: return { kind: "unverified", message, cause: outcome };
   }
 }
 
@@ -89,20 +88,21 @@ export function intakeProblemView(problem: CommandProblem): IntakeProblemView {
   return { title, body, action, facts: problemFacts(problem) };
 }
 
+function canRestoreFocus(element: Element | null): element is HTMLElement {
+  return element instanceof HTMLElement && element !== document.body && element.isConnected && !element.matches(":disabled");
+}
+
 function focusLost(): boolean {
-  const active = document.activeElement;
-  return !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active.matches(":disabled");
+  return !canRestoreFocus(document.activeElement);
 }
 
 function settleFocus(holder: HTMLElement, trigger: Element | null): void {
   if (!holder.isConnected || (document.activeElement !== holder && !focusLost())) return;
-  const reusable = trigger instanceof HTMLElement && trigger !== holder && trigger !== document.body
-    && trigger.isConnected && !trigger.matches(":disabled");
   if (holder.querySelector("[data-intake-problem]") !== null || holder.querySelector('[role="status"]')?.textContent) {
     if (focusLost()) holder.focus();
     return;
   }
-  if (reusable) trigger.focus();
+  if (trigger !== holder && canRestoreFocus(trigger)) trigger.focus();
   if (document.activeElement === holder || focusLost()) {
     holder.parentElement?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
   }

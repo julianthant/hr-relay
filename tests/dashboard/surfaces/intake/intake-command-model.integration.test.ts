@@ -438,21 +438,21 @@ describe("mounted Intake shares retained executor attempts", () => {
 
 type Reply = (sent: IntakeRequest) => unknown;
 const refusal: Reply = sent => ({ state: "rejected", commandId: sent.commandId, code: "invalid-state", message: "Synthetic refusal." });
-const TYPED_REPLIES: readonly (readonly [string, string, Reply, boolean, IntakeSessionWire | undefined])[] = [
-  ["a server refusal", "rejected", refusal, false, undefined],
+const TYPED_REPLIES: readonly (readonly [string, string, Reply, { recoverable: boolean; readback?: IntakeSessionWire }])[] = [
+  ["a server refusal", "rejected", refusal, { recoverable: false }],
   ["a confirmation request", "confirmation-required", sent => ({
-    state: "confirmation-required", commandId: sent.commandId, warningDigest: "a".repeat(64), message: "Synthetic confirmation." }), false, undefined],
+    state: "confirmation-required", commandId: sent.commandId, warningDigest: "a".repeat(64), message: "Synthetic confirmation." }), { recoverable: false }],
   ["a server conflict", "conflict", sent => ({
-    state: "conflict", commandId: sent.commandId, currentVersion: sent.target.expectedVersion + 3, message: "Synthetic conflict." }), false, undefined],
-  ["a lost reply", "lost-reply", () => { throw new Error("synthetic lost reply"); }, true, undefined],
-  ["a reply for another command", "unverified", sent => applied({ ...sent, commandId: COMMAND_ID }), true, undefined],
-  ["an applied reply the session does not show", "unverified", sent => applied(sent), true, undefined],
-  ["an applied reply superseded by a newer version", "conflict", sent => applied(sent), false,
-    IntakeSessionWireSchema.parse({ ...validated(), expectedVersion: FIXTURE_INTAKE_MAPPING.expectedVersion + 2 })],
+    state: "conflict", commandId: sent.commandId, currentVersion: sent.target.expectedVersion + 3, message: "Synthetic conflict." }), { recoverable: false }],
+  ["a lost reply", "lost-reply", () => { throw new Error("synthetic lost reply"); }, { recoverable: true }],
+  ["a reply for another command", "unverified", sent => applied({ ...sent, commandId: COMMAND_ID }), { recoverable: true }],
+  ["an applied reply the session does not show", "unverified", sent => applied(sent), { recoverable: true }],
+  ["an applied reply superseded by a newer version", "conflict", sent => applied(sent), { recoverable: false,
+    readback: IntakeSessionWireSchema.parse({ ...validated(), expectedVersion: FIXTURE_INTAKE_MAPPING.expectedVersion + 2 }) }],
 ];
 
 describe("Intake keeps each typed reply distinct", () => {
-  it.each(TYPED_REPLIES)("reports %s as %s and checks only unknown results", async (_label, kind, reply, recoverable, readback) => {
+  it.each(TYPED_REPLIES)("reports %s as %s and checks only unknown results", async (_label, kind, reply, { recoverable, readback }) => {
     const sent: IntakeRequest[] = [];
     const client = clientFor(() => readback ?? FIXTURE_INTAKE_MAPPING, command => {
       sent.push(command);

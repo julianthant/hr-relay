@@ -109,12 +109,12 @@ it.each([false, true])("retries a failed conflict read with the correction draft
   const save = h.button("Save and recheck");
   await press(save);
   await press(h.button("Reload the session"));
-  assert.equal(document.activeElement, holder);
+  assert.equal(document.activeElement === holder, true);
   if (moveFocus) close.focus();
   await flush(() => fail(new Error("Synthetic read failure")));
-  assert.equal(holder.querySelector('[role="status"]'), status);
+  assert.equal(holder.querySelector('[role="status"]') === status, true);
   assert.match(status.textContent ?? "", /Could not read the latest session/u);
-  assert.equal(document.activeElement, moveFocus ? close : holder);
+  assert.equal(document.activeElement === (moveFocus ? close : holder), true);
   assert.equal(input.isConnected, true);
   assert.equal(input.value, "10456712");
   assert.equal(input.disabled, true);
@@ -129,7 +129,7 @@ it.each([false, true])("retries a failed conflict read with the correction draft
   assert.equal(h.readUrls.length, 2);
 
   await press(h.button("Retry reading the session"));
-  assert.equal(document.activeElement, holder);
+  assert.equal(document.activeElement === holder, true);
   assert.equal(input.isConnected && input.disabled && save.disabled, true);
   assert.match(status.textContent ?? "", /Reading the latest session/u);
   if (moveFocus) close.focus();
@@ -143,7 +143,7 @@ it.each([false, true])("retries a failed conflict read with the correction draft
   assert.equal(h.calls.length, 1);
   assert.equal(h.readUrls.length, 3);
   assert.ok(h.readUrls.every(url => url === h.readUrls[0]));
-  assert.equal(document.activeElement, moveFocus ? close : h.host.querySelector('[role="tab"][aria-selected="true"]'));
+  assert.equal(document.activeElement === (moveFocus ? close : h.host.querySelector('[role="tab"][aria-selected="true"]')), true);
 });
 
 function readyWire() {
@@ -291,6 +291,9 @@ it("restores a retained lost reply in the remounted intake workspace and checks 
   assert.match(announcement?.textContent ?? "", /It may or may not have been saved/u);
   assert.doesNotMatch(h.host.textContent ?? "", /Synthetic private delivery detail/u);
   assert.equal(h.button("Re-validate").disabled, true);
+  await flush(() => h.button("Re-validate").click());
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 0);
   const check = h.button("Check what happened");
   assert.equal(check.disabled, false);
   await flush(() => check.click());
@@ -329,7 +332,9 @@ it("keeps the unknown intake result through a failed session read and its retry"
   assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
   assert.equal(check.isConnected && check.disabled, true);
   assert.equal(h.button("Re-validate").disabled, true);
+  await flush(() => { check.click(); h.button("Re-validate").click(); });
   assert.equal(h.calls.length, 1);
+  assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 0);
   await flush(() => finish(Response.json(before)));
 
   assert.equal(check.disabled, false);
@@ -341,6 +346,8 @@ it("keeps the unknown intake result through a failed session read and its retry"
   assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 1);
+  const sent = IntakeCommandRequestSchema.parse(h.calls[0]);
+  assert.ok(h.readUrls.at(-1)?.endsWith(`/commands/${sent.commandId}`));
   assert.equal(h.calls.length, 1);
 });
 
