@@ -18,7 +18,9 @@ it("opens the username from keyboard review once and preserves input after cance
   const props = { duoNotSetUp: true, onFixCheck };
   const settings = settingsStoryServer({ credentials: "empty" });
   const readPreflight = vi.fn(async () => combined);
-  const dialog = await h.openDialog(h.stubClient({ readPreflight, editableSettings: settings.client.editableSettings }));
+  const dialog = await h.openDialog(h.stubClient({
+    readPreflight, editableSettings: options => settings.client.editableSettings(options),
+  }));
   await dialog.rerender(props);
   await dialog.type(h.TYPED);
   assert.equal(await dialog.enter({ on: document.body }), true);
@@ -78,7 +80,9 @@ it("keeps configured access, local checks and sample refusals out of Account", a
   const props = { duoNotSetUp: false, onFixCheck };
   const settings = settingsStoryServer();
   let report = combined;
-  const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => report, editableSettings: settings.client.editableSettings }));
+  const dialog = await h.openDialog(h.stubClient({
+    readPreflight: async () => report, editableSettings: options => settings.client.editableSettings(options),
+  }));
   await dialog.rerender(props);
   await dialog.type(h.TYPED);
   await dialog.press("Next");
@@ -98,7 +102,9 @@ it("keeps configured access, local checks and sample refusals out of Account", a
 it("keeps combined failures out of Account when credential presence cannot be read", async () => {
   const onFixCheck = vi.fn();
   const settings = settingsStoryServer({ credentials: "unavailable" });
-  const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => combined, editableSettings: settings.client.editableSettings }));
+  const dialog = await h.openDialog(h.stubClient({
+    readPreflight: async () => combined, editableSettings: options => settings.client.editableSettings(options),
+  }));
   await dialog.rerender({ duoNotSetUp: true, onFixCheck });
   await dialog.type(h.TYPED);
   await dialog.press("Next");
