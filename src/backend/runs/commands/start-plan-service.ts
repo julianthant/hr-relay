@@ -2,7 +2,7 @@ import type { EvidenceSchemaReader } from "../../../models/storage/evidence-sche
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { hasProtectedWorkbookReference } from "../start/protected-input.js";
 import type { RunRecoveryMode } from "../../../models/run/envelope.js";
-import { workflowPreflightScope } from "../start/preflight-scope.js";
+import { assertInquiryStart, workflowPreflightScope } from "../start/preflight-scope.js";
 import type { PreflightAdmission } from "../../../rules/preflight/preflight-admission.js";
 import { reviewedRunSettingsCurrent, selectNewRunIdentity } from "../settings/run-settings.js";
 import type { ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
@@ -27,6 +27,7 @@ import { startSelection, assertRetainedCanaryInputs } from "./start-plan-selecti
 export type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 
 export interface StartPlanServiceDeps {
+  readonly inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   readonly workbooks?: StartPlannerDeps["workbooks"];
   readonly preflight?: PreflightAdmission;
   readonly ocrProviderAvailable?: () => boolean;
@@ -76,6 +77,7 @@ function assertAdmission(runs: Pick<AuthorityRepositories["runs"], "admission">)
 
 function scopeFor(deps: StartPlanServiceDeps, input: unknown) {
   const ingress = StartPlanIngressSchema.parse(input);
+  assertInquiryStart(ingress.workflowId, ingress.dryRun, deps.inquiryReceipt);
   assertAdmission(deps.authorityRead.authority.runs);
   const descriptor = deps.descriptors.resolve(ingress.workflowId);
   if (descriptor === undefined) throw new TargetNotFoundError("Preflight workflow is not registered.");
@@ -129,6 +131,7 @@ function planSubmissions(deps: StartPlanServiceDeps, descriptor: AnyWorkflowDesc
 
 function build(deps: StartPlanServiceDeps, input: unknown, testBindings?: readonly ProtectedInputBinding[], onActiveConflict?: (conflict: ActiveStartConflict) => void) {
   const ingress = StartPlanIngressSchema.parse(input);
+  assertInquiryStart(ingress.workflowId, ingress.dryRun, deps.inquiryReceipt);
   if (ingress.testSubject !== undefined && testBindings === undefined)
     throw new RerunRefusedError("invalid-value", "Test subjects require dry-run Start admission.");
   assertAdmission(deps.authorityRead.authority.runs);

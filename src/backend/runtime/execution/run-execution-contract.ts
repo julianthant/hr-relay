@@ -63,6 +63,7 @@ export interface RunArtifactProjector {
 }
 
 export interface RunExecutorDependencies {
+  readonly inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   readonly flushDiagnostics?: () => Promise<void>;
   readonly debugEvents?: Pick<ReturnType<typeof import("../../logs/debug-events.js").createDebugEventWriter>, "emit">;
   readonly publishCheckpoint?: (repositories: AuthorityRepositories, checkpoint: RunCheckpointRecord) => void;

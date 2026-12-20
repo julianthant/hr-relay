@@ -129,7 +129,7 @@ src/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
-│              oath-signature,separations,ucpath-check,work-study}/
+│              oath-signature,oath-upload,separations,ucpath-check,work-study}/
 └── cli.ts
 ```
 
@@ -405,13 +405,16 @@ OCR Page and form-specific identity lookups to Person Lookup or I-9 Lookup. Only
 neither has a public start surface. Their retained proofs live at `ocr/steps/source-pages/step.ts`
 and `ocr-page/steps/read-page/step.ts` and enter `STEP_PROOF_MODULES` through their registrations.
 
-`src/workflows/ocr/steps/source-pages/source-pages-approved.ts` implements `buildApprovedOcrRecords`.
-The step re-exports the builder. It awaits one OCR child, retrieves the authenticated snapshot
+`src/workflow-kit/approved-ocr-records.ts` implements `buildApprovedOcrRecords`.
+It awaits one OCR child, retrieves the authenticated snapshot
 and delegates to members in order. Target, selection
 policy and member mapping belong to each consuming workflow. `src/workflows/emergency-contact/`
 uses it for the PDF operation; `src/workflows/emergency-contact-member/` authenticates the approved
 OCR record and native child lineage before contact acquisition, then owns one employee's contact
 plan and transaction. Both retain step proofs and schema-owned results.
+`src/workflows/oath-upload/` uses the same graph to send every approved record to Oath Signature.
+`src/backend/systems/servicenow/` prepares the inquiry only after signer verification.
+Live attachment and submission require independent saved attachment proof and remain disabled.
 The local `ocr.approved-snapshot` and `ocr.review` capabilities are issued by
 `worker/run-resources.ts`; they have no endpoint or configurable provider.
 

@@ -93,6 +93,7 @@ Natural keys remain private authority data. Public projections use digest refere
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
 | `ucpath/save-emergency-contact` | `ucpath:emergency-contact\|<employee-and-effect-sha256>` | `ucpath/match-emergency-contact-plan` | `ucpath/verify-emergency-contact-plan` | `operator-only` |
+| `servicenow/submit-inquiry` | `servicenow:oath-upload\|<PDF sha256>` | `servicenow/match-inquiry` | Ticket and matching attachment receipt | `unprovable` |
 | `ucpath/save-oath-signature` | `ucpath:oath-signature\|<emplId>` | `ucpath/match-oath-signature` | `ucpath/verify-oath-signature` | `unprovable` |
 | `onbase/upload-import` | `onbase:<ucpathId>\|emergency-contact\|<document.sha256>\|<sourcePage>` | `onbase/match-import` | `onbase/verify-import` | `operator-only` |
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
@@ -420,7 +421,12 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
 
 - UCPath receipt acceptance requires the served receipt to show the transaction number, post-submit confirmation screenshot, and identity observed at commit so the operator can verify the write in Relay. [Operator trust](operator-trust.md) defines receipt evidence.
 - `observeStagedSubject` refuses artifact subject observation. The first artifact-writing workflow needs an observation arm.
-- ServiceNow has no commit contract; its first writing workflow needs positive proof and a justified recovery policy.
+- Oath Upload uses the permanent PDF digest key to prevent duplicate tickets. A ticket redirect
+  and displayed filename cannot prove the saved bytes. ServiceNow live submission stays disabled
+  before the attachment upload until independent ticket and attachment verification is available.
+  A lost reply or mismatched receipt parks the attempted write. Missing evidence cannot clear it.
+  Recheck currently fails before probing because resume cannot cross the completed OCR and
+  signer children. The original intent remains parked. Do not repeat the submission.
 - Separation workflow cutover still requires operator-approved controlled-write evidence for each write, safe target disposition, and measured probe-to-fence budgets.
 - Kuali finalization's configured stabilized policy still needs its own controlled-write propagation confirmation before production reliance.
 

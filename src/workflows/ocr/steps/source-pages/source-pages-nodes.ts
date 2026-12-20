@@ -17,7 +17,8 @@ import { chooseOcrRoster } from "../../../../rules/spreadsheets/ocr-roster.js";
 import type { WorkflowAuthor } from "../../../../workflow-kit/workflow-definition.js";
 import { SOURCE_COUNT } from "./source-pages-manual.js";
 import { OCR_SOURCE_PAGES_STEP } from "./source-pages-review.js";
-import { buildRosterChoice, reviewSeed } from "./source-pages-roster.js";
+import { buildRosterChoice } from "../../../../workflow-kit/approved-ocr-records.js";
+import { reviewSeed } from "./source-pages-roster.js";
 
 type OcrAuthor = WorkflowAuthor<typeof OcrInputSchema>;
 type SourcePageNodes = ReturnType<typeof buildSourcePages>;

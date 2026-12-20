@@ -1,0 +1,27 @@
+import { z } from "zod";
+import { NamedArtifactFileNameSchema } from "../../artifacts/artifacts.js";
+import { OcrSourceUploadSchema } from "../../ocr/review.js";
+import { OCR_INPUT_EXAMPLE } from "../../workflows/ocr/input.js";
+import { probeVerdictSchema } from "../../../rules/write-safety/write-safety-primitives.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+
+export const InquiryTargetSchema = z.strictObject({
+  document: OcrSourceUploadSchema.shape.artifact,
+  fileName: NamedArtifactFileNameSchema.regex(/\.pdf$/iu),
+});
+export type InquiryTarget = z.output<typeof InquiryTargetSchema>;
+export const InquiryTicketSchema = z.string().regex(/^HRC\d{6,}$/u);
+export const InquiryProofSchema = z.strictObject({
+  ticketNumber: InquiryTicketSchema,
+  attachment: InquiryTargetSchema.extend({ ticketNumber: InquiryTicketSchema }),
+}).refine(value => value.ticketNumber === value.attachment.ticketNumber, "The attachment belongs to another ticket.");
+export type InquiryProof = z.output<typeof InquiryProofSchema>;
+export const InquiryVerdictSchema = probeVerdictSchema(InquiryProofSchema);
+export const inquiryExample = InquiryTargetSchema.parse({ document: OCR_INPUT_EXAMPLE.document, fileName: "Oaths.pdf" });
+export const inquiryProofExample = InquiryProofSchema.parse({ ticketNumber: "HRC0000001", attachment: { ...inquiryExample, ticketNumber: "HRC0000001" } });
+export const inquirySubject = { kind: "none", reason: "One HR inquiry covers the complete reviewed PDF, without a single employee target." } as const;
+export const inquiryErrors = ["OATH_INQUIRY_UNPROVED"] as const;
+export const inquiryScenarios = ["oath-upload/inquiry", "oath-upload/unknown"];
+export function sameInquiry(target: InquiryTarget, proof: InquiryProof) {
+  return target.fileName === proof.attachment.fileName && canonicalJsonStringify(target.document) === canonicalJsonStringify(proof.attachment.document);
+}

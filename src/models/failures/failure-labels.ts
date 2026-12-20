@@ -75,6 +75,8 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   OATH_PROFILE_UNREADABLE: "Oath profile unreadable",
   OCR_APPROVAL_UNAVAILABLE: "Approval unavailable",
   OCR_PUBLICATION_REFUSED: "Reading not bound to run",
+  OATH_SIGNERS_UNVERIFIED: "Check oath signers",
+  OATH_INQUIRY_UNPROVED: "Check HR inquiry",
   OCR_REVIEW_REFUSED: "Review changed",
   ONBASE_IMPORT_UNPROVED: "Import not verified",
   ONBOARDING_CRM_READ_FAILED: "CRM data not verified",
