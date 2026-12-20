@@ -343,6 +343,13 @@ it("serves everyday settings, library, explorer, assistant, notices and rerun wi
     const before = storeFiles(directory);
     const { base, read } = seeded;
     assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/api/v1/environment")), { kind: "installed", profile: "development", scenario: "everyday" });
+    const sample = { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY",
+      reason: "This sample dashboard is read-only. Open an installed Relay profile to check readiness and start a run." };
+    assert.deepEqual(await read("/api/v1/preflight"), sample);
+    const preflightPath = (workflowId: string) => `/api/v1/preflight?selection=${encodeURIComponent(JSON.stringify({ workflowId }))}`;
+    assert.deepEqual(await read(preflightPath("person-lookup")), sample);
+    assert.deepEqual(await read(preflightPath("unknown-workflow")), { state: "unavailable", code: "PREFLIGHT_READ_FAILED",
+      reason: "Preflight workflow is not registered." });
     const lifecycle = ApplicationLifecycleSchema.parse(await read("/api/v1/application-lifecycle"));
     assert.equal(lifecycle.state, "ready");
     const reported = await fetch(`${base}/api/v1/debug/errors`, { method: "POST", headers: { "content-type": "application/json" },

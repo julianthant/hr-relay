@@ -431,6 +431,9 @@ with visible error, except a retryable 503 such as `STORAGE_SNAPSHOT_CHANGED`, w
 `GET /api/v1/bootstrap` make the same three attempts after a read deadline, a network failure (including a body cut off in delivery) or a retryable
 503; a reported failure names its cause (`read-deadline`, `network-failed`, `response-json-invalid`). A preflight 200
 outside the readiness contract reports `response-contract-invalid`, `readiness-code-missing` or `readiness-report-missing`.
+In the read-only sample dashboard, a registered workflow or dashboard readiness request returns
+`unavailable` with `PREFLIGHT_SAMPLE_READ_ONLY`. This expected result blocks execution without
+reporting a failed installation check or a transport error. An unknown workflow still fails the read.
 Network loss resumes using `lastEventId` and `lastProjectionGeneration`.
 Superseded stream completions cannot reconnect the new stream.
 An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapshots and browser aborts send no failed-read report.
