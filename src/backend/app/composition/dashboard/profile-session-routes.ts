@@ -13,6 +13,7 @@ import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../../transports/http/frontend-ow
 import { probeOwnedViteServer } from "../../host/local-vite-probe.js";
 import { runtimeProfile } from "../../config/runtime-isolation.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
+import { localRequestIngress } from "./local-request.js";
 import { registerProfileAccountRoutes } from "./profile-account-routes.js";
 import { docsDemoRefuses, type DashboardComposeInput } from "./runtime-contracts.js";
 import { composeApplicationStop } from "./shutdown-custody.js";
@@ -24,10 +25,9 @@ import { registerOnboarding } from "./profile-onboarding-routes.js";
 const FRONTEND_PROBE_MS = 2000;
 
 function profileIngress(ctx: ProfileContext) {
-  const { loopback, demo, frontend, frontendPort, input, clock, env, machine, appVersion } = ctx;
+  const { demo, frontend, frontendPort, input, clock, env, machine, appVersion } = ctx;
   let frontendOwned = false;
   return async (c: Context, next: () => Promise<void>) => {
-    if (!loopback(c.req.raw)) return c.json(PublicProfileStateSchema.parse({ state: "refused", code: "PROFILE_SESSION_STALE" }), 403);
     if (demo && docsDemoRefuses(c.req.raw)) return c.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, 403);
     if (frontend === "vite-dev" && !frontendOwned && new URL(`http://${c.req.header("host") ?? ""}`).port === String(frontendPort)) {
       const probe = await (input.frontendProbe ?? probeOwnedViteServer)({ port: frontendPort, signal: c.req.raw.signal,
@@ -121,12 +121,13 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const { debugEvents, publicFailure, current, activeState, retainedCustodyFailures, sessions } = ctx;
   registerDebugResponses(app, debugEvents);
   app.onError((error, c) => { const failure = publicFailure(error); return c.json(failure.body, failure.status); });
-  app.use("/api/v1/profile/*", profileIngress(ctx));
+  const local = localRequestIngress(ctx.loopback);
+  app.use("/api/v1/profile/*", local, profileIngress(ctx));
   const waitThrough = transitionGuard(ctx);
   const mountActive = activeMount(ctx);
   const readState = stateReader(ctx, waitThrough, startupOpening(ctx, mountActive));
   app.get("/api/v1/profile/state", c => readState(c));
-  app.get("/api/v1/environment", c => { c.header("Cache-Control", "no-store"); return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile })); });
+  app.get("/api/v1/environment", local, c => { c.header("Cache-Control", "no-store"); return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile })); });
   app.use("/api/v1/profile/delete-account", operatorMutationIngressGuard);
   app.use("/api/v1/profile/onboarding/*", operatorMutationIngressGuard);
   app.use("/api/v1/profile/account/details", operatorMutationIngressGuard);
