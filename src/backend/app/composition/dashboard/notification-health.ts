@@ -14,6 +14,7 @@ import { ProjectionDegradedError } from "../../../runs/commands/refusals.js";
 import { listCanonicalRunsInTurns } from "../../../runs/queries/canonical-runs.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
+import { assertSourceClosuresProved, rememberUnprovedSourceClosure } from "../../../storage/source-closure.js";
 import type { LogWriter } from "../../../storage/events/log-writer.js";
 
 export interface NotificationHealthReading { freeBytes: number; walBytes: number; failedBackups: readonly string[]; leaseExpired: boolean }
@@ -121,25 +122,20 @@ export async function readNotificationHealth(input: { admission: RuntimeAdmissio
 function healthState(concern: z.infer<typeof StorageHealthConcernSchema>) {
   return concern === "backup" ? "failed" as const : "degraded" as const;
 }
-
 function healthActive(concern: z.infer<typeof StorageHealthConcernSchema>, reading: NotificationHealthReading, growing: boolean) {
   return concern === "disk-space" ? reading.freeBytes < 1024 ** 3 : concern === "wal-growth" ? growing : concern === "backup" ? reading.failedBackups.length > 0 : reading.leaseExpired;
 }
-
 function healthSources({ started, occurrence }: ReturnType<typeof healthOccurrence>, concern: z.infer<typeof StorageHealthConcernSchema>, reading: NotificationHealthReading, published: Set<string>) {
   if (concern === "backup") return reading.failedBackups.filter(file => !published.has(file));
   return started ? [String(occurrence)] : [];
 }
-
 function walSamples(prior: { samples: readonly { at: string; bytes: number }[] } | undefined, at: string, bytes: number) {
   return [...(prior?.samples ?? []), { at, bytes }].slice(-3);
 }
-
 function walGrowing(samples: { at: string; bytes: number }[]) {
   return samples.length === 3 && samples.every(sample => sample.bytes >= 256 * 1024 * 1024)
     && samples.every((sample, index) => index === 0 || sample.bytes > samples[index - 1].bytes && Date.parse(sample.at) - Date.parse(samples[index - 1].at) >= 60_000);
 }
-
 function healthOccurrence(previous: { occurrence: number; active: boolean; createdAt: string } | undefined, active: boolean, at: string) {
   const started = active && previous?.active !== true;
   return { started, createdAt: previous?.createdAt ?? at, occurrence: (previous?.occurrence ?? 0) + (started ? 1 : 0) };
@@ -149,7 +145,7 @@ type HealthInput = { database: AuthorityDatabase; clock: Clock; inbox: Notificat
 type HealthRecords = z.input<typeof NotificationHealthSchema>[];
 type HealthWorker = ReturnType<typeof prepareHealthWrite>;
 
-function prepareHealthWrite({ database, signal }: HealthInput) {
+function prepareHealthWrite({ database, signal }: HealthInput, closures: Set<unknown>) {
   const records = Promise.withResolvers<HealthRecords>();
   const controller = new AbortController();
   const cancelled = new Error("health-observation-stopped");
@@ -159,7 +155,10 @@ function prepareHealthWrite({ database, signal }: HealthInput) {
   const ready = Promise.withResolvers<void>();
   let unusedClosed = false;
   const result = database.dashboard.writeNotificationHealth(records.promise, controller.signal, () => { unusedClosed = true; }, ready.resolve)
-    .catch((error: unknown) => ({ error })).finally(retain);
+    .catch((error: unknown) => {
+      rememberUnprovedSourceClosure(closures, error);
+      return { error };
+    }).finally(retain);
   async function stopIdle() {
     controller.abort(cancelled);
     const outcome = await result;
@@ -206,7 +205,9 @@ function readWalObservation({ database, clock }: HealthInput) {
 export function createNotificationHealthObserver(input: HealthInput) {
   let publishedBackups = new Set<string>();
   let prepared: HealthWorker | undefined;
+  const closures = new Set<unknown>();
   return async (mode: "prepare" | "observe" = "observe") => {
+    assertSourceClosuresProved(closures);
     const { database, signal } = input;
     const stopped = () => signal?.aborted === true;
     if (stopped()) {
@@ -215,11 +216,11 @@ export function createNotificationHealthObserver(input: HealthInput) {
       return idle?.stopIdle();
     }
     if (mode === "prepare") {
-      prepared ??= prepareHealthWrite(input);
+      prepared ??= prepareHealthWrite(input, closures);
       return;
     }
     if (readWalObservation(input).fresh) return;
-    const worker = prepared ?? prepareHealthWrite(input);
+    const worker = prepared ?? prepareHealthWrite(input, closures);
     prepared = undefined;
     let reading: NotificationHealthReading;
     try { reading = await input.read(); }
@@ -231,6 +232,7 @@ export function createNotificationHealthObserver(input: HealthInput) {
     let advanced: HeartbeatSample | undefined;
     try {
       await worker.startup;
+      assertSourceClosuresProved(closures);
       if (stopped()) return worker.fail(worker.cancelled);
       const { priorWal, fresh } = readWalObservation(input);
       if (fresh) return worker.fail(worker.cancelled);
