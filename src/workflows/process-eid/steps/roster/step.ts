@@ -27,9 +27,16 @@ function build(author: WorkflowAuthor<typeof ProcessEidInput>) {
     edgeId: "process-eid-results", cardinality: "one", await: "terminal", join: "one",
     when: { kind: "is-true", of: { from: "node", nodeId: "read-roster", path: "hasRows" } },
     policy: { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "hidden-unless-failed" },
-  }, [roster, members], { bind: ({ outputs }) => ProcessEidResultsInput.parse(processEidResultTable({ roster: outputs["read-roster"], members: [...outputs.members] })), deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+  }, [roster, members], {
+    bind: ({ outputs }) => ProcessEidResultsInput.parse(processEidResultTable({ roster: outputs["read-roster"], members: [...outputs.members] })),
+    deriveChildItemId: (_input, identity) => identity.canonicalItemId,
+  });
   return { steps: [[group, [roster, members, workbook]]] as const,
-    result: author.result(ProcessEidResult, [roster, members, workbook], ({ outputs }) => ({ roster: outputs["read-roster"], members: [...outputs.members], ...(outputs["read-results"] === undefined ? {} : { workbook: outputs["read-results"].state === "done" ? outputs["read-results"].output : undefined }) })) };
+    result: author.result(ProcessEidResult, [roster, members, workbook], ({ outputs }) => ({
+      roster: outputs["read-roster"], members: [...outputs.members],
+      ...(outputs["read-results"] === undefined ? {} : { workbook: outputs["read-results"].state === "done" ? outputs["read-results"].output : undefined }),
+    })),
+  };
 }
 
 export const processEidRosterDefinition = defineStep({ group, build,

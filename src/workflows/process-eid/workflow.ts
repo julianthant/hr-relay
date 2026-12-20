@@ -12,7 +12,9 @@ export const processEidWorkflow = defineWorkflow({
   workbookReference: { id: PROCESS_EID_ROSTER_TYPE, keyFieldId: "transactionNumber", mode: "all", writableFields: [], optionalFields: ["fullName"] }, input: ProcessEidInput, canonicalInput: ProcessEidCanonicalInput,
   inputSubject: "none", surface: { shape: "operation" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
   role: defineWorkflowRole({ kind: "composition" }), capabilities: { review: false, editData: false },
-  scenarios: ["process-eid/roster"], identity: { matchKey: input => JSON.stringify(input.roster === undefined ? [] : [...input.roster.rows, ...input.roster.skipped].map(row => [row.sourceDigest, row.sheetId, row.rowId])) },
+  scenarios: ["process-eid/roster"],
+  identity: { matchKey: input => JSON.stringify(input.roster === undefined ? []
+    : [...input.roster.rows, ...input.roster.skipped].map(row => [row.sourceDigest, row.sheetId, row.rowId])) },
   presentation: { title: () => "Onboarding roster", subtitle: () => "Read-only employee ID lookup" },
   surfaces: { inputRun: { placeholder: "Enter roster after choosing saved worksheets",
     parser: { split: { kind: "whole-text" }, rules: [{ when: { kind: "otherwise" }, emit: "source" }] },

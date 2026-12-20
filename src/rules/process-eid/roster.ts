@@ -38,9 +38,15 @@ export function bindProcessEidRoster(bounds: readonly SchemaBoundCanonicalValue[
   const rows: z.input<typeof ProcessEidRoster>["rows"] = [], skipped: z.input<typeof ProcessEidRoster>["skipped"] = [];
   for (const [index, row] of captured.entries()) {
     const eid = text(row.values.eid), transactionNumber = text(row.values.transactionNumber).toUpperCase();
-    if (/^\d{5,}$/u.test(eid)) { skipped.push({ ...row.binding, reason: "assigned-id" }); continue; }
+    if (/^\d{5,}$/u.test(eid)) {
+      skipped.push({ ...row.binding, reason: "assigned-id" });
+      continue;
+    }
     if (!emptyEidMarker(eid)) throw new Error("Process EID roster has an unrecognized EID value");
-    if (!/^T\d{4,}$/u.test(transactionNumber)) { skipped.push({ ...row.binding, reason: "invalid-transaction" }); continue; }
+    if (!/^T\d{4,}$/u.test(transactionNumber)) {
+      skipped.push({ ...row.binding, reason: "invalid-transaction" });
+      continue;
+    }
     const livedName = text(row.values.livedName) || text(row.values.fullName), legalName = text(row.values.fullName);
     if (!livedName) throw new Error("Process EID roster transaction has no lived or legal name");
     rows.push({ ...row.binding, livedName, ...(legalName && legalName !== livedName ? { legalName } : {}), transactionNumber,

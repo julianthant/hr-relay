@@ -99,7 +99,9 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
   const execution = canonicalChildExecution(deps, database, path, { resolve, options: { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
     resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
       adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
-        publicationSource: () => { const source = resolve(run.envelope.workflow); assert.ok(source);
+        publicationSource: () => {
+          const source = resolve(run.envelope.workflow);
+          assert.ok(source);
           return { workflowId: source.id, workflowLabel: source.label, partitionDay: searchPartitionDay(new Date(run.envelope.enqueuedAt)) }; },
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
           readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) } });

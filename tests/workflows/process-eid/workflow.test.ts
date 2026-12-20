@@ -41,7 +41,8 @@ it("process-eid/mismatch — withholds mismatched names and rejects duplicate ro
 });
 
 it("propagates cancellation without a lookup outcome", async () => {
-  const controller = new AbortController(); controller.abort(new Error("cancelled"));
+  const controller = new AbortController();
+  controller.abort(new Error("cancelled"));
   await expect(verifyRowTask.impl.run({ input: processEidRow, ctx: processEidContext(controller.signal) })).rejects.toThrow(/cancelled/u);
 });
 
@@ -58,7 +59,9 @@ it("process-eid/transaction — refuses a different transaction even when its pe
 });
 
 it("publishes a separate result workbook with no ID for failed rows and preserves captured identities", async () => {
-  const matched = ProcessEidRowResult.parse(await matchEmployeeTask.impl.run({ input: matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup: processEidLookup }), ctx: processEidContext() }));
+  const matched = ProcessEidRowResult.parse(await matchEmployeeTask.impl.run({
+    input: matchEmployeeTask.contract.input.parse({ row: processEidRow, lookup: processEidLookup }), ctx: processEidContext(),
+  }));
   const { livedName: _lived, legalName: _legal, transactionNumber: _transaction, conflictRows: _conflicts, ...sourceRow } = processEidRow;
   const roster = ReadProcessEidRoster.output.parse({ rows: [{ ...processEidRow, sourceOrder: 2 }], skipped: [{ ...sourceRow, rowId: "earlier-skipped", sourceOrder: 1, reason: "assigned-id" }], hasRows: true });
   const members = ProcessEidResult.shape.members.parse([{ state: "done", runId: "00000000-0000-4000-8000-000000000001", itemId: "00000000-0000-4000-8000-000000000003", output: { ...matched, row: roster.rows[0] } }]);

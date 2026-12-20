@@ -22,7 +22,14 @@ const resolve = (id: string) => [parent, child, results].find(descriptor => desc
 async function fixture(ucpathName = "Jordan Sampleworker") {
   let reads = 0, failNext = false;
   const sessions = sessionFactoryHarness({ ucpath: () => ({ ...healthyUcpathDriver(),
-    async readTransactionEmployee() { reads++; if (failNext) { failNext = false; throw new Error("synthetic unavailable"); } return { ...processEidLookup, ucpathName }; },
+    async readTransactionEmployee() {
+      reads++;
+      if (failNext) {
+        failNext = false;
+        throw new Error("synthetic unavailable");
+      }
+      return { ...processEidLookup, ucpathName };
+    },
   }) });
   const f = await world.fixture(parent, sessions, resolve);
   const sheet = f.spreadsheet("Synthetic onboarding", "Onboarding", ["livedName", "transactionNumber", "eid"],
@@ -36,7 +43,9 @@ it("executes captured roster children and publishes a separate workbook without 
   const settled = await f.execute(run);
   const failures = f.database.authority.failures.listByRun(run.envelope.runId);
   assert.deepEqual(failures.map(failure => failure.summary), []);
-  assert.equal(settled.lifecycle.state, "terminal", JSON.stringify(f.database.authority.runs.listChildren(run.envelope.runId).map(row => ({ lifecycle: row.lifecycle, failures: f.database.authority.failures.listByRun(row.envelope.runId) }))));
+  assert.equal(settled.lifecycle.state, "terminal", JSON.stringify(f.database.authority.runs.listChildren(run.envelope.runId).map(row => ({
+    lifecycle: row.lifecycle, failures: f.database.authority.failures.listByRun(row.envelope.runId),
+  }))));
   const result = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
   assert.equal(result.members.length, 1);
   assert.equal(result.members[0].state, "done");
@@ -63,7 +72,11 @@ it("settles a name mismatch as a failed child without assigning its ID", async (
 it("retries a failed member through the kernel and preserves its captured row binding", async () => {
   let reads = 0;
   const sessions = sessionFactoryHarness({ ucpath: () => ({ ...healthyUcpathDriver(),
-    async readTransactionEmployee() { reads++; if (reads === 1) throw new Error("synthetic unavailable"); return processEidLookup; },
+    async readTransactionEmployee() {
+      reads++;
+      if (reads === 1) throw new Error("synthetic unavailable");
+      return processEidLookup;
+    },
   }) });
   const f = await world.fixture(child, sessions);
   const run = f.start(processEidRow, []);
@@ -94,9 +107,11 @@ it("publishes a new immutable results workbook after a member retry", async () =
   const f = await fixture();
   f.failNextRead();
   const run = f.start({ source: "roster" }, [f.sheet]);
-  await f.execute(run); await f.execute(run);
+  await f.execute(run);
+  await f.execute(run);
   const before = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
-  const member = f.database.authority.runs.listChildren(run.envelope.runId)[0]; assert.ok(member);
+  const member = f.database.authority.runs.listChildren(run.envelope.runId)[0];
+  assert.ok(member);
   f.clock.advanceWall(1);
   const retried = f.retry(member);
   assert.equal(retried.state, "applied");
@@ -105,7 +120,9 @@ it("publishes a new immutable results workbook after a member retry", async () =
   assert.deepEqual(f.database.authority.failures.listByRun(run.envelope.runId).map(failure => failure.summary), []);
   assert.ok(before.workbook);
   const after = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
-  assert.equal(after.members[0].state, "done", JSON.stringify(f.database.authority.runs.listChildren(run.envelope.runId).map(child => ({ workflow: child.envelope.workflow, failures: f.database.authority.failures.listByRun(child.envelope.runId) }))));
+  assert.equal(after.members[0].state, "done", JSON.stringify(f.database.authority.runs.listChildren(run.envelope.runId).map(child => ({
+    workflow: child.envelope.workflow, failures: f.database.authority.failures.listByRun(child.envelope.runId),
+  }))));
   assert.ok(after.workbook && before.workbook && "libraryId" in after.workbook && "libraryId" in before.workbook);
   assert.notEqual(after.workbook.libraryId, before.workbook.libraryId);
   assert.equal(f.database.authority.workbooks.read(before.workbook.libraryId)?.workbook.sheets[0].rows[1].cells[12].value, "");

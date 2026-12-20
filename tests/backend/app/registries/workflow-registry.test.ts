@@ -36,7 +36,8 @@ describe("workflow descriptor registry", () => {
   });
 
   it("preserves the public module identities and order", () => {
-    expect(WORKFLOW_MODULES).toEqual([personLookupModule, registeredModule(processEidWorkflow), separationsModule, onboardingModule, registeredModule(workStudyWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule, registeredModule(ucpathCheckWorkflow)]);
+    expect(WORKFLOW_MODULES).toEqual([personLookupModule, registeredModule(processEidWorkflow), separationsModule, onboardingModule,
+      registeredModule(workStudyWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule, registeredModule(ucpathCheckWorkflow)]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual(["person-lookup", "process-eid", "separations", "onboarding", "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "ucpath-check"]);
 
     for (const module of WORKFLOW_MODULES) {
