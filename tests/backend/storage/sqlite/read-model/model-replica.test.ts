@@ -92,3 +92,82 @@ it("keeps an opened run first after the authority moves under its render", async
   expect(JSON.parse(await opened)).toEqual({ id });
   expect(step()).toContain("notifications");
 });
+
+function recordedViews() {
+  const row = runRecordOf({ seed: 85 });
+  const { database, readTable, entries } = runViewSource([row]);
+  const host = createReadModel(message => replica.request(message));
+  const keys = ["queue-day:2026-09-09", "notification-list", `run-panel:${row.envelope.runId}`, "lifecycle", "notifications"] as const;
+  const replica = createModelReplica({ database, emit: host.publish,
+    queueView({ entities }) {
+      readTable("command_audits");
+      readTable("commands");
+      readTable("run_references");
+      readTable("auth_leases");
+      return { value: [entities.globals.slots, entities.globals.batches, entities.globals.application.admission, entries.length] };
+    },
+    notifications: { update: () => false, render(entities, _native, _history, { key }) {
+      if (key === "notifications") return entities.globals.notices;
+      readTable("worker_slots");
+      readTable("command_audits");
+      return [entities.runs.get(row.envelope.runId)?.run.version, entries.length];
+    } },
+    runView: { highWaterMark: () => 0, render() {
+      readTable("workbook_operations");
+      readTable("worker_slots");
+      readTable("commands");
+      readTable("command_audits");
+      readTable("runs");
+      return entries.length;
+    } },
+  });
+  const settle = () => {
+    for (let i = 0; i < 10; i++) if (!replica.step()) return;
+    throw new Error("recorded views did not settle");
+  };
+  const commit = (table: ChangeEntry["table"]) => {
+    entries.push({ table, op: "update", rowKey: ["fixture"], seq: 1,
+      keys: table === "runs" ? [`run:${row.envelope.runId}`] : [] });
+    settle();
+  };
+  const model = host.readModel;
+  const opens = keys.map(key => model.open(key, new AbortController().signal));
+  settle();
+  return { keys, model, commit, ready: Promise.all(opens) };
+}
+
+it.each([
+  ["Queue audit", 0, "command_audits"],
+  ["Queue worker slots", 0, "worker_slots"],
+  ["Queue admission", 0, "commands"],
+  ["Queue batch grouping", 0, "run_batches"],
+  ["Assistant start provenance", 0, "run_references"],
+  ["Queue Duo lease", 0, "auth_leases"],
+  ["notification linked run", 1, "runs"],
+  ["notification worker eligibility", 1, "worker_slots"],
+  ["notification journal", 1, "command_audits"],
+  ["panel workbook edit", 2, "workbook_operations"],
+  ["panel parked write audit", 2, "command_audits"],
+  ["panel retired worker", 2, "worker_slots"],
+  ["panel admission", 2, "commands"],
+  ["panel competing attempt or worker claim", 2, "runs"],
+] as const)("republishes %s on its input alone", async (_name, index, table) => {
+  const { keys, model, commit, ready } = recordedViews();
+  await ready;
+  const key = keys[index];
+  const before = model.body(key);
+  expect(before?.seq).toBe(0);
+  commit(table);
+  expect(model.body(key)?.seq).toBe(1);
+  expect(model.body(key)?.body).not.toEqual(before?.body);
+});
+
+it("preserves every cached body on an unread table commit", async () => {
+  const { keys, model, commit, ready } = recordedViews();
+  await ready;
+  const before = keys.map(key => model.body(key));
+  expect(before.every(body => body !== undefined)).toBe(true);
+  commit("assistant_conversations");
+  expect(model.position().seq).toBe(1);
+  expect(keys.map(key => model.body(key))).toEqual(before);
+});
