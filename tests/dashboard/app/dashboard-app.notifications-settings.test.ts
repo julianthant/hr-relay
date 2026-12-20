@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { notificationTargetRow } from "../../support/fixtures/dashboard/notification-target-row.js";
@@ -188,7 +189,9 @@ it("opens the current run when a refresh retains the same notification target", 
   const { panel, commands, held, refreshInbox } = await pendingRun();
   const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
   const row = notificationTargetRow({ kind: "run", runId, day: FIXTURE_DAY_WIRE.day }, false, undefined);
-  await act(async () => refreshInbox([{ ...row, revision: row.revision + 1 }]));
+  assert(row.kind === "notification");
+  const revision = RowRevisionSchema.parse(row.revision + 1);
+  await act(async () => refreshInbox([{ ...row, revision }]));
   await act(async () => held.resolve());
   assert.equal(new URLSearchParams(location.search).get("run"), runId);
   assert.equal(panel.isConnected, false);
