@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, it } from "vitest";
 import { builtinEnvironments } from "vitest/runtime";
-import { assistantProposalParts } from "../../../../src/backend/assistant/proposal-display.js";
+import { assistantProposalParts } from "../../../../src/backend/assistant/typed-proposals.js";
 import { AssistantReplyParts } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { SESSION_CHIP_STATE } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantProposalOperationSchema, AssistantReplyPartsSchema, AssistantSessionViewSchema,
