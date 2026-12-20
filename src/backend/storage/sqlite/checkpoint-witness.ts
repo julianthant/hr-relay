@@ -1,4 +1,3 @@
-import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema, checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
@@ -10,6 +9,7 @@ import { inspectRunDamage } from "./authority-run-damage.js";
 import { admittedDamage } from "./native-record-row.js";
 import { advanceRestoreFenceDigest } from "./restore-write-fences.js";
 
+type Database = Parameters<typeof inspectNativeAuthority>[0];
 type Row = Readonly<Record<string, unknown>>;
 type Proof = ReturnType<typeof advanceRestoreFenceDigest>;
 export type ReadDescriptors = () => readonly AnyWorkflowDescriptor[];
@@ -24,12 +24,12 @@ function projectedRow(row: Row, damaged?: ReadonlySet<string>) {
   return { ...row, payload_json: canonicalJsonStringify({ ...record, output }) };
 }
 
-function checkpointWitness(database: DatabaseSync, proof: Proof, damaged?: ReadonlySet<string>) {
+function checkpointWitness(database: Database, proof: Proof, damaged?: ReadonlySet<string>) {
   if (!proof.sections.some(section => section.name === "run_checkpoints")) return undefined;
   return advanceRestoreFenceDigest(database, checkpoints, proof, row => projectedRow(row, damaged)).digest;
 }
 
-export function signedDigests(database: DatabaseSync, proof = advanceRestoreFenceDigest(database, new Set())) {
+export function signedDigests(database: Database, proof = advanceRestoreFenceDigest(database, new Set())) {
   const checkpoints = checkpointWitness(database, proof);
   return { fences: proof.digest, ...(checkpoints && { checkpoints }) };
 }
@@ -44,7 +44,7 @@ function declaredOutput(row: Row, damaged: ReadonlySet<string>, descriptors: rea
   return { ...row, payload_json: canonicalJsonStringify({ ...record, output }) };
 }
 
-export function provesCheckpointMismatch(database: DatabaseSync, prior: { fences: string; checkpoints?: string | undefined },
+export function provesCheckpointMismatch(database: Database, prior: { fences: string; checkpoints?: string | undefined },
   descriptors: ReadDescriptors) {
   const checked = inspectRunDamage(database, () => inspectNativeAuthority(database));
   const damage = admittedDamage(database);

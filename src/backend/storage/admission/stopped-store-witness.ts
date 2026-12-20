@@ -199,9 +199,10 @@ function observeStore(db: Source, store: Store, pin: Head | undefined, input: {
 export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "restore", operationId?: string, descriptors?: ReadDescriptors) {
   const paths = files(store), path = join(store.stateRoot, "profiles", store.binding.profileId, "state.db");
   const pin = read(paths, "pin", Pin);
+  const previous = pin?.current ?? null;
   const observed = withReadonlyAuthoritySnapshot(path, db => observeStore(db, store, pin, { mode, operationId, descriptors }));
   if (!observed) {
-    if (!same(current(store, paths), pin?.current)) throw new StoreWitnessRefused("stale");
+    if (!same(current(store, paths), previous)) throw new StoreWitnessRefused("stale");
     return;
   }
   if (pin?.pending) return reconcile(store, paths, observed, pin);
@@ -213,8 +214,8 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
     if (mode === "stop") throw new StoreWitnessRefused("pin-missing");
     assertUnenrolled(paths);
   }
-  publish(paths, "pin", { current: pin?.current ?? null, pending: observed });
-  settle(paths, observed, pin?.current ?? null);
+  publish(paths, "pin", { current: previous, pending: observed });
+  settle(paths, observed, previous);
 }
 
 function upgradePrior(store: Store, paths: Files, source: UpgradeSource) {
