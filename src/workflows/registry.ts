@@ -1,3 +1,4 @@
+import { registration as compensation } from "./comp-update/index.js";
 import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
 import { registration as crmDocDownload } from "./crm-doc-download/index.js";
 import { registration as emergencyContact } from "./emergency-contact/index.js";
@@ -14,8 +15,8 @@ import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
 import { registration as workStudy } from "./work-study/index.js";
 
-/** Public standalone workflows, in dashboard order. */
 export const PUBLIC_WORKFLOWS = Object.freeze([
+  compensation,
   personLookup,
   separations,
   onboarding,
@@ -27,7 +28,6 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
 
-/** Workflows that run only as a parent's delegated children. */
 export const CHILD_ONLY_WORKFLOWS = Object.freeze([
   emergencyContactMember,
   i9Check,

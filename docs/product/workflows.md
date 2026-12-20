@@ -12,6 +12,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Onboarding | Pulls a new hire's onboarding record, finds them in UCPath and starts their I-9 | CRM, UCPath, I-9 Complete | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath and looks up who signed Section 2 | UCPath, I-9 Complete | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
+| Compensation Update | Verifies one active HDH job, ten weeks in STDT 3 and recent worked hours, then prepares a one-time pay increase | UCPath, New Kronos | In review |
 | CRM Document Download | Downloads the documents on an employee's onboarding record | CRM | Built |
 
 "Running" means I use it for real work today. "In review" means the workflow is built and on the

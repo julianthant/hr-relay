@@ -20,9 +20,10 @@ export function compensationTimecardWindows(start: string, end: string) {
 function dailyHours(raw: string): number {
   if (raw === "") return 0;
   const clock = /^(-?)(\d+):([0-5]\d)$/u.exec(raw);
-  if (clock !== null) return (clock[1] === "-" ? -1 : 1) * (Number(clock[2]) + Number(clock[3]) / 60);
-  if (!/^-?\d+(?:\.\d+)?$/u.test(raw)) throw new Error("Compensation timecard Daily hours are unreadable");
-  return Number(raw);
+  if (clock === null && !/^-?\d+(?:\.\d+)?$/u.test(raw)) throw new Error("Compensation timecard Daily hours are unreadable");
+  const hours = clock === null ? Number(raw) : (clock[1] === "-" ? -1 : 1) * (Number(clock[2]) + Number(clock[3]) / 60);
+  if (!Number.isFinite(hours)) throw new Error("Compensation timecard Daily hours are unreadable");
+  return hours;
 }
 
 export function foldCompensationTimecard(rows: readonly TimecardGridRow[], range: TimecardDateRange) {

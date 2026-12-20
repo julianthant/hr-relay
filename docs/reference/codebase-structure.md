@@ -125,11 +125,11 @@ src/
 │           ui,validation,workflow,workflows,write-safety}/
 ├── rules/{activity,commands,crm-doc-download,i9-check,identity,intake,kronos,matching,normalization,
 │          notifications,onboarding,preflight,redaction,runs,separations,sessions,spreadsheets,
-│          storage,time,ucpath,validation,work-study,workflow,write-safety}/
+│          comp-update,storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
-│              separations,ucpath-check,work-study}/
+│              comp-update,separations,ucpath-check,work-study}/
 └── cli.ts
 ```
 
@@ -360,6 +360,13 @@ Its `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the ar
 `worksheet-archives.collection` through the existing blocking documents sink. Shared run-bound
 reference reads live in `backend/workbooks/` and the `workbooks.library` provider; tasks accept
 lookup keys while the native run owner supplies the exact retained library and named version.
+
+`src/workflows/comp-update/` binds one employee ID to complete UCPath job history, recent New Kronos
+work history and an independent protected PayPath compensation transaction. Eligibility and timecard
+folds live in `src/rules/comp-update/`; UCPath's `driver/compensation-*.ts` owns source, form and receipt
+reads, and New Kronos's `driver/compensation-*.ts` owns bounded timecard reads and worked-date capture.
+The system contracts live in `src/models/systems/{ucpath,new-kronos}/`; the workflow mini-store plans
+and validates the final exact target and receipt.
 
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare

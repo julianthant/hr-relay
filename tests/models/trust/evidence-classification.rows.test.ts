@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "d3927ec6b18d942a4e4df9a65f4d8b59053ae7227844a9516febfe21791557e3";
+const EXPECTED_DIGEST = "4bbe9f8ba941a528d89164c8ee2891a89468554041146514ed276c3dcfe8cd42";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3714);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3969);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -108,4 +108,15 @@ it("scopes approval evidence to the composed workflow", () => {
   assert.deepEqual(classification(scope, "decision"), diagnostic);
   assert.deepEqual(classification(scope, "eid"), identifier);
   assert.deepEqual(classification(scope, "evidenceDigest"), ["direct-identifier", "drop"]);
+});
+
+it("drops every PayPath alert text that can identify an employee", () => {
+  for (const id of ["read-paypath-position", "stage-paypath-work-study", "submit-paypath-work-study"]) assert.deepEqual(classification(`task-output:ucpath/${id}`, "alertText"), ["direct-identifier", "drop"]);
+});
+
+it("keeps compensation rates and exact employee-record receipts private", () => {
+  for (const scope of ["workflow-result:comp-update", "task-output:workflow:comp-update/read-outcome"]) {
+    for (const path of ["target.oldRate", "target.newRate", "target.emplRecord", "target.positionNumber", "receipt.transactionId"]) assert.deepEqual(classification(scope, path), ["sensitive-hr", "drop"]);
+    assert.deepEqual(classification(scope, "receipt.expectedName"), identifier);
+  }
 });

@@ -20,6 +20,10 @@ it("does not infer worked hours from a pay code and refuses partial or unreadabl
   assert.throws(() => foldCompensationTimecard([row(1, { punchIn: "8:00 AM", daily: "?" }), row(2, {}), row(3, {})], range));
 });
 
+it.each(["9".repeat(400), `${"9".repeat(400)}:00`])("refuses nonfinite daily totals %s", daily => {
+  assert.throws(() => foldCompensationTimecard([row(1, { punchIn: "8:00 AM", daily }), row(2, {}), row(3, {})], range), /Daily hours are unreadable/u);
+});
+
 it("scans bounded inclusive windows from the most recent without gaps or overlap", () => {
   assert.deepEqual(compensationTimecardWindows("07/01/2026", "08/03/2026"), [{ start: "07/29/2026", end: "08/03/2026" }, { start: "07/01/2026", end: "07/28/2026" }]);
   assert.throws(() => compensationTimecardWindows("08/03/2026", "08/01/2026"));

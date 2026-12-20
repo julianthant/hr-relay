@@ -329,6 +329,22 @@ export async function searchPersonOrgOnPage(
   return result;
 }
 
+export async function readPersonOrgDetailForEid(assertCurrent: () => void, page: Page, eid: Eid) {
+  const port = createPlaywrightPersonOrgPage(assertCurrent, page, classifyPersonOrgSearchOutcome);
+  const found = await port.search({ kind: "by-eid", eid });
+  if (found.kind === "not-found") throw new Error("Person Org employee was not found");
+  if (found.kind === "detail") {
+    if (found.detail.observedEid !== eid) throw new Error("Person Org displayed subject differs");
+    return found.detail;
+  }
+  const rows = found.rows.filter(row => row.emplId === eid && row.businessUnit === SAN_DIEGO_BUSINESS_UNIT);
+  if (rows.length === 0) throw new Error("Person Org has no exact employee result");
+  const detail = await port.drill(rows[0].rowIndex);
+  assertCurrent();
+  if (detail.observedEid !== eid) throw new Error("Person Org displayed subject differs");
+  return detail;
+}
+
 export const UCPATH_PERSON_ORG_OPERATION_ELEMENTS: readonly ElementId[] = Object.freeze([
   UCPATH_PERSON_ORG_NAVIGATION_LINK,
   UCPATH_PERSON_ORG_EID_INPUT,

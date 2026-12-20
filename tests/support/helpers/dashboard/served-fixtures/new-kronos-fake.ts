@@ -1,4 +1,3 @@
-/** A deterministic New Kronos driver for scripted runs: one employee, one timecard whose punches are the given days, and no page. */
 import {
   NewKronosTimecardDriverSchema,
   NewKronosTimecardReadSchema,
@@ -10,7 +9,6 @@ import { EidSchema, IsoInstantSchema } from "../../../../../src/rules/identity/i
 
 const GRID_COLUMNS = ["Schedule", "In", "Out", "Transfer", "Pay code", "Amount", "Shift", "Daily", "Period", "Absence"] as const;
 
-/** `M/D/YYYY` or `MM/DD/YYYY` as the zero-padded spelling the timecard contracts take. */
 function padded(bound: string): string {
   const [month = "", day = "", year = ""] = bound.split("/");
   return `${month.padStart(2, "0")}/${day.padStart(2, "0")}/${year}`;
@@ -24,16 +22,15 @@ const dayNumber = (bound: string): number => {
 export function createDeterministicNewKronosDriver(input: Readonly<{
   employeeId: string;
   displayName: string;
-  /** Days (`MM/DD/YYYY`, chronological) the employee punched in the window. */
   punchDates: readonly string[];
   now: () => Date;
-  /** Called first in every operation, where a script parks the step. */
   hold: () => Promise<void>;
 }>): NewKronosTimecardDriver {
   const observedAt = () => IsoInstantSchema.parse(input.now().toISOString());
   const candidate = { displayName: input.displayName, employeeId: input.employeeId };
   return NewKronosTimecardDriverSchema.parse({
     system: "new-kronos",
+    async readCompensationWorkHistory() { throw new Error("This New Kronos fixture has no compensation history"); },
     async searchEmployee({ employeeId }: Readonly<{ employeeId: string }>) {
       await input.hold();
       if (employeeId !== input.employeeId) throw new Error(`the New Kronos fake holds ${input.employeeId}, not ${employeeId}`);
