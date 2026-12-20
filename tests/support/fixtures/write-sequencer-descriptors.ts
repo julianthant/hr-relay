@@ -120,18 +120,11 @@ export const writeFixtureDescriptorWithoutDryRunArm = buildDescriptor("receipt",
 });
 export function defineAuthoredDryRunDescriptor(): AnyWorkflowDescriptor {
   return defineWorkflowDescriptor({
+    ...descriptorMetadata({}, WriteFixtureCanonicalInput),
     id: WorkflowIdSchema.parse("authored-dry-run-fixture"),
-    version: 1,
     contractFingerprint: FingerprintSchema.parse("e".repeat(64)),
     code: "ad",
     label: "Authored Dry Run Fixture",
-    icon: "ShieldCheck",
-    category: "operations",
-    canonicalInput: WriteFixtureCanonicalInput,
-    inputSubject: "eid",
-    surface: { shape: "single" },
-    enqueue: "reject-active",
-    actions: STANDARD_WORKFLOW_ACTIONS,
     surfaces: {
       inputRun: {
         placeholder: "Enter an EID",
@@ -142,10 +135,7 @@ export function defineAuthoredDryRunDescriptor(): AnyWorkflowDescriptor {
         supportsDryRun: true,
       },
     },
-    details: [],
-    identity: { matchKey: (input) => `eid:${input.eid}` },
     presentation: { title: (input) => `Authored dry run ${input.eid}` },
-    scenarios: ["write-fixture/happy"],
     flow: flow(WriteFixtureInput)
       .transaction(WRITE_FIXTURE_NODE_ID, {
         dependsOn: [],
@@ -296,3 +286,15 @@ export function phasedWriteFixture(review: boolean | "unrelated" | "checkpoint" 
     .build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
   return { descriptor, commit };
 }
+
+export const approvedWriteDescriptor = defineWorkflowDescriptor({
+  ...descriptorMetadata({}, WriteFixtureCanonicalInput),
+  flow: flow(WriteFixtureInput)
+    .gate("approval", { dependsOn: [], label: "Release", result: z.strictObject({ approved: z.literal(true) }), resolvedBy: "operator" })
+    .transaction(WRITE_FIXTURE_NODE_ID, {
+      dependsOn: ["approval"],
+      prepare: { uses: WriteFixturePrepare, bind: ({ input }) => ({ eid: input.eid }) },
+      commit: { uses: WriteFixtureCommit, bind: ({ input }) => ({ eid: input.eid }) },
+      dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
+    }).build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }),
+});

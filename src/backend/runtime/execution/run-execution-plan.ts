@@ -55,20 +55,18 @@ function replayGate(p: Planning, node: Extract<RuntimeFlowNode, { kind: "gate" }
   const { deps, initial, envelope, runId } = p.context;
   const { outputs } = p.state;
   const { problems, plan, continuationSources } = p;
-  if (p.recheck !== undefined) authenticateRecheckGate(p.context, node, stored, {
-    fencedAt: p.recheck.fencedAt, scope: p.state.scopeFor(node.dependsOn),
-  });
   if ((stored.runId !== runId && !envelope.continuation?.gates.some(row => row.runId === stored.runId && row.nodeId === node.id))
     || String(stored.nodeId) !== String(node.id) || (deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "gate-result",
     id: canonicalJsonStringify([stored.runId, stored.gateId]) }, stored, stored.result.schemaHash, deriveSchemaHash(node.result,
     "output")) ?? stored.result.schemaHash) !== deriveSchemaHash(node.result, "output")) throw new Error(`gate "${node.id}" stored result binding changed`);
-  if (stored.runId !== runId) {
-    const source = continuationSources.find(row => row.envelope.runId === stored.runId);
-    if (source === undefined || canonicalJsonStringify(source.input.parsed) !== canonicalJsonStringify(initial.input.parsed)) {
-      problems.push(`Completed gate "${node.id}" has incompatible corrected input; continuation refused`);
-      return;
-    }
+  const source = stored.runId === runId ? initial : continuationSources.find(row => row.envelope.runId === stored.runId);
+  if (source === undefined || source !== initial && canonicalJsonStringify(source.input.parsed) !== canonicalJsonStringify(initial.input.parsed)) {
+    problems.push(`Completed gate "${node.id}" has incompatible corrected input; continuation refused`);
+    return;
   }
+  if (p.recheck !== undefined) authenticateRecheckGate(p.context, node, stored, { source,
+    fencedAt: p.recheck.fencedAt, scope: p.state.scopeFor(node.dependsOn),
+  });
   outputs[String(node.id)] = JsonValueSchema.parse(node.result.parse(stored.result.value));
   plan.set(String(node.id), { mode: "replay-gate", record: stored });
 }

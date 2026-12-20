@@ -167,12 +167,11 @@ function appliedGateCommand(connection: CommandConnection, command: z.infer<type
 
 function matchesGateApproval(connection: CommandConnection, gate: OperatorGateResultRecord): boolean {
   const command = getCommand(connection, gate.commandId);
-  if (command === undefined || !(command.family === "gate" && command.type === "resolve-gate"
-    || command.family === "run" && command.type === "resolve-workbook-reference-row")) return false;
+  if (command?.family !== "gate" || command.type !== "resolve-gate") return false;
   return command.commandId === gate.commandId && command.target.runId === gate.runId && command.target.gateId === gate.gateId
     && command.target.expectedVersion === gate.expectedVersion && command.requestedBy === gate.resolvedBy
     && appliedGateCommand(connection, command, gate)
-    && (command.type !== "resolve-gate" || canonicalJsonStringify(command.payload.result) === canonicalJsonStringify(gate.result));
+    && canonicalJsonStringify(command.payload.result) === canonicalJsonStringify(gate.result);
 }
 
 function readForNotice(connection: CommandConnection, commandId: string) {
