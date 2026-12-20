@@ -45,8 +45,16 @@ async function mount(environment: () => Promise<DashboardEnvironment>, history?:
     },
     assistantModelPreference: async () => ({ ...await fixture.assistantModelPreference!(), profileId: history.profileId }),
   }), environment, subscribeDay(input: Parameters<typeof fixture.subscribeDay>[0]) {
-    input.onDay(DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId !== FIXTURE_IDS.runningRun ? row : { ...row, actions: [...row.actions, { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: row.rowRevision, intent: "neutral", placement: ["footer"], icon: "pause" }] }) }));
-    serveNotificationList(input.rows, [NotificationWireSchema.parse({ kind: "notification", notificationId: "00000000-0000-4000-8000-000000000111", actorId: "local-operator", channel: "ping", count: 1, publicationId: "a".repeat(64), trigger: "failed", readState: "unread", state: "unread", severity: "error", title: "Synthetic notice", occurredAt: "2026-08-03T17:00:00Z", revision: 1, context: { state: "available", subject: "Synthetic subject", workflow: "Person Lookup" }, sourceEvent: { state: "available", kind: "run-failed" }, link: { kind: "run", runId: FIXTURE_IDS.runningRun } })]);
+    input.onDay(DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId !== FIXTURE_IDS.runningRun ? row : {
+      ...row, actions: [...row.actions, { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: row.rowRevision,
+        intent: "neutral", placement: ["footer"], icon: "pause" }],
+    }) }));
+    serveNotificationList(input.rows, [NotificationWireSchema.parse({ kind: "notification", notificationId: "00000000-0000-4000-8000-000000000111",
+      actorId: "local-operator", channel: "ping", count: 1, publicationId: "a".repeat(64), trigger: "failed", readState: "unread", state: "unread",
+      severity: "error", title: "Synthetic notice", occurredAt: "2026-08-03T17:00:00Z", revision: 1,
+      context: { state: "available", subject: "Synthetic subject", workflow: "Person Lookup" }, sourceEvent: { state: "available", kind: "run-failed" },
+      link: { kind: "run", runId: FIXTURE_IDS.runningRun },
+    })]);
     serveReadyNotificationStatus(input.rows);
     input.onState({ state: "live" });
     return streamingRunPanel(input, fixture);
@@ -143,7 +151,7 @@ it("keeps existing Assistant history navigable without creating, selecting or ed
     assert.ok(button("Rename chat Synthetic first chat").disabled);
     assert.ok(button("Delete chat Synthetic first chat").disabled);
     await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
-    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.ok(document.querySelector('[role="dialog"]') === null);
     await click(row);
     await vi.waitFor(() => assert.equal(document.querySelector(".hub-chat-title")?.textContent, "Synthetic first chat"));
     assert.deepEqual(await history.client.assistantHistory(), before);

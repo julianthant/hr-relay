@@ -22,7 +22,9 @@ export async function createAssistantHistory(client: HistoryClient, storage: Pic
 }
 export type AssistantHistory = Awaited<ReturnType<typeof createAssistantHistory>>;
 
-type HistoryResource = { authority: unknown; readOnlyReason?: string; state: 'ready'; store: AssistantHistory; preference: AssistantModelPreferenceView['preference'] } | { authority: unknown; readOnlyReason?: string; state: 'failed'; error: string };
+type HistoryResource =
+  | { authority: unknown; readOnlyReason?: string; state: 'ready'; store: AssistantHistory; preference: AssistantModelPreferenceView['preference'] }
+  | { authority: unknown; readOnlyReason?: string; state: 'failed'; error: string };
 const noSubscribe = () => () => {};
 const noNotice = () => '';
 

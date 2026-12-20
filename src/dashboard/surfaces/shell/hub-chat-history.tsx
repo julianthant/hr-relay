@@ -9,7 +9,8 @@ import type { HubShellProps } from "./hub-shell.js";
 
 const HISTORY_TABS = [{ value: "chats", label: "Chats" }, { value: "activity", label: "Activity" }] as const;
 
-const iconAction = (label: string, glyph: ReactNode, onClick: () => void, disabled = false) => <button disabled={disabled} tabIndex={0} className="hub-icon" type="button" aria-label={label} title={label} onClick={onClick}>{glyph}</button>;
+const iconAction = (label: string, glyph: ReactNode, onClick: () => void, disabled = false) =>
+  <button disabled={disabled} tabIndex={0} className="hub-icon" type="button" aria-label={label} title={label} onClick={onClick}>{glyph}</button>;
 
 function moveChatFocus(event: ReactKeyboardEvent<HTMLDivElement>): void {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || event.target instanceof HTMLInputElement) return;

@@ -105,7 +105,8 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const failure = row.parent === null && batchRetry === undefined && resource.failure?.decision?.type === "failed-retryable" ? resource.failure : undefined;
   const rerun = useMemo(() => failureRerun(failure, selection, onAction), [failure, selection, onAction]);
   const blocked = rerun === undefined ? failure?.failureId : undefined;
-  const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId), [steps, blocked, writable, rerun, failure?.failureId]);
+  const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId),
+    [steps, blocked, writable, rerun, failure?.failureId]);
   const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
     if (failure?.failureId === id) {
       if (option.send.via === "action" && option.send.actionKey === failure.retry?.key) rerun?.run();

@@ -156,5 +156,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const uncertain = memory.attempt?.state === "uncertain" ? memory.attempt : undefined, recheck = uncertain?.request;
   return { ...resource, ...reviewControls(memory, page, facts), ...reviewActions(memory, page, facts, () => scheduleReviewSave(client, memory)),
     approve, flush: () => flushReviewSave(client, memory),
-    check: binding?.scope.readOnlyReason !== undefined || recheck === undefined ? undefined : () => { void sendReviewCommand({ client, memory, request: recheck, captured: uncertain?.captured, check: true }); } };
+    check: binding?.scope.readOnlyReason !== undefined || recheck === undefined ? undefined : () => {
+      void sendReviewCommand({ client, memory, request: recheck, captured: uncertain?.captured, check: true });
+    } };
 }

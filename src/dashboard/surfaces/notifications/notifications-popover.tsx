@@ -140,7 +140,10 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
         <SegmentedChoice label="Show" hideLabel value={show} options={SHOW_OPTIONS} onChange={onShow} />
         <span className="notice-popover-actions">
           <HeadAction label="Mark all read" icon={<CheckCheck aria-hidden className={dsIcon.md} />} onClick={onReadAll} disabled={reason !== undefined || unread === 0} />
-          <HeadAction label="Clear all" icon={<Trash2 aria-hidden className={dsIcon.md} />} onClick={() => { setMoveFocus({ cleared: clearable.map(item => item.id) }); onClearAll(); }} disabled={reason !== undefined || clearable.length === 0} />
+          <HeadAction label="Clear all" icon={<Trash2 aria-hidden className={dsIcon.md} />} onClick={() => {
+            setMoveFocus({ cleared: clearable.map(item => item.id) });
+            onClearAll();
+          }} disabled={reason !== undefined || clearable.length === 0} />
         </span>
       </header>
       <div ref={scrollRef} className="notice-popover-scroll">

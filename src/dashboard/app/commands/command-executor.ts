@@ -16,14 +16,12 @@ export interface CommandExecutionScope {
   readonly dayRequest: object;
   readonly readOnlyReason?: string;
 }
-
 export type RetainedCommandRequest = DashboardCommandRequest | BulkRunCommandRequest;
 export type CommandExecutionReply = CommandResult | BulkRunCommandResponse | BulkRunCommandOutcome;
 export type CommandReadbackVerification =
   | { readonly state: "matched"; readonly evidence: unknown }
   | { readonly state: "mismatch"; readonly evidence: unknown }
   | { readonly state: "conflict"; readonly evidence: unknown };
-
 type OutcomeData = Readonly<{
   commandId: string;
   reply?: CommandExecutionReply;
@@ -44,7 +42,6 @@ export interface CommandExecutionOptions {
   readonly readback: (request: DashboardCommandRequest, reply: CommandResult | BulkRunCommandOutcome, scope: CommandExecutionScope) => Promise<CommandReadbackVerification>;
   readonly publish?: (outcome: CommandOutcome) => void;
 }
-
 export interface RetainedCommandAttempt {
   readonly request: RetainedCommandRequest;
   readonly body: string;
