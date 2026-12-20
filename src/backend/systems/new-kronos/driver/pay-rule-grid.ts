@@ -44,15 +44,39 @@ export function readGridRows(value: unknown) {
   return PayRuleReadSchema.shape.rows.parse(result);
 }
 
-export async function readPeopleGrid(visit: KronosVisit, root: Frame) {
-  visit.assertCurrent();
-  const grid = await ui.grid(root).evaluate(table => {
+export function observePeopleGrid(table: Element, button?: Element) {
+  function snapshot() {
     const texts = (scope: Element, selector: string) => Array.from(scope.querySelectorAll(selector), cell => cell.textContent?.trim() ?? "");
     return { count: table.getAttribute("aria-rowcount"), headings: texts(table, "[role='columnheader']"),
       rows: Array.from(table.querySelectorAll("[id^='row'][id$='payRuleGrid']"), row => ({
         id: row.id, cells: texts(row, "[role='gridcell']"),
       })) };
-  }, undefined, { timeout: CONTROL_TIMEOUT_MS });
+  }
+  const grid = snapshot();
+  if (!button) return { grid };
+  const approved = JSON.stringify(grid);
+  const controller = new AbortController();
+  const guard = { armed: false, stop() { controller.abort(); } };
+  window.addEventListener("click", event => {
+    if (!event.composedPath().includes(button)) return;
+    let allow = false;
+    try {
+      allow = guard.armed && event.isTrusted && table.isConnected
+        && document.querySelectorAll("#payRuleGrid").length === 1 && table.id === "payRuleGrid" && JSON.stringify(snapshot()) === approved;
+    } finally {
+      guard.armed = false;
+      if (!allow) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }
+  }, { capture: true, signal: controller.signal });
+  return { grid, guard };
+}
+
+export async function readPeopleGrid(visit: KronosVisit, root: Frame) {
+  visit.assertCurrent();
+  const { grid } = await ui.grid(root).evaluate(observePeopleGrid, undefined, { timeout: CONTROL_TIMEOUT_MS });
   visit.assertCurrent();
   return readGridRows(grid);
 }

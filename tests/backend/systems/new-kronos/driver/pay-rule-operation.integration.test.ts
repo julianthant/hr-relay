@@ -21,7 +21,7 @@ function capability(budget = 30_000) {
   return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => budget);
 }
 
-async function fixture(options: { fullPage?: boolean; selected?: number; employee?: string; addRow?: boolean } = {}) {
+async function fixture(options: { fullPage?: boolean; selected?: number; employee?: string; addRow?: boolean; originalDate?: string; changedDate?: string } = {}) {
   const page = await browser.newPage({ serviceWorkers: "block" });
   const stop = new AbortController();
   let visits = 0;
@@ -31,7 +31,9 @@ async function fixture(options: { fullPage?: boolean; selected?: number; employe
     if (url.pathname === "/wfd/home") return route.fulfill({ contentType: "text/html", body: searchForPeople(options.fullPage ?? false, options.selected ?? 1) });
     if (url.pathname !== "/managePeople") return route.abort();
     visits++;
-    return route.fulfill({ contentType: "text/html", body: peopleEditor(options.employee ?? target.emplId, options.addRow ?? false) });
+    return route.fulfill({ contentType: "text/html", body: peopleEditor(
+      options.employee ?? target.emplId, options.addRow ?? false, options.originalDate, options.changedDate,
+    ) });
   });
   await page.goto(`${origin}/wfd/home`);
   const driver = createNewKronosTimecardDriver(() => stop.signal.throwIfAborted(), page, systemClock);
@@ -63,6 +65,51 @@ describe("People editor through the New Kronos driver", () => {
   ])("refuses an unproved People subject %# before staging", async options => {
     const f = await fixture(options);
     await assert.rejects(f.driver.stagePayRule(target), options.failure);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it("refuses a different earlier date while preparing the election", async () => {
+    const f = await fixture({ changedDate: "6/30/2025" });
+    await assert.rejects(f.driver.stagePayRule(target), /disagree with the staged election/u);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it("accepts the captured original day with different padding", async () => {
+    const f = await fixture({ fullPage: true, originalDate: "3/9/2024", changedDate: "03/09/2024" });
+    assert.deepEqual(await f.driver.stagePayRule(target), target);
+    assert.equal(await f.saves(), 0);
+    await f.driver.savePayRule(target, capability());
+    assert.equal(await f.saves(), 1);
+  });
+
+  it("blocks a changed original date after preparation and consumes the staged edit", async () => {
+    const f = await fixture({ fullPage: true });
+    await f.driver.stagePayRule(target);
+    const date = f.page.locator("#originalDate");
+    await date.evaluate(node => { node.textContent = "7/2/2025"; });
+    await assert.rejects(f.driver.savePayRule(target, capability()), /disagree with the staged election/u);
+    await date.evaluate(node => { node.textContent = "7/1/2025"; });
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it.each(["", "7/1/2026"])("blocks a missing or conflicting original date %#", async value => {
+    const f = await fixture({ fullPage: true });
+    await f.driver.stagePayRule(target);
+    await f.page.locator("#originalDate").evaluate((node, date) => { node.textContent = date; }, value);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /missing or invalid|disagree with the staged election/u);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it("blocks original date drift during the Save gesture", async () => {
+    const f = await fixture({ fullPage: true });
+    await f.driver.stagePayRule(target);
+    await f.page.locator("#originalDate").evaluate(node => {
+      window.addEventListener("pointerdown", () => { node.textContent = "6/30/2025"; }, { once: true });
+    });
+    await assert.rejects(f.driver.savePayRule(target, capability()), /dispatch was not observed/u);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
     assert.equal(await f.saves(), 0);
   });
 

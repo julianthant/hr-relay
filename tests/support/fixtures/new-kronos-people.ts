@@ -19,7 +19,7 @@ export function searchForPeople(fullPage: boolean, selectedCount: number) {
     <iframe id="editor" width="960" height="600"></iframe>`;
 }
 
-export function peopleEditor(emplId: string, addRow: boolean) {
+export function peopleEditor(emplId: string, addRow: boolean, originalDate = "7/1/2025", changedDate?: string) {
   return `<!doctype html>
     <style>[role=gridcell] { display: inline-block; width: 96px; min-height: 24px; border: 1px solid; }</style>
     <div class="empName" title="Example, Alex ${emplId}">Example, Alex</div>
@@ -29,7 +29,7 @@ export function peopleEditor(emplId: string, addRow: boolean) {
       <span role="columnheader"></span><span role="columnheader"></span>
       <span class="renderer-grid-header" role="columnheader">Pay Rule</span><span role="columnheader">Effective Date</span>
       <div id="row0payRuleGrid"><div role="gridcell"></div><div role="gridcell"></div>
-        <div role="gridcell">SX-8-CT-30</div><div role="gridcell">7/1/2025</div>
+        <div role="gridcell">SX-8-CT-30</div><div role="gridcell" id="originalDate">${originalDate}</div>
       </div>
       <div id="row1payRuleGrid">
         <div role="gridcell"><button class="iconBtn" title="Add Row" onclick="code.style.display='inline-block'; this.hidden=true">+</button></div>
@@ -61,6 +61,7 @@ export function peopleEditor(emplId: string, addRow: boolean) {
         onclick="sessionStorage.saves=String(Number(sessionStorage.saves || 0)+1); sessionStorage.code=code.textContent; sessionStorage.date=dateCell.textContent; this.disabled=true">Save</button>
     </div>
     <script>
+      ${changedDate === undefined ? "" : `accept.addEventListener("click", () => { originalDate.textContent = ${JSON.stringify(changedDate)}; });`}
       if(sessionStorage.saves) {
         code.style.display='inline-block';
         code.textContent=sessionStorage.code;

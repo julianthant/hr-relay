@@ -119,8 +119,10 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 Pay rule changes reserve one employee and effective date, independent of the proposed code.
 A receipt must match the employee, date and complete elected rule before preview or reuse.
 An opposite election stops for review. Rerun cannot authorize a second Save for that date.
-The People editor must confirm the employee, current rule and proposed row. A receipt requires
-one matching code on that date after reopening People. The verifier opens it again independently.
+Preparation captures the original rule and its effective date before editing People. Preparation and
+commit check that same dated rule, the employee and the proposed row. The Save click requires the
+grid to remain unchanged. A receipt requires one matching code on the elected date after reopening
+People. The verifier opens it again independently.
 A lost response, missing saved row or conflicting verification leaves the write parked for review.
 A missing row after an attempted Save cannot independently prove absence. Only a positive readback can settle that write.
 
