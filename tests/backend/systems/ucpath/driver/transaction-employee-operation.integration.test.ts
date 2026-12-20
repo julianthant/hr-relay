@@ -29,3 +29,12 @@ it("propagates cancellation before browser navigation", async () => {
     expect(page.url()).toBe("about:blank");
   } finally { await page.close(); }
 });
+it("refuses a full 300-row search cap before opening even a unique displayed transaction", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml("grid", 300) }));
+    await expect(readTransactionEmployeeOnPage(() => {}, page, { transactionNumber: "T009000001" })).rejects.toThrow(/300-row cap/u);
+    expect(await page.locator("tr").count()).toBe(300);
+    expect(await page.getByText("T009000001", { exact: true }).count()).toBe(1);
+  } finally { await page.close(); }
+});

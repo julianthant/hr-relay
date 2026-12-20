@@ -42,7 +42,7 @@ import {
 } from "./transaction-search.js";
 
 const TRANSACTION_ID = /^T\d{6,}$/u;
-const SEARCH_CAP_REASON = "the SS Smart HR transaction search reached its 300-row cap";
+export const SEARCH_CAP_REASON = "the SS Smart HR transaction search reached its 300-row cap";
 export async function textOf(assertCurrent: () => void, locator: Locator): Promise<string> {
   assertCurrent();
   const isFormControl = await locator.evaluate(
