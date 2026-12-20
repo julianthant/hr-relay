@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
-import { PROFILE_ONBOARDING_STATE, ProfileLoginRequestSchema, ProfileOnboardingStateSchema, ProfileSignUpRequestSchema, PublicProfileStateSchema, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
+import { PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES, ProfileLoginRequestSchema, ProfileOnboardingStateSchema, ProfileSignUpRequestSchema, PublicProfileStateSchema, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { ProfileRuntimeStartFailedError, ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
 import { type ActiveProfileSession } from "../../../profiles/profile-session.js";
 import { ProfileBrowserRootRefusalError } from "../../../storage/admission/admission-identity.js";
@@ -11,14 +11,14 @@ import { wireError } from "../../../transports/http/routes/failure-status.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { docsDemoRefuses, type DashboardComposeInput } from "./runtime-contracts.js";
 import { composeDashboardRuntime } from "./runtime-startup.js";
-import type { ProfileContext, ResumeBinding } from "./profile-context.js";
+import type { OpeningRefusal, ProfileContext, ResumeBinding } from "./profile-context.js";
 const selectedPath = (request: Request): boolean => {
   const path = new URL(request.url).pathname;
   return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/") && path !== "/api/v1/environment") || path.startsWith("/events") || path.startsWith("/artifacts");
 };
 
 function guardedTransport(ctx: ProfileContext, result: ActiveProfileSession): NonNullable<DashboardComposeInput["applicationTransport"]> {
-  const { sessions, profileRuntime, machine, authenticatedSelection, debugEvents, publicFailure, demo } = ctx;
+  const { sessions, machine, authenticatedSelection, assertAdmitted, debugEvents, publicFailure, demo } = ctx;
   const guarded = new Hono<{ Variables: { requestActorId: ReturnType<ReturnType<typeof createSoloRequestIdentityCheckpoint>["identify"]> } }>();
   guarded.onError((error, c) => {
     const failure = publicFailure(error);
@@ -36,7 +36,7 @@ function guardedTransport(ctx: ProfileContext, result: ActiveProfileSession): No
       }
       await machine.machine.withDashboardRegistryProof(() => {
         if (sessions.transitioning || sessions.selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-        profileRuntime.storage.assertCurrent(selected.token);
+        assertAdmitted(request, selected);
       });
       if (sessions.transitioning || sessions.selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     } catch (error) {
@@ -66,10 +66,38 @@ export function activeMount(ctx: ProfileContext) {
         if (error instanceof RuntimeCustodyUncertainError || error instanceof ProfileSessionRefusedError || error instanceof ProfileBrowserRootRefusalError) throw error;
         throw new ProfileRuntimeStartFailedError({ cause: error });
       });
+    sessions.opening = Promise.resolve(undefined);
     sessions.selection = { sessionId: randomUUID(), token: result.token, profileId: result.profileId, epoch: result.epoch, runtime };
     return activeState(result.profileId, result.epoch);
   };
   return mountActive;
+}
+
+export function startupOpening(ctx: ProfileContext, mountActive: ReturnType<typeof activeMount>) {
+  const { sessions, machine, profileRuntime, clock, publicFailure } = ctx;
+  const open = async (): Promise<OpeningRefusal | undefined> => {
+    sessions.transitioning = true;
+    try {
+      const { installationId, activeProfileId, sessionGeneration } = machine.readProfileRegistry();
+      const result = profileRuntime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
+      if (result.state !== "active") {
+        const { code, busyCounts } = result;
+        return { status: PROFILE_WAIT_CODES.has(code) ? 409 : 200, body: PublicProfileStateSchema.parse({ state: "refused", code, busyCounts }) };
+      }
+      sessions.openedFrom = activeProfileId === null ? undefined : { installationId, profileId: activeProfileId, epoch: sessionGeneration };
+      await mountActive(result);
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      return publicFailure(error);
+    } finally { sessions.transitioning = false; }
+  };
+  return async (): Promise<OpeningRefusal | "opened" | "signed-out"> => {
+    await Promise.allSettled([sessions.resumeInFlight?.result]);
+    if (sessions.opening === undefined && !sessions.transitioning) sessions.opening = open();
+    const refused = await sessions.opening;
+    return refused ?? (sessions.selection === undefined ? "signed-out" : "opened");
+  };
 }
 
 type Mode = "signup" | "signin" | "resume";
@@ -107,6 +135,7 @@ async function beginSession(ctx: ProfileContext, request: Request, mode: Mode, a
 function activation(ctx: ProfileContext, mountActive: ReturnType<typeof activeMount>) {
   const { sessions, carries, profileRuntime } = ctx;
   const activate = async (request: Request, mode: "signup" | "signin" | "resume", expected?: ResumeBinding, login?: unknown): Promise<PublicProfileState> => {
+    await sessions.opening;
     if (sessions.transitioning || sessions.pending !== undefined) {
       const incumbent = sessions.selection ?? sessions.pending;
       const busyCounts = mode === "signin" && incumbent !== undefined && carries(request, incumbent.sessionId) ? profileRuntime.logout.busyCounts(incumbent.profileId) : undefined;

@@ -178,7 +178,7 @@ function stop(startup: Startup) {
   return startup.shutdown ??= stopSpawnedDashboard(startup.child?.pid);
 }
 
-async function waitForSignedOut(control: Control, startup: Startup, checkout: string) {
+async function waitForReady(control: Control, startup: Startup, checkout: string) {
   const { report } = control;
   await close(control);
   const log = join(mkdtempSync(join(tmpdir(), "relay-release-")), "dashboard.log");
@@ -197,7 +197,8 @@ async function waitForSignedOut(control: Control, startup: Startup, checkout: st
     if (pid !== undefined) {
       const response = await fetch(`${origin}/api/v1/profile/state`, { signal: AbortSignal.timeout(5000), redirect: "error" });
       const state: unknown = await response.json();
-      if (response.ok && PublicProfileStateSchema.safeParse(state).data?.state === "signed-out") return pid;
+      const started = PublicProfileStateSchema.safeParse(state).data?.state;
+      if (response.ok && (started === "active" || started === "signed-out")) return pid;
       throw new Error("The production listener did not return the expected ready state.");
     }
     await sleep(pollMs);
@@ -220,7 +221,7 @@ async function deployAndRestartDashboard(control: Control, { previous, ...target
     await probeProductionDashboard({
       checkout, origin, target, git: (...args) => git(checkout, ...args),
       stop: () => stop(startup),
-      waitForSignedOut: () => waitForSignedOut(control, startup, checkout),
+      waitForReady: () => waitForReady(control, startup, checkout),
       assertListener: pid => assertListener(startup, checkout, pid),
       ...(checkLookupSubject === undefined ? {} : { checkLookupSubject: () => {
         const { lock } = control;

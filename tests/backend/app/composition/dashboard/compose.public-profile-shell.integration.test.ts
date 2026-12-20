@@ -341,7 +341,7 @@ it("uses a real verifier and selected session credential, rejects foreign browse
     const bootstrap = await fetch(`${base}/api/v1/bootstrap`, { headers: { "x-relay-session": credential, origin: base } });
     assert.equal(bootstrap.status, 200);
     assert.equal(FrontendBootstrapWireSchema.parse(await bootstrap.json()).actor.label, "Fixture Operator");
-    assert.equal((await fetch(`${base}/api/v1/bootstrap`)).status, 401);
+    assert.equal((await fetch(`${base}/api/v1/bootstrap`)).status, 200);
     for (const path of ["/api/v1/bootstrap", "/events", "/artifacts/foreign"]) {
       assert.equal((await fetch(`${base}${path}`, { headers: { "x-relay-session": "relay-profile-session=foreign" } })).status, 401);
     }
