@@ -349,7 +349,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/workflow-kit/validation/` | Workflow roles, source paths, implementation bindings, scenario coverage, and the build manifest. |
 | `src/workflows/` | The backend registry imports workflow definitions and task modules from `registry.ts`. |
 | `src/workflows/separations/` | The registry imports the Separations workflow and task modules through `index.ts`. |
-| `src/workflows/kronos-pay-rule/` | Import the election and update workflow through `index.ts`. `src/rules/kronos/` owns election eligibility and saved-rule matching. `src/models/trust/evidence-classification/kronos-pay-rule.ts` covers pay rule data. Separations reference fields live with the other Separations rows in `evidence-classification/separations.ts`. |
+| `src/workflows/kronos-pay-rule/` | Import the election and update workflow through `index.ts`. `src/rules/kronos/` owns election eligibility and saved-rule matching. `src/models/trust/evidence-classification/kronos-pay-rule.ts` covers pay rule data. Separations reference fields live with the other Separations rows in `src/models/trust/evidence-classification/separations.ts`. |
 | `src/workflows/separations/steps/` | The Separations graph imports each step definition from its `<step>/step.ts` file. |
 
 ### Workflow ownership and imports

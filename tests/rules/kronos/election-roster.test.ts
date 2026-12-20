@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { encodeWorkbookReference } from "../../../src/models/processing/workbooks/read-reference.js";
 import { ELECTION_FIELDS, ELECTION_ROSTER_ID } from "../../../src/models/workflows/kronos-pay-rule/election.js";
-import { EidSchema } from "../../../src/rules/identity/ids.js";
+import { EidSchema, FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { readElectionRow } from "../../../src/rules/kronos/election-roster.js";
 
 const emplId = EidSchema.parse("10000001");
@@ -17,7 +17,7 @@ function source(values: Record<string, string | number | null> = {}, fields: rea
       rows: [{ key: emplId, state: "matched", matches: [{ sheetId: "sheet", rowId: "one",
         values: Object.fromEntries(Object.entries(cells).filter(([key]) => fields.includes(key))) }] }] },
   });
-  return { referenceDigest: "a".repeat(64), reference };
+  return { referenceDigest: FingerprintSchema.parse("a".repeat(64)), reference };
 }
 
 describe("retained overtime election roster", () => {
