@@ -48,7 +48,10 @@ export async function seedHistoricalProfile(machine: RuntimeAdmission, fields: F
       assert.equal(active.profileId, draft.profileId);
     }
     return draft;
-  } finally { await closeOnboarding(ctx); close(ctx); }
+  } finally {
+    await closeOnboarding(ctx);
+    close(ctx);
+  }
 }
 
 export async function fixturePerson(machine: RuntimeAdmission, session: ReturnType<typeof createProfileSession>, fields: Fields) {
