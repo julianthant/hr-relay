@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { taskId } from "../../../rules/identity/ids.js";
 import { probeVerdictSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { ContractFieldPathSchema, defineTaskContract } from "../../task/task-contract.js";
@@ -29,6 +29,7 @@ export const payRuleReadContract = Object.freeze({
 
 export const NewKronosMatchPayRule = defineTaskContract({
   ...payRuleReadContract,
+  input: ReviewedPayRuleSchema.safeExtend({ reuse: z.literal(true).optional() }),
   id: taskId("new-kronos/match-pay-rule"), title: "Check for an existing pay rule",
   scenarios: ["kronos-pay-rule/transaction", "kronos-pay-rule/already-set"],
 });

@@ -90,9 +90,9 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
     configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, activatedAt: snapshot.capturedAt });
   const library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
   const runWorkbooks = createRunWorkbookService({ database, clock });
-  const writeSequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
+  const writeSequencer = { ...createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
     sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
-    operator: "local-operator", log: h.deps.log });
+    operator: "local-operator", log: h.deps.log }) };
   const deps: RunExecutorDependencies = { ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }), writeSequencer,
     ...(artifacts === undefined ? {} : { artifacts }) };
   const execution = canonicalChildExecution(deps, database, path, { resolve, options: { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
@@ -101,7 +101,7 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
           read: command => runWorkbooks.read(run, command),
           readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) } });
-  return { database, clock, execution, h, descriptor, resolve, stateRoot, library };
+  return { database, clock, execution, h, descriptor, resolve, stateRoot, library, writeSequencer };
 }
 
 export function createReferenceCheckWriteWorld() {
@@ -125,6 +125,6 @@ export function createReferenceCheckWriteWorld() {
       assert.ok(settled);
       return settled;
     };
-    return { database, clock, stateRoot, start, execute, spreadsheet, ...reviewActions(prepared) };
+    return { database, clock, stateRoot, start, execute, spreadsheet, writeSequencer: prepared.writeSequencer, lifecycle: execution.lifecycle, ...reviewActions(prepared) };
   } };
 }

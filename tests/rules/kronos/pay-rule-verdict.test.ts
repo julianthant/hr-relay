@@ -67,6 +67,15 @@ describe("New Kronos pay rule proof", () => {
     assert.equal(payRuleVerdict(reviewed, PayRuleReadSchema.parse(read)).state, "unknown");
   });
 
+  it("requires the elected row in both reads for reuse but accepts its addition after Save", () => {
+    const current = PayRuleReadSchema.parse({ ...read, rows: [previous, saved] });
+    assert.equal(payRuleVerdict(target, current, true).state, "unknown");
+    assert.equal(payRuleVerdict(target, current).state, "present");
+    const reviewed = { ...target, historyDigest: payRuleHistoryDigest(target, [saved, previous]) };
+    assert.equal(payRuleVerdict(reviewed, current, true).state, "present");
+    assert.equal(payRuleVerdict(reviewed, PayRuleReadSchema.parse(read), true).state, "unknown");
+  });
+
   it("rejects empty or malformed reads", () => {
     assert.throws(() => PayRuleReadSchema.parse({ ...read, rows: [] }));
     assert.throws(() => PayRuleReadSchema.parse({ ...read, rows: [{ code: "", effectiveDate: "2026-07-01" }] }));

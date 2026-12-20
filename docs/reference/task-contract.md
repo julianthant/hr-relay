@@ -338,6 +338,8 @@ the body column offsets. Unrecognized pay codes remain in `unclassifiedPayCodes`
 The transaction binds that digest to preparation, Save and both read contracts.
 `new-kronos/match-pay-rule` and `new-kronos/verify-pay-rule` open People from a fresh search.
 They check the employee in the editor and compare the full dated rule list with the election.
+For receipt reuse, the match task requires the elected row in both the current history and the
+fresh probe. Save verification and recovery compare the new row with the pre-Save history.
 `new-kronos/stage-pay-rule` fills one empty row and reads the code and effective date back.
 `new-kronos/save-pay-rule` checks the staged values and employee again, then uses the write
 sequencer's capability for one Save. Both the receipt and the independent verifier require the

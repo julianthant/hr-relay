@@ -12,7 +12,13 @@ export function payRuleHistoryDigest(target: PayRuleTarget, rows: PayRuleRead["r
   return FingerprintSchema.parse(sha256Hex(canonicalJsonStringify({ emplId, effectiveDate, currentPayRule, newPayRule, history })));
 }
 
-export function payRuleVerdict(target: ReviewedPayRule, read: PayRuleRead): PayRuleVerdict {
+function matchesHistory(target: ReviewedPayRule, rows: PayRuleRead["rows"], history: PayRuleRead["rows"], reuse: boolean) {
+  if (reuse) return target.historyDigest === payRuleHistoryDigest(target, rows);
+  return target.historyDigest === payRuleHistoryDigest(target, history)
+    || (rows.length === history.length + 1 && target.historyDigest === payRuleHistoryDigest(target, rows));
+}
+
+export function payRuleVerdict(target: ReviewedPayRule, read: PayRuleRead, reuse = false): PayRuleVerdict {
   const { emplId, observedAt, rows } = read;
   const { effectiveDate, currentPayRule, newPayRule } = target;
   const unknown = (reason: string) => PayRuleVerdictSchema.parse({ state: "unknown", reason, observedAt });
@@ -30,8 +36,7 @@ export function payRuleVerdict(target: ReviewedPayRule, read: PayRuleRead): PayR
     || new Set(history.map(row => row.effectiveDate)).size !== history.length) {
     return unknown("The current pay rule or its effective date disagrees with the roster");
   }
-  if (target.historyDigest !== payRuleHistoryDigest(target, history)
-    && !(dated.length === 1 && target.historyDigest === payRuleHistoryDigest(target, rows))) {
+  if (!matchesHistory(target, rows, history, reuse)) {
     return unknown("The original People history changed. Review the dated rows before resolving this write.");
   }
   if (dated[0] !== undefined) {

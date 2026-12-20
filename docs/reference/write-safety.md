@@ -120,7 +120,10 @@ Pay rule changes reserve one employee and effective date, independent of the pro
 A receipt must match the employee, date and complete elected rule before preview or reuse.
 An opposite election stops for review. Rerun cannot authorize a second Save for that date.
 The transaction replays a checkpoint owned by the run or its authenticated continuation.
-A separately scheduled run with a matching durable receipt records its own already-present
+A new run or a retry without a continuation must verify a saved or previously observed rule
+in People before reporting it as already set, including during preview. The probe must confirm
+one row for the same employee, date and elected rule. Missing, conflicting or unverified rows
+stop reuse without reopening the write. A successful new run records its own already-present
 settlement. The original Save or successful recovery retains its committed settlement.
 Before the transaction, a People read checkpoints a digest of the employee, election and complete
 dated grid. The probe and preparation check that digest. A live probe must find the existing election

@@ -1,5 +1,6 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
+import { ReviewedPayRuleSchema } from "../../../../models/ui/new-kronos-pay-rule.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
 import type { TaskId } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
@@ -102,23 +103,34 @@ async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, i
   return verdict;
 }
 
-async function requireHistoricalContactPresent(
+function needsRetainedEffectProbe({ context, commitContract, durable }: RetainedProbeInput) {
+  if (durable.status === "observed-present") return commitContract.id === "new-kronos/save-pay-rule";
+  return durable.status === "committed" && durable.runId !== context.run.envelope.runId
+    && (commitContract.id === "new-kronos/save-pay-rule" || commitContract.id === "ucpath/save-emergency-contact");
+}
+
+async function requireRetainedEffectPresent(
   deps: ProbeReadDeps,
   services: ProbeServices,
   input: RetainedProbeInput,
 ): Promise<void> {
   const { context, commitContract, durable } = input;
-  if (commitContract.id !== "ucpath/save-emergency-contact" || durable.status !== "committed"
-    || durable.runId === context.run.envelope.runId) return;
+  if (!needsRetainedEffectProbe(input)) return;
   if (context.previewBinding !== undefined && context.previewBinding.samples.length > 0) {
     throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Preview samples cannot confirm an earlier Save.");
   }
+  const commitInput = commitContract.id === "new-kronos/save-pay-rule"
+    ? { ...ReviewedPayRuleSchema.parse(input.commitInput), reuse: true } : input.commitInput;
   const verdict = await readPrewriteProbe(deps, services, {
-    ...input, keyDigest: durable.idempotencyKeyDigest,
-    businessKeyDigest: durable.occurrence?.businessKeyDigest ?? durable.idempotencyKeyDigest,
+    ...input, commitInput, keyDigest: durable.idempotencyKeyDigest,
+    businessKeyDigest: (durable.status === "committed" ? durable.occurrence?.businessKeyDigest : undefined) ?? durable.idempotencyKeyDigest,
     role: "reuse-probe",
   });
   if (verdict.state === "absent") {
+    if (commitContract.id === "new-kronos/save-pay-rule") {
+      throw new TaskError(commitContract.id, "unexpected-page-state",
+        "People no longer shows the elected pay rule. Review the dated assignments without repeating Save.");
+    }
     throw new TaskError(commitContract.id, "WRITE_COMMITTED_EFFECT_ABSENT", ERROR_CATALOG.WRITE_COMMITTED_EFFECT_ABSENT.text);
   }
   if (commitContract.writeSafety.matchesRetainedProof !== undefined) {
@@ -173,7 +185,7 @@ export function createTransactionProbe(deps: ProbeReadDeps, services: ProbeServi
   return {
     runLiveProbe: (input: LiveProbeInput) => runLiveProbe(deps, services, input),
     readPrewriteProbe: (input: PrewriteProbeInput) => readPrewriteProbe(deps, services, input),
-    requireHistoricalContactPresent: (input: RetainedProbeInput) => requireHistoricalContactPresent(deps, services, input),
+    requireRetainedEffectPresent: (input: RetainedProbeInput) => requireRetainedEffectPresent(deps, services, input),
     requireFreshI9ReuseProof: (input: RetainedProbeInput) => requireFreshI9ReuseProof(deps, services, input),
   };
 }

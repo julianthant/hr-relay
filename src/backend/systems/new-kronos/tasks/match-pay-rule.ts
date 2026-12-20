@@ -6,7 +6,8 @@ import { newKronosDriver } from "../driver-declaration.js";
 export const matchPayRuleTask = defineTask(newKronosDriver, NewKronosMatchPayRule, {
   sessions: [{ system: "new-kronos", access: "read", session: "reuse-worker" }],
   async run({ input, ctx }) {
-    const verdict = payRuleVerdict(input, await ctx.driver.readPayRules(input));
+    const { reuse, ...target } = input;
+    const verdict = payRuleVerdict(target, await ctx.driver.readPayRules(target), reuse);
     ctx.recordData({ direction: "read", field: "state", value: verdict.state });
     return verdict;
   },
