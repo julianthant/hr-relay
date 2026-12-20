@@ -22,6 +22,6 @@ it("exposes Dry Run and four distinct nonrepeatable actions with independent ver
   const actions = descriptorRuntimeNodes(descriptor).filter(node => node.kind === "transaction");
   expect(actions.map(node => node.commit.uses.id)).toEqual(["ucpath/save-sct-draft", "ucpath/create-sct-redistribution", "ucpath/save-sct-validation", "ucpath/submit-sct"]);
   for (const action of actions) {
-    expect(action.commit.uses.writeSafety).toMatchObject({ completion: { kind: "save-verify" }, idempotency: { repeat: "forbidden", recoveryAbsence: { kind: "operator-only" } } });
+    expect(action.commit.uses.writeSafety).toMatchObject({ completion: { kind: "save-verify" }, idempotency: { repeat: "forbidden", recoveryAbsence: { kind: "unprovable" } } });
   }
 });

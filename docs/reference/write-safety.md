@@ -89,10 +89,10 @@ Natural keys remain private authority data. Public projections use digest refere
 | --- | --- | --- | --- | --- |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
-| `ucpath/save-sct-draft` | `ucpath:sct\|<emplId>\|<positionNumber>\|<effectiveDate>\|draft` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `operator-only` |
-| `ucpath/create-sct-redistribution` | `ucpath:sct\|<draftId>\|run` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `operator-only` |
-| `ucpath/save-sct-validation` | `ucpath:sct\|<draftId>\|validate` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `operator-only` |
-| `ucpath/submit-sct` | `ucpath:sct\|<draftId>\|submit` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `operator-only` |
+| `ucpath/save-sct-draft` | `ucpath:sct\|<emplId>\|<positionNumber>\|<effectiveDate>\|draft` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/create-sct-redistribution` | `ucpath:sct\|<draftId>\|run` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/save-sct-validation` | `ucpath:sct\|<draftId>\|validate` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/submit-sct` | `ucpath:sct\|<draftId>\|submit` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
@@ -103,7 +103,8 @@ Natural keys remain private authority data. Public projections use digest refere
 
 Salary Cost Transfer forbids repeat writes. Its production probe returns unknown because the
 staged employee and the exact draft cannot be independently verified. A blank form cannot
-prove absence. A recheck after the first action cannot replay earlier transaction nodes.
+prove absence. Relay refuses the Not saved command for all four actions and keeps an empty
+recheck parked. A recheck after the first action cannot replay earlier transaction nodes.
 The run can fail while its intent stays parked. The operator must inspect the draft and its
 approval in UCPath before taking any further action. A validation error, including service
 error (31001,94), never authorizes another click.

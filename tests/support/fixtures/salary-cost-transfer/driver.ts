@@ -6,6 +6,7 @@ import type { UcpathStoreDriver } from "../../../../src/models/ui/ucpath-driver.
 import { UcpathJobSummarySchema } from "../../../../src/models/ui/ucpath-job-summary.js";
 import { SCT_DISPLAYED_NAME, SCT_STAGED_STATE, SctProof, type SctTarget } from "../../../../src/models/ui/ucpath-salary-cost-transfer.js";
 import { SctVerdict } from "../../../../src/models/ui/ucpath-salary-cost-transfer-driver.js";
+import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { sctIdempotencyKey, sctTargetDigest } from "../../../../src/rules/salary-cost-transfer/plan.js";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mutation-capability.js";
@@ -24,15 +25,20 @@ function saved(target: Target) {
     case "submit": return SctProof.parse({ ...target, transactionId: "SCT900001", status: "Submitted", approval: "Pending", observedAt });
   }
 }
-export function sctDriver(options: { lost?: Target["phase"]; wrongPerson?: boolean; wrongRecord?: boolean; mismatch?: boolean; serviceError?: "validate" | "submit"; unknown?: boolean } = {}) {
+export function sctDriver(options: { lost?: Target["phase"]; emptyRecheck?: boolean; rowDrift?: boolean;
+  wrongPerson?: boolean; wrongRecord?: boolean; mismatch?: boolean; serviceError?: "validate" | "submit"; unknown?: boolean } = {}) {
   const events: string[] = [];
   const savedActions = new Map<string, z.output<typeof SctProof>>();
+  let firstRead = true;
   let staged: string | undefined;
   const driver: UcpathStoreDriver = {
     ...createDeterministicUcpathPersonOrgDriver(undefined, { state: "read", summary }),
     async readSalaryCostTransferPayroll() {
       events.push("payroll");
-      return { ...payrollExample, rows: [...payrollExample.rows, { ...payrollExample.rows[0], rowId: "9", payEndDate: "10/10/2026" }],
+      const snapshotTime = firstRead ? observedAt : IsoInstantSchema.parse("2026-11-24T18:00:15.000Z");
+      const payEndDate = !firstRead && options.rowDrift ? "10/24/2026" : "10/10/2026";
+      firstRead = false;
+      return { ...payrollExample, observedAt: snapshotTime, rows: [...payrollExample.rows, { ...payrollExample.rows[0], rowId: "9", payEndDate }],
         emplRecord: options.wrongRecord ? "9" : "0" };
     },
     async readSalaryCostTransferSubject() { return options.wrongPerson ? "Sample, Different" : displayedName; },
@@ -50,7 +56,7 @@ export function sctDriver(options: { lost?: Target["phase"]; wrongPerson?: boole
       const proof = savedActions.get(key);
       events.push("probe-" + target.phase);
       if (options.unknown) return { state: "unknown", reason: "No verified draft search", observedAt };
-      if (proof) return SctVerdict.parse({ state: "present", proof: options.mismatch ? { ...proof, draftId: "SCT900002" } : proof });
+      if (proof && !options.emptyRecheck) return SctVerdict.parse({ state: "present", proof: options.mismatch ? { ...proof, draftId: "SCT900002" } : proof });
       return SctVerdict.parse({ state: "absent", evidence: { idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key),
         source: SCT_DISPLAYED_NAME, sourceState: SCT_STAGED_STATE, observedAt, queryDigest: sctTargetDigest(target),
         evidenceRef: "observation:00000000-0000-4000-8000-000000000000" } });

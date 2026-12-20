@@ -38,13 +38,17 @@ export function sctIdempotencyKey(target: z.output<typeof SctTarget>) {
   return target.phase === "draft" ? ["ucpath:sct", request.emplId, request.positionNumber, request.effectiveDate, "draft"].join("|")
     : ["ucpath:sct", sctDraftIdOf(target), target.phase].join("|");
 }
-function precedingReceipt(proof: z.output<typeof SctProof>) {
-  return proof.phase === "draft" ? proof.selection : proof.phase === "run" ? proof.draft : proof.phase === "validate" ? proof.run : proof.validation;
+function protectedInput(value: z.output<typeof SctTarget> | z.output<typeof SctProof>) {
+  if (value.phase === "draft") {
+    const { observedAt: _observedAt, ...payroll } = value.selection.payroll;
+    return { ...value.selection, payroll };
+  }
+  return value.phase === "run" ? value.draft : value.phase === "validate" ? value.run : value.validation;
 }
 export function assertSctProofTarget(target: z.output<typeof SctTarget>, proof: z.output<typeof SctProof>) {
-  const expected = target.phase === "draft" ? target.selection : target.phase === "run" ? target.draft : target.phase === "validate" ? target.run : target.validation;
-  const actual = precedingReceipt(proof);
-  if (target.phase !== proof.phase || canonicalJsonStringify(expected) !== canonicalJsonStringify(actual)) throw new Error("SCT_RECEIPT_MISMATCH: receipt identifies a different protected target");
+  if (target.phase !== proof.phase || canonicalJsonStringify(protectedInput(target)) !== canonicalJsonStringify(protectedInput(proof))) {
+    throw new Error("SCT_RECEIPT_MISMATCH: receipt identifies a different protected target");
+  }
   if (proof.phase === "run") validateSctGroups(proof.groups, proof.draft.selection.selectedRows);
   if (proof.phase === "validate" && target.phase === "validate") {
     const choices = target.run.groups.map(({ groupId }) => ({ groupId, label: "Apply Work-study" }));

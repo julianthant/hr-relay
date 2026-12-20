@@ -43,8 +43,19 @@ it("salary-cost-transfer/submitted — protects each phase and verifies Pending 
   expect(result.result).toEqual({ state: "submitted", transactionId: "SCT900001", approval: "Pending" });
   expect(result.intents).toHaveLength(4);
   const again = await f.run();
+  expect(f.events.filter(event => event === "payroll")).toHaveLength(2);
+  expect(again.failures).toEqual([]);
   expect(again.result).toEqual(result.result);
   expect(f.events.filter(e => e.startsWith("commit-"))).toEqual(["commit-draft", "commit-run", "commit-validate", "commit-submit"]);
+});
+it("refuses a changed payroll row before reusing the prior draft for Run", async () => {
+  const f = await fixture({ rowDrift: true });
+  expect((await f.run()).failures).toEqual([]);
+  const before = f.events.length;
+  const again = await f.run();
+  expect(again.settled.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+  expect(again.failures.join(" ")).toContain("SCT_RECEIPT_MISMATCH");
+  expect(f.events.slice(before)).toEqual(["payroll"]);
 });
 it.each(["draft", "run", "validate", "submit"] as const)("parks a lost %s response without a second action", async lost => {
   const f = await fixture({ lost });
@@ -52,6 +63,11 @@ it.each(["draft", "run", "validate", "submit"] as const)("parks a lost %s respon
   expect(result.settled.lifecycle.state).toBe("parked-write");
   expect(f.events.filter(e => e === "commit-" + lost)).toHaveLength(1);
   expect(result.intents.filter(i => i.status === "parked")).toHaveLength(1);
+  const held = resolveWrite(f.h.database, f.h.clock, result.settled, "resolve-write-absent");
+  assert.ok(held.state === "rejected" && held.code === "policy-refused");
+  expect(held.message).toContain("empty search");
+  expect(f.h.current(result.settled)).toEqual(result.settled);
+  expect(f.h.database.authority.writeIntents.listByRun(result.settled.envelope.runId)).toEqual(result.intents);
   await expect(f.run()).rejects.toThrow(/active-run-exists/u);
 });
 it.each(["wrongPerson", "wrongRecord"] as const)("refuses %s before Save", async key => {
@@ -73,7 +89,7 @@ it("cancels before acquiring the payroll session", async () => {
   expect(f.h.current(pending).lifecycle).toMatchObject({ state: "terminal", outcome: "cancelled" });
   expect(f.events).toEqual([]);
 });
-function requestRecheck(database: AuthorityDatabase, clock: Clock, parked: RunRecord) {
+function resolveWrite(database: AuthorityDatabase, clock: Clock, parked: RunRecord, type: "recheck-write" | "resolve-write-absent") {
   assert.ok(parked.lifecycle.state === "parked-write");
   const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
   assert.ok(intent?.status === "parked");
@@ -86,32 +102,47 @@ function requestRecheck(database: AuthorityDatabase, clock: Clock, parked: RunRe
     writeResolution: createWriteResolutionExecutor({ ids, descriptors,
       continuation: testRunContinuation(database, clock) }),
   });
-  const result = kernel.execute({
+  return kernel.execute({
     commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator",
-    source: "dashboard", family: "run", type: "recheck-write",
+    source: "dashboard", family: "run", type,
     target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
       intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
     payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest },
   });
-  assert.equal(result.state, "applied");
 }
 
 it("rechecks an interrupted Save against the saved draft without repeating it", async () => {
   const f = await fixture({ lost: "draft" });
   const { settled } = await f.run();
-  requestRecheck(f.h.database, f.h.clock, settled);
+  expect(resolveWrite(f.h.database, f.h.clock, settled, "recheck-write").state).toBe("applied");
   const recovered = await f.h.execute(settled);
   expect(recovered.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
   expect(f.events.filter(e => e.startsWith("commit-"))).toEqual(["commit-draft", "commit-run", "commit-validate", "commit-submit"]);
 });
 
-it("retains an uncertain Submit when recovery cannot replay the earlier writes", async () => {
-  const f = await fixture({ lost: "submit" });
+it("holds a lost Save after an empty recheck without admitting another action", async () => {
+  const f = await fixture({ lost: "draft", emptyRecheck: true });
+  const { settled, intents } = await f.run();
+  expect(resolveWrite(f.h.database, f.h.clock, settled, "recheck-write").state).toBe("applied");
+  const held = await f.h.execute(settled);
+  expect(held.lifecycle.state).toBe("parked-write");
+  const parked = intents.find(intent => intent.status === "parked");
+  assert.ok(parked);
+  expect(f.h.database.authority.writeIntents.listByRun(settled.envelope.runId)).toMatchObject([{
+    status: "parked", writeIntentId: parked.writeIntentId, generation: parked.generation, currentAttemptId: parked.currentAttemptId,
+    bindingProofDigest: parked.bindingProofDigest,
+  }]);
+  expect(f.events.filter(event => event.startsWith("commit-"))).toEqual(["commit-draft"]);
+  expect(f.events.at(-1)).toBe("probe-draft");
+});
+
+it.each(["run", "validate", "submit"] as const)("retains an uncertain %s when recovery cannot replay the earlier writes", async lost => {
+  const f = await fixture({ lost });
   const { settled, intents } = await f.run();
   const parked = intents.find(intent => intent.status === "parked");
   assert.ok(parked);
   const before = [...f.events];
-  requestRecheck(f.h.database, f.h.clock, settled);
+  expect(resolveWrite(f.h.database, f.h.clock, settled, "recheck-write").state).toBe("applied");
   const stopped = await f.h.execute(settled);
   assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed");
   expect(stopped.lifecycle.errorSummary).toContain("cannot resume across transaction");

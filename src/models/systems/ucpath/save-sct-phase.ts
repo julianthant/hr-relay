@@ -19,7 +19,7 @@ const policy = {
       proofFromPresentProbe: ({ proof }: { proof: Proof }) => proof, outputFromProof: (receipt: Proof) => ({ receipt }) },
     idempotency: { probe: { taskId: MatchSctPhase.id, effect: "read" }, repeat: "forbidden",
       key: ({ target }: z.output<typeof SctPhaseInput>) => sctIdempotencyKey(target),
-      recoveryAbsence: { kind: "operator-only", reason: "Check the saved draft and approval in UCPath. An empty search cannot prove a transfer action failed." } },
+      recoveryAbsence: { kind: "unprovable", reason: "Check the saved draft and approval in UCPath. An empty search cannot prove a transfer action failed." } },
   },
 } as const;
 const run = SctProof.parse({ phase: "run", draft: draftExample, groups: [{ groupId: "A", dates: ["09/26/2026"] }], observedAt: draftExample.observedAt });
