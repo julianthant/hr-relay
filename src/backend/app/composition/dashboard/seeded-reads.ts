@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { ConfigSchema } from "../../../../models/config/schema.js";
+import type { ProfileAccount } from "../../../../models/profiles/public-profile.js";
 import { LocalOperatorActorSchema } from "../../../../rules/identity/ids.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { BackfillGapObservationSchema } from "../../../runs/notifications/backfill-gap.js";
@@ -32,6 +34,12 @@ import { composeShellReads } from "./shell-reads.js";
 import { mountSeededSectionReads } from "./seeded-section-reads.js";
 
 const observerUnavailable = (): never => { throw new Error("seeded-notification-observer-unavailable"); };
+const contractActorLabel = ConfigSchema.shape.actor.parse(undefined).label;
+
+export function seededActorLabel(account: Pick<ProfileAccount, "name">): string {
+  const recorded = account.name;
+  return LocalOperatorActorSchema.shape.label.parse(recorded === undefined ? contractActorLabel : recorded);
+}
 
 function rebuildSeededProjection(projection: ReturnType<typeof composeDashboardReads>["projection"]): void {
   projection.rebuildFromAuthority();
@@ -65,7 +73,7 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
   const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports,
     clock, stateRoot: store.lane.start.stateRoot, appVersion, setHash, binding, timeline: presentationTimeline });
   rebuildSeededProjection(projection);
-  const actorLabel = () => LocalOperatorActorSchema.shape.label.parse(account.name);
+  const actorLabel = () => seededActorLabel(account);
   const runDetail = createOperatorRunDetail({ stateRoot, projection, database: history, workerMembers, operatorName: () => account.timekeeper,
     timeline: presentationTimeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedSeededTrust(authority) });
   bindSeededRunRead(runDetail, store);
