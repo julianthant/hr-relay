@@ -47,10 +47,12 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
       const initial = connection.initial.find(item => item.type === "snapshot") ?? await connection.next();
       assert.ok(initial?.type === "snapshot");
       assert.equal(initial.payload.queueSurfaces[0]?.status, "running");
+      if (!connection.initial.some(item => item.type === "health")) assert.equal((await connection.next())?.type, "health");
       dayRead.mockClear();
       read.mockClear();
       terminalizeFixtureFailure({ ...f, db: peer }, f.run, failure());
       const position = peer.changes.capturedChangeKey().changeLogSeq;
+      await vi.waitFor(() => assert.ok(connection.pending > 0));
       const update = await connection.next();
       assert.ok(update?.type === "snapshot");
       assert.equal(update.position, position);
@@ -80,11 +82,25 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
     modelStream: { model: readModel, onModelFrame(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; } } });
   try {
     const connection = await hub.connect({ day: DAY });
+    const day = world.projection.buildLaneDay(DAY);
+    const position = day.f.position;
+    const push = (seq: number) => {
+      day.f.position = seq;
+      emit({ ...live, seq, views: [{ key: `queue-day:${DAY}`, body: JSON.stringify(day), pinned: true }] });
+    };
+    push(position + 1);
+    push(position + 2);
+    push(position + 2);
+    assert.equal(connection.pending, 2);
+    const first = await connection.next();
+    assert.ok(first?.type === "snapshot" && first.position === position + 1);
     emit({ state: "rebuilding" });
-    assert.equal(connection.pending, 0);
-    emit(live);
+    const held = connection.next();
     assert.equal(connection.pending, 1);
-    assert.equal((await connection.next())?.type, "reset-required");
+    emit(live);
+    assert.equal(connection.pending, 0);
+    const reset = await held;
+    assert.ok(reset?.type === "reset-required" && reset.reason === "generation-changed");
     const next = await hub.connect({ day: DAY });
     const waiting = next.next();
     emit({ state: "degraded" });
