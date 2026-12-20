@@ -139,6 +139,19 @@ it.each([false, true])("shows sample readiness without sending commands when OCR
   assert.deepEqual(h.reports, []);
 });
 
+it("announces sample readiness through the status region that announced checking", async () => {
+  const pending = Promise.withResolvers<void>();
+  const h = checksHarness("emergency-contact", { sample: true, beforeRead: () => pending.promise });
+  await mount(h.client, "emergency-contact");
+  const status = document.querySelector('[role="status"]');
+  assert.ok(status?.textContent?.includes("Checking"));
+  await act(async () => { pending.resolve(); });
+  await settle();
+  assert.equal(document.querySelector('[role="status"]'), status);
+  assert.equal(status.textContent, SAMPLE_REASON);
+  assert.equal(document.querySelectorAll('[role="status"]').length, 1);
+});
+
 it("reads sample readiness instead of sending an earlier retry", async () => {
   const h = checksHarness("emergency-contact");
   let sample = false;
