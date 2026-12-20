@@ -6,7 +6,7 @@ import { readBack } from "../../../app/commands/command-readback.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../models/failures/error-catalog.js";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import { ProtectedSettingsCommandRequestSchema } from "../../../../rules/commands/commands.js";
-import { PROTECTED_SETTINGS_SET_MARKER, ProtectedSettingsPatchSchema, ProtectedValueSchemas, type ProtectedSettingsName } from "../../../../models/config/protected-settings.js";
+import { PROTECTED_SETTINGS_SET_MARKER, ProtectedSettingsNameSchema, ProtectedSettingsPatchSchema, ProtectedValueSchemas, type ProtectedSettingsName } from "../../../../models/config/protected-settings.js";
 import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import {
   checkedSettingsResult, commandSaveState, protectedReadbackConfirms, settingsScopeRecoveryState, settingsSaveFailure, settingsSaveNotice, settingsSaveProblem,
@@ -21,7 +21,7 @@ export type ProtectedInput = {
   refresh: () => Promise<EditableSettingsWire>; readCurrent: (signal?: AbortSignal) => Promise<EditableSettingsWire>;
   acceptReadback: (document: EditableSettingsWire) => void; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener;
 };
-type SaveSetters = readonly [setSave: (save: SettingsSaveState) => void, clearDraft: () => void, setFailedNames: (names: readonly string[]) => void];
+type SaveSetters = readonly [setSave: (save: SettingsSaveState) => void, clearDraft: () => void, setFailedNames: (names: readonly ProtectedSettingsName[]) => void];
 type SaveRefs = readonly [live: RefObject<boolean>, pending: RefObject<string | undefined>, readingBack: RefObject<string | undefined>];
 type ReadbackEntry = { readonly set: unknown } | { readonly clear: true } | undefined;
 type ProtectedReadbackAttempt = Pick<ProtectedSettingsAttempt, "commandId" | "target"> & { readonly payload: { readonly entries: Readonly<Record<string, ReadbackEntry>> } };
@@ -96,7 +96,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     if (!(view.view === "call-refused" && view.reason === "locked")) pending.current = undefined;
     const next = outcome.kind === "refused" && outcome.reason === "locked" ? settingsScopeRecoveryState() : commandSaveState(outcome);
     setSave(next);
-    const names = Object.keys(command.payload.entries);
+    const names = Object.keys(command.payload.entries).map(name => ProtectedSettingsNameSchema.parse(name));
     if (outcome.kind === "confirmed") announce(names, next, document);
     else setFailedNames(names);
     const problem = settingsSaveProblem(next, true);
