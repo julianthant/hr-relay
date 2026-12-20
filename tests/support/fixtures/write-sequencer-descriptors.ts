@@ -16,11 +16,7 @@ import {
   WriteFixtureSaveCommit, WRITE_FIXTURE_NOW,
 } from "./write-sequencer-contracts.js";
 const WriteFixtureInput = z.strictObject({ eid: EidSchema });
-const WriteFixtureCanonicalInput = defineCanonicalInput(
-  WriteFixtureInput,
-  z.strictObject({ eid: EidSchema }),
-  [{ eid: WRITE_FIXTURE_EID }],
-);
+const WriteFixtureCanonicalInput = defineCanonicalInput(WriteFixtureInput, z.strictObject({ eid: EidSchema }), [{ eid: WRITE_FIXTURE_EID }]);
 interface FixtureDescriptorOptions {
   readonly contractFingerprint?: string;
   readonly version?: number;
@@ -283,9 +279,10 @@ export function phasedWriteFixture(review: boolean | "unrelated" | "checkpoint" 
     .step("unused", WriteFixtureProbe, { dependsOn: ["select"], replay: "always-rerun", bind: prepare.bind })
     .transaction("draft", { ...options, dependsOn: ["select"], commit: { uses: WriteFixtureSaveCommit, bind: () => ({ eid: EidSchema.parse(draftEid()) }) } });
   const decision = z.strictObject({ approved: z.boolean() });
+  const bindSubmit = () => ({ eid: EidSchema.parse(submitEid()) });
   const definition = descriptorMetadata({}, WriteFixtureCanonicalInput);
   const descriptor = review ? defineWorkflowDescriptor({ ...definition, flow: graph
-    .step("eligible", eligibilityRead, { dependsOn: ["draft"], replay: review === "checkpoint" ? "checkpoint" : "always-rerun", bind: () => ({ eid: EidSchema.parse(submitEid()) }) })
+    .step("eligible", eligibilityRead, { dependsOn: ["draft"], replay: review === "checkpoint" ? "checkpoint" : "always-rerun", bind: bindSubmit })
     .gate("approval", { dependsOn: [], label: "Release", result: decision, resolvedBy: "operator" })
     .branch("release", { dependsOn: review === "unrelated" ? ["approval"] : ["approval", "draft", "eligible"],
       choose: ({ outputs }) => outputs.approval.approved && outputs.eligible?.eid === WRITE_FIXTURE_EID ? "yes" : "no",
@@ -294,7 +291,8 @@ export function phasedWriteFixture(review: boolean | "unrelated" | "checkpoint" 
       when: { kind: "not-equals", of: { from: "input", path: "eid" }, value: WRITE_FIXTURE_EID } })
     .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["release"], commit: { uses: commit, bind: prepare.bind } })
     .build({ schema: decision, dependsOn: ["approval"], derive: ({ outputs }) => outputs.approval }) })
-    : defineWorkflowDescriptor({ ...definition, flow: graph.transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["draft"], commit: { uses: commit, bind: () => ({ eid: EidSchema.parse(submitEid()) }) } })
+    : defineWorkflowDescriptor({ ...definition, flow: graph
+    .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["draft"], commit: { uses: commit, bind: bindSubmit } })
     .build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
   return { descriptor, commit };
 }
