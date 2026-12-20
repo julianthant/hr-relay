@@ -103,6 +103,11 @@ function planBranch(p: Planning, node: RuntimeFlowNode) {
     }
     const selected = node.choose(scopeFor(node.dependsOn));
     if (!Object.hasOwn(node.cases, selected)) throw new RunContinuationRefusedError("run-gate-resume-branch-unavailable");
+    const original = p.sourceScopeFor(p.context.runId, [node.id], p.boundAt(postWriteReview));
+    if (canonicalJsonStringify(original.outputs[node.id]) !== canonicalJsonStringify({ selected })) {
+      throw new RunContinuationRefusedError("run-gate-resume-branch-changed");
+    }
+    outputs[node.id] = { selected };
     for (const [key, targets] of Object.entries(node.cases)) {
       if (key !== selected) targets.forEach(target => reviewSkippedBranches.add(target));
     }
@@ -128,6 +133,12 @@ function planWrite(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transact
   const run = record.runId === p.context.runId ? p.context.initial : p.continuationSources.find(source => source.envelope.runId === record.runId);
   if (run === undefined || deps.authority.withAuthorityTransaction === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
   const scope = p.sourceScopeFor(record.runId, node.dependsOn, p.boundAt(record), { reader: node.id });
+  for (const id of node.dependsOn) {
+    if (p.context.nodes.some(candidate => candidate.id === id && candidate.kind === "branch")
+      && canonicalJsonStringify(scope.outputs[id]) !== canonicalJsonStringify(outputs[id])) {
+      throw new RunContinuationRefusedError("run-gate-resume-branch-changed");
+    }
+  }
   try {
     deps.authority.withAuthorityTransaction(authority => validateReviewCheckpoint({
       authority, ...(deps.authority.runLifecycle === undefined ? {} : { runLifecycle: deps.authority.runLifecycle }),
@@ -190,6 +201,9 @@ function inRegion(p: Planning, node: RuntimeFlowNode, index: number, retainedAcc
   const inAncestorRegion = retainedAccounting || envelope.continuation !== undefined || (explicit
     ? index < (startIndex ?? 0) || ownGateResume && index === startIndex && node.id === resolvedResumeGate?.nodeId : p.ancestorRegionOpen);
   if (postWriteReview !== undefined && (reviewSkippedBranches.has(node.id) || node.dependsOn.some(id => reviewSkippedBranches.has(id)))) {
+    if (p.reviewCheckpoint(node) !== undefined) {
+      throw new RunContinuationRefusedError("run-gate-resume-branch-changed");
+    }
     reviewSkippedBranches.add(node.id);
     plan.set(String(node.id), { mode: "skipped-branch" });
     return false;

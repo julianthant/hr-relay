@@ -1,8 +1,11 @@
+import * as workflow from "../../../src/workflow-kit/workflow.js";
+import * as continuation from "../../../src/backend/storage/sqlite/run-continuation.js";
 import { UcpathHireProofSchema } from "../../../src/models/ui/ucpath-hire.js";
+import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety.js";
 import assert from "node:assert/strict";
 import { referenceCheckLines } from "../../support/helpers/backend/reference-check-lines.js";
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, describe, it } from "vitest";
+import { beforeEach, afterEach, describe, it, vi } from "vitest";
 import { parseRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import { buildRunDetail, type RunDetailQueryDeps } from "../../../src/backend/runs/queries/run-detail.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
@@ -25,12 +28,16 @@ import { i9LookupModule } from "../../support/helpers/registered-workflows.js";
 import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 
-const world = createOnboardingRunWorld();
-afterAll(world.close);
+let world: ReturnType<typeof createOnboardingRunWorld>;
+beforeEach(() => { world = createOnboardingRunWorld(); });
 const closeLogs: (() => void)[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   try { for (const close of closeLogs.splice(0)) close(); }
-  finally { await world.cleanup(); }
+  finally {
+    await world.cleanup();
+    await world.close();
+  }
 });
 const signal = () => new AbortController().signal;
 const { descriptor } = compileWorkflow(onboardingWorkflow);
@@ -209,7 +216,45 @@ describe("Onboarding reference spreadsheet check", () => {
     assert.equal(f.commits(), 1);
   });
 
-  it("refuses a different durable receipt on post-write reference review without resubmitting", async () => {
+  it.each(["matching", "changed", "substituted"] as const)("checks a %s branch selection before resuming a dependent hire", async variant => {
+    const f = await fixture({ mode: "new-hire", newHireReceiptEid: PERSON.emplId });
+    const read = workflow.descriptorRuntimeNodes;
+    const nodes = read(f.descriptor);
+    const route = nodes.find(node => node.id === "i9-route");
+    assert.ok(route?.kind === "branch");
+    let changed = false;
+    const routed = nodes.map(node => {
+      if (node === route) return { ...route, choose: (scope: Parameters<typeof route.choose>[0]) => changed ? "existing" : route.choose(scope) };
+      return node.id === "hire-create" ? { ...node, dependsOn: [...node.dependsOn, route.id] } : node;
+    });
+    vi.spyOn(workflow, "descriptorRuntimeNodes").mockImplementation(value => value === f.descriptor ? routed : read(value));
+    const root = f.start([f.checkSheet("Reference roster", "Hires", ["email", "eid"], [[f.key, "10000009"]])]);
+    const parked = await f.reviewThenRun(root);
+    assert.ok(parked.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "reference-field-review-hire-receipt");
+    assert.equal(f.continueReference(root).state, "applied");
+    const before = f.database.authority.writeIntents.listByRun(root.envelope.runId);
+    const commits = f.commits();
+    changed = variant === "changed";
+    if (variant === "substituted") {
+      const original = continuation.originalCheckpoint;
+      vi.spyOn(continuation, "originalCheckpoint").mockImplementation((repositories, source, id, generation) => {
+        if (id !== route.id) return original(repositories, source, id, generation);
+        const row = original(repositories, source, "write-plan", generation);
+        assert.ok(row);
+        return { ...row, nodeId: route.id, output: { ...row.output, value: { selected: "create" } } };
+      });
+    }
+    const refused = variant !== "matching";
+    const resumed = (await f.rawExecution.execute(f.current(root), signal())).run;
+    assert.ok(resumed?.lifecycle.state === "terminal");
+    assert.equal(resumed.lifecycle.outcome, refused ? "failed" : "done");
+    if (refused) assert.equal(f.database.authority.failures.listByRun(root.envelope.runId).at(-1)?.code, "RUN_CONTINUATION_REFUSED");
+    assert.equal(f.commits(), commits);
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(root.envelope.runId), before);
+    assert.equal(f.repository.runOperations(root.envelope.runId).length, refused ? 0 : 1);
+  });
+
+  it.each(["output-only substitution", "different durable receipt"] as const)("refuses %s on post-write reference review without resubmitting", async fault => {
     const f = await fixture({ mode: "new-hire", newHireReceiptEid: PERSON.emplId });
     const root = f.start([f.checkSheet("Reference roster", "Hires", ["email", "eid"], [[f.key, "10000009"]])]);
     const parked = await f.reviewThenRun(root);
@@ -218,14 +263,26 @@ describe("Onboarding reference spreadsheet check", () => {
     const intents = f.database.authority.writeIntents;
     const before = intents.listByRun(root.envelope.runId);
     const commits = f.commits();
-    f.setRepositoryView(repositories => ({ ...repositories, writeIntents: { ...repositories.writeIntents,
-      findByPermanentKey(system, key) {
-        const intent = repositories.writeIntents.findByPermanentKey(system, key);
-        if (intent?.status !== "committed" || intent.system !== "ucpath") return intent;
-        const proof = UcpathHireProofSchema.parse(intent.completionProof.value);
-        return { ...intent, completionProof: { ...intent.completionProof, value: { ...proof, emplId: "10000009" } } };
-      },
-    } }));
+    if (fault === "output-only substitution") {
+      const read = continuation.originalCheckpoint;
+      vi.spyOn(continuation, "originalCheckpoint").mockImplementation((...args) => {
+        const row = read(...args);
+        if (row?.nodeId !== "hire-create") return row;
+        const outcome = TransactionOutcomeSchema.parse(row.output.value);
+        const receipt = UcpathHireProofSchema.parse(outcome.proof.value);
+        const output = { ...outcome.output, value: { receipt: { ...receipt, emplId: "10000009" } } };
+        return { ...row, output: { ...row.output, value: { ...outcome, output } } };
+      });
+    } else {
+      f.setRepositoryView(repositories => ({ ...repositories, writeIntents: { ...repositories.writeIntents,
+        findByPermanentKey(system, key) {
+          const intent = repositories.writeIntents.findByPermanentKey(system, key);
+          if (intent?.status !== "committed" || intent.system !== "ucpath") return intent;
+          const proof = UcpathHireProofSchema.parse(intent.completionProof.value);
+          return { ...intent, completionProof: { ...intent.completionProof, value: { ...proof, emplId: "10000009" } } };
+        },
+      } }));
+    }
     const resumed = (await f.rawExecution.execute(f.current(root), signal())).run;
     f.setRepositoryView(undefined);
     assert.ok(resumed?.lifecycle.state === "terminal" && resumed.lifecycle.outcome === "failed");

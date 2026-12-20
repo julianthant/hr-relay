@@ -1,3 +1,4 @@
+import { validateConfirmationPublication } from "../../../../models/events/confirmed-operation.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
@@ -6,7 +7,7 @@ import { checkpointRecordKey, type RunCheckpointRecord } from "../../../../model
 import type { BrowserSystemId } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
-import { TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { TransactionOutcomeSchema, type TransactionOutcome, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { requireMatchingRetainedProof, requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
@@ -69,6 +70,31 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
   });
 }
 
+function assertSettlementIdentity(input: CheckpointReplayInput, intent: WriteIntentRecord) {
+  const { stored, commitContract, system, key, keyDigest, context } = input;
+  if (intent.taskId !== commitContract.id || intent.system !== system || intent.idempotencyKey !== key
+    || intent.idempotencyKeyDigest !== keyDigest || stored.nodeId !== context.node.id) {
+    throw new Error("Transaction checkpoint publication identity changed");
+  }
+}
+
+function checkPublication(deps: ReuseDeps, stored: RunCheckpointRecord, intent: WriteIntentRecord, disposition: TransactionOutcome["disposition"]) {
+  const link = stored.output.reusedWrite;
+  if (intent.status !== "committed") {
+    if (disposition !== "already-present" || link !== undefined) throw new Error("Missing committed write publication");
+    return;
+  }
+  const publication = validateConfirmationPublication(intent, deps.authority.authority.writeIntents.getPublication(intent.writeIntentId));
+  if (disposition === "committed") {
+    if (canonicalJsonStringify(publication.checkpoint) !== canonicalJsonStringify(stored)) {
+      throw new Error("Transaction checkpoint disagrees with its confirmation publication");
+    }
+  } else if (link?.writeIntentId !== intent.writeIntentId || link.publicationEventId !== publication.timeline.eventId
+    || stored.runId === intent.runId && stored.nodeId === publication.checkpoint.nodeId) {
+    throw new Error("Reused write publication changed");
+  }
+}
+
 function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput): WriteIntentRecord {
   const { context, commitContract, stored, system, key, keyDigest } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
@@ -105,6 +131,8 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
       + "consequence of new facts",
     );
   }
+  assertSettlementIdentity(input, durable);
+  checkPublication(deps, stored, durable, outcome.disposition);
   return durable;
 }
 
@@ -145,8 +173,7 @@ function replayCheckpoint(
   const proof = completion.proofSchema.parse(outcome.proof.value);
   requireMatchingRetainedProof(input, intent, proof);
   const output = commitContract.output.parse(outcome.output.value);
-  if (commitContract.writeSafety.matchesRetainedProof !== undefined
-    && canonicalJsonStringify(output) !== canonicalJsonStringify(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])))) {
+  if (canonicalJsonStringify(output) !== canonicalJsonStringify(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])))) {
     throw new Error(`${commitContract.id} checkpoint output disagrees with the retained proof`);
   }
   return {
@@ -158,6 +185,10 @@ function replayCheckpoint(
 }
 
 export function validateSettledCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput): void {
+  const { stored, envelope } = input;
+  if (stored.workflowId !== envelope.workflow || stored.itemId !== envelope.itemId || stored.attempt !== envelope.attempt) {
+    throw new Error("Reference review publication owner changed");
+  }
   replayCheckpoint(deps, input, intentMatchingCheckpoint(deps, input));
 }
 

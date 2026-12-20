@@ -68,6 +68,11 @@ and set `idempotency.repeat` to `"forbidden"`. Preview, execution and checkpoint
 same task and a positive comparison of the validated request and receipt. A mismatch stops the run.
 It leaves the original intent intact and provides no evidence of absence.
 
+Checkpoint replay always compares the saved output with the output reconstructed from the proof.
+A committed checkpoint must match the confirmation publication for the exact intent generation and
+write attempt. Reference review rebuilds each branch choice from retained dependencies and refuses
+a conflicting selection or a saved checkpoint on an excluded path before replaying the write.
+
 ## 3. Permanent identity and storage
 
 `deriveIdempotencyKeyDigest` derives the permanent digest from the system and exact natural key using the `hrauto:permanent-write-key:v1` domain. `WriteIntentRecordSchema` re-derives the key and binding-proof digests from stored fields.

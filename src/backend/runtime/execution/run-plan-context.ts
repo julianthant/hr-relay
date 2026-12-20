@@ -10,14 +10,14 @@ import type { RunRecord } from "../../../models/run/record.js";
 import type { TerminalDependencyEvidence } from "../../../models/run/result.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
-import { CheckpointExpectationSchema, type CheckpointPatch, type ReplayedCheckpoint, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import { checkpointRecordKey, CheckpointExpectationSchema, type CheckpointPatch, type ReplayedCheckpoint, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { projectTransactionOutcome, type RuntimeFlowNode, type RuntimeScope } from "../../../models/workflow/graph.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import { orderOnlyOmission } from "../../../models/workflow/step-omission.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
 import { delegationEvidenceOutput, resolveDelegationEvidenceOutput } from "../../../models/run/result.js";
-import { lifecycleCommandId } from "../../runs/lifecycle/run-record-service.js";
+import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import type { ChildRunRuntimeNode, RunExecutionContext, RunExecutionState, TaskRuntimeNode } from "./run-execution-contract.js";
 import { requestedParkedWriteRecheck } from "./run-execution-write.js";
 
@@ -54,7 +54,36 @@ function sourceValue(deps: RunExecutionContext["deps"], dependencyNode: RuntimeF
       { checkpoint, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash })) : checkpoint.output.value;
 }
 
-function sourceReader(context: RunExecutionContext, continuationSources: ReturnType<typeof validateRunContinuation>) {
+function reviewDependency(context: RunExecutionContext, source: RunRecord, dependency: NodeId, record: RunCheckpointRecord) {
+  const event = context.deps.authority.authority.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointRecordKey(record)));
+  const envelope = source.envelope;
+  const owned = record.runId === envelope.runId ? record.attempt === envelope.attempt
+    : envelope.continuation?.checkpoints.some(row => row.runId === record.runId && row.nodeId === dependency);
+  if (!owned || record.itemId !== envelope.itemId || record.nodeId !== dependency || record.workflowId !== source.envelope.workflow || event?.source.kind !== "native"
+    || event.payload.kind !== "checkpoint-recorded" || event.payload.runId !== record.runId
+    || event.payload.attempt !== record.attempt || event.payload.claimGeneration !== record.claimGeneration
+    || canonicalJsonStringify(event.payload.checkpoint) !== canonicalJsonStringify(timelineCheckpointReference(record))) {
+    throw new RunContinuationRefusedError("run-reference-review-dependency-mismatch");
+  }
+}
+
+function assertDependencyKind(node: RuntimeFlowNode | undefined, checkpoint?: RunCheckpointRecord, gate?: GateResultRecord) {
+  if (checkpoint !== undefined && node?.kind !== "task" && node?.kind !== "transaction"
+    || gate !== undefined && node?.kind !== "gate") {
+    throw new RunContinuationRefusedError("run-reference-review-dependency-substitution");
+  }
+}
+
+function retainedBranch(node: Extract<RuntimeFlowNode, { kind: "branch" }>, scope: RuntimeScope, reader?: NodeId) {
+  const selected = node.choose(scope);
+  if (!Object.hasOwn(node.cases, selected) || Object.entries(node.cases).some(([key, targets]) =>
+    key !== selected && reader !== undefined && targets.includes(reader))) {
+    throw new RunContinuationRefusedError("run-gate-resume-branch-unavailable");
+  }
+  return { selected };
+}
+
+function sourceReader(context: RunExecutionContext, continuationSources: ReturnType<typeof validateRunContinuation>, review: boolean) {
   const { deps, descriptor, runId, nodes, getRun } = context;
   const sourceScopeFor = (sourceRunId: string, dependsOn: readonly NodeId[], pick: (source: RunRecord,
     dependency: NodeId) => RunCheckpointRecord | undefined, { conditions = true, reader }: { conditions?: boolean; reader?: NodeId } = {}): RuntimeScope => {
@@ -62,20 +91,29 @@ function sourceReader(context: RunExecutionContext, continuationSources: ReturnT
     if (source === undefined) throw new RunContinuationRefusedError("run-continuation-input-source-unavailable");
     const values: Record<string, JsonValue> = {};
     const asserted: string[] = [];
-    for (const dependency of dependsOn) {
-      const dependencyNode = nodes.find(node => node.id === dependency);
-      if (conditions && inactive(dependencyNode, ids => sourceScopeFor(sourceRunId, ids, pick))) continue;
+    const readDependency = (dependency: NodeId, dependencyNode: RuntimeFlowNode | undefined) => {
       const checkpoint = pick(source, dependency);
       const gate = readContinuationGate(deps.authority.authority, source.envelope, String(dependency));
-      if (checkpoint !== undefined) {
+      if (review) assertDependencyKind(dependencyNode, checkpoint, gate);
+      if (review && dependencyNode?.kind === "branch") {
+        const scope = sourceScopeFor(sourceRunId, dependencyNode.dependsOn, pick, { reader: dependencyNode.id });
+        values[dependency] = retainedBranch(dependencyNode, scope, reader);
+      }
+      else if (checkpoint !== undefined) {
+        if (review) reviewDependency(context, source, dependency, checkpoint);
         if (checkpoint.assertion !== undefined) asserted.push(String(dependency));
         values[String(dependency)] = sourceValue(deps, dependencyNode, checkpoint);
       }
       else if (gate !== undefined) values[String(dependency)] = gate.result.value;
-      else if (reader !== undefined && orderOnlyOmission(descriptor.stepOmissions, source.envelope.stepOmissions, String(reader), String(dependency))) continue;
+      else if (reader !== undefined && orderOnlyOmission(descriptor.stepOmissions, source.envelope.stepOmissions, String(reader), String(dependency))) return;
       else {
         values[String(dependency)] = childValue(context, source, dependency, dependencyNode);
       }
+    };
+    for (const dependency of dependsOn) {
+      const node = nodes.find(candidate => candidate.id === dependency);
+      if (conditions && inactive(node, ids => sourceScopeFor(sourceRunId, ids, pick))) continue;
+      readDependency(dependency, node);
     }
     return { input: source.input.parsed.value, outputs: values, references: runWorkbookReferenceTypeIds(source.input.workbookReferences),
       ...(asserted.length === 0 ? {} : { asserted }),
@@ -248,7 +286,7 @@ export function planning(context: RunExecutionContext, state: RunExecutionState,
   const ancestorRegionOpen = canonicalInput !== undefined;
   const publicationRegion = publicationNodes(context);
   return { context, state, problems, ...resume, injectedByNode, patchedInserts, plan, replayedForFreshness,
-    continuationSources, continuationAuthority, memberRetry, boundAt, sourceScopeFor: sourceReader(context, continuationSources),
+    continuationSources, continuationAuthority, memberRetry, boundAt, sourceScopeFor: sourceReader(context, continuationSources, resume.postWriteReview !== undefined),
     reachesChild, completedOwnDelegation: delegationReader(context), checkpointExpectation, ancestorRegionOpen, publicationRegion };
 }
 

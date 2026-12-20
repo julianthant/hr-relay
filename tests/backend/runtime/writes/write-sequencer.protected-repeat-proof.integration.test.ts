@@ -1,3 +1,4 @@
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
@@ -161,6 +162,23 @@ it("validates the saved repeat occurrence instead of its original receipt during
   h.world.events.length = 0;
   validateReviewCheckpoint(h.database, context, stored);
   assert.deepEqual(intentByKey(h.database), baseline);
+  assert.deepEqual(h.world.events, []);
+});
+
+it("rejects a changed checkpoint generation or attempt despite identical proof", async () => {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock);
+  const context = contextFor(run, claim);
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await h.execute(context);
+  const stored = h.database.authority.runCheckpoints.latest(run.envelope.workflow, run.envelope.itemId, context.node.id);
+  assert.ok(stored);
+  h.world.events.length = 0;
+  for (const field of ["attempt", "claimGeneration"] as const) {
+    const changed = { ...stored, [field]: PositiveIntSchema.parse(stored[field] + 1) };
+    assert.throws(() => validateReviewCheckpoint(h.database, context, changed), /publication/u);
+  }
+  validateReviewCheckpoint(h.database, context, stored);
   assert.deepEqual(h.world.events, []);
 });
 
