@@ -330,6 +330,8 @@ The six intake commands target `{intakeSessionId, expectedVersion}`. `src/rules/
 
 Mapping changes clear validation. Content-identical mapping, correction, and exclusion actions can be no-ops. Preparation commands use current authority rather than applying a general expected-version CAS. Selecting a comparison explicitly checks its observed version. Enqueue always checks `expectedVersion`.
 
+The exact Intake command result query exposes `appliedVersion` from its matching command audit's Intake version change. A recorded result with no version change carries `null`. The query never derives this revision from the current session.
+
 Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
 
 The composition's selected config identity must resolve to a stored snapshot with the same fingerprint. Each valid stored input passes protected-input admission and the current transform-free canonical input schema. The kernel refuses an existing reserved manifest rather than adopting it.

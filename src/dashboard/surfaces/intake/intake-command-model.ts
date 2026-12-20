@@ -6,10 +6,11 @@ import { IntakeSessionWireSchema } from "../../../models/intake/wire.js";
 import { IntakeCommandRequestSchema, type CommandRequest, type CommandResult, type BulkRunCommandOutcome, type DashboardCommandRequest } from "../../../rules/commands/commands.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { DashboardClient } from "../../client/index.js";
-import type { CommandExecutor, CommandOutcome, CommandReadbackVerification } from "../../app/commands/command-executor.js";
+import type { CommandExecutor, CommandOutcome } from "../../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useDashboardCommandBinding } from "../../state/client-context-model.js";
-import { commandChanged, commandEffect, identityHolds, same } from "./intake-command-effects.js";
+import { matchingIntakeReceipt, verifyIntakeCommand, type IntakeReceipt } from "./intake-command-effects.js";
+export { verifyIntakeCommand } from "./intake-command-effects.js";
 
 export type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;
@@ -24,21 +25,6 @@ const intakeEvidence = new WeakMap<CommandExecutor, Map<string, IntakeAttemptEvi
 
 export function intakeFailureMessage(): string {
   return formatErrorCatalogFailure(createErrorCatalogFailure("TASK_UNHANDLED_FAILURE", {})).text;
-}
-
-type VerifyBasis = Readonly<{ before: IntakeSessionWire; zone: string }>;
-
-export async function verifyIntakeCommand(client: DashboardClient, { before, zone }: VerifyBasis, request: IntakeRequest, reply: CommandResult): Promise<CommandReadbackVerification> {
-  if (reply.state !== "applied" && reply.state !== "already-applied") return { state: "mismatch", evidence: reply };
-  const next = IntakeSessionWireSchema.parse(await client.intakeSession(request.target.intakeSessionId));
-  const evidence = { session: next, reply };
-  if (!identityHolds(request, before, next, reply)) return { state: "mismatch", evidence };
-  const changed = commandChanged(request, before, next);
-  const version = request.target.expectedVersion + (changed ? 1 : 0);
-  if (next.expectedVersion !== version) return { state: next.expectedVersion > version ? "conflict" : "mismatch", evidence };
-  if (!same(before.constants, next.constants)) return { state: "mismatch", evidence };
-  const effect = await commandEffect(client, { request, before, next, reply, zone, changed });
-  return { state: effect ? "matched" : "mismatch", evidence };
 }
 
 type CommandView = Readonly<{ client: DashboardClient; sessionId: string; scope: DashboardCommandBinding["scope"] | undefined }>;
@@ -79,13 +65,6 @@ function publishOutcome({ live, adopt, setProblem, setRecoveryId }: CommandConte
   if (commandAttemptView(outcome).view === "unknown") setRecoveryId(request.commandId);
 }
 
-function observeRecorded(client: DashboardClient, request: IntakeRequest) {
-  return async (sent: DashboardCommandRequest) => {
-    const record = await client.intakeCommandResult(request.target.intakeSessionId, sent.commandId);
-    return record.state === "recorded" && same(record.request, { ...sent, requestedAt: record.request.requestedAt }) ? record.result : undefined;
-  };
-}
-
 function performIntake(ctx: CommandContext, request: IntakeRequest, basis: IntakeAttemptEvidence, recover: boolean): void {
   const { live, inFlight, view, binding, setPending, setProblem } = ctx;
   const { client } = view;
@@ -99,15 +78,20 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
   setPending(basis.pendingKey);
   setProblem(null);
   const { executor, scope } = binding;
+  let receipt: IntakeReceipt | undefined;
   const options = {
     scope,
     readback: async (sent: DashboardCommandRequest, reply: CommandResult | BulkRunCommandOutcome) => {
       if (sent.family !== "intake" || "outcome" in reply) return { state: "mismatch" as const, evidence: sent };
-      return verifyIntakeCommand(client, basis, sent, reply);
+      return verifyIntakeCommand(client, { ...basis, receipt }, sent, reply);
     },
     publish: (outcome: CommandOutcome) => publishOutcome(ctx, binding, request, outcome),
   };
-  const attempt = recover ? executor.check(request.commandId, { ...options, observe: observeRecorded(client, request) }) : executor.execute(request, options);
+  const attempt = recover ? executor.check(request.commandId, { ...options, observe: async sent => {
+    if (sent.family !== "intake") return undefined;
+    receipt = await matchingIntakeReceipt(client, sent);
+    return receipt?.result;
+  } }) : executor.execute(request, options);
   void attempt.finally(() => {
     if (!live()) return;
     inFlight.current = undefined;

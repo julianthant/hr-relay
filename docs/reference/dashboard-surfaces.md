@@ -706,7 +706,7 @@ The outcome band states run blockers once.
 Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
 `validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
 The enqueue payload carries explicit `dryRun` and optional `reviewBinding`. Failed/refused/uncertain
-commands retain their distinct state and draft. A missing session reports its service error.
+commands retain their distinct state and draft. Check reads the original request and its recorded result without sending the command again. If a matching receipt proves an earlier update at its expected resulting revision, the dashboard confirms that outcome and adopts the latest session, including later edits. An exact no-op receipt proves acceptance without a recorded update. Missing or incompatible evidence keeps the attempt uncertain. A missing session reports its service error.
 Successful enqueue closes the takeover to the dashboard; navigation alone is not enqueue evidence.
 
 ## Analytics

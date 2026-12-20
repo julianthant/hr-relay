@@ -77,7 +77,7 @@ describe("exact intake command readback", () => {
   const result = { state: "applied", commandId, affectedTargets: [{ family: "intake", intakeSessionId: sessionId }] };
 
   it("returns the actual receipt or unavailable without dispatch", async () => {
-    const recorded = { state: "recorded", request, result };
+    const recorded = { state: "recorded", appliedVersion: 2, request, result };
     const h = clientOver(() => ({ status: 200, body: recorded }));
     assert.deepEqual(await h.client.intakeCommandResult(sessionId, commandId), recorded);
     assert.equal(h.calls[0].url, `http://bff.test/api/v1/intake/${sessionId}/commands/${commandId}`);
@@ -87,10 +87,10 @@ describe("exact intake command readback", () => {
 
   it("refuses wrong session, request/result command identity, and pending records", async () => {
     for (const body of [
-      { state: "recorded", request: { ...request, commandId: "838b193e-2d63-463c-9e7f-9f0691b65820" }, result: { ...result, commandId: "838b193e-2d63-463c-9e7f-9f0691b65820" } },
-      { state: "recorded", request: { ...request, target: { ...request.target, intakeSessionId: FIXTURE_INTAKE_IDS.validated } }, result: { ...result, affectedTargets: [{ family: "intake", intakeSessionId: FIXTURE_INTAKE_IDS.validated }] } },
-      { state: "recorded", request, result: { ...result, commandId: "838b193e-2d63-463c-9e7f-9f0691b65820" } },
-      { state: "recorded", request, result: { state: "pending", commandId } },
+      { state: "recorded", appliedVersion: 2, request: { ...request, commandId: "838b193e-2d63-463c-9e7f-9f0691b65820" }, result: { ...result, commandId: "838b193e-2d63-463c-9e7f-9f0691b65820" } },
+      { state: "recorded", appliedVersion: 2, request: { ...request, target: { ...request.target, intakeSessionId: FIXTURE_INTAKE_IDS.validated } }, result: { ...result, affectedTargets: [{ family: "intake", intakeSessionId: FIXTURE_INTAKE_IDS.validated }] } },
+      { state: "recorded", appliedVersion: 2, request, result: { ...result, commandId: "838b193e-2d63-463c-9e7f-9f0691b65820" } },
+      { state: "recorded", appliedVersion: 2, request, result: { state: "pending", commandId } },
     ]) {
       const h = clientOver(() => ({ status: 200, body }));
       await assert.rejects(h.client.intakeCommandResult(sessionId, commandId), (error: unknown) => {

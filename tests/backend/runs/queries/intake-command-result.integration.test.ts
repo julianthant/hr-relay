@@ -25,7 +25,7 @@ it("keeps an admitted request UNKNOWN without a recorded audit and withholds ano
       f.db.authority.commandAudits.insert({ auditId: randomUUID(), request, result, completedAt: f.clock.now().toISOString(), versionChanges: [], affectedDependencyIds: [] });
       const settledGeneration = f.db.getMeta().authorityGeneration;
       assert.deepEqual(query(request.target.intakeSessionId, request.commandId), actor === "local-operator"
-        ? { state: "recorded", request, result } : { state: "unavailable" });
+        ? { state: "recorded", request, result, appliedVersion: null } : { state: "unavailable" });
       assert.equal(f.db.getMeta().authorityGeneration, settledGeneration);
     }
   } finally { await f.dispose(); }
@@ -40,10 +40,30 @@ describe("intake command readback", () => {
     const readback = query(id, outcome.commandId); assert.equal(readback.state, "recorded");
     if (readback.state !== "recorded") throw new Error("missing recorded command");
     assert.deepEqual(readback.result, outcome);
+    const audit = h.database.authority.commandAudits.findByCommand(outcome.commandId);
+    assert.ok(audit);
+    assert.equal(readback.appliedVersion, audit.versionChanges[0]?.after ?? null);
     assert.deepEqual(readback.request, h.database.authority.commands.get(outcome.commandId));
     assert.deepEqual(query(commandId(), outcome.commandId), { state: "unavailable" });
     assert.deepEqual(query(id, commandId()), { state: "unavailable" });
     assert.deepEqual(query(id, UUID_1), { state: "unavailable" });
     assert.equal(h.database.getMeta().authorityGeneration, generation);
   });
+  it("keeps the applied revision for an earlier update and exposes an exact no-op without inventing a revision", async () => {
+    const h = await surface();
+    const id = (await uploadRoster(h.intake)).session.intakeSessionId;
+    const before = await h.intake.read(id);
+    const payload = { sourceRow: 1, reason: "Fixture review" };
+    const applied = CommandResultSchema.parse(await h.send(id, before.expectedVersion, "exclude-intake-row", payload));
+    const noOp = CommandResultSchema.parse(await h.send(id, before.expectedVersion + 1, "exclude-intake-row", payload));
+    const later = CommandResultSchema.parse(await h.send(id, before.expectedVersion + 1, "exclude-intake-row", { sourceRow: 2, reason: "Later review" }));
+    assert.equal(applied.state, "applied"); assert.equal(noOp.state, "applied"); assert.equal(later.state, "applied");
+    const generation = h.database.getMeta().authorityGeneration;
+    const query = createIntakeCommandResultQuery(h.database);
+    assert.deepEqual(query(id, applied.commandId), { state: "recorded", request: h.database.authority.commands.get(applied.commandId), result: applied, appliedVersion: before.expectedVersion + 1 });
+    assert.deepEqual(query(id, noOp.commandId), { state: "recorded", request: h.database.authority.commands.get(noOp.commandId), result: noOp, appliedVersion: null });
+    assert.equal((await h.intake.read(id)).expectedVersion, before.expectedVersion + 2);
+    assert.equal(h.database.getMeta().authorityGeneration, generation);
+  });
+
 });
