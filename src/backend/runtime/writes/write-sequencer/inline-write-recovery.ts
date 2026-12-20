@@ -142,17 +142,21 @@ function parkUncertainRead(
   return settlement.parkAfterFence({ context, failure });
 }
 
+function validateRecoveryTarget({ absenceOperator, commitContract, recheckKeyDigest, intent }: InlineRecoveryInput) {
+  if (absenceOperator !== undefined && commitContract.writeSafety.idempotency.recoveryAbsence.kind === "unprovable") {
+    throw new Error(commitContract.writeSafety.idempotency.recoveryAbsence.reason);
+  }
+  if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
+}
+
 export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoveryServices, input: InlineRecoveryInput) {
-  const { context, commitContract, commitInput, intent, recheckKeyDigest, absenceOperator } = input;
+  const { context, commitContract, commitInput, intent, absenceOperator } = input;
   const { settlement } = services;
   const recheck = intent.status === "parked" ? intent.recheck : undefined;
   let verdict: RuntimeProbeVerdict;
   let probeCompletedAt: number;
   try {
-    if (absenceOperator !== undefined && commitContract.writeSafety.idempotency.recoveryAbsence.kind === "unprovable") {
-      throw new Error(commitContract.writeSafety.idempotency.recoveryAbsence.reason);
-    }
-    if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
+    validateRecoveryTarget(input);
     verdict = await services.probe.runLiveProbe({ context, commitContract, commitInput,
       ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });
     probeCompletedAt = deps.clock.monotonicMs();

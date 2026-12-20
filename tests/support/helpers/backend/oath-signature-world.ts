@@ -146,7 +146,7 @@ async function runOathCase(world: ReturnType<typeof createRunExecutorTestWorld>,
         const parked = database.authority.runs.get(queued.envelope.runId);
         if (parked === undefined) throw new Error("Oath fixture requires its parked run");
         requestOathRecheck({ database, clock, parked, descriptor: oathCompiled.descriptor });
-        return oathExecution(h, events, options, writeSequencer).execute(parked, world.SIGNAL);
+        return execution.freshExecutor().execute(parked, world.SIGNAL);
       } };
 }
 
