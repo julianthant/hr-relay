@@ -110,8 +110,10 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-All nine commit contracts in this table declare `launch: { state: "live" }`. The declaration
-leaves their proof, key and recovery requirements in force. These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
+Eight commit contracts in this table declare `launch: { state: "live" }`.
+`i9/create-remote-record` is [preview-only](#launch-availability).
+All proof, key and recovery requirements remain in force. These declarations live in
+`src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
@@ -313,7 +315,7 @@ There is no new stored mode field in plans or run envelopes. The requested `dryR
 authoritative, and launch metadata is outside the task and workflow contract fingerprint inputs.
 
 `run-admission.ts` checks the resolved descriptor and requested mode before allocating a run
-identity when a descriptor resolver is configured, as it is in dashboard composition.
+identity. Dashboard admission requires a resolved descriptor. A missing descriptor blocks creation.
 Delegated creation inherits the parent's mode and uses the same lifecycle admission.
 `run-recovery.ts` checks the retained mode before enqueueing a successor for Retry or Recover,
 including delegated successors. Existing command replay returns its recorded outcome.

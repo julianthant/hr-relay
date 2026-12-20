@@ -177,6 +177,20 @@ describe("canonical run-record service", () => {
     assert.equal(database.authority.dependencies.readiness(blocked.envelope.runId, "cancel").state, "ready");
   });
 
+  it("admits ordinary Person Lookup and refuses an unsupported preview before reservation", async () => {
+    const { database, clock, request } = await fixture();
+    const service = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => {},
+      resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined });
+    const lookup = { ...request, descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint };
+    assert.deepEqual(service.create({ ...lookup, dryRun: true }), { state: "refused", refusal: { reason: "policy-refused" } });
+    assert.equal(database.authority.lifecycleJournal.getCommand(lookup.commandId), undefined);
+    assert.deepEqual(database.authority.runs.listByWorkflow(lookup.workflow), []);
+    const run = created(service, lookup);
+    assert.equal(run.envelope.dryRun, false);
+    assert.equal(run.envelope.attempt, 1);
+    assert.equal(run.runNumber, 1);
+  });
+
   it("#25 preserves spent attempt and run number after deleting the highest row", async () => {
     const { service, request, database, runtimeConfig } = await fixture();
     const source = created(service, {
@@ -217,6 +231,7 @@ describe("canonical run-record service", () => {
     }, personLookupDescriptor);
     assert.equal(next.state, "applied");
     if (next.state !== "applied") throw new Error("retry after highest tombstone refused");
+    assert.equal(next.run.envelope.dryRun, false);
     assert.equal(next.run.envelope.attempt, 3);
     assert.equal(next.run.runNumber, 3);
     assert.equal(service.read(highest.envelope.runId).state, "deleted");
