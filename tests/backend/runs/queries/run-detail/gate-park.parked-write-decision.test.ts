@@ -32,6 +32,18 @@ describe("parkedWriteDecision", () => {
     assert.deepEqual(decision.options.map(({ confirm }) => confirm), [confirmOf("recheck-write"), confirmOf("resolve-write-absent")]);
   });
 
+  it.each([
+    ["ucpath/save-sct-draft", "salary cost transfer draft", "Save did not confirm. Check Review Salary Cost Transfer for the draft in UCPath."],
+    ["ucpath/create-sct-redistribution", "salary cost transfer redistribution", "Run did not confirm. Check the redistribution groups in Review Salary Cost Transfer in UCPath."],
+    ["ucpath/save-sct-validation", "salary cost transfer validation", "Validate and Save did not confirm. Check the saved validation in Review Salary Cost Transfer in UCPath."],
+    ["ucpath/submit-sct", "salary cost transfer", "Submit did not confirm. Check the submission status in Review Salary Cost Transfer in UCPath."],
+  ])("names %s without serving an absence answer", (taskId, record, context) => {
+    const decision = parkedWriteDecision({ ...KUALI, taskId }, [RECHECK, HELD]);
+    assert.equal(decision.title, `Did the ${record} save in UCPath?`);
+    assert.equal(decision.context, context);
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+  });
+
   it("asks a Kuali save without a number, and serves no Check again that would repeat Saved", () => {
     const decision = parkedWriteDecision(KUALI, [RECHECK, ABSENT]);
     assert.equal(decision.type, "write-unknown");
