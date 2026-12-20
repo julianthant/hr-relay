@@ -7,6 +7,7 @@ import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.j
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { AssistantHistoryOperationSchema } from "../../../src/models/dashboard/assistant.js";
+import { assistantOpen } from "../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import type { DashboardEnvironment } from "../../../src/models/dashboard/environment.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/served-fixtures/fixture-bff.js";
@@ -18,6 +19,7 @@ const mounted = createDashboardAppMount();
 const INSTALLED = { kind: "installed", profile: "development" } as const;
 afterEach(async () => {
   await mounted.dispose();
+  assistantOpen.set(false);
   vi.restoreAllMocks();
 });
 
@@ -190,4 +192,60 @@ it("leaves settings locked until environment recovery admits installed actions",
   assert.deepEqual(effects, ["/api/v1/assistant/history", "/api/v1/profile/account/details"]);
   assert.deepEqual(installedHistory, ["create"]);
   assert.deepEqual(profileChanges, [{ timekeeperName: "Synthetic Edited" }]);
+});
+
+it("closes an outstanding Settings read opened from Assistant and loads a fresh response on reopen", async () => {
+  const { app } = createFixtureBff();
+  const late = Promise.withResolvers<Response>();
+  const reads: AbortSignal[] = [];
+  const settingsReports: unknown[] = [];
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+    const path = new URL(url).pathname;
+    assert.notEqual(path, "/api/v1/settings/chatgpt-account/sign-in");
+    if (path === "/api/v1/debug/errors") {
+      assert.ok(typeof init?.body === "string");
+      const report: unknown = JSON.parse(init.body);
+      if (typeof report === "object" && report !== null && "route" in report
+        && (report.route === "/api/v1/settings" || report.route === "client:editableSettings")) settingsReports.push(report);
+      return Response.json({ state: "recorded" });
+    }
+    if (path === "/api/v1/settings/editable") {
+      assert.ok(init?.signal);
+      reads.push(init.signal);
+      if (reads.length === 1) return late.promise;
+    }
+    return app.request(url, init);
+  } });
+  await mounted.mountSurface({ ...client, environment: async () => INSTALLED, subscribeDay(input) {
+    input.onDay(FIXTURE_DAY_WIRE);
+    input.onState({ state: "live" });
+    return { select() {}, close() {} };
+  } }, createElement(EnvironmentLabel, null, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION })));
+  await loadLazyPages();
+  await activate(await vi.waitFor(() => {
+    const launcher = document.querySelector<HTMLElement>("[data-assistant-launcher]");
+    assert.ok(launcher);
+    return launcher;
+  }));
+  const openFromAssistant = () => vi.waitFor(() => {
+    const action = [...document.querySelectorAll<HTMLButtonElement>("#hub-shell-assistant:not([hidden]) button")]
+      .find(node => node.textContent?.trim() === "Sign in");
+    assert.ok(action);
+    return action;
+  });
+  await activate(await openFromAssistant());
+  await vi.waitFor(() => assert.equal(reads.length, 1));
+  const close = document.querySelector<HTMLElement>('[aria-label="Close settings"]');
+  assert.ok(close);
+  await activate(close);
+  assert.equal(document.querySelector("#dashboard-settings-content"), null);
+  assert.equal(reads[0]?.aborted, true);
+  await activate(await openFromAssistant());
+  const account = '[data-settings-path="chatgpt.account"]';
+  await vi.waitFor(() => assert.ok(settingsContent().querySelector(account)));
+  await act(async () => late.resolve(Response.json({ state: "PRIVATE_LATE_RESPONSE" })));
+  assert.ok(settingsContent().querySelector(account));
+  assert.equal(reads.length, 2);
+  assert.equal(reads[1]?.aborted, false);
+  assert.deepEqual(settingsReports, []);
 });
