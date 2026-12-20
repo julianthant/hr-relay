@@ -88,7 +88,7 @@ export function useDashboardRouting({ profile }: DashboardSession): WorkspaceNav
 export function useSessionPreferences({ client, active }: DashboardSession, preview: PersonPreferencesOwner | undefined): PersonPreferencesOwner {
   const access = useContext(DashboardAccessContext);
   const profileId = active?.profileId, epoch = active?.epoch;
-  const mode = active?.duoState !== "ready" || access === "unavailable" ? "signed-out" : access === "sample" ? "preview" : "person";
+  const mode = active?.duoState !== "ready" ? "signed-out" : access === "installed" ? "person" : access;
   const request = useMemo(() => ({ client, profileId, epoch, mode } as const), [client, profileId, epoch, mode]);
   const preferences = useMemo(() => preview ?? createPersonPreferences(request.mode), [request, preview]);
   const previous = useRef(preferences);
