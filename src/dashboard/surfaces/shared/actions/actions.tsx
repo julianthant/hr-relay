@@ -159,10 +159,12 @@ export function ConfirmCommandDialog({
   pending,
   onCancel,
   onConfirm,
+  restoreFocus,
 }: {
   pending: PendingCommand | null;
   onCancel: () => void;
   onConfirm: (pending: PendingCommand) => void;
+  restoreFocus: (event: Event, trigger: PendingCommand["triggerElement"]) => void;
 }) {
   const confirm = pending?.action.confirm;
   if (pending === null || confirm === undefined) return null;
@@ -180,12 +182,7 @@ export function ConfirmCommandDialog({
         : undefined)}
       confirmLabel={isDelete ? pending.action.label : confirm.confirmLabel}
       onConfirm={() => onConfirm(pending)}
-      onCloseAutoFocus={(e) => {
-        if (pending.triggerElement?.isConnected) {
-          e.preventDefault();
-          pending.triggerElement.focus();
-        }
-      }}
+      onCloseAutoFocus={event => restoreFocus(event, pending.triggerElement)}
     />
   );
 }

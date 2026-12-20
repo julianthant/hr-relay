@@ -56,7 +56,9 @@ function reportServed(store: HistoryStore, { needsYou, watchEvents }: AssistantH
 
 export async function write(store: HistoryStore, operation: AssistantHistoryOperation): Promise<Extract<AssistantHistoryResult, { state: 'saved' | 'cleared' }>> {
   if (store.readOnlyReason !== undefined) throw Error(store.readOnlyReason);
+  store.signal.throwIfAborted();
   const result = await store.client.assistantHistoryWrite(operation, store.signal);
+  store.signal.throwIfAborted();
   if (result.state === 'refused') {
     if (result.code === 'ASSISTANT_CONVERSATION_STALE') await reload(store);
     throw Error(ASSISTANT_FAILURES[result.code]);
@@ -77,13 +79,16 @@ function observe(store: HistoryStore, conversation: AssistantM1ConversationWire)
 
 export async function reload(store: HistoryStore, all = false): Promise<void> {
   const { client, signal, conversations } = store;
+  signal.throwIfAborted();
   const list = await client.assistantHistory(signal);
+  signal.throwIfAborted();
   const selected = store.view.selectedId;
   store.view = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected) ? { ...list, selectedId: selected } : list;
   reportServed(store, list);
   const open = store.view.selectedId ?? store.view.chats[0]?.id;
   const wanted = store.view.chats.filter(({ id }) => all || id === open || conversations.has(id));
   const loaded = await Promise.all(wanted.map(({ id }) => client.assistantConversation(id, signal)));
+  signal.throwIfAborted();
   conversations.clear();
   for (const conversation of loaded) conversations.set(conversation.id, conversation);
   changed(store);
@@ -91,7 +96,9 @@ export async function reload(store: HistoryStore, all = false): Promise<void> {
 
 export async function refresh(store: HistoryStore, id: string): Promise<void> {
   const { client, signal } = store;
+  signal.throwIfAborted();
   const [conversation, list] = await Promise.all([client.assistantConversation(id, signal), client.assistantHistory(signal)]);
+  signal.throwIfAborted();
   reportServed(store, list);
   observe(store, conversation);
   changed(store);
