@@ -167,7 +167,7 @@ it.each(["exact", "ordinary retirement", "later epoch", "changed revision", "cha
     syncBuiltinESMExports();
     await assert.rejects(session.commitDuoReenrol(token, operationId), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
     await session.closeOnboarding();
-    session.close();
+    await session.close();
     const registry = createProfileRegistry(world.machine), store = world.machine.machine;
     const operation = DuoReenrolOperationSchema.parse(store.readProfileOperations()[0]);
     assert.ok(operation.commit && operation.first);
@@ -183,7 +183,7 @@ it.each(["exact", "ordinary retirement", "later epoch", "changed revision", "cha
       return;
     }
     assert.deepEqual(restarted.reconcileDuoReenrolCommits().map(row => row.error.code), ["PROFILE_DUO_REENROL_UNCERTAIN"]);
-    restarted.close();
+    await restarted.close();
     assert.deepEqual(store.readProfileOperations(), [operation]);
     assert.equal(registry.read().profiles[0]?.duoState, "not-set-up");
     if (kind === "changed revision") world.saveInSettings(operation.profileId, { ucpathPassword: { set: "changed-password" } });
