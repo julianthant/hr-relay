@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
+import { SETTINGS_READ_DEADLINE_MS } from "../../../src/dashboard/client/read-deadline.js";
 import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
@@ -70,4 +71,30 @@ it("shows the failure notice rather than a guessed label when the environment re
   const host = await renderLabel(() => new Response("unavailable", { status: 500 }));
   assert.ok(host.querySelector('[aria-label="Runtime profile"]') === null);
   assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't read which environment is open\./u);
+});
+
+
+it("bounds a stalled environment read and ignores its late sample response after Retry", async () => {
+  vi.useFakeTimers();
+  const pending = Promise.withResolvers<Response>();
+  let reads = 0;
+  const client = createDashboardClient({ baseUrl: "http://localhost:3938", fetchImpl: async () =>
+    ++reads === 1 ? pending.promise : Response.json({ kind: "installed", profile: "production" }) });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    stamp({ branch: "main", commit: "3bd36f7" });
+    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(EnvironmentLabel) })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS); });
+    const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
+    assert.ok(retry);
+    await act(async () => retry.click());
+    assert.equal(reads, 2);
+    assert.equal(host.querySelector('[aria-label="Runtime profile"]')?.textContent, "Production · 3bd36f7");
+    await act(async () => pending.resolve(Response.json({ kind: "installed", profile: "development", scenario: "everyday" })));
+    assert.equal(host.querySelector('[aria-label="Runtime profile"]')?.textContent, "Production · 3bd36f7");
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+  }
 });

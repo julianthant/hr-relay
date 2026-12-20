@@ -27,8 +27,7 @@ it('shows Send shortcut from the person preference and saves the pick through it
   } finally { act(() => root.unmount()); host.remove(); }
 });
 
-async function mountKeyboard(saved: string[]) {
-  const port = createPersonPreferences('preview');
+async function mountKeyboard(saved: string[], port = createPersonPreferences('preview')) {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: port },
@@ -76,5 +75,37 @@ it('shows a duplicate shortcut as one plain sentence', async () => {
     const text = document.querySelector('[role="dialog"]')?.textContent ?? '';
     expect(text).toContain('This shortcut is already assigned to another action.');
     expect(text).not.toContain('{');
+  } finally { done(); }
+});
+
+
+it('disables sample keyboard changes and emits no saved notice', async () => {
+  const saved: string[] = [];
+  const { port, host, done } = await mountKeyboard(saved, createPersonPreferences('sample'));
+  try {
+    expect(host.textContent).toContain('Sample dashboard is read-only.');
+    const edit = byLabel(host, 'Edit Search shortcut 1');
+    const remove = byLabel(host, 'Remove Search shortcut 1');
+    const send = byLabel(host, 'Send shortcut');
+    const reset = [...host.querySelectorAll('button')].find(button => button.textContent === 'Reset all to defaults');
+    expect(edit.disabled).toBe(true);
+    expect(remove.disabled).toBe(true);
+    expect(send.disabled).toBe(true);
+    expect(reset?.disabled).toBe(true);
+    await act(async () => { edit.click(); remove.click(); send.click(); reset?.click(); });
+    expect(port.snapshot().value.sendShortcut).toBe('enter');
+    expect(saved).toEqual([]);
+  } finally { done(); }
+});
+
+it('shows no save notice when readback alone recovered a shortcut change', async () => {
+  const saved: string[] = [];
+  const port = createPersonPreferences('preview');
+  const { host, done } = await mountKeyboard(saved, { ...port, change: async () => 'recovered' });
+  try {
+    const trigger = byLabel(host, 'Send shortcut');
+    await act(async () => trigger.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="mod-enter"]')!.click());
+    expect(saved).toEqual([]);
   } finally { done(); }
 });
