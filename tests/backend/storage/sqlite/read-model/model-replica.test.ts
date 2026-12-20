@@ -92,3 +92,46 @@ it("keeps an opened run first after the authority moves under its render", async
   expect(JSON.parse(await opened)).toEqual({ id });
   expect(step()).toContain("notifications");
 });
+
+it.each(["synchronous render lifecycle", "serialize lifecycle"])("starts no notification snapshot after close during %s", phase => {
+  const { database } = runViewSource([]);
+  const frames: ModelFrame[] = [];
+  let closing = false, snapshots = 0, renders = 0;
+  const history = Object.assign({}, database, {
+    withAuthorityReadSnapshot<T>(read: () => T) { if (closing) snapshots++; return read(); },
+  });
+  const replica = createModelReplica({
+    database, history, emit: frame => frames.push(frame),
+    closing: () => closing,
+    activity: name => { if (name.startsWith(phase)) closing = true; },
+    notifications: { update: () => true, render(_entities, _native, _history, read) {
+      renders++;
+      read.checkClosing();
+      return [];
+    } },
+  });
+  expect(replica.step()).toBe(true);
+  expect(replica.step()).toBe(false);
+  expect(closing).toBe(true);
+  expect(snapshots).toBe(0);
+  expect(renders).toBe(0);
+  expect(frames).toEqual([]);
+});
+
+it.each([false, true])("publishes the final lifecycle read with close during serialization set to %s", async close => {
+  const { database } = runViewSource([]);
+  const host = createReadModel(message => replica.request(message));
+  let closing = false;
+  const replica = createModelReplica({
+    database, history: database, emit: host.publish,
+    closing: () => closing,
+    activity: name => { if (name === "serialize lifecycle") closing = close; },
+  });
+  const opened = host.readModel.open("lifecycle", AbortSignal.timeout(5_000));
+  expect(replica.step()).toBe(true);
+  expect(replica.step()).toBe(false);
+  expect(closing).toBe(close);
+  const body = await opened;
+  expect(body).toContain('"quitReady":true');
+  expect(host.readModel.body("lifecycle")).toMatchObject({ body, seq: 0 });
+});
