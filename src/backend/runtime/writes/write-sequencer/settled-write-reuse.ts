@@ -10,7 +10,7 @@ import { canonicalJsonStringify, JsonValueSchema } from "../../../../rules/valid
 import { TransactionOutcomeSchema, type TransactionOutcome, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
-import { requireMatchingRetainedProof, requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
+import { parseMatchingProof, requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
 import { TRANSACTION_OUTCOME_SCHEMA_HASH } from "./write-commit.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
@@ -54,8 +54,7 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
       + `but ${commitContract.id} currently requires ${proofSchemaHash.slice(0, 12)}…; refusing to reuse drifted proof`,
     );
   }
-  const proof = completion.proofSchema.parse(stored.value);
-  requireMatchingRetainedProof(input, durable, proof);
+  const proof = parseMatchingProof(input, stored.value, durable);
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
   if (requiresI9ReuseProof(commitContract.id)) await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
@@ -169,8 +168,7 @@ function replayCheckpoint(
   if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-output", id: checkpointRecordKey(stored) }, stored, outcome.output.schemaHash, deriveSchemaHash(commitContract.output, "output")) ?? outcome.output.schemaHash) !== deriveSchemaHash(commitContract.output, "output")) {
     throw new Error(`transaction node "${context.node.id}" stored output is bound to a different output schema; refusing to replay`);
   }
-  const proof = completion.proofSchema.parse(outcome.proof.value);
-  requireMatchingRetainedProof(input, intent, proof);
+  const proof = parseMatchingProof(input, outcome.proof.value, intent);
   const output = commitContract.output.parse(outcome.output.value);
   checkPublication(deps, stored, intent, outcome.disposition);
   if (canonicalJsonStringify(output) !== canonicalJsonStringify(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])))) {

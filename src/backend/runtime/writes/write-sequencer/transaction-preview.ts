@@ -15,7 +15,7 @@ import type { z } from "zod";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
-import { requireMatchingRetainedProof, requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
+import { parseMatchingProof, requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import { authorityReason } from "./write-failure.js";
 import type { TransactionSessionHost, WriteSequencerDependencies } from "./write-sequencer-ports.js";
@@ -114,11 +114,12 @@ function readPreviewState(deps: PreviewDeps, services: PreviewServices, input: P
 type PreviewState = ReturnType<typeof readPreviewState>;
 
 function presentFromProof(
-  completion: PreviewState["completion"],
-  commitContract: AnyCommitTaskContract,
+  state: PreviewState,
   proofRaw: unknown,
+  durable?: SettledIntent,
 ): Readonly<{ proof: JsonValue; output: JsonValue }> {
-  const proof = completion.proofSchema.parse(proofRaw);
+  const { completion, commitContract } = state;
+  const proof = parseMatchingProof(state, proofRaw, durable);
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   return Object.freeze({
     proof: JsonValueSchema.parse(proof),
@@ -127,11 +128,10 @@ function presentFromProof(
 }
 
 function presentFromProbe(
-  completion: PreviewState["completion"],
-  commitContract: AnyCommitTaskContract,
+  state: PreviewState,
   verdict: PresentVerdict,
 ): Readonly<{ proof: JsonValue; output: JsonValue }> {
-  return presentFromProof(completion, commitContract, Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
+  return presentFromProof(state, Reflect.apply(state.completion.proofFromPresentProbe, undefined, [verdict]));
 }
 
 function refuseUnsafePreview(state: PreviewState): void {
@@ -170,8 +170,7 @@ async function previewFromDurable(
       + `${proofSchemaHash.slice(0, 12)}…; refusing to rehearse a drifted proof`,
     );
   }
-  const settled = presentFromProof(state.completion, commitContract, stored.value);
-  requireMatchingRetainedProof(state, durable, settled.proof);
+  const settled = presentFromProof(state, stored.value, durable);
   if (requiresI9ReuseProof(commitContract.id)) await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
   await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable });
   return TransactionDryRunPreviewSchema.parse({
@@ -223,7 +222,7 @@ async function readPreviewProbe(
 }
 
 function previewExistingEffect(deps: PreviewDeps, state: PreviewState, verdict: PresentVerdict): TransactionDryRunPreview {
-  const { context, node, commitContract, durable, keyDigest, proofSchemaHash, outputSchemaHash } = state;
+  const { context, node, durable, keyDigest, proofSchemaHash, outputSchemaHash } = state;
   if (durable !== undefined) {
     throw new Error(
       `preview probe found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} present, but its permanent intent `
@@ -231,7 +230,7 @@ function previewExistingEffect(deps: PreviewDeps, state: PreviewState, verdict: 
       + `${durable.status}; a settled-absent key that now reads present needs the operator, not a guess`,
     );
   }
-  const settled = presentFromProbe(state.completion, commitContract, verdict);
+  const settled = presentFromProbe(state, verdict);
   return TransactionDryRunPreviewSchema.parse({
     kind: "transaction-dry-run-preview",
     nodeId: String(node.id),
@@ -246,8 +245,8 @@ function previewExistingEffect(deps: PreviewDeps, state: PreviewState, verdict: 
 }
 
 function previewRepeatEffect(state: PreviewState, verdict: PresentVerdict, source: NonNullable<PreviewState["source"]>): ProbeObservation {
-  const { completion, commitContract, consent, repeatBindings, proofSchemaHash, outputSchemaHash } = state;
-  const settled = presentFromProbe(completion, commitContract, verdict);
+  const { consent, repeatBindings, proofSchemaHash, outputSchemaHash } = state;
+  const settled = presentFromProbe(state, verdict);
   const proof = { schemaHash: proofSchemaHash, value: settled.proof };
   if (source.acknowledgment !== source.warningDigest
     || !consent?.some((warning) => warning.evidenceDigest === repeatProofDigest(proof, repeatBindings))) {

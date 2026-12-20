@@ -6,8 +6,9 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import {
-  absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID,
+  matchingWriteCommit, WRITE_FIXTURE_EID, absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_NODE_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { oneTimeWriteDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
 import { reconstructConfirmedOperation } from "../../../../src/models/events/confirmed-operation.js";
 
@@ -23,6 +24,65 @@ async function parked() {
     writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
   return { h, intent, run, command };
 }
+
+it.each(["receipt", "callback", "readback"] as const)("parks a mismatched %s and requires matching proof on recheck", async path => {
+  const commit = matchingWriteCommit(path !== "receipt");
+  const descriptor = oneTimeWriteDescriptor(commit);
+  const h = await roundTrip(descriptor, undefined, descriptor, commit);
+  const matched = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
+  const changed = { ...matched, documentNumber: "10000002" };
+  h.world.commitOutput = path === "readback" ? matched : changed;
+  if (path !== "receipt") h.world.verifyResults.push({ state: "present", proof: path === "callback" ? matched : changed });
+  assert.equal((await h.park(false)).outcomes[0]?.state, "parked-write");
+  assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  assert.equal(h.world.events.includes("verify"), path !== "receipt");
+  const intent = parkedIntent(h.database);
+  assert.ok(intent.status === "parked");
+  const attempt = h.database.authority.writeAttempts.get(intent.currentAttemptId);
+  assert.ok(attempt?.outcome.state === "parked");
+  for (const [type, proof] of [
+    ["recheck-write", changed],
+    ["resolve-write-absent", { transactionId: matched.transactionId }],
+    ["recheck-write", matched],
+  ] as const) {
+    const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(run?.lifecycle.state === "parked-write");
+    const command = resolutionCommand(type, { runId: run.envelope.runId, expectedVersion: run.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    assert.equal(h.kernel.execute(command).state, "applied");
+    h.world.events.length = 0;
+    h.world.probeResults.push({ state: "present", proof });
+    const report = await h.resume();
+    assert.deepEqual(h.world.events, ["probe"]);
+    assert.deepEqual(h.database.authority.writeAttempts.listByIntent(intent.writeIntentId), [attempt]);
+    const after = h.database.authority.writeIntents.get(intent.writeIntentId);
+    assert.equal(after?.generation, intent.generation);
+    if (proof === matched) {
+      assert.equal(report.outcomes[0]?.state, "done");
+      assert.ok(after?.status === "committed");
+      assert.deepEqual(after.completionProof.value, matched);
+    } else {
+      assert.equal(report.outcomes[0]?.state, "parked-write");
+      assert.ok(after?.status === "parked" && after.recheck === undefined);
+      assert.deepEqual(h.database.authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId), []);
+    }
+  }
+});
+
+it.each([false, true])("settles a matching receipt with readback=%s", async readback => {
+  const commit = matchingWriteCommit(readback);
+  const descriptor = oneTimeWriteDescriptor(commit);
+  const h = await roundTrip(descriptor, undefined, descriptor, commit);
+  const proof = { transactionId: "T123456", documentNumber: WRITE_FIXTURE_EID };
+  h.world.commitOutput = proof;
+  if (readback) h.world.verifyResults.push({ state: "present", proof });
+  assert.equal((await h.park(false)).outcomes[0]?.state, "done");
+  const intent = parkedIntent(h.database);
+  assert.ok(intent.status === "committed");
+  assert.deepEqual(intent.completionProof.value, proof);
+  assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  assert.equal(h.world.events.includes("verify"), readback);
+});
 
 describe("parked write read-only recheck", () => {
   it("queues the audited request, then settles read proof and continues without another write", async () => {

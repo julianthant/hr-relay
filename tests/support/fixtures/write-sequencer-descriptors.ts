@@ -108,7 +108,7 @@ export function unprovableWriteFixture() {
   const commit = oneTimeCommit(true);
   return { descriptor: buildDescriptor(commit), commit };
 }
-export const oneTimeWriteDescriptor = () => buildDescriptor(oneTimeCommit(false));
+export const oneTimeWriteDescriptor = (commit = oneTimeCommit(false)) => buildDescriptor(commit);
 export const writeFixtureTraversalDescriptor = buildDescriptor("receipt", { traversal: true });
 export const writeFixtureOmittableDescriptor = buildDescriptor("receipt", { omittable: true });
 export const writeFixtureMemoDescriptor = buildDescriptor("receipt", { memo: true });

@@ -16,7 +16,7 @@ import { requestedParkedWriteRecheck, type WriteSequencerContext } from "../../e
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
 import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
-import type { createTransactionProbe } from "./transaction-probe.js";
+import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
@@ -247,7 +247,7 @@ function assertProbeRepeatEvidence(input: Admission, identity: PermanentWriteKey
   const { commitContract } = input;
   const { repeatBindings, consent } = identity;
   const completion = commitContract.writeSafety.completion;
-  const proof = completion.proofSchema.parse(Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
+  const proof = parseMatchingProof(input, Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]));
   const evidenceDigest = repeatProofDigest({ schemaHash: deriveSchemaHash(completion.proofSchema, "output"),
     value: JsonValueSchema.parse(proof) }, repeatBindings);
   if (!consent?.some((warning) => warning.evidenceDigest === evidenceDigest)) {
@@ -301,7 +301,7 @@ function settleAlreadyDiscovered(
   }
   const completion = commitContract.writeSafety.completion;
   const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-  const proof = completion.proofSchema.parse(proofRaw);
+  const proof = parseMatchingProof(input, proofRaw);
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
   const now = IsoInstantSchema.parse(deps.clock.now().toISOString());
