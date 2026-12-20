@@ -53,18 +53,34 @@ function startJump([scroller, list, headings, entryTargets, jumpFrame]: ScrollRe
   land(JUMP_FRAMES);
 }
 
-function useInitialStepScroll([scroller, list, headings]: ScrollRefs, initialStepId: string | undefined, windowed: boolean): void {
-  useEffect(() => {
-    if (!initialStepId || list.current || windowed) return;
-    const section = headings.current.get(initialStepId)?.closest("section");
+function useInitialStepScroll([scroller, list, headings]: ScrollRefs, visual: readonly LogStep[], initialStepId: string | undefined | null, windowed: boolean) {
+  const settled = useRef(false);
+  const listHeight = useRef(0);
+  const skip = () => { settled.current = true; };
+  const open = () => {
+    if (settled.current || initialStepId === null) return;
+    if (initialStepId === undefined) { skip(); return; }
     const root = scroller.current;
-    if (!section || !root) throw new Error("log-initial-step-missing");
+    if (!root) return;
+    if (windowed) {
+      if (!list.current || !listHeight.current) return;
+      const index = visual.findIndex(step => step.id === initialStepId);
+      if (index < 0) throw new Error("log-initial-step-missing");
+      skip();
+      list.current.scrollToIndex({ index, align: "start" });
+      return;
+    }
+    const section = headings.current.get(initialStepId)?.closest("section");
+    if (!section) throw new Error("log-initial-step-missing");
+    skip();
     placeViewport(root, section);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a log that grows past the window must not jump back to the initial step
-  }, [initialStepId]);
+  };
+  useEffect(() => { if (!windowed) listHeight.current = 0; open(); });
+  const heightChanged = (height: number) => { listHeight.current = height; open(); };
+  return { heightChanged, skip };
 }
 
-export function useLogScroll(visual: readonly LogStep[], windowed: boolean, initialStepId: string | undefined) {
+export function useLogScroll(visual: readonly LogStep[], windowed: boolean, initialStepId: string | undefined | null) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const [atEnd, setAtEnd] = useState(true);
@@ -74,7 +90,7 @@ export function useLogScroll(visual: readonly LogStep[], windowed: boolean, init
   const jumpFrame = useRef<number | undefined>(undefined);
   const refs: ScrollRefs = [scroller, list, headings, entryTargets, jumpFrame];
   const attachScroller = useCallback((node: HTMLDivElement | null) => { scroller.current = node; setViewport(node); }, []);
-  useInitialStepScroll(refs, initialStepId, windowed);
+  const opening = useInitialStepScroll(refs, visual, initialStepId, windowed);
   useEffect(() => () => cancelJump(jumpFrame), []);
   const measureEnd = () => { const node = scroller.current; if (node) setAtEnd(node.scrollHeight - node.scrollTop - node.clientHeight <= AT_END_SLACK); };
   useEffect(measureEnd, [visual]);
@@ -86,11 +102,14 @@ export function useLogScroll(visual: readonly LogStep[], windowed: boolean, init
     view.scrollTop += box.top - view.getBoundingClientRect().top - (view.clientHeight - box.height) / 2;
   };
   const goLatest = () => {
+    opening.skip();
     cancelJump(jumpFrame);
     jumpFrame.current = undefined;
     list.current?.scrollToIndex({ index: "LAST", align: "end" });
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "instant" });
   };
-  const jump = (stepId: string, entryId?: string) => startJump(refs, visual, stepId, entryId);
-  return { scroller, list, headings, entryTargets, viewport, atEnd, attachScroller, measureEnd, reveal, goLatest, jump };
+  const jump = (stepId: string, entryId?: string) => { opening.skip(); startJump(refs, visual, stepId, entryId); };
+  const onScroll = () => { if (scroller.current?.scrollTop) opening.skip(); measureEnd(); };
+  const listHeightChanged = (height: number) => { opening.heightChanged(height); measureEnd(); };
+  return { scroller, list, headings, entryTargets, viewport, atEnd, attachScroller, onScroll, listHeightChanged, skipOpening: opening.skip, reveal, goLatest, jump };
 }

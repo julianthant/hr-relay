@@ -1,19 +1,21 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useImperativeHandle } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { DecisionAnswerWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
-import { LogFeed } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
+import { LogFeed, type LogTools } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
 import type { LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { RUN_DECISIONS } from "../../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
 
-const list = vi.hoisted(() => ({ heightChanged: undefined as ((height: number) => void) | undefined, initialIndex: undefined as number | undefined }));
-vi.mock("react-virtuoso", () => ({ Virtuoso: (props: { totalListHeightChanged?: (height: number) => void; initialTopMostItemIndex?: number }) => {
+const list = vi.hoisted(() => ({ heightChanged: undefined as ((height: number) => void) | undefined, scrollToIndex: vi.fn(), initialIndex: undefined as number | undefined, initialTop: undefined as number | undefined }));
+vi.mock("react-virtuoso", () => ({ Virtuoso: (props: { totalListHeightChanged?: (height: number) => void; initialTopMostItemIndex?: number; initialScrollTop?: number; ref?: React.Ref<{ scrollToIndex: typeof list.scrollToIndex }> }) => {
+  useImperativeHandle(props.ref, () => ({ scrollToIndex: list.scrollToIndex }));
   list.heightChanged = props.totalListHeightChanged;
   list.initialIndex = props.initialTopMostItemIndex;
+  list.initialTop = props.initialScrollTop;
   return null;
 } }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); list.scrollToIndex.mockClear(); });
 
 it("opens a long log at its pending decision, behind explicit destinations and ahead of later records", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -29,12 +31,15 @@ it("opens a long log at its pending decision, behind explicit destinations and a
   const root = createRoot(document.createElement("div"));
   try {
     await act(async () => root.render(createElement(LogFeed, { steps })));
-    expect(list.initialIndex).toBe(201);
+    await act(async () => list.heightChanged?.(5000));
+    expect(list.scrollToIndex).toHaveBeenLastCalledWith({ index: 201, align: "start" });
     decision(204, review);
     await act(async () => root.render(createElement(LogFeed, { steps: [...steps] })));
-    expect(list.initialIndex).toBe(201);
+    await act(async () => list.heightChanged?.(5000));
+    expect(list.scrollToIndex).toHaveBeenCalledTimes(1);
     await act(async () => root.render(createElement(LogFeed, { key: "link", steps, initialStepId: "8" })));
-    expect(list.initialIndex).toBe(8);
+    await act(async () => list.heightChanged?.(5000));
+    expect(list.scrollToIndex).toHaveBeenLastCalledWith({ index: 8, align: "start" });
   } finally { await act(async () => root.unmount()); }
 });
 
@@ -52,4 +57,76 @@ it("offers Jump to latest once a windowed log has its height, before any scroll"
   await act(async () => list.heightChanged?.(5000));
   expect(jumpButton()).toBeDefined();
   await act(async () => root.unmount()); host.remove();
+});
+
+function pendingSteps(length: number): LogStep[] {
+  return Array.from({ length }, (_, index) => ({ id: String(index), title: "Read", time: "09:00", entries: index === 150
+    ? [{ kind: "decision", id: "review", time: "09:00", decision: RUN_DECISIONS["review-before-write"] }]
+    : [] }));
+}
+
+it("reveals the first fresh decision after showing retained logs", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const steps = pendingSteps(205);
+  const stale = steps.map(step => ({ ...step, entries: [] }));
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(LogFeed, { steps: stale, openingReady: false })));
+    await act(async () => list.heightChanged?.(5000));
+    expect(list.scrollToIndex).not.toHaveBeenCalled();
+    await act(async () => root.render(createElement(LogFeed, { steps, openingReady: true })));
+    await act(async () => list.heightChanged?.(5000));
+    expect(list.scrollToIndex).toHaveBeenCalledExactlyOnceWith({ index: 150, align: "start" });
+  } finally { await act(async () => root.unmount()); }
+});
+
+it("does not reapply a decision anchor when the log grows or search closes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let tools: LogTools | undefined;
+  const navigation = (_jump: unknown, next: LogTools) => { tools = next; return null; };
+  try {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, this.tagName === "SECTION" ? 150 : 0, 100, 100);
+    });
+    await act(async () => root.render(createElement(LogFeed, { steps: pendingSteps(200), navigation })));
+    const region = host.querySelector<HTMLElement>('[role="region"]')!;
+    expect(region.scrollTop).toBe(150);
+    await act(async () => { region.scrollTop = 50; region.dispatchEvent(new Event("scroll")); });
+    await act(async () => root.render(createElement(LogFeed, { steps: pendingSteps(201), navigation })));
+    expect(list.initialIndex).toBeUndefined();
+    expect(list.initialTop).toBe(50);
+    await act(async () => list.heightChanged?.(5000));
+    expect(list.scrollToIndex).not.toHaveBeenCalled();
+    await act(async () => tools?.setQuery("Read"));
+    await act(async () => tools?.setQuery(""));
+    expect(list.initialIndex).toBeUndefined();
+    await act(async () => list.heightChanged?.(5000));
+    expect(list.scrollToIndex).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); }
+});
+
+it.each(["scroll", "search"] as const)("keeps the operator's %s of retained logs when the fresh decision arrives", async interaction => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const steps = pendingSteps(205);
+  const stale = steps.map(step => ({ ...step, entries: [] }));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let tools: LogTools | undefined;
+  const navigation = (_jump: unknown, next: LogTools) => { tools = next; return null; };
+  try {
+    await act(async () => root.render(createElement(LogFeed, { steps: stale, openingReady: false, navigation })));
+    if (interaction === "scroll") {
+      const region = host.querySelector<HTMLElement>('[role="region"]')!;
+      await act(async () => { region.scrollTop = 50; region.dispatchEvent(new Event("scroll")); });
+    } else {
+      await act(async () => tools?.setQuery("Read"));
+      await act(async () => tools?.setQuery(""));
+    }
+    await act(async () => root.render(createElement(LogFeed, { steps, openingReady: true, navigation })));
+    await act(async () => list.heightChanged?.(5000));
+    expect(list.initialIndex).toBeUndefined();
+    expect(list.scrollToIndex).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); }
 });
