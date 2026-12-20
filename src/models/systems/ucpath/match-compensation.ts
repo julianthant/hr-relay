@@ -1,10 +1,11 @@
+import { PERSON_LOOKUP_EXAMPLE_EID } from "../../workflows/person-lookup/input.js";
 import { taskId } from "../../../rules/identity/ids.js";
 import { probeVerdictSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 import { CompensationProofSchema, CompensationTargetSchema, type CompensationTarget } from "../../ui/ucpath-compensation.js";
 
 export const CompensationVerdictSchema = probeVerdictSchema(CompensationProofSchema);
-export const compensationTargetExample = CompensationTargetSchema.parse({ emplId: "10000001", expectedName: "Lee, Jordan", emplRecord: "0", positionNumber: "40012345",
+export const compensationTargetExample = CompensationTargetSchema.parse({ emplId: PERSON_LOOKUP_EXAMPLE_EID, expectedName: "Lee, Jordan", emplRecord: "0", positionNumber: "40012345",
   effectiveDate: "06/11/2026", oldRate: 18, newRate: 18.25, action: "PAY", actionReason: "EQU", comments: "Pay Increase to $18.25 based on 10 weeks in STDT 3 position effective 6/11/2026." });
 export const compensationProofExample = CompensationProofSchema.parse({ ...compensationTargetExample, kind: "ucpath-paypath-compensation", transactionId: "P1234567",
   workflowStatus: "Submitted", requestStatus: "Pending Approval", source: "paypath-exact-receipt-read" });
