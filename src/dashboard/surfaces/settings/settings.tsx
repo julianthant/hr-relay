@@ -1,9 +1,8 @@
 import { CURRENT_FISCAL_TARGET, runCheckForTarget } from "./preflight/preflight-remedy-model.js";
 import { CHECK_COPY } from "./preflight/preflight-check-copy.js";
-import { useContext, useMemo, useRef, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { Banner, DelayedSpinner, DsBodyScope, Notice, TakeoverFrame } from "../../ds/ui.js";
 import { dsSurface } from "../../ds/theme/tokens.js";
-import { DashboardAccessContext } from "../../state/client-context-model.js";
 import { cn } from "../../lib/class-names.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsSaveListener, SettingsSaveProblemListener } from "./editor/settings-attempt-model.js";
@@ -12,7 +11,7 @@ import "./settings-data.css";
 import "./hub-settings.css";
 import { settingsSearchIndex } from "./navigation/settings-search-model.js";
 import { SettingsSearchTargetContext } from "./navigation/settings-search-target-model.js";
-import { useExitGuard, useSectionArrival } from "./settings-page-model.js";
+import { useExitGuard, useSectionArrival, useSettingsAccessNotice } from "./settings-page-model.js";
 import type { AccountPage } from "./account/account-settings.js";
 import { SETTINGS_DATA_SECTION_IDS, buildSettingsNav, resolveSettingsSection } from "./settings-model.js";
 import { DiscardDialog, SettingsBody, SettingsNav, SettingsNavHeader } from "./settings-panels.js";
@@ -65,8 +64,9 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
   return { hold: check !== undefined, name: check === undefined ? undefined : CHECK_COPY[check]?.name };
 }
 
-function SettingsNotices({ checkName, missingTarget }: { checkName: string | undefined; missingTarget: boolean }) {
+function SettingsNotices({ checkName, missingTarget, access }: { checkName: string | undefined; missingTarget: boolean; access: ReturnType<typeof useSettingsAccessNotice> }) {
   return <>
+    {access.id !== undefined && <div id={access.id}><Banner tone="info" title={access.title}>{access.description}</Banner></div>}
     {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`} /></div>}
     {missingTarget && <Notice tone="warning" title="Setting unavailable" description="Not on the selected page." />}
   </>;
@@ -82,8 +82,7 @@ export function SettingsPage(page: SettingsPageProps) {
   const requested = resolveSettingsSection(groups, section);
   const resolution = requested.state === "unknown" ? resolveSettingsSection(groups, "") : requested;
   const activeId = resolution.state === "open" ? resolution.entry.id : undefined;
-  const access = useContext(DashboardAccessContext);
-  const readOnly = access !== "installed" && (activeId === "general" || activeId === "account");
+  const access = useSettingsAccessNotice(activeId);
   const isDataSection = activeId !== undefined && SETTINGS_DATA_SECTION_IDS.has(activeId);
   if (isDataSection && page.dataContent === undefined) throw new Error("SETTINGS_DATA_CONTENT_UNAVAILABLE");
   const index = useMemo(() => settingsSearchIndex(groups, settingsDocument), [groups, settingsDocument]);
@@ -100,13 +99,10 @@ export function SettingsPage(page: SettingsPageProps) {
   return (
     <TakeoverFrame label="Settings" direction="row" animateFrame={false} className="settings-takeover">
       <SettingsNav header={header} groups={groups} index={index} activeId={activeId} searchTarget={searchTarget} editorState={editor.editor.state} onVisit={onVisit} openSection={openSection} />
-      <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={readOnly ? "settings-access-notice" : undefined} tabIndex={-1} ref={content}
+      <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={access.id} tabIndex={-1} ref={content}
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>
         <SettingsSearchTargetContext.Provider value={searchContext}><DsBodyScope className={cn("settings-tab-body flex flex-col gap-[var(--ds-space-page)]")}>
-        {readOnly && <div id="settings-access-notice"><Banner tone="info" title={access === "sample" ? "Sample dashboard is read-only." : "Dashboard environment is unavailable."}>
-          {access === "sample" ? "Account, connection, machine and workflow settings cannot change in a sample." : "Settings changes are available when the environment check succeeds. Retry the check if it fails."}
-        </Banner></div>}
-        <SettingsNotices checkName={check.name} missingTarget={searchTarget !== undefined && settingsDocument !== undefined && target === undefined} />
+        <SettingsNotices access={access} checkName={check.name} missingTarget={searchTarget !== undefined && settingsDocument !== undefined && target === undefined} />
         <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} />
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>
