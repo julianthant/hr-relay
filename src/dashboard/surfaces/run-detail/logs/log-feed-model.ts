@@ -51,6 +51,7 @@ export type LogEntry = Readonly<{
   id: string;
   time: string;
   decision: LogDecision;
+  disabled?: true;
 }>;
 
 export type LogStep = Readonly<{
