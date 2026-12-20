@@ -44,6 +44,7 @@ it("answers the composed host's first model read without loading task stores", a
     } finally { await lanes.close(); }
     const loaded = new Set(readFileSync(f.path + MODEL_LANE_LOADS_SUFFIX, "utf8").trim().split("\n"));
     expect(loaded).toContain("src/backend/app/composition/dashboard/notification-model");
+    expect(loaded).not.toContain("src/backend/app/composition/dashboard/queue");
     expect([...loaded].filter(module => /^src\/backend\/(?:systems\/|app\/registries\/task-)/u.test(module))).toEqual([]);
     expect(loaded.size).toBeLessThan(MODEL_LANE_MODULE_CEILING);
   } finally { await f.close(); }

@@ -1,5 +1,5 @@
 import type { ModelEntities } from "../../../storage/sqlite/read-model/model-entities.js";
-import type { NotificationView } from "../../../storage/sqlite/read-model/model-replica.js";
+import type { NotificationView } from "../../../storage/sqlite/read-model/model-views.js";
 import { notificationCandidates, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
