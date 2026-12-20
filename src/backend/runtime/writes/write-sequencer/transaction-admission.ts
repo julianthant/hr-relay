@@ -84,7 +84,6 @@ function bindRealTransaction(context: WriteSequencerContext) {
       + "here with dryRun means a caller routed a preview into the commit path.",
     );
   }
-  // Check the durable dry-run envelope independently of caller context before any fence or click.
   if (envelope.dryRun) {
     throw new TaskError(commitContract.id, "capability-unavailable",
       `run ${envelope.runId} was enqueued as a dry run; transaction node "${node.id}" refuses to fence or `
@@ -95,7 +94,6 @@ function bindRealTransaction(context: WriteSequencerContext) {
     throw new TaskError(commitContract.id, "DRY_RUN_SAMPLE_REFUSED", "Dry-run samples cannot authorize a real submission.");
   }
 
-  // Bind both task inputs before reading retained write state or acquiring a browser.
   const commitInput: unknown = commitContract.input.parse(node.commit.bind(context.scope));
   const prepareInput: unknown = prepareContract.input.parse(node.prepare.bind(context.scope));
   if (containsDryRunSample(commitInput) || containsDryRunSample(prepareInput)) {
@@ -139,8 +137,13 @@ function derivePermanentWriteKey(ports: AdmissionPorts, input: Admission) {
       warningDigest: sourceBound.warningDigest,
       ...(repeatBindings.length === 0 ? {} : { protectedBindings: repeatBindings }),
       baselineEvidence: consent.map(({ writeIntentId, evidenceDigest }) => ({ writeIntentId, evidenceDigest })) });
-  if (occurrence !== undefined && sourceBound?.acknowledgment !== sourceBound?.warningDigest) {
-    throw new Error("confirmation-required: repeat acknowledgment is missing or stale");
+  if (occurrence !== undefined) {
+    if (commitContract.writeSafety.idempotency.repeat === "forbidden") {
+      throw new TaskError(commitContract.id, "capability-unavailable", "Rerun cannot repeat a one-time transaction. Check the original receipt.");
+    }
+    if (sourceBound?.acknowledgment !== sourceBound?.warningDigest) {
+      throw new Error("confirmation-required: repeat acknowledgment is missing or stale");
+    }
   }
   const key = occurrence === undefined ? naturalKey
     : IdempotencyKeySchema.parse(repeatOccurrenceKey(businessKeyDigest, occurrence.confirmationCommandId, String(node.id)));
