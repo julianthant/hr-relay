@@ -364,6 +364,8 @@ it.each<[string, Parameters<typeof deterministicPayPathOperations>[0], RegExp]>(
   assert.equal(f.commits(), 0);
   assert.deepEqual(f.intents, []);
   assert.equal(f.lifecycle, "terminal");
+  if (summary === PROBE_UNKNOWN) assert.equal(f.paypath.events.some(event => event.startsWith("prepare:")), false);
+  if (options.observedName !== undefined) assert.ok(f.paypath.events.some(event => event.startsWith("prepare:")));
   assert.equal(WorkStudyResultSchema.safeParse(f.stored?.result.value).success, false, "a refused person has no saved result");
 });
 

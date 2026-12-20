@@ -21,6 +21,11 @@ it("refuses a transaction on the original date when probing a corrected filing",
   const corrected = { ...target, originalDate: "08/01/2026" };
   expect(workStudyPrewriteVerdict(corrected, findings([row({ startDate: corrected.originalDate })])).state).toBe("unknown");
   expect(workStudyPrewriteVerdict(corrected, findings([])).state).toBe("absent");
+  expect(workStudyPrewriteVerdict(corrected, findings([row({ startDate: "07/01/2026" })])).state).toBe("absent");
+  for (const date of [corrected.originalDate, corrected.effectiveDate]) {
+    expect(workStudyPrewriteVerdict(corrected, findings([row({ startDate: date, action: "Hire" })])).state).toBe("unknown");
+    expect(workStudyPrewriteVerdict(corrected, findings([row({ startDate: date, approvalStatus: "Denied" })])).state).toBe("unknown");
+  }
 });
 
 it("after the Save, proves the filed transaction from the one work-study row on the effective date", () => {
@@ -30,6 +35,15 @@ it("after the Save, proves the filed transaction from the one work-study row on 
       action: "Data Chg", approvalStatus: "Pending", displayedName: "Lee, Jordan", source: "ss-smart-hr-detail-read",
     },
   });
+  for (const status of ["Approved", "Manually Processed"]) {
+    expect(workStudySavedVerdict(target, findings([row({ approvalStatus: status })])).state).toBe("present");
+  }
+  expect(workStudySavedVerdict(target, findings([row({ action: "Hire" })])).state).toBe("unknown");
+  expect(workStudySavedVerdict(target, findings([row(), row({ transactionId: "T002209632", action: "Hire" })])).state).toBe("unknown");
+  expect(workStudySavedVerdict(target, findings([row(), row({ transactionId: "T002209632" })])).state).toBe("ambiguous");
+  for (const status of ["Denied", "Error", "Pushed Back"]) {
+    expect(workStudySavedVerdict(target, findings([row({ approvalStatus: status })])).state).toBe("unknown");
+  }
 });
 
 it("is absent, bound to the business key, only when no transaction of any kind carries the effective date", () => {
@@ -60,6 +74,7 @@ it("is unknown when the transaction search is unreadable or capped", () => {
   const unreadable = UcpathTransactionFindingsSchema.parse({ state: "unreadable", emplId: "10000001", reason: "grid did not settle",
     diagnostic: { state: "not-attempted", cause: "not-indeterminate-settlement" }, observedAt: "2026-08-03T18:00:00.000Z" });
   expect(workStudySavedVerdict(target, unreadable).state).toBe("unknown");
+  expect(workStudyPrewriteVerdict(target, unreadable).state).toBe("unknown");
   const rows = Array.from({ length: 300 }, (_, index) => row({ transactionId: `T${String(1_000_000 + index)}`, startDate: "07/01/2026" }));
   const capped = UcpathTransactionFindingsSchema.parse({ state: "read", emplId: "10000001", rows, scannedRowCount: 300,
     completeness: { state: "incomplete", reason: "search-cap", reportedRowCount: 300 }, observedAt: "2026-08-03T18:00:00.000Z", source: "ss-smart-hr-list-and-detail" });

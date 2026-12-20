@@ -75,7 +75,9 @@ describe("UCPath PayPath read on a fake page", () => {
     [{ outcome: "nothing" }, "unexpected-page-state"],
     [{ ambiguousPositionNumber: true }, "unexpected-page-state"],
   ])("refuses %j with %s", async (options, code) => {
-    assert.equal((await refusal(options)).error.code, code);
+    const { error } = await refusal(options);
+    assert.equal(error.code, code);
+    assert.equal(error.alertText, undefined);
   });
 
   it("clicks PayPath Actions once more, and only once, before refusing a search that never shows", async () => {
@@ -144,12 +146,19 @@ describe("UCPath PayPath work-study staging on a fake page", () => {
     assert.equal(error.alertText, undefined);
   });
 
-  it("reports the value a PeopleSoft postback cleared after the field settled, for the task to refuse", async () => {
-    const h = world({ postbackClears: "position-change-reason" });
-    assert.equal((await h.driver.stagePayPathWorkStudy(target)).values.positionChangeReason, "");
-    const tab = h.actions.indexOf("press:position-change-reason=Tab");
+  it.each([
+    ["effective-date", "effectiveDate", target.effectiveDate],
+    ["position-change-reason", "positionChangeReason", target.positionChangeReason],
+    ["position-pool", "positionPool", target.positionPool],
+    ["job-data-comments", "jobDataComments", target.comments],
+    ["initiator-comments", "initiatorComments", target.comments],
+  ] as const)("reports a cleared %s from the page after the postback", async (field, key, value) => {
+    const h = world({ postbackClears: field });
+    assert.equal((await h.driver.stagePayPathWorkStudy(target)).values[key], "");
+    const tab = h.actions.indexOf(`press:${field}=Tab`);
     assert.ok(tab > 0);
-    assert.deepEqual(h.actions.slice(tab - 1, tab + 2), filled("position-change-reason", "JRL"));
+    assert.deepEqual(h.actions.slice(tab - 1, tab + 2), filled(field, value));
+    assert.equal(h.actions.includes("click:save"), false);
   });
 
   it("reports the value the page kept when a fill does not stick, for the task to refuse", async () => {
@@ -186,6 +195,9 @@ describe("UCPath PayPath subject name before the fence", () => {
     const h = world();
     await h.driver.stagePayPathWorkStudy(target);
     assert.equal(await h.driver.readPayPathSubject(), "Lee, Jordan");
+    h.values.name = "Other, Person";
+    assert.equal(await h.driver.readPayPathSubject(), "Other, Person");
+    assert.equal(h.actions.includes("click:save"), false);
   });
 
   it("lets a revoked owner's error through when no record header is shown", async () => {
