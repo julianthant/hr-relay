@@ -7,6 +7,7 @@ import { commitWithStoreWitness } from "../../admission/stopped-store-witness.js
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { changeLogHighWater, readAuthorityChanges } from "../authority-change-admission.js";
 import { readIntPragma, sqliteChanges } from "../authority-connection.js";
+import { damageCursor, reproveDamage } from "../authority-run-damage.js";
 import { AuthorityWriterBusyError } from "../authority-errors.js";
 import type { SlowOperationHook } from "../authority-repositories.js";
 import { withNativeRecordReadScope } from "../run-record-row.js";
@@ -141,6 +142,8 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   const priorSearch = search.publication();
   const insideDataVersion = readIntPragma(database, "data_version");
   const cursor = mode === "authority" ? changeLogHighWater(database) : 0;
+  const priorDamageCursor = damageCursor(database);
+  if (priorDamageCursor !== undefined && insideDataVersion !== readState.validatedExternalDataVersion) reproveDamage(database);
   connection.guardLogoutPreimage();
   const result = withNativeRecordReadScope(work);
   if (state.dirty) {
@@ -153,6 +156,7 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   connection.assertOpen();
   connection.publishLogoutPostimage();
   const settleChangeLog = connection.prepareChangeLogCommit(mode, searchValidation, insideDataVersion);
+  if (priorDamageCursor !== undefined) reproveDamage(database, priorDamageCursor);
   if (state.dirty) {
     const changes = readAuthorityChanges(database, cursor, 256);
     const high = changeLogHighWater(database);

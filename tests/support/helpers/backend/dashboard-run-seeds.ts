@@ -37,6 +37,7 @@ export function traceOf(seed: number): string {
 }
 
 export interface SeedRunInput {
+  readonly runInput?: RunRecord["input"];
   readonly descriptor?: Pick<AnyWorkflowDescriptor, "version" | "contractFingerprint">;
   readonly seed: number;
   readonly attempt?: number;
@@ -105,7 +106,9 @@ export function runRecordOf(input: SeedRunInput): RunRecord {
   const { version, claimGeneration, completion } = seedSettlement(input, lifecycle);
   return RunRecordSchema.parse({
     envelope: seedEnvelope(input, enqueuedAt),
-    input: { raw: { emplId: "10873698" }, parsed: { schemaHash: HASH_B, protectedBindings: [], value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false } }, ingressSchemaHash: HASH_A },
+    input: input.runInput ?? { raw: { emplId: "10873698" }, ingressSchemaHash: HASH_A,
+      parsed: { schemaHash: HASH_B, protectedBindings: [],
+        value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false } } },
     lifecycle,
     claimGeneration,
     ...(completion === undefined ? {} : {completion}),

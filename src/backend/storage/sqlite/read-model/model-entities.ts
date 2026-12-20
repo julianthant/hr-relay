@@ -4,6 +4,7 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { ChangeEntry } from "../authority-change-log.js";
 import type { AuthorityDatabase } from "../authority-database.js";
+import { readConfinedRun } from "../authority-errors.js";
 import { StorageHealthConcernSchema } from "../../../../rules/notifications/notification-triggers.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 
@@ -18,8 +19,9 @@ const runFamilies: Partial<Record<ChangeEntry["table"], readonly Family[]>> = {
   delegation_dependencies: ["edges"], gate_results: ["gates"],
 };
 
-export function runEvidence(authority: AuthorityRepositories, run: RunRecord) {
+function loadEvidence(authority: AuthorityRepositories, run: RunRecord) {
   const { runId, workflow, itemId, parent } = run.envelope;
+  const checkpoints = authority.runCheckpoints.listByItem(workflow, itemId, runId);
   return {
     run,
     gates: authority.gateResults.listByRun(runId),
@@ -28,18 +30,38 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord) {
     failures: authority.failures.listByRun(runId),
     receipts: authority.evidenceReceipts.listByRun(runId),
     result: authority.runResults.get(runId),
-    checkpoints: authority.runCheckpoints.listByItem(workflow, itemId, runId),
+    checkpoints,
     edges: authority.dependencies.listByParentRun(runId),
     parent,
   };
 }
 
-type RunEntity = ReturnType<typeof runEvidence>;
+type RunEntity = ReturnType<typeof loadEvidence> & { readonly unreadable?: true };
+
+function unreadableIdentity(run: RunRecord): RunEntity {
+  return { run, gates: [], fact: undefined, intents: [], failures: [], receipts: [], result: undefined, checkpoints: [], edges: [],
+    parent: run.envelope.parent, unreadable: true };
+}
+
+function readEntity(authority: AuthorityRepositories, runId: string, read: () => RunEntity | undefined): RunEntity | undefined {
+  return readConfinedRun<RunEntity | undefined>({ runId, read, keyed: () => authority.runs.get(runId), identity: unreadableIdentity });
+}
+
+export function runEvidence(authority: AuthorityRepositories, run: RunRecord): RunEntity {
+  const { runId } = run.envelope;
+  return readConfinedRun<RunEntity>({ runId, read: () => loadEvidence(authority, run), keyed: () => authority.runs.get(runId),
+    identity: unreadableIdentity });
+}
 
 function refreshRun(authority: AuthorityRepositories, runId: string, held: RunEntity | undefined, families: ReadonlySet<Family>): RunEntity | undefined {
+  if (held?.unreadable === true) return held;
+  return readEntity(authority, runId, () => refreshEvidence(authority, runId, held, families));
+}
+
+function refreshEvidence(authority: AuthorityRepositories, runId: string, held: RunEntity | undefined, families: ReadonlySet<Family>): RunEntity | undefined {
   const run = held === undefined || families.has("run") ? authority.runs.get(runId) : held.run;
   if (run === undefined) return undefined;
-  if (held === undefined) return runEvidence(authority, run);
+  if (held === undefined) return loadEvidence(authority, run);
   const { workflow, itemId, parent } = run.envelope;
   const read = <Value>(family: Family, current: Value, load: () => Value): Value => families.has(family) ? load() : current;
   return {
@@ -125,9 +147,12 @@ export function readColdModelPage(database: AuthorityDatabase, history: Authorit
     const rows = [], archive = [];
     for (const run of page) {
       const { runId, enqueuedAt } = run.envelope;
-      const native = database === history ? run : database.authority.runs.get(runId);
-      if (native === undefined) archive.push({ runId, enqueuedAt, version: run.version, parentId: run.envelope.parent?.runId });
-      else rows.push(runEvidence(database.authority, native));
+      const entity = readEntity(database.authority, runId, () => {
+        const native = database === history ? run : database.authority.runs.get(runId);
+        return native === undefined ? undefined : loadEvidence(database.authority, native);
+      });
+      if (entity === undefined) archive.push({ runId, enqueuedAt, version: run.version, parentId: run.envelope.parent?.runId });
+      else rows.push(entity);
     }
     return { rows, archive, next: page.length === RUN_PAGE ? offset + RUN_PAGE : undefined };
   });

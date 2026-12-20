@@ -1,5 +1,5 @@
 import { describe,expect,it,vi } from "vitest";
-import { inspectNativeReadinessRows, nativeOrdinaryRecordFromRow } from "../../../../src/backend/storage/sqlite/native-record-row.js";
+import { CheckpointDigestMismatch, inspectNativeReadinessRows, nativeOrdinaryRecordFromRow } from "../../../../src/backend/storage/sqlite/native-record-row.js";
 import { deriveCheckpointOutputDigest } from "../../../../src/models/run/result.js";
 import { WorkerPoolRecordSchema } from "../../../../src/models/run/worker-pool.js";
 import { RunCheckpointRecordSchema,checkpointRecordKey } from "../../../../src/models/workflow/checkpoint.js";
@@ -23,6 +23,13 @@ describe("native ordinary whole records", () => {
     expect(()=>nativeOrdinaryRecordFromRow("run_checkpoints",{...row,claim_generation:1})).toThrow(/claim_generation-mismatch/u);
     expect(()=>nativeOrdinaryRecordFromRow("run_checkpoints",{...row,output_digest:"b".repeat(64)})).toThrow(/output_digest-mismatch/u);
     expect(()=>nativeOrdinaryRecordFromRow("run_checkpoints",{...row,id:row.id.replaceAll("\u0000",":")})).toThrow(/id-mismatch/u);
+
+    const mismatched = { ...row, output_digest: "b".repeat(64) };
+    expect(() => nativeOrdinaryRecordFromRow("run_checkpoints", mismatched)).toThrow(CheckpointDigestMismatch);
+    for (const invalid of [{ ...mismatched, id: "other" }, { ...mismatched, extra: 1 }, { ...row, output_digest: "bad" }]) {
+      expect(() => nativeOrdinaryRecordFromRow("run_checkpoints", invalid)).toThrow();
+      expect(() => nativeOrdinaryRecordFromRow("run_checkpoints", invalid)).not.toThrow(CheckpointDigestMismatch);
+    }
 
     const parse = vi.spyOn(RunCheckpointRecordSchema, "parse");
     try {

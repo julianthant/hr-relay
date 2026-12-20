@@ -9,6 +9,8 @@ import { clearOperationProofSlots, outermostOperationProof, revalidateOperationP
 import { admitChangesInterruptibly, changeLogHighWater, CHANGE_LOG_PRUNE_INTERVAL_MS, CHANGE_LOG_RETAINED_ENTRIES,
   readSingletonImage, validateAuthorityStore, type ChangeLogReader } from "../authority-change-admission.js";
 import { readIntPragma } from "../authority-connection.js";
+import { admittedDamage } from "../native-record-row.js";
+import { reproveDamage } from "../authority-run-damage.js";
 import { isAdmissionInterruption } from "../authority-change-interruption.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
@@ -67,7 +69,8 @@ function validatePeerStore(
   if (observed === state.validatedExternalDataVersion && observed === state.snapshotExternalDataVersion && reader?.failed === undefined) return;
   state.validatedExternalDataVersion = undefined;
   try {
-    if (reader === undefined) validateAuthorityStore(database, searchValidation);
+    if (admittedDamage(database)) reproveDamage(database);
+    else if (reader === undefined) validateAuthorityStore(database, searchValidation);
     else admitChangesInterruptibly(database, reader, { search: searchValidation, observed, interrupt });
   } catch (error) {
     if (errorMode === "original" || isAdmissionInterruption(error)) throw error;
@@ -157,6 +160,7 @@ function readAndCommit<Result>(
 ): Result {
   connection.assertOpen();
   if (connection.historyOwner() !== undefined) validateHistoryRead(database, readIntPragma(database, "data_version"));
+  else if (admittedDamage(database)) validateExternalQuerySources(connection, "original", "all");
   const result = withNativeRecordReadScope(read);
   revalidateOperationProof(witnesses);
   connection.assertOpen();

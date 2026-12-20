@@ -19,7 +19,7 @@ import { readableWorkflowDescriptor } from "../../registries/workflow-descriptor
 import type { createDashboardApp } from "../../../transports/http/routes/api.js";
 import type { DashboardRuntimeResources } from "./runtime-resources.js";
 import type { composeShell } from "./shell.js";
-import { AuthoritySnapshotChangedError } from "../../../storage/sqlite/authority-errors.js";
+import { AuthoritySnapshotChangedError, readConfinedRun } from "../../../storage/sqlite/authority-errors.js";
 
 type NotificationWiringInput = Pick<DashboardRuntimeResources, "database" | "clock" | "lifecycle"> & { descriptors: typeof notificationDescriptors };
 const RUN_EVIDENCE = ["runs", "deleted_runs", "run_checkpoints", "run_receipts", "gate_results", "run_state_facts"] as const;
@@ -90,7 +90,7 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
     const revision = runEvidence(interrupt) ?? (() => undefined);
     return { display: (record: ServedNotificationRecord) => display(record, revision, read, command), source, descriptors,
       linkedRunId: (record: ServedNotificationRecord) => notificationDisplayRunId(record, command), revision, standing: notificationStandingSources({
-      runs: { get: id => database.authority.runs.get(id) },
+      runs: { get: id => readConfinedRun({ runId: id, read: () => database.authority.runs.get(id), keyed: () => database.authority.runs.get(id), identity: run => run }) },
       notificationPublications: { latest: source },
       notificationHealth: { get: concern => database.authority.notificationHealth.get(concern) },
       commands: { readForNotice: id => database.authority.commands.readForNotice(id) },

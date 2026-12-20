@@ -8,6 +8,7 @@ import { COMMAND_ASSISTANT_METADATA, CommandActionSchema } from "../../rules/com
 import { LocalDateSchema } from "../../rules/identity/ids.js";
 import type { Clock } from "../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
+import { readConfinedRun } from "../storage/sqlite/authority-errors.js";
 import { z } from "zod";
 
 const ActivityActionSchema = z.enum([...CommandActionSchema.options, "request", "proposal", "rerun", "edit-settings", "edit-notifications", "edit-spreadsheets", "chain"]);
@@ -17,6 +18,10 @@ export const AssistantActivityCountsSchema = z.array(ActivityCountSchema).max(Ac
 type ActivityRow = AssistantActivityWire["rows"][number] & Omit<z.infer<typeof ActivityCountSchema>, "count">;
 const statusLabel = { approved: "Approved", declined: "Declined", proposed: "Proposed", refused: "Refused", reviewed: "Reviewed", unknown: "Outcome unknown" } as const;
 const runVerbs = { pause: "Pause", resume: "Resume", cancel: "Cancel", rerun: "Rerun", "recheck-write": "Verify the saved write for" } as const;
+
+function readableRun(runs: Pick<AuthorityDatabase["authority"]["runs"], "get">, runId: string): RunRecord | undefined {
+  return readConfinedRun<RunRecord | undefined>({ runId, read: () => runs.get(runId), keyed: () => runs.get(runId), identity: () => undefined });
+}
 
 function runTarget(run: RunRecord): AssistantDataTarget {
   return { kind: "run", runId: run.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))), section: "logs" };
@@ -68,7 +73,7 @@ function actionRow(ctx: ActivityContext, action: AssistantActionRecord, proposed
   const applied = result?.state === "applied" || result?.state === "already-applied";
   const affectedRuns = !proposed && applied ? result.affectedTargets.filter(target => target.family === "run") : [];
   const runId = command.family === "run" ? command.target.runId : affectedRuns.length === 1 ? affectedRuns[0]?.runId : undefined;
-  const run = runId === undefined ? undefined : runs.get(runId);
+  const run = runId === undefined ? undefined : readableRun(runs, runId);
   const status = actionStatus(action.state, proposed, applied);
   return [{ ...message, label: `${statusLabel[status]}: ${actionLabel(action, run)}`, action: command.type, status,
     ...(run === undefined ? {} : { target: runTarget(run) }) }];
@@ -96,7 +101,7 @@ function appendProposals(ctx: ActivityContext, rows: ActivityRow[]) {
   for (const { snapshot, rows: results, answeredAt } of assistantProposals.forActivity(since, now)) {
     for (const { id, operation } of snapshot.rows) {
       const action = operation.kind === "workflow-start" ? "start-run" : operation.kind === "rerun" ? "rerun" : operation.action;
-      const source = operation.kind === "workflow-start" ? undefined : runs.get(operation.runId);
+      const source = operation.kind === "workflow-start" ? undefined : readableRun(runs, operation.runId);
       const label = (run: RunRecord | undefined) => {
         const caption = operation.kind === "workflow-start" ? `Start ${workflowLabel(operation.workflowId)}`
           : runLabel(operation.kind === "rerun" ? "rerun" : operation.action, run);
@@ -122,7 +127,7 @@ function appendDecision(ctx: ActivityContext, rows: ActivityRow[], decision: {
   if (result === undefined) throw new Error("assistant-activity-proposal-result-missing");
   const status = result.state === "applied" ? "approved" : result.state === "refused" ? "refused" : result.state === "unknown" ? "unknown" : "reviewed";
   const [runId] = result.state === "applied" && result.runIds.length === 1 ? result.runIds : [];
-  const run = runId === undefined ? undefined : runs.get(runId);
+  const run = runId === undefined ? undefined : readableRun(runs, runId);
   const target = operation.kind === "run-action" ? source : run ?? source;
   rows.push({ id, label: `${statusLabel[status]}: ${label(source ?? run)}`, at: answeredAt, action, status,
     ...(target === undefined ? {} : { target: runTarget(target) }) });
@@ -157,7 +162,7 @@ function appendSessions(ctx: ActivityContext, rows: ActivityRow[]) {
     const workflowId = claim.command.target.workflowId;
     const label = `Started ${workflowLabel(workflowId)}${claim.dryRun ? " dry run" : ""}`;
     for (const runId of outcome.runIds) {
-      const run = runs.get(runId);
+      const run = readableRun(runs, runId);
       if (run !== undefined && run.envelope.workflow !== workflowId) throw new Error("assistant-activity-session-workflow-mismatch");
       const at = run?.envelope.enqueuedAt ?? claim.claimedAt;
       if (dayOf(at) === day) rows.push({ id: runId, label, at, action: "start-run", status: "started", ...(run === undefined ? {} : { target: runTarget(run) }) });

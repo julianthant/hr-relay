@@ -163,7 +163,8 @@ function validateReadableFenceRows(database: FenceSource, tables: readonly Fence
 
 type FenceIndex = ReturnType<typeof createRestoreFenceIndex>;
 
-function indexFenceRows(source: FenceSource, index: Pick<FenceIndex, "append" | "seal">, tables: readonly FenceTable[]): readonly WitnessTable[] {
+function indexFenceRows(source: FenceSource, index: Pick<FenceIndex, "append" | "seal">, tables: readonly FenceTable[],
+  checkpoint?: (row: FenceRow) => FenceRow): readonly WitnessTable[] {
   const keyOf = source.prepare("SELECT name FROM pragma_table_info(?) WHERE pk > 0");
   const indexed = tables.map((name, tableId) => {
     const key = PrimaryKey.parse(keyOf.all(name))[0].name;
@@ -171,7 +172,7 @@ function indexFenceRows(source: FenceSource, index: Pick<FenceIndex, "append" | 
     const columns = source.prepare(sql + " LIMIT 0").columns().map(column => column.name);
     let rowCount = 0;
     for (const row of pages(source, sql, key, fenceTableSelection(name))) {
-      index.append(tableId, RowKey.parse(row[key]), canonicalJsonStringify(row));
+      index.append(tableId, RowKey.parse(row[key]), canonicalJsonStringify(checkpoint && name === "run_checkpoints" ? checkpoint(row) : row));
       rowCount++;
     }
     return { name, key, columns, rowCount };
@@ -255,9 +256,10 @@ export function captureRestoreWriteFenceProof(readAuthority: ReadAuthority): Res
   }
 }
 
-export function advanceRestoreFenceDigest(source: FenceSource, changed: ReadonlySet<string>, prior?: FenceDigest): FenceDigest {
+export function advanceRestoreFenceDigest(source: FenceSource, changed: ReadonlySet<string>, prior?: FenceDigest,
+  checkpoint?: (row: FenceRow) => FenceRow): FenceDigest {
   const summary = readFenceSummary(streamRows(source));
   return digestSections(summary, changed, prior, (name, index) => {
-    indexFenceRows(source, index, [name]);
+    indexFenceRows(source, index, [name], checkpoint);
   });
 }

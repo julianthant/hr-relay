@@ -3,6 +3,7 @@ import { FingerprintSchema, NonNegativeIntSchema } from "../../../rules/identity
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
+import { readConfinedRun } from "../../storage/sqlite/authority-errors.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import { resolveResultTitle, resolveSubjectTitle } from "../projections/run-subject-title.js";
 import { CROSS_DATE_SEARCH_ORDER, CrossDateSearchPageSchema, CrossDateSearchQuerySchema, CrossDateSearchSnapshotTokenSchema, type CrossDateSearchPage, type CrossDateSearchQuery } from "../../../models/dashboard/search.js";
@@ -156,18 +157,23 @@ export function createAuthorityCrossDateSearchService(input: {
         : exportGeneration ??= database.getMeta().authorityGeneration,
       searchRuns: searchInput => database.authority.runs.search(searchInput),
       getRun: id => database.authority.runs.get(id),
-      displayTitle: run => {
-        const { runId, workflow, itemId, shape } = run.envelope;
-        const descriptor = descriptors.resolve(workflow);
-        return run.displayName !== undefined && retainedRunProtectedBindings(run).length === 0 ? run.displayName : (() => {
-          const receipt = descriptor?.titleProjection !== undefined && shape !== "operation"
-            && runResultCurrent(run) && run.lifecycle.outcome === "done" ? database.authority.evidenceReceipts.findByRun(runId) : undefined;
-          return (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt))
-            ?? resolveSubjectTitle(descriptor?.subjectProjection, { workflowId: workflow, itemId, runId },
-              { latestCheckpoint: (workflowId, item, node, owner) => database.authority.runCheckpoints.latest(workflowId, item, node, owner) })
-            ?? queuedTitle(runId) ?? runId;
-        })();
-      },
+      displayTitle: run => readConfinedRun({
+        runId: run.envelope.runId,
+        keyed: () => database.authority.runs.get(run.envelope.runId),
+        identity: ({ envelope }) => queuedTitle(envelope.runId) ?? envelope.runId,
+        read: () => {
+          const { runId, workflow, itemId, shape } = run.envelope;
+          const descriptor = descriptors.resolve(workflow);
+          return run.displayName !== undefined && retainedRunProtectedBindings(run).length === 0 ? run.displayName : (() => {
+            const receipt = descriptor?.titleProjection !== undefined && shape !== "operation"
+              && runResultCurrent(run) && run.lifecycle.outcome === "done" ? database.authority.evidenceReceipts.findByRun(runId) : undefined;
+            return (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt))
+              ?? resolveSubjectTitle(descriptor?.subjectProjection, { workflowId: workflow, itemId, runId },
+                { latestCheckpoint: (workflowId, item, node, owner) => database.authority.runCheckpoints.latest(workflowId, item, node, owner) })
+              ?? queuedTitle(runId) ?? runId;
+          })();
+        },
+      }),
     })) },
   }, exportPageSize);
 }

@@ -1,3 +1,4 @@
+import type { RunRecord } from "../../../models/run/record.js";
 import { z } from "zod";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { CatalogedError } from "../../../models/failures/cataloged-error.js";
@@ -28,6 +29,48 @@ export class AuthorityWriterBusyError extends CatalogedError<"DATABASE_WRITER_UN
   }
 }
 
+export class RunUnreadableError extends CatalogedError<"RUN_UNREADABLE"> {
+  static readonly #identities = new WeakSet<RunRecord>();
+  readonly #queueRecord: RunRecord | undefined;
+
+  constructor(record?: RunRecord) {
+    super("RUN_UNREADABLE", { disposition: "refused", retryable: false, wireText: "catalog" });
+    this.#queueRecord = record;
+    this.name = "RunUnreadableError";
+  }
+
+  static isUnreadableIdentity(run: RunRecord): boolean {
+    return RunUnreadableError.#identities.has(run);
+  }
+
+  queueRecord(runId: string): RunRecord {
+    const run = this.#queueRecord;
+    if (!run || run.envelope.runId !== runId || run.lifecycle.state !== "terminal" || run.envelope.parent !== undefined) throw this;
+    RunUnreadableError.#identities.add(run);
+    return run;
+  }
+}
+
+function refusedIdentity(refusal: RunUnreadableError, runId: string, keyed: () => unknown): RunRecord {
+  try { return refusal.queueRecord(runId); }
+  catch (error) { if (error !== refusal) throw error; }
+  try { keyed(); }
+  catch (error) {
+    if (error instanceof RunUnreadableError) return error.queueRecord(runId);
+    throw error;
+  }
+  throw refusal;
+}
+
+export function readConfinedRun<Result>(input: Readonly<{ runId: string; read: () => Result; keyed: () => unknown;
+  identity: (run: RunRecord) => Result }>): Result {
+  try { return input.read(); }
+  catch (error) {
+    if (!(error instanceof RunUnreadableError)) throw error;
+    return input.identity(refusedIdentity(error, input.runId, input.keyed));
+  }
+}
+
 export class DashboardReadModelError extends CatalogedError<"DASHBOARD_READ_MODEL_UNAVAILABLE"> {
   constructor(cause?: unknown) {
     super("DASHBOARD_READ_MODEL_UNAVAILABLE", { disposition: "unavailable", retryable: true, wireText: "catalog" }, undefined, { cause });
@@ -51,7 +94,7 @@ export function authorityIntegrityError(message: string): Error {
 }
 
 export type StartupFailureClassification = Readonly<{ kind: "damaged" }> | Readonly<{ kind: "missing-run-search-projection" }>
-  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }> | Readonly<{ kind: "intact" | "missing" }>;
+  | Readonly<{ kind: "version-skew"; error: AuthorityFormatUnsupportedError }> | Readonly<{ kind: "intact" | "missing" | "confined-run" }>;
 
 export function isSqliteDamage(error: unknown): boolean {
   for (const value of [error, error instanceof Error ? error.cause : undefined]) {

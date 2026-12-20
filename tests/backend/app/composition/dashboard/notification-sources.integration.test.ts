@@ -134,7 +134,13 @@ describe("canonical notification producers", () => {
       try {
         const model = lanes.model;
         if (model === undefined) throw new Error("missing notification model");
-        const read = createModelNotificationSourceReader(model);
+        const readSources = createModelNotificationSourceReader(model);
+        let readNumber = 0;
+        const read = async () => {
+          readNumber += 1;
+          try { return await readSources(); }
+          catch (cause) { throw new Error(`Notification read ${readNumber} failed`, { cause }); }
+        };
         const first = await read();
         expect(first.observations.map(item => item.event.kind)).toEqual(["run-failed", "run-failed", "run-failed", "repeating-failure"]);
 

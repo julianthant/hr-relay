@@ -48,7 +48,7 @@ export async function inspectAndUpgradeRegisteredPersonStores(context: StartupCo
         const pending: string[] = [];
         try {
           const inspection = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId);
-          if (!standings.has(profileId)) inspectStartupStore(machine, profileId, inspection);
+          if (!standings.has(profileId)) inspectStartupStore(machine, profileId, inspection, dependencies.readableWorkflowDescriptors);
           if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION || inspection.requiresContinuation) pending.push(profileId);
         } catch (error) { hold(profileId, error, "upgrade-inspection"); }
         return pending;
@@ -103,7 +103,7 @@ async function inspectProfiles(context: StartupRun) {
           throw new StorageMaintenanceCustodyUnavailableError("backup-retirement");
         }
         reconcileStages(machine, profileId);
-        inspectStartupStore(machine, profileId, AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, dependencies.startupBuild()));
+        inspectStartupStore(machine, profileId, AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, dependencies.startupBuild()), dependencies.readableWorkflowDescriptors);
       });
     } catch (error) {
       if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;

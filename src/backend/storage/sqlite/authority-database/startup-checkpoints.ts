@@ -5,6 +5,7 @@ import { readAuthorityChanges, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, 
   validateAuthorityChanges, readSingletonImage, type ChangeLogReader } from "../authority-change-admission.js";
 import { singletonChangeKeys, type ChangeEntry } from "../authority-change-log.js";
 import { readIntPragma, AUTHORITY_WAL_SIZE_LIMIT_BYTES } from "../authority-connection.js";
+import { inspectRunDamage } from "../authority-run-damage.js";
 import { inspectStoredData } from "../authority-errors.js";
 import { assertNativeSchema, authorityContentFingerprint, checkSqliteIntegrity, checkInspectionPragmas, inspectStoppedTransaction, sameStartupFile,
   startupImageDigest } from "../authority-inspection.js";
@@ -94,6 +95,12 @@ export type StartupOwner = {
   readinessRows?: ReadinessRows;
   readinessCapped?: true;
 };
+
+export function inspectServingOpen<T>(db: DatabaseSync, inspect: () => T, writable = false) {
+  const checked = inspectRunDamage(db, inspect, writable);
+  if (checked.kind === "corrupt") throw checked.error;
+  return checked.kind === "confined" ? { result: checked.result, confined: true as const } : { result: checked.result, confined: false as const };
+}
 
 export function startupReadinessOf({ readinessRows, readinessCapped }: StartupReadiness): StartupReadiness {
   if (readinessRows !== undefined) return { readinessRows };

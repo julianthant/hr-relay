@@ -1,3 +1,4 @@
+import { RunUnreadableError } from "../../../storage/sqlite/authority-errors.js";
 import type { RunView, RunViewInput } from "../../../storage/sqlite/read-model/run-views.js";
 import type { buildRunDetail } from "../../queries/run-detail.js";
 import type { RunDetailQueryDeps } from "../../queries/run-detail-types.js";
@@ -42,6 +43,7 @@ export function runDetailView(resources: RunDetailLaneResources, project: typeof
     updateFacts(value) { facts = ProcessFactsSchema.parse(JSON.parse(value)); },
     render(input) {
       return laneReply(() => {
+        if (input.entity?.unreadable) throw new RunUnreadableError();
         const logsPosition = resources.deps.timeline.highWaterMark();
         resources.update(facts, logsPosition);
         const deps = scopedDeps(resources.forRun(input.id, input), input);
