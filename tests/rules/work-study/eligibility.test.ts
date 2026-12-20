@@ -17,7 +17,7 @@ it("uses Pacific midnight across the year boundary and daylight saving time", ()
 
 it("requires one active row for the reviewed employee, name and position", async () => {
   const result = await drivers.ucpath().searchPersonOrg({ kind: "by-eid", emplId: job.emplId }, "work-study");
-  const row = result.results[0]!;
+  const row = result.results[0];
   const target = { ...job, effectiveDate: job.requestedDate, comments: "Award", positionPool: "F", positionChangeReason: "JRL" } as const;
   expect(activeAssignment([row], target)?.emplRecord).toBe("0");
   for (const rows of [[row, row], [{ ...row, hrStatus: "Inactive" }], [{ ...row, positionNumber: "40000002" }],

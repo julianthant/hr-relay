@@ -358,7 +358,8 @@ apply their own schemas to the shared extraction.
 
 `src/backend/systems/ucpath/driver/person-org-operation.ts` waits for a rendered outcome and then
 classifies the observed result state. A criteria banner alone cannot prove no matches.
-Ambiguity remains an explicit selection outcome.
+Ambiguity remains an explicit selection outcome. The Work-Study assignment read requests retained
+employment rows with record and position numbers for exact active assignment verification.
 
 ### 2.12 UCPath termination tasks
 

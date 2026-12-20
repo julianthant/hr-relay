@@ -8,6 +8,6 @@ it("joins the latest Hire by exact record and refuses shifted or duplicate histo
   expect(latestHire(history, history, "0")).toBe("03/01/2026");
   expect(latestHire(history, history, "2")).toBeUndefined();
   expect(latestHire(history, { ...history, left: [...left].reverse() }, "0")).toBeUndefined();
-  const duplicate = { ...history, left: [...left.slice(0, 3), left[0]!] };
+  const duplicate = { ...history, left: [...left.slice(0, 3), left[0]] };
   expect(latestHire(duplicate, duplicate, "0")).toBeUndefined();
 });

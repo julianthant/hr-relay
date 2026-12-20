@@ -6,9 +6,9 @@ Relay refuses uncertain writes and reports completion only from validated extern
 
 | Protection | Enforcing module |
 | --- | --- |
-| Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
+| Required completion proof, read probe, conflicting keys, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
-| Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
+| Transaction admission, conflicting intent refusal, and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
 | Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
@@ -118,11 +118,11 @@ Work-Study checks the reviewed position against active Person Org employment. A 
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
-kind shows the effective date; any row on that date is unknown and the run refuses with nothing staged, so an
+kind shows either the effective date or the original requested date; any row on either date is unknown and the run refuses with nothing staged, so an
 existing row is never taken as this person's filing. After Save and Submit the commit read-back and the verifier
 take as proof the one filed work-study row now on that date and nothing else; two such rows are ambiguous, and any
 other row on the date, a Denied, Error or Pushed Back row, or a capped or unreadable search is unknown and parks.
-The driver checks the reviewed position number when it opens the record to stage and immediately before clicking
+The driver checks the reviewed employment record and position number when it opens the record to stage and immediately before clicking
 Save and Submit, after the final tab transition. An existing employee-and-date-only intent blocks a new Save for
 that employee and date. An audited "Saved" recheck reconstructs the fenced target from retained checkpoint
 records, including exact workbook replays, and invokes the saved-effect verifier. SS Smart HR findings do not
