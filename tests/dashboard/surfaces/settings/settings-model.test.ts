@@ -8,7 +8,7 @@ import { afterEach, describe, it } from "vitest";
 import { restoreDashboardTakeoverFocus } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
-import { DASHBOARD_MAIN_REGION_ID, SETTINGS_GEAR_ID, SETTINGS_KEYBOARD_SECTION_ID, buildSettingsNav, resolveSettingsSection } from "../../../../src/dashboard/surfaces/settings/settings-model.js";
+import { DASHBOARD_MAIN_REGION_ID, SETTINGS_GEAR_ID, SETTINGS_KEYBOARD_SECTION_ID, SETTINGS_UI_CATALOG_SECTION_ID, buildSettingsNav, resolveSettingsSection } from "../../../../src/dashboard/surfaces/settings/settings-model.js";
 import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
 import { SETTINGS_WORKFLOW_CAPABILITIES_SECTION_ID } from "../../../../src/models/dashboard/settings.js";
 import { fixtureSettingsDocument } from "../../../support/helpers/dashboard/mock-world/fixture-settings.js";
@@ -85,6 +85,8 @@ describe("canonical Settings navigation", () => {
       assert.equal(resolved.state, "open", legacy);
       if (resolved.state === "open") assert.equal(resolved.entry.id, canonical, legacy);
     }
+    assert.equal(SETTINGS_UI_CATALOG_SECTION_ID, "ui-catalog");
+    assert.ok(groups.every(group => group.entries.every(entry => entry.id !== SETTINGS_UI_CATALOG_SECTION_ID)));
     assert.deepEqual(resolveSettingsSection(groups, "ui-catalog"), { state: "unknown", requested: "ui-catalog" });
     assert.deepEqual(resolveSettingsSection(groups, "observed-host"), { state: "unknown", requested: "observed-host" });
   });

@@ -67,7 +67,7 @@ it("offers Reload when a saved setup stage has no server draft", async () => {
     onCancelled: () => assert.fail("cannot cancel without a draft"), onDashboard: () => assert.fail("cannot finish without a draft") }));
   assert.equal(host.querySelector("h1")?.textContent, "Recovery unavailable");
   assert.equal(host.querySelector("main button")?.textContent, "Reload");
-  assert.equal(host.querySelector("form"), null);
+  assert.equal(host.querySelector("form") === null, true);
 });
 
 it("keeps three worker cards in one row that scrolls sideways from the keyboard", async () => {

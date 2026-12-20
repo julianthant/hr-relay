@@ -1,5 +1,6 @@
 import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
+import { startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
 import { DeleteAccountControl } from "../surfaces/settings/general/ui-settings-records-general-paths.js";
 import { signInProblems } from "../surfaces/shell/onboarding-model.js";
@@ -21,7 +22,7 @@ function BootFailure({ session }: { session: DashboardSession }) {
     return <BootFailureNotice reason="A log out did not finish. Reload to check its status." />;
   }
   const code = bootstrap.state === "failed" ? bootstrap.error.code : undefined;
-  const reason = startupFailure ?? signInProblems(profile, false).problem ?? (code === undefined ? UNSERVED_START_FAILURE : operatorFailureSentence(code));
+  const reason = startupFailure ?? signInProblems(profile, false).problem ?? (code === undefined ? UNSERVED_START_FAILURE : startupProblem(code));
   return <BootFailureNotice reason={reason} />;
 }
 

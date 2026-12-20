@@ -4,7 +4,9 @@ import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
 
 export const SettingsSearchTargetContext = createContext<{ target?: string; visit: number }>({ visit: 0 });
 
-type SettingsSearchArrival = Readonly<{ target: string | undefined; visit: number; section: string | undefined; label?: string; hold?: boolean }>;
+type SettingsSearchArrival = Readonly<{
+  target: string | undefined; visit: number; section: string | undefined; label?: string; hold?: boolean; duoReturnFocus?: RefObject<boolean>;
+}>;
 
 function focusArrival(row: HTMLElement, destination: HTMLElement, label: string | undefined, hold: boolean) {
   const group = row.closest<HTMLElement>(".ds-form-group");
@@ -25,7 +27,12 @@ function focusArrival(row: HTMLElement, destination: HTMLElement, label: string 
   row.classList.remove("settings-search-arrival");
   void row.offsetWidth;
   row.classList.add("settings-search-arrival");
-  const clearCue = () => { row.classList.remove("settings-search-arrival"); row.removeAttribute("data-held"); row.style.removeProperty("--settings-arrival-left"); row.style.removeProperty("--settings-arrival-right"); };
+  const clearCue = () => {
+    row.classList.remove("settings-search-arrival");
+    row.removeAttribute("data-held");
+    row.style.removeProperty("--settings-arrival-left");
+    row.style.removeProperty("--settings-arrival-right");
+  };
   const events = hold ? ["input", "change", "pointerdown", "keydown"] : [];
   if (hold) row.setAttribute("data-held", "true");
   for (const type of events) row.addEventListener(type, clearCue, { once: true });
@@ -38,12 +45,17 @@ function focusArrival(row: HTMLElement, destination: HTMLElement, label: string 
   };
 }
 
-export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | null>, { target, visit, section, label, hold = false }: SettingsSearchArrival): void {
+export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | null>, { target, visit, section, label, hold = false, duoReturnFocus }: SettingsSearchArrival): void {
   const revealed = useContext(FirstScreenRevealedContext);
   useEffect(() => {
     const container = content.current;
     if (!revealed || container === null || target === undefined) return undefined;
-    const focusControl = hold && (target.startsWith("protected.") || target === DUO_SECURITY_TARGET);
+    const focusControl = hold && !duoReturnFocus?.current && (target.startsWith("protected.") || target === DUO_SECURITY_TARGET);
+    if (duoReturnFocus?.current) {
+      duoReturnFocus.current = false;
+      const active = document.activeElement;
+      if (active !== document.body && active !== container.closest(".settings-takeover")) return undefined;
+    }
     let destination: HTMLElement | undefined;
     let restore: (() => void) | undefined;
     let frame = 0;
@@ -75,6 +87,9 @@ export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | nul
     document.addEventListener("keydown", stop, true);
     observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state", "hidden", "style", "disabled"] });
     schedule();
-    return () => { stop(); restore?.(); };
-  }, [content, target, visit, section, label, hold, revealed]);
+    return () => {
+      stop();
+      restore?.();
+    };
+  }, [content, target, visit, section, label, hold, revealed, duoReturnFocus]);
 }

@@ -245,11 +245,11 @@ it.each(["empty", "saved"] as const)("focuses the sample Duo link after reveal a
     await render(true);
     await frame();
     assert.ok(row());
-    assert.notEqual(document.activeElement, row());
+    assert.equal(document.activeElement !== row(), true);
     revealed = true;
     await render(true);
     await frame();
-    assert.equal(document.activeElement, row());
+    assert.equal(document.activeElement === row(), true);
     assert.equal(row()?.getAttribute("role"), "group");
     assert.equal(row()?.getAttribute("aria-label"), "Duo security key");
     const setup = row()?.querySelector("button");
@@ -268,21 +268,21 @@ it.each(["empty", "saved"] as const)("focuses the sample Duo link after reveal a
     await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     assert.deepEqual(onSection.mock.calls, [["account", "security.duo"]]);
     await frame();
-    assert.equal(document.activeElement, row());
+    assert.equal(document.activeElement === row(), true);
     const previous = row();
     missing = false;
     await render(true);
     await frame();
-    assert.notEqual(row(), previous);
+    assert.equal(row() !== previous, true);
     for (const label of ["Rename Sample key", "Remove Sample key", "Set up again"]) {
       assert.equal(host?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.disabled, true);
     }
-    assert.equal(document.activeElement, row());
+    assert.equal(document.activeElement === row(), true);
     search.focus();
     missing = true;
     await render(true);
     await frame();
-    assert.equal(document.activeElement, search);
+    assert.equal(document.activeElement === search, true);
     assert.equal(story.commands.length, 0);
   } finally {
     restore();

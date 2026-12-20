@@ -93,7 +93,9 @@ export function SettingsPage(page: SettingsPageProps) {
   const selected = index.find(result => result.target === searchTarget && result.entry.id === activeId);
   const target = selected?.target;
   const content = useRef<HTMLDivElement>(null);
-  const { searchContext, onVisit } = useSectionArrival(content, { activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold });
+  const { searchContext, onVisit } = useSectionArrival(content, {
+    activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold, duoReturnFocus: page.profile.accountPage?.returnFocus,
+  });
   const openSection = (id: string, searchTargetId?: string): void => {
     if (id === activeId) onSection(id, searchTargetId); else exit.requestExit(() => onSection(id, searchTargetId));
   };

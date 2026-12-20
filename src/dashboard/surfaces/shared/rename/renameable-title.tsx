@@ -2,7 +2,6 @@ import { useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { Input } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 
-/** Double-click renames in place. Enter or blur saves; Escape cancels; an empty name restores the default. */
 export function RenameableTitle({
   name,
   onRename,
@@ -19,8 +18,8 @@ export function RenameableTitle({
   inputClassName?: string;
 }) {
   const [draft, setDraft] = useState<string>();
-  // Enter and Escape unmount the field, which then blurs. One close owns the result.
   const closed = useRef(false);
+  if (draft !== undefined && onRename === undefined) setDraft(undefined);
   if (draft !== undefined && onRename !== undefined) {
     const finish = (save: boolean) => {
       if (closed.current) return;

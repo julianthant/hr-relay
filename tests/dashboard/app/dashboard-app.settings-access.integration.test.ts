@@ -132,7 +132,7 @@ it("keeps General and Account controls read-only from keyboard navigation in a s
   await openSection();
   assert.match(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
   for (const removed of ["Edit name", "Edit initials", "Edit username", "Change Relay password"]) {
-    assert.equal(settingsContent().querySelector(`[aria-label="${removed}"]`), null);
+    assert.equal(settingsContent().querySelector(`[aria-label="${removed}"]`) === null, true);
   }
   for (const label of ["Edit timekeeper name", "Edit timekeeper initials", "Edit UCSD username", "Edit UCSD password", "Set up again", "Rename Smoke security key", "Remove Smoke security key", "Erase Relay data"]) {
     const action = button(label);

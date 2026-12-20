@@ -69,8 +69,8 @@ describe("Settings > Account details rows", () => {
 
   it("keeps stored identity off Account while showing workflow attribution fields", async () => {
     await mount(async () => ({ state: "changed", account: account() }));
-    assert.equal(pencil("Edit name"), null);
-    assert.equal(pencil("Edit initials"), null);
+    assert.equal(pencil("Edit name") === null, true);
+    assert.equal(pencil("Edit initials") === null, true);
     assert.doesNotMatch(text(), /Jordan Lee|Personal details/u);
     assert.match(text(), /Timekeeper nameCasey Morgan Park/u);
     assert.match(text(), /Timekeeper initialsCMP/u);
