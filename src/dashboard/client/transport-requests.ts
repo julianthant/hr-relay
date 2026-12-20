@@ -18,9 +18,7 @@ type FailureReport = Readonly<{ path: string; body: unknown; status?: number; me
 const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.freeze({
   "POST /api/v1/preflight/rerun": Object.freeze([429]),
 });
-
 const XLSX_ACCEPT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-
 export const unansweredReason = (error: unknown): string => readDeadlineExpired(error) ? "read-deadline"
   : error instanceof DashboardClientError && error.kind === "http" ? "response-json-invalid" : "network-failed";
 
@@ -54,11 +52,14 @@ function requestInit(context: TransportContext, accept: string, init: RequestIni
   };
 }
 
-function requestFailure(path: string, init: RequestInit | undefined, cause: unknown, status?: number): DashboardClientError {
-  const cancelled = init?.signal?.aborted && (Object.is(cause, init.signal.reason) || cause instanceof DOMException && cause.name === "AbortError");
+function requestFailure(path: string, init: RequestInit | undefined, cause: unknown, status?: number): Error {
+  const reason: unknown = init?.signal?.reason;
+  const cancelled = init?.signal?.aborted && (Object.is(cause, reason) || cause instanceof DOMException && cause.name === "AbortError");
+  const failure = cancelled ? reason : cause;
+  if (failure instanceof Error && readDeadlineExpired(failure)) return failure;
   if (!cancelled && status !== undefined && cause instanceof SyntaxError) return httpError(status, { unparseable: String(cause) });
-  const error = networkError(`${init?.method ?? "GET"} ${path}`, cause);
-  if (cancelled && !readDeadlineExpired(cause)) markDashboardRequestCancelled(error);
+  const error = networkError(`${init?.method ?? "GET"} ${path}`, failure);
+  if (cancelled) markDashboardRequestCancelled(error);
   return error;
 }
 
@@ -118,11 +119,11 @@ async function readBounded(context: TransportContext, path: string, init: Reques
       }, read.code, read.deadline, init?.signal ?? undefined);
       if (finalResponse(response, attempt === read.attempts)) return response;
     } catch (error) {
-      if (init?.signal?.aborted) {
-        if (attemptSignal?.aborted === false || readDeadlineExpired(error)) throw error;
-        throw requestFailure(path, init, init.signal.reason);
+      const callerSignal = init?.signal;
+      if (callerSignal?.aborted && attemptSignal?.aborted !== false && !readDeadlineExpired(error)) {
+        throw requestFailure(path, init, callerSignal.reason);
       }
-      if (finalFailure(error, attempt === read.attempts)) throw error;
+      if (callerSignal?.aborted || finalFailure(error, attempt === read.attempts)) throw error;
     }
     await new Promise(resolve => setTimeout(resolve, BOUNDED_READ_RETRY_MS));
   }
