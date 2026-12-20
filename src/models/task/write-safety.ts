@@ -22,7 +22,6 @@ export type ReadTaskReference = z.infer<typeof ReadTaskReferenceSchema>;
 
 export interface ProofCheck<Output extends z.ZodType, Proof extends z.ZodType> {
   readonly proofSchema: CanonicalJsonSchema<Proof>;
-  /** When independent reads carry observation metadata, compare the saved effect they identify. */
   readonly effectIdentity?: (proof: z.output<Proof>) => JsonValue;
   readonly proofFromOutput: (output: z.output<Output>) => z.input<Proof>;
   readonly proofFromPresentProbe: (
@@ -61,7 +60,7 @@ export type CompletionCheck<Output extends z.ZodType, Proof extends z.ZodType> =
 export interface Idempotency<Input extends z.ZodType> {
   readonly probe: ReadTaskReference;
   readonly key: (input: z.output<Input>) => string;
-    /* Earlier permanent-key contracts whose immutable intents cannot be reinterpreted under this contract; presence of one is a loud refusal. */
+  readonly repeat?: "forbidden";
   readonly retiredKeys?: Array<Readonly<{
     key: (input: z.output<Input>) => string;
     reason: string;
@@ -119,6 +118,7 @@ export const WriteSafetyRuntimeSchema = z.strictObject({
   idempotency: z.strictObject({
     probe: ReadTaskReferenceSchema,
     key: RuntimeFunctionSchema,
+    repeat: z.literal("forbidden").optional(),
     retiredKeys: z.array(z.strictObject({
       key: RuntimeFunctionSchema,
       reason: z.string().min(1),
@@ -135,7 +135,6 @@ export const ReviewedUnverifiableByPagePolicySchema = z.strictObject({
   })),
 });
 
-/** Empty until a store earns an argued always-park exception through review. */
 export function defineReviewedUnverifiableByPagePolicy(input: unknown) {
   return deepFreeze(ReviewedUnverifiableByPagePolicySchema.parse(input));
 }

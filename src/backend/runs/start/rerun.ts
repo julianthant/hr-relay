@@ -297,6 +297,9 @@ function collectWarnings(context: WarningEvidence, continuation: RerunPlan["cont
       if (intent.status !== "committed" && intent.status !== "observed-present") continue;
       if (intent.taskId !== node.commit.uses.id || !matchesKey(intent, { system, key, digest })) throw new RerunRefusedError("schema-mismatch", "Rerun warning natural key is invalid");
       validateRerunWriteProof(node.commit.uses, intent, schemaReader);
+      if (node.commit.uses.writeSafety.idempotency.repeat === "forbidden") {
+        throw new RerunRefusedError("invalid-state", "This one-time transaction is already recorded. Check its receipt before starting another run.");
+      }
       warnings.push(RepeatWarningSchema.parse({ nodeId: node.id, taskId: node.commit.uses.id, system, businessKeyDigest: digest,
         writeIntentId: intent.writeIntentId, evidenceDigest: repeatEvidenceDigest(intent, protectedBindings) }));
     }

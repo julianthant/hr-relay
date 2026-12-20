@@ -69,6 +69,7 @@ export const ExplorerWriteSafetyWireSchema = z.strictObject({
       minBetweenReadsMs: z.number().int().positive(),
     }),
     z.strictObject({ kind: z.literal("operator-only"), reason: z.string().min(1) }),
+    z.strictObject({ kind: z.literal("unprovable"), reason: z.string().trim().min(1) }),
   ]),
 
   unverifiableByPage: z.strictObject({

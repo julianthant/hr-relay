@@ -48,6 +48,10 @@ The effect adds these fields and capabilities.
 | `prepare` | `checkpoint: "in-memory-only"`. | Stages ephemeral browser state within a transaction. No mutation token. |
 | `commit` | Required `writeSafety`. | Receives `MutationCapability` through the protected transaction path. |
 
+For a one-time commit, set `writeSafety.idempotency.repeat` to `"forbidden"`.
+The natural key must cover every attempt at that operation. A repeat acknowledgment cannot
+authorize another submission. See [Write safety](write-safety.md) for receipt and replay rules.
+
 `src/rules/identity/ids.ts` owns the closed system identities. Browser namespaces are `ucpath`,
 `crm`, `onbase`, `kuali`, `servicenow`, `i9`, `new-kronos`, `old-kronos`, and `sharepoint`.
 Service namespaces are `extraction`, `normalization`, `ocr`, `roster`, and `workbooks`.
@@ -138,7 +142,9 @@ Schemas and functions keep their identities. The factory records the resulting o
 
 For commits, `assertWriteSafety` validates the proof round trip and same-store read references.
 Reconstructed output must equal the example, and present-probe proof must equal output proof.
-`recoveryAbsence` parses as `NegativeSettlementPolicy`.
+`recoveryAbsence` parses as `NegativeSettlementPolicy`. Use `{ kind: "unprovable", reason }` when a
+fresh read cannot prove a previous write failed. Supply a nonblank reason for the operator.
+The [write recovery rules](write-safety.md) still allow a first attempt and a positive receipt check.
 `unverifiableByPage` needs a reviewed task/reason and `operator-attestation` example.
 The reviewed policy has no entries, so that exception is unavailable.
 
