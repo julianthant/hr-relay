@@ -11,7 +11,7 @@ import { runDevDashboard } from "../../../scripts/dev/dashboard.js";
 import { copySigninFixtureBrowser } from "../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { osCredentialSecretStore, selectedCredentialSecretStore } from "../../../src/backend/storage/configuration/credential-key-custody.js";
 import { applicationDataWorkspace } from "../../../src/backend/app/config/runtime-isolation.js";
-import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { privateProfileRoutes } from "../../../scripts/profiles/private-profile-routes.js";
 import { gitInCheckout } from "../../support/helpers/checkout-git.js";
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 
@@ -157,7 +157,7 @@ const activeResponse = () => Response.json(active, { headers: { "x-relay-session
 
 it("resumes a verified dashboard session without reading credentials or posting sign-in", async () => {
   const routes: string[] = [];
-  const dashboard = createDashboardClient({
+  const dashboard = privateProfileRoutes({
     baseUrl: "http://127.0.0.1:3940",
     fetchImpl: async url => {
       const path = new URL(String(url)).pathname;
@@ -178,7 +178,7 @@ it("opens a new copy's Duo setup and only finishes after the dashboard reports b
   const complete = { state: "complete", ...receipt };
   const draft = { state: "onboarding", operationId, profileId: active.profileId, browser: { state: "open", generation: 1 } };
   const calls: { path: string; body: unknown; session: string | null }[] = [];
-  const dashboard = createDashboardClient({
+  const dashboard = privateProfileRoutes({
     baseUrl: "http://127.0.0.1:3940",
     fetchImpl: async (url, init) => {
       const path = new URL(url).pathname;
@@ -204,7 +204,7 @@ it("opens a new copy's Duo setup and only finishes after the dashboard reports b
 
 it.each([false, true])("keeps echoed credentials out of output and files (signup=%s)", async signUpRequired => {
   const post = vi.fn();
-  const dashboard = createDashboardClient({
+  const dashboard = privateProfileRoutes({
     baseUrl: "http://127.0.0.1:3940",
     fetchImpl: async (url, init) => {
       if (new URL(String(url)).pathname.endsWith("/state")) return Response.json({ state: "signed-out", signUpRequired });

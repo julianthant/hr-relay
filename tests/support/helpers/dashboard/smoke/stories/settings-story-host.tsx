@@ -8,7 +8,6 @@ import { DeleteAccountControl } from "../../../../../../src/dashboard/surfaces/s
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
 import { IsoInstantSchema } from "../../../../../../src/rules/identity/ids.js";
 import type { AccountPage, AccountValues, ProfileDetailsChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
-import type { ProfileLoginChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-pencil-rows.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../../../src/models/profiles/public-profile.js";
 import { FrontendBootstrapWireSchema } from "../../../../../../src/models/dashboard/bootstrap.js";
 import { ActorIdSchema } from "../../../../../../src/rules/identity/ids.js";
@@ -54,15 +53,16 @@ export const DUO_WORK_KEY = { id: "a".repeat(64), shortId: "aB12cd34", name: "Wo
   lastUsedAt: "2026-09-13T12:00:00.000Z" } satisfies DuoKeysSnapshot["keys"][number];
 
 export interface AccountStub {
+  readonly blank?: boolean;
   readonly details?: ProfileDetailsChangeResult;
-  readonly login?: ProfileLoginChangeResult;
   readonly duo?: string;
   readonly duoKeys?: DuoKeysSnapshot["keys"] | "loading" | "unavailable";
   readonly duoChange?: DuoKeyChangeResult;
 }
 
 export function accountPageStub(stub: AccountStub = {}): AccountPage {
-  const login = stub.login ?? { state: "changed" };
+  if (stub.blank) return { values: { lastSignedInAt: ACCOUNT.lastSignedInAt }, duoNotSetUp: true,
+    details: () => Promise.resolve({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }) };
   const keys = stub.duoKeys ?? [DUO_WORK_KEY];
   let snapshot: DuoKeysSnapshot = { revision: 1, keys: typeof keys === "string" ? [] : keys };
   return {
@@ -79,7 +79,6 @@ export function accountPageStub(stub: AccountStub = {}): AccountPage {
         return Promise.resolve({ state: "changed", snapshot });
       },
     },
-    login: { changePassword: () => Promise.resolve(login), changeUsername: () => Promise.resolve(login), readUsername: () => Promise.resolve("jordan.lee@ucsd.edu") },
   };
 }
 
@@ -107,7 +106,8 @@ export function SettingsHost({ server, section, searchTarget, backToRun, account
   const page = useMemo(() => accountPageStub(account), [account]);
   const settings = <ToastProviderBridge>{save => <SettingsPage
     navigation={{ section, ...(searchTarget === undefined ? {} : { searchTarget }), ...(backToRun === undefined ? {} : { backToRun }), onSection: noop, onClose: noop }}
-    profile={{ actorId: ACTOR, profileName: "Jordan Lee", descriptorFingerprint: "d".repeat(64), accountPage: page, deleteAccount: <DeleteAccountControl presentation={deleteAccount ?? { state: "unavailable" }} /> }}
+    profile={{ actorId: ACTOR, profileName: account?.blank ? "Local operator" : ACCOUNT.name, descriptorFingerprint: "d".repeat(64), accountPage: page,
+      deleteAccount: <DeleteAccountControl presentation={deleteAccount ?? { state: "unavailable" }} /> }}
     save={save} appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} />}</ToastProviderBridge>;
   return <StoryFrame><DashboardClientProvider client={server.client}><StoryCommandBinding rows={server.rows}>
     {port === undefined ? settings : <ChatGptAccountContext.Provider value={port}>{settings}</ChatGptAccountContext.Provider>}

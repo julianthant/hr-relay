@@ -3,10 +3,9 @@ import { FileIdentitySchema } from "../storage/file-identity.js";
 import { z } from "zod";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { ProfileDisplayNameSchema, profileInitials } from "./profile-identity.js";
-import { DuoReenrolCommitIntentSchema } from "../config/duo-credential-store.js";
-
+import { DuoReenrolCommitIntentSchema, FirstDuoBindingSchema } from "../config/duo-credential-store.js";
 import { NameSchema, ProfileRegistryRowSchema, type ProfileRegistryRow } from "./profile-registry.js";
-import { SignUpOnboardingSchema, SignUpDuoAttemptSchema, type SignUpDuoAttempt } from "./profile-duo.js";
+import { SignUpOnboardingSchema, SignUpDuoAttemptSchema, assertProvedDuoMethods } from "./profile-duo.js";
 export {
   ProfileIdSchema,
   ProfileOnboardingCompletionSchema,
@@ -26,6 +25,7 @@ export {
   ProfileVerifierDocumentSchema,
 } from "./profile-registry.js";
 export {
+  assertProvedDuoMethods, firstDuoProof,
   ProfileOnboardingDuoFailureSchema,
   type ProfileOnboardingDuoFailure,
   DuoDiagnosticExceptionTypeSchema,
@@ -121,21 +121,26 @@ export const SignUpOperationSchema = z.strictObject({
   profileId: z.uuid(),
   commandId: z.uuid(),
   writeId: z.uuid(),
-  emailKey: z.string().regex(/^[0-9a-f]{64}$/u),
+  emailKey: z.string().regex(/^[0-9a-f]{64}$/u).nullable(),
   relay: z.strictObject({
     email: ProfileRegistryRowSchema.shape.relayEmail.unwrap(),
     salt: z.string().regex(/^[0-9a-f]{32}$/u),
     passwordVerifier: z.string().regex(/^[0-9a-f]{64}$/u),
   }).optional(),
-  firstName: z.string().min(1),
-  lastName: z.string().min(1),
+  workspace: z.literal(true).optional(),
+  firstName: z.string().min(1).optional(),
+  lastName: z.string().min(1).optional(),
   createdAt: IsoInstantSchema,
   commandFingerprint: z.string().regex(/^[0-9a-f]{64}$/u),
   expectedRevision: z.number().int().safe().positive().optional(),
   credentials: CanonicalCredentialCreationSchema,
   onboarding: SignUpOnboardingSchema.optional(),
   phase: z.enum(["applying", "publishing"]),
-});
+}).refine(operation => operation.workspace
+  ? operation.emailKey === null && operation.firstName === undefined && operation.lastName === undefined
+    && operation.expectedRevision === undefined && operation.onboarding === undefined
+  : operation.firstName !== undefined && operation.lastName !== undefined, "profile-registration-invalid")
+  .refine(operation => operation.emailKey !== null || operation.relay === undefined, "profile-setup-login-conflict");
 
 const LogoutFingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 export const LogoutSettlementSchema = z.strictObject({
@@ -162,25 +167,20 @@ export const LogoutOperationSchema = z.strictObject({
 export const DuoReenrolOperationSchema = z.strictObject({
   schemaVersion: z.literal(1),
   kind: z.literal("duo-reenrol"),
+  first: FirstDuoBindingSchema.optional(),
   operationId: z.uuid(),
   profileId: z.uuid(),
   createdAt: IsoInstantSchema,
   draft: z.strictObject({ accountId: z.uuid(), generation: z.number().int().safe().positive(), attempts: z.array(SignUpDuoAttemptSchema) }),
   commit: DuoReenrolCommitIntentSchema.optional(),
   abort: z.strictObject({ abortedAt: IsoInstantSchema }).optional(),
-}).refine(value => value.commit === undefined || value.abort === undefined && value.commit.accountId === value.draft.accountId, "duo-reenrol-operation-invalid");
+}).refine(value => value.first === undefined || value.first.operationId === value.operationId, "first-duo-operation-mismatch")
+.refine(value => value.commit === undefined || value.commit.first?.operationId === value.first?.operationId
+  && value.commit.first?.epoch === value.first?.epoch && value.commit.first?.protectedRevision === value.first?.protectedRevision, "first-duo-binding-mismatch")
+.refine(value => value.commit === undefined || value.abort === undefined && value.commit.accountId === value.draft.accountId, "duo-reenrol-operation-invalid");
 export type DuoReenrolOperation = z.infer<typeof DuoReenrolOperationSchema>;
 
 export type SignUpOperation = z.infer<typeof SignUpOperationSchema>;
-
-export function assertProvedDuoMethods(draft: Readonly<{ accountId: string; generation: number; attempts: readonly SignUpDuoAttempt[] }>): void {
-  const attempt = draft.attempts.findLast(entry => entry.generation === draft.generation);
-  if (attempt?.state !== "complete" || attempt.scope?.accountId !== draft.accountId || attempt.providerClosedAt === undefined
-    || attempt.ceremony === undefined || attempt.portal !== undefined && attempt.ceremony.credentialId !== attempt.portal.credentialId
-    || attempt.operatorConfirmedAt === undefined && attempt.portal === undefined) {
-    throw new Error("profile-onboarding-incomplete");
-  }
-}
 
 export function assertFinishedProfileOnboarding(operation: SignUpOperation): void {
   const draft = operation.onboarding;

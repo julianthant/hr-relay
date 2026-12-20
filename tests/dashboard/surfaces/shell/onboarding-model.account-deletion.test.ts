@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { profileActivationResponse } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -13,14 +12,13 @@ const cleanups: (() => Promise<void>)[] = [];
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.useRealTimers(); });
 
-function clientFor(initial: PublicProfileState, deletion: () => Promise<Response>, login = active(2)) {
+function clientFor(initial: PublicProfileState, deletion: () => Promise<Response>, next = active(2)) {
   const calls: { path: string; body: unknown }[] = [];
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
     calls.push({ path, body: typeof init?.body === "string" ? JSON.parse(init.body) as unknown : null });
-    if (path.endsWith("/state")) return Response.json(initial);
+    if (path.endsWith("/state")) return Response.json(calls.length === 1 ? initial : next);
     if (path.endsWith("/delete-account")) return deletion();
-    if (path.endsWith("/sign-in")) return profileActivationResponse(login);
     if (path.endsWith("/logout")) return Response.json({ state: "signed-out" });
     throw new Error(`unexpected fixture request ${path}`);
   } });
@@ -39,7 +37,7 @@ async function mount(client: DashboardClient, enabled = true) {
   return { session: () => value, render, close };
 }
 
-it("dispatches once from a ready profile and settles only its signed-out acknowledgment", async () => {
+it("dispatches once and opens fresh authority only after a signed-out acknowledgment", async () => {
   const response = Promise.withResolvers<Response>();
   const f = clientFor(active(), () => response.promise), h = await mount(f.client);
   assert.equal(h.session().accountDeletion.state, "idle");
@@ -51,8 +49,8 @@ it("dispatches once from a ready profile and settles only its signed-out acknowl
     expectedProfileId: "00000000-0000-4000-8000-000000000001", expectedEpoch: 1 } }]);
   assert.equal(f.calls.some(call => call.path.endsWith("/logout")), false);
   await act(async () => { response.resolve(Response.json({ state: "signed-out", signUpRequired: true })); await pending; });
-  assert.deepEqual(h.session().state, { state: "signed-out", signUpRequired: true });
-  await act(async () => h.session().deleteAccount());
+  assert.deepEqual(h.session().state, active(2));
+  assert.equal(f.calls.filter(call => call.path.endsWith("/state")).length, 2);
   assert.equal(f.deletes().length, 1);
 });
 
@@ -84,7 +82,8 @@ for (const replacement of ["client", "epoch", "unmount"] as const) it(`ignores a
     const next = clientFor(active(2), async () => Response.json({ state: "signed-out" }));
     await h.render(next.client);
   } else if (replacement === "epoch") {
-    await act(async () => { await h.session().port.submit("login", { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "synthetic-password" }); });
+    await h.render(f.client, false);
+    await h.render(f.client, true);
   } else await h.close();
   await act(async () => { response.resolve(Response.json({ state: "signed-out", signUpRequired: true })); await pending; await oldDelete(); });
   assert.equal(f.deletes().length, 1);
@@ -100,11 +99,11 @@ for (const enabled of [true, false]) it(`refuses deletion without active ready a
   assert.equal(f.deletes().length, 0);
 });
 
-it("refuses deletion until the active profile's Duo setup is ready", async () => {
+it("permits confirmed deletion before Duo enrollment", async () => {
   const initial = PublicProfileStateSchema.parse({ ...active(), duoState: "not-set-up" });
-  const f = clientFor(initial, async () => { throw new Error("must not dispatch"); }), h = await mount(f.client);
+  const f = clientFor(initial, async () => Response.json({ state: "signed-out" })), h = await mount(f.client);
   await act(async () => h.session().deleteAccount());
-  assert.equal(f.deletes().length, 0);
+  assert.equal(f.deletes().length, 1);
   assert.equal(h.session().accountDeletion.state, "idle");
 });
 
@@ -123,7 +122,8 @@ it("rejects an old confirmation after the same session loses Duo readiness", asy
   const unready = PublicProfileStateSchema.parse({ ...active(), duoState: "not-set-up" });
   const f = clientFor(active(), async () => Response.json({ state: "signed-out" }), unready), h = await mount(f.client);
   const previousDelete = h.session().deleteAccount;
-  await act(async () => { await h.session().port.submit("login", { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "synthetic-password" }); });
+  await h.render(f.client, false);
+  await h.render(f.client, true);
   assert.deepEqual(h.session().state, unready);
   await act(async () => previousDelete());
   assert.equal(f.deletes().length, 0);

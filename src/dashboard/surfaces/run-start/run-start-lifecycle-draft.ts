@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import type { DashboardClient } from "../../client/index.js";
-import { useDashboardCommandBinding, useDashboardClient } from "../../state/client-context-model.js";
+import { DashboardAccessContext, useDashboardCommandBinding, useDashboardClient } from "../../state/client-context-model.js";
 import type { TypedInputDraft, TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { servedLaunchWorkflows, type WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
@@ -62,9 +62,10 @@ function boundNow(bindingRef: RefObject<DashboardCommandBinding | undefined>, cl
 
 function useLaunchService(client: DashboardClient, actorId: string, commandBinding: DashboardCommandBinding | undefined) {
   const commandBindingRef = useRef(commandBinding);
-  commandBindingRef.current = commandBinding;
+  const installed = useContext(DashboardAccessContext) === "installed";
+  commandBindingRef.current = installed ? commandBinding : undefined;
   const launchService = useMemo(() => createRunLaunchService(client, actorId, { uuid: () => crypto.randomUUID(), now: () => boundNow(commandBindingRef, client, actorId) }), [client, actorId]);
-  return { commandBindingRef, launchService };
+  return { commandBindingRef, launchService, installed };
 }
 
 function useSelectedWorkflowRef(workflowId: string) {

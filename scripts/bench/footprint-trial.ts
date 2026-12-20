@@ -77,12 +77,11 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
 
 async function trialDependencies() {
   const { createDashboardClient } = await import("../../src/dashboard/client/index.js");
-  const { operatorCredentials, resumeKey } = await import("../profiles/copy-signin.js");
+  const { resumeKey } = await import("../profiles/copy-signin.js");
   const { DEFAULT_BROWSER_LAUNCHER } = await import("../../src/backend/runtime/browser/native-browser.js");
   const { SHUTDOWN_BACKUP_WAIT_MS } = await import("../../src/backend/app/bootstrap/secure-env-bootstrap.js");
   const { FrontendBootstrapWireSchema } = await import("../../src/models/dashboard/bootstrap.js");
-  const credentials = operatorCredentials();
-  return { createDashboardClient, resumeKey, DEFAULT_BROWSER_LAUNCHER, SHUTDOWN_BACKUP_WAIT_MS, FrontendBootstrapWireSchema, credentials };
+  return { createDashboardClient, resumeKey, DEFAULT_BROWSER_LAUNCHER, SHUTDOWN_BACKUP_WAIT_MS, FrontendBootstrapWireSchema };
 }
 
 type TrialDependencies = Awaited<ReturnType<typeof trialDependencies>>;
@@ -131,18 +130,14 @@ async function awaitBackendReady({ ready, closed, startup, expire, start, child 
   return { backendReadyMs, pid, origin };
 }
 
-async function signIn({ createDashboardClient, credentials }: TrialDependencies, origin: string, active: AbortSignal, profileId: string) {
+async function signIn({ createDashboardClient }: TrialDependencies, origin: string, active: AbortSignal, profileId: string) {
   let proof: string | undefined;
   const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
     const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.any([active, AbortSignal.timeout(timeoutMs)]) });
     if (response.ok) proof = response.headers.get("x-relay-resume") ?? proof;
     return response;
   } });
-  const before = await client.readProfileSession();
-  if (before.state !== "active" && (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true)) {
-    throw new Error("footprint-development-session-refused");
-  }
-  const signedIn = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });
+  const signedIn = await client.readProfileSession();
   if (signedIn.state !== "active" || signedIn.profileId !== profileId || signedIn.duoState !== "ready" || proof === undefined) {
     throw new Error("footprint-development-sign-in-refused");
   }

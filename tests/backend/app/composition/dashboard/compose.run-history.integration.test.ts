@@ -1,3 +1,5 @@
+import { privateProfileRoutes } from "../../../../../scripts/profiles/private-profile-routes.js";
+import { fixturePerson } from "../../../../support/helpers/backend/historical-profile.js";
 import { RunLifecycleCommandRecordSchema } from "../../../../../src/rules/commands/commands.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -21,7 +23,7 @@ import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { CONFIG_SNAPSHOT, HASH_A, NOW } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
-import { createBoundProfileFixture, createSyntheticProfileSession, finishProfileOnboarding, syntheticOnboardingDuo, releaseAdmissionFixtures, withFixtureUcpath } from "../../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, createSyntheticProfileSession, syntheticOnboardingDuo, releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
@@ -112,8 +114,7 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
     createProfileRegistry(fixture.machine).advanceSession(null);
     const setup = createSyntheticProfileSession({ admission: fixture.machine, machineRoot: fixture.machine.stateRoot, clock });
     try {
-      const draft = setup.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Second", email: "second@ucsd.edu", password, createdAt: NOW }));
-      const active = await finishProfileOnboarding(setup, draft);
+      const active = await fixturePerson(fixture.machine, setup, { firstName: "Synthetic", lastName: "Second", email: "second@ucsd.edu", password, createdAt: NOW });
       assert.equal(active.state, "active");
     } finally { await setup.close(); }
     const bHistory = await seedPerson("second@ucsd.edu");
@@ -130,14 +131,14 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
       const next = response.headers.get("x-relay-session"); if (next !== null) sharedCredential = next;
       return response;
     };
-    const tab = () => createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => request(new URL(url).pathname, init) });
+    const tab = () => privateProfileRoutes({ baseUrl: origin, fetchImpl: (url, init) => request(new URL(url).pathname, init) });
     const aTab = tab(), bTab = tab();
-    const a = await aTab.signInProfile({ email: "fixture@ucsd.edu", password });
+    const a = await aTab.signIn({ email: "fixture@ucsd.edu", password });
     assert.equal(a.state, "active"); if (a.state !== "active") throw new Error("A sign-in refused");
     const confirmedA = ClearRunHistoryRequestSchema.parse({ commandId: randomUUID(), target: { profileId: a.profileId, epoch: a.epoch } });
     const aCredential = sharedCredential;
     assert.equal((await bTab.logOutProfile()).state, "signed-out");
-    const b = await bTab.signInProfile({ email: "second@ucsd.edu", password });
+    const b = await bTab.signIn({ email: "second@ucsd.edu", password });
     assert.equal(b.state, "active"); if (b.state !== "active") throw new Error("B sign-in refused");
     assert.notEqual(a.profileId, b.profileId); assert.notEqual(sharedCredential, aCredential);
     const snapshot = () => [aHistory, bHistory].map(history => {
@@ -160,7 +161,7 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
     await refuseWithoutEffects({ commandId: randomUUID() }, "SCHEMA_INVALID", 400);
     const confirmedB = ClearRunHistoryRequestSchema.parse({ commandId: randomUUID(), target: { profileId: b.profileId, epoch: b.epoch } });
     assert.equal((await bTab.logOutProfile()).state, "signed-out");
-    const newerB = await bTab.signInProfile({ email: "second@ucsd.edu", password });
+    const newerB = await bTab.signIn({ email: "second@ucsd.edu", password });
     assert.equal(newerB.state, "active"); if (newerB.state !== "active") throw new Error("new B sign-in refused");
     assert.equal(newerB.profileId, b.profileId); assert.ok(newerB.epoch > b.epoch);
     await refuseWithoutEffects(confirmedB, "PROFILE_SESSION_STALE", 409);

@@ -6,20 +6,21 @@ export const NameSchema = z.string().min(1).max(64).refine((value) => value === 
 
 export const ProfileIdSchema = z.uuid();
 export const ProfileOnboardingCompletionSchema = z.strictObject({
+  loginFree: z.literal(true).optional(),
   generation: z.number().int().safe().positive(), finishId: z.uuid(), finishedAt: IsoInstantSchema,
   key: z.strictObject({ receiptDigest: z.string().regex(/^[0-9a-f]{64}$/u), confirmation: z.enum(["operator", "portal-accepted", "exact-credential-request"]) }),
 });
 
 export const ProfileRegistryRowSchema = z.strictObject({
   profileId: ProfileIdSchema,
-  registration: z.strictObject({ operationId: z.uuid(), commandId: z.uuid(), writeId: z.uuid(), credentialRevision: z.number().int().positive(),
+  registration: z.strictObject({ workspace: z.literal(true).optional(), operationId: z.uuid(), commandId: z.uuid(), writeId: z.uuid(), credentialRevision: z.number().int().positive(),
     onboardingCompletion: ProfileOnboardingCompletionSchema.optional() }),
   relayEmail: z.string().min(1).max(254).optional(),
-  firstName: NameSchema,
-  lastName: NameSchema,
-  initials: ProfileIdentitySchema.shape.initials,
-  timekeeperName: ProfileDisplayNameSchema,
-  timekeeperInitials: ProfileIdentitySchema.shape.initials,
+  firstName: NameSchema.optional(),
+  lastName: NameSchema.optional(),
+  initials: ProfileIdentitySchema.shape.initials.optional(),
+  timekeeperName: ProfileDisplayNameSchema.optional(),
+  timekeeperInitials: ProfileIdentitySchema.shape.initials.optional(),
   createdAt: IsoInstantSchema,
   lastSignedInAt: IsoInstantSchema,
   credentialState: z.enum(["saved", "wiped"]),
@@ -33,14 +34,19 @@ export const ProfileRegistryDocumentSchema = z.strictObject({
   schemaVersion: z.literal(5),
   installationId: z.uuid(),
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  profiles: z.array(ProfileRegistryRowSchema),
+  profiles: z.array(ProfileRegistryRowSchema.refine(row => row.registration.workspace
+    ? row.registration.onboardingCompletion === undefined && row.registration.credentialRevision === 1
+      && row.relayEmail === undefined && row.migratedFromLegacy === undefined && row.firstName === undefined
+      && row.lastName === undefined && row.initials === undefined && row.duoState !== "pending"
+    : row.firstName !== undefined && row.lastName !== undefined && row.initials !== undefined
+      && row.timekeeperName !== undefined && row.timekeeperInitials !== undefined, "profile-registration-invalid")),
   sessionGeneration: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   activeProfileId: ProfileIdSchema.nullable(),
 });
 export type ProfileRegistryDocument = z.infer<typeof ProfileRegistryDocumentSchema>;
 
 export function readyPeople(profiles: readonly ProfileRegistryRow[]): readonly ProfileRegistryRow[] {
-  return profiles.filter(row => row.lifecycle === "ready" && row.registration.onboardingCompletion !== undefined);
+  return profiles.filter(row => row.lifecycle === "ready" && (row.registration.workspace || row.registration.onboardingCompletion !== undefined));
 }
 
 const ProfileSelectionChangeReasonSchema = z.enum([

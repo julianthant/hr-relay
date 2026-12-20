@@ -186,7 +186,7 @@ for (const closeFails of [false, true]) it(`preserves startup recovery failure a
   }
 });
 
-it("serves public profile state without minting a selected profile, actor or authority database", async () => {
+it("guards workspace opening and account requests on the public profile shell", async () => {
   const f = await fixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
@@ -195,9 +195,8 @@ it("serves public profile state without minting a selected profile, actor or aut
       backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
       frontendProbe: () => Promise.resolve({ state: "owned" as const }) });
     const base = `http://127.0.0.1:${String(runtime.port)}`;
-    const response = await fetch(`${base}/api/v1/profile/state`);
-    assert.deepEqual(PublicProfileStateSchema.parse(await response.json()), { state: "signed-out", signUpRequired: true });
-    assert.equal(response.headers.get("x-relay-session"), null);
+    assert.equal((await fetch(`${base}/api/v1/bootstrap`)).status, 401);
+    assert.equal(f.machine.readProfileRegistry().activeProfileId, null);
     const proxyHost = `localhost:${String(rebuildRuntimeIsolation.frontendPort)}`;
     const proxyRequest = (path: string, host: string, body?: string) => new Promise<{ status: number | undefined; body: unknown }>((resolve, reject) => {
       const request = httpRequest(`${base}${path}`, { method: body === undefined ? "GET" : "POST",
@@ -209,8 +208,6 @@ it("serves public profile state without minting a selected profile, actor or aut
       });
       request.on("error", reject); request.end(body);
     });
-    const proxyState = await proxyRequest("/api/v1/profile/state", proxyHost);
-    assert.equal(proxyState.status, 200); assert.deepEqual(proxyState.body, { state: "signed-out", signUpRequired: true });
     const invalidProfile = await proxyRequest("/api/v1/profile/sign-up", proxyHost, "{}");
     assert.equal(invalidProfile.status, 400); assert.deepEqual(invalidProfile.body, { state: "error", code: "SCHEMA_INVALID" });
     const foreignHost = `localhost:${String(rebuildRuntimeIsolation.frontendPort + 1)}`;
@@ -227,6 +224,10 @@ it("serves public profile state without minting a selected profile, actor or aut
       assert.ok(denied.status === 403 || denied.status === 415);
       assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
     }
+    const proxyState = await proxyRequest("/api/v1/profile/state", proxyHost);
+    assert.equal(proxyState.status, 200);
+    assert.equal(PublicProfileStateSchema.parse(proxyState.body).state, "active");
+    assert.equal(f.machine.readProfileRegistry().profiles.length, 1);
   } finally { await runtime?.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
 });
 
@@ -466,7 +467,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
   }
 });
 
-it("aborts an unpublished pre-enrollment draft through erasure before accepting changed Details", async () => {
+async function cancelAndReplaceDraft(login: boolean) {
   const f = await fixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
@@ -475,7 +476,7 @@ it("aborts an unpublished pre-enrollment draft through erasure before accepting 
     const base = `http://127.0.0.1:${String(runtime.port)}`;
     const post = (path: string, body: unknown, credential?: string) => fetch(`${base}${path}`, { method: "POST",
       headers: { origin: base, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
-    const signup = await post("/api/v1/profile/sign-up", { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password",
+    const signup = await post("/api/v1/profile/sign-up", { firstName: "Fixture", lastName: "Operator", ...(login ? { email: "fixture@ucsd.edu", password: "disposable-fixture-password" } : {}),
       ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" });
     const draft = PublicProfileStateSchema.parse(await signup.json());
     if (draft.state !== "onboarding") throw new Error("fixture unpublished draft required");
@@ -497,7 +498,10 @@ it("aborts an unpublished pre-enrollment draft through erasure before accepting 
     assert.notEqual(replacement.profileId, draft.profileId); assert.notEqual(replacement.operationId, draft.operationId);
     assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
   } finally { await runtime?.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
-});
+}
+
+it("aborts an unpublished pre-enrollment draft through erasure before accepting changed Details", () => cancelAndReplaceDraft(true));
+it("erases a draft without a Relay login before accepting changed Details", () => cancelAndReplaceDraft(false));
 
 for (const scenario of ["idle-tab", "in-flight", "ordinary-500"] as const) it(`cleanly stops the public shell after ${scenario} while awaiting admitted cleanup`, async () => {
   const f = await fixture(), entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();

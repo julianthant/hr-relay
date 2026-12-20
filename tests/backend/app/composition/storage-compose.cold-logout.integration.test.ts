@@ -1,3 +1,4 @@
+import { fixturePerson } from "../../../support/helpers/backend/historical-profile.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import fs, { copyFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
@@ -21,7 +22,7 @@ import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema } fro
 import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { runLogoutSettlementCase } from "../../../support/helpers/credential-source-retention.js";
-import { createBoundProfileFixture, finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/profile-session-routes.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
@@ -240,7 +241,7 @@ it("keeps schema-4 login refused until stopped startup converts a ready saved pr
   createProfileRegistry(f.machine).advanceSession(null);
   const otherFields = { email: "other@ucsd.edu", password: "disposable-other-password", at: fields.at };
   const setup = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine, clock, onboardingDuo: syntheticOnboardingDuo() });
-  await finishProfileOnboarding(setup, setup.signUp(withFixtureUcpath({ ...otherFields, firstName: "Other", lastName: "Fixture", createdAt: fields.at })));
+  await fixturePerson(f.machine, setup, { ...otherFields, firstName: "Other", lastName: "Fixture", createdAt: fields.at });
   setup.close(); createProfileRegistry(f.machine).advanceSession(null);
   await f.closeController();
   installPredecessorProfileCredentials(source, "FX");

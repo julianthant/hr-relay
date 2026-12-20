@@ -2,14 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatGptOcrAvailable } from "../../../models/dashboard/chatgpt-account.js";
 import { PreflightSelectionSchema, type PreflightReadinessWire } from "../../../models/preflight/preflight-contract.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { DashboardClientError } from "../../client/errors.js";
-import { BOUNDED_READ_BUDGET_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, PREFLIGHT_RERUN_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "../../client/read-deadline.js";
+import { runCheckFailure } from "./run-check-failure.js";
+import { BOUNDED_READ_BUDGET_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, PREFLIGHT_RERUN_DEADLINE_MS, readWithDeadline } from "../../client/read-deadline.js";
 import type { PreflightQueries } from "../../client/queries/preflight-queries.js";
 import type { SettingsQueries } from "../../client/queries/settings-queries.js";
 import type { ChatGptAccountQueries } from "../../client/queries/chatgpt-account-queries.js";
 import { useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { CHECK_COPY } from "../settings/preflight/preflight-check-copy.js";
+import { resolveRunAccess } from "./run-access-model.js";
 import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";
 
 export type RunCheckVerdict = "pass" | "warning" | "fail";
@@ -18,6 +19,7 @@ export interface RunCheckRow {
   readonly title: string;
   readonly description: string;
   readonly verdict: RunCheckVerdict;
+  readonly setup?: true;
   readonly fix?: Readonly<{ section: string; label: string; target?: string }>;
 }
 
@@ -46,32 +48,11 @@ export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true):
 export const runChecksBlocked = (state: RunChecksState): boolean =>
   state.state !== "ready" || state.rows.some(row => row.verdict === "fail");
 
-function httpStatusFailure(cause: DashboardClientError): string | undefined {
-  if (cause.kind !== "http" || cause.status === undefined || cause.status < 400) return undefined;
-  if ((cause.status === 409 || cause.status === 429) && cause.code?.startsWith("PREFLIGHT_")) return cause.message;
-  return `The readiness service returned HTTP ${String(cause.status)}.`;
-}
-
-function clientFailure(cause: DashboardClientError): string | undefined {
-  if (cause.code === "COMMAND_RESULT_IDENTITY_MISMATCH") return ERROR_CATALOG.COMMAND_RESULT_IDENTITY_MISMATCH.text;
-  if ((cause.kind === "schema" && cause.code === undefined) || (cause.kind === "http" && cause.status !== undefined && cause.status >= 200 && cause.status < 300)) return "Relay received an invalid readiness response.";
-  if (cause.kind === "network") return "Relay lost the connection while checking readiness.";
-  return httpStatusFailure(cause);
-}
-
-function runCheckFailure(error: unknown, fallback: string): string {
-  const cause = error instanceof DashboardClientError && error.cause instanceof DashboardClientError ? error.cause : error;
-  if (readDeadlineExpired(cause)) return "The readiness check request timed out.";
-  const message = cause instanceof DashboardClientError ? clientFailure(cause) : undefined;
-  if (message !== undefined) return message;
-  if (error instanceof DashboardClientError && error.code === "SETTINGS_READ_UNAVAILABLE") return ERROR_CATALOG.PREFLIGHT_SETTINGS_UNAVAILABLE.text;
-  return fallback;
-}
-
 type RunChecksClient = PreflightQueries & Pick<SettingsQueries, "editableSettings"> & Pick<ChatGptAccountQueries, "checkChatGptAccount">;
 type Selection = Parameters<PreflightQueries["readPreflight"]>[0];
 
 interface RunChecksScope {
+  readonly duoNotSetUp?: boolean | undefined;
   readonly workflowId: string | undefined;
   readonly active: boolean;
   readonly prepare: boolean;
@@ -80,6 +61,7 @@ interface RunChecksScope {
 }
 
 interface ReadInput {
+  readonly duoNotSetUp: boolean | undefined;
   readonly client: RunChecksClient;
   readonly workflowId: string;
   readonly actorId: string | undefined;
@@ -141,7 +123,8 @@ async function readRunChecks(input: ReadInput, signal: AbortSignal): Promise<Run
         .then(status => chatGptOcrAvailable(status) && status.ocrModelAvailable === true, () => false)
       : Promise.resolve(true);
     const [wire, ready] = await Promise.all([readiness, provider]);
-    return wire === undefined ? undefined : runCheckRows(wire, ready);
+    if (wire === undefined || signal.aborted) return;
+    return await resolveRunAccess(runCheckRows(wire, ready), input.client, input.duoNotSetUp, signal);
   } catch (error: unknown) {
     return { state: "unavailable", message: runCheckFailure(error, failure.message) };
   }
@@ -157,15 +140,16 @@ function beginRead(input: ReadInput, setState: (state: RunChecksState) => void):
   return () => controller.abort();
 }
 
-export function useRunChecks(client: RunChecksClient, { workflowId, active, prepare, open, requiresOcr }: RunChecksScope) {
+export function useRunChecks(client: RunChecksClient, { workflowId, active, prepare, open, requiresOcr, duoNotSetUp }: RunChecksScope) {
   const binding = useDashboardCommandBinding();
   const readOnlyReason = useDashboardReadOnlyReason() ?? binding?.scope.readOnlyReason;
   const writable = useRef(false);
-  const eligible = readOnlyReason === undefined && binding !== undefined && binding.scope.readOnlyReason === undefined;
+  const eligible = active && readOnlyReason === undefined && binding !== undefined && binding.scope.readOnlyReason === undefined;
   writable.current = eligible;
   const actorId = binding?.scope.actorId;
   const authority = binding?.authority.epoch;
-  const scope = useMemo(() => ({ workflowId, active, requiresOcr, eligible }), [workflowId, active, requiresOcr, eligible]);
+  const scope = useMemo(() => ({ client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoNotSetUp }),
+    [client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoNotSetUp]);
   const [read, setRead] = useState<Readonly<{ scope: typeof scope; state: RunChecksState }>>();
   const state: RunChecksState = read?.scope === scope ? read.state : { state: "checking" };
   const [rerun, setRerun] = useState<Readonly<{ workflowId: string; n: number }>>();
@@ -178,19 +162,30 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
   const ask = useCallback((id: string) => setRerun(current => ({ workflowId: id, n: (current?.n ?? 0) + 1 })), []);
   if (wasOpen !== open) {
     setWasOpen(open);
-    if (!open) { asked.current.clear(); setHeld(undefined); }
+    if (!open) {
+      asked.current.clear();
+      setHeld(undefined);
+    }
   }
-  if (prepare && held !== undefined && held === workflowId) { setHeld(undefined); ask(held); }
+  if (active && prepare && held !== undefined && held === workflowId) {
+    setHeld(undefined);
+    ask(held);
+  }
   useEffect(() => {
+    const { active, workflowId, client, duoNotSetUp, actorId, requiresOcr } = scope;
     if (!active || workflowId === undefined) return;
     const posting = writable.current && rerun !== undefined && rerun.workflowId === workflowId && rerun.n > handled.current;
     if (rerun !== undefined) handled.current = Math.max(handled.current, rerun.n);
-    return beginRead({ client, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow, writable, hold: setHeld },
+    return beginRead({ client, duoNotSetUp, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow, writable, hold: setHeld },
       next => setRead({ scope, state: next }));
-  }, [client, workflowId, active, rerun, actorId, authority, requiresOcr, scope, readOnlyReason]);
-  const recheck = useCallback(() => { if (workflowId !== undefined) ask(workflowId); }, [ask, workflowId]);
-  return { state, eligible, readOnlyReason, recheck: readOnlyReason === undefined ? recheck : null,
-    prepareAfterFix: () => { if (workflowId !== undefined) asked.current.delete(workflowId); } };
+  }, [scope, rerun]);
+  const recheck = useCallback(() => {
+    if (workflowId !== undefined) ask(workflowId);
+  }, [ask, workflowId]);
+  const prepareAfterFix = () => {
+    if (workflowId !== undefined) asked.current.delete(workflowId);
+  };
+  return { state, eligible, readOnlyReason, recheck: readOnlyReason === undefined ? recheck : null, prepareAfterFix };
 }
 
 export function failedCheckSentence(checks: RunChecksState): string | undefined {

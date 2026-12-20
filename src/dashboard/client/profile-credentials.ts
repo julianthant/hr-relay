@@ -2,7 +2,6 @@ const RESUME_KEY = "relay.profile.resume";
 const DRAFT_KEY = "relay.profile.draft";
 const ENDING_KEY = "relay.profile.ending";
 const STATE_PATH = "/api/v1/profile/state";
-export const RESUME_PATH = "/api/v1/profile/resume";
 
 export type BrowserWindow = Window & typeof globalThis;
 
@@ -27,10 +26,21 @@ export class ProfileCredentials {
   }
 
   headers(path: string): Record<string, string> {
-    const state = path === STATE_PATH;
-    const credential = /^\/api\/v1\/profile\/onboarding\//u.test(path) ? this.draft() : this.session ?? (state ? this.draft() : null);
-    const proof = state || path === RESUME_PATH ? this.resumeProof() : null;
-    return { ...(credential === null ? {} : { "x-relay-session": credential }), ...(proof === null ? {} : { "x-relay-resume": proof }) };
+    if (path === STATE_PATH) return {};
+    const credential = /^\/api\/v1\/profile\/onboarding\//u.test(path) ? this.draft() : this.session;
+    return credential === null ? {} : { "x-relay-session": credential };
+  }
+
+  stateCredentials() {
+    const session = this.session, draft = this.draft(), proof = this.resumeProof();
+    const ending = this.browser?.sessionStorage.getItem(ENDING_KEY) ?? null;
+    return { session, draft, recoverable: session === null || session === ending, requireBinding: this.browser !== undefined || draft !== null,
+      current: () => session === this.session && draft === this.draft() && proof === this.resumeProof()
+        && ending === (this.browser?.sessionStorage.getItem(ENDING_KEY) ?? null) };
+  }
+
+  invalidate(): void {
+    this.session = null;
   }
 
   activate(session: string, proof: string): void {

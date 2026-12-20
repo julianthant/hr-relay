@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
+import { firstRunSetup } from "./run-access-model.js";
 import { useRunChecks, type RunCheckRow } from "./run-checks-model.js";
 import { useKeepFocusInDialog } from "./run-dialog-focus.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
@@ -58,30 +59,54 @@ function useOneClickStart(allowed: boolean, oneClickReady: boolean, submitRef: S
   return continuing;
 }
 
-function useFixedCheckFocus(checks: Checks, hidden: boolean, onFixCheck: ((section: string, target?: string) => void) | undefined) {
-  const fixedCheck = useRef<{ check: string; reread: boolean } | null>(null);
-  useEffect(() => {
-    const fixed = fixedCheck.current;
-    if (fixed === null || hidden) return;
-    if (checks.state.state === "checking") { fixed.reread = true; return; }
-    if (!fixed.reread) return;
-    const row = document.querySelector<HTMLElement>(`[data-run-check-fix="${fixed.check}"]`) ?? document.querySelector<HTMLElement>(`[data-run-check="${fixed.check}"]`);
-    if (row === null) return;
-    fixedCheck.current = null;
-    row.focus();
-  }, [checks.state, hidden]);
-  return (item: RunCheckRow) => {
-    if (item.fix === undefined || onFixCheck === undefined) return;
-    fixedCheck.current = { check: item.check, reread: false };
+function canOpenAccount({ currentStage, view, snapshot, workflowId }: Lifecycle, rerun: RunStartRerun | undefined) {
+  if (currentStage !== "Start" || view.recovery.state !== "none" || view.activity.kind !== "idle") return false;
+  if (!rerun) return view.source.kind === "start";
+  return snapshot?.source.workflow === workflowId && snapshot.source.runId === rerun.source.runId
+    && snapshot.source.version === rerun.source.expectedVersion;
+}
+
+function focusReview(check: string) {
+  const fix = document.querySelector<HTMLElement>(`[data-run-check-fix="${check}"]`);
+  const row = document.querySelector<HTMLElement>(`[data-run-check="${check}"]`);
+  (fix ?? row ?? document.querySelector<HTMLElement>(".launch-dialog"))?.focus();
+}
+
+function useRunCheckNavigation(checks: Checks, props: RunStartDialogProps, lifecycle: Lifecycle) {
+  const { open, hidden, onFixCheck, rerun } = props;
+  const { workflowId, installed, view, send } = lifecycle;
+  const ready = open && !hidden && installed && checks.readOnlyReason === undefined && checks.state.state !== "checking";
+  const visit = useRef<{ workflowId: string; source: RunStartRerun["source"] | undefined; check: string; returning: boolean } | null>(null);
+  const fixCheck = (item: RunCheckRow) => {
+    if (!ready || item.fix === undefined || onFixCheck === undefined) return;
+    visit.current = { workflowId, source: rerun?.source, check: item.check, returning: false };
+    if (view.unattended === "waiting") send({ type: "attend" });
     checks.prepareAfterFix();
     onFixCheck(item.fix.section, item.fix.target);
   };
+  useEffect(() => {
+    const prior = visit.current;
+    if (!open || prior?.workflowId !== workflowId || prior?.source !== rerun?.source) visit.current = null;
+    if (hidden && visit.current) visit.current.returning = true;
+    if (!ready) return;
+    if (visit.current !== null) {
+      if (!visit.current.returning) return;
+      visit.current.returning = false;
+      focusReview(visit.current.check);
+      return;
+    }
+    if (!canOpenAccount(lifecycle, rerun)) return;
+    const missing = firstRunSetup(checks.state);
+    if (missing !== undefined) fixCheck(missing);
+  });
+  return fixCheck;
 }
 
 export type RunStartDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   hidden?: boolean;
+  duoNotSetUp?: boolean | undefined;
   onFixCheck?: (section: string, target?: string) => void;
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
@@ -105,7 +130,7 @@ function oneClickReadyOf({ snapshot, workflowId }: Lifecycle, checks: Checks): b
 }
 
 export function useRunStartDialog(props: RunStartDialogProps) {
-  const { onFixCheck, rerun } = props;
+  const { rerun } = props;
   const options = lifecycleOptionsOf(props);
   const { open, hidden } = options;
   const submitRef = useRef<(() => void) | null>(null);
@@ -114,8 +139,9 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
-  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
-  const fixCheck = useFixedCheckFocus(checks, hidden, onFixCheck);
+  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp: props.duoNotSetUp,
+    prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
+  const fixCheck = useRunCheckNavigation(checks, props, lifecycle);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
   const preview = useRunStartInputPreview(lifecycle, rerun?.source);
   const { submissions } = preview;
@@ -126,7 +152,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
   useKeepFocusInDialog(lifecycle.drawn);
   const continuing = useOneClickStart(allowed, oneClickReady, submitRef, lifecycle);
-  const submit = !derived.dialogView.primary.enabled ? null : () => {
+  const submit = hidden || !derived.dialogView.primary.enabled ? null : () => {
     try {
       const event = derived.dialogView.primary.event(derived.primaryInput);
       if (event.type === "start") continuing.current = allowed;

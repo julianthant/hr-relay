@@ -10,10 +10,8 @@ import { DashboardClientProvider } from "../../../../src/dashboard/state/client-
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-// jsdom has no scrolling; the search list scrolls its active row into view.
 if (typeof Element.prototype.scrollIntoView !== "function") Element.prototype.scrollIntoView = () => {};
 
-/** The fixture BFF serves every dashboard read; the day arrives on the event stream like the real one. */
 export function dashboardServer() {
   const { app } = createFixtureBff();
   return (url: string, init?: RequestInit): Response | Promise<Response> => {
@@ -23,7 +21,7 @@ export function dashboardServer() {
       const send = (message: unknown) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`));
       send({ type: "hello", wireVersion: 1, descriptorHash: day.descriptorHash, projectionGeneration: day.projectionGeneration, cursor: day.snapshotCursor });
       send({ type: "snapshot", topic: "dashboard-day", rows: [], position: 0, cursor: day.snapshotCursor, payload: day });
-      init?.signal?.addEventListener("abort", () => { try { controller.close(); } catch { /* already closed */ } }, { once: true });
+      init?.signal?.addEventListener("abort", () => { try { controller.close(); } catch { return; } }, { once: true });
     } });
     return new Response(body, { headers: { "content-type": "text/event-stream" } });
   };
@@ -38,13 +36,13 @@ export async function start(answers: Record<string, Answer>, fallback?: (url: st
     const answer = answers[path]; if (answer === undefined && fallback !== undefined) return fallback(url, init); assert.ok(answer, `unexpected request ${path}`); return answer();
   } });
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
-  // The sign-in page is the only surface with the "Log in to Relay" heading; sample every commit.
   let signInFrames = 0;
   const frames: string[] = [];
   let firstDashboard = "";
   const watcher = new MutationObserver(() => {
-    if (host.querySelector("h1")?.textContent === "Log in to Relay") signInFrames++;
-    const frame = host.querySelector("[data-startup-loading]") ? "loading" : host.querySelector("h1")?.textContent === "Log in to Relay" ? "sign-in"
+    const onboarding = host.querySelector(".hub-onboarding") !== null;
+    if (onboarding) signInFrames++;
+    const frame = host.querySelector("[data-startup-loading]") ? "loading" : onboarding ? "sign-in"
       : [...host.querySelectorAll('[data-slot="skeleton"], [data-loading-layout], [aria-busy="true"]:not(button)')].some(part => part.closest("[hidden]") === null) ? "skeleton" : host.querySelector(".dashboard-shell") ? "dashboard" : "other";
     if (frames.at(-1) !== frame) frames.push(frame);
     if (frame === "dashboard" && firstDashboard === "") firstDashboard = host.textContent ?? "";

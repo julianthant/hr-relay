@@ -311,7 +311,8 @@ describe("the settings nav renders real navigation, not buttons (unit F4b findin
 });
 
 it("round trips HUB onboarding and mock setup through the one URL owner", () => {
-  for (const onboarding of ["login", "signup", "duo", "ready"] as const) {
+  for (const retired of ["login", "signup"]) assert.deepEqual(parseRoute("?onboarding=" + retired), { start: false });
+  for (const onboarding of ["duo", "ready"] as const) {
     const route = { start: false, onboarding };
     assert.deepEqual(parseRoute(routeToSearch(route)), route);
   }

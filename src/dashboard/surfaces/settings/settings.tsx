@@ -67,7 +67,9 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
 function SettingsNotices({ checkName, missingTarget, access }: { checkName: string | undefined; missingTarget: boolean; access: ReturnType<typeof useSettingsAccessNotice> }) {
   return <>
     {access.id !== undefined && <div id={access.id}><Banner tone="info" title={access.title}>{access.description}</Banner></div>}
-    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`} /></div>}
+    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`}>
+      This workflow needs this setting. Close Settings to review your run and check again.
+    </Banner></div>}
     {missingTarget && <Notice tone="warning" title="Setting unavailable" description="Not on the selected page." />}
   </>;
 }
@@ -91,7 +93,9 @@ export function SettingsPage(page: SettingsPageProps) {
   const selected = index.find(result => result.target === searchTarget && result.entry.id === activeId);
   const target = selected?.target;
   const content = useRef<HTMLDivElement>(null);
-  const { searchContext, onVisit } = useSectionArrival(content, { activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold });
+  const { searchContext, onVisit } = useSectionArrival(content, {
+    activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold, duoReturnFocus: page.profile.accountPage?.returnFocus,
+  });
   const openSection = (id: string, searchTargetId?: string): void => {
     if (id === activeId) onSection(id, searchTargetId); else exit.requestExit(() => onSection(id, searchTargetId));
   };

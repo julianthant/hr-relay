@@ -28,7 +28,7 @@ function forStoppedIncompleteProfileInventory(self: RuntimeAdmission, issue: Iss
   const { lease, restore } = stoppedMachineMaintenance(self);
   const id = z.uuid().parse(profileId), document = lease.readProfileRegistry();
   const row = document.profiles.find(profile => profile.profileId === id);
-  if (row === undefined || row.registration.onboardingCompletion !== undefined) throw new Error("profile-incomplete-publication-required");
+  if (row === undefined || (row.registration.onboardingCompletion !== undefined || row.registration.workspace)) throw new Error("profile-incomplete-publication-required");
   const source = canonicalJsonStringify(document), root = join(recordOf(self).stateRoot, "profiles", id);
   const binding = { installationId: self.locator.installationId, profileId: id };
   const ancestry = new Map<string, DirectoryIdentity>();
@@ -51,7 +51,7 @@ function assertStoppedIncompleteProfileInventory(self: RuntimeAdmission): void {
 
 function incompleteRow(self: RuntimeAdmission, lease: InstallationLease): RegistryRow {
   const row = lease.readProfileRegistry().profiles.find(profile => profile.profileId === self.profileBinding.profileId);
-  if (row === undefined || row.registration.onboardingCompletion !== undefined || row.duoState !== "not-set-up" || row.lifecycle !== "ready"
+  if (row === undefined || (row.registration.onboardingCompletion !== undefined || row.registration.workspace) || row.duoState !== "not-set-up" || row.lifecycle !== "ready"
     || row.credentialState !== "saved" || row.migratedFromLegacy !== undefined) throw new Error("profile-incomplete-publication-required");
   return row;
 }

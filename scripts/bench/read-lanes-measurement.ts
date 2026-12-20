@@ -44,7 +44,7 @@ type Input = { entry: string; days: readonly [string, string]; workflow: string;
 
 async function dependencies() {
   const [
-    { chromium }, { createDashboardClient }, { operatorCredentials, resumeKey }, { CrossDateSearchPageSchema },
+    { chromium }, { createDashboardClient }, { resumeKey }, { CrossDateSearchPageSchema },
     { CalendarWireSchema }, { DashboardStreamEnvelopeSchema }, { CommandResultSchema, SettingsCommandRequestSchema }, { deriveSettingsPatchFingerprint, SettingsPatchSchema },
     { FrontendBootstrapWireSchema }, { SHUTDOWN_BACKUP_WAIT_MS },
   ] = await Promise.all([
@@ -55,7 +55,7 @@ async function dependencies() {
     import("../../src/models/dashboard/bootstrap.js"),
     import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
   ]);
-  return { chromium, createDashboardClient, operatorCredentials, resumeKey, CrossDateSearchPageSchema, CalendarWireSchema,
+  return { chromium, createDashboardClient, resumeKey, CrossDateSearchPageSchema, CalendarWireSchema,
     DashboardStreamEnvelopeSchema, CommandResultSchema, SettingsCommandRequestSchema, deriveSettingsPatchFingerprint,
     SettingsPatchSchema, FrontendBootstrapWireSchema, SHUTDOWN_BACKUP_WAIT_MS };
 }
@@ -107,7 +107,7 @@ export async function measureG4(shape: "A" | "B", profile: "staging" | "developm
   });
 }
 
-async function signIn({ createDashboardClient, operatorCredentials }: Dependencies, origin: string, input: Input) {
+async function signIn({ createDashboardClient }: Dependencies, origin: string, input: Input) {
   const auth: { proof?: string; session?: string } = {};
   const client = createDashboardClient({ baseUrl: origin, async fetchImpl(url, init) {
     const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(G4_TIMEOUT_MS) });
@@ -118,10 +118,7 @@ async function signIn({ createDashboardClient, operatorCredentials }: Dependenci
     }
     return response;
   } });
-  const state = await client.readProfileSession();
-  if (state.state !== "active" && (state.state !== "signed-out" || state.signUpRequired === true || state.logoutIncomplete === true)) throw new Error("read-lanes-g4-copy-session-refused");
-  const credentials = operatorCredentials();
-  const active = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });
+  const active = await client.readProfileSession();
   const { proof, session } = auth;
   if (active.state !== "active") throw new Error(`read-lanes-g4-sign-in-${active.state === "refused" || active.state === "error" ? active.code : active.state}`);
   if (active.profileId !== input.profileId) throw new Error("read-lanes-g4-sign-in-profile-mismatch");

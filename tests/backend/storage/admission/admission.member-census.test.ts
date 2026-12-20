@@ -24,7 +24,7 @@ const FACETS = {
     "abortUnpublishedProfile", "acquireOfflineMaintenance", "assertColdPendingLogout",
     "assertFixedProcessLockRoot", "assertOfflineMaintenance", "beginOfflineMaintenance",
     "beginProfileSignUp", "beginStoppedMachineControlUpgrade", "deleteProfileAccount",
-    "fixedLayoutBindings", "maintenanceOperation", "prepareFixedLayoutPublication",
+    "firstDuoOperation", "fixedLayoutBindings", "maintenanceOperation", "prepareFixedLayoutPublication",
     "publishProfileOperation", "publishProfileRegistry", "readProfileOperations",
     "readStartupProfileIds", "requiresFlatStoreMigration", "withDashboardReadProof",
     "withDashboardRegistryProof",

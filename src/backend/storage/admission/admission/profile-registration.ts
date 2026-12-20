@@ -7,7 +7,7 @@ import { assertFinishedProfileOnboarding, ProfileOperationSchema, SignUpOperatio
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { captureCanonicalCredentialPublication, captureStoppedStartupCredentialPublication } from "../../configuration/canonical-credential-store.js";
 import { readPrivateFile } from "../../configuration/credential-safe-file.js";
-import { authenticateDocument } from "../../configuration/credential-store.js";
+import { authenticateDocument, initialDocument } from "../../configuration/credential-store.js";
 import { validateDuoKeyPair } from "../../configuration/duo-signing.js";
 import type { inspectProtectedSettingsSource } from "../../configuration/protected-settings-upgrade.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../source-closure.js";
@@ -110,6 +110,7 @@ function registrationDocument(staged: StagedRegistration | undefined, frame: Non
 function registrationLogin(document: RegistrationDocument, operation: SignUpOperation) {
   const email = document.record.entries.ucpathUserId?.value, password = document.record.entries.ucpathPassword?.value;
   if (email === undefined || password === undefined) throw new Error("profile-registration-input-required");
+  if (operation.emailKey === null) return { kind: "none" as const };
   return operation.relay === undefined
     ? { kind: "legacy" as const, email, password }
     : { kind: "relay" as const, ...operation.relay };
@@ -121,9 +122,15 @@ function readProfileRegistration(self: RuntimeAdmission, lease: InstallationLeas
   requireRuntimeAdmission(self, publication);
   const machine = recordOf(self).profileParent;
   if (machine === undefined || recordOf(machine).authority !== lease || !(lease.lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-publication-owner-required");
-  assertFinishedProfileOnboarding(operation);
+  if (!operation.workspace) assertFinishedProfileOnboarding(operation);
   const captured = captureCanonicalCredentialPublication(machine, self, operation, publication), frame = captured.records.protected;
   if (frame === undefined) throw new Error("profile-registration-credentials-required");
+  if (operation.workspace) {
+    if (frame.revision !== 1 || operation.credentials.protectedRevision !== 1 || captured.records.duo !== undefined || captured.records.chatgpt !== undefined
+      || canonicalJsonStringify(authenticateDocument(frame.value)) !== canonicalJsonStringify(initialDocument())) throw new Error("profile-workspace-not-empty");
+    assertCanonicalCredentialCreation(machine, self, operation, publication);
+    return { revision: frame.revision, credentials: captured.source, login: { kind: "none" as const } };
+  }
   const document = registrationDocument(stagedRegistration(machine, operation, captured, proof), frame, operation);
   const login = registrationLogin(document, operation);
   assertRegistrationDuo(operation, captured);
@@ -163,7 +170,8 @@ function captureStartupRegistrationProof(self: RuntimeAdmission, operation: Sign
   if (frame === undefined) throw new Error("profile-startup-registration-credentials-missing");
   const document = inspect(frame.value);
   if (document.record.revision !== frame.revision) throw new Error("profile-startup-registration-revision-invalid");
-  if (document.schemaVersion === 4 && document.record.entries.timekeeperName?.value !== `${operation.firstName.charAt(0)}${operation.lastName.charAt(0)}`.toUpperCase()) throw new Error("profile-startup-registration-name-invalid");
+  if (document.schemaVersion === 4 && (operation.firstName === undefined || operation.lastName === undefined
+    || document.record.entries.timekeeperName?.value !== `${operation.firstName.charAt(0)}${operation.lastName.charAt(0)}`.toUpperCase())) throw new Error("profile-startup-registration-name-invalid");
   const proof = Object.freeze(StartupRegistrationProofSchema.parse({ operationId: operation.operationId }));
   startupRegistrationProofs.set(proof, { lifetime: self.lifetime, installationId: self.locator.installationId,
     operation: canonicalJsonStringify(operation), source: captured.source, document });

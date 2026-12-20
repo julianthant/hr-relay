@@ -128,7 +128,7 @@ Preflight, storage and Intake use typed clients. Fixtures provide data in the de
 | Queue and row commands | `useDashboardDay` consumes the served day snapshot and day events | Exact day, generation and cursor, run and item identity, attempt, containment, status, revision, rollup, and action descriptors. Reconnect resumes the last cursor; stale events cannot replace newer rows. Runtime commands retain CAS and command identity. Retry and delete use explicit command settlement and readback. Archive actions and row context menus are absent. Footer and outcome controls retain descriptor authority; keyboard preferences omit the absent menu binding. |
 | Logs and OCR Records | `LogSample` reads served Logs. The Records renderer uses `useOcrReviewEditor`. | Ordered stable step/action IDs, timestamps, field observations, decisions, screenshot dimensions/availability and exact record/page identity. OCR correction and selection must survive navigation; approval needs one explicit matching result. An unknown write offers reconciliation, not a blind retry. |
 | Start and Rerun | Shared launch and rerun models use the typed planner and client | Accepted inputs, required/omittable steps, resolved options, plan/source identity and matching command result. PDF plans display one selectable Read document step with OCR as its system label. Its checkbox maps to `ocrMode` and retains delegation and approval. The parent document type determines the fields. Served OCR remains child-only. I-9 Lookup and SharePoint Download are parent-only. Keep downstream outcomes pending until approval. Interactive work has queue priority over Bulk background batches; labels do not imply immediate execution or preemption. Preserve pending locks, refusal and exact-attempt recovery. Fresh dashboard launches start with Dry run off; it is an explicit operator choice. Sign-in steps stay included while a required form action on that system remains. A selectable catalog entry does not establish executable registration. |
-| Settings, protected values and paths | Existing typed editor clients and revision/readback models | Personal contains General and Account. General contains the ordinary settings and Account contains protected credentials. Effective/default/override values, field metadata, persisted/active revisions and protected authority state. Names follow field paths; credential autocomplete is scoped to UCPath. Display dimensions follow the canonical settings fields. Pending save locks controls; uncertain save checks the original attempt. Native path picking remains behind its existing client. |
+| Settings, protected values and paths | Existing typed editor clients and revision/readback models | Workspace contains General and Account. General contains the ordinary settings and Account contains protected credentials. Effective/default/override values, field metadata, persisted/active revisions and protected authority state. Names follow field paths; credential autocomplete is scoped to UCPath. Display dimensions follow the canonical settings fields. Pending save locks controls; uncertain save checks the original attempt. Native path picking remains behind its existing client. |
 | ChatGPT account in General | `ChatGptAccountContext` supplies `ChatGptAccountPort`; production mounts the served account adapter, the mock composition mounts synthetic account routes and an inert authorization opener | Continue with ChatGPT calls sign-in directly with plan use requested; no intermediate dashboard dialog. The adapter owns verified identity, real consent/eligibility, loading/expired/unavailable/usage-limit state and acknowledged sign-in/sign-out. OAuth and secure token persistence belong to the backend. The typed account client reads state, starts sign-in, reads its original bounded completion, cancels, signs out, and explicitly tests OCR through the existing fixed synthetic-page diagnostic; tokens never enter the browser. Known expired sessions retain Disconnect; unknown account state does not imply credentials. OCR test loading, completion, refusal and uncertainty stay separate from account identity; a lost response is not retried. Unknown completion reads current state once without retry. Confirmed local sign-out remains distinct from a remote-revocation warning. Identity alone does not enable plan use. Provider budget/model and API-key controls are absent; Connected snapshots retain expiry and read state again at expiry. |
 | Preflight and storage | Typed Preflight/doctor query and rerun clients | Served checks, scope/fingerprints, checked time and explicit unavailable/history state. Rerun retains the completed report's nodes and geometry. Shared remedy mapping navigates to Credentials, Routes, Storage, Sessions or Settings; rendering performs no repair. Storage excludes run history. |
 | Sessions and workers | `sessionsFromDay` and `createSessionPreviewPort` consume the shared Day/client; explicit mock composition uses `sessionsSample` and `createFixtureSessionPort` | Six actual phases, exact member/lifetime and physical sessions come from `workerAuthority`/`workerCards`. The worker command-result route reads immutable command, application and audit evidence. Check reads the original operation without dispatch. Authority failure shows unavailable. Workflow source switches remain independent of Sessions. |
@@ -591,20 +591,40 @@ admission, HTTP listeners, notification producers or account providers. The same
 retains stopped exclusive custody through source inspection, verified backup, migration and current
 readback. A person-specific upgrade refusal holds that profile while boot continues for other people. Unproved native closure or unavailable machine maintenance custody can stop startup.
 
-Successful password sign-in or authenticated onboarding completion returns two headers. The dashboard sends
-`x-relay-session` on protected requests to its exact origin. It stores `x-relay-resume` in that
-origin's local storage and presents it to the profile state and resume endpoints. The proof is
-bound to the installation, profile, session generation and origin, including the port.
+The dashboard reads `/api/v1/profile/state` without sending a resume proof. A fresh active read or
+completed setup supplies the session credential for protected requests to the exact origin.
+After a lost reply, a reloaded tab checks its ending session and any saved draft in that order.
+Only a successful signed-out response without pending logout or resume permits the next read.
+The last read carries neither credential. A validated active opening with both headers replaces
+the old binding. Refusals and ambiguous results preserve recovery evidence. The tab never
+repeats Finish, Cancel or Erase automatically.
+The dashboard ignores retired login and signup links. A credential-free active response without
+session or resume headers opens the read-only sample only after the typed environment read
+confirms a seeded scenario. Missing or unavailable environment authority leaves startup refused.
+Sample reads never establish installed session credentials. Terminal startup refusals stop polling;
+interrupted logout and browser closure keep their read-only recovery checks.
 
-An enrolled tab reads `/api/v1/profile/state` and posts to `/api/v1/profile/resume` when the
-response reports `resumable`. During a cold mount, tabs with a valid proof for the preceding
-generation can join that mount and receive credentials for the new generation. The browser holds
-an origin-wide lock through resume and storage of the successor proof. A tab starting during that
-exchange waits for the proof before reading state or posting its own resume. Signing in to the mounted profile retains
-its generation, and a failed sign-in leaves the selection intact.
+A same-origin state read without a session credential or valid resume proof opens the installation's
+one ready workspace and answers `active`. A genuinely empty installation creates a workspace with
+its own bound database and empty canonical encrypted credential records under the profile lock.
+The fresh response has `duoState: "not-set-up"` and its account contains only `lastSignedInAt`.
+The bootstrap actor identifies the local operator role. The account has no personal display name.
+Settings → Account stores UCSD credentials through the protected Settings command. Missing
+credentials, Duo and timekeeper details still block workflows that require them. The Account screen
+uses the same Duo operations for the first key and replacement. After saving both UCSD fields,
+begin setup against the active workspace. A saved password does not establish a university session.
+The setup step `ready` means the key can be committed. Read profile state and the key list after
+commit or cancellation. A lost reply leaves the outcome uncertain until readback.
+After resume, an explicit Set up Duo action sends Begin with an empty body. Only the current
+session for the same workspace can rediscover an older first-key draft. When Begin returns
+`cancelOnly: true`, the separate screen offers Cancel setup with the returned operation ID as its
+sole action. The dashboard sends no status poll, browser or ceremony request for this draft.
+Account offers a fresh Begin only after successful cancellation and readback of the same active
+workspace and epoch, with `duoState: "not-set-up"` and a verified empty key list. A refusal, lost
+reply or failed readback holds the cancellation screen and directs the operator to reload.
+Resume settles interrupted cancellation when safe. Each new Begin requires an operator action.
 
-The first state read without a valid proof opens the installation's one ready person and answers
-`active`. It advances the session generation by the same rule as resume and ignores the password
+Opening advances the session generation by the same rule as resume and ignores the password
 lockout. Concurrent reads join that opening. A proof from before it stays valid for the rest of the
 process. Relay opens once per process and keeps the outcome, so a held person or a failed start
 answers with the same refusal on every read. After a log out the process stays signed out until the
@@ -618,14 +638,13 @@ Log out and account deletion always need the issued credential, to start and to 
 stale credential is refused, and so is a request without one whose `sec-fetch-site` names another
 site.
 
-When logout or account deletion starts, the initiating tab saves its session credential in session
-storage. After a reload in the same runtime, submitting the login form with the original profile's
-password continues its pending ordinary logout. The server checks the tab credential, password
-lockout, profile, generation and original logout operation or completion receipt. The form returns
-to signed-out after closure. Account deletion requires its explicit confirmation, profile and epoch.
-Successful sign-out clears the tab's continuation credential and the origin's resume proof.
+**Erase Relay data** requires explicit confirmation, the issued credential, the selected
+profile and its epoch. The tab preserves its continuation credential while erasure is pending.
+A confirmed signed-out response clears the tab credential and the origin's resume proof.
+The dashboard then requests state once without a credential to open a fresh workspace.
+The dashboard offers no local password or username controls.
 
-Relay password sign-in checks the Relay email and password against the profile's verifier. The
+The backend-only Relay password sign-in route checks the Relay email and password against the profile's verifier. The
 profile's UCPath login is saved separately in protected Settings.
 `POST /api/v1/profile/account/password` `{currentPassword, newPassword}` and
 `POST /api/v1/profile/account/username` `{currentPassword, newUsername}` change it for the current
@@ -660,33 +679,43 @@ the new values. Separations signs its Kuali and date-change comments with the st
 initials, admitted with the name from one identity read. A run already planned or started keeps the
 timekeeper name and initials it captured.
 
-### Profile onboarding boundary
+### Workspace startup and legacy setup recovery
 
-Details returns canonical `onboarding` state and a draft credential in `x-relay-session`. The
-dashboard keeps it in the tab's session storage for draft state reads and onboarding requests.
-`readProfileSession` carries current server method states. The onboarding Duo start, confirm and
-exact-attempt cancel routes operate only on the issued operation and attempt; closing a setup popup
-preserves the draft. Whole-draft cancellation returns signed-out only after canonical custody and
-erasure proof. Neither Details, Duo completion nor entering Ready publishes a saved account.
+An active workspace opens before Duo enrollment. A headerless opening can show the seeded
+dashboard after the typed environment read confirms a sample. Installed openings require the
+profile credential. Settings keeps editing and Duo actions disabled until installed access is
+confirmed. Account shows UCSD credentials, Duo, and optional workflow timekeeper fields. Existing
+profile identity remains available for attribution. The dashboard never starts a new sign-up request.
+
+For a legacy draft, the dashboard retains the tab's draft credential for state reads and
+operation-scoped recovery. Duo start, confirm and cancel use the issued operation and attempt.
+Closing a setup popup preserves the draft. Whole-draft cancellation returns signed-out after
+canonical custody and erasure proof. Confirmed cancellation clears the cached startup refusal so
+the next uncredentialed read can open a workspace. Failed or uncertain cancellation retains the
+refusal. Duo completion and entering Ready leave publication for explicit Finish.
 
 The Ready Finish callback invokes `completeProfileOnboarding({operationId})`. Backend receipts for
 the security key, proved provider closure and explicit Finish precede
-registry/verifier/active-session publication. The active `x-relay-session` credential returned by
+publication of the registry row and active session. The active `x-relay-session` credential returned by
 Finish authorizes bootstrap, Queue, Run and HR data requests. Failed or unknown publication remains
 a defined HOLD; public error codes never expose private causes or credential values.
 
-Sign-up creates a fresh private profile; there is no existing-data claim route or form state.
+`POST /api/v1/profile/sign-up` takes `firstName`, `lastName`, `ucpathUsername` and `ucpathPassword`.
+Omitting both `email` and `password` creates a private draft without a Relay login. Supplying both
+still creates a login. Either request returns `PROFILE_ALREADY_SET_UP` if a ready person or a
+sign-up draft already exists. There is no existing-data claim route or form state.
 Before composing profile runtime, dashboard startup migrates a pre-profile flat store into an empty
 profile installation. The backup and deletion contract lives in `clock-config-secrets.md`.
 
-Returning to Details or login cancels the whole draft through canonical credential erasure after
+Confirming **Cancel setup** cancels the whole draft through canonical credential erasure after
 provider closure. Startup removes leftover unfinished drafts through the same path, after proving
 onboarding browser roots unused. A recorded Finish completes publication at startup instead.
 Local profile credentials and Duo material are removed; devices already enrolled at Duo remain there.
-A stale or signed-out public session returns to login and does not reopen a retained draft.
+A signed-out public response keeps the workspace closed and offers Reload. After confirmed
+erasure the dashboard reads public state once with the old session cleared.
 
-The typed profile client parses defined wire errors into public refusal codes. Login and sign-up
-render the refusal's catalog sentence; network reachability failures use the connection-failed catalog sentence. Other client exceptions retain the authority-unavailable sentence.
+The typed profile client parses defined wire errors into public refusal codes. A refused startup
+shows the catalog reason and Reload. Transport failures retain the authority-unavailable sentence.
 Show setup browser may refresh unavailable public authority with the current draft credential, then shows only
 that same operation and profile. Unknown method outcomes stay unknown while that draft is active.
 Show focuses the owned extension tab or recreates that tab once in the same live context. A closed
