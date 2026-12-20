@@ -1,7 +1,7 @@
 import { ReadTransactionEmployee } from "../../../../models/systems/ucpath/read-transaction-employee.js";
 import { VerifyProcessEidRow } from "../../../../models/workflows/process-eid-row/verify-row.js";
 import { MatchProcessEidEmployee } from "../../../../models/workflows/process-eid-row/match-employee.js";
-import { ProcessEidRowInput } from "../../../../models/workflows/process-eid-row/input.js";
+import { ProcessEidRowInput, PROCESS_EID_ROW_EXAMPLE } from "../../../../models/workflows/process-eid-row/input.js";
 import { defineStep, inheritStepProof, type WorkflowAuthor, type WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 import { requireFact } from "../../../../workflow-kit/workflow.js";
 
@@ -12,7 +12,22 @@ const group = { key: "lookup", label: "Look up employee ID", system: "ucpath" as
     { label: "Name match", visibility: "logs" as const, sources: [{ nodeId: "match-employee", kind: "output" as const, fieldPath: "nameMatch" }] },
     { label: "Employee ID", visibility: "logs" as const, sources: [{ nodeId: "match-employee", kind: "output" as const, fieldPath: "emplId" }] },
   ],
-};
+  review: {
+    pages: [{ id: "transaction-lookup", title: "Smart HR Transactions", mode: "Read only", nodeIds: ["verify-row", "lookup-transaction", "match-employee"],
+      lines: [{ id: "verify-row", kind: "check", text: "Refuse a transaction shared by multiple captured rows before starting a lookup.", nodeIds: ["verify-row"] },
+        { id: "exact-transaction", kind: "read", text: "Find the exact transaction and read its employee identity, status and effective date.", nodeIds: ["lookup-transaction"] },
+        { id: "match-name", kind: "check", text: "Compare both available roster spellings and withhold an employee ID when neither matches.", nodeIds: ["match-employee"] }],
+      fields: [{ id: "transaction-number", label: "Transaction number", inputField: "transactionNumber", example: PROCESS_EID_ROW_EXAMPLE.transactionNumber,
+        source: { origin: "Captured roster", detail: "Transaction on the exact source row.", chain: [] } },
+      { id: "lived-name", label: "Lived name", inputField: "livedName", example: PROCESS_EID_ROW_EXAMPLE.livedName,
+        source: { origin: "Captured roster", detail: "Name retained from the selected worksheet.", chain: [] } },
+      { id: "legal-name", label: "Legal name (when mapped)", inputField: "legalName", example: "Jordan Sampleworker",
+        source: { origin: "Captured roster", detail: "Optional second spelling from the mapped full-name column.", chain: [] } },
+      { id: "employee-id", label: "Employee ID", taskFields: [{ nodeId: "match-employee", kind: "output", fieldPath: "emplId" }],
+        source: { origin: "Smart HR transaction", detail: "Employee ID returned only after the roster name matches.", chain: [] } }],
+    }], branchLabels: [],
+  },
+} as const;
 
 function build(author: WorkflowAuthor<typeof ProcessEidRowInput>) {
   const row = author.task({ id: "verify-row", step: group, contract: VerifyProcessEidRow, replay: "checkpoint" }, [], ({ input }) => input);

@@ -18,7 +18,7 @@ export function processEidResultTable(input: Pick<z.output<typeof ProcessEidResu
     const result = member.state === "done" ? member.output : undefined;
     if (result !== undefined && canonicalJsonStringify(result.row) !== canonicalJsonStringify(row)) throw new TaskError(ReadWorkbookResult.id, "WORKBOOK_INVALID", "Process EID member result names a different source row");
     return { id: `${row.sourceDigest}:${row.sheetId}:${row.rowId}`, values: [row.workbookId, row.workbookVersion, row.sheet, row.rowId,
-      row.sourceOrder, row.livedName, row.legalName ?? "", row.transactionNumber, result?.state ?? member.state,
+      row.sourceOrder, row.livedName, row.legalName === undefined ? "" : row.legalName, row.transactionNumber, result?.state ?? member.state,
       ...resultValues(result)] };
   });
   for (const row of roster.skipped) rows.push({ id: `${row.sourceDigest}:${row.sheetId}:${row.rowId}`, values: [row.workbookId, row.workbookVersion,

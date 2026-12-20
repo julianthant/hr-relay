@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NameSimilarityTierSchema } from "../../../rules/matching/name-match.js";
 import { taskId, EidSchema } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 import { TransactionEmployeeResult } from "../../systems/ucpath/read-transaction-employee.js";
@@ -6,7 +7,7 @@ import { ProcessEidRowInput, PROCESS_EID_ROW_EXAMPLE } from "./input.js";
 
 export const ProcessEidRowResult = z.strictObject({
   row: ProcessEidRowInput, state: z.enum(["found", "pending", "not-found"]), emplId: EidSchema.nullable(),
-  ucpathName: z.string(), nameMatch: z.enum(["same", "similar", "different"]), matchedAgainst: z.enum(["lived", "legal", "none"]),
+  ucpathName: z.string(), nameMatch: NameSimilarityTierSchema, matchedAgainst: z.enum(["lived", "legal", "none"]),
   approvalStatus: z.string(), effectiveDate: z.string(),
 }).refine(result => result.state === "found" ? result.emplId !== null && result.nameMatch !== "different" : result.emplId === null);
 export const MatchProcessEidEmployee = defineTaskContract({

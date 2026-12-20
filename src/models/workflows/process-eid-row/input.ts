@@ -14,4 +14,3 @@ export const PROCESS_EID_ROW_EXAMPLE = {
   livedName: "Jordan Sampleworker", transactionNumber: "T009000001", conflictRows: [],
 };
 export const ProcessEidRowCanonicalInput = defineCanonicalInput(ProcessEidRowInput, ProcessEidRowInput, [PROCESS_EID_ROW_EXAMPLE]);
-export type ProcessEidRow = z.output<typeof ProcessEidRowInput>;

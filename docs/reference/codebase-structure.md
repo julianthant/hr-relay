@@ -689,7 +689,8 @@ Process EID keeps captured-roster binding and the pinned name matcher in `src/ru
 `src/workflows/process-eid/` delegates approved rows and publishes a separate result workbook;
 `src/workflows/process-eid-row/` rejects duplicate transactions, reads UCPath and compares names.
 `src/workflows/process-eid-results/` binds one result table to one immutable publication child,
-allowing member recovery to preserve earlier workbooks.
+allowing member recovery to preserve earlier workbooks. Its `tasks/publish-results.ts` reuses the shared
+workbook-result task contract without defining another implementation.
 Their contracts live under the matching `src/models/workflows/` folders.
 `src/backend/systems/ucpath/driver/transaction-employee-operation.ts` owns the exact transaction
 read; `transaction-employee-recipes.ts` retains source provenance pending live verification.

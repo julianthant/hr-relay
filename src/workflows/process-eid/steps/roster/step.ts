@@ -13,7 +13,15 @@ import { defineStep, inheritStepProof, type WorkflowAuthor, type WorkflowDefinit
 const group = { key: "roster", label: "Read roster and resolve rows",
   description: "Retain a local roster snapshot, skip assigned IDs and invalid transactions, then account for every eligible row independently.",
   operatorFields: [],
-};
+  review: {
+    pages: [{ id: "captured-roster", title: "Captured onboarding worksheet", mode: "Read only", nodeIds: ["read-roster"],
+      lines: [{ id: "read-roster", kind: "read", text: "Read the captured worksheet rows and their retained source identities.", nodeIds: ["read-roster"] },
+        { id: "skip-ineligible", kind: "check", text: "Skip assigned IDs and invalid transaction numbers. Keep each eligible row for its own lookup.", nodeIds: ["read-roster"] }],
+      fields: [{ id: "source", label: "Roster source", inputField: "source", example: "roster",
+        source: { origin: "Run input", detail: "The saved worksheet chosen when the run started.", chain: [] } }],
+    }], branchLabels: [], starts: [{ nodeId: "members", each: "Each eligible captured row" }, { nodeId: "read-results", each: "The captured result table" }],
+  },
+} as const;
 
 function build(author: WorkflowAuthor<typeof ProcessEidInput>) {
   const roster = author.task({ id: "read-roster", step: group, contract: ReadProcessEidRoster, replay: "checkpoint" }, [], ({ input }) => ({ roster: requireFact(input.roster, "read-roster", "input.roster") }));

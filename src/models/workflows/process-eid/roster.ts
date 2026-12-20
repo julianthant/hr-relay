@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ProcessEidRowInput } from "../process-eid-row/input.js";
 export const PROCESS_EID_ROSTER_TYPE = "process-eid-roster";
 export const PROCESS_EID_ROSTER_FIELDS = ["livedName", "transactionNumber", "eid"] as const;
-export const ProcessEidSourceRow = ProcessEidRowInput.pick({ sourceDigest: true, workbookId: true, workbookVersion: true,
+const ProcessEidSourceRow = ProcessEidRowInput.pick({ sourceDigest: true, workbookId: true, workbookVersion: true,
   sheetId: true, rowId: true, sheet: true, sourceOrder: true });
 export const ProcessEidRoster = z.strictObject({
   hasRows: z.boolean(),
