@@ -1,7 +1,7 @@
 import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { PROFILE_WAIT_CODES, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
 import { debugFailureOutcomes, diagnosticRequestRoute } from "../../models/events/debug-report.js";
-import { DashboardClientError, WIRE_ERROR_BODY, httpError, networkError, markDashboardErrorReported } from "./errors.js";
+import { DashboardClientError, WIRE_ERROR_BODY, httpError, networkError, markDashboardErrorReported, markDashboardRequestCancelled } from "./errors.js";
 import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_RETRY_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
 import type { BinaryResponse, DashboardTransportInput, FetchLike, JsonResponse } from "./transport.js";
 
@@ -140,7 +140,8 @@ export async function send(context: TransportContext, path: string, init?: Reque
     reportFailure(context, { path, body: response.body, status: response.ok ? response.status : Math.max(400, response.status), method: init?.method });
     return response;
   } catch (error) {
-    if (!init?.signal?.aborted) {
+    if (init?.signal?.aborted) markDashboardRequestCancelled(error);
+    else {
       reportFailure(context, { path, body: { state: "error" }, status: 200, method: init?.method, reason: unansweredReason(error) });
       markDashboardErrorReported(error);
     }

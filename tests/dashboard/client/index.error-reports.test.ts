@@ -4,6 +4,33 @@ import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardReportDeliveryError } from "../../../src/dashboard/client/errors.js";
 
 const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready" };
+const malformedSettings = (): Response => Response.json({ state: "PRIVATE_PAGE_TEXT" });
+
+function untilAborted(signal: AbortSignal | null | undefined): Promise<Response> {
+  assert.ok(signal);
+  return new Promise<Response>((_resolve, reject) => {
+    signal.addEventListener("abort", () => { reject(new DOMException("Request aborted", "AbortError")); }, { once: true });
+  });
+}
+
+function settingsClient(settingsRead: (signal: AbortSignal | null | undefined, read: number) => Promise<Response>) {
+  const reports: unknown[] = [];
+  let reads = 0;
+  const client = createDashboardClient({ baseUrl: "http://relay.test", surface: () => "settings",
+    fetchImpl: async (url, init) => {
+      if (url.endsWith("/profile/state")) return Response.json(active);
+      if (url.endsWith("/debug/errors")) { const body = init?.body; assert.ok(typeof body === "string"); reports.push(JSON.parse(body)); return Response.json({ state: "recorded" }); }
+      reads += 1;
+      return settingsRead(init?.signal, reads);
+    } });
+  return { client, reports, reads: () => reads };
+}
+
+async function expectOneSchemaReport(reports: readonly unknown[]): Promise<void> {
+  await vi.waitFor(() => assert.equal(reports.length, 1));
+  expect(reports).toEqual([expect.objectContaining({ route: "client:editableSettings", surface: "settings", reason: "response-schema-invalid" })]);
+  assert.equal(JSON.stringify(reports).includes("PRIVATE_"), false);
+}
 
 describe("handled dashboard failure reports", () => {
   it("reports the stream topic kinds and HTTP status without reporting topic values", async () => {
@@ -62,6 +89,57 @@ describe("handled dashboard failure reports", () => {
     if (kind === "schema" || kind === "workbook-schema") assert.match(serialized, /"reason":"response-schema-invalid"/u);
     assert.equal(requests.filter(url => url.endsWith("/debug/errors")).length, 1);
     assert.equal(Object.isFrozen(client), true);
+  });
+  it.each(["before-response", "reading-body"])("does not report a settings read cancelled %s and still reports the next malformed read once", async phase => {
+    const reading = Promise.withResolvers<void>();
+    const partialBody = (): Response => new Response(new ReadableStream<Uint8Array>({
+      start: controller => { controller.enqueue(new TextEncoder().encode("{\"state\":")); },
+      pull: () => { reading.resolve(); return new Promise<void>(() => undefined); },
+    }));
+    const { client, reports, reads } = settingsClient(async (signal, read) => {
+      if (read > 1) return malformedSettings();
+      if (phase === "reading-body") return partialBody();
+      reading.resolve();
+      return untilAborted(signal);
+    });
+    await client.readProfileSession();
+    const cancelled = new AbortController();
+    const operation = client.editableSettings({ signal: cancelled.signal });
+    await reading.promise;
+    cancelled.abort();
+    await assert.rejects(operation, { code: "SETTINGS_READ_UNAVAILABLE" });
+    assert.equal(reports.length, 0);
+    await assert.rejects(client.editableSettings({ signal: new AbortController().signal }), { code: "SETTINGS_READ_UNAVAILABLE" });
+    await expectOneSchemaReport(reports);
+    assert.equal(reads(), 2);
+  });
+  it("reports a malformed settings read that races a cancelled one exactly once", async () => {
+    const opened = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const { client, reports, reads } = settingsClient(async (signal, read) => {
+      if (read === 1) return untilAborted(signal);
+      opened.resolve();
+      await release.promise;
+      return malformedSettings();
+    });
+    await client.readProfileSession();
+    const cancelled = new AbortController();
+    const first = client.editableSettings({ signal: cancelled.signal });
+    const second = client.editableSettings({ signal: new AbortController().signal });
+    await opened.promise;
+    cancelled.abort();
+    await assert.rejects(first, { code: "SETTINGS_READ_UNAVAILABLE" });
+    assert.equal(reports.length, 0);
+    release.resolve();
+    await assert.rejects(second, { code: "SETTINGS_READ_UNAVAILABLE" });
+    await expectOneSchemaReport(reports);
+    assert.equal(reads(), 2);
+  });
+  it("reports a complete malformed settings response read with a live signal once", async () => {
+    const { client, reports } = settingsClient(async () => malformedSettings());
+    await client.readProfileSession();
+    await assert.rejects(client.editableSettings({ signal: new AbortController().signal }), { code: "SETTINGS_READ_UNAVAILABLE" });
+    await expectOneSchemaReport(reports);
   });
   it("surfaces report delivery failure once without recursively reporting it", async () => {
     const surfaced: Error[] = [];
