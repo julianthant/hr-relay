@@ -1009,6 +1009,7 @@ body[data-demo-theme="light"] {
 }
 .ds-menu-item[data-highlighted], .ds-menu-item[data-popup-open], .ds-menu-item[data-open] { background: color-mix(in srgb, var(--ds-fg) 8%, transparent); color: var(--ds-menu-fg); }
 .ds-menu-item[data-disabled], .ds-menu-item[aria-disabled="true"] { pointer-events: none; opacity: 0.5; }
+.ds-menu-item:is([data-disabled], [aria-disabled="true"]):has(.ds-menu-copy > span + span) { opacity: 1; --ds-menu-fg: var(--ui-secondary); }
 .ds-menu-item > svg:not(.ds-menu-check) { width: 16px; height: 16px; flex: none; color: var(--ui-muted); }
 .ds-menu-item[data-selected] , .ds-menu-item[data-checked] { padding-right: 34px; }
 /* The check sits 12px from the menu's outer edge (1px border + 4px menu padding + 7px), centred on the item. */
