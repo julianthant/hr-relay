@@ -66,8 +66,7 @@ hot?.dispose(() => { disposeErrorReports(); });
 createRoot(container).render(
   <StrictMode>
     <DashboardClientProvider client={client}>
-      <EnvironmentLabel />
-      <DashboardApp />
+      <EnvironmentLabel><DashboardApp /></EnvironmentLabel>
     </DashboardClientProvider>
   </StrictMode>,
 );

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP as SERVED_CATALOG_BOOTSTRAP } from "../../../support/helpers/dashboard/mock-world/fixture-start.js";
 import { launchWorkflows as launchServedWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
@@ -5,7 +6,6 @@ import { parseWorkflows as parseServedWorkflows } from "../../../../src/dashboar
 import { buildWorkflowCatalog as buildServedCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 const SERVED_FIXTURE = launchServedWorkflows(parseServedWorkflows(SERVED_CATALOG_BOOTSTRAP.workflows));
 const SERVED_CATALOG = buildServedCatalog(SERVED_FIXTURE, servedFixtureSources(SERVED_FIXTURE));
-// @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { act,createElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -33,6 +33,15 @@ it('waits five minutes, refreshes only idle ready sessions, and rearms only afte
   schedule.confirm(request, IDLE_REFRESH_MS * 11);
   assert.deepEqual(schedule.view(IDLE_REFRESH_MS * 11), {});
 });
+it("never schedules idle refreshes for read-only sample workers", () => {
+  const schedule = new IdleSessionSchedule();
+  const data = sessionsSample("idle");
+  assert.ok(data.state === "ready");
+  schedule.sync({ ...data, readOnlyReason: "Sample dashboard is read-only." }, 0);
+  assert.deepEqual(schedule.countdowns(), {});
+  assert.deepEqual(schedule.due(IDLE_REFRESH_MS * 10, () => false), []);
+});
+
 it('removes the ring on use, and discards countdowns for replaced or unavailable browser sessions', () => {
   const schedule = new IdleSessionSchedule(); const idle = sessionsSample('idle'); assert(idle.state === 'ready');
   schedule.sync(idle, 0);
