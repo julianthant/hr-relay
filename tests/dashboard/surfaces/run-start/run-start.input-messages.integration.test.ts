@@ -146,7 +146,7 @@ describe("Separations and Work-Study entries", () => {
     assert.equal(dialog.disabled("Next"), true);
     await dialog.press("Remove 10000");
     const box = dialog.typedInput();
-    assert.equal(document.activeElement, box);
+    assert.equal(document.activeElement === box, true);
     assert.equal(box.getAttribute("aria-invalid"), null);
     assert.equal(box.getAttribute("aria-describedby"), null);
     assert.deepEqual(parsedRows().map(row => row.textContent), ["10000001", "10000002"]);

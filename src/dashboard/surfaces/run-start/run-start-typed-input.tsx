@@ -1,6 +1,6 @@
 import type { RefObject, ReactNode } from "react";
 import { CircleAlert, X } from "lucide-react";
-import { useId } from "react";
+import { startTransition, useId } from "react";
 import type { InputRunSurface, TypedDateControl, TypedInputDraft } from "../../../models/workflow/ingress.js";
 import { cn } from "../../lib/class-names.js";
 import { DateInput, IconButton, Textarea } from "../../ds/ui.js";
@@ -113,7 +113,7 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
   const normalize = () => {
     if (editableParser === undefined || preview.problem !== null) return;
     const normalized = entryText(preview.entries);
-    if (normalized !== text) onText(normalized);
+    if (normalized !== text) startTransition(() => onText(normalized));
   };
   const removeEntry = (index: number) => {
     onText(entryText(preview.entries.filter(candidate => candidate.index !== index)));
