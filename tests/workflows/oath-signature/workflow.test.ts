@@ -25,6 +25,7 @@ describe("Oath Signature workflow", () => {
   });
   it("fences competing dates for the same employee's single oath slot", () => {
     const other = OathTargetSchema.parse({ ...OATH_TARGET, signatureDate: "2026-11-02" });
+    expect(oathSignatureKey(OATH_TARGET)).toBe("ucpath:oath-signature|10000001");
     expect(oathSignatureKey(OATH_TARGET)).toBe(oathSignatureKey(other));
     expect(oathSignatureKey(OATH_TARGET)).not.toBe(oathSignatureKey({ ...other, emplId: OathTargetSchema.shape.emplId.parse("10000002") }));
   });
