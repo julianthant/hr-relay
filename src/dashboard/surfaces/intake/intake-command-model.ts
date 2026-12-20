@@ -62,7 +62,9 @@ function publishOutcome({ live, adopt, setProblem, setRecoveryId }: CommandConte
     return;
   }
   setProblem(commandProblem(outcome));
-  if (commandAttemptView(outcome).view === "unknown") setRecoveryId(request.commandId);
+  const { view } = commandAttemptView(outcome);
+  if (view === "unknown") setRecoveryId(request.commandId);
+  else if (view === "rejected") setRecoveryId(undefined);
 }
 
 function performIntake(ctx: CommandContext, request: IntakeRequest, basis: IntakeAttemptEvidence, recover: boolean): void {

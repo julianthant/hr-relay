@@ -360,7 +360,9 @@ describe("mounted Intake shares retained executor attempts", () => {
           assertEarlierOutcome(retained, latest, actualReceipt, sent[0]);
         } else if (mode === "refused") {
           assert.equal(retained.outcome?.kind, "refused");
+          assert.equal(model.problem?.kind, "rejected");
           assert.equal(model.recovery, null);
+          assert.equal(model.busy, false);
           assert.deepEqual(adopted, []);
         } else {
           assert.equal(retained.outcome?.kind, "uncertain");
