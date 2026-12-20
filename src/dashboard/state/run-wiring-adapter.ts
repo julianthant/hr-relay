@@ -173,5 +173,5 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const replay = useReplay(session, facts, shown, dayLoaded);
   const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
   const offered: Partial<RunHandlers> = open ? offeredHandlers(facts, handlers) : {};
-  return { ...value, ...offered, command: shown, replay };
+  return { ...value, ...offered, command: shown, replay, failure: facts.failure };
 }

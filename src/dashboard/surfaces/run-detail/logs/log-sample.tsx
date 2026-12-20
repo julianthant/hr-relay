@@ -95,7 +95,7 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const data = useRunLogData(selection, confirm, initialStepId);
   const { resource, projection, shown, duoWait, failureMissing, setupProblem, searchNotes } = data;
   const { snapshot, command, replay, state, retryable, error, onChildRetry, onBatchMemberRetry, onUcpathDecision } = resource;
-  const commands = useRunCommands({ selection, resource, binding: data.binding, onAction });
+  const commands = useRunCommands({ selection, resource, binding: data.binding, onAction, steps: shown.steps });
   const { retry, batchRetry, retryEnabled, retryRun } = commands;
   const { linkedRuns, rerun, records } = useRunLinks(selection, onAction, onReview, snapshot);
   const filingAttempts = snapshot?.detail.filingAttempts;
@@ -117,7 +117,7 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
     lastStepId, preview, duoWait, waitStepId: shown.waitStepId, updatedAt,
   }),
     [setupProblem, content, searchNotes, shownStepId, findings, runId, checking, onUcpathDecision, lastStepId, preview, duoWait, shown.waitStepId, updatedAt]);
-  return <><LogPanel title={snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={shown.steps} timeline={shown.timeline}
+  return <><LogPanel title={snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={commands.steps} timeline={shown.timeline}
     onDecision={resource.onDecision === undefined ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
     {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }}
       subject={selection.workflowLabel}>

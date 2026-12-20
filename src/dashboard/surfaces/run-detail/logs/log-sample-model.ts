@@ -9,7 +9,7 @@ import type { RunLogSnapshot } from "../../../state/run-log-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { SYSTEM_NAME } from "../../shared/status/system-chip-model.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
-import { withoutRepeatedFacts } from "./log-feed-model.js";
+import { withoutRepeatedFacts, type LogStep } from "./log-feed-model.js";
 import type { LogDecisionHandler } from "./log-feed.js";
 import { isCancelOption } from "./log-decision-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
@@ -75,22 +75,46 @@ const retryActionOf = (row: Row, resource: RunResource) => row.parent === null |
 const retryEnabledOf = (resource: RunResource, binding: Binding, onAction: DashboardActionHandler | undefined): boolean => resource.state === "loaded"
   && binding?.authority.dayState.day.state === "loaded" && (resource.command === undefined || resource.command.state === "refused") && onAction !== undefined;
 
-export function useRunCommands({ selection, resource, binding, onAction }: { selection: LogSelection; resource: RunResource; binding: Binding; onAction?: DashboardActionHandler }) {
+function failureRerun(failure: RunResource["failure"], selection: LogSelection, onAction?: DashboardActionHandler) {
+  const { row } = selection;
+  if (failure === undefined || failure.runId !== row.runId || failure.writeState !== "not-attempted"
+    || row.status !== "failed" || failure.retry?.expectedVersion !== row.rowRevision) return undefined;
+  return rerunAction(selection, onAction);
+}
+
+function disableRetry(steps: readonly LogStep[], id: string | undefined): readonly LogStep[] {
+  if (id === undefined) return steps;
+  return steps.map(step => step.id !== id ? step : { ...step, entries: step.entries.map(entry =>
+    entry.kind === "decision" && entry.id === id ? { ...entry, disabled: true } : entry) });
+}
+
+export function useRunCommands({ selection, resource, binding, onAction, steps }: {
+  selection: LogSelection; resource: RunResource; binding: Binding; onAction?: DashboardActionHandler; steps: readonly LogStep[];
+}) {
   const { row } = selection;
   const target = useMemo(() => ({ runId: row.runId, expectedVersion: row.rowRevision }), [row.runId, row.rowRevision]);
   const retry = retryActionOf(row, resource);
   const cancel = row.actions.find(action => action.kind === "command" && action.command === "cancel");
+  const batchRetry = batchMemberRetryAction(row);
+  const failure = row.parent === null && batchRetry === undefined && resource.failure?.decision?.type === "failed-retryable" ? resource.failure : undefined;
+  const rerun = useMemo(() => failureRerun(failure, selection, onAction), [failure, selection, onAction]);
+  const blocked = rerun === undefined ? failure?.failureId : undefined;
+  const visibleSteps = useMemo(() => disableRetry(steps, blocked), [steps, blocked]);
   const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
+    if (failure?.failureId === id) {
+      if (option.send.via === "action" && option.send.actionKey === failure.retry?.key) rerun?.run();
+      return;
+    }
     if (option.send.via !== "row-action") { resource.onDecision?.(id, option, answer); return; }
     const key = option.send.actionKey;
     const action = row.actions.find(candidate => candidate.key === key);
     if (action !== undefined) void onAction?.(isCancelOption(option) ? withoutConfirm(action) : action, target);
-  }, [resource, row.actions, onAction, target]);
+  }, [failure, rerun, resource, row.actions, onAction, target]);
   const retryRun = useCallback(() => {
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
-    decide, retry, retryRun, batchRetry: batchMemberRetryAction(row), retryEnabled: retryEnabledOf(resource, binding, onAction),
+    decide, steps: visibleSteps, retry, retryRun, batchRetry, retryEnabled: retryEnabledOf(resource, binding, onAction),
     cancelRun: cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
   };
 }
