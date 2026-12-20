@@ -131,3 +131,18 @@ it("drops PeopleSoft alert text for work-study read, stage and commit", () => {
     assert.deepEqual(classification("task-output:ucpath/" + id, "alertText"), ["direct-identifier", "drop"]);
   }
 });
+
+it.each([
+  ["task-output:servicenow/submit-inquiry", ""],
+  ["write-proof:servicenow/submit-inquiry", ""],
+  ["task-output:servicenow/match-inquiry", "proof."],
+  ["workflow-result:oath-upload", "proof."],
+  ["workflow-result:oath-upload-inquiry", "proof."],
+])("protects the complete inquiry identity in %s", (scope, prefix) => {
+  for (const path of ["ticketNumber", "attachment.ticketNumber", "attachment.id", "attachment.sha256", "attachment.fileName"]) {
+    assert.deepEqual(classification(scope, prefix + path), ["sensitive-hr", "drop"]);
+  }
+  for (const path of ["attachment.bytes", "attachment.mediaType"]) {
+    assert.deepEqual(classification(scope, prefix + path), diagnostic);
+  }
+});
