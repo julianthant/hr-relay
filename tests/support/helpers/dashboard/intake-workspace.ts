@@ -45,10 +45,10 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
     if (options.read !== undefined) return options.read(readUrls.length, url);
     return Promise.resolve(new Response(JSON.stringify(wire), { status: 200, headers: { "content-type": "application/json" } }));
   } });
-  const render = (visible = true, requestKey = 0) => {
+  const render = (visible = true, requestKey = 0, binding?: { actorId: string; nowIso: string }) => {
     const workspace = visible ? createElement(IntakeWorkspace, {
       workflowLabel: "Synthetic intake",
-      actorId: "local-operator",
+      actorId: binding?.actorId ?? "local-operator",
       supportsDryRun: true,
       sessionId: wire.intakeSessionId,
       onClose: () => {},
@@ -58,6 +58,7 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
       actorId: "local-operator",
       requestKey,
       ...(options.nowIso === undefined ? {} : { nowIso: options.nowIso }),
+      ...binding,
       children: workspace,
     });
     return flush(() => root?.render(createElement(DashboardClientProvider, { client, children })));

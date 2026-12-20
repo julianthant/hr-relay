@@ -16,7 +16,8 @@ export type CommandProblem =
   | Readonly<{ kind: "rejected"; code: string; message: string; detail?: string }>
   | Readonly<{ kind: "confirmation-required"; message: string; detail?: string }>
   | Readonly<{ kind: "conflict"; applied: boolean; currentVersion?: number; message: string; detail?: string }>
-  | Readonly<{ kind: "not-sent" | "lost-reply" | "unverified"; message: string; cause?: unknown }>;
+  | Readonly<{ kind: "not-sent" | "lost-reply"; message: string; cause?: unknown }>
+  | Readonly<{ kind: "unverified"; message: string; cause?: unknown; checkBlocked?: true }>;
 
 type IntakeProblemView = Readonly<{
   title: string;
@@ -89,6 +90,12 @@ function problemFacts(problem: CommandProblem): IntakeProblemView["facts"] {
 }
 
 export function intakeProblemView(problem: CommandProblem): IntakeProblemView {
+  if (problem.kind === "unverified" && problem.checkBlocked) return {
+    title: "This dashboard session can’t check the earlier step",
+    body: "The step’s result is still unknown. Check from the dashboard session that sent it, or ask for help verifying it before repeating the step.",
+    action: "check",
+    facts: [],
+  };
   const [title, body] = PROBLEM_TEXT[problem.kind === "conflict" && problem.applied ? "superseded" : problem.kind];
   const action = problem.kind === "conflict" ? "reload" : problem.kind === "lost-reply" || problem.kind === "unverified" ? "check" : undefined;
   return { title, body, action, facts: problemFacts(problem) };

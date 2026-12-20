@@ -36,12 +36,16 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     });
     if (command !== undefined) onApplied(command);
   }, [onApplied]);
-  const commands = useIntakeCommands(client, sessionId, adopt);
+  const refresh = useCallback(() => {
+    stopRead.current?.();
+    setGeneration(value => value + 1);
+  }, []);
+  const commands = useIntakeCommands(client, sessionId, adopt, refresh);
   const { setProblem } = commands;
   const reload = useCallback(() => {
     setProblem(problem => problem?.kind === "conflict" ? null : problem);
-    setGeneration(value => value + 1);
-  }, [setProblem]);
+    refresh();
+  }, [refresh, setProblem]);
   const owner = useMemo(() => ({ client, sessionId, commandView: commands.commandView, generation }), [client, sessionId, commands.commandView, generation]);
   const resource = snapshot.owner === owner ? snapshot.resource : refreshing(snapshot, owner);
 

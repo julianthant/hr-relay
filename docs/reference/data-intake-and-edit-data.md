@@ -330,11 +330,13 @@ The six intake commands target `{intakeSessionId, expectedVersion}`. `src/rules/
 
 The intake workspace keeps each reply distinct. A rejection, a confirmation request and a conflict come from Relay with the command's own id and save nothing. A conflict offers **Reload the session** to read the current version. When the step was saved and a newer version followed, the workspace reports that it was saved and offers the same reload. If the read fails, the workspace keeps the session and any correction draft visible with editing and submission disabled. **Retry reading the session** requests a fresh read. Both controls only read the session. A command the dashboard refused to send also saves nothing. A lost reply, or a reply whose id or effect does not match the command, may or may not have saved. **Check what happened** reads Relay's recorded result for that exact command and never sends it again. **Details** holds Relay's reason, the reason code and the latest session version. When the pressed control is disabled or removed, focus moves to the status region above the stage tabs. On success, focus returns to the control when it is usable again or moves to the selected stage tab when the control is gone. Focus stays where the operator moved it. A session created before plans were reserved cannot start runs, and its Manifest tab asks the operator to upload the file again.
 
-Reopening the workspace while a command is still in flight keeps editing, submission and
-**Check what happened** disabled while the workspace waits for that same command to settle.
-The workspace shows its result and uses confirmed session data when available. A failed session
-read or retry leaves a retained unknown result visible. After settlement, **Check what happened**
-can read the original receipt if the result remains unknown and no session read is in progress.
+Reopening the workspace or refreshing its day while a command or receipt check is in flight keeps
+editing, submission and **Check what happened** disabled until the attempt settles. After a day
+request change, the workspace rereads the session and shows any refusal from the same authority.
+A failed read or a missing receipt leaves an unknown result unresolved. After settlement,
+**Check what happened** can read the original receipt when no session read is in progress.
+If the active operator or dashboard authority has changed, Check explains that the result is
+still unknown and asks the operator to verify it through the original session or get help.
 
 Mapping changes clear validation. Content-identical mapping, correction, and exclusion actions can be no-ops. Preparation commands use current authority rather than applying a general expected-version CAS. Selecting a comparison explicitly checks its observed version. Enqueue always checks `expectedVersion`.
 

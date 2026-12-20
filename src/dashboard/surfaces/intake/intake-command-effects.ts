@@ -1,8 +1,8 @@
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../models/intake/wire.js";
 import { deriveMappingSnapshotHash } from "../../../models/intake/mapping.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import type { CommandRequest, CommandResult } from "../../../rules/commands/commands.js";
-import type { CommandReadbackVerification } from "../../app/commands/command-executor.js";
+import type { CommandRequest, CommandResult, DashboardCommandRequest } from "../../../rules/commands/commands.js";
+import type { CommandExecutor, CommandReadbackVerification, RetainedCommandAttempt } from "../../app/commands/command-executor.js";
 import type { DashboardClient } from "../../client/index.js";
 import { serverLocalDay } from "../shell/date-navigation-model.js";
 
@@ -20,8 +20,24 @@ type EffectInput = Readonly<{
   changed: boolean;
 }>;
 
-export function same(left: unknown, right: unknown): boolean {
+function same(left: unknown, right: unknown): boolean {
   return canonicalJsonStringify(left) === canonicalJsonStringify(right);
+}
+
+export function observeIntakeReceipt(client: DashboardClient, request: IntakeRequest) {
+  return async (sent: DashboardCommandRequest) => {
+    const record = await client.intakeCommandResult(request.target.intakeSessionId, sent.commandId);
+    return record.state === "recorded" && same(record.request, { ...sent, requestedAt: record.request.requestedAt }) ? record.result : undefined;
+  };
+}
+
+export function observeIntakeSettlement(executor: CommandExecutor | undefined, commandId: string | undefined, accept: (attempt: RetainedCommandAttempt | undefined) => void) {
+  if (executor === undefined || commandId === undefined) return;
+  let live = true;
+  void executor.whenSettled(commandId).then(() => {
+    if (live) accept(executor.retainedAttempts().find(entry => entry.request.commandId === commandId));
+  });
+  return () => { live = false; };
 }
 
 function keeps(before: IntakeSessionWire, next: IntakeSessionWire, ...fields: readonly (keyof IntakeSessionWire)[]): boolean {

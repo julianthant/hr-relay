@@ -144,7 +144,7 @@ describe("Intake effect readback through the typed transport", () => {
 let capturedExecutor: CommandExecutor | undefined;
 function Harness({ client, adopt, capture }: { client: ReturnType<typeof createDashboardClient>; adopt: (session: IntakeSessionWire) => void; capture: (value: ReturnType<typeof useIntakeCommands>) => void }) {
   capturedExecutor = useDashboardCommandBinding()?.executor;
-  capture(useIntakeCommands(client, FIXTURE_INTAKE_MAPPING.intakeSessionId, adopt));
+  capture(useIntakeCommands(client, FIXTURE_INTAKE_MAPPING.intakeSessionId, adopt, () => {}));
   return null;
 }
 function UnsubscribedDay({ children, today }: { children: ReactNode; today?: string }) {
