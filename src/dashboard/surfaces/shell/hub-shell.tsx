@@ -1,7 +1,7 @@
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import { Suspense, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { ChatHistory, EditChatDialog } from "./hub-chat-history.js";
-import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assistant-launcher-model.js";
+import { assistantOpen, focusAssistantLauncher, focusAssistantPanel, useAssistantOpen } from "./assistant-launcher-model.js";
 import type { HubChatsPort } from "./hub-shell-model.js";
 import { useChatEditing, useHistoryList, useShellAssistant, useShellChats, useShellPanel, type ShellHistory } from "./hub-shell-body-model.js";
 import "./hub-shell.css";
@@ -23,9 +23,13 @@ export function HubShell(props: HubShellProps) {
   const client = useDashboardClient();
   useState(() => { assistantOpen.init(false); });
   const revealed = useContext(FirstScreenRevealedContext);
-  useLayoutEffect(() => { if (!revealed) assistantOpen.set(false); }, [revealed]);
   useEffect(() => { assistantPanel.preload().catch((error: unknown) => { window.reportError(error); }); }, []);
   const opened = useAssistantOpen();
+  useLayoutEffect(() => {
+    if (!revealed) { assistantOpen.set(false); return; }
+    const panel = document.getElementById("hub-shell-assistant");
+    if (opened && panel) focusAssistantPanel(panel);
+  }, [opened, revealed]);
   const canRead = opened && revealed;
   const [everOpened, setEverOpened] = useState(canRead);
   if (canRead && !everOpened) setEverOpened(true);
@@ -64,7 +68,7 @@ function HubShellBody({ shell, history, everOpened }: { shell: HubShellProps; hi
     setAnnouncement(renamed ? "Chat renamed." : "Chat deleted.");
   };
   return <>
-      <section ref={panel} id="hub-shell-assistant" className="hub-slot" aria-label={list ? "Relay assistant" : "Assistant panel"} data-source={model.source} hidden={hidden} inert={hidden} aria-hidden={hidden} onKeyDown={event => {
+      <section ref={panel} id="hub-shell-assistant" className="hub-slot" tabIndex={-1} aria-label={list ? "Relay assistant" : "Assistant panel"} data-source={model.source} hidden={hidden} inert={hidden} aria-hidden={hidden} onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !editor[0]) {
           event.preventDefault();
           if (list) back(); else closePanel();
