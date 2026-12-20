@@ -142,6 +142,9 @@ it("does not resume an unrelated gate from another step's confirmed receipt", as
 
 it.each([true, false])("requires the next approval after confirming a draft when approved is %s", async approved => {
   const { h, database, world, runId } = await confirmedDraft(true, approved);
+  const [gate] = database.authority.gateResults.listByRun(runId);
+  assert.ok(gate && "commandId" in gate);
+  assert.equal(database.authority.commands.matchesGateApproval({ ...gate, result: { ...gate.result, value: { approved: !approved } } }), false);
   const offset = world.events.length;
   const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
   world.probeResults.push({ ...absent, evidence: { ...absent.evidence,

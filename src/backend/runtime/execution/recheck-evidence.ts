@@ -1,5 +1,5 @@
 import { deriveGateResultCheckpointFingerprint, type GateResultRecord } from "../../../models/workflow/gates.js";
-import { authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
@@ -50,16 +50,7 @@ export function authenticateRecheckGate(context: RunExecutionContext, gate: Gate
     if (gate.source.attempt !== envelope.attempt) throw new RunContinuationRefusedError("recheck-gate-source-mismatch");
     return;
   }
-  const approved = deps.authority.withAuthorityTransaction?.(repositories => {
-    const command = repositories.commands.get(gate.commandId);
-    const audit = repositories.commandAudits.findByCommand(gate.commandId);
-    return command !== undefined && (command.family === "gate" && command.type === "resolve-gate"
-      || command.family === "run" && command.type === "resolve-workbook-reference-row")
-      && command.target.runId === runId && command.target.gateId === gate.gateId && command.target.expectedVersion === gate.expectedVersion
-      && command.requestedBy === gate.resolvedBy && audit?.result.state === "applied" && audit.completedAt === gate.resolvedAt
-      && canonicalJsonStringify(audit.request) === canonicalJsonStringify(command)
-      && (command.type !== "resolve-gate" || canonicalJsonStringify(command.payload.result) === canonicalJsonStringify(gate.result));
-  });
+  const approved = deps.authority.withAuthorityTransaction?.(repositories => repositories.commands.matchesGateApproval(gate));
   if (!approved) throw new RunContinuationRefusedError("recheck-gate-approval-unproved");
 }
 
@@ -77,12 +68,10 @@ function approvalBoundary(context: RunExecutionContext, repositories: AuthorityR
   const confirmedNodes = repositories.writeIntents.listByRun(runId).flatMap(intent => {
     if (intent.status !== "committed" || intent.resolution?.decision !== "present" || intent.runAttempt !== envelope.attempt
       || intent.resolution.expectedRunVersion >= gate.expectedVersion || Date.parse(intent.confirmedAt) > Date.parse(gate.resolvedAt)) return [];
-    const { commandId, auditId } = intent.resolution;
-    const { audit } = authenticateParkedWriteResolution(intent, repositories.writeAttempts.get(intent.currentAttemptId),
-      repositories.commands.get(commandId), repositories.commandAudits.get(auditId));
-    const original = audit.writeResolution;
-    return original?.status === "parked" && original.recheck !== undefined && required.has(original.recheck.nodeId)
-      && intent.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${original.recheck.nodeId}/prepare` ? [original.recheck.nodeId] : [];
+    const { audit } = authenticateStoredParkedWriteRecheck(repositories, intent, intent.resolution);
+    const nodeId = audit.writeResolution?.status === "parked" ? audit.writeResolution.recheck?.nodeId : undefined;
+    return nodeId !== undefined && required.has(nodeId)
+      && intent.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${nodeId}/prepare` ? [nodeId] : [];
   });
   if (confirmedNodes.length === 0) return;
   const resolved = lifecycleCommandId("timeline-gate-resolved", gate.commandId);

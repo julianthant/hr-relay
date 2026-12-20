@@ -83,6 +83,32 @@ it("shows skeleton title, model chip and transcript while history loads, never t
   } finally { release(); await shell.close(); }
 });
 
+it.each([false, true])("keeps focus ownership when held history loads (outside focus: %s)", async outside => {
+  const gate = Promise.withResolvers<void>();
+  const shell = servedShell(await served([{ kind: "text", runs: [{ kind: "plain", text: "Done." }] }]), gate.promise);
+  const other = document.body.appendChild(document.createElement("button"));
+  try {
+    await shell.render();
+    await act(async () => assistantOpen.set(true));
+    await settle();
+    const panel = shell.host.querySelector<HTMLElement>("#hub-shell-assistant");
+    assert.ok(panel?.contains(document.activeElement));
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "History");
+    if (outside) await act(async () => other.focus());
+    gate.resolve();
+    await settle();
+    await settle();
+    const loaded = shell.host.querySelector<HTMLElement>("#hub-shell-assistant");
+    assert.ok(loaded && loaded !== panel);
+    assert.ok(outside ? document.activeElement === other : loaded.contains(document.activeElement));
+    if (!outside) assert.equal(document.activeElement?.getAttribute("aria-label"), "History");
+  } finally {
+    gate.resolve();
+    other.remove();
+    await shell.close();
+  }
+});
+
 it("renders a served reply's bullets and bold parts as a list and strong text, and leaves markup in text literal", async () => {
   const shell = servedShell(await served([{ kind: "text", runs: [{ kind: "plain", text: "Two people filed:" }] },
     { kind: "bullets", items: [[{ kind: "plain", text: "Lin Ortega: filed 04/30" }], [{ kind: "plain", text: "Sam Patel: filed 05/02" }]] },
