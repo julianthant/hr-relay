@@ -41,7 +41,7 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
   problem: CommandProblem | null; pending: string | null; reloading: boolean; readFailed: boolean; checkPending: boolean;
   onCheck: (() => void) | undefined; onReload: () => void;
 }>) {
-  const waiting = checkPending && pending === null;
+  const waiting = checkPending && (pending === null || (problem?.kind !== "lost-reply" && problem?.kind !== "unverified"));
   const statusPending = pending ?? (checkPending ? "check" : null);
   const announcement = intakeStatusAnnouncement(statusPending, readFailed, reloading);
   return (

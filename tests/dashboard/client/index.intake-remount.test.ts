@@ -162,7 +162,14 @@ it.each(["confirmed", "rejected", "lost"] as const)(
     });
     await flush(() => h.button("Re-validate").click());
     const { commandId } = IntakeCommandRequestSchema.parse(h.calls[0]);
+    assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…");
+    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|It may or may not have been saved/u);
+    assert.equal(h.host.querySelector("[data-intake-problem]") === null, true);
+    assert.equal(h.button("Check what happened").disabled, true);
+    assert.equal(h.button("Re-validate").disabled, true);
     await h.render(true, 1);
+    assert.equal(h.host.querySelector('[data-intake-status] [role="status"]')?.textContent, "Waiting for Relay to answer…");
+    assert.doesNotMatch(h.host.textContent ?? "", /could not be confirmed|No answer arrived|It may or may not have been saved/u);
     const close = h.host.querySelector<HTMLButtonElement>('button[aria-label="Close"]');
     assert.ok(close);
     close.focus();
@@ -181,12 +188,15 @@ it.each(["confirmed", "rejected", "lost"] as const)(
     if (settlement === "lost") assert.equal(h.button("Check what happened").disabled, true);
     await flush(() => finishRefresh(Response.json(settlement === "confirmed" ? latest : before)));
 
+    assert.doesNotMatch(h.host.textContent ?? "", /Waiting for Relay to answer/u);
     assert.equal(document.activeElement === close, true);
     assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
     assert.equal(h.button("Re-validate").disabled, settlement === "lost");
     if (settlement === "confirmed") assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
     if (settlement === "rejected") assert.match(h.host.textContent ?? "", /Relay refused this step/u);
     if (settlement === "lost") {
+      assert.match(h.host.textContent ?? "", /No answer arrived for this step/u);
+      assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
       assert.equal(h.button("Check what happened").disabled, false);
       await flush(() => h.button("Check what happened").click());
       assert.ok(h.readUrls.at(-1)?.endsWith(`/commands/${commandId}`));
