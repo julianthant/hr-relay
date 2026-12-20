@@ -44,13 +44,14 @@ function addRuntimeCapabilities(capabilities: Set<RuntimeCapability>, descriptor
   }
 }
 
-export function assertInquiryStart(workflow: string, dryRun: boolean, reader: InquiryReceiptReader | undefined): void {
-  const hold = inquiryHold(workflow, dryRun, reader);
+export function assertInquiryStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined): void {
+  const hold = inquiryHold(descriptor, dryRun, reader);
   if (hold !== undefined) throw new PreflightAdmissionRefusal("blocked", hold);
 }
 
-export function inquiryHold(workflow: string, dryRun: boolean, reader: InquiryReceiptReader | undefined, delegated = false) {
-  if (!dryRun && reader === undefined && (workflow === "oath-upload" || (workflow === "oath-signature" && delegated))) {
+export function inquiryHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined, delegated = false) {
+  const requirement = descriptor.capabilities?.requiresInquiryReceipt;
+  if (!dryRun && reader === undefined && (requirement === "always" || (requirement === "delegated" && delegated))) {
     return "Oath Upload requires verified ServiceNow attachments. Use a dry run until saved PDF verification is available.";
   }
 }

@@ -262,8 +262,8 @@ export function prepareRunPlan(
   state: RunExecutionState,
   problems: string[],
 ) {
-  const { workflow, dryRun, parent } = context.envelope;
-  const hold = inquiryHold(workflow, dryRun, context.deps.inquiryReceipt, parent !== undefined);
+  const { dryRun, parent } = context.envelope;
+  const hold = inquiryHold(context.descriptor, dryRun, context.deps.inquiryReceipt, parent !== undefined);
   if (hold !== undefined) problems.push(hold);
   const p = planning(context, state, problems);
   for (const [index, node] of context.nodes.entries()) planNode(p, node, index);

@@ -110,6 +110,7 @@ export const WorkflowCapabilitiesSchema = z.strictObject({
   editData: EditDataPolicySchema,
   delegationDisplay: ChildVisibilitySchema.optional(),
   singleAcquisitionPerSystemPerClaim: z.literal(true).optional(),
+  requiresInquiryReceipt: z.enum(["always", "delegated"]).optional(),
 });
 export type WorkflowCapabilities = z.infer<typeof WorkflowCapabilitiesSchema>;
 export const TimelineCategoryKeySchema = slugSchema("timeline category key must be a kebab-case slug");

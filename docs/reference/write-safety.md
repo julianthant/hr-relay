@@ -424,6 +424,9 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
 - Oath Upload uses the permanent PDF digest key to prevent duplicate tickets. A ticket redirect
   and displayed filename cannot prove the saved bytes. ServiceNow live submission stays disabled
   before the attachment upload until independent ticket and attachment verification is available.
+  Oath Upload declares this prerequisite for every live run, and Oath Signature declares it for
+  delegated runs. Start planning, confirmation and execution enforce these workflow capabilities
+  before any signer Save.
   A lost reply or mismatched receipt parks the attempted write. Missing evidence cannot clear it.
   Recheck currently fails before probing because resume cannot cross the completed OCR and
   signer children. The original intent remains parked. Do not repeat the submission.

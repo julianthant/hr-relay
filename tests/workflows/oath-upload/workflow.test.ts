@@ -8,6 +8,8 @@ import { oathProofExample } from "../../../src/models/systems/ucpath/oath-contra
 import { approvedOathRecord, OATH_APPROVAL } from "../../support/fixtures/oath-signature.js";
 import { expect, it } from "vitest";
 import { registration } from "../../../src/workflows/oath-upload/index.js";
+import { registration as signer } from "../../../src/workflows/oath-signature/index.js";
+import { inquiryHold } from "../../../src/backend/runs/start/preflight-scope.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../src/workflow-kit/workflow.js";
 
@@ -22,6 +24,16 @@ it("requires a released PDF and all signer outcomes before the protected inquiry
   expect(nodes.at(-1)).toMatchObject({ kind: "transaction", commit: { uses: { writeSafety: {
     idempotency: { repeat: "forbidden", recoveryAbsence: { kind: "unprovable" } },
   } } } });
+});
+
+it("holds live upload and delegated signer runs without an attachment reader", () => {
+  const upload = compileWorkflow(registration.definition).descriptor;
+  const signature = compileWorkflow(signer.definition).descriptor;
+  expect(inquiryHold(upload, false, undefined)).toMatch(/requires verified ServiceNow attachments/u);
+  expect(inquiryHold(signature, false, undefined, true)).toMatch(/requires verified ServiceNow attachments/u);
+  expect(inquiryHold(signature, false, undefined)).toBeUndefined();
+  expect(inquiryHold(upload, true, undefined)).toBeUndefined();
+  expect(inquiryHold(signature, true, undefined, true)).toBeUndefined();
 });
 
 it("uses the reviewed digest for duplicate prevention and rejects an invalid or mismatched receipt", () => {

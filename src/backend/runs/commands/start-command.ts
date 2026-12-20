@@ -131,7 +131,7 @@ function readStartPlan(
 ) {
   const { descriptor, plan } = requirePlan(dependencies, repositories, request);
   confirmPlan(request, plan, now);
-  assertInquiryStart(descriptor.id, plan.dryRun, dependencies.inquiryReceipt);
+  assertInquiryStart(descriptor, plan.dryRun, dependencies.inquiryReceipt);
   if (!reviewedRunSettingsCurrent(repositories, plan)) {
     reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
   }

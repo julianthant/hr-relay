@@ -77,10 +77,10 @@ function assertAdmission(runs: Pick<AuthorityRepositories["runs"], "admission">)
 
 function scopeFor(deps: StartPlanServiceDeps, input: unknown) {
   const ingress = StartPlanIngressSchema.parse(input);
-  assertInquiryStart(ingress.workflowId, ingress.dryRun, deps.inquiryReceipt);
-  assertAdmission(deps.authorityRead.authority.runs);
   const descriptor = deps.descriptors.resolve(ingress.workflowId);
   if (descriptor === undefined) throw new TargetNotFoundError("Preflight workflow is not registered.");
+  assertInquiryStart(descriptor, ingress.dryRun, deps.inquiryReceipt);
+  assertAdmission(deps.authorityRead.authority.runs);
   const identity = deps.authority.withAuthorityTransaction(repositories => {
     assertAdmission(repositories.runs);
     repositories.runtimeConfig.requireSettingsCurrent();
@@ -131,15 +131,15 @@ function planSubmissions(deps: StartPlanServiceDeps, descriptor: AnyWorkflowDesc
 
 function build(deps: StartPlanServiceDeps, input: unknown, testBindings?: readonly ProtectedInputBinding[], onActiveConflict?: (conflict: ActiveStartConflict) => void) {
   const ingress = StartPlanIngressSchema.parse(input);
-  assertInquiryStart(ingress.workflowId, ingress.dryRun, deps.inquiryReceipt);
-  if (ingress.testSubject !== undefined && testBindings === undefined)
-    throw new RerunRefusedError("invalid-value", "Test subjects require dry-run Start admission.");
-  assertAdmission(deps.authorityRead.authority.runs);
-  if (deps.preflight !== undefined) deps.preflight.assertReady(scopeFor(deps, input));
   const descriptor = deps.descriptors.resolve(ingress.workflowId);
   if (descriptor === undefined) {
     throw new TargetNotFoundError(`workflow ${ingress.workflowId} is not registered; nothing to plan`);
   }
+  assertInquiryStart(descriptor, ingress.dryRun, deps.inquiryReceipt);
+  if (ingress.testSubject !== undefined && testBindings === undefined)
+    throw new RerunRefusedError("invalid-value", "Test subjects require dry-run Start admission.");
+  assertAdmission(deps.authorityRead.authority.runs);
+  if (deps.preflight !== undefined) deps.preflight.assertReady(scopeFor(deps, input));
 
   const { record, source } = planSubmissions(deps, descriptor, ingress, { testBindings, onActiveConflict });
   const canaryRun = source?.canaryRun;

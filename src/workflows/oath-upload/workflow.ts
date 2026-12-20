@@ -17,7 +17,7 @@ export const oathUploadWorkflow = defineWorkflow({
   workbookCheck: EMPLOYEE_REFERENCE_CHECK, input: OathUploadInputSchema, canonicalInput: OathUploadCanonicalInput,
   inputSubject: "document", surface: { shape: "operation" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
   requiresOcrProvider: usesOcrProvider,
-  capabilities: { review: false, editData: false, singleAcquisitionPerSystemPerClaim: true },
+  capabilities: { review: false, editData: false, singleAcquisitionPerSystemPerClaim: true, requiresInquiryReceipt: "always" },
   surfaces: { uploadRun: { title: { segments: [{ kind: "literal", text: "Oath Upload PDFs" }] },
     fields: [],
     pdfInput: { documentField: "document", fileNameField: "fileName", readingIdField: "readingId", fixed: { roster: null, reading: { kind: "subscription" } } },
