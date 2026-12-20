@@ -125,6 +125,7 @@
   {"code":"COMMAND_REFUSED","text":"That was refused. Review the current state.","parameterKeys":[]},
   {"code":"COMMAND_RESULT_IDENTITY_MISMATCH","text":"The response did not match the request.","parameterKeys":[]},
   {"code":"COMMENTS_CHANGED_SINCE_READ","text":"The Kuali comments changed after they were read.","parameterKeys":[]},
+  {"code":"COMPENSATION_RECONCILE_REQUIRED","text":"An earlier compensation reservation has a different target. Reconcile the employee record in UCPath before continuing.","parameterKeys":[]},
   {"code":"CONCURRENT_ACTIVE_EMPLOYMENTS","text":"More than one active UCPath job matches this employee.","parameterKeys":[]},
   {"code":"CONTACT_APPROVED_FIELDS_INVALID","text":"The approved contact is incomplete. Correct the OCR record and approve again.","parameterKeys":[]},
   {"code":"CONTACT_APPROVED_PLAN_CONFLICT","text":"One employee has two primary contacts selected. Pick one, then approve again.","parameterKeys":[]},
