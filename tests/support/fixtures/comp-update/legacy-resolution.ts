@@ -15,7 +15,7 @@ export function legacyCompensationResolution(current: AnyWorkflowDescriptor) {
     prepare: { uses: UcpathStageCompensation, bind: () => compensationTargetExample }, commit: { uses: previous, bind: () => compensationTargetExample },
     dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000,
   }).build({ schema: CompensationResultSchema, dependsOn: ["save-compensation"],
-    derive: ({ outputs }) => ({ state: "saved", target: compensationTargetExample, receipt: outputs["save-compensation"].output.receipt }) });
+    derive: ({ outputs }) => ({ state: "saved" as const, target: compensationTargetExample, receipt: outputs["save-compensation"].output.receipt }) });
   return defineWorkflowDescriptor({ id: current.id, version: current.version, contractFingerprint: current.contractFingerprint,
     code: current.code, label: current.label, icon: current.icon, category: current.category, canonicalInput: CompensationCanonicalInput,
     inputSubject: "eid", surface: current.surface, enqueue: current.enqueue, actions: current.actions, surfaces: {}, details: [],
