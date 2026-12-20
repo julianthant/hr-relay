@@ -17,10 +17,10 @@ export const OathProofSchema = z.strictObject({
   kind: z.literal("ucpath-oath-signature"),
   emplId: EidSchema,
   signatureDate: DateOnlySchema,
-  profile: OathProfileSchema,
+  profile: OathProfileSchema.omit({ dates: true }).extend({ date: DateOnlySchema, dateCount: z.literal(1),
+    observation: z.literal("persisted"), explicitEmpty: z.literal(false) }),
   source: z.literal("reopened-person-profile"),
-}).refine(({ emplId, signatureDate, profile }) => profile.emplId === emplId && profile.observation === "persisted"
-  && !profile.explicitEmpty && profile.dates.length === 1 && profile.dates[0] === signatureDate,
+}).refine(({ emplId, signatureDate, profile }) => profile.emplId === emplId && profile.date === signatureDate,
 { message: "The oath proof must bind one persisted date to the displayed employee." });
 export type OathSubject = z.output<typeof OathSubjectSchema>;
 export type OathTarget = z.output<typeof OathTargetSchema>;

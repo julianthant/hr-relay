@@ -12,7 +12,8 @@ export const readPolicy = { effect: "read", subject: { ...subject, requiredAt: "
   freshness: { defaultMaxAgeMs: 0, defaultOverride: "forbidden" }, provenance: { default: "live" } } as const;
 export const OATH_SCENARIOS = ["oath-signature/saved", "oath-signature/existing", "oath-signature/conflict", "oath-signature/dry-run", "oath-signature/unknown"];
 export const OathVerdictSchema = probeVerdictSchema(OathProofSchema);
-export const oathProfileExample = OathProfileSchema.parse({ emplId: PERSON_LOOKUP_EXAMPLE_EID, displayedName: "Example, Alex",
-  pageStateId: "ucpath.oath.profile-ready", observation: "persisted", dates: [], explicitEmpty: true, observedAt: "2026-11-01T12:00:00.000Z" });
+const profileExample = { emplId: PERSON_LOOKUP_EXAMPLE_EID, displayedName: "Example, Alex",
+  pageStateId: "ucpath.oath.profile-ready", observation: "persisted", observedAt: "2026-11-01T12:00:00.000Z" };
+export const oathProfileExample = OathProfileSchema.parse({ ...profileExample, dates: [], explicitEmpty: true });
 export const oathProofExample = OathProofSchema.parse({ kind: "ucpath-oath-signature", emplId: PERSON_LOOKUP_EXAMPLE_EID, signatureDate: "2026-11-01",
-  profile: { ...oathProfileExample, explicitEmpty: false, dates: ["2026-11-01"] }, source: "reopened-person-profile" });
+  profile: { ...profileExample, explicitEmpty: false, date: "2026-11-01", dateCount: 1 }, source: "reopened-person-profile" });

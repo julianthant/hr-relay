@@ -9,9 +9,13 @@ import { deriveIdempotencyKeyDigest } from "../../../rules/write-safety/write-sa
 export function oathSignatureVerdict(input: OathTarget, profile: OathProfile) {
   if (profile.observation !== "persisted") return OathVerdictSchema.parse({ state: "unknown", reason: "The Oath Signature row has not been reloaded from UCPath.", observedAt: profile.observedAt });
   const state = oathProfileState(profile, input);
-  if (state === "present") return OathVerdictSchema.parse({ state, proof: OathProofSchema.parse({
-    kind: "ucpath-oath-signature", emplId: input.emplId, signatureDate: input.signatureDate, profile, source: "reopened-person-profile",
-  }) });
+  if (state === "present") {
+    const { dates, ...observed } = profile;
+    return OathVerdictSchema.parse({ state, proof: OathProofSchema.parse({
+      kind: "ucpath-oath-signature", emplId: observed.emplId, signatureDate: dates[0],
+      profile: { ...observed, date: dates[0], dateCount: dates.length }, source: "reopened-person-profile",
+    }) });
+  }
   const key = oathSignatureKey(input);
   return OathVerdictSchema.parse({ state: "absent", evidence: {
     idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key), source: UCPATH_OATH_DISPLAYED_EID,
