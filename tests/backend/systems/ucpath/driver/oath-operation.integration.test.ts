@@ -12,7 +12,10 @@ const html = readFileSync(new URL("../../../../support/fixtures/ui/ucpath/oath-p
 const origin = UCPATH_PUBLIC_ORIGIN;
 const capability = () => mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 1_000);
 
-async function browserFixture(options: { dates?: string[]; foreign?: boolean; ignoreSave?: boolean; noEmpty?: boolean; extraDate?: { id: string; className: string; hidden: boolean }; afterSaveOnly?: boolean } = {}) {
+async function browserFixture(options: {
+  dates?: string[]; foreign?: boolean; ignoreSave?: boolean; noEmpty?: boolean;
+  extraDate?: { id: string; className: string; hidden: boolean }; afterSaveOnly?: boolean;
+} = {}) {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
   const state = { profile: false, dates: options.dates ?? [], saves: 0, searches: [] as string[] };
