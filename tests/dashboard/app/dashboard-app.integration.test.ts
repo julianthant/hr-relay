@@ -13,6 +13,7 @@ import assert_m1 from "node:assert/strict";
 import { act as act_m1,createElement as createElement_m1 } from "react";
 import { createRoot as createRoot_m1,type Root as Root_m1 } from "react-dom/client";
 import { afterEach as afterEach_m1,describe as describe_m1,it as it_m1 } from "vitest";
+import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.js";
 import { DashboardApp as DashboardApp_m1 } from "../../../src/dashboard/app/dashboard-app.js";
 import { parseRoute as parseRoute_m1 } from "../../../src/dashboard/app/navigation/url-state.js";
 import { createDashboardClient as createDashboardClient_m1,type DashboardClient as DashboardClient_m1 } from "../../../src/dashboard/client/index.js";
@@ -56,20 +57,22 @@ function workflowButton(name: string): HTMLButtonElement {
 }
 async function click(node: HTMLElement) { await act_m1(async () => node.click()); await settle(); }
 let shellPreferences = createPersonPreferences("preview");
-async function mount(search: string, overrides: Partial<DashboardClient_m1> = {}, workflowComposition = MOCK_WORKFLOW_COMPOSITION_m1) {
+async function mount(search: string, overrides: Partial<DashboardClient_m1> = {}, workflowComposition = MOCK_WORKFLOW_COMPOSITION_m1, sample = false) {
   window.history.replaceState(null, "", `/${search}`);
   const { app } = createFixtureBff_m1();
   const days: DashboardClient_m1 = {
     ...createDashboardClient_m1({baseUrl:"http://fixture",fetchImpl: async (url, init) => app.request(String(url), init)}),
     subscribeDay(input) { input.onDay(FIXTURE_DAY_WIRE_m1); input.onState({state:"live"}); return { select() {}, close() {} }; },
     ...overrides,
+    ...(sample ? { environment: async () => ({ kind: "installed" as const, profile: "development" as const, scenario: "everyday" as const }) } : {}),
   };
   const client: DashboardClient_m1 = { ...days, subscribeDay(input) {
     const day = days.subscribeDay(input), panels = streamingRunPanel(input, client);
     return { select(run) { day.select(run); panels.select(run); }, close() { day.close(); panels.close(); } };
   } };
   const host = document.createElement("div"); document.body.append(host); root = createRoot_m1(host);
-  await act_m1(async () => root?.render(createElement_m1(DashboardClientProvider_m1,{client,children:createElement_m1(DashboardApp_m1, { workflowComposition, previewPreferences: shellPreferences })})));
+  const dashboard = createElement_m1(DashboardApp_m1, { workflowComposition, ...(sample ? {} : { previewPreferences: shellPreferences }) });
+  await act_m1(async () => root?.render(createElement_m1(DashboardClientProvider_m1, { client, children: sample ? createElement_m1(EnvironmentLabel, null, dashboard) : dashboard })));
   await settle();
   await loadLazyPages();
   return client;
@@ -100,6 +103,30 @@ afterEach_m1(_afterEachFixture0);
     await act_m1(async () => root?.unmount()); root = undefined; document.body.innerHTML = "";
     await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`);
     assert_m1.equal(workflowButton("Person Lookup").getAttribute("aria-current"), "page");
+  });
+  it_m1("keeps sample workflow selection local after Settings and disables worker changes", async () => {
+    const first = FIXTURE_BOOTSTRAP_m1.workflows[0];
+    assert_m1.ok(first);
+    const workflows = [first, WorkflowBootstrapPrimitiveSchema.parse({ ...first, id: "separations", code: "sp", label: "Separations" })];
+    const commands: unknown[] = [];
+    await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`, {
+      bootstrap: async () => ({ ...FIXTURE_BOOTSTRAP_m1, workflows }),
+      executeCommand: async request => { commands.push(request); throw new Error("unexpected sample command"); },
+    }, served => servedWorkflowComposition(servedFixtureSources(served)), true);
+    await click(button("Settings"));
+    await click(button("Close settings"));
+    await click(workflowButton("Separations"));
+    assert_m1.equal(workflowButton("Separations").getAttribute("aria-current"), "page");
+    await click(button("Settings"));
+    await click(button("Close settings"));
+    assert_m1.equal(workflowButton("Separations").getAttribute("aria-current"), "page");
+    assert_m1.equal(button("Add workers").disabled, true);
+    assert_m1.ok(document.querySelector('[aria-label="Sample dashboard is read-only."]'));
+    await click(button("Sessions console"));
+    const sessions = document.querySelector('[role="region"][aria-label="Sessions"]');
+    assert_m1.match(sessions?.textContent ?? "", /Sample dashboard is read-only/u);
+    assert_m1.ok([...sessions?.querySelectorAll<HTMLButtonElement>('button[aria-label="Pause"], button[aria-label="Stop"], button[aria-label="Resume"], button[aria-label="Retry"], button[aria-label="Remove"]') ?? []].every(button => button.disabled));
+    assert_m1.deepEqual(commands, []);
   });
   it_m1("refuses a linked mock workflow outside the served selection without throwing or navigating", async () => {
     const linkedDay = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE_m1,

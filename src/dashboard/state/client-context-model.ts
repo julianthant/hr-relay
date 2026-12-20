@@ -9,6 +9,8 @@ interface CommandOwner {
   readonly activate: (client: DashboardClient, binding: DashboardCommandBinding) => () => void;
 }
 
+export const DashboardAccessContext = createContext<"installed" | "sample" | "unavailable">("installed");
+
 export const DashboardClientContext = createContext<DashboardClient | undefined>(undefined);
 export const CommandOwnerContext = createContext<CommandOwner | undefined>(undefined);
 export const CommandBindingContext = createContext<DashboardCommandBinding | undefined>(undefined);

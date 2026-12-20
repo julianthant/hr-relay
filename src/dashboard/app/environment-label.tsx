@@ -1,9 +1,9 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { DASHBOARD_BUILD_STAMP_META, DashboardBuildStampSchema, environmentLabel, type DashboardBuildStamp, type DashboardEnvironment } from "../../models/dashboard/environment.js";
 import { DashboardClientError } from "../client/errors.js";
 import { FailureNotice } from "../ds/ui.js";
 import { failed, loaded, LOADING, type AsyncResource } from "../state/async-resource.js";
-import { useDashboardClient } from "../state/client-context-model.js";
+import { DashboardAccessContext, useDashboardClient } from "../state/client-context-model.js";
 
 function readBuildStamp(root: ParentNode): DashboardBuildStamp {
   const content = root.querySelector(`meta[name="${DASHBOARD_BUILD_STAMP_META}"]`)?.getAttribute("content");
@@ -40,10 +40,7 @@ class EnvironmentStore {
   }
 }
 
-export function EnvironmentLabel() {
-  const client = useDashboardClient();
-  const store = useMemo(() => new EnvironmentStore(() => client.environment()), [client]);
-  const environment = useSyncExternalStore(store.subscribe, store.snapshot);
+function RuntimeLabel({ environment }: { environment: AsyncResource<DashboardEnvironment> }) {
   if (environment.state === "loading") return null;
   if (environment.state === "failed") {
     return <FailureNotice className="fixed right-2 bottom-1 z-50" sentence="Couldn't read which environment is open." />;
@@ -51,4 +48,12 @@ export function EnvironmentLabel() {
   return <small className="pointer-events-none fixed right-2 bottom-1 z-50 rounded bg-background px-1 text-xs text-muted-foreground" aria-label="Runtime profile">
     {environmentLabel(environment.value, readBuildStamp(document))}
   </small>;
+}
+
+export function EnvironmentLabel({ children }: { children?: ReactNode }) {
+  const client = useDashboardClient();
+  const store = useMemo(() => new EnvironmentStore(() => client.environment()), [client]);
+  const environment = useSyncExternalStore(store.subscribe, store.snapshot);
+  const access = environment.state !== "loaded" ? "unavailable" : "scenario" in environment.value ? "sample" : "installed";
+  return <DashboardAccessContext.Provider value={access}><RuntimeLabel environment={environment} />{children}</DashboardAccessContext.Provider>;
 }
