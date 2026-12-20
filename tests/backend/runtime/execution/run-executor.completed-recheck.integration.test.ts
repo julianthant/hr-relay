@@ -19,13 +19,17 @@ import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/ba
 const { cleanup, roundTrip, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
 
+function submissionAbsence() {
+  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
+  return { ...absent, evidence: { ...absent.evidence,
+    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } };
+}
+
 async function parkedPhase(draftEid?: () => string, submitEid?: () => string) {
   const { descriptor, commit } = phasedWriteFixture(false, draftEid, submitEid);
   const harness = await roundTrip(descriptor, undefined, descriptor, commit);
-  const { database, world, kernel } = harness;
-  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
-  const submitAbsent = { ...absent, evidence: { ...absent.evidence,
-    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } };
+  const { database, world, kernel } = harness, runId = WRITE_FIXTURE_RUN_ID;
+  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW), submitAbsent = submissionAbsence();
   world.probeResults.push(absent, submitAbsent);
   world.verifyResults.push({ state: "present", proof: world.commitOutput });
   world.afterCommitClickBeforeTaskSettlement = async () => {
@@ -33,7 +37,6 @@ async function parkedPhase(draftEid?: () => string, submitEid?: () => string) {
   };
   harness.enqueue();
   await harness.resume();
-  const runId = WRITE_FIXTURE_RUN_ID;
   const run = database.authority.runs.get(runId);
   assert.ok(run?.lifecycle.state === "parked-write", JSON.stringify([run?.lifecycle, world.events]));
   const intent = database.authority.writeIntents.get(run.lifecycle.writeIntentId);
@@ -119,8 +122,7 @@ async function confirmedDraft(review: true | "bound" | "unrelated" | "checkpoint
       writeIntentId: run.lifecycle.writeIntentId, intentGeneration: run.lifecycle.intentGeneration }, {})).state, "applied");
   }
   delete world.afterCommitClickBeforeTaskSettlement;
-  const present = { state: "present", proof: { transactionId: "T998877" } };
-  world.probeResults.push(present);
+  world.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
   await h.resume();
   const gate = database.authority.runs.get(runId);
   assert.ok(gate?.lifecycle.state === "parked-gate", JSON.stringify(gate?.lifecycle));
@@ -140,9 +142,7 @@ it.each(["approved", "changed", "declined"])("authenticates the draft before ref
   const { database, resume } = h.restart(), [draft] = database.authority.writeIntents.listByRun(runId);
   assert.ok(draft?.status === "committed" && draft.resolution?.decision === "present");
   if (decision === "changed") eligibility.eid = "10899999";
-  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
-  world.probeResults.push({ ...absent, evidence: { ...absent.evidence,
-    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } });
+  world.probeResults.push(submissionAbsence());
   await resume();
   const done = database.authority.runs.get(runId);
   assert.ok(done?.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done?.lifecycle));
@@ -153,11 +153,13 @@ it.each(["approved", "changed", "declined"])("authenticates the draft before ref
   assert.equal(database.authority.writeIntents.listByRun(runId).length, decision === "approved" ? 2 : 1);
 });
 
-it.each(["missing read", "missing park", "wrong implementation"])("holds draft approval with %s evidence", async damage => {
+it.each(["missing read", "missing park", "wrong implementation", "missing publication"])("holds draft approval with %s evidence", async damage => {
   const { h, database, world, runId } = await confirmedDraft("bound", true);
   const before = [...world.events], intents = database.authority.writeIntents.listByRun(runId);
+  const getPublication = vi.fn(() => undefined);
   const transaction = database.withAuthorityTransaction.bind(database);
   database.withAuthorityTransaction = work => transaction(repositories => work({ ...repositories,
+    writeIntents: damage === "missing publication" ? { ...repositories.writeIntents, getPublication } : repositories.writeIntents,
     timelineEvents: { ...repositories.timelineEvents, page: input => repositories.timelineEvents.page(input).filter(({ payload }) =>
       !(damage === "missing park" && payload.kind === "write-parked")
       && !(damage === "missing read" && payload.kind === "checkpoint-recorded" && payload.checkpoint.nodeId === "eligible")) },
@@ -169,6 +171,8 @@ it.each(["missing read", "missing park", "wrong implementation"])("holds draft a
   await h.resume();
   const stopped = database.authority.runs.get(runId);
   assert.ok(stopped?.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed");
+  assert.equal(getPublication.mock.calls.length, damage === "missing publication" ? 1 : 0);
+  if (damage === "missing publication") assert.match(stopped.lifecycle.errorSummary ?? "", /run-reference-review-write-proof-mismatch/u);
   assert.deepEqual(world.events, before);
   assert.deepEqual(database.authority.writeIntents.listByRun(runId), intents);
 });
@@ -191,9 +195,7 @@ it.each([true, false])("requires the next approval after confirming a draft when
   assert.ok(gate && "commandId" in gate);
   assert.equal(database.authority.commands.matchesGateApproval({ ...gate, result: { ...gate.result, value: { approved: !approved } } }), false);
   const offset = world.events.length;
-  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
-  world.probeResults.push({ ...absent, evidence: { ...absent.evidence,
-    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } });
+  world.probeResults.push(submissionAbsence());
   await h.resume();
   const done = database.authority.runs.get(runId);
   assert.ok(done?.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done?.lifecycle));
@@ -264,9 +266,7 @@ it("restores the original draft after target refusal and never reopens it on a l
 
 async function requestedApprovedSubmission() {
   const { h, database, world, runId, eligibility } = await confirmedDraft(true, true);
-  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
-  world.probeResults.push({ ...absent, evidence: { ...absent.evidence,
-    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } });
+  world.probeResults.push(submissionAbsence());
   world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost approved submission"); };
   await h.resume();
   const run = database.authority.runs.get(runId);

@@ -12,7 +12,7 @@ import type { WriteSequencerContext } from "../../execution/run-execution-write.
 import { flushSettlementDiagnostics } from "../../execution/settlement-diagnostics.js";
 import { isFreshOccurrenceProof } from "../../gates/repeat-proof.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
-import type { createTransactionProbe } from "./transaction-probe.js";
+import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import { authorityExceptionDetail, authorityReason, PostFenceWriteFailure } from "./write-failure.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
@@ -59,7 +59,7 @@ async function settlePresent(
   let outputValue: JsonValue;
   try {
     const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-    const proof = completion.proofSchema.parse(proofRaw);
+    const proof = parseMatchingProof(input, proofRaw, intent);
     const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
     proofValue = JsonValueSchema.parse(proof);
     outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
@@ -69,8 +69,7 @@ async function settlePresent(
       generation: intent.generation,
       intentVersion: intent.version,
       parkCode: "present-proof-invalid",
-      message: `recovery probe for ${commitContract.id} found the write present, but its proof cannot be `
-        + "validated; a present we cannot validate is indeterminate, not done",
+      message: `recovery probe for ${commitContract.id} could not prove the requested write. The write remains parked.`,
       authorityReason: authorityReason(context.run, "inline-recovery-present-proof-schema-failure", "exception", error),
       cause: error,
     });

@@ -63,6 +63,18 @@ A throwing, ambiguous, or unknown pre-write probe raises `WriteSafetyAuthorityEr
 
 A positive probe is not trusted without parsing. The sequencer parses both the declared proof and the full output reconstructed from it. An existing `committed` or `observed-present` intent also requires valid stored schema identities and proof before reuse.
 
+When a one-time key omits requested details, declare `writeSafety.matchesRetainedProof(input, proof)`
+and set `idempotency.repeat` to `"forbidden"`. The task must confirm that the parsed proof covers
+the validated request. Relay checks positive probes before preview or admission, checks the commit
+receipt and any required readback separately, and checks recovery probes and retained receipts
+before settlement or replay. Retained proof must belong to the same task. Missing or conflicting
+details stop reuse and leave a fenced write parked. They never prove absence or authorize a retry.
+
+Checkpoint replay always compares the saved output with the output reconstructed from the proof.
+A committed checkpoint must match the confirmation publication for the exact intent generation and
+write attempt. Reference review rebuilds each branch choice from retained dependencies and refuses
+a conflicting selection or a saved checkpoint on an excluded path before replaying the write.
+
 ## 3. Permanent identity and storage
 
 `deriveIdempotencyKeyDigest` derives the permanent digest from the system and exact natural key using the `hrauto:permanent-write-key:v1` domain. `WriteIntentRecordSchema` re-derives the key and binding-proof digests from stored fields.

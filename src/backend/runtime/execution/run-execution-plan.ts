@@ -3,7 +3,7 @@ import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validati
 import type { GateResultRecord } from "../../../models/workflow/gates.js";
 import { REFERENCE_CHECK_ID, REFERENCE_LOOKUP_NODE, referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
-import { auditCheckpointFreshness, CheckpointExpectationSchema, loadCheckpoint, RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
+import { auditCheckpointFreshness, CheckpointExpectationSchema, loadCheckpoint, type RunCheckpointRecord, RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { projectTransactionOutcome, type RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -13,6 +13,8 @@ import { delegationEvidenceOutput } from "../../../models/run/result.js";
 import type { RunExecutionContext, RunExecutionState } from "./run-execution-contract.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { planning, type Planning } from "./run-plan-context.js";
+import { rethrowIfOwnerLost } from "../../runs/lifecycle/run-record-service.js";
+import { validateReviewCheckpoint } from "../writes/write-sequencer.js";
 import { prepareTask } from "./run-plan-task.js";
 
 export type RunExecutionPlan = ReturnType<typeof prepareRunPlan>;
@@ -105,7 +107,13 @@ function planBranch(p: Planning, node: RuntimeFlowNode) {
     }
     const selected = node.choose(scopeFor(node.dependsOn));
     if (!Object.hasOwn(node.cases, selected)) throw new RunContinuationRefusedError("run-gate-resume-branch-unavailable");
-    if (p.recheck !== undefined) outputs[node.id] = JsonValueSchema.parse({ selected });
+    if (p.postWriteReview !== undefined) {
+      const original = p.sourceScopeFor(p.context.runId, [node.id], p.boundAt(p.postWriteReview));
+      if (canonicalJsonStringify(original.outputs[node.id]) !== canonicalJsonStringify({ selected })) {
+        throw new RunContinuationRefusedError("run-gate-resume-branch-changed");
+      }
+    }
+    outputs[node.id] = JsonValueSchema.parse({ selected });
     for (const [key, targets] of Object.entries(node.cases)) {
       if (key !== selected) targets.forEach(target => reviewSkippedBranches.add(target));
     }
@@ -113,8 +121,9 @@ function planBranch(p: Planning, node: RuntimeFlowNode) {
   plan.set(String(node.id), { mode: "execute" });
 }
 
-function priorWriteScope(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transaction" }>) {
-  const scope = p.state.scopeFor(node.dependsOn);
+function priorWriteScope(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transaction" }>, write: RunCheckpointRecord) {
+  const scope = p.postWriteReview === undefined ? p.state.scopeFor(node.dependsOn)
+    : p.sourceScopeFor(write.runId, node.dependsOn, p.boundAt(write), { reader: node.id });
   if (p.recheck?.active !== false) return { scope };
   const outputs = { ...scope.outputs };
   let attemptId: string | undefined;
@@ -146,7 +155,25 @@ function planWrite(p: Planning, node: Extract<RuntimeFlowNode, { kind: "transact
   }
   if (checkpoint === undefined) throw new Error(`node "${node.id}" checkpoint load reported found, but the repository returned no stored row`);
   const record = checkpoint;
-  if (p.recheck !== undefined) authenticatePriorWrite(p.context, node, record, priorWriteScope(p, node));
+  const prior = priorWriteScope(p, node, record);
+  if (p.recheck !== undefined) authenticatePriorWrite(p.context, node, record, prior);
+  const run = record.runId === p.context.runId ? p.context.initial : p.continuationSources.find(source => source.envelope.runId === record.runId);
+  if (run === undefined || deps.authority.withAuthorityTransaction === undefined) throw new RunContinuationRefusedError("run-continuation-authority-unavailable");
+  const { scope } = prior;
+  for (const id of node.dependsOn) {
+    if (p.context.nodes.some(candidate => candidate.id === id && candidate.kind === "branch")
+      && canonicalJsonStringify(scope.outputs[id]) !== canonicalJsonStringify(outputs[id])) {
+      throw new RunContinuationRefusedError("run-gate-resume-branch-changed");
+    }
+  }
+  try {
+    deps.authority.withAuthorityTransaction(authority => validateReviewCheckpoint({
+      authority, ...(deps.authority.runLifecycle === undefined ? {} : { runLifecycle: deps.authority.runLifecycle }),
+    }, { descriptor, node, run, claim: p.context.claim, scope, dryRun: false, signal: p.context.input.signal }, record));
+  } catch (cause) {
+    rethrowIfOwnerLost(cause);
+    throw new RunContinuationRefusedError("run-reference-review-write-proof-mismatch", { cause });
+  }
   outputs[String(node.id)] = JsonValueSchema.parse(projectTransactionOutcome(node.commit.uses, loaded.output, "Transaction resume",
     { checkpoint: record, schemaReader: deps.authority.runLifecycle?.evidenceSchemaHash }));
   checkpointRecords.set(String(node.id), record);
@@ -209,6 +236,7 @@ function isAncestor(p: Planning, node: RuntimeFlowNode, index: number, retainedA
 function inRegion(p: Planning, node: RuntimeFlowNode, index: number, retainedAccounting: boolean) {
   const { reviewSkippedBranches, plan } = p;
   if (p.retainedContext && (reviewSkippedBranches.has(node.id) || node.dependsOn.some(id => reviewSkippedBranches.has(id)))) {
+    if (p.reviewCheckpoint(node) !== undefined) throw new RunContinuationRefusedError("run-gate-resume-branch-changed");
     reviewSkippedBranches.add(node.id);
     plan.set(String(node.id), { mode: "skipped-branch" });
     return false;
