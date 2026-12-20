@@ -111,7 +111,10 @@ afterEach_m1(_afterEachFixture0);
     const commands: unknown[] = [];
     await mount(`?day=${FIXTURE_DAY_WIRE_m1.day}`, {
       bootstrap: async () => ({ ...FIXTURE_BOOTSTRAP_m1, workflows }),
-      executeCommand: async request => { commands.push(request); throw new Error("unexpected sample command"); },
+      executeCommand: async request => {
+        commands.push(request);
+        throw new Error("unexpected sample command");
+      },
     }, served => servedWorkflowComposition(servedFixtureSources(served)), true);
     await click(button("Settings"));
     await click(button("Close settings"));
