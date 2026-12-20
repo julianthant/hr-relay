@@ -16,7 +16,7 @@ function launchRoute(route: AppRouteState, workflowId: string): AppRouteState {
 }
 
 export function useWorkspaceLaunch({ route, setRoute }: WorkspaceNavigationInput, epoch: object, activeWorkflowId: string) {
-  const controller = useRunLaunch(route.start, DASHBOARD_MAIN_REGION_ID, epoch);
+  const controller = useRunLaunch(route.start, DASHBOARD_MAIN_REGION_ID, epoch, route.settings !== undefined);
   const { openStart: openServed, rerunInOneClick } = controller;
   const openStartFor = useCallback((workflowId: string) => {
     if (rerunInOneClick) return;

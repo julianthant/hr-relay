@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatGptOcrAvailable } from "../../../models/dashboard/chatgpt-account.js";
 import { PreflightSelectionSchema, type PreflightReadinessWire } from "../../../models/preflight/preflight-contract.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
@@ -157,9 +157,6 @@ function beginRead(input: ReadInput, setState: (state: RunChecksState) => void):
   return () => controller.abort();
 }
 
-type ReadScope = Readonly<{ workflowId: string | undefined; requiresOcr: boolean; eligible: boolean }>;
-const sameReadScope = (left: ReadScope, right: ReadScope): boolean => left.workflowId === right.workflowId && left.requiresOcr === right.requiresOcr && left.eligible === right.eligible;
-
 export function useRunChecks(client: RunChecksClient, { workflowId, active, prepare, open, requiresOcr }: RunChecksScope) {
   const binding = useDashboardCommandBinding();
   const readOnlyReason = useDashboardReadOnlyReason() ?? binding?.scope.readOnlyReason;
@@ -168,8 +165,9 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
   writable.current = eligible;
   const actorId = binding?.scope.actorId;
   const authority = binding?.authority.epoch;
-  const [read, setRead] = useState<ReadScope & Readonly<{ state: RunChecksState }>>({ workflowId, requiresOcr, eligible, state: { state: "checking" } });
-  const state: RunChecksState = sameReadScope(read, { workflowId, requiresOcr, eligible }) ? read.state : { state: "checking" };
+  const scope = useMemo(() => ({ workflowId, active, requiresOcr, eligible }), [workflowId, active, requiresOcr, eligible]);
+  const [read, setRead] = useState<Readonly<{ scope: typeof scope; state: RunChecksState }>>();
+  const state: RunChecksState = read?.scope === scope ? read.state : { state: "checking" };
   const [rerun, setRerun] = useState<Readonly<{ workflowId: string; n: number }>>();
   const handled = useRef(0);
   const [held, setHeld] = useState<string>();
@@ -188,10 +186,11 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
     const posting = writable.current && rerun !== undefined && rerun.workflowId === workflowId && rerun.n > handled.current;
     if (rerun !== undefined) handled.current = Math.max(handled.current, rerun.n);
     return beginRead({ client, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow, writable, hold: setHeld },
-      next => setRead({ workflowId, requiresOcr, eligible, state: next }));
-  }, [client, workflowId, active, rerun, actorId, authority, requiresOcr, eligible, readOnlyReason]);
+      next => setRead({ scope, state: next }));
+  }, [client, workflowId, active, rerun, actorId, authority, requiresOcr, scope, readOnlyReason]);
   const recheck = useCallback(() => { if (workflowId !== undefined) ask(workflowId); }, [ask, workflowId]);
-  return { state, readOnlyReason, recheck: readOnlyReason === undefined ? recheck : null, prepareAfterFix: () => { if (workflowId !== undefined) asked.current.delete(workflowId); } };
+  return { state, eligible, readOnlyReason, recheck: readOnlyReason === undefined ? recheck : null,
+    prepareAfterFix: () => { if (workflowId !== undefined) asked.current.delete(workflowId); } };
 }
 
 export function failedCheckSentence(checks: RunChecksState): string | undefined {
