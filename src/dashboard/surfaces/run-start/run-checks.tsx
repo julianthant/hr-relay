@@ -26,6 +26,7 @@ export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecks
         </span>
       </div>
     </div>
+    {checks.state === "sample-read-only" && <p role="status" className="text-body text-ui-secondary">{checks.message}</p>}
     {checks.state === "unavailable" && <FailureNotice sentence={checks.message} action={{ label: "Check again", onClick: onRecheck }} />}
     {checks.state === "ready" && problems.length === 0 && <RunList label="Check results"><RunListRow title="Ready to start" lead={<Check aria-hidden className={`${dsIcon.lg} text-ui-positive`} />} /></RunList>}
     {checks.state === "ready" && problems.length > 0 && <RunList label="Check results">

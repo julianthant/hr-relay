@@ -139,6 +139,24 @@ it.each([false, true])("shows sample readiness without sending commands when OCR
   assert.deepEqual(h.reports, []);
 });
 
+it("reads sample readiness instead of sending an earlier retry", async () => {
+  const h = checksHarness("emergency-contact");
+  let sample = false;
+  const client: DashboardClient = { ...h.client,
+    readPreflight: async selection => sample ? { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON } : h.client.readPreflight(selection),
+    editableSettings: async () => { throw new Error("Synthetic unavailable settings"); },
+  };
+  await mount(client, "emergency-contact");
+  const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+  assert.ok(recheck);
+  sample = true;
+  await act(async () => { recheck.click(); });
+  await settle();
+  assert.ok(document.body.textContent?.includes(SAMPLE_REASON));
+  assert.equal(checksUnavailable(), false);
+  assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
+});
+
 it("produces Emergency Contact's exact-scope report and shows its real failed check with what to do", async () => {
   const h = checksHarness("emergency-contact");
   const selection = PreflightSelectionSchema.parse({ workflowId: "emergency-contact" });
