@@ -75,3 +75,29 @@ it("returns from a disabled first worksheet to search without changing the selec
   assert.equal(document.activeElement?.getAttribute("aria-label"), search.getAttribute("aria-label"));
   assert.equal(onChange.mock.calls.length, 0);
 });
+
+it.each(["one", "many"] as const)("dismisses populated worksheet search after one Escape (%s)", async mode => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  const onChange = vi.fn();
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(SpreadsheetRow, {
+    name: "Roster", busy: false, onRemove: vi.fn(), sheets: { mode, ready: true, picked: ["first"], onChange,
+      worksheets: [{ sheetId: "first", sheetName: "First" }, { sheetId: "last", sheetName: "Last" }] } }))));
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label^="Roster worksheet"]');
+  assert.ok(trigger);
+  await act(async () => trigger.click());
+  const search = document.body.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]');
+  assert.ok(search);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Last");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.equal(search.value, "Last");
+  assert.equal(document.body.querySelectorAll('[role="menuitemcheckbox"], [role="menuitemradio"]').length, 1);
+  await menuKey(search, "Escape");
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assert.equal(onChange.mock.calls.length, 0);
+  await act(async () => trigger.click());
+  assert.equal(document.body.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]')?.value, "");
+  assert.equal(document.body.querySelector('[aria-checked="true"]')?.textContent?.trim(), "First");
+});

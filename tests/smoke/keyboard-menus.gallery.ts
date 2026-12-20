@@ -45,6 +45,45 @@ function defineSpreadsheetKeyboardTests() {
   }
 }
 
+function defineWorksheetKeyboardTests() {
+  for (const { story, dialogName, query } of [
+    { story: "chosen", dialogName: "Start run", query: "First" },
+    { story: "two-rerun", dialogName: "Rerun", query: "Archive" },
+  ]) {
+    test(`worksheet ${story} dismisses populated search with one Escape and retains the draft`, async ({ mount, page }) => {
+      await mount(`run-dialog/reference/${story}`);
+      await storyOf(CATALOGUE, `run-dialog/reference/${story}`).play?.(page);
+      const dialog = page.getByRole("dialog", { name: dialogName, exact: true });
+      const trigger = dialog.getByRole("button", { name: /^Roster worksheets,/u });
+      const selection = await trigger.getAttribute("aria-label");
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const input = page.getByRole("searchbox", { name: "Find a worksheet" });
+      await expect(input).toBeFocused();
+      const checked = page.getByRole("menuitemcheckbox", { checked: true });
+      const selected = await checked.allTextContents();
+      expect(selected.length).toBeGreaterThan(0);
+      await input.fill(query);
+      await expect(input).toHaveValue(query);
+      await expect(page.getByRole("menuitemcheckbox").first()).toContainText(query);
+      await page.keyboard.press("Escape");
+      await expect(input).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+      await expect(trigger).toBeFocused();
+      expect(await trigger.getAttribute("aria-label")).toBe(selection);
+      await page.keyboard.press("Enter");
+      await expect(input).toHaveValue("");
+      expect(await checked.allTextContents()).toEqual(selected);
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("menuitemcheckbox").first()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(input).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+      await expect(trigger).toBeFocused();
+    });
+  }
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
@@ -84,5 +123,6 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     });
 
     defineSpreadsheetKeyboardTests();
+    defineWorksheetKeyboardTests();
   });
 }

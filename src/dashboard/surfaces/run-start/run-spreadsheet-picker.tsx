@@ -12,7 +12,13 @@ export interface PickerOption { readonly libraryId: string; readonly name: strin
 
 const GUIDANCE = "Pin spreadsheets in Spreadsheets to list them here. Search finds the rest.";
 
-function returnToSearch(event: KeyboardEvent<HTMLElement>, search: HTMLInputElement | null): void {
+function handleSearchMenuKey(event: KeyboardEvent<HTMLElement>, search: HTMLInputElement | null, close: () => void): void {
+  if (event.key === "Escape" && event.target === search) {
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+    return;
+  }
   if (event.key !== "ArrowUp" || event.target !== event.currentTarget.querySelector('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')) return;
   event.preventDefault();
   event.stopPropagation();
@@ -33,14 +39,7 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
     if (nextOpen) setQuery("");
   }}>
     <DropdownMenuTrigger asChild><Button variant="secondary" disabled={busy} icon={<Plus aria-hidden className={dsIcon.md} />}>{label}</Button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="max-h-80 w-80 overflow-y-auto" onKeyDownCapture={event => {
-      if (event.key === "Escape" && event.target === search.current) {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-      }
-      returnToSearch(event, search.current);
-    }}>
+    <DropdownMenuContent align="end" className="max-h-80 w-80 overflow-y-auto" onKeyDownCapture={event => handleSearchMenuKey(event, search.current, () => setOpen(false))}>
       <div className="p-1" onKeyDown={event => { if (!["Escape", "ArrowDown", "ArrowUp"].includes(event.key)) event.stopPropagation(); }}>
         <SearchInput ref={search} aria-label="Find a spreadsheet" placeholder="Find a spreadsheet" value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" spellCheck={false} />
       </div>
@@ -59,15 +58,16 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
   owner: string; worksheets: readonly SheetWorksheet[]; picked: readonly string[]; mode: "one" | "many"; disabled: boolean; max?: number | undefined; readOnly: boolean; onChange: (sheetIds: readonly string[]) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLowerCase();
   const found = worksheets.filter(worksheet => worksheet.sheetName.toLowerCase().includes(needle)).toReversed();
   const names = worksheets.filter(worksheet => picked.includes(worksheet.sheetId)).map(worksheet => worksheet.sheetName);
   const text = names.length === 0 ? "Choose worksheet" : names.length === 1 ? names[0] : `${names.length} worksheets`;
-  return <DropdownMenu onOpenChange={open => { if (open) setQuery(""); }}>
+  return <DropdownMenu open={open} onOpenChange={nextOpen => { setOpen(nextOpen); if (nextOpen) setQuery(""); }}>
     <DropdownMenuTrigger asChild><Button variant="outline" size="sm" disabled={disabled} aria-label={mode === "one" ? `${owner} worksheet, ${names[0] ?? "none chosen"}` : `${owner} worksheets, ${names.length === 0 ? "none chosen" : text}`}
       className="ds-menu-trigger max-w-48 min-w-0" iconAfter={<ChevronDown aria-hidden className={dsIcon.sm} />}><span className="min-w-0 truncate">{text}</span></Button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="w-64" onKeyDownCapture={event => returnToSearch(event, search.current)}>
+    <DropdownMenuContent align="end" className="w-64" onKeyDownCapture={event => handleSearchMenuKey(event, search.current, () => setOpen(false))}>
       <div className="p-1" onKeyDown={event => { if (!["Escape", "ArrowDown", "ArrowUp"].includes(event.key)) event.stopPropagation(); }}>
         <SearchInput ref={search} aria-label="Find a worksheet" placeholder="Find a worksheet" value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" spellCheck={false} />
       </div>
