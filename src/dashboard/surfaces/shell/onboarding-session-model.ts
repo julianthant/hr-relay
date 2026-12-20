@@ -138,18 +138,27 @@ function useSessionPort(core: SessionCore, { state, onboarding, failure }: Retur
       core.settleRead(value, onboarding);
       throw scopeReplaced();
     };
-    const run = async (action: (port: ServedOnboardingPort) => Promise<PublicProfileState>, recover?: "view" | "browser") => {
-      if (!core.live.current || currentScope.current !== scope || unavailable && recover === undefined) throw scopeReplaced();
+    const run = async (action: (port: ServedOnboardingPort) => Promise<PublicProfileState>, recover?: "view" | "browser" | "cancel") => {
+      if (!core.live.current || currentScope.current !== scope || unavailable && (recover === undefined || recover === "cancel")) throw scopeReplaced();
       return runExclusive(core, async current => {
         const inScope = () => current() && currentScope.current === scope;
         const draft = recover === "view" ? await recoveredDraft(inScope) : onboarding;
-        const result = await action(createServedOnboardingPort(client, value => { if (inScope()) core.settle(value); }, draft));
+        let reopen = false;
+        const result = await action(createServedOnboardingPort(client, value => {
+          if (!inScope()) return;
+          reopen = recover === "cancel" && value.state === "signed-out" && !value.logoutIncomplete && !value.resumable;
+          if (!reopen) core.settle(value);
+        }, draft));
+        if (reopen && inScope()) {
+          core.restart(false);
+          await readSession(core, current);
+        }
         if (!current()) throw scopeReplaced();
         return result;
       });
     };
     return { onboarding, unavailable, authorityScope: scope, readRevision,
-      complete: () => run(port => port.complete()), cancel: () => run(port => port.cancel()),
+      complete: () => run(port => port.complete()), cancel: () => run(port => port.cancel(), "cancel"),
       cancelDuo: (method, attemptId) => run(port => port.cancelDuo(method, attemptId)),
       reopenBrowser: () => run(port => port.reopenBrowser(), "browser"),
       showBrowser: () => run(port => port.showBrowser(), "view"), openPortal: () => run(port => port.openPortal()),
@@ -172,5 +181,5 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
   useAwaitingSessionPoll(core, waitFlags(state, failure));
   const port = useSessionPort(core, view, readRevision);
   const servedPort = useMemo<ServedOnboardingPort>(() => refusal === undefined ? port : Object.freeze({ ...port, refusal }), [port, refusal]);
-  return { ...account, state, failure, refusal, port: servedPort, signInRefusal };
+  return { ...account, settleProfile: core.settle, state, failure, refusal, port: servedPort, signInRefusal };
 }

@@ -249,6 +249,37 @@ describe("served workspace startup", () => {
     assert.equal(document.querySelector(".hub-onboarding"), null);
   });
 
+  it("opens the dashboard from a fresh read after cancelling interrupted setup", async () => {
+    const method = { state: "idle", ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false };
+    const draft = { browser: { state: "open", generation: 1 }, state: "onboarding", operationId: "00000000-0000-4000-8000-000000000001",
+      profileId: "00000000-0000-4000-8000-000000000002", step: "duo", methods: { key: method } };
+    let cancellations = 0, reads = 0;
+    const profile = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+      if (url.endsWith("/onboarding/cancel")) {
+        assert.equal(init?.body, JSON.stringify({ operationId: draft.operationId }));
+        cancellations++;
+        return Response.json({ state: "signed-out", signUpRequired: true });
+      }
+      assert.equal(new URL(url).pathname, "/api/v1/profile/state");
+      if (!cancellations) return Response.json(draft);
+      reads++;
+      assert.equal(new Headers(init?.headers).has("x-relay-session"), false);
+      return Response.json({ state: "active", profileId: draft.profileId, epoch: 2, duoState: "not-set-up" },
+        { headers: { "x-relay-session": "fresh", "x-relay-resume": "proof" } });
+    } });
+    const client: DashboardClient = { ...appClient(), readProfileSession: signal => profile.readProfileSession(signal),
+      cancelProfileOnboarding: request => profile.cancelProfileOnboarding(request) };
+    await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
+    for (const selector of ["footer button", '[role="dialog"] button']) {
+      const cancel = [...document.querySelectorAll<HTMLButtonElement>(selector)].find(button => button.textContent === "Cancel setup");
+      assert.ok(cancel);
+      await act(async () => cancel.click());
+    }
+    assert.equal(cancellations, 1);
+    assert.equal(reads, 1);
+    await vi.waitFor(() => assert.ok(document.querySelector(".dashboard-shell")), { timeout: 3000 });
+  });
+
   it("shows recovery when legacy publication cannot start the dashboard", async () => {
     const method = { state: "complete" as const, ceremonyObserved: true, portalAccepted: true, operatorConfirmed: false, exactCredentialRequestObserved: false };
     const ready = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001", profileId: "00000000-0000-4000-8000-000000000002", step: "ready" as const, methods: { key: method } };

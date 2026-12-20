@@ -72,7 +72,7 @@ export const PROFILE_ERRORS = Object.freeze({
     "Log out waits until this profile’s work can stop.",
     EmptyParametersSchema,
   ),
-  PROFILE_LOGOUT_INCOMPLETE: catalogEntry("A log out did not finish. Log in to that profile to finish it.", EmptyParametersSchema),
+  PROFILE_LOGOUT_INCOMPLETE: catalogEntry("A log out did not finish. Reload to check its status.", EmptyParametersSchema),
   PROFILE_STARTUP_CONVERSION_REFUSED: catalogEntry("This profile’s startup conversion did not finish. Restart Relay.", EmptyParametersSchema),
   PROFILE_CONNECTION_FAILED: catalogEntry("Could not connect to Relay. Check that it is running.", EmptyParametersSchema),
   PROFILE_AUTHORITY_UNAVAILABLE: catalogEntry("The profile is unavailable.", EmptyParametersSchema),

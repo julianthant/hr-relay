@@ -9,7 +9,11 @@ system login guards the local installation. If more than one person is set up in
 Relay refuses to open and says how many.
 
 For workflows that need university access, I save my UCSD username and password in
-**Settings → Account**. Duo security keys and their status appear under **University connections**.
+**Settings → Account → University access**. Once Relay confirms both saved fields, I choose
+**Set up Duo**. Saving alone does not verify my university sign-in. I follow the steps in the
+setup window and choose **Use this key**. I check that Account lists my key. If I cancel before
+adding my first key, I can start again from Account. If my credentials change during setup,
+I cancel, check the saved fields and start again.
 
 If Relay does not reply to **Finish setup** or **Cancel setup** during legacy recovery, focus moves
 to the recovery instructions. Both actions stay disabled. I reload the page to check what happened.

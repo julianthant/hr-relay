@@ -2,7 +2,6 @@ import { Field, Input, SecretField } from "../../../ds/ui.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
 import { formatSetting } from "../editor/settings-draft-model.js";
 import { SavingMark } from "../editor/settings-controls.js";
-
 import { UNIVERSITY_CREDENTIAL_LABELS } from "../editor/ui-settings-records-labels.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;

@@ -24,27 +24,27 @@ export interface AccountValues {
 }
 export interface AccountPage {
   readonly values: AccountValues;
+  readonly returnFocus?: RefObject<boolean>;
   readonly duoNotSetUp?: boolean;
   readonly duoKeys?: DuoKeysPort;
-  readonly onDuoSetup?: () => Promise<string | undefined>;
+  readonly onDuoSetup?: (present?: () => boolean) => Promise<string | undefined>;
   readonly details: (request: ProfileDetailsChangeRequest) => Promise<ProfileDetailsChangeResult>;
   readonly readAccount?: (signal?: AbortSignal) => Promise<AccountValues | undefined>;
 }
 export type ProfileDetailsChangeRequest = z.infer<typeof ProfileDetailsChangeRequestSchema>;
 export type ProfileDetailsChangeResult = z.infer<typeof ProfileDetailsChangeResultSchema>;
-
 function showsChange(request: ProfileDetailsChangeRequest, account: AccountValues | undefined): account is AccountValues {
   return account !== undefined && (request.name === undefined || account.name === `${request.name.firstName} ${request.name.lastName}`)
     && (request.initials === undefined || account.initials === request.initials)
     && (request.timekeeperName === undefined || account.timekeeper === request.timekeeperName)
     && (request.timekeeperInitials === undefined || account.timekeeperInitials === request.timekeeperInitials);
 }
-
 function Group({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
   return <BodySection title={label} description={description}><FormGroup label={label}>{children}</FormGroup></BodySection>;
 }
 
-export function AccountSettings({ page, ucpath, credentialsNotice, deleteAccount }: { page: AccountPage; ucpath: ReactNode; credentialsNotice?: ReactNode; deleteAccount: ReactNode }) {
+export function AccountSettings({ page, ucpath, credentialsNotice, credentialsReady, deleteAccount }: {
+  page: AccountPage; credentialsReady?: boolean; ucpath: ReactNode; credentialsNotice?: ReactNode; deleteAccount: ReactNode }) {
   const { duoKeys, duoNotSetUp, onDuoSetup } = page;
   const [saved, setSaved] = useState<{ readonly base: string; readonly values: AccountValues } | undefined>();
   const base = JSON.stringify(page.values);
@@ -72,10 +72,16 @@ export function AccountSettings({ page, ucpath, credentialsNotice, deleteAccount
     <BodySection title="University access" description="Workflows that use university systems may need both UCSD sign-in and Duo." className="settings-university-access">
       {credentialsNotice}
       {ucpath}
-      <FormGroup label="Duo security keys">
-        {duoNotSetUp ? <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo" value="Not set up" /></div>
+      <div ref={node => {
+        if (!node || !page.returnFocus?.current) return;
+        page.returnFocus.current = false;
+        node.querySelector<HTMLElement>("[data-settings-path]")?.focus();
+      }}><FormGroup label="Duo security keys">
+        {duoNotSetUp ? <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo"
+          description={credentialsReady === undefined ? undefined : credentialsReady ? "Not set up" : "Save your UCSD username and password first."}
+          value={onDuoSetup && credentialsReady !== undefined ? <FirstDuoSetup ready={credentialsReady} begin={onDuoSetup} /> : "Not set up"} /></div>
           : <DuoSecurityKeys port={duoKeys} onSetup={onDuoSetup} />}
-      </FormGroup>
+      </FormGroup></div>
     </BodySection>
     {(values.name !== undefined || values.initials !== undefined) && <Group label="Personal details">
       {details("Name", values.name, next => { const [firstName = "", ...rest] = next.split(/\s+/u); return { name: { firstName, lastName: rest.join(" ") } }; })}
@@ -88,9 +94,24 @@ export function AccountSettings({ page, ucpath, credentialsNotice, deleteAccount
     {deleteAccount}
   </section>;
 }
+const focusDuoFailure = (node: HTMLSpanElement | null) => node?.focus();
+
+function FirstDuoSetup({ ready, begin }: { ready: boolean; begin: NonNullable<AccountPage["onDuoSetup"]> }) {
+  const [opening, setOpening] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const start = async (trigger: HTMLButtonElement) => {
+    setFailure(undefined);
+    setOpening(true);
+    try { setFailure(await begin(() => trigger.isConnected)); }
+    finally { setOpening(false); }
+  };
+  return <span className="inline-flex items-center gap-3">
+    {failure && <span role="alert" tabIndex={-1} ref={focusDuoFailure}>{failure}</span>}
+    <Button variant="secondary" size="sm" disabled={!ready || opening} onClick={event => void start(event.currentTarget)}>{opening ? "Opening…" : "Set up Duo"}</Button>
+  </span>;
+}
 
 type KeyDialog = { readonly owner: DuoKeysPort; readonly kind: DuoKeyChange["kind"]; readonly key: SecurityKey; readonly trigger: HTMLButtonElement };
-
 function DuoRowValue({ loaded, unavailable, failedRead, ready, setupRef, onSetup, onRetry }: {
   loaded: boolean; unavailable: boolean; failedRead: boolean; ready: boolean;
   setupRef: RefObject<HTMLButtonElement | null>; onSetup: (() => void) | undefined; onRetry: () => void;
@@ -143,7 +164,7 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () =
   const openSetup = setupOpener(onSetup, toast);
   const failedRead = state?.state === "failed";
   return <>
-    <div data-settings-path={DUO_SECURITY_TARGET}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
+    <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
       failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} />} /></div>
     {port !== undefined && keys.map(key => <DuoKeyRow key={key.id} securityKey={key} onSelect={(kind, trigger) => select({ owner: port, kind, key, trigger })} />)}
     {dialog !== undefined && snapshot !== undefined && <DuoKeyDialog active={dialog} close={() => select(current => current === dialog ? undefined : current)}

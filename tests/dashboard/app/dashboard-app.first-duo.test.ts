@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act } from "react";
+import { it, vi } from "vitest";
+import { settingsStoryServer, type SettingsCredentials } from "../../support/fixtures/dashboard/settings-story-fixtures.js";
+import { active, dashboardServer, start } from "./startup/startup-harness.js";
+
+const operationId = "00000000-0000-4000-8000-000000000003";
+const initial = { ...active, duoState: "not-set-up", account: { lastSignedInAt: active.account.lastSignedInAt } };
+const ready = { state: "duo-reenrol", profileId: initial.profileId, operationId, step: "ready", browser: { state: "open", generation: 1 },
+  methods: { key: { state: "complete", operatorConfirmed: true, ceremonyObserved: true, portalAccepted: false, exactCredentialRequestObserved: false } } };
+const button = (label: string) => {
+  const control = [...document.querySelectorAll("button")].find(node => (node.getAttribute("aria-label") ?? node.textContent) === label);
+  assert.ok(control, label);
+  return control;
+};
+const click = (label: string) => act(async () => button(label).click());
+
+async function mount(credentials: SettingsCredentials, outcome = "commit") {
+  const story = settingsStoryServer({ credentials, save: outcome === "reject" ? "rejected" : "applied" }), fallback = dashboardServer();
+  let committed = false, closed = false;
+  const calls: unknown[] = [];
+  const state = () => {
+    if (closed && outcome === "refused") return Response.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, { status: 409 });
+    return Response.json(committed ? active : initial);
+  };
+  const late = Promise.withResolvers<Response>();
+  let reads = 0;
+  const settings = async () => {
+    const response = await story.fetchImpl("http://fixture.test/api/v1/settings/editable");
+    if (++reads === 1) return response;
+    if (outcome === "unreadable") return Response.json({ state: "refused" }, { status: 403 });
+    if (outcome !== "stale") return response;
+    const doc = await story.client.editableSettings();
+    const store = doc.protectedSettings;
+    assert.equal(store.state, "available");
+    return Response.json({ ...doc, protectedSettings: { ...store, readback: { ...store.readback, revision: store.readback.revision + 1 } } });
+  };
+  const app = await start({ "/api/v1/profile/state": state, "/api/v1/settings/editable": settings }, async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path === "/api/v1/commands") return story.fetchImpl(url, init);
+    if (path === "/api/v1/profile/account/duo-keys") return Response.json({ profileId: active.profileId, epoch: active.epoch,
+      snapshot: { revision: 2, keys: !committed ? [] : [{ id: "a".repeat(64), shortId: "aB12cd34", name: "Test key", addedAt: active.account.lastSignedInAt }] } });
+    if (!path.includes("/duo/reenrol/")) return fallback(url, init);
+    if (path.endsWith("/read")) return Response.json(ready);
+    assert.ok(typeof init?.body === "string");
+    calls.push([path.split("/").at(-1), JSON.parse(init.body) as unknown]);
+    if (path.endsWith("/begin")) {
+      if (outcome === "late") return late.promise;
+      if (outcome === "missing") return Response.json({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }, { status: 409 });
+      return Response.json(outcome === "foreign" ? { ...ready, profileId: operationId } : ready);
+    }
+    if (outcome === "changed") return Response.json({ state: "refused", code: "PROFILE_AUTHORITY_CHANGED" }, { status: 409 });
+    if (outcome === "lost") throw new TypeError("lost");
+    if (outcome === "epoch") return Response.json({ ...active, epoch: active.epoch + 1 });
+    closed = true;
+    committed = path.endsWith("/commit");
+    return Response.json(committed ? active : initial);
+  }, "/?settings=account");
+  return { ...app, calls, story, late };
+}
+
+it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds first Duo setup to the served operation through %s", async outcome => {
+  const app = await mount("saved", outcome);
+  try {
+    await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
+    assert.equal(document.querySelector('[aria-label="Personal details"]'), null);
+    button("Set up Duo").focus();
+    assert.equal(document.activeElement, button("Set up Duo"));
+    await click("Set up Duo");
+    assert.equal(document.activeElement?.textContent, "Set up Duo");
+    assert.deepEqual(app.calls, [["begin", {}]]);
+    const cancel = outcome === "cancel";
+    await click(cancel ? "Cancel setup" : "Use this key");
+    assert.deepEqual(app.calls, [["begin", {}], [cancel ? "cancel" : "commit", { operationId }]]);
+    if (outcome !== "commit" && !cancel) {
+      if (outcome !== "changed") assert.equal(button("Use this key").disabled, true);
+      assert.ok(app.host.querySelector(".hub-duo-setup"));
+      assert.match(app.host.textContent ?? "", outcome === "changed" ? /Cancel setup, check/ : /Reload|restart/);
+    } else {
+      await vi.waitFor(() => assert.ok(button(cancel ? "Set up Duo" : "Rename Test key")));
+      assert.equal(document.activeElement?.getAttribute("data-settings-path"), "security.duo");
+      assert.ok(app.paths.includes("/api/v1/profile/account/duo-keys"));
+      assert.equal(app.paths.filter(path => path.endsWith("/profile/state")).length, 2);
+    }
+  } finally { await app.stop(); }
+});
+
+it.each(["missing", "foreign", "unreadable", "stale"])("keeps Account open after a %s Begin response", async outcome => {
+  const app = await mount("saved", outcome);
+  try {
+    await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
+    await click("Set up Duo");
+    const alert = app.host.querySelector('[data-settings-path="security.duo"] [role="alert"]');
+    assert.ok(alert);
+    assert.equal(document.activeElement, alert);
+    assert.equal(app.host.querySelector(".hub-duo-setup"), null);
+    assert.deepEqual(app.calls, outcome === "unreadable" || outcome === "stale" ? [] : [["begin", {}]]);
+  } finally { await app.stop(); }
+});
+
+it.each(["applied", "reject"])("requires both protected saves and readbacks before first Duo setup (%s)", async outcome => {
+  const app = await mount("empty", outcome);
+  try {
+    for (const [index, label] of ["username", "password"].entries()) {
+      await vi.waitFor(() => assert.equal(button("Edit UCSD " + label).disabled, false));
+      assert.equal(button("Set up Duo").disabled, true);
+      await click("Edit UCSD " + label);
+      const input = document.querySelector<HTMLInputElement>('[role="dialog"] input');
+      assert.ok(input);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic" + index);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await click("Save");
+      await vi.waitFor(() => assert.equal(app.story.commands.length, index + 1));
+      if (outcome === "reject") {
+        assert.equal(button("Set up Duo").disabled, true);
+        assert.deepEqual(app.calls, []);
+        return;
+      }
+    }
+    await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
+    assert.deepEqual(app.calls, []);
+  } finally { await app.stop(); }
+});
+
+it("ignores a late first Duo operation after leaving Account", async () => {
+  const app = await mount("saved", "late");
+  try {
+    await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
+    await click("Set up Duo");
+    assert.deepEqual(app.calls, [["begin", {}]]);
+    await click("Close settings");
+    await act(async () => app.late.resolve(Response.json(ready)));
+    assert.equal(app.host.querySelector(".hub-duo-setup"), null);
+    assert.deepEqual(app.calls, [["begin", {}]]);
+  } finally { await app.stop(); }
+});

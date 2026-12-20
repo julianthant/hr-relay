@@ -12,7 +12,6 @@ import {
   checkedSettingsResult, commandSaveState, protectedReadbackConfirms, settingsScopeRecoveryState, settingsSaveFailure, settingsSaveNotice, settingsSaveProblem,
   type SettingsSaveListener, type SettingsSaveProblemListener, type ProtectedSettingsAttempt, type SettingsSaveState,
 } from "../editor/settings-attempt-model.js";
-
 import { UNIVERSITY_CREDENTIAL_LABELS } from "../editor/ui-settings-records-labels.js";
 
 type ProtectedDraftOperation = { readonly kind: "set"; readonly raw: string } | { readonly kind: "clear" };

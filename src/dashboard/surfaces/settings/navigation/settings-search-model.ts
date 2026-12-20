@@ -48,7 +48,7 @@ export function settingsSearchIndex(groups: readonly SettingsNavGroup[], documen
     if (!hiddenLeaf(section.id, leaf.path)) add(section.id === "paths" ? "general" : section.id, settingTitle(leaf), leaf.path, { description: settingNote(leaf) });
   }
   for (const row of document.protectedSettings.rows) {
-    if (row.name !== "sharepointOnboardingRosterUrl") add("credentials", UNIVERSITY_CREDENTIAL_LABELS[row.name] ?? row.label, `protected.${row.name}`, { description: `UCPath ${row.purpose}`, context: "Account › University connections" });
+    if (row.name !== "sharepointOnboardingRosterUrl") add("credentials", UNIVERSITY_CREDENTIAL_LABELS[row.name] ?? row.label, `protected.${row.name}`, { description: UNIVERSITY_CREDENTIAL_LABELS[row.name] ? `UCPath ${row.purpose}` : row.purpose, context: "Account › University connections" });
   }
   return results;
 }

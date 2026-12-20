@@ -3,7 +3,7 @@ import { ProfileSession } from "../../src/dashboard/client/profile-session.js";
 import { posted } from "../../src/dashboard/client/profile-wire.js";
 import { WIRE_ERROR_BODY } from "../../src/dashboard/client/errors.js";
 import { ProfileLoginChangeResultSchema, ProfileLoginRequestSchema, ProfilePasswordChangeRequestSchema,
-  type ProfileLoginRequest } from "../../src/models/profiles/public-profile.js";
+  ProfileSignUpRequestSchema, type ProfileSignUpRequest, type ProfileLoginRequest } from "../../src/models/profiles/public-profile.js";
 
 const RESUME = "/api/v1/profile/resume";
 
@@ -22,6 +22,7 @@ export function privateProfileRoutes(input: Parameters<typeof createDashboardCon
   const { client, transport } = createDashboardConnection(input, session);
   return {
     ...client,
+    signUpProfile: (request: ProfileSignUpRequest) => session.activate(transport, "/api/v1/profile/sign-up", posted(ProfileSignUpRequestSchema.parse(request))),
     signIn: (request: ProfileLoginRequest) => session.activate(transport, "/api/v1/profile/sign-in", posted(ProfileLoginRequestSchema.parse(request))),
     resume: () => session.activate(transport, RESUME, posted({}), true),
     async changePassword(request: { currentPassword: string; newPassword: string }) {

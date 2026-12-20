@@ -111,12 +111,12 @@ type Close = ReturnType<typeof useCloseReenrol>;
 function ReenrolActions({ port, added, close }: { port: ServedOnboardingPort; added: boolean; close: Close }) {
   const reenrolSwitch = port.reenrolSwitch;
   const switching = close.closing === "complete" || reenrolSwitch?.switching === true;
-  const closingSetup = close.closing !== undefined || switching;
+  const closingSetup = close.closing !== undefined || switching || reenrolSwitch?.held === true;
   const cancelling = close.closing === "cancel";
   return <div className="action-row">
     <BusyButton variant="secondary" disabled={closingSetup} busy={cancelling} onClick={() => void close.closeReenrol("cancel")}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>
     <BusyButton variant={added ? "primary" : "secondary"} disabled={!added || closingSetup || reenrolSwitch?.waiting} busy={switching}
-      onClick={() => void close.closeReenrol("complete")}>{switching ? "Switching…" : "Use new key"}</BusyButton>
+      onClick={() => void close.closeReenrol("complete")}>{port.firstSetup ? switching ? "Saving…" : "Use this key" : switching ? "Switching…" : "Use new key"}</BusyButton>
   </div>;
 }
 
@@ -169,7 +169,11 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
   return <div className="hub-duo-setup">
     <a tabIndex={0} href="#setup-main" className="skip-link">Skip to setup</a>
     <header className="setup-brand"><AppLockup /><span>Duo setup</span></header>
-    <main id="setup-main"><header className="heading"><h1>{port.reenrol === true ? "Set up Duo again" : "Set up Duo"}</h1><p>{instructionText(failedMethod, added, setup.listening)}</p></header>
+    <main id="setup-main"><header className="heading">
+      <h1 tabIndex={-1} ref={heading => { if (heading && port.firstSetup && document.activeElement === document.body) heading.focus(); }}>
+        {port.reenrol && !port.firstSetup ? "Set up Duo again" : "Set up Duo"}
+      </h1>
+      <p>{instructionText(failedMethod, added, setup.listening)}</p></header>
       <ul className="method-list">{methods.map(([method, label, help]) => <MethodRow key={method} method={method} label={label} help={help} setup={setup} draft={draft}
         selectionDisabled={selectionDisabled} actions={<MethodActions method={method} duo={duo} setup={setup} reopen={reopen} canReopen={canReopen}
           showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} />)}</ul>

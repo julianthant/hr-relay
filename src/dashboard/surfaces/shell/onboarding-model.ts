@@ -14,7 +14,8 @@ export interface ServedOnboardingPort {
   readonly onboarding?: ProfileOnboardingState;
   readonly unavailable?: boolean;
   readonly reenrol?: true;
-  readonly reenrolSwitch?: { readonly waiting: boolean; readonly switching: boolean; readonly feedback?: string | undefined };
+  readonly firstSetup?: boolean;
+  readonly reenrolSwitch?: { readonly held?: boolean; readonly waiting: boolean; readonly switching: boolean; readonly feedback?: string | undefined };
   readonly authorityScope?: object;
   readonly readRevision?: number;
   readonly refusal?: Extract<PublicProfileState, { state: "refused" }>["code"];
@@ -99,7 +100,7 @@ export const reenrolWait = (operation: "duo-switch" | "duo-cancel", counts: Prof
   withBusyCounts(operation === "duo-switch" ? "Relay will switch to the new key when this profile is idle." : "Relay will cancel setup when this profile is idle.", counts);
 export const confirmRequest = ({ operationId, method, attemptId }: DuoConfirmationScope): ConfirmProfileOnboardingDuoRequest => ({ operationId, method, attemptId, operatorConfirmed: true });
 export const reenrolFailure = (error: unknown): string =>
-  operatorFailureSentence(errorCode(error) ?? "PROFILE_DUO_REENROL_UNCERTAIN");
+  errorCode(error) === "PROFILE_AUTHORITY_CHANGED" ? "Cancel setup, check your UCSD sign-in in Account, then start setup again." : operatorFailureSentence(errorCode(error) ?? "PROFILE_DUO_REENROL_UNCERTAIN");
 
 const NO_PROBLEMS = Object.freeze({ problem: undefined, signInProblem: undefined });
 

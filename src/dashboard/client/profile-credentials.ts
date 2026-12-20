@@ -26,13 +26,17 @@ export class ProfileCredentials {
   }
 
   headers(path: string): Record<string, string> {
-    const state = path === STATE_PATH;
-    const credential = /^\/api\/v1\/profile\/onboarding\//u.test(path) ? this.draft() : this.session ?? (state ? this.draft() : null);
+    if (path === STATE_PATH) return {};
+    const credential = /^\/api\/v1\/profile\/onboarding\//u.test(path) ? this.draft() : this.session;
     return credential === null ? {} : { "x-relay-session": credential };
   }
 
-  stateDraft(): string | null {
-    return this.session === null ? this.draft() : null;
+  stateCredentials() {
+    const session = this.session, draft = this.draft(), proof = this.resumeProof();
+    const ending = this.browser?.sessionStorage.getItem(ENDING_KEY) ?? null;
+    return { session, draft, recoverable: session === null || session === ending, requireBinding: this.browser !== undefined || draft !== null,
+      current: () => session === this.session && draft === this.draft() && proof === this.resumeProof()
+        && ending === (this.browser?.sessionStorage.getItem(ENDING_KEY) ?? null) };
   }
 
   invalidate(): void {

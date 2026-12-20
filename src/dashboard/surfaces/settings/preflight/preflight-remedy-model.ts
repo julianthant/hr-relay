@@ -15,7 +15,7 @@ export type RunCheckFix = Readonly<{ section: string; label: string; target?: st
 export const CURRENT_FISCAL_TARGET = 'annualDates.current';
 export const DUO_SECURITY_TARGET = 'security.duo';
 
-const at = (section: string, label: string, target: string): RunCheckFix => ({ section, label, target });
+const at = (section: string, label: string, target: string): NonNullable<RunCheckFix> => ({ section, label, target });
 
 export const RUN_CHECK_FIXES: Readonly<Record<string, RunCheckFix>> = Object.freeze({
   'runtime.compatibility': null,
@@ -52,6 +52,6 @@ export function runCheckFix(check: string, summary?: string): RunCheckFix {
 }
 
 export function runCheckForTarget(target: string | undefined): string | undefined {
-  if (target === UCSD_USERNAME_FIX?.target) return "secrets.ucpath-sso";
+  if (target === UCSD_USERNAME_FIX.target) return "secrets.ucpath-sso";
   return Object.entries(RUN_CHECK_FIXES).find(([, fix]) => fix !== null && fix.target === target)?.[0];
 }

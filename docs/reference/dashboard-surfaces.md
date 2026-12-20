@@ -1,7 +1,7 @@
 # Dashboard surfaces
 
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
-stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks the startup, sign-in or workspace screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
+stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
 and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
@@ -897,7 +897,10 @@ A clean installation opens the workspace directly. University credentials and Du
 serves active authority. Startup refusals keep their reason and Reload action.
 
 For an interrupted legacy setup, Finish remains unavailable until the security key is verified.
-Finishing and cancellation stay pending until their owners settle.
+Finishing and cancellation stay pending until their owners settle. After a confirmed cancellation,
+the dashboard reads workspace state again before mounting the shell. In Account, Set up Duo
+requires a confirmed protected read of both UCSD fields. The operator commits the first key
+with Use this key. A confirmed return to Account focuses the Duo row.
 The Duo footer shows live setup-window status immediately above its actions. Show window
 focuses the existing owned normal Chromium window. Closed or failed status offers Reopen, including after the
 key is confirmed. Reopen stops only the browser Relay started, proves exit and native

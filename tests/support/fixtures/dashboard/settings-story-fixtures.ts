@@ -28,6 +28,7 @@ export interface SettingsStoryServerOptions {
 }
 
 export interface SettingsStoryServer {
+  readonly fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
   readonly client: DashboardClient;
   readonly commands: readonly unknown[];
   readonly rows: RowStoreWriter;
@@ -132,5 +133,5 @@ export function settingsStoryServer(options: SettingsStoryServerOptions = {}): S
     return json({ code: "NOT_SERVED" }, 404);
   };
   if (read === "answer" || read === "hold-later") rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: documentOf(state) } }]);
-  return { client: createDashboardClient({ baseUrl: BASE_URL, fetchImpl }), commands, rows };
+  return { fetchImpl, client: createDashboardClient({ baseUrl: BASE_URL, fetchImpl }), commands, rows };
 }

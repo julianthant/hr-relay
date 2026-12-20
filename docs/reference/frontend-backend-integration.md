@@ -585,9 +585,11 @@ readback. A person-specific upgrade refusal holds that profile while boot contin
 
 The dashboard reads `/api/v1/profile/state` without sending a resume proof. A fresh active read or
 completed setup supplies the session credential for protected requests to the exact origin.
-A confirmed Finish removes the tab’s setup credential. After a lost reply, the tab first asks for
-its draft. If the server reports an existing person and no pending logout or resume, the tab drops
-the rejected draft credential and reads state once without it. It never repeats Finish or Cancel.
+After a lost reply, a reloaded tab checks its ending session and any saved draft in that order.
+Only a successful signed-out response without pending logout or resume permits the next read.
+The last read carries neither credential. A validated active opening with both headers replaces
+the old binding. Refusals and ambiguous results preserve recovery evidence. The tab never
+repeats Finish, Cancel or Erase automatically.
 The dashboard ignores retired login and signup links.
 
 A same-origin state read without a session credential or valid resume proof opens the installation's

@@ -8,6 +8,15 @@ type ProfileAuthority = Readonly<Pick<Extract<PublicProfileState, { state: "acti
 type Activation = { pending: boolean };
 type ActivationReply = Readonly<{ path: string; request: Activation; predecessor: string | null; state: PublicProfileState; headers: Headers }>;
 
+const statePath = "/api/v1/profile/state";
+
+function bindOpening(credentials: ProfileCredentials, headers: Headers, required: boolean): void {
+  const session = headers.get("x-relay-session"), proof = headers.get("x-relay-resume");
+  if (!required && session === null && proof === null) return;
+  if (!session?.trim() || !proof?.trim()) throw schemaError(statePath, "missing profile credential");
+  credentials.activate(session, proof);
+}
+
 const staleSession = (): PublicProfileState => ({ state: "refused", code: "PROFILE_SESSION_STALE" });
 
 export class ProfileSession {
@@ -51,27 +60,38 @@ export class ProfileSession {
 
   async read(transport: DashboardTransport, signal?: AbortSignal): Promise<PublicProfileState> {
     const dispatched = this.authority, requested = this.activation;
-    const path = "/api/v1/profile/state";
+    const path = statePath;
     const current = () => dispatched === this.authority && requested === this.activation && !requested.pending;
-    const readState = () => transport.requestJsonResponse(path, signal === undefined ? undefined : { signal });
     return this.credentials.withProofLock(async () => {
-      const draft = this.credentials.stateDraft();
-      let response = await readState();
-      let state = parseProfileState(response.body);
-      if (draft !== null && response.ok && state.state === "signed-out" && state.signUpRequired === false
-        && !state.logoutIncomplete && !state.resumable && current() && this.credentials.stateDraft() === draft) {
-        this.credentials.saveDraft(null);
-        response = await readState();
-        state = parseProfileState(response.body);
-      }
-      if (current()) {
-        const session = response.headers.get("x-relay-session"), proof = response.headers.get("x-relay-resume");
-        if (state.state === "active" && (session !== null || proof !== null)) {
-          if (!session || !proof) throw schemaError(path, "missing profile credential");
-          this.credentials.activate(session, proof);
+      const saved = this.credentials.stateCredentials();
+      const readState = async (credential: string | null) => {
+        const headers: Record<string, string> = credential === null ? {} : { "x-relay-session": credential };
+        const response = await transport.requestJsonResponse(path, { headers, signal: signal ?? null });
+        const state = parseProfileState(response.body);
+        if (state.state === "active" && response.status !== 200) throw schemaError(path, "unexpected profile status");
+        return { response, state };
+      };
+      const pendingRead = () => requested.pending && saved.current() && requested === this.activation;
+      const valid = () => current() && saved.current();
+      const rejected = ({ response, state }: Awaited<ReturnType<typeof readState>>) =>
+        response.status === 200 && state.state === "signed-out" && !state.logoutIncomplete && !state.resumable && valid();
+      let credential = saved.session ?? saved.draft;
+      let reply = await readState(credential);
+      if (credential !== null && saved.recoverable && rejected(reply)) {
+        credential = saved.session === null ? null : saved.draft;
+        reply = await readState(credential);
+        if (credential !== null && rejected(reply)) {
+          credential = null;
+          reply = await readState(null);
         }
-        this.observe(state);
       }
+      const { response, state } = reply;
+      if (!valid()) return pendingRead() ? state : staleSession();
+      if (state.state === "active") {
+        bindOpening(this.credentials, response.headers, credential !== saved.session || saved.session === null && saved.requireBinding);
+        if (credential === null) this.credentials.saveDraft(null);
+      } else if (state.state === PROFILE_ONBOARDING_STATE) this.credentials.invalidate();
+      this.observe(state);
       return state;
     }, signal);
   }
@@ -84,6 +104,7 @@ export class ProfileSession {
       const predecessor = this.credentials.resumeProof();
       const response = await transport.requestJsonResponse(path, init);
       const state = parseProfileState(response.body);
+      if (!response.ok && (state.state === "active" || state.state === "signed-out")) throw schemaError(path, "unexpected profile status");
       const settle = (): PublicProfileState => this.accept({ path, request, predecessor, state, headers: response.headers });
       return serialize ? settle() : this.credentials.withProofLock(settle);
     };
@@ -115,7 +136,7 @@ export class ProfileSession {
     } else if (state.state === PROFILE_ONBOARDING_STATE) {
       if (next === null) throw schemaError(path, "missing onboarding credential");
       this.credentials.saveDraft(next);
-    } else if (state.state === "signed-out") {
+    } else if (state.state === "signed-out" && !state.logoutIncomplete && !state.resumable) {
       this.credentials.clear();
       this.authority = undefined;
     }
