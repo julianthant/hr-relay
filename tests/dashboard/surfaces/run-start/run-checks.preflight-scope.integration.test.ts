@@ -12,6 +12,7 @@ import type { DashboardApp } from "../../../../src/backend/transports/http/route
 import { registerSettingsPreflightRoutes } from "../../../../src/backend/transports/http/routes/settings-preflight.js";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { PREFLIGHT_RERUN_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS } from "../../../../src/dashboard/client/read-deadline.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { runChecksBlocked, useRunChecks } from "../../../../src/dashboard/surfaces/run-start/run-checks-model.js";
 import { RunChecksStage } from "../../../../src/dashboard/surfaces/run-start/run-checks.js";
@@ -24,6 +25,7 @@ import { createPreflightAdmission } from "../../../../src/rules/preflight/prefli
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
+import { RUN_DIALOG_READY } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-start.js";
 import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { createPreflightHarness } from "../../../support/fixtures/preflight-seams.js";
@@ -137,6 +139,40 @@ it.each([false, true])("shows sample readiness without sending commands when OCR
   assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
   assert.deepEqual(h.observations, []);
   assert.deepEqual(h.reports, []);
+});
+
+it.each(["unavailable", "sample"] as const)("waits for installed access before checking the OCR account from %s", async denied => {
+  const requests: string[] = [];
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:3938", surface: () => "run-start", fetchImpl: async (url, init) => {
+    const request = `${init?.method ?? "GET"} ${new URL(url).pathname}`;
+    switch (request) {
+      case "GET /api/v1/preflight": return Response.json(RUN_DIALOG_READY);
+      case "POST /api/v1/settings/chatgpt-account/check":
+        assert.equal(init?.body, '{"fresh":true}');
+        requests.push(request);
+        return Response.json(FIXTURE_CHATGPT_OCR_AVAILABLE);
+      default: throw new Error(`Unexpected fixture request: ${request}`);
+    }
+  } });
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const render = async (access: "installed" | typeof denied) => {
+    await act(async () => {
+      root?.render(createElement(DashboardClientProvider, { client,
+        children: createElement(FixtureCommandBinding, { actorId: "local-operator",
+          children: createElement(DashboardAccessContext.Provider, { value: access },
+            createElement(Checks, { client, workflowId: "emergency-contact", requiresOcr: true })) }),
+      }));
+    });
+    await settle();
+  };
+  await render(denied);
+  assert.ok(document.querySelector('[aria-label="Check results"]'));
+  assert.equal(checksUnavailable(), false);
+  assert.deepEqual(requests, []);
+  await render("installed");
+  assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, false);
+  assert.deepEqual(requests, ["POST /api/v1/settings/chatgpt-account/check"]);
 });
 
 it("announces sample readiness through the status region that announced checking", async () => {

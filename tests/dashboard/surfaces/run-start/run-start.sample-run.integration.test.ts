@@ -113,7 +113,10 @@ it("never prepares missing readiness in an unconfirmed environment", async () =>
 it("does not dispatch an approved dry-run plan after installed access becomes unavailable", async () => {
   let access: "installed" | "unavailable" = "installed";
   const pending = Promise.withResolvers<ReturnType<typeof planFor>>();
-  const planned = vi.fn((input: unknown) => { const plan = planFor(input); return pending.promise.then(() => plan); });
+  const planned = vi.fn((input: unknown) => {
+    const plan = planFor(input);
+    return pending.promise.then(() => plan);
+  });
   const executed = vi.fn(async () => h.APPLIED);
   const dialog = await h.openDialog(h.stubClient({ submitStartPlan: planned, executeCommand: executed }),
     { workflows: [typed], panelWorkflowId: typed.workflowId }, undefined,

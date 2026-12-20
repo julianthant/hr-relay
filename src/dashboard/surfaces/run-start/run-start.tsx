@@ -94,7 +94,10 @@ export function RunStartDialog(props: RunStartDialogProps) {
             {notice === null && draftKept && <p role="status" className="m-0 shrink-0 border-b border-ui-stroke px-5 py-2 text-caption text-ui-muted">Draft kept. Your earlier entries are still here.</p>}
             <RunStartSections
               view={dialogView}
-              actions={{ update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle), replay: checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null }}
+              actions={{
+                update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),
+                replay: checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null,
+              }}
             />
           </div>
           <RunStartFooter view={dialogView} submit={submit} />
