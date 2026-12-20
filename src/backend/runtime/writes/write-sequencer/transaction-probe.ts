@@ -36,7 +36,6 @@ type PrewriteProbeInput = ProbeInput & Readonly<{
 
 type RetainedProbeInput = ProbeInput & Readonly<{ durable: WriteIntentRecord }>;
 
-/** Beat ① live probe on a separate read lease. */
 async function runLiveProbe(
   deps: ProbeReadDeps,
   services: ProbeServices,
