@@ -362,8 +362,11 @@ reference reads live in `backend/workbooks/` and the `workbooks.library` provide
 lookup keys while the native run owner supplies the exact retained library and named version.
 
 `src/workflows/salary-cost-transfer/` checks Job Summary and payroll before branching by run mode.
-`src/rules/salary-cost-transfer/` owns the selection and receipt checks. The UCPath driver
-keeps the four [transfer writes](write-safety.md#current-write-keys) blocked.
+`src/rules/salary-cost-transfer/` owns the selection and receipt checks. Explorer links Draft,
+Redistribution, Validate and Save, and Submit to their shared contract
+(`src/models/systems/ucpath/save-sct-phase.ts`) and implementation
+(`src/backend/systems/ucpath/tasks/save-sct-phase.ts`). The UCPath driver keeps the four
+[transfer writes](write-safety.md#current-write-keys) blocked.
 
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare

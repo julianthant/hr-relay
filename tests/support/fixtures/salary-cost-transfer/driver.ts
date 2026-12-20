@@ -11,6 +11,11 @@ import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/w
 import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mutation-capability.js";
 
 type Target = z.output<typeof SctTarget>;
+type DriverOptions = {
+  lost?: Target["phase"]; emptyRecheck?: boolean; rowDrift?: boolean;
+  damage?: "missing" | "extra" | "stale"; wrongPerson?: boolean; wrongRecord?: boolean; mismatch?: boolean;
+  serviceError?: "validate" | "submit"; unknown?: boolean;
+};
 const { request, observedAt } = payrollExample;
 const displayedName = "Lee, Jordan";
 const summary = UcpathJobSummarySchema.parse({ ...UcpathReadJobSummary.example, displayedName, emplId: request.emplId,
@@ -24,8 +29,20 @@ function saved(target: Target) {
     case "submit": return SctProof.parse({ ...target, transactionId: "SCT900001", status: "Submitted", approval: "Pending", observedAt });
   }
 }
-export function sctDriver(options: { lost?: Target["phase"]; emptyRecheck?: boolean; rowDrift?: boolean;
-  damage?: "missing" | "extra" | "stale"; wrongPerson?: boolean; wrongRecord?: boolean; mismatch?: boolean; serviceError?: "validate" | "submit"; unknown?: boolean } = {}) {
+
+function damagedSubmitProof(proof: Extract<z.output<typeof SctProof>, { phase: "submit" }>, damage: NonNullable<DriverOptions["damage"]>) {
+  const changed = structuredClone(proof);
+  const [first, second] = changed.validation.run.groups;
+  if (damage === "missing") changed.validation.run.groups.pop();
+  if (damage === "extra") first.rowIds.push("8");
+  if (damage === "stale") {
+    [first.rowIds, second.rowIds] = [second.rowIds, first.rowIds];
+    [first.dates, second.dates] = [second.dates, first.dates];
+  }
+  return SctVerdict.parse({ state: "present", proof: changed });
+}
+
+export function sctDriver(options: DriverOptions = {}) {
   const events: string[] = [];
   const savedActions = new Map<string, z.output<typeof SctProof>>();
   let firstRead = true;
@@ -55,17 +72,7 @@ export function sctDriver(options: { lost?: Target["phase"]; emptyRecheck?: bool
       const proof = savedActions.get(key);
       events.push("probe-" + target.phase);
       if (options.unknown) return { state: "unknown", reason: "No verified draft search", observedAt };
-      if (proof?.phase === "submit" && options.damage) {
-        const changed = structuredClone(proof);
-        const [first, second] = changed.validation.run.groups;
-        if (options.damage === "missing") changed.validation.run.groups.pop();
-        if (options.damage === "extra") first.rowIds.push("8");
-        if (options.damage === "stale") {
-          [first.rowIds, second.rowIds] = [second.rowIds, first.rowIds];
-          [first.dates, second.dates] = [second.dates, first.dates];
-        }
-        return SctVerdict.parse({ state: "present", proof: changed });
-      }
+      if (proof?.phase === "submit" && options.damage) return damagedSubmitProof(proof, options.damage);
       if (proof && !options.emptyRecheck) return SctVerdict.parse({ state: "present", proof: options.mismatch ? { ...proof, draftId: "SCT900002" } : proof });
       return SctVerdict.parse({ state: "absent", evidence: { idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key),
         source: SCT_DISPLAYED_NAME, sourceState: SCT_STAGED_STATE, observedAt, queryDigest: sctTargetDigest(target),
