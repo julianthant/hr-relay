@@ -13,7 +13,7 @@
 | Sign-off | The operator's explicit approval of a workflow's live dry run. Tests do not constitute sign-off. [Dashboard ready on the Mac](https://github.com/users/julianthant/projects/5) owns the release sequence. |
 | Person Lookup | A read-only UCPath person search or match, with optional CRM checks. Other workflows can delegate to it. |
 | Separations | One Kuali separation document processed into an employee termination across Kuali, UCPath and Kronos. Writes occur only outside dry runs. |
-| OCR | PDF page reading, record grouping and identity lookup for operator review and release. It writes nothing to HR systems. |
+| OCR | PDF page reading, record grouping and identity lookup for operator review. The private reader can release approved records to a downstream workflow. Standalone OCR keeps its records available for correction with no release authority. |
 | EC (Emergency Contact) | A PDF operation that delegates approved OCR records to EC members, each previewing or saving one person's primary UCPath contact. EC consumes OCR; it is a separate workflow. |
 | Parent / delegated rows / member list | A parent delegates work to child runs. The Queue displays children as delegated rows. The member list contains approved records in source order. Children are not independent operator-started runs. |
 | Settled parent | A parent whose members have all finished. An eligible member failure can still admit Retry. A finished Emergency Contact batch can also admit Retry for a failed OnBase filing when the original Save is proved and Import has not been issued. [Dashboard contract](dashboard-surfaces.md#emergency-contact-filing) |

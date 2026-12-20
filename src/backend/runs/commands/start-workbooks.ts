@@ -6,7 +6,8 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 import { createWorkbookReferenceCapture } from "../../workbooks/workbook-library-service.js";
 import { reject } from "./command-refusal.js";
-import type { StartPlanRecord } from "../../../models/run/start-plan.js";
+import type { PlannedRun, StartPlanRecord } from "../../../models/run/start-plan.js";
+import { StandaloneOcrCanonicalInput, StandaloneOcrCanonicalValue } from "../../../models/workflows/standalone-ocr/input.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 
 type StartRequest = Extract<CommandRequest, { family: "start" }>;
@@ -43,12 +44,19 @@ function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureR
   return { libraryId: snapshot.libraryId, sheetId: worksheet.sheetId };
 }
 
-function entrySources(descriptor: AnyWorkflowDescriptor, request: StartRequest, captured: readonly Bound[], captureReference: Capture) {
+function entrySources(descriptor: AnyWorkflowDescriptor, request: StartRequest, planned: PlannedRun, captureReference: Capture) {
+  const captured = planned.workbookReferences ?? [];
   const sources: { libraryId: string; sheetId: string }[] = [];
   const requirement = descriptor.workbookReference, check = descriptor.workbookCheck;
+  const standalone = descriptor.canonicalInput === StandaloneOcrCanonicalInput
+    ? StandaloneOcrCanonicalValue.parse(planned.input.value) : undefined;
   const checkCount = check === undefined ? 0 : captured.filter(bound => parseRunWorkbookReference(bound).request.typeId === check.id).length;
   const requiredCount = captured.length - checkCount;
-  if (requirement === undefined ? requiredCount !== 0 : requiredCount < 1 || requiredCount > MAX_SELECTED_WORKBOOK_SOURCES) {
+  const invalidCount = requirement === undefined ? requiredCount !== 0 : requiredCount < 1 || requiredCount > MAX_SELECTED_WORKBOOK_SOURCES;
+  const invalidSelection = standalone?.rosterMode === "none"
+    ? captured.length !== 0 || standalone.roster !== null || standalone.rosterChoice !== "not-required"
+    : invalidCount;
+  if (invalidSelection) {
     reject(request, "replan-required", "Workbook source selection changed; review a fresh plan before starting");
   }
   for (const bound of captured) {
@@ -71,8 +79,7 @@ export function selectedWorkbooks(repositories: AuthorityRepositories, request: 
   const captureReference = createWorkbookReferenceCapture(repositories.workbooks);
   let selectedSources: { libraryId: string; sheetId: string }[] | undefined;
   for (const planned of plan.planned) {
-    const captured = planned.workbookReferences ?? [];
-    const sources = entrySources(descriptor, request, captured, captureReference);
+    const sources = entrySources(descriptor, request, planned, captureReference);
     if (selectedSources !== undefined && canonicalJsonStringify(sources) !== canonicalJsonStringify(selectedSources)) {
       reject(request, "replan-required", "Workbook source selection differs between planned entries; review a fresh plan before starting");
     }

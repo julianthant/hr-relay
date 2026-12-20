@@ -77,7 +77,9 @@ Logs note and continues. A mismatch opens a review in both live and dry runs. Th
 both values and the sheet and row. Continue applies to the field and sheet for the rest of the run.
 The captured cell values stay in the run's retained checkpoint and the active review.
 
-Start planning takes an explicit entry-scoped spreadsheet and worksheet selection with the current content revision.
+When an entry uses a workbook source, Start planning takes an explicit spreadsheet and worksheet
+selection with the current content revision. Standalone OCR also accepts explicit no-roster entries,
+which carry no workbook references through confirmation.
 For keyed reads it derives keys from admitted ingress; the frozen declaration supplies fields,
 key and logical ID. Each selected worksheet must map every required field exactly once. Captured
 references bind canonical input before identity and output planning. Their schema-bound values

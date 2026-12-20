@@ -43,6 +43,11 @@ it("standalone-ocr/no-roster-review — starts through the dashboard plan and bi
   const { canonical, database, input, image, parent } = await fixture(true);
   const { authority } = database;
   const run = canonical.start(parent.descriptor, input, { dryRun: false });
+  const { rosterMode, roster, rosterChoice } = StandaloneOcrCanonicalValue.parse(run.input.parsed.value);
+  assert.equal(rosterMode, "none");
+  assert.equal(roster, null);
+  assert.equal(rosterChoice, "not-required");
+  assert.deepEqual(run.input.workbookReferences ?? [], []);
   const { command } = authenticateRootRun(authority, run);
   assert.equal(command.source, "dashboard");
   assert.equal(command.requestedBy, "local-operator");
@@ -109,6 +114,7 @@ it("standalone-ocr/roster-admission — requires the selected roster version and
   const start = (submission: unknown, workbookReferences = [pick]) =>
     canonical.start(parent.descriptor, submission, { dryRun: false, workbookReferences });
   assert.throws(() => start({ ...input, approval: "release" }, []), /input-invalid/u);
+  assert.throws(() => start({ ...input, rosterChoice: "required" }, []), /input-invalid/u);
   assert.throws(() => start(input), /capability-unavailable/u);
   assert.throws(() => start({ ...input, rosterMode: "saved" }, []), /capability-unavailable/u);
   assert.throws(() => start({ ...input, rosterMode: "saved" }, [{ ...pick, expectedVersion: pick.expectedVersion + 1 }]),

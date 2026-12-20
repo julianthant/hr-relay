@@ -74,8 +74,9 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
-OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
+Separations, Onboarding, Work-Study, Emergency Contact, I-9 Check and Standalone OCR are
+`served`. UCPath Check is `assistant-only`. The private OCR reader, I-9 Lookup, OnBase and CRM
+Doc Download are `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the
@@ -408,8 +409,9 @@ records, and missing required fields block approval. A valid manually entered ID
 warning, but manual provenance remains distinct from verified lookup evidence. I-9 page selections
 bind their section pages. Relationship and boolean controls retain their closed choices.
 
-Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
-before downstream outcomes. Approved inputs become read-only and immutable. Use **Standalone OCR** in Run to attach PDFs, select a saved roster and choose Oath, Emergency
+Selected valid records contribute to the approval count for OCR runs with release authority.
+Those runs require explicit approval before downstream outcomes. Approved inputs become read-only
+and immutable. Use **Standalone OCR** in Run to attach PDFs, select a saved roster and choose Oath, Emergency
 Contact or I-9. Each PDF has its own run. Open Records from Queue or Logs to review the original
 pages and correct records after completion. Standalone runs have no approval action. Discarded review can restore with Ctrl+Z/Cmd+Z while
 focus remains in Records; typing fields keep native undo. Approval cannot be undone this way.
