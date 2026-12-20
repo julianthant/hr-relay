@@ -89,7 +89,7 @@ Natural keys remain private authority data. Public projections use digest refere
 | --- | --- | --- | --- | --- |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
-| `ucpath/submit-compensation` | `ucpath:paypath-compensation\|<emplId>\|<emplRecord>` | `ucpath/match-compensation` | `ucpath/verify-compensation` | `operator-only` |
+| `ucpath/submit-compensation` | `ucpath:paypath-compensation\|<emplId>\|<emplRecord>` | `ucpath/match-compensation` | `ucpath/verify-compensation` | `unprovable` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
@@ -98,7 +98,7 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
+These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-compensation,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
@@ -112,7 +112,9 @@ fails with reconciliation guidance and never reports success. Unresolved reserva
 The PayPath probe checks one unambiguous job header with the displayed name, EID, record and
 position. Transaction ID NEW identifies only the current form and is indeterminate evidence of
 saved or pending requests. It cannot authorize an initial fence, dry-run preparation, or a second
-click after an operator absence decision. The real driver refuses submission and returns UNKNOWN
+click after a lost reply. The `unprovable` recovery policy rejects absence resolution at admission,
+and even a previously queued absence request cannot settle the original attempt. The real driver
+refuses submission and returns UNKNOWN
 for receipt reads. The pinned legacy `src/systems/ucpath/paypath.ts` verifies the P-number, employee,
 record and status; it contains no independent linked saved-detail read. The existing exact UCPath
 transaction lookup returns status and date alone. Neither proves the saved compensation target.
@@ -123,7 +125,8 @@ comments and admissible saved status. Verify a complete pending and filed compen
 the employee and record that can positively prove the absence of a prior request. Confirm the
 name-scoped job header structure and control recipes on the live form. Synthetic preparation and
 transaction sequencing exercise the contracts without claiming these live observations. An uncertain
-write stays parked even when the current form shows NEW after the operator selects absence.
+write stays parked when the current form shows NEW or a negative recovery read cannot prove the
+saved effect. Independently observed matching positive proof can confirm the original attempt.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
