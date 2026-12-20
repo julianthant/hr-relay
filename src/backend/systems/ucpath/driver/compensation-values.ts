@@ -18,6 +18,7 @@ export async function readCompensationValues(controls: CompensationControls, tar
   if (await compensationTransactionId(controls) !== "NEW") throw new Error("Compensation requires a NEW PayPath transaction");
   const initiatorComments = await controls.value(ui.initiatorComments(frame));
   await controls.tab(frame, ui.jobDataTab(frame), "ucpath.paypath.job-data-tab");
+  await assertCompensationIdentity(controls, target);
   const effectiveDate = await compensationDate(controls, target.effectiveDate);
   const action = await controls.value(ui.action(frame)), actionReason = await controls.value(ui.actionReason(frame));
   const newRate = Number(await controls.value(ui.rate(frame))), comments = await controls.value(ui.jobDataComments(frame));
@@ -32,6 +33,7 @@ export async function fillCompensationValues(controls: CompensationControls, tar
   const frame = ui.frame(controls.page);
   if (await compensationTransactionId(controls) !== "NEW") throw new Error("Compensation requires a NEW PayPath transaction");
   await controls.tab(frame, ui.jobDataTab(frame), "ucpath.paypath.job-data-tab");
+  await assertCompensationIdentity(controls, target);
   await controls.fill(frame, ui.action(frame), target.action, "ucpath.paypath.compensation-action");
   await controls.fill(frame, ui.actionReason(frame), target.actionReason, "ucpath.paypath.compensation-reason");
   await controls.fill(frame, ui.effectiveDate(frame), target.effectiveDate, "ucpath.paypath.compensation-date");
@@ -41,6 +43,7 @@ export async function fillCompensationValues(controls: CompensationControls, tar
   await controls.fill(frame, ui.jobDataComments(frame), target.comments, "ucpath.paypath.job-data-comments");
   await capture();
   await controls.tab(frame, ui.additionalPayDataTab(frame), "ucpath.paypath.additional-pay-data-tab");
+  await assertCompensationIdentity(controls, target);
   await controls.fill(frame, ui.initiatorComments(frame), target.comments, "ucpath.paypath.initiator-comments");
   await readCompensationValues(controls, target);
   await capture();

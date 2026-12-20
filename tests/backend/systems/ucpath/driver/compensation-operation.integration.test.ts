@@ -16,6 +16,7 @@ const initial = { rate: "18.00", transaction: "NEW", record: "0", position: "400
 it.each([
   { change: {}, refused: false }, { change: { rate: "19.00" }, refused: true }, { change: { transaction: "P1234566" }, refused: true },
   { change: { record: "1" }, refused: true }, { change: { position: "40012346" }, refused: true },
+  { change: { duplicateJob: true }, refused: true }, { change: { splitHeader: true }, refused: true },
 ])("verifies the independent PayPath compensation form and refuses unsafe state %j", async ({ change, refused }) => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -34,10 +35,22 @@ it.each([
     assert.deepEqual(staged.target, compensationTargetExample);
     assert.equal((await driver.readCompensationReceipt(compensationTargetExample)).state, "unknown");
     const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 30_000);
-    await driver.submitCompensation(compensationTargetExample, capability);
-    const receipt = await driver.readCompensationReceipt(compensationTargetExample);
-    assert.equal(receipt.state, "filed");
-    if (receipt.state === "filed") assert.equal(receipt.proof.transactionId, "P1234567");
-    await assert.rejects(driver.submitCompensation(compensationTargetExample, capability));
+    await assert.rejects(driver.submitCompensation(compensationTargetExample, capability), /independent linked PayPath transaction-detail/u);
+    const body = page.frameLocator("#main_target_win0").locator("body");
+    assert.equal(await body.getAttribute("data-submit"), null);
+    await body.evaluate(element => {
+      element.insertAdjacentHTML("beforeend", "<section><p>Empl ID Empl Record</p><p>10000001 1</p><p>Position Number: 40012346</p></section>");
+    });
+    await assert.rejects(driver.submitCompensation(compensationTargetExample, capability), /job header is missing or ambiguous/u);
+    assert.equal(await body.getAttribute("data-submit"), null);
+    await body.evaluate(element => {
+      element.textContent = "Transaction ID P1234567 Workflow Status Submitted Request Status Pending Approval Transaction: P1234567, ID: 10000001, Empl Record: 0";
+    });
+    assert.equal((await driver.readCompensationReceipt(compensationTargetExample)).state, "unknown");
+    await body.evaluate(element => {
+      element.textContent += " Position Number: 40012346 Effective Date: 06/12/2026 New Rate: 17.25";
+    });
+    assert.equal((await driver.readCompensationReceipt(compensationTargetExample)).state, "unknown");
+
   } finally { await browser.close(); }
 }, 60_000);

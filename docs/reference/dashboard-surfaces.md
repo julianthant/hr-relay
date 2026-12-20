@@ -337,10 +337,10 @@ owns entry admission, partial refusals and independent run creation.
 
 Compensation Update accepts one employee ID. Eligibility, effective date, old and new rates, and
 comments come from its verified workflow rules. Its three steps expose eligibility, worked hours,
-and PayPath preparation and submission. Results retain the employee record, position, effective
-date, recent work dates and exact submitted receipt. A one-time reservation cannot be repeated;
-a mismatched prior receipt requires reconciliation. Dry run prepares and checks both tabs without
-creating a write intent or clicking Save and Submit.
+and protected PayPath preparation and submission. Results require a linked saved-detail receipt.
+A one-time reservation cannot be repeated; a mismatched prior receipt requires reconciliation. The
+current PayPath probe stops real and preview runs before preparation because NEW cannot prove absence.
+Synthetic dry runs prepare both tabs without creating a write intent or clicking Save and Submit.
 
 Rerun prefills safe source identity fields in Values, using the declared input parser. Protected
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun

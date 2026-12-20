@@ -1,11 +1,21 @@
+import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
+import { ucpathStore } from "../../../../src/backend/systems/ucpath/task-registry.js";
+import { ucpathDriver } from "../../../../src/backend/systems/ucpath/driver-declaration.js";
+import { ucpathSession } from "../../../../src/backend/systems/ucpath/session-provider.js";
+import { matchCompensationTask } from "../../../../src/backend/systems/ucpath/tasks/match-compensation.js";
+import { compensationKey, CompensationVerdictSchema } from "../../../../src/models/systems/ucpath/match-compensation.js";
+import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
+import { defineTask } from "../../../../src/workflow-kit/task.js";
+import { defineBrowserStore, defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mutation-capability.js";
 import { CompensationSourceSchema, CompensationStagedSchema, CompensationProofSchema, COMPENSATION_STAGED, type CompensationTarget } from "../../../../src/models/ui/ucpath-compensation.js";
 import { COMP_JOB, COMP_HISTORY } from "./job-history.js";
 
-export function compensationExecutorFixture(options: { noJob?: boolean; noHours?: boolean; oldClockIn?: boolean; afterSubmit?: "lost" | "missing"; cancelled?: boolean } = {}) {
+export function compensationExecutorFixture(options: { noJob?: boolean; noHours?: boolean; oldClockIn?: boolean; afterSubmit?: "lost" | "missing" | "wrong-detail" | "verify-wrong-detail"; cancelled?: boolean; initialAbsence?: boolean } = {}) {
   const events: string[] = [];
   let historyStart = "04/01/2026", positionNumber = "40012345", saved: CompensationTarget | undefined;
+  let receiptReads = 0;
   const now = "2026-08-03T18:00:00.000Z";
   const ucpath = { ...createDeterministicUcpathPersonOrgDriver(),
     async readCompensationSource() {
@@ -32,8 +42,12 @@ export function compensationExecutorFixture(options: { noJob?: boolean; noHours?
     },
     async readCompensationReceipt() {
       events.push("receipt");
+      receiptReads++;
       if (saved === undefined || options.afterSubmit === "missing") return { state: "unknown" as const, reason: "Synthetic unavailable receipt", observedAt: now };
-      return { state: "filed" as const, proof: CompensationProofSchema.parse({ ...saved, kind: "ucpath-paypath-compensation", transactionId: "P1234567", workflowStatus: "Submitted", requestStatus: "Pending Approval", source: "paypath-exact-receipt-read" }), observedAt: now };
+      const wrongDetail = options.afterSubmit === "wrong-detail" || (options.afterSubmit === "verify-wrong-detail" && receiptReads > 1);
+      return { state: "filed" as const, proof: CompensationProofSchema.parse({ ...saved, ...(wrongDetail ? { positionNumber: "40012346" } : {}),
+        kind: "ucpath-paypath-compensation", transactionId: "P1234567", workflowStatus: "Submitted", requestStatus: "Pending Approval",
+        source: "paypath-linked-saved-detail-read" }), observedAt: now };
     },
   };
   const unavailable = async (): Promise<never> => { throw new Error("This fixture only reads compensation work history"); };
@@ -44,5 +58,23 @@ export function compensationExecutorFixture(options: { noJob?: boolean; noHours?
       return { ...input, lastDateWorked: options.noHours ? null : "08/03/2026", lastClockInDate: options.oldClockIn ? "07/31/2026" : "08/03/2026", complete: true as const, observedAt: now };
     },
   };
-  return { ucpath, kronos, events, changeDate: () => { historyStart = "04/02/2026"; }, changePosition: () => { positionNumber = "40012346"; } };
+  return { ucpath, kronos, events, stores: compensationSyntheticStore(options.initialAbsence !== false, events, now), changeDate: () => { historyStart = "04/02/2026"; }, changePosition: () => { positionNumber = "40012346"; } };
+}
+
+function compensationSyntheticStore(firstAbsence: boolean, events: string[], observedAt: string) {
+  const match = defineTask(ucpathDriver, matchCompensationTask.contract, {
+    sessions: matchCompensationTask.impl.sessions,
+    async run({ input, ctx }) {
+      if (!firstAbsence || events.includes("submit")) return matchCompensationTask.impl.run({ input, ctx });
+      firstAbsence = false;
+      events.push("synthetic-independent-absence");
+      return CompensationVerdictSchema.parse({ state: "absent", evidence: {
+        idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", compensationKey(input)), source: "ucpath.compensation.synthetic-history",
+        sourceState: "ucpath.compensation.synthetic-history-complete", observedAt, queryDigest: "a".repeat(64),
+        evidenceRef: "observation:aaaaaaaa-0000-4000-8000-000000000001",
+      } });
+    },
+  });
+  const replacement = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { ...ucpathStore.tasks, matchCompensation: match });
+  return defineTaskStoreRegistry(taskStoreRegistry.stores.map(store => store.namespace === "ucpath" ? replacement : store), taskStoreRegistry.corpus);
 }

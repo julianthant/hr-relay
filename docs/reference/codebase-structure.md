@@ -362,8 +362,8 @@ reference reads live in `backend/workbooks/` and the `workbooks.library` provide
 lookup keys while the native run owner supplies the exact retained library and named version.
 
 `src/workflows/comp-update/` binds one employee ID to complete UCPath job history, recent New Kronos
-work history and an independent protected PayPath compensation transaction. Eligibility and timecard
-folds live in `src/rules/comp-update/`; UCPath's `driver/compensation-*.ts` owns source, form and receipt
+work history and a protected PayPath compensation transaction that awaits linked readback proof. Eligibility and timecard
+folds live in `src/rules/comp-update/`; UCPath's `driver/compensation-*.ts` owns source, form and fail-closed receipt
 reads, and New Kronos's `driver/compensation-*.ts` owns bounded timecard reads and worked-date capture.
 The system contracts live in `src/models/systems/{ucpath,new-kronos}/`; the workflow mini-store plans
 and validates the final exact target and receipt.

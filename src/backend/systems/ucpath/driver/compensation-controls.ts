@@ -51,12 +51,33 @@ export function compensationControls(assertCurrent: () => void, page: Page) {
 }
 export type CompensationControls = ReturnType<typeof compensationControls>;
 
+function uniqueJobIdentity(text: string) {
+  const identity = [...text.matchAll(/\bEmpl ID\s+Empl Record\s+(\d+)\s+(\d+)\b/gu)];
+  const position = [...text.matchAll(/\bPosition Number:\s*(\d+)\b/gu)];
+  const identityLabels = [...text.matchAll(/\bEmpl ID\s+Empl Record\b/gu)];
+  const positionLabels = [...text.matchAll(/\bPosition Number:/gu)];
+  if (identity.length !== 1 || position.length !== 1 || identityLabels.length !== 1 || positionLabels.length !== 1) {
+    throw new Error("Compensation PayPath job header is missing or ambiguous");
+  }
+  return { emplId: identity[0][1], emplRecord: identity[0][2], positionNumber: position[0][1] };
+}
+
 export async function assertCompensationIdentity(controls: CompensationControls, target: CompensationTarget) {
   const frame = ui.frame(controls.page), body = await controls.text(ui.body(frame));
-  const identity = /\bEmpl ID\s+Empl Record\s+(\d+)\s+(\d+)\b/u.exec(body);
-  const position = /\bPosition Number:\s*(\d+)\b/u.exec(body);
-  const name = await controls.text(ui.nameDisplay(frame));
-  if (identity?.[1] !== target.emplId || identity[2] !== target.emplRecord || position?.[1] !== target.positionNumber
+  const visible = uniqueJobIdentity(body);
+  const nameLocator = ui.nameDisplay(frame), name = await controls.text(nameLocator);
+  const header = await nameLocator.evaluate(node => {
+    for (let parent = node.parentElement; parent !== null && parent !== document.body && parent !== document.documentElement; parent = parent.parentElement) {
+      const text = parent.innerText;
+      if (/\bEmpl ID\s+Empl Record\b/u.test(text) && /\bPosition Number:/u.test(text)) return text;
+    }
+    return null;
+  });
+  controls.assertCurrent();
+  if (header === null) throw new Error("Compensation PayPath job fields are not scoped to the displayed name");
+  const identity = uniqueJobIdentity(header);
+  if (identity.emplId !== visible.emplId || identity.emplRecord !== visible.emplRecord || identity.positionNumber !== visible.positionNumber
+    || identity.emplId !== target.emplId || identity.emplRecord !== target.emplRecord || identity.positionNumber !== target.positionNumber
     || !matchesExactPersonName(name, target.expectedName)) throw new Error("Compensation PayPath job identity differs");
   return name;
 }

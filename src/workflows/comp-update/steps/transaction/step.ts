@@ -9,7 +9,7 @@ import { defineWorkflowStep } from "../../../../workflow-kit/workflow.js";
 import { buildWorkHistory } from "../work-history/step.js";
 
 export const TRANSACTION_STEP = Object.freeze({ ...defineWorkflowStep({ key: "transaction", label: "Prepare and submit compensation" }), system: "ucpath" as const,
-  description: "Open the exact employee, record and position and require Transaction ID NEW. Verify the previous $18.00 hourly rate, fill the effective date, PAY/EQU, $18.25 and matching comments on both tabs, and read them back. Dry run stops before Save and Submit. A real run reserves the one-time employee and record, submits once, and independently verifies the exact receipt.",
+  description: "Require one unambiguous job and a verified independent transaction search before staging a raise. Transaction ID NEW alone cannot authorize preparation or submission. Linked saved-detail proof is required before live submission can be enabled.",
 });
 const saveEntry = defineStepEntries(TRANSACTION_STEP).transaction("save-compensation", { prepare: UcpathStageCompensation, commit: UcpathSubmitCompensation,
   dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000 });

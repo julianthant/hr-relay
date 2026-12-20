@@ -9,7 +9,7 @@ export const submitCompensationTask = defineTask(ucpathDriver, UcpathSubmitCompe
   async run({ input, ctx }) {
     ctx.signal.throwIfAborted();
     await ctx.driver.submitCompensation(input, ctx.mutation);
-    const verdict = compensationVerdict(input, await ctx.driver.readCompensationReceipt(input), true);
+    const verdict = compensationVerdict(input, await ctx.driver.readCompensationReceipt(input));
     if (verdict.state !== "present") throw new Error("Compensation Save and Submit has no exact receipt; reconcile in UCPath before retrying");
     const output = { receipt: verdict.proof };
     ctx.recordData(evidenceLeaves(output).map(({ path, value }) => ({ direction: "read" as const, field: path, value })));

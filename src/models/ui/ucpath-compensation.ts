@@ -19,7 +19,7 @@ export const CompensationStagedSchema = z.strictObject({ pageStateId: z.literal(
   displayedName: z.string().min(1), observedAt: IsoInstantSchema });
 export const CompensationProofSchema = CompensationTargetSchema.extend({ kind: z.literal("ucpath-paypath-compensation"),
   transactionId: z.string().regex(/^P\d{6,}$/u), workflowStatus: z.literal("Submitted"), requestStatus: z.enum(["Pending Approval", "Approved"]),
-  source: z.literal("paypath-exact-receipt-read") });
+  source: z.literal("paypath-linked-saved-detail-read") });
 export const CompensationProbeReadSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("new"), observedAt: IsoInstantSchema }),
   z.strictObject({ state: z.literal("filed"), proof: CompensationProofSchema, observedAt: IsoInstantSchema }),

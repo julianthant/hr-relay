@@ -8,7 +8,7 @@ export const CompensationVerdictSchema = probeVerdictSchema(CompensationProofSch
 export const compensationTargetExample = CompensationTargetSchema.parse({ emplId: PERSON_LOOKUP_EXAMPLE_EID, expectedName: "Lee, Jordan", emplRecord: "0", positionNumber: "40012345",
   effectiveDate: "06/11/2026", oldRate: 18, newRate: 18.25, action: "PAY", actionReason: "EQU", comments: "Pay Increase to $18.25 based on 10 weeks in STDT 3 position effective 6/11/2026." });
 export const compensationProofExample = CompensationProofSchema.parse({ ...compensationTargetExample, kind: "ucpath-paypath-compensation", transactionId: "P1234567",
-  workflowStatus: "Submitted", requestStatus: "Pending Approval", source: "paypath-exact-receipt-read" });
+  workflowStatus: "Submitted", requestStatus: "Pending Approval", source: "paypath-linked-saved-detail-read" });
 export function compensationKey(input: CompensationTarget): string { return ["ucpath:paypath-compensation", input.emplId, input.emplRecord].join("|"); }
 export const UcpathMatchCompensation = defineTaskContract({
   id: taskId("ucpath/match-compensation"), title: "Probe compensation transaction", effect: "read", input: CompensationTargetSchema, output: CompensationVerdictSchema,

@@ -10,7 +10,7 @@ export const verifyCompensationTask = defineTask(ucpathDriver, UcpathVerifyCompe
     ctx.signal.throwIfAborted();
     const read = await ctx.driver.readCompensationReceipt(input);
     ctx.signal.throwIfAborted();
-    const verdict = compensationVerdict(input, read, true);
+    const verdict = compensationVerdict(input, read);
     ctx.recordData(evidenceLeaves(verdict).map(({ path, value }) => ({ direction: "read" as const, field: path, value })));
     return verdict;
   },

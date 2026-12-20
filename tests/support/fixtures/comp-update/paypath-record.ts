@@ -1,11 +1,12 @@
-export function installCompensationRecord(state: { rate: string; transaction: string; record: string; position: string; readonlyDate: boolean }) {
+export function installCompensationRecord(state: { rate: string; transaction: string; record: string; position: string; readonlyDate: boolean; duplicateJob?: boolean; splitHeader?: boolean }) {
   if (!location.pathname.endsWith("UC_E102_STAFF_ACAD.GBL")) return;
   document.addEventListener("click", event => {
     if (!(event.target instanceof Element) || event.target.id !== "PTS_CFG_CL_WRK_PTS_SRCH_BTN") return;
     event.stopImmediatePropagation();
     document.body.innerHTML = `
-      <span id="UC_E102_PP_HDR_NAME_DISPLAY">Lee, Jordan</span>
-      <p>Empl ID Empl Record</p><p>10000001 ${state.record}</p><p>Position Number: ${state.position}</p>
+      <section id="synthetic-job-header"><span id="UC_E102_PP_HDR_NAME_DISPLAY">Lee, Jordan</span>
+      ${state.splitHeader ? "</section>" : ""}<p>Empl ID Empl Record</p><p>10000001 ${state.record}</p><p>Position Number: ${state.position}</p>${state.splitHeader ? "" : "</section>"}
+      ${state.duplicateJob ? "<section><p>Empl ID Empl Record</p><p>10000001 1</p><p>Position Number: 40012346</p></section>" : ""}
       <a href="#position">Position Data</a><a href="#job">Job Data</a><a id="additional" href="#pay">Additional Pay Data</a>
       <p>Transaction ID: ${state.transaction}</p>
       <label>Effective Date: <input id="effective"></label>
@@ -24,6 +25,7 @@ export function installCompensationRecord(state: { rate: string; transaction: st
       date.closest("label")?.replaceWith(readonly);
     });
     save.addEventListener("click", () => {
+      document.body.dataset.submit = "clicked";
       document.body.innerHTML = `Transaction ID P1234567 Workflow Status Submitted Request Status Pending Approval
         Transaction: P1234567, ID: 10000001, Empl Record: ${state.record}`;
     });

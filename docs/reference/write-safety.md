@@ -109,14 +109,21 @@ proof retains the exact effective date, position, rates, PAY/EQU action and comm
 validates every saved or reused receipt against the requested target; a different date or position
 fails with reconciliation guidance and never reports success. Unresolved reservations remain held.
 
-Before preparation, the PayPath probe independently verifies the displayed job and requires
-Transaction ID NEW. Any existing request requires reconciliation. Preparation reads both tabs
-back and binds the displayed name. Save and Submit consumes the retained target once. The commit
-read and independent verifier each parse the matching P-number, employee, record, Submitted status
-and admissible request status from the receipt. A fresh session cannot infer the exact prepared
-target from a receipt number alone; missing retained preparation or an uncertain response stays
-UNKNOWN for operator resolution. Synthetic checks cover these contracts. Live form and receipt
-behavior and operator sign-off remain required.
+The PayPath probe checks one unambiguous job header with the displayed name, EID, record and
+position. Transaction ID NEW identifies only the current form and is indeterminate evidence of
+saved or pending requests. It cannot authorize an initial fence, dry-run preparation, or a second
+click after an operator absence decision. The real driver refuses submission and returns UNKNOWN
+for receipt reads. The pinned legacy `src/systems/ucpath/paypath.ts` verifies the P-number, employee,
+record and status; it contains no independent linked saved-detail read. The existing exact UCPath
+transaction lookup returns status and date alone. Neither proves the saved compensation target.
+
+To enable submission, verify a read-only route that binds the exact transaction number to the
+employee, record, displayed name, position, effective date, old and new hourly rates, PAY/EQU,
+comments and admissible saved status. Verify a complete pending and filed compensation search for
+the employee and record that can positively prove the absence of a prior request. Confirm the
+name-scoped job header structure and control recipes on the live form. Synthetic preparation and
+transaction sequencing exercise the contracts without claiming these live observations. An uncertain
+write stays parked even when the current form shows NEW after the operator selects absence.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any

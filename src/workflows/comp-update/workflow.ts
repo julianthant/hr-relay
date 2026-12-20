@@ -5,7 +5,7 @@ import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js
 import { buildCompensationTransaction } from "./steps/transaction/step.js";
 
 export const compensationWorkflow = defineWorkflow({ id: "comp-update", version: 1, code: "cu", label: "Compensation Update", icon: "ClipboardCheck", category: "operations",
-  summary: "Verify one eligible STDT 3 job, its ten-week history and recent worked hours, then prepare the protected PayPath increase from $18.00 to $18.25. Dry run verifies both tabs without submitting.",
+  summary: "Verify one eligible STDT 3 job, its ten-week history and recent worked hours, for a protected increase from $18.00 to $18.25. Preparation and submission are blocked pending verified PayPath transaction evidence.",
   input: CompensationInput, canonicalInput: CompensationCanonicalInput, requiredWorkbookFields: [], inputSubject: "eid", surface: { shape: "single" },
   enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, role: defineWorkflowRole({ kind: "composition" }),
   scenarios: ["comp-update/eligibility", "comp-update/work-history", "comp-update/transaction"],

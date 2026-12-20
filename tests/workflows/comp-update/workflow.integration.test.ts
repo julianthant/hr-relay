@@ -17,21 +17,23 @@ afterEach(world.cleanup);
 const descriptor = compileWorkflow(compensationWorkflow).descriptor;
 async function setup(options: Parameters<typeof compensationExecutorFixture>[0] = {}) {
   const fixture = compensationExecutorFixture(options);
-  const harness = await world.executorHarness({ descriptor, sessions: sessionFactoryHarness({ ucpath: () => fixture.ucpath, "new-kronos": () => fixture.kronos }) });
+  const harness = await world.executorHarness({ descriptor, stores: fixture.stores, sessions: sessionFactoryHarness({ ucpath: () => fixture.ucpath, "new-kronos": () => fixture.kronos }) });
   const { database, clock, path } = harness.authority;
   const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: harness.deps.stores, authority: database,
     sessions: harness.manager, emitter: harness.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: harness.scheduler, taskDeadlineMs: 60_000,
     operator: "local-operator", log: harness.deps.log });
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
-  const execution = canonicalChildExecution({ ...harness.deps, taskNotes, writeSequencer: sequencer }, database, path, id => id === descriptor.id ? descriptor : undefined);
+  const execution = canonicalChildExecution({ ...harness.deps, taskNotes, writeSequencer: sequencer }, database, path, {
+    resolve: id => id === descriptor.id ? descriptor : undefined, options: { resolveParkedWrites: true },
+  });
   const run = async (dryRun = false) => {
     clock.advanceWall(1);
     const queued = execution.start(descriptor, { emplId: "10000001" }, { dryRun });
     const settled = await execution.execute(queued, world.SIGNAL);
-    return { lifecycle: settled.run?.lifecycle, result: database.authority.runResults.get(queued.envelope.runId),
+    return { run: settled.run, lifecycle: settled.run?.lifecycle, result: database.authority.runResults.get(queued.envelope.runId),
       failures: database.authority.failures.listByRun(queued.envelope.runId), intents: database.authority.writeIntents.listByRun(queued.envelope.runId) };
   };
-  return { ...fixture, run };
+  return { ...fixture, run, execution, database, clock };
 }
 
 it("comp-update/transaction — files one independently verified compensation transaction and reuses its exact receipt", async () => {
@@ -70,9 +72,10 @@ it("prepares both tabs in dry run without any reservation or submit", async () =
   assert.equal(f.events.includes("submit"), false);
 });
 
-it.each(["lost", "missing"] as const)("parks an uncertain post-submit %s outcome and refuses another click", async afterSubmit => {
+it.each(["lost", "missing", "wrong-detail", "verify-wrong-detail"] as const)("parks an uncertain post-submit %s outcome and refuses another click", async afterSubmit => {
   const f = await setup({ afterSubmit }), first = await f.run();
   assert.equal(first.intents[0]?.status, "parked");
+  if (afterSubmit === "verify-wrong-detail") assert.equal(f.events.filter(event => event === "receipt").length, 2);
   await assert.rejects(f.run(), /active-run-exists/u);
   assert.equal(f.events.filter(event => event === "submit").length, 1);
 });
@@ -86,5 +89,32 @@ it.each(["date", "position"] as const)("refuses a different %s after a settled r
   assert.equal(next.lifecycle?.state, "terminal");
   assert.ok(next.failures.some(failure => failure.summary.includes("Reconcile")));
   assert.equal(CompensationResultSchema.safeParse(next.result?.result.value).success, false);
+  assert.equal(f.events.filter(event => event === "submit").length, 1);
+});
+
+
+it("refuses a NEW PayPath page before prepare, fence or submit", async () => {
+  const f = await setup({ initialAbsence: false }), first = await f.run();
+  assert.equal(first.intents.length, 0);
+  assert.ok(first.failures.length);
+  assert.deepEqual(f.events, ["eligibility", "timecard", "probe"]);
+});
+
+it("keeps a lost compensation attempt parked through the actual absent-resolution command and resumed probe", async () => {
+  const f = await setup({ afterSubmit: "lost" }), first = await f.run();
+  const intent = first.intents[0], parked = first.run;
+  assert.ok(intent?.status === "parked" && parked?.lifecycle.state === "parked-write");
+  f.clock.advanceWall(1);
+  const result = f.execution.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+    family: "run", type: "resolve-write-absent", target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
+      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } });
+  assert.equal(result.state, "applied");
+  const resumed = await f.execution.execute(parked, world.SIGNAL);
+  assert.equal(resumed.run?.lifecycle.state, "parked-write");
+  assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+  assert.equal(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+  assert.equal(f.events.filter(event => event === "submit").length, 1);
+  assert.equal(f.events.filter(event => event === "probe").length, 1);
+  await assert.rejects(f.run(), /active-run-exists/u);
   assert.equal(f.events.filter(event => event === "submit").length, 1);
 });
