@@ -204,3 +204,14 @@ export const WRITE_FIXTURE_TASK_IDS = Object.freeze([
 ]);
 
 export const WRITE_FIXTURE_NOW = "2026-08-03T09:00:00.000Z";
+
+export function matchingWriteCommit(readback: boolean) {
+  const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
+  const completion = readback ? WriteFixtureSaveCommit.writeSafety.completion : writeSafety.completion;
+  return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+    writeSafety: {
+      completion: { ...completion, effectIdentity: proof => proof.transactionId },
+      idempotency: { ...writeSafety.idempotency, key: () => WRITE_FIXTURE_KEY, repeat: "forbidden" },
+      matchesRetainedProof: (request, proof) => request.eid === proof.documentNumber,
+    } });
+}

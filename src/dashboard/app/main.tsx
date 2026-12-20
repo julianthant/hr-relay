@@ -7,7 +7,7 @@ const nextTask = () => new Promise<void>(resolve => {
 });
 const stages = [
   () => import("../../models/processing/workbooks/reference-fields.js").then(({ CompareReferenceFields }) => CompareReferenceFields),
-  () => import("../../models/trust/evidence-classification.js").then(({ EvidenceFieldClassificationSchema }) => EvidenceFieldClassificationSchema),
+  () => import("../../models/trust/evidence-field.js").then(({ EvidenceFieldClassificationSchema }) => EvidenceFieldClassificationSchema),
   () => import("../../models/dashboard/run-detail.js").then(({ sectionsForPanelKind }) => sectionsForPanelKind),
   () => import("../client/index.js").then(({ createDashboardClient }) => createDashboardClient),
   () => import("./dashboard-app.js").then(({ DashboardApp }) => DashboardApp),

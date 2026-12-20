@@ -150,3 +150,33 @@ describe("served Logs wiring", () => {
       { runId: RUN, gateId: nodes[index], expectedVersion: index === 0 ? 3 : 5 }); }
   });
 });
+
+it.each(["Sample dashboard is read-only.", "Dashboard environment is unavailable."])("keeps a pending served decision inspectable under %s and restores installed answers", async readOnlyReason => {
+  const { gate, selected, bind, mount } = prepareGate("ONE_CLICK");
+  const sent: DashboardCommandRequest[] = [];
+  const { binding, serve, panel } = bind({
+    executeCommand: async raw => {
+      const request = DashboardCommandRequestSchema.parse(raw);
+      sent.push(request);
+      return CommandResultSchema.parse({ state: "rejected", commandId: request.commandId, code: "policy-refused", message: "Synthetic refusal" });
+    },
+  });
+  await serve();
+  const blocked = { ...binding, scope: { ...binding.scope, readOnlyReason } };
+  const root = await mount(panel(selected, blocked));
+  const approval = () => {
+    const form = document.querySelector('form[aria-label="Is this the right person?"]');
+    assert.ok(form);
+    assert.match(form.textContent ?? "", new RegExp(gate.options[0].displayName));
+    const button = [...form.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === gate.decision?.options[0].label);
+    assert.ok(button);
+    return button;
+  };
+  assert.equal(approval().disabled, true);
+  await act(async () => approval().click());
+  assert.equal(sent.length, 0);
+  await act(async () => root.render(panel(selected)));
+  assert.equal(approval().disabled, false);
+  await act(async () => approval().click());
+  assert.equal(sent.length, 1);
+});

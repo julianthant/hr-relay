@@ -1,3 +1,4 @@
+import { validateConfirmationPublication } from "../../../../models/events/confirmed-operation.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
@@ -6,15 +7,15 @@ import { checkpointRecordKey, type RunCheckpointRecord } from "../../../../model
 import type { BrowserSystemId } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
-import { TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { TransactionOutcomeSchema, type TransactionOutcome, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
-import { requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
+import { parseMatchingProof, requiresI9ReuseProof, type createTransactionProbe } from "./transaction-probe.js";
 import { TRANSACTION_OUTCOME_SCHEMA_HASH } from "./write-commit.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
-type ReuseDeps = Pick<WriteSequencerDependencies, "authority">;
+type ReuseDeps = { readonly authority: Pick<WriteSequencerDependencies["authority"], "authority" | "runLifecycle"> };
 type ReuseServices = Readonly<{
   probe: Pick<ReturnType<typeof createTransactionProbe>, "requireFreshI9ReuseProof" | "requireHistoricalContactPresent">;
   settlement: Pick<ReturnType<typeof createWriteSettlement>, "settleAlreadyPresent">;
@@ -53,7 +54,7 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
       + `but ${commitContract.id} currently requires ${proofSchemaHash.slice(0, 12)}…; refusing to reuse drifted proof`,
     );
   }
-  const proof = completion.proofSchema.parse(stored.value);
+  const proof = parseMatchingProof(input, stored.value, durable);
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
   if (requiresI9ReuseProof(commitContract.id)) await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
@@ -66,6 +67,31 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
     outputValue,
     ...(durable.status === "committed" ? { reusedIntentId: durable.writeIntentId } : {}),
   });
+}
+
+function assertSettlementIdentity(input: CheckpointReplayInput, intent: WriteIntentRecord) {
+  const { stored, commitContract, system, key, keyDigest, context } = input;
+  if (intent.taskId !== commitContract.id || intent.system !== system || intent.idempotencyKey !== key
+    || intent.idempotencyKeyDigest !== keyDigest || stored.nodeId !== context.node.id) {
+    throw new Error("Transaction checkpoint publication identity changed");
+  }
+}
+
+function checkPublication(deps: ReuseDeps, stored: RunCheckpointRecord, intent: WriteIntentRecord, disposition: TransactionOutcome["disposition"]) {
+  const link = stored.output.reusedWrite;
+  if (intent.status !== "committed") {
+    if (disposition !== "already-present" || link !== undefined) throw new Error("Missing committed write publication");
+    return;
+  }
+  const publication = validateConfirmationPublication(intent, deps.authority.authority.writeIntents.getPublication(intent.writeIntentId));
+  if (disposition === "committed") {
+    if (canonicalJsonStringify(publication.checkpoint) !== canonicalJsonStringify(stored)) {
+      throw new Error("Transaction checkpoint disagrees with its confirmation publication");
+    }
+  } else if (link?.writeIntentId !== intent.writeIntentId || link.publicationEventId !== publication.timeline.eventId
+    || stored.runId === intent.runId && stored.nodeId === publication.checkpoint.nodeId) {
+    throw new Error("Reused write publication changed");
+  }
 }
 
 function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput): WriteIntentRecord {
@@ -104,6 +130,7 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
       + "consequence of new facts",
     );
   }
+  assertSettlementIdentity(input, durable);
   return durable;
 }
 
@@ -125,10 +152,10 @@ function assertNoCheckpointDrift(
 
 function replayCheckpoint(
   deps: ReuseDeps,
-  context: WriteSequencerContext,
-  commitContract: AnyCommitTaskContract,
-  stored: RunCheckpointRecord,
+  input: CheckpointReplayInput,
+  intent: WriteIntentRecord,
 ): unknown {
+  const { context, commitContract, stored } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
   const outcome = TransactionOutcomeSchema.parse(stored.output.value);
   const completion = commitContract.writeSafety.completion;
@@ -141,8 +168,12 @@ function replayCheckpoint(
   if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-output", id: checkpointRecordKey(stored) }, stored, outcome.output.schemaHash, deriveSchemaHash(commitContract.output, "output")) ?? outcome.output.schemaHash) !== deriveSchemaHash(commitContract.output, "output")) {
     throw new Error(`transaction node "${context.node.id}" stored output is bound to a different output schema; refusing to replay`);
   }
-  const proof = completion.proofSchema.parse(outcome.proof.value);
+  const proof = parseMatchingProof(input, outcome.proof.value, intent);
   const output = commitContract.output.parse(outcome.output.value);
+  checkPublication(deps, stored, intent, outcome.disposition);
+  if (canonicalJsonStringify(output) !== canonicalJsonStringify(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])))) {
+    throw new Error(`${commitContract.id} checkpoint output disagrees with the retained proof`);
+  }
   return {
     disposition: outcome.disposition,
     proofSource: outcome.proofSource,
@@ -151,16 +182,25 @@ function replayCheckpoint(
   };
 }
 
+export function validateSettledCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput): void {
+  const { stored, envelope } = input;
+  if (stored.workflowId !== envelope.workflow || stored.itemId !== envelope.itemId || stored.attempt !== envelope.attempt) {
+    throw new Error("Reference review publication owner changed");
+  }
+  replayCheckpoint(deps, input, intentMatchingCheckpoint(deps, input));
+}
+
 async function replaySettledCheckpoint(deps: ReuseDeps, services: ReuseServices, input: CheckpointReplayInput): Promise<unknown> {
   const { context, commitContract, commitInput, envelope, stored } = input;
   const intent = intentMatchingCheckpoint(deps, input);
+  const replay = replayCheckpoint(deps, input, intent);
   if (stored.runId !== envelope.runId && requiresI9ReuseProof(commitContract.id)) {
     await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable: intent });
   }
   if (stored.runId !== envelope.runId && envelope.continuation === undefined && envelope.retryOf === undefined) {
     await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable: intent });
   }
-  return replayCheckpoint(deps, context, commitContract, stored);
+  return replay;
 }
 
 export function createSettledWriteReuse(deps: ReuseDeps, services: ReuseServices) {

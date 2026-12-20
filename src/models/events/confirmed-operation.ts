@@ -70,7 +70,11 @@ export function confirmationPublicationFromRow(intent: WriteIntentRecord, json: 
     if (json !== null) throw new Error("unconfirmed-write-publication-forbidden");
     return undefined;
   }
-  const publication = ConfirmationPublicationSchema.parse(JSON.parse(z.string().parse(json)));
+  return validateConfirmationPublication(intent, JSON.parse(z.string().parse(json)));
+}
+
+export function validateConfirmationPublication(intent: Extract<WriteIntentRecord, { status: "committed" }>, value: unknown): ConfirmationPublication {
+  const publication = ConfirmationPublicationSchema.parse(value);
   const facts = publication.ledger;
   for (const [actual,expected] of [[facts.writeIntentId,intent.writeIntentId],[facts.intentGeneration,intent.generation],
     [facts.runId,intent.runId],[facts.workflowId,intent.workflowId],[facts.itemId,intent.itemId],[facts.attempt,intent.runAttempt],

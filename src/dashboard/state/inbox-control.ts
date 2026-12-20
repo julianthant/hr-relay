@@ -47,7 +47,7 @@ function refreshReplacement({ live, request }: InboxSession, owner: DashboardCom
 }
 
 export async function controlNotice(session: InboxSession, id: string, action: InboxAction): Promise<boolean> {
-  if (!usableInbox(session)) return false;
+  if (!usableInbox(session) || session.live.current.binding.scope.readOnlyReason !== undefined) return false;
   const { binding: owner, rows } = session.live.current;
   const row = rows?.find(row => row.notificationId === id);
   if (row?.kind !== "notification" || row.actorId !== session.request.scope.actorId) {
@@ -70,7 +70,7 @@ export async function controlNotice(session: InboxSession, id: string, action: I
 
 export async function readAllNotices(session: InboxSession): Promise<void> {
   const { request: { client, scope }, live } = session;
-  if (!usableInbox(session) || client.notificationCollection === undefined) return;
+  if (!usableInbox(session) || scope.readOnlyReason !== undefined || client.notificationCollection === undefined) return;
   const owner = live.current.binding;
   if (heldAttempt(session) !== undefined) {
     session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));

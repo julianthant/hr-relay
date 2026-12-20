@@ -344,6 +344,11 @@ until the operator selects one. Fresh Onboarding uses saved rows and one common 
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)
 owns entry admission, partial refusals and independent run creation.
 
+The Start run text editor links a refusal to the field and marks it invalid until the entry is
+corrected or removed. Employee ID and Kuali document number guidance comes from the declared
+entry pattern. In a mixed list, the preview marks each refused identifier row and keeps the other
+rows visible. A date refusal stays with the date field.
+
 The Add spreadsheet menu focuses its search field on keyboard opening. ArrowDown moves into results.
 ArrowUp from the first result returns to search. Unavailable results remain in arrow-key order
 so their explanations can be read. Worksheet menus also return to search from their first result.
@@ -467,6 +472,8 @@ The mounted inbox reads the canonical notification snapshot and resolves targets
 ## Sessions and workers
 
 The read-only sample shows retained session cards with worker actions and idle refreshes unavailable. Workflow selection stays local while navigating through Settings and the queue. Sample keyboard, appearance, General and Account changes are unavailable with a read-only explanation. Account and connection controls, credential editors, and native path selection require a confirmed installed environment. A failed environment read leaves these controls unavailable until Retry succeeds.
+
+Queue and Logs expose the retained runs and decision details in a sample. Run commands and decision answers are unavailable until the environment is confirmed installed. Opening related runs, searching, filtering and opening Start or Rerun for review remain available. Start and Rerun launch and readiness preparation require a confirmed installed environment, including when readiness or a plan is already available. Notifications can open a linked run without marking it read, and their read and clear commands are unavailable. Assistant History opens saved conversations without saving the selection. New chats, changes to saved chats and sending are unavailable. The unavailable environment state uses its own notice.
 
 `SessionPanel` mounts `SessionsView` with the served day and `createSessionPreviewPort`; a harness may replace both through `sessionsHarness`.
 Catalog IDs resolve worker labels. Unknown worker workflows throw. Loading, unavailable, ready

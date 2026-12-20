@@ -169,7 +169,14 @@ test("Person Lookup: Rerun starts one new run, a second press while pending send
   started.release();
   await dashboard.expectOneToast({ title: "Rerun queued", line: "Person Lookup" });
   expect(started.sent(), "a second press while pending sent a second command").toBe(1);
-  expect(appliedRunIds(await started.result()).filter(id => id !== runId)).toHaveLength(1);
+  const queued = appliedRunIds(await started.result()).filter(id => id !== runId);
+  expect(queued).toHaveLength(1);
+  await expect(page.getByText("No run open")).toBeVisible();
+  const [created] = queued;
+  if (created === undefined) throw new Error("the Rerun queued no run");
+  const detail = RunDetailWireSchema.parse(await request(`/api/v1/runs/${created}`));
+  expect(detail).toMatchObject({ runId: created, header: { runId: created, workflowId: PERSON_LOOKUP_SCRIPT.module.descriptor.id, status: "queued" } });
+  expect(started.sent()).toBe(1);
 });
 
 test("Work-Study: Rerun after a failed step opens the dialog and writes once", async ({ dashboard, seeded, page, failures }) => {
