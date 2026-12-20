@@ -8,6 +8,7 @@ import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import type { DashboardEnvironment } from "../../../src/models/dashboard/environment.js";
 import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
+import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/served-fixtures/fixture-bff.js";
@@ -58,7 +59,7 @@ async function mount(environment: () => Promise<DashboardEnvironment>, history?:
     serveReadyNotificationStatus(input.rows);
     input.onState({ state: "live" });
     return streamingRunPanel(input, fixture);
-  }, notificationTarget: async () => ({ kind: "run" as const, runId: FIXTURE_IDS.runningRun, day: FIXTURE_DAY_WIRE.day }) };
+  }, notificationTarget: async () => ({ kind: "run" as const, runId: RunIdSchema.parse(FIXTURE_IDS.runningRun), day: FIXTURE_DAY_WIRE.day }) };
   window.history.replaceState(null, "", `?day=${FIXTURE_DAY_WIRE.day}`);
   await mounted.mountSurface(client, createElement(EnvironmentLabel, null, createElement(DashboardApp, { workflowComposition: served => {
     const composition = servedLogsComposition(served);
