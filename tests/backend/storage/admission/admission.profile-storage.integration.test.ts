@@ -94,7 +94,8 @@ for (const boundary of ["before-admission", "before-commit"] as const)
       assert.ok(before);
       const slotWrite = () => db.authority.workerSlots.setPaused({ workerId: member.workerId, paused: true, now: at });
       if (boundary === "before-admission") {
-        f.busy(); assert.equal(f.session.settlement.beginErasure(active.token, { at }).state, "cancelling");
+        f.busy();
+        assert.equal(f.session.settlement.beginErasure(active.token, { at }).state, "cancelling");
         assert.throws(slotWrite, /profile-storage-claim-generation-changed/u);
       } else {
         assert.throws(() => db.withAuthorityTransaction(() => { slotWrite(); f.registry.advanceSession(null); }), /profile-registry-observation-changed/u);
@@ -218,7 +219,8 @@ it("binds real pending logout snapshots to the exact native operation and refuse
   const f = await fixture();
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.ok(active.state === "active"); f.busy();
-    const result = f.session.settlement.beginErasure(active.token, { at: "2026-09-06T12:01:00.000Z" }); assert.ok(result.state === "cancelling" && result.operationId !== undefined);
+    const result = f.session.settlement.beginErasure(active.token, { at: "2026-09-06T12:01:00.000Z" });
+    assert.ok(result.state === "cancelling" && result.operationId !== undefined);
     const operationId = result.operationId;
     assert.throws(() => Reflect.apply(f.machine.profiles.admitProfileSettlement.bind(f.machine), f.machine, [{ operationId }]), /Invalid input: expected string/u);
     const child = f.machine.profiles.admitProfileSettlement(operationId);

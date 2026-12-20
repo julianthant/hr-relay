@@ -170,6 +170,10 @@ type DeletionRegistry = Readonly<{
   publish(): void;
 }>;
 
+function publishDeletionControl(path: string, value: unknown, current: () => void): void {
+  current();
+  if (!same(json(path), value)) write(path, value);
+}
 function readDeletionPlan(journal: string, stopped: boolean | "login"): DeletionPlan {
   if (stopped !== "login") return stopped ? StoppedAccountDeletionSchema.parse(json(journal)) : AccountDeletionSchema.parse(json(journal));
   const result = LoginDeletionSchema.safeParse(json(journal));
@@ -219,10 +223,9 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
     removeExactPath(path, expected, true, "account-deletion-credential-changed"); fsyncPath(dirname(path));
     plan = { ...plan, credentialCursor: plan.credentialCursor + 1, pending: false }; write(journal, plan);
   }
-  const publish = (path: string, value: unknown) => { current(); if (!same(json(path), value)) write(path, value); };
-  if ("verifiers" in plan) publish(join(location.stateRoot, "machine", "profile-verifiers.json"), plan.verifiers);
-  publish(files.browsers, plan.browsers);
-  publish(files.registry, plan.document);
+  if ("verifiers" in plan) publishDeletionControl(join(location.stateRoot, "machine", "profile-verifiers.json"), plan.verifiers, current);
+  publishDeletionControl(files.browsers, plan.browsers, current);
+  publishDeletionControl(files.registry, plan.document, current);
   current(); registry.publish();
   current(); unlinkSync(journal); fsyncPath(dirname(journal));
 }
@@ -233,7 +236,6 @@ function settleDeletionKey(plan: DeletionPlan) {
     credentialKeyCustody.assertAbsent({ installationId, profileId, keyId });
   } else credentialKeyCustody.delete(plan.head.key);
 }
-
 function checkLoginDeletion(location: Location, plan: z.infer<typeof LoginDeletionSchema>, files: ReturnType<typeof paths>, journal: string) {
   if (lstatSync(join(location.stateRoot, "machine", "credential-operations", plan.profileId + ".json"), { throwIfNoEntry: false })
     || lstatSync(files.head, { throwIfNoEntry: false }) && !same(json(files.head), plan.head)) throw new Error("account-deletion-credentials-changed");
@@ -243,7 +245,6 @@ function checkLoginDeletion(location: Location, plan: z.infer<typeof LoginDeleti
     ? { cursor: plan.cursor + 1 } : { credentialCursor: plan.credentialCursor + 1 }) } : { ...plan, pending: true };
   if (plan.credentialCursor === 2 || !read(stage).bytes.equals(Buffer.from(canonicalJsonStringify(next)))) throw new Error("account-deletion-stage-changed");
 }
-
 function checkDeletionControls(files: ReturnType<typeof paths>, plan: DeletionPlan) {
   const steps: [string, unknown, unknown][] = [[files.browsers, plan.priorBrowsers, plan.browsers], [files.registry, plan.priorDocument, plan.document]];
   if ("verifiers" in plan) steps.unshift([join(dirname(files.registry), "profile-verifiers.json"), plan.priorVerifiers, plan.verifiers]);

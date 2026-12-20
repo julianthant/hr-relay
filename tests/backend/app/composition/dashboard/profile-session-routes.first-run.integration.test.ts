@@ -72,7 +72,12 @@ it("opens a blank workspace directly and runs local preflight once without ident
     assert.equal(profiles[0]?.registration.workspace, true);
     assert.deepEqual(f.machine.machine.readProfileOperations(), []);
     for (const file of ["profile-verifiers.json", "profile-pepper"]) assert.equal(existsSync(join(f.machine.stateRoot, "machine", file)), false);
-  } finally { await runtime?.stop(); start.mockRestore(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
+  } finally {
+    await runtime?.stop();
+    start.mockRestore();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
 });
 
 it("serves the original local startup report at Finish and replays it without checks or remote connection calls", async () => {

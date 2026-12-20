@@ -13,7 +13,14 @@ import { readPrivateFile } from "../../configuration/credential-safe-file.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
 import { atomicJson, controlUpgradeFile, DigestSchema, fail, privateDirectory, privateFile, readProfileEvidence, readStrict } from "./control-files.js";
 import type { InstallationLocator } from "./locator-records.js";
-import { ProfileContinuitySchema, StoppedRegistryV5Schema, StoppedOperationV5Schema, ProfileVerifierDocumentSchema, type StoppedProfileRegistryDocumentV3, type StoppedProfileRegistryDocumentV4 } from "./profile-control-formats.js";
+import {
+  ProfileContinuitySchema,
+  StoppedRegistryV5Schema,
+  StoppedOperationV5Schema,
+  ProfileVerifierDocumentSchema,
+  type StoppedProfileRegistryDocumentV3,
+  type StoppedProfileRegistryDocumentV4
+} from "./profile-control-formats.js";
 import { SqliteCompanionSuffixSchema } from "../../../../models/storage/storage-status.js";
 
 import { fsyncPath, replacePrivateFile, writePrivateStage } from "../../private-path.js";
@@ -249,11 +256,17 @@ function publication(paths: Files, before: Backup, after: ReturnType<typeof conv
   operations.forEach((row, index) => replace(join(paths.machine, "operations", `${row.operationId}.json`), row, before.operations[index], after.operations[index]));
   replace(paths.registry, readStrict(paths.registry, z.union([StoppedRegistryV5Schema, ProfileRegistryDocumentSchema])), before.document, after.document);
   replace(paths.witness, readStrict(paths.witness, ProfileContinuitySchema), before.witness, after.witness);
-  step(!!lstatMaybe(paths.seal), () => { renameSync(paths.pepper, paths.seal); fsyncPath(paths.machine); });
+  step(!!lstatMaybe(paths.seal), () => {
+    renameSync(paths.pepper, paths.seal);
+    fsyncPath(paths.machine);
+  });
   const present = !!lstatMaybe(paths.verifier);
   if (present && (!same(controlUpgradeFile(paths.verifier), before.verifierFile)
     || !same(readStrict(paths.verifier, ProfileVerifierDocumentSchema), before.verifiers))) fail("profile-login-upgrade-verifier-changed");
-  step(!present, () => { unlinkSync(paths.verifier); fsyncPath(paths.machine); });
+  step(!present, () => {
+    unlinkSync(paths.verifier);
+    fsyncPath(paths.machine);
+  });
   replace(paths.marker, readStrict(paths.marker, z.unknown()), { schemaVersion: 10 }, { schemaVersion: 11 });
   return pending;
 }

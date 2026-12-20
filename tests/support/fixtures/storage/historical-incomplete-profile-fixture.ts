@@ -141,7 +141,8 @@ async function closedSignup() {
   const { session } = historicalPorts({ admission: machine, machineRoot: machine.stateRoot, clock: systemClock });
   const fields = { ...historicalIncompleteProfileFields, createdAt: new Date().toISOString() };
   const signup = { firstName: fields.firstName, lastName: fields.lastName, createdAt: fields.createdAt, ucpathUsername: fields.email, ucpathPassword: fields.password };
-  const draft = session.signUp(signup); if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
+  const draft = session.signUp(signup);
+  if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
   const stateRoot = machine.stateRoot, profileRoot = join(stateRoot, "profiles", draft.profileId), machineRoot = join(stateRoot, "machine");
   const operationPath = join(machineRoot, "operations", `${draft.operationId}.json`), registryPath = join(machineRoot, "profiles.json"), verifierPath = join(machineRoot, "profile-verifiers.json");
   const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
@@ -158,7 +159,10 @@ async function closedSignup() {
   const nativeKey = FakeKeyringEntry.snapshot().find(([storedAccount]) => storedAccount === `Relay:${account}`);
   assert.ok(nativeKey); const secret = nativeKey[1], key = Buffer.from(secret, "base64");
   assert.equal(key.length, 32); assert.equal(createHash("sha256").update(key).digest("hex"), head.key.keyDigest);
-  admission.release(); await session.closeOnboarding(); session.close(); machine.release();
+  admission.release();
+  await session.closeOnboarding();
+  session.close();
+  machine.release();
   assertClosedWorkspace(root);
   return { root, lifetime, fields, draft, stateRoot, profileRoot, machineRoot, operationPath, registryPath, verifierPath,
     operation, original, installationId, keyPath, head, secret, key, entry, processLockRoot };

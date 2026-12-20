@@ -45,7 +45,11 @@ export function createSessionContext(input: {
   const storageAdmissions = new Map<string, { ordinary?: RuntimeAdmission; settlement?: RuntimeAdmission }>();
   const authoritySnapshots = new WeakSet<ProfileAuthoritySnapshot>();
   const commitHolds = new Set<string>();
-  const ctx = { input, admission, machineRoot, registry, sessions, onboardingSessions, completedOnboarding, storageAdmissions, authoritySnapshots, commitHolds, get onboarding(): ReturnType<typeof createProfileOnboarding> { return onboarding; } };
+  const ctx = {
+    input, admission, machineRoot, registry, sessions, onboardingSessions, completedOnboarding,
+    storageAdmissions, authoritySnapshots, commitHolds,
+    get onboarding(): ReturnType<typeof createProfileOnboarding> { return onboarding; },
+  };
   const onboarding = wireOnboarding(ctx);
   return ctx;
 }

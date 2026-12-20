@@ -69,7 +69,8 @@ for (const input of [
     assert.equal(f.context.database.authority.notifications.listByActor("local-operator").length > 0, true, "the race write must land");
     assert.equal(f.context.database.authority.workerSlots.active(input.workflowId).length, 1);
     const runs = f.context.database.authority.runs.listByWorkflow(input.workflowId);
-    assert.equal(runs.length, 1); assert.equal(runs[0]?.lifecycle.state, "queued");
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]?.lifecycle.state, "queued");
     assert.ok(result.affectedTargets.some(target => target.family === "run" && target.runId === runs[0]?.envelope.runId));
     const replay = CommandResultSchema.parse(await (await f.post("commands", command)).json());
     assert.equal(replay.state, "already-applied");
@@ -135,7 +136,8 @@ it("lists one supervisor fault for each worker startup that failed after its Sta
     assert.deepEqual(faults.map(fault => fault.causes[0]?.name), ["RunWorkerStartupError", "RunWorkerStartupError"]);
     assert.equal(new Set(faults.map(fault => fault.correlationId)).size, 2);
     const runs = f.context.database.authority.runs.listByWorkflow(input.workflowId);
-    assert.equal(runs.length, 1); assert.equal(runs[0]?.lifecycle.state, "queued");
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]?.lifecycle.state, "queued");
   } finally { await f.close(); }
 });
 

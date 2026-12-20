@@ -19,7 +19,9 @@ it("keeps the installation and format immutable even for malformed runtime patch
     // @ts-expect-error immutable identity is not a registry patch
     installationId: "0194a462-08fb-7eb8-9a82-7bd1fdaf9ab6", schemaVersion: 2, revision: 500,
   });
-  assert.equal(next.installationId, installationId); assert.equal(next.schemaVersion, 6); assert.equal(next.revision, 1);
+  assert.equal(next.installationId, installationId);
+  assert.equal(next.schemaVersion, 6);
+  assert.equal(next.revision, 1);
 });
 
 it("refuses revision exhaustion before returning a successor", () => {

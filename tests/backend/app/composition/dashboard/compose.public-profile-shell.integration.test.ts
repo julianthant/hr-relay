@@ -445,7 +445,8 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
     const reconnect = await subscribe(); assert.equal(reconnect.status, 401);
     assert.deepEqual(await reconnect.json(), { state: "refused", code: "PROFILE_SESSION_STALE" });
     release.resolve();
-    const result = await logout; assert.equal(result.status, 409);
+    const result = await logout;
+    assert.equal(result.status, 409);
     assert.deepEqual(await result.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
     const replay = await fetch(`${base}/api/v1/profile/delete-account`, { method: "POST", headers: { "x-relay-session": credential, origin: base, "content-type": "application/json" },
       body: JSON.stringify({ confirmed: true, expectedProfileId: profileBinding.profileId, expectedEpoch: epoch }) });

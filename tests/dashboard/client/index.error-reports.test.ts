@@ -373,8 +373,14 @@ describe("handled dashboard failure reports", () => {
       return Response.json({ state: "refused", code: "PROFILE_SESSION_STALE" }, { status: 401 });
     } });
     await client.readProfileSession();
-    if (phase === "signed-out") { state = { state: "signed-out" }; await client.readProfileSession(); }
-    if (phase === "erase") { state = { state: "signed-out" }; await client.deleteProfileAccount({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch }); }
+    if (phase === "signed-out") {
+      state = { state: "signed-out" };
+      await client.readProfileSession();
+    }
+    if (phase === "erase") {
+      state = { state: "signed-out" };
+      await client.deleteProfileAccount({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch });
+    }
     await assert.rejects(client.editableSettings());
     await client.reportError({ reportId: crypto.randomUUID(), clientId: crypto.randomUUID(), release: "dashboard",
       route: "/", surface: "app", code: "DASHBOARD_UNHANDLED_ERROR", message: "Synthetic page failure" });

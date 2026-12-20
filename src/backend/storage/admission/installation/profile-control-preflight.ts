@@ -16,12 +16,28 @@ import { preflightFlatStartClean } from "./flat-start-clean.js";
 import { assertLoginUpgradeCustody, hasLocalAdmission } from "./lease-custody.js";
 import { rawLocator, type InstallationLocator } from "./locator-records.js";
 import {
-  LegacyInventoryOperationSchema, ProfileVerifierDocumentSchema, StoppedOperationV5Schema, StoppedLogicalProfileContinuitySchema, StoppedRegistryV5Schema, ProfileContinuitySchema, StoppedProfileContinuitySchema, StoppedProfileOperationSchema,
+  LegacyInventoryOperationSchema,
+  ProfileVerifierDocumentSchema,
+  StoppedOperationV5Schema,
+  StoppedLogicalProfileContinuitySchema,
+  StoppedRegistryV5Schema,
+  ProfileContinuitySchema,
+  StoppedProfileContinuitySchema,
+  StoppedProfileOperationSchema,
   StoppedProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentV3Schema, StoppedProfileRegistryDocumentV4Schema,
   StoppedRestoreProfileContinuitySchema, securityKeyOnlyOperation, securityKeyOnlyRegistry, seededTimekeeperInitials,
 } from "./profile-control-formats.js";
 import { prepareIncompleteProfileDraft } from "./profile-draft.js";
-import { publishStoppedLogin, assertLoginMembership, registryWithoutLogin, assertBrowserFormats, assertProfileOperationFormats, ProfilePublicationSchema, profileRegistryWitness, stoppedPublicationSource } from "./profile-registry-evidence.js";
+import {
+  publishStoppedLogin,
+  assertLoginMembership,
+  registryWithoutLogin,
+  assertBrowserFormats,
+  assertProfileOperationFormats,
+  ProfilePublicationSchema,
+  profileRegistryWitness,
+  stoppedPublicationSource
+} from "./profile-registry-evidence.js";
 
 function upgradeRestoreControl(control: string, locator: InstallationLocator): void {
   if (hasLocalAdmission(control)) fail("restore-control-upgrade-admission-busy");
@@ -162,8 +178,10 @@ function recoverLoginControl(paths: ProfileControlPaths, recovery: Recovery, sto
   const exists = (name: string) => !!lstatMaybe(join(control, name));
   const pending = ["journal.json", "account-deletion.json", "profile-publication.json"].filter(exists);
   if (pending.length === 0) return false;
-  assertNoSymlinkComponents(control); privateDirectory(control);
-  assertNoSymlinkComponents(machine); privateDirectory(machine);
+  assertNoSymlinkComponents(control);
+  privateDirectory(control);
+  assertNoSymlinkComponents(machine);
+  privateDirectory(machine);
   if (pending.length !== 1 || ["login-removal.json", "device-recertification.json", "profile-control-upgrade.json",
     "browser-root-upgrade.json", "restore-control-upgrade.json", "registry-initials-upgrade.json", "security-key-only-upgrade.json"].some(exists)) {
     fail("profile-login-upgrade-conflicting-journals");

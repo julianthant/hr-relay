@@ -55,7 +55,8 @@ async function installation(email: string = BOUND_FIXTURE_SIGN_IN.email) {
     const pending = runtime.storage.settlement.beginErasure(active.token, { at: systemClock.now().toISOString() });
     if (pending.state !== "cancelling" || pending.operationId === undefined) throw new Error("actual logout required");
     await runtime.logout.awaitClosurePreparation(active.profileId);
-    assert.equal(runtime.storage.settlement.resumeLogout(pending.operationId).state, "signed-out"); return pending.operationId;
+    assert.equal(runtime.storage.settlement.resumeLogout(pending.operationId).state, "signed-out");
+    return pending.operationId;
   }
   async function retainBackup(active: Awaited<ReturnType<typeof signUp>>) {
     const context = runtime.storage.selectedContext(active.token), directory = join(machine.stateRoot, "profiles", active.profileId, "backups", "authority");
@@ -200,7 +201,8 @@ it("deletes only the confirmed logged-out account, including native key and loca
     assert.deepEqual(fixedLayoutEntries(f.otherRoot), other);
     assert.deepEqual(f.machine.readProfileRegistry().profiles.map(row => row.profileId), []);
     assert.equal(f.runtime.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() }).state, "refused");
-    await f.restart(); assert.deepEqual(f.machine.readProfileRegistry().profiles.map(row => row.profileId), []);
+    await f.restart();
+    assert.deepEqual(f.machine.readProfileRegistry().profiles.map(row => row.profileId), []);
   } finally { await f.close(); }
 });
 
@@ -212,8 +214,10 @@ for (const change of ["none", "unknown-member"] as const) it(`resumes interrupte
     return original(path);
   }); syncBuiltinESMExports();
   try {
-    assert.throws(() => f.runtime.storage.settlement.deleteLoggedOutAccount(f.operationId)); assert.equal(stopped, true);
-    spy.mockRestore(); syncBuiltinESMExports();
+    assert.throws(() => f.runtime.storage.settlement.deleteLoggedOutAccount(f.operationId));
+    assert.equal(stopped, true);
+    spy.mockRestore();
+    syncBuiltinESMExports();
     const journal = join(f.workspace, ".tracker", "control", "account-deletion.json");
     const plan = AccountDeletionSchema.parse(JSON.parse(readFileSync(journal, "utf8"))); assert.equal(plan.pending, true);
     assert.throws(() => f.machine.readProfileRegistry(), /account-deletion-pending/u);
@@ -225,7 +229,11 @@ for (const change of ["none", "unknown-member"] as const) it(`resumes interrupte
       await f.restart(); assert.equal(existsSync(journal), false); assert.equal(existsSync(f.root), false);
       assert.deepEqual(f.machine.readProfileRegistry().profiles.map(row => row.profileId), []);
     }
-  } finally { spy.mockRestore(); syncBuiltinESMExports(); await f.close(); }
+  } finally {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+    await f.close();
+  }
 });
 
 async function routeFixture() {
@@ -380,7 +388,8 @@ it.each(["captured", "changed"] as const)("checks the %s marker 10 verifier befo
   syncBuiltinESMExports();
   try {
     assert.throws(() => f.runtime.storage.settlement.deleteLoggedOutAccount(f.operationId));
-    spy.mockRestore(); syncBuiltinESMExports();
+    spy.mockRestore();
+    syncBuiltinESMExports();
     const journal = join(f.workspace, ".tracker", "control", "account-deletion.json");
     const plan = AccountDeletionSchema.parse(JSON.parse(readFileSync(journal, "utf8")));
     const root = f.machine.stateRoot, verifier = join(root, "machine", "profile-verifiers.json");
@@ -407,5 +416,9 @@ it.each(["captured", "changed"] as const)("checks the %s marker 10 verifier befo
     assert.deepEqual(f.machine.readProfileRegistry(), plan.document);
     await f.restart();
     assert.deepEqual(f.machine.readProfileRegistry(), plan.document);
-  } finally { spy.mockRestore(); syncBuiltinESMExports(); await f.close(); }
+  } finally {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+    await f.close();
+  }
 });

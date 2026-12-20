@@ -12,7 +12,16 @@ import { equalLocator, rawLocator, type InstallationLocator } from "./locator-re
 import { finishAccountDeletion } from "./profile-account-deletion.js";
 import { prepareIncompleteProfileDraft, prepareUnpublishedDraftAbort } from "./profile-draft.js";
 import { assertOnboardingFinishPublicationDocument } from "./profile-onboarding-finish.js";
-import { assertConvertibleSetup, assertLoginMembership, stoppedOperations, StoppedPublicationSchema, stoppedPublicationSource, ProfilePublicationSchema, profileOperationInventory, readProfilePublicationSource } from "./profile-registry-evidence.js";
+import {
+  assertConvertibleSetup,
+  assertLoginMembership,
+  stoppedOperations,
+  StoppedPublicationSchema,
+  stoppedPublicationSource,
+  ProfilePublicationSchema,
+  profileOperationInventory,
+  readProfilePublicationSource
+} from "./profile-registry-evidence.js";
 import { prepareProfileRegistryPublication } from "./registry-publication.js";
 import { BROWSER_ROOTS_STAGE } from "./registry-file-witness.js";
 import { ProfileVerifierDocumentSchema } from "../../stopped-login-formats.js";

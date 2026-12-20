@@ -20,7 +20,8 @@ import { DigestSchema, fail, privateDirectory, readProfileEvidence } from "./con
 import { assertControlUpgradeBackupRow, controlUpgradeFile, retainedControlUpgradeEntry, sameControlUpgradeFile } from "./control-upgrade-files.js";
 import type { StoppedControlUpgradeReceipt } from "./control-upgrade-receipt.js";
 import type { InstallationLocator } from "./locator-records.js";
-import { LegacyInventoryOperationSchema, StoppedProfileOperationSchema, ProfileContinuitySchema, StoppedProfileContinuitySchema, StoppedProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentV3Schema,
+import { LegacyInventoryOperationSchema, StoppedProfileOperationSchema, ProfileContinuitySchema, StoppedProfileContinuitySchema,
+  StoppedProfileRegistryDocumentSchema, StoppedProfileRegistryDocumentV3Schema,
   securityKeyOnlyRegistry, seededTimekeeperInitials } from "./profile-control-formats.js";
 import { profileOperationInventory, profileRegistryWitness } from "./profile-registry-evidence.js";
 

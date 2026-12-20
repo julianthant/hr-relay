@@ -43,7 +43,10 @@ function readLogoutReceipt(marker: string) {
     .parse(JSON.parse(fs.readFileSync(marker, "utf8")));
 }
 
-async function replayLogoutSettlement({ scenario, profileId, operations, path, controller, readOperation, operationPath, retainedRegistry, machine, runtime }: LogoutRetentionWorld, receipt: ReturnType<typeof readLogoutReceipt>) {
+async function replayLogoutSettlement(
+  { scenario, profileId, operations, path, controller, readOperation, operationPath, retainedRegistry, machine, runtime }: LogoutRetentionWorld,
+  receipt: ReturnType<typeof readLogoutReceipt>,
+) {
   let settled = receipt.settlement;
   if (fs.readdirSync(operations).some(name => name.endsWith(".json"))) {
     const operation = readOperation(); assert.equal(operation.operationId, receipt.operationId);

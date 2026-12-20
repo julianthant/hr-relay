@@ -88,7 +88,8 @@ for (const partial of [false, true]) it(`continues a captured predecessor deleti
     return unlink(path);
   }); syncBuiltinESMExports();
   try {
-    assert.throws(() => f.runtime.storage.settlement.deleteLoggedOutAccount(f.target.operationId)); assert.ok(boundary);
+    assert.throws(() => f.runtime.storage.settlement.deleteLoggedOutAccount(f.target.operationId));
+    assert.ok(boundary);
     spy.mockRestore(); syncBuiltinESMExports();
     const captured = AccountDeletionSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
     assert.equal(captured.pending, true); assert.equal(captured.cursor, 0); assert.equal(existsSync(boundary), !partial);

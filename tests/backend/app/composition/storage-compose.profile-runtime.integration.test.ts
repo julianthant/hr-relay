@@ -89,7 +89,8 @@ it("issues a genuine tuple through real profile composition, refuses open-contex
   const runtime = composeHistoricalRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock, hostFacts: { primaryDisplay: null } });
   try {
 
-    const active = await finishProfileOnboarding(runtime.storage.session, runtime.historical.signUp(withFixtureUcpath(fields))); assert.equal(active.state, "active");
+    const active = await finishProfileOnboarding(runtime.storage.session, runtime.historical.signUp(withFixtureUcpath(fields)));
+    assert.equal(active.state, "active");
     if (active.state !== "active") throw new Error("synthetic signup refused");
     const seed = machine.profiles.admitProfile(active.profileId);
     const credentialPath = join(seed.stateRoot, "credentials", "chatgpt-account.json");
@@ -123,7 +124,8 @@ it("issues a genuine tuple through real profile composition, refuses open-contex
     await runtime.logout.drainForLogout(active.token);
     const logout = runtime.storage.settlement.beginErasure(active.token, { at: clock.now().toISOString() });
     assert.equal(logout.state, "cancelling");
-    const operation = runtime.storage.settlement.logoutOperations()[0]; assert.ok(operation);
+    const operation = runtime.storage.settlement.logoutOperations()[0];
+    assert.ok(operation);
     assert.equal((await runtime.storage.session.readCurrentAuthority(active.token)).state, "refused");
     assert.throws(() => context.protectedSecrets.read());
     await runtime.logout.awaitClosurePreparation(active.profileId);

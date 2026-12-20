@@ -120,7 +120,10 @@ export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgra
   const { lease, resolvedLocator: locator, control, markerPath, intentPath, registryPath, held } = upgrade;
   const inventory = createControlUpgradeInventory(held);
   const { controlEvidence, retainedEvidence, readRetained, validateControl } = upgradeEvidence(upgrade, inventory);
-  const readRegistry = () => { held(); return source.readMachineRegistry(control, locator, lease); };
+  const readRegistry = () => {
+    held();
+    return source.readMachineRegistry(control, locator, lease);
+  };
   const ports = { ...upgrade, controlEvidence, validateControl };
   return Object.freeze({
     installationId: locator.installationId,
