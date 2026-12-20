@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AuthorityTableNameSchema, CHANGE_LOG_TABLE, type AuthorityTableName } from "../../../../models/config/authority.js";
 import { CHANGE_LOG_PAGE_ENTRIES, CHANGE_LOG_RETAINED_ENTRIES, type ChangeLogReader, readAuthorityChanges, changeLogHighWater } from "../authority-change-admission.js";
 import { AuthorityMetaSchema, type MetaRowSchema, readIntPragma, readMetaRow } from "../authority-connection.js";
-import { validateExternalQuerySources, withReadSnapshot } from "./read-snapshots.js";
+import { observeSnapshotReads, validateExternalQuerySources, withReadSnapshot } from "./read-snapshots.js";
 import type { SessionReader } from "./session.js";
 
 type CapturedChangeKey = Readonly<{ changeLogSeq: number; schemaCookie: number }>;
@@ -240,8 +240,9 @@ export function bindChangePositionConnection(session: SessionReader<"assertOpen"
   };
 }
 
-export function bindChanges(session: SessionReader<"changePositionConnection">) {
+export function bindChanges(session: SessionReader<"changePositionConnection" | "readSnapshotConnection">) {
   return {
+    observeReads: <T>(record: (table: string) => void, read: () => T) => observeSnapshotReads(session().readSnapshotConnection, record, read),
     readChangePage: (since: number) => {
       const connection = session().changePositionConnection;
       if (connection.mode() !== "read") throw new Error("change-page-read-snapshot-required");

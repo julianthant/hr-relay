@@ -1,7 +1,6 @@
 import { useMemo, type MouseEvent, type ReactNode } from "react";
 import { dsLayer } from "../ds/theme/tokens.js";
 import { SessionRailControls } from "../surfaces/sessions/session-rail-controls.js";
-import type { AccountPage } from "../surfaces/settings/account/account-settings.js";
 import { DASHBOARD_LOGS_REGION_ID, DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { HubShell } from "../surfaces/shell/hub-shell.js";
@@ -28,19 +27,16 @@ export function WorkspaceSkipLinks({ workspace: { takeover, route, rows, dayView
   </>;
 }
 
-export function WorkspaceNavigationRail({ workspace, accountPage }: { workspace: Workspace; accountPage: AccountPage | undefined }) {
-  const { catalog, rows, workflow, launch, navigation: { openSettings }, searchActions, sessionsOpen, setSessionsOpen, setLogoutOpen } = workspace;
+export function WorkspaceNavigationRail({ workspace }: { workspace: Workspace }) {
+  const { catalog, rows, workflow, launch, navigation: { openSettings }, searchActions, sessionsOpen, setSessionsOpen } = workspace;
   const { select, servedCounts } = workflow;
   const { workflowCatalog, canStartRun } = catalog;
   const { activeWorkflowId } = rows;
   const { openStartFor } = launch;
   const profile = useMemo(() => ({
-    account: accountPage === undefined ? undefined
-      : { name: accountPage.values.name, initials: accountPage.values.initials, email: accountPage.values.ucpathUsername },
     onSettings: () => openSettings(),
-    onLogout: () => setLogoutOpen(true),
     sessionControls: <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />,
-  }), [accountPage, openSettings, sessionsOpen, setSessionsOpen, setLogoutOpen]);
+  }), [openSettings, sessionsOpen, setSessionsOpen]);
   const rail = useMemo(() => ({
     workflows: workflowCatalog,
     counts: servedCounts,
@@ -54,17 +50,12 @@ export function WorkspaceNavigationRail({ workspace, accountPage }: { workspace:
     searchData={workspace.search} onSearch={searchActions.onSearch} onSearchAction={searchActions.onSearchAction} />;
 }
 
-export function WorkspaceAssistant({ workspace, onProfileLogout }: { workspace: Workspace; onProfileLogout: (() => Promise<void>) | undefined }) {
-  const { rows: { selectedRow, activeWorkflowId }, catalog, commandScope, navigation, takeover, route, setRoute } = workspace;
+export function WorkspaceAssistant({ workspace }: { workspace: Workspace }) {
+  const { rows: { selectedRow, activeWorkflowId }, catalog, commandScope, navigation, takeover, route } = workspace;
   const subjectRef = selectedRow === undefined || !servesWorkflowRuns(storedRunWorkflowSource(selectedRow, catalog.composition.sources)) ? undefined
     : `run_${selectedRow.runId}_${selectedRow.rowRevision}`;
-  const logOut = (): void => {
-    if (onProfileLogout === undefined) setRoute({ start: false, onboarding: "login" });
-    else void onProfileLogout();
-  };
   return <PanelBoundary resetKey={`${activeWorkflowId}:${workspace.assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
     <HubShell subjectRef={subjectRef} commands={commandScope.binding} authority={commandScope.epoch} onOpenSettings={navigation.openSettings}
-      onOpenTarget={workspace.openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"}
-      logoutOpen={workspace.logoutOpen} onLogoutOpenChange={workspace.setLogoutOpen} onLogout={() => navigation.leaveSettings(logOut)} />
+      onOpenTarget={workspace.openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} />
   </PanelBoundary>;
 }
