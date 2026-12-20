@@ -14,6 +14,12 @@ export type ActivityDrilldownData =
   | Readonly<{ state: "loaded"; total: number; totalMatches: number; rows: readonly ActivityRunRecord[];
       run?: ActivityRunRecord; start: number; workflowLabel?: string }>;
 
+export function activityDrilldownReadState(result: ActivityDrilldownData, browse: ActivityDrilldownData | undefined, pending: boolean) {
+  const settled = result.state === 'loaded' && (!result.run || (result.run.steps !== undefined && result.run.timeline !== undefined));
+  const missing = pending && (browse === undefined || !settled);
+  return { missing, settledWithoutRetry: settled && !missing };
+}
+
 export type ActivitySort = Readonly<{ column: 'name' | 'duration'; direction: 'ascending' | 'descending' }>;
 export type ActivityBrowse = Readonly<{ metric: 'completed' | 'outstanding' | 'failed' | 'timed'; workflow?: string; page: number; run?: string; sort?: ActivitySort; query?: string }>;
 export type ActivitySelectionHandler = (next: ActivityBrowse | null, mode?: 'push' | 'replace') => void;

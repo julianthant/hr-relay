@@ -8,7 +8,8 @@ import { dsIcon } from '../../ds/theme/tokens.js';
 import { LogPanel } from '../run-detail/log-panel.js';
 import { StatusBadge } from '../shared/status/status.js';
 import { activityDuration, type ActivitySummary } from './activity-view-model.js';
-import { activityDrilldown, activityDrilldownTitle, activityOrderValue, setActivityOrder, ACTIVITY_RUN_ORDERS, ACTIVITY_RUN_PAGE_SIZE, type ActivityDrilldownData, type ActivityBrowse, type ActivityRunRecord, type ActivitySelectionHandler } from './activity-drilldown-model.js';
+import { activityDrilldown, activityDrilldownReadState, activityDrilldownTitle, activityOrderValue, setActivityOrder,
+  ACTIVITY_RUN_ORDERS, ACTIVITY_RUN_PAGE_SIZE, type ActivityDrilldownData, type ActivityBrowse, type ActivityRunRecord, type ActivitySelectionHandler } from './activity-drilldown-model.js';
 
 function RunStatus({ run }: { run: ActivityRunRecord }) {
   return <StatusBadge presentation="queue" status={(run.status === 'completed' ? run.readback === true ? 'verifiedDone' : 'doneWarnings' : run.status === 'waiting' ? 'waiting' : dsStatusOf(run.status))} />;
@@ -102,11 +103,9 @@ export function ActivityDrilldown({ report, selection, onSelection, browse, pend
 }) {
   const runs = report?.runs;
   const result = useMemo(() => browse ?? (runs ? activityDrilldown(runs, selection) : { state: 'unavailable' as const, reason: 'Run details are unavailable for this report.' }), [browse, runs, selection]);
-  const loaded = result.state === 'loaded';
-  const settled = loaded && (!result.run || (result.run.steps !== undefined && result.run.timeline !== undefined));
-  const missing = pending && browse === undefined;
+  const { missing, settledWithoutRetry } = activityDrilldownReadState(result, browse, pending);
   const { region: heading, action, run: retry, cancel } = useReportRetryFocus<HTMLHeadingElement>(
-    JSON.stringify([report?.range, selection]), settled && !missing, onRetry,
+    JSON.stringify([report?.range, selection]), settledWithoutRetry, onRetry,
   );
   const filterKey = JSON.stringify([selection.sort, selection.query]);
   const focusContext = `${selection.metric}:${selection.workflow ?? ''}:${selection.run ?? ''}`;

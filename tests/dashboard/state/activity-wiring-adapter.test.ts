@@ -14,6 +14,7 @@ import { ActivityView } from "../../../src/dashboard/surfaces/activity/activity-
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { ActivityReport } from "../../../src/dashboard/surfaces/activity/activity.js";
+import { ViewNavigationContext, type ViewNavigation } from "../../../src/dashboard/app/navigation/view-route-model.js";
 import { browseResult, clientOf, selection, sources } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
@@ -232,4 +233,69 @@ it("uses the served calendar for the product producer and never substitutes work
     assert.equal(host.querySelector('section[aria-label="Selected run logs"]') === null, true);
     assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
   } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it.each(["browse refusal", "hidden run"] as const)("settles repeated Runs Retry through served activity wiring: %s", async mode => {
+  const selected = selection([{ status: "done", durationMs: 1000 }]);
+  const hidden = mode === "hidden run";
+  const browse = { metric: "completed" as const, page: 0, ...(hidden ? { run: selected.population[0].runId } : {}) };
+  const client = clientOf(selected);
+  const population = vi.mocked(client.activityPopulation);
+  const read = vi.mocked(client.readActivityPopulation);
+  if (!hidden) read.mockRejectedValueOnce(new Error("synthetic browse refusal"));
+  const navigation: ViewNavigation = { view: { activityBrowse: browse }, start: false, setStart() {}, update() {} };
+  const host = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("button"));
+  const root = createRoot(host);
+  const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
+  const begin = async () => {
+    const action = retry();
+    assert.ok(action);
+    await act(async () => {
+      action.focus();
+      action.click();
+    });
+    return action;
+  };
+  try {
+    await act(async () => root.render(createElement(ViewNavigationContext.Provider, { value: navigation }, createElement(ActivityReport, {
+      client, range: `${selected.report.from}..${selected.report.to}`, today: selected.report.to, onRange() {}, workflowSources: sources,
+    }))));
+    const heading = host.querySelector('[aria-label="Analytics runs"] h2');
+    assert.ok(heading);
+    assert.equal(population.mock.calls.length, 1);
+    assert.equal(read.mock.calls.length, 1);
+    for (const focus of ["restore", "move", "close"]) {
+      const reportRead = Promise.withResolvers<ActivityPopulationSelection>();
+      const browseRead = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
+      if (!hidden) population.mockReturnValueOnce(reportRead.promise);
+      read.mockReturnValueOnce(browseRead.promise);
+      const populationCount = population.mock.calls.length;
+      const browseCount = read.mock.calls.length;
+      const action = await begin();
+      assert.equal(document.activeElement === heading, true);
+      assert.equal(retry() === undefined, true);
+      assert.equal(action.isConnected, false);
+      assert.ok(host.querySelector('[aria-label="Loading Analytics runs"][aria-busy="true"]'));
+      await act(async () => action.click());
+      assert.equal(population.mock.calls.length, populationCount + (hidden ? 0 : 1));
+      assert.equal(read.mock.calls.length, browseCount + 1);
+      if (focus !== "restore") outside.focus();
+      if (focus === "close") await act(async () => root.render(null));
+      if (!hidden) {
+        await act(async () => reportRead.reject(new Error("synthetic population retry refusal")));
+        assert.equal(retry() === undefined, true);
+      }
+      await act(async () => {
+        if (hidden) browseRead.resolve({ selection: selected, browse: browseResult(selected, browse) });
+        else browseRead.reject(new Error("synthetic browse retry refusal"));
+      });
+      if (focus !== "close") assert.ok(retry());
+      assert.equal(document.activeElement === (focus === "restore" ? retry() : outside), true);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    outside.remove();
+  }
 });

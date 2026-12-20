@@ -714,8 +714,9 @@ Successful enqueue closes the takeover to the dashboard; navigation alone is not
 The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
-A selected Runs drilldown keeps focus on its heading during a keyboard browse retry. A repeated
-refusal returns focus to Retry if the same selection is still active and the heading still has focus.
+A selected Runs drilldown keeps focus on its heading during a keyboard browse retry. Pending
+recovery replaces the previous refusal with the Runs loading region. A repeated refusal returns
+focus to Retry if the same selection is still active and the heading still has focus.
 When a population retry first reveals a retained Runs selection, focus stays on any control that
 remains mounted. If breadcrumbs replace the toolbar while focus is on one of its controls or in its
 workflow menu, focus moves to Analytics results. Tab can reach Search runs once the browse settles.
