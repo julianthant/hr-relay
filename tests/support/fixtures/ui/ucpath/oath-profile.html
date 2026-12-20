@@ -27,7 +27,7 @@
   const dates = document.getElementById("oath-dates");
   const render = values => {
     dates.replaceChildren();
-    if (values.length === 0) {
+    if (values.length === 0 && !fixture.noEmpty) {
       const empty = document.createElement("p");
       empty.textContent = "There are currently no Oath Signature Date for this profile";
       dates.append(empty);
@@ -35,6 +35,7 @@
     values.forEach((value, index) => {
       const span = document.createElement("span");
       span.id = `EFFDT$${index}`;
+      span.className = "PSEDITBOX_DISPONLY";
       span.textContent = value;
       dates.append(span);
     });
@@ -44,6 +45,14 @@
   document.getElementById("JPM_PROFILE_EMPLID$1$").textContent = fixture.emplId;
   document.getElementById("PERSON_NAME_NAME_DISPLAY").textContent = "Example, Alex";
   render(fixture.dates);
+  if (fixture.extraDate) {
+    const extra = document.createElement("span");
+    extra.id = fixture.extraDate.id;
+    extra.className = fixture.extraDate.className;
+    extra.hidden = fixture.extraDate.hidden;
+    extra.textContent = "11/01/2026";
+    dates.append(extra);
+  }
   document.getElementById("DERIVED_JPM_JP_JPM_JP_ADD_CAT_ITM$41$$0").onclick = event => {
     event.preventDefault();
     editor.hidden = false;

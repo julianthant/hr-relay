@@ -35,6 +35,14 @@ class FixtureLocator {
     if (node === undefined) throw new Error("fixture locator did not resolve");
     return node.text;
   }
+  async isVisible(): Promise<boolean> {
+    return this.#nodes.length === 1;
+  }
+
+  async allInnerTexts(): Promise<string[]> {
+    return this.allTextContents();
+  }
+
   async allTextContents(): Promise<string[]> {
     return this.#nodes.map(node => node.text ?? "");
   }
@@ -76,7 +84,7 @@ type RecordFixture = Readonly<{
   departmentHrRepName?: string;
 }>;
 
-type HistoryFixtureRow = readonly [string, string, string, string, string];
+type HistoryFixtureRow = readonly string[];
 
 function textNode(text: string): FixtureNode {
   return { text };
@@ -116,15 +124,15 @@ function recordFieldNodes(record: RecordFixture): readonly FixtureNode[] {
   }));
 }
 
-function historyNodes(rows: readonly HistoryFixtureRow[]): readonly FixtureNode[] {
+function historyNodes(rows: readonly HistoryFixtureRow[], header: readonly string[] = ["Date", "Created By", "Field", "Old Value", "New Value"]): readonly FixtureNode[] {
   return [
-    { text: "wrapper", children: { ":scope > td": [textNode("wrapper")], ":scope > th": [] } },
+    { text: "wrapper", children: { ":scope > td": [textNode("wrapper")], ":scope > th": [], ":scope > td table.detailList": [textNode("nested table")] } },
     {
       text: "header",
       children: {
         ":scope > td": [],
-        ":scope > th": ["Date", "Created By", "Field", "Old Value", "New Value"].map(textNode),
-        ":scope > td, :scope > th": ["Date", "Created By", "Field", "Old Value", "New Value"].map(textNode),
+        ":scope > th": header.map(textNode),
+        ":scope > td, :scope > th": header.map(textNode),
       },
     },
     ...rows.map((row) => ({
@@ -138,6 +146,8 @@ type PageInput = Readonly<{
   searches: Readonly<Record<string, readonly SearchFixtureRow[]>>;
   records: Readonly<Record<string, RecordFixture>>;
   histories?: Readonly<Record<string, readonly HistoryFixtureRow[]>>;
+  historyHeader?: readonly string[];
+  outerHistoryRows?: readonly HistoryFixtureRow[];
 }>;
 
 function pageLocator(input: PageInput, mode: string, key: string, selector: string) {
@@ -158,10 +168,12 @@ function pageLocator(input: PageInput, mode: string, key: string, selector: stri
     if (record === undefined) throw new Error(`fixture has no record ${key}`);
     return new FixtureLocator(recordFieldNodes(record));
   }
-  if (mode === "history" && selector === "table.detailList tr") {
+  if (mode === "history" && (selector === "table.detailList tr" || selector === "table.detailList:not(:has(table.detailList))")) {
     const rows = input.histories?.[key];
     if (rows === undefined) throw new Error(`fixture has no history ${key}`);
-    return new FixtureLocator(historyNodes(rows));
+    const nodes = historyNodes(rows, input.historyHeader);
+    if (selector === "table.detailList tr") return new FixtureLocator([...nodes, ...historyNodes(input.outerHistoryRows ?? []).slice(2)]);
+    return new FixtureLocator([{ text: "history", children: { ":scope > :is(tbody, thead, tfoot) > tr, :scope > tr": nodes.slice(1) } }]);
   }
   return new FixtureLocator([]);
 }

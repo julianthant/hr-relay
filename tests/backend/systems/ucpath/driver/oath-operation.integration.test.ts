@@ -12,7 +12,7 @@ const html = readFileSync(new URL("../../../../support/fixtures/ui/ucpath/oath-p
 const origin = UCPATH_PUBLIC_ORIGIN;
 const capability = () => mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 1_000);
 
-async function browserFixture(options: { dates?: string[]; foreign?: boolean; ignoreSave?: boolean } = {}) {
+async function browserFixture(options: { dates?: string[]; foreign?: boolean; ignoreSave?: boolean; noEmpty?: boolean; extraDate?: { id: string; className: string; hidden: boolean }; afterSaveOnly?: boolean } = {}) {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
   const state = { profile: false, dates: options.dates ?? [], saves: 0, searches: [] as string[] };
@@ -33,7 +33,9 @@ async function browserFixture(options: { dates?: string[]; foreign?: boolean; ig
       if (options.ignoreSave !== true) state.dates = [body.get("date") ?? ""];
     }
     await route.fulfill({ contentType: "text/html", body: html.replace("__FIXTURE__", JSON.stringify({
-      profile: state.profile, dates: state.dates, emplId: options.foreign === true ? "10000002" : OATH_TARGET.emplId,
+      profile: state.profile, dates: state.dates,
+      noEmpty: options.noEmpty && (!options.afterSaveOnly || state.saves > 0),
+      extraDate: !options.afterSaveOnly || state.saves > 0 ? options.extraDate : undefined, emplId: options.foreign === true ? "10000002" : OATH_TARGET.emplId,
     })) });
   });
   await page.goto(origin);
@@ -73,6 +75,28 @@ describe("UCPath Oath Signature source-backed page operations", () => {
     try {
       await expect(f.driver.stageOathSignature(OATH_TARGET)).rejects.toThrow();
       expect(f.state.saves).toBe(0);
+    } finally { await f.browser.close(); }
+  });
+  it.each([
+    { label: "hidden matching row", extraDate: { id: "EFFDT$0", className: "PSEDITBOX_DISPONLY", hidden: true }, noEmpty: true },
+    { label: "unrelated effective date", extraDate: { id: "EFFDT$5", className: "PSEDITBOX_DISPONLY", hidden: false }, noEmpty: true },
+    { label: "unrelated non-display element", extraDate: { id: "EFFDT$0", className: "other", hidden: false }, noEmpty: true },
+    { label: "hidden duplicate with a visible exact row", dates: ["11/01/2026"], extraDate: { id: "EFFDT$0", className: "PSEDITBOX_DISPONLY", hidden: true } },
+  ])("refuses $label as profile evidence", async options => {
+    const f = await browserFixture(options);
+    try {
+      await expect(f.driver.readOathProfile(OATH_TARGET)).rejects.toThrow();
+      expect(f.state.saves).toBe(0);
+    } finally { await f.browser.close(); }
+  });
+  it("refuses a hidden matching row after an ignored Save and on a fresh readback", async () => {
+    const f = await browserFixture({ ignoreSave: true, afterSaveOnly: true, noEmpty: true,
+      extraDate: { id: "EFFDT$0", className: "PSEDITBOX_DISPONLY", hidden: true } });
+    try {
+      await f.driver.stageOathSignature(OATH_TARGET);
+      await expect(f.driver.saveOathSignature(OATH_TARGET, capability())).rejects.toThrow();
+      await expect(f.driver.readOathProfile(OATH_TARGET)).rejects.toThrow();
+      expect(f.state.saves).toBe(1);
     } finally { await f.browser.close(); }
   });
   it("cancels a staged page without clicking Save", async () => {
