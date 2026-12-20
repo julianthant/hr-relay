@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "vitest";
-import { createProfileSession } from "../../../../src/backend/profiles/profile-session.js";
+import { createProfileSessionPorts } from "../../../../src/backend/profiles/profile-session.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -18,21 +18,21 @@ async function pending(predecessor = false) {
   const protectedCommandId = createCredentialStore({ admission: f.admission, stateRoot: f.stateRoot }).read().lastApplied?.commandId;
   assert.ok(protectedCommandId);
   assert.throws(() => stoppedProfileOwnsCredentialCommand(f.admission, "logout", protectedCommandId), /profile-logout-settlement-required/u);
-  const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine,
+  const { session, settlement } = createProfileSessionPorts({ machineRoot: f.machine.stateRoot, admission: f.machine,
     prepareLogout(_profileId, owner) {
       const database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "actual-logout-source" });
       let source: ReturnType<typeof database.logout.capturePendingLogoutSource>;
       try { source = database.logout.capturePendingLogoutSource(); } finally { database.close(); }
       return { source, intentFailed(error): never { throw error; } };
     }, activity: { hasUnquiescedWork: () => true } });
-  const active = session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-21T12:00:00.000Z" });
+  const active = session.openInstallationPerson({ at: "2026-10-21T12:00:00.000Z" });
   assert.ok(active.state === "active");
   if (predecessor) {
     const { captureProfileCredentialFixture, installPredecessorProfileCredentials } = await import("../../../support/helpers/predecessor-profile-credentials.js");
     const owner = f.machine.profiles.admitProfile(active.profileId);
     try { installPredecessorProfileCredentials(captureProfileCredentialFixture(owner), "Old Fixture Signer"); } finally { owner.release(); }
   }
-  const result = session.logOut(active.token, { at: "2026-10-21T12:01:00.000Z" });
+  const result = settlement.beginErasure(active.token, { at: "2026-10-21T12:01:00.000Z" });
   assert.ok(result.state === "cancelling" && result.operationId !== undefined);
   const operationPath = join(f.machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
   const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));

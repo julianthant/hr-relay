@@ -1,8 +1,8 @@
+import { composeDashboardApplication } from "../../../../support/helpers/backend/public-profile-shell.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { it } from "vitest";
-import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { WireErrorSchema } from "../../../../../src/models/dashboard/primitives.js";
 import { ProfileDuoKeyChangeResponseSchema, ProfileDuoKeysReadSchema } from "../../../../../src/models/profiles/public-profile.js";

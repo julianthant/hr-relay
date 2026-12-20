@@ -1,6 +1,7 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
+import { vi } from "vitest";
 import { populateGlobal } from "vitest/runtime";
 
 const SCOPED_DOM_GLOBALS = ["IS_REACT_ACT_ENVIRONMENT", "ResizeObserver"] as const;
@@ -37,6 +38,7 @@ export async function withScopedDom<T>(options: ScopedDomOptions, element: () =>
     try {
       options.beforeUnmount?.();
       if (root !== undefined) await act(async () => root?.unmount());
+      await vi.dynamicImportSettled();
     } finally {
       dom.window.close();
       for (const key of globals.keys) restoreGlobal(key, globals.originals.get(key));

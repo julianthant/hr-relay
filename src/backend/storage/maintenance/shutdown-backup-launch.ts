@@ -7,6 +7,7 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { inspectStoppedStore, storeOwner } from "../admission/stopped-store-witness.js";
+import { lstatMaybe } from "../admission/process-root.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { fsyncPath, writePrivateStage } from "../private-path.js";
@@ -38,12 +39,14 @@ export function addPendingShutdownBackup(workspace: string, people: readonly str
 }
 
 export function hasPendingShutdownBackup(workspace: string): boolean {
-  return existsSync(pendingShutdownBackupPath(workspace));
+  return readPendingShutdownBackup(workspace) !== undefined;
 }
 
 export function readPendingShutdownBackup(workspace: string): ReadonlySet<string> | undefined {
   const path = pendingShutdownBackupPath(workspace);
-  if (!existsSync(path)) return undefined;
+  const status = lstatMaybe(path);
+  if (status === undefined) return undefined;
+  if (!status.isFile()) throw new Error("Invalid pending shutdown backup record type.");
   return new Set(z.strictObject({ people: z.array(z.uuid()).min(1) }).parse(JSON.parse(readFileSync(path, "utf8"))).people);
 }
 

@@ -11,7 +11,7 @@ type ProtectedDraftOperation = NonNullable<ProtectedDraft[ProtectedSettingsName]
 function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pending: RefObject<string | undefined>, setSave: (save: SettingsSaveState) => void) {
   const [draft, setDraft] = useState<ProtectedDraft>({});
   const [errors, setErrors] = useState<Errors>({});
-  const [failedNames, setFailedNames] = useState<readonly string[]>([]);
+  const [failedNames, setFailedNames] = useState<readonly ProtectedSettingsName[]>([]);
   const available = input.document?.protectedSettings;
   const blocked = () => busy.current || pending.current !== undefined;
   const idle = () => setSave({ state: "idle" });
@@ -84,7 +84,7 @@ export function useProtectedSettings(input: ProtectedInput) {
   };
   const autosave = useEffectEvent(submit);
   useEffect(() => {
-    if (!ready || explicitSave || available?.state !== "available" || save.state !== "idle" || Object.keys(draft).some(name => failedNames.includes(name))) return;
+    if (!ready || explicitSave || available?.state !== "available" || save.state !== "idle" || failedNames.some(name => Object.hasOwn(draft, name))) return;
     const timer = window.setTimeout(() => autosave(), 1200);
     return () => window.clearTimeout(timer);
   }, [available, draft, errors, explicitSave, failedNames, ready, save.state]);

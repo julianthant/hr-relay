@@ -102,7 +102,7 @@ export interface StartupPersonStoreDependencies {
   readonly StartupCrashRecoveryRefusedError: new (cause: unknown) => Error;
   readonly composeProfileRuntime: (input: { admission: RuntimeAdmission; hostFacts: HostConfigFacts; clock: Clock }) => {
     readonly storage: {
-      readonly session: {
+      readonly settlement: {
         logoutOperations(): readonly { readonly operationId: string; readonly profileId: string; readonly phase: string }[];
         resumeLogout(operationId: string): unknown;
       };

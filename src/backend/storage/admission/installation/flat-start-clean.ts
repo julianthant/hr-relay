@@ -26,6 +26,7 @@ type FlatStartCleanPorts = Readonly<{
   locatorCurrent(): boolean;
   readRegistry(recoverPublication?: boolean): ProfileRegistryDocument;
   assertStoppedMachineMaintenance(lease: FlatLease, operation: OfflineMaintenanceOperation): void;
+  convertLogin(lease: FlatLease, restore: OfflineMaintenanceOperation): void;
   mutate: InstallationMutation;
 }>;
 
@@ -87,7 +88,7 @@ function prepareFlatStartClean({ control, workspace, resolvedLocator: locator, a
   });
 }
 
-async function startCleanFlatStore({ control, workspace, resolvedLocator: locator, assertStoppedMachineMaintenance, mutate, readRegistry }: FlatStartCleanPorts,
+async function startCleanFlatStore({ control, workspace, resolvedLocator: locator, assertStoppedMachineMaintenance, mutate, readRegistry, convertLogin }: FlatStartCleanPorts,
   owner: FlatLease, { restore, backup, closure }: Readonly<{ restore: OfflineMaintenanceOperation; backup: RuntimeAdmission; closure: StoppedBackupClosure }>): Promise<void> {
   const { assertStoppedBackupClosure } = await import("../../maintenance/profile-inventory.js");
   return mutate(() => {
@@ -121,15 +122,17 @@ async function startCleanFlatStore({ control, workspace, resolvedLocator: locato
     }
     const published = flatStartCleanAfter(intent, { type: "all-deleted" }, plan.length);
     if (published !== intent) { intent = published; atomicJson(intentPath, intent); }
-    current(); initializeMachineRegistry(control, locator, intent);
     current();
-    const document = readRegistry(false);
+    const publishedRegistry = initializeMachineRegistry(control, locator, intent);
+    current();
+    const document = publishedRegistry.schemaVersion === 5 ? publishedRegistry : readRegistry(false);
     const registryDigest = backupHash(Buffer.from(canonicalJsonStringify(document)));
     intent = flatStartCleanAfter(intent, { type: "published", registryDigest }, plan.length);
     atomicJson(intentPath, intent);
     const completed = join(control, "flat-start-clean-complete.json");
     if (lstatMaybe(completed)) fail("flat-start-clean-completion-exists");
     renameSync(intentPath, completed); fsyncPath(control);
+    if (document.schemaVersion === 5) convertLogin(owner, restore);
   });
 }
 
@@ -144,13 +147,15 @@ export function preflightFlatStartClean(control: string, workspace: string, loca
   const completed = join(control, "flat-start-clean-complete.json");
   if (lstatMaybe(completed)) {
     const intent = readStrict(completed, FlatStartCleanIntentSchema);
-    if (intent.phase !== "complete" || intent.installationId !== locator.installationId) fail("flat-start-clean-completion-invalid");
+    if (lstatMaybe(join(control, "flat-start-clean.json")) || intent.phase !== "complete" || intent.installationId !== locator.installationId) fail("flat-start-clean-completion-invalid");
     flatStartCleanPepper(control, locator, intent);
   }
   const clean = join(control, "flat-start-clean.json");
   if (lstatMaybe(clean)) {
     const intent = readStrict(clean, FlatStartCleanIntentSchema);
-    readFlatStartCleanSource(workspace, locator.installationId, intent);
+    const source = readFlatStartCleanSource(workspace, locator.installationId, intent);
+    assertFlatStartCleanFiles(source, intent);
+    flatStartCleanPepper(control, locator, intent);
     return true;
   }
   return false;

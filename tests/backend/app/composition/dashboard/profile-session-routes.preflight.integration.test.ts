@@ -1,3 +1,4 @@
+import { composeDashboardApplication } from "../../../../support/helpers/backend/public-profile-shell.js";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -7,7 +8,6 @@ import { it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { writeDashboardBuildIdentity } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 import { probeOwnedViteServer } from "../../../../../src/backend/app/host/local-vite-probe.js";
-import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import type { DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
@@ -91,7 +91,7 @@ it("T1 keeps sign-in active when a foreign listener occupies the dev frontend po
   } finally { await close(runtime, listener, f); }
 });
 
-it("T2 refuses an unowned dev-frontend host and lets an owned probe reach sign-in", async () => {
+it("T2 refuses an unowned dev-frontend host and lets an owned probe reach setup", async () => {
   const f = await fixture();
   let owned = false, listener: Server | undefined, runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
@@ -103,15 +103,15 @@ it("T2 refuses an unowned dev-frontend host and lets an owned probe reach sign-i
     const host = `127.0.0.1:${String(FRONTEND)}`;
     const body = JSON.stringify({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
     const state = await request(runtime.port, "/api/v1/profile/state", host);
-    const signIn = await request(runtime.port, "/api/v1/profile/sign-in", host, body);
+    const signIn = await request(runtime.port, "/api/v1/profile/delete-account", host, body);
     assert.equal(state.status, 403);
     assert.deepEqual(state.json, { state: "refused", code: "DASHBOARD_FRONTEND_NOT_OWNED" });
     assert.equal(signIn.status, 403);
     assert.deepEqual(signIn.json, { state: "refused", code: "DASHBOARD_FRONTEND_NOT_OWNED" });
     assert.equal(f.machine.readProfileRegistry().activeProfileId, before);
     owned = true;
-    const proceeded = await request(runtime.port, "/api/v1/profile/sign-in", host, body);
-    assert.deepEqual(proceeded.json, { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
+    const proceeded = await request(runtime.port, "/api/v1/profile/delete-account", host, body);
+    assert.deepEqual(proceeded.json, { state: "error", code: "SCHEMA_INVALID" });
     assert.equal(f.machine.readProfileRegistry().activeProfileId, before);
   } finally { await close(runtime, listener, f); }
 });
@@ -157,7 +157,6 @@ it("T2c keeps the refusal and writes a fallback diagnostic when the spool reject
     const spool = join(f.machine.stateRoot, "logs", "boot.jsonl"), cap = 5 * 1024 * 1024;
     const refusal = readFileSync(spool, "utf8").trimEnd().split("\n").at(-1);
     assert.ok(refusal);
-    // Leave room for the refusal record and its newline.
     writeFileSync(spool, "x".repeat(cap - Buffer.byteLength(refusal) - 1), { mode: 0o600 });
     failCleanup = true;
     const state = await request(runtime.port, "/api/v1/profile/state", host);

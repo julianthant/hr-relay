@@ -53,14 +53,14 @@ const changes: readonly [string, (fixture: ProfileFixture) => () => void][] = [
     } finally { reader.close(); }
   }],
   ["registry ctime", f => {
-    const path = join(f.machine.stateRoot, "machine", "profile-verifiers.json");
+    const path = join(f.machine.stateRoot, "machine", "profiles.json");
     fs.chmodSync(path, 0o644);
     fs.chmodSync(path, 0o600);
     return () => {};
   }],
   ["registry control", f => rewrite(join(f.workspace, ".tracker", "control", "profile-registry.json"))],
-  ["verifier evidence", f => rewrite(join(f.machine.stateRoot, "machine", "profile-verifiers.json"))],
-  ["verifier pepper", f => rewrite(join(f.machine.stateRoot, "machine", "profile-pepper"))],
+  ["registry contents", f => rewrite(join(f.machine.stateRoot, "machine", "profiles.json"))],
+  ["authority seal", f => rewrite(join(f.machine.stateRoot, "machine", "authority-seal-key"))],
   ["registry version", f => rewrite(join(f.machine.stateRoot, "machine", "profile-registry-version.json"))],
   ["operations entry", f => addFile(join(f.machine.stateRoot, "machine", "operations"), "unexpected.json")],
   ["layout journal appearance", f => addFile(join(f.workspace, ".tracker"), "fixed-layout.json")],

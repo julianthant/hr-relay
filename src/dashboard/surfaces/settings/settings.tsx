@@ -72,6 +72,19 @@ function SettingsNotices({ checkName, missingTarget, access }: { checkName: stri
   </>;
 }
 
+function settingsDestination(groups: ReturnType<typeof buildSettingsNav>, section: string) {
+  const requested = resolveSettingsSection(groups, section);
+  const resolution = requested.state === "unknown" ? resolveSettingsSection(groups, "") : requested;
+  const activeId = resolution.state === "open" ? resolution.entry.id : undefined;
+  return { resolution, activeId };
+}
+
+function settingsDataSection(activeId: string | undefined, dataContent: ReactNode) {
+  const isDataSection = activeId !== undefined && SETTINGS_DATA_SECTION_IDS.has(activeId);
+  if (isDataSection && dataContent === undefined) throw new Error("SETTINGS_DATA_CONTENT_UNAVAILABLE");
+  return isDataSection;
+}
+
 export function SettingsPage(page: SettingsPageProps) {
   const { section, searchTarget: requestedTarget, onClose, onSection, onExitGuardChange, backToRun = false } = page.navigation;
   const { actorId, descriptorFingerprint } = page.profile;
@@ -79,21 +92,21 @@ export function SettingsPage(page: SettingsPageProps) {
   const exit = useExitGuard(editor, onClose, onExitGuardChange);
   const settingsDocument = editor.editor.state === "loaded" ? editor.editor.document : undefined;
   const groups = useMemo(() => buildSettingsNav(settingsDocument), [settingsDocument]);
-  const requested = resolveSettingsSection(groups, section);
-  const resolution = requested.state === "unknown" ? resolveSettingsSection(groups, "") : requested;
-  const activeId = resolution.state === "open" ? resolution.entry.id : undefined;
+  const { resolution, activeId } = settingsDestination(groups, section);
   const access = useSettingsAccessNotice(activeId);
-  const isDataSection = activeId !== undefined && SETTINGS_DATA_SECTION_IDS.has(activeId);
-  if (isDataSection && page.dataContent === undefined) throw new Error("SETTINGS_DATA_CONTENT_UNAVAILABLE");
+  const isDataSection = settingsDataSection(activeId, page.dataContent);
   const index = useMemo(() => settingsSearchIndex(groups, settingsDocument), [groups, settingsDocument]);
   const searchTarget = resolvedTarget(requestedTarget, settingsDocument);
   const check = openedCheck(backToRun, requestedTarget);
   const selected = index.find(result => result.target === searchTarget && result.entry.id === activeId);
   const target = selected?.target;
   const content = useRef<HTMLDivElement>(null);
-  const { searchContext, onVisit } = useSectionArrival(content, { activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold });
+  const { searchContext, onVisit } = useSectionArrival(content, {
+    activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold, duoReturnFocus: page.profile.accountPage?.returnFocus,
+  });
   const openSection = (id: string, searchTargetId?: string): void => {
-    if (id === activeId) onSection(id, searchTargetId); else exit.requestExit(() => onSection(id, searchTargetId));
+    if (id === activeId) onSection(id, searchTargetId);
+    else exit.requestExit(() => onSection(id, searchTargetId));
   };
   const header = <SettingsNavHeader refreshMark={editor.refreshing && editor.editor.state === "loaded" && <SettingsRefreshMark />} onClose={() => exit.requestExit(onClose)} />;
   return (

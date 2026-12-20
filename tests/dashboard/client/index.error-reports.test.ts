@@ -364,12 +364,12 @@ describe("handled dashboard failure reports", () => {
       assert.equal(requests.length, 3);
     } finally { vi.unstubAllGlobals(); }
   });
-  it.each(["initial", "signed-out", "logout", "stale"])("does not send authenticated reports while %s", async phase => {
+  it.each(["initial", "signed-out", "erase", "stale"])("does not send authenticated reports while %s", async phase => {
     const requests: string[] = [];
     let state: unknown = phase === "initial" ? { state: "signed-out" } : active;
     const client = createDashboardClient({ baseUrl: "http://relay.test", surface: () => "app", fetchImpl: async url => {
       requests.push(url);
-      if (url.endsWith("/profile/state") || url.endsWith("/profile/logout")) return Response.json(state);
+      if (url.endsWith("/profile/state") || url.endsWith("/profile/delete-account")) return Response.json(state);
       return Response.json({ state: "refused", code: "PROFILE_SESSION_STALE" }, { status: 401 });
     } });
     await client.readProfileSession();
@@ -377,9 +377,9 @@ describe("handled dashboard failure reports", () => {
       state = { state: "signed-out" };
       await client.readProfileSession();
     }
-    if (phase === "logout") {
+    if (phase === "erase") {
       state = { state: "signed-out" };
-      await client.logOutProfile();
+      await client.deleteProfileAccount({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch });
     }
     await assert.rejects(client.editableSettings());
     await client.reportError({ reportId: crypto.randomUUID(), clientId: crypto.randomUUID(), release: "dashboard",
