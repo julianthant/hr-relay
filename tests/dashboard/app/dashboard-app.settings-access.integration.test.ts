@@ -15,14 +15,32 @@ import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 
 const mounted = createDashboardAppMount();
 const INSTALLED = { kind: "installed", profile: "development" } as const;
-afterEach(mounted.dispose);
+afterEach(async () => {
+  await mounted.dispose();
+  vi.restoreAllMocks();
+});
 
 async function openSettings(environment: () => Promise<DashboardEnvironment>) {
   const { app } = createFixtureBff();
   const effects: string[] = [];
+  const bootHistory: string[] = [];
+  const profileChanges: unknown[] = [];
+  let booting = true;
+  let allowInstalledEdit = false;
+  const popup = vi.spyOn(window, "open").mockImplementation(() => null);
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
-    if (init?.method === "POST" || init?.method === "DELETE" || init?.method === "PATCH") {
-      effects.push(new URL(url).pathname);
+    const path = new URL(url).pathname;
+    if (booting && path === "/api/v1/assistant/history" && init?.method === "POST") {
+      bootHistory.push(path);
+      return app.request(url, init);
+    }
+    const mutation = ["POST", "DELETE", "PATCH", "PUT"].includes(init?.method ?? "GET");
+    if (mutation || /secret|password|credentials|path-picker|sign-in/u.test(path)) {
+      effects.push(path);
+      if (allowInstalledEdit && path === "/api/v1/profile/account/details" && typeof init?.body === "string") {
+        profileChanges.push(JSON.parse(init.body));
+        return Response.json({ state: "changed", account: { name: "Synthetic Edited", initials: "SE", timekeeper: "Smoke Test", timekeeperInitials: "ST", lastSignedInAt: "2026-11-10T08:30:00-08:00" } });
+      }
       return Response.json({ code: "FIXTURE_UNAVAILABLE" }, { status: 503 });
     }
     return app.request(url, init);
@@ -36,7 +54,10 @@ async function openSettings(environment: () => Promise<DashboardEnvironment>) {
   await mounted.mountSurface(sampleClient, createElement(EnvironmentLabel, null, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION })));
   await loadLazyPages();
   await vi.waitFor(() => assert.ok(document.querySelector('[data-settings-path="preferences.preventSleepWhileRunning"]')));
-  return effects;
+  assert.deepEqual(effects, [], "boot made no Settings or credential request");
+  assert.ok(bootHistory.every(path => path === "/api/v1/assistant/history"));
+  booting = false;
+  return { effects, popup, profileChanges, permitInstalledEdit: () => { allowInstalledEdit = true; } };
 }
 
 function settingsContent(): HTMLElement {
@@ -64,20 +85,20 @@ async function activate(node: HTMLElement) {
   });
 }
 
-async function openAccount() {
+async function openSection(section = "Account", target = '[aria-label="Edit name"]') {
   const search = document.querySelector<HTMLInputElement>('input[aria-label="Search settings"]');
   assert.ok(search);
   await act(async () => {
     search.focus();
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Account");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, section);
     search.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-  await vi.waitFor(() => assert.ok(settingsContent().querySelector('[aria-label="Edit name"]')));
+  await vi.waitFor(() => assert.ok(settingsContent().querySelector(target)));
 }
 
 it("keeps General and Account controls read-only from keyboard navigation in a sample", async () => {
-  const effects = await openSettings(async () => ({ ...INSTALLED, scenario: "everyday" }));
+  const { effects, popup } = await openSettings(async () => ({ ...INSTALLED, scenario: "everyday" }));
   assert.match(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
   const machine = control('[data-settings-path="preferences.preventSleepWhileRunning"] input');
   assert.ok(machine.matches(":disabled"));
@@ -87,9 +108,9 @@ it("keeps General and Account controls read-only from keyboard navigation in a s
   await activate(machine);
   await activate(path);
   await activate(button("Connect"));
-  await openAccount();
+  await openSection();
   assert.match(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
-  for (const label of ["Edit name", "Edit initials", "Edit username", "Change Relay password", "Edit timekeeper name", "Edit timekeeper initials", "Edit UCPath username", "Edit UCPath password", "Delete"]) {
+  for (const label of ["Edit name", "Edit initials", "Edit username", "Change Relay password", "Edit timekeeper name", "Edit timekeeper initials", "Edit UCPath username", "Edit UCPath password", "Set up again", "Rename Smoke security key", "Remove Smoke security key", "Delete"]) {
     const action = button(label);
     assert.ok(action.disabled, label);
     await activate(action);
@@ -97,27 +118,51 @@ it("keeps General and Account controls read-only from keyboard navigation in a s
   assert.equal(document.querySelector('[role="dialog"]'), null);
   assert.equal(document.querySelector('input[type="password"]'), null);
   assert.deepEqual(effects, []);
+  assert.equal(popup.mock.calls.length, 0);
 });
 
 it("leaves settings locked until environment recovery admits installed actions", async () => {
   const pending = Promise.withResolvers<DashboardEnvironment>();
   let reads = 0;
-  const effects = await openSettings(() => ++reads === 1 ? pending.promise : Promise.resolve(INSTALLED));
+  const { effects, popup, profileChanges, permitInstalledEdit } = await openSettings(() => ++reads === 1 ? pending.promise : Promise.resolve(INSTALLED));
   const machine = () => control('[data-settings-path="preferences.preventSleepWhileRunning"] input');
   assert.ok(machine().matches(":disabled"));
   assert.ok(button("Connect").disabled);
+  await openSection();
+  assert.ok(button("Edit name").disabled);
+  assert.ok(button("Change Relay password").disabled);
+  await activate(button("Change Relay password"));
   await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
   const notice = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
   assert.ok(notice);
-  assert.ok(machine().matches(":disabled"));
+  assert.ok(button("Edit name").disabled);
+  assert.ok(button("Delete").disabled);
+  assert.equal(document.querySelector('[role="dialog"]'), null);
+  assert.deepEqual(effects, []);
+  assert.equal(popup.mock.calls.length, 0);
   const retry = notice.querySelector<HTMLButtonElement>("button");
   assert.ok(retry);
   await activate(retry);
-  await vi.waitFor(() => assert.ok(!machine().matches(":disabled")));
+  await vi.waitFor(() => assert.ok(!button("Edit name").disabled));
+  await openSection("General", '[data-settings-path="preferences.preventSleepWhileRunning"]');
+  assert.ok(!machine().matches(":disabled"));
   assert.equal(button("Connect").disabled, false);
-  await openAccount();
+  await openSection();
   assert.equal(button("Edit name").disabled, false);
   await activate(button("Edit name"));
-  assert.ok(document.querySelector('[role="dialog"]'));
-  assert.deepEqual(effects, []);
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  const input = dialog.querySelector<HTMLInputElement>('input[aria-label="Name"]');
+  assert.ok(input);
+  permitInstalledEdit();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "Synthetic Edited");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const save = [...dialog.querySelectorAll("button")].find(item => item.textContent === "Save");
+  assert.ok(save);
+  await activate(save);
+  await vi.waitFor(() => assert.match(settingsContent().textContent ?? "", /Synthetic Edited/u));
+  assert.deepEqual(effects, ["/api/v1/profile/account/details"]);
+  assert.deepEqual(profileChanges, [{ name: { firstName: "Synthetic", lastName: "Edited" } }]);
 });

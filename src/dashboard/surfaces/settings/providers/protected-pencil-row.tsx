@@ -1,6 +1,7 @@
 import { Pencil } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, IconButton, ResultRow } from "../../../ds/ui.js";
+import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import type { useEditableSettings } from "../editor/settings-editor-model.js";
 import { formatSetting } from "../editor/settings-draft-model.js";
@@ -25,6 +26,8 @@ export function ProtectedPencilRow({ editor, name, label, thing, description }: 
   editor: Editor; name: Name; label: string; thing: string; description: string;
 }) {
   const [open, setOpen] = useState(false);
+  const readOnly = useContext(DashboardAccessContext) !== "installed";
+  if (readOnly && open) setOpen(false);
   const pencil = useRef<HTMLButtonElement>(null);
   const { setExplicitSave } = editor.protectedEditor;
   useEffect(() => { setExplicitSave(open); return () => setExplicitSave(false); }, [open, setExplicitSave]);
@@ -44,7 +47,7 @@ export function ProtectedPencilRow({ editor, name, label, thing, description }: 
       <span className="text-ui-primary">{shown}</span>
       <IconButton ref={pencil} type="button" label={`Edit ${thing}`} variant="ghost" size="sm" disabled={disabled} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
     </span>} />
-    <Dialog open={open} onOpenChange={next => { if (!next) close(); }}>
+    <Dialog open={!readOnly && open} onOpenChange={next => { if (!next) close(); }}>
       <DialogContent size="sm" className="settings-edit-dialog" title={`Edit ${thing}`} onCloseAutoFocus={event => { event.preventDefault(); pencil.current?.focus({ preventScroll: true }); }}>
         <DialogBody><ProtectedSettingField editor={editor} name={name} description={description} inDialog /></DialogBody>
         <DialogFooter>

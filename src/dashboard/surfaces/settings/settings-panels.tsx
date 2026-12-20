@@ -1,8 +1,9 @@
 import { ArrowUp, ChartNoAxesColumn, Check, CircleAlert, Folder, Gauge, Keyboard, ListTree, Monitor, SlidersHorizontal, Table2, User, X } from "lucide-react";
-import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
+import { DashboardAccessContext } from "../../state/client-context-model.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
-import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, SearchInput, SectionLabel } from "../../ds/ui.js";
+import { Banner, Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, SearchInput, SectionLabel } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural } from "../shared/status/format.js";
@@ -162,7 +163,12 @@ function OpenSectionBody({ page, editor, entry }: { page: SettingsPageProps; edi
 
 export function SettingsBody({ page, editor, resolution, isDataSection }: { page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean }) {
   const activeId = resolution.state === "open" ? resolution.entry.id : undefined;
+  const access = useContext(DashboardAccessContext);
+  const settingsReadOnly = access !== "installed" && (activeId === "general" || activeId === "account");
   return <>
+    {settingsReadOnly && <Banner tone="info" title={access === "sample" ? "Sample dashboard is read-only." : "Dashboard environment is unavailable."}>
+      {access === "sample" ? "Account, connection, machine and workflow settings cannot change in a sample." : "Settings changes are available when the environment check succeeds. Retry the check if it fails."}
+    </Banner>}
     {editor.editor.state === "failed" && !isDataSection && activeId !== "spreadsheets" && (
       <FailureNotice sentence="Couldn't load settings." action={{ label: "Retry", onClick: editor.reload }} />
     )}
