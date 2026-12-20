@@ -140,3 +140,16 @@ it.each([
 it("accepts dynamic registrations from the observer and type-only table references", () => {
   expect(violations('type Table = "worker_slots"; observeReads(table => dependencies[table] = true, render)')).toEqual([]);
 });
+
+it.each([
+  ["const flags = { worker_slots: true }; if (Object.hasOwn(flags, entry.table)) invalidate()", "worker_slots"],
+  ["const dependencies = Object.freeze({ command_audits: true }); Object.hasOwn(dependencies, entry.table)", "command_audits"],
+  ["new Set(Object.keys({ worker_slots: true }))", "worker_slots"],
+  ["const table = wrap({ run_batches: false } as const); entry.table in table", "run_batches"],
+  ["const worker_slots = true; Reflect.ownKeys({ worker_slots })", "worker_slots"],
+  ["Object.entries({ get notifications() { return true } })", "notifications"],
+  ["Object.freeze({ runs() { return true } })", "runs"],
+  ["const index = { ...{ gates: true } }; Object.keys(index)", "gates"],
+])("rejects a runtime dependency property in %s", (source, key) => {
+  expect(violations(source)).toEqual([`Use observeReads for ${key}`]);
+});
