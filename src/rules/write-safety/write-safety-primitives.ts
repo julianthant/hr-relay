@@ -15,7 +15,6 @@ import {
   CommittedWriteProofSourceSchema,
 } from "../../models/write-safety/write-resolution.js";
 
-/** The identity a write is fenced against; it lives in the browser-safe half because a descriptor closure has to be able to hash a schema that embeds it. */
 export const SubjectEvidenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("person"),
@@ -35,7 +34,6 @@ export const SubjectEvidenceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** The one list of codes a parked write intent or attempt may carry. */
 export const WRITE_PARK_CODES = deepFreeze(["unknown", "ambiguous", "present-proof-invalid", "binding-invalid", "operator-required"] as const);
 export const WriteParkCodeSchema = z.enum(WRITE_PARK_CODES);
 export type WriteParkCode = z.infer<typeof WriteParkCodeSchema>;
@@ -73,9 +71,9 @@ export const NegativeSettlementPolicySchema = z.discriminatedUnion("kind", [
     requireSameSourceState: z.literal(true),
   }),
   z.strictObject({ kind: z.literal("operator-only"), reason: z.string().min(1) }),
+  z.strictObject({ kind: z.literal("unprovable"), reason: z.string().trim().min(1) }),
 ]);
 
-/** Keep settlement browser-safe for descriptor hashing; output/proof retain nested schema binding. */
 export const TransactionOutcomeSchema = z.discriminatedUnion("disposition", [
   z.strictObject({
     disposition: z.literal("committed"),
@@ -93,8 +91,6 @@ export const TransactionOutcomeSchema = z.discriminatedUnion("disposition", [
   }),
 ]);
 
-/** What a dry run of a transaction node actually observed: gathered facts only, with no `disposition` and no commit output, because a preview settles nothing. */
-/** What beat ①'s READ-ONLY probes answered during a preview, so the preview rehearsed the path the real run takes; the refusal arms have no preview arm on purpose. */
 export const DryRunProbeObservationSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("durable-intent"),
@@ -117,9 +113,7 @@ export const DryRunProbeObservationSchema = z.discriminatedUnion("state", [
 export const TransactionDryRunPreviewSchema = z.strictObject({
   kind: z.literal("transaction-dry-run-preview"),
   nodeId: z.string().min(1),
-  /** Beat ①, run BEFORE any staging, exactly as the real path runs it. */
   probe: DryRunProbeObservationSchema,
-    /* What the preview reached: `prepare` and `subject` live INSIDE the `would-prepare` arm, so "no staged page" cannot be mistaken for an empty one. */
   outcome: z.discriminatedUnion("state", [
     z.strictObject({
       state: z.literal("would-prepare"),
