@@ -66,7 +66,7 @@ export async function openRunBodies(model: ReadModel | undefined, request: Reque
   unwrap: (body: string) => string | undefined;
   panel: (input: unknown) => { detail: RunDetailWire };
 }) {
-  if (model === undefined) throw new Error("dashboard-run-model-missing");
+  if (model === undefined) throw new DashboardReadModelError(new Error("dashboard-run-model-missing"));
   const controller = new AbortController();
   const signals = [controller.signal, AbortSignal.timeout(5_000)];
   if (options.signal !== undefined) signals.push(options.signal);
