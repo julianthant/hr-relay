@@ -1,8 +1,8 @@
+// @vitest-environment jsdom
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../src/models/failures/error-catalog.js";
 import { createMountedRerunWorld } from "../../../support/helpers/dashboard/mounted-rerun-world.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
@@ -124,7 +124,8 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
   });
 
   it.each(["sample", "unavailable"] as const)("blocks Start when access is %s despite a ready check", async access => {
-    const h = await setup(); const source = await h.completeSource();
+    const h = await setup();
+    const source = await h.completeSource();
     const replaceBinding = await mount(h, source);
     await press("Next");
     await vi.waitFor(() => assert.equal(button("Start live run").disabled, false));

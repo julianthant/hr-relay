@@ -48,14 +48,14 @@ describe("Settings > Account Security group", () => {
     assert.equal(row.getAttribute("tabindex"), "-1");
     assert.equal(host?.querySelector("h2")?.textContent, "University access");
     assert.equal(row.closest("section")?.querySelector("h2")?.textContent, "University access");
-    assert.equal(host?.querySelector('[aria-label="Personal details"]'), null);
-    assert.equal(button("Edit name"), null);
-    assert.equal(button("Edit initials"), null);
+    assert.equal(host?.querySelector('[aria-label="Personal details"]') === null, true);
+    assert.equal(button("Edit name") === null, true);
+    assert.equal(button("Edit initials") === null, true);
     assert.ok(row instanceof HTMLElement);
     row.focus();
-    assert.equal(document.activeElement, row);
-    assert.equal(button("Set up"), null);
-    assert.equal(button("Set up again"), null);
+    assert.equal(document.activeElement === row, true);
+    assert.equal(button("Set up") === null, true);
+    assert.equal(button("Set up again") === null, true);
     assert.ok(button("Edit timekeeper initials"));
   });
 
@@ -159,7 +159,7 @@ describe("Settings > Account Security group", () => {
     await mount({});
     assert.doesNotMatch(document.body.textContent ?? "", /Last signed in|Relay username|Relay password|How you sign in/u);
     assert.match(document.body.textContent ?? "", /Timekeeper initials/u);
-    assert.equal(document.querySelector('[aria-label="Edit username"]'), null);
+    assert.equal(document.querySelector('[aria-label="Edit username"]') === null, true);
   });
 
   it("cancels the stalled key read and recovers the lost removal reply", async () => {

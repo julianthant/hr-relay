@@ -2,13 +2,32 @@ import { operatorFailureSentence } from "../../../models/failures/error-catalog.
 import { readyPeopleSentence } from "../../../models/failures/error-catalog-profile.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
 
-export function startupFailureSentence(profile: PublicProfileState | undefined, failed: boolean, refusal: string | undefined): string | undefined {
-  if (profile === undefined && failed) return operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE");
-  if (profile?.state === "error") return operatorFailureSentence(profile.code);
-  if (refusal === undefined) return undefined;
-  if (refusal === "PROFILE_MULTIPLE_PEOPLE" && profile?.state === "refused") {
-    const count = Number.parseInt(profile.message ?? "", 10);
-    if (Number.isSafeInteger(count) && count > 1 && profile.message === readyPeopleSentence(count)) return profile.message;
+export function startupProblem(code: string, message?: string): string {
+  switch (code) {
+    case "PROFILE_MULTIPLE_PEOPLE": {
+      const count = Number.parseInt(message ?? "", 10);
+      const records = Number.isSafeInteger(count) && count > 1 && message === readyPeopleSentence(count) ? String(count) : "multiple";
+      return `Relay found ${records} local workspace records. Ask support to check which one to open.`;
+    }
+    case "PROFILE_AUTHORITY_UNAVAILABLE":
+      return "The workspace is unavailable. Try reloading Relay. If it still won’t open, contact support.";
+    case "PROFILE_TRANSITION_BLOCKED":
+      return "Relay can’t open the workspace yet. Wait a moment, then reload.";
+    case "PROFILE_SESSION_STALE":
+    case "PROFILE_AUTHORITY_CHANGED":
+      return "Workspace access changed. Reload Relay to reconnect.";
+    case "PROFILE_RUNTIME_START_FAILED":
+      return "The workspace couldn’t start. Restart Relay.";
+    default:
+      return operatorFailureSentence(code);
   }
-  return operatorFailureSentence(refusal);
+}
+
+export function startupFailureSentence(profile: PublicProfileState | undefined, failed: boolean, refusal: string | undefined): string | undefined {
+  if ((profile === undefined && failed) || (profile?.state === "signed-out" && !profile.logoutIncomplete)) {
+    return startupProblem("PROFILE_AUTHORITY_UNAVAILABLE");
+  }
+  if (profile?.state === "error") return startupProblem(profile.code);
+  if (refusal === undefined) return undefined;
+  return startupProblem(refusal, profile?.state === "refused" ? profile.message : undefined);
 }

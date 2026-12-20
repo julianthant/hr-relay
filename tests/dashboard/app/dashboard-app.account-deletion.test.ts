@@ -83,7 +83,7 @@ it("enables the served account control and deletes only after explicit confirmat
   assert.match(document.querySelector('[aria-label="Account"]')?.textContent ?? "", /Erasing Relay data…/u);
   await act(async () => response.resolve(Response.json({ state: "signed-out", signUpRequired: true })));
   await vi.waitFor(() => assert.ok(document.querySelector(".dashboard-shell")));
-  assert.equal(document.querySelector(".hub-onboarding"), null);
+  assert.equal(document.querySelector(".hub-onboarding") === null, true);
   assert.equal(document.querySelector('[aria-label="Account"]') === null, true);
   assert.equal(requests.length, 1);
 });

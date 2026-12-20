@@ -2,6 +2,7 @@ import { Pencil, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 import { useContext, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { z } from "zod";
 import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
+import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import { useToasts } from "../../../ds/primitives/toast-model.js";
@@ -48,6 +49,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
   page: AccountPage; credentialsReady?: boolean; ucpath: ReactNode; credentialsNotice?: ReactNode; deleteAccount: ReactNode }) {
   const { duoKeys, duoNotSetUp, onDuoSetup } = page;
   const access = useContext(DashboardAccessContext);
+  const revealed = useContext(FirstScreenRevealedContext);
   const [saved, setSaved] = useState<{ readonly base: string; readonly values: AccountValues } | undefined>();
   const base = JSON.stringify(page.values);
   const values = saved?.base === base ? saved.values : page.values;
@@ -75,9 +77,16 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
       {credentialsNotice}
       {ucpath}
       <div ref={node => {
-        if (!node || !page.returnFocus?.current) return;
-        page.returnFocus.current = false;
-        node.querySelector<HTMLElement>("[data-settings-path]")?.focus();
+        if (!node || !revealed || !page.returnFocus?.current) return;
+        const row = node.querySelector<HTMLElement>(`[data-settings-path="${DUO_SECURITY_TARGET}"]`);
+        if (!row) return;
+        const active = document.activeElement;
+        if (active !== document.body && active !== node.closest(".settings-takeover")) {
+          page.returnFocus.current = false;
+          return;
+        }
+        row.focus();
+        if (document.activeElement === row) page.returnFocus.current = false;
       }}><FormGroup label="Duo security keys">
         {duoNotSetUp ? <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo"
           description={credentialsReady === undefined ? undefined : credentialsReady ? "Not set up" : "Save your UCSD username and password first."}

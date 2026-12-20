@@ -29,9 +29,11 @@ async function mount(credentials: SettingsCredentials, outcome = "commit") {
     return Response.json(committed ? active : initial);
   };
   const late = Promise.withResolvers<Response>();
+  const reveal = Promise.withResolvers<void>();
   const cancelOnly = outcome.startsWith("interrupted");
   let reads = 0;
   const settings = async () => {
+    if (closed && outcome.startsWith("delayed")) await reveal.promise;
     const response = await story.fetchImpl("http://fixture.test/api/v1/settings/editable");
     if (++reads === 1) return response;
     if (outcome === "unreadable") return Response.json({ state: "refused" }, { status: 403 });
@@ -69,16 +71,16 @@ async function mount(credentials: SettingsCredentials, outcome = "commit") {
     committed = path.endsWith("/commit");
     return Response.json(committed ? active : initial);
   }, "/?settings=account");
-  return { ...app, calls, story, late };
+  return { ...app, calls, story, late, reveal };
 }
 
 it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds first Duo setup to the served operation through %s", async outcome => {
   const app = await mount("saved", outcome);
   try {
     await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
-    assert.equal(document.querySelector('[aria-label="Personal details"]'), null);
+    assert.equal(document.querySelector('[aria-label="Personal details"]') === null, true);
     button("Set up Duo").focus();
-    assert.equal(document.activeElement, button("Set up Duo"));
+    assert.equal(document.activeElement === button("Set up Duo"), true);
     await click("Set up Duo");
     assert.equal(document.activeElement?.textContent, "Set up Duo");
     assert.deepEqual(app.calls, [["begin", {}]]);
@@ -98,6 +100,32 @@ it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds firs
   } finally { await app.stop(); }
 });
 
+it.each(["commit", "cancel", "move"])("restores Duo focus only after the inert workspace opens on %s", async outcome => {
+  const app = await mount("saved", "delayed-" + outcome);
+  const input = document.createElement("input");
+  try {
+    await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
+    await click("Set up Duo");
+    await click(outcome === "commit" ? "Use this key" : "Cancel setup");
+    const row = app.host.querySelector<HTMLElement>('[data-settings-path="security.duo"]');
+    assert.ok(row?.closest("[inert]"));
+    assert.equal(document.activeElement !== row, true);
+    if (outcome === "move") {
+      document.body.append(input);
+      input.focus();
+      input.value = "keep this draft";
+    }
+    await act(async () => app.reveal.resolve());
+    await vi.waitFor(() => assert.equal(app.host.querySelector("[data-startup-loading]") === null, true));
+    assert.equal(document.activeElement === (outcome === "move" ? input : row), true);
+    if (outcome === "move") assert.equal(input.value, "keep this draft");
+  } finally {
+    app.reveal.resolve();
+    input.remove();
+    await app.stop();
+  }
+});
+
 it.each(["missing", "foreign", "unreadable", "stale"])("keeps Account open after a %s Begin response", async outcome => {
   const app = await mount("saved", outcome);
   try {
@@ -105,8 +133,8 @@ it.each(["missing", "foreign", "unreadable", "stale"])("keeps Account open after
     await click("Set up Duo");
     const alert = app.host.querySelector('[data-settings-path="security.duo"] [role="alert"]');
     assert.ok(alert);
-    assert.equal(document.activeElement, alert);
-    assert.equal(app.host.querySelector(".hub-duo-setup"), null);
+    assert.equal(document.activeElement === alert, true);
+    assert.equal(app.host.querySelector(".hub-duo-setup") === null, true);
     assert.deepEqual(app.calls, outcome === "unreadable" || outcome === "stale" ? [] : [["begin", {}]]);
   } finally { await app.stop(); }
 });
@@ -145,7 +173,7 @@ it("ignores a late first Duo operation after leaving Account", async () => {
     assert.deepEqual(app.calls, [["begin", {}]]);
     await click("Close settings");
     await act(async () => app.late.resolve(Response.json(ready)));
-    assert.equal(app.host.querySelector(".hub-duo-setup"), null);
+    assert.equal(app.host.querySelector(".hub-duo-setup") === null, true);
     assert.deepEqual(app.calls, [["begin", {}]]);
   } finally { await app.stop(); }
 });
@@ -163,7 +191,7 @@ it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-
       await click("Set up Duo");
       const heading = app.host.querySelector(".hub-duo-setup h1");
       assert.equal(heading?.textContent, "Interrupted Duo setup");
-      assert.equal(document.activeElement, heading);
+      assert.equal(document.activeElement === heading, true);
       assert.deepEqual([...app.host.querySelectorAll(".hub-duo-setup button")].map(control => control.textContent), ["Cancel setup"]);
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       assert.deepEqual(operations(), ["begin"]);
@@ -176,7 +204,7 @@ it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-
       if (outcome !== "interrupted") {
         const alert = app.host.querySelector(".hub-duo-setup [role=alert]");
         assert.match(alert?.textContent ?? "", /Cancellation could not be verified. Reload/u);
-        assert.equal(document.activeElement, alert);
+        assert.equal(document.activeElement === alert, true);
         assert.equal(button("Cancel setup").disabled, true);
         await click("Cancel setup");
         assert.deepEqual(operations(), ["begin", "cancel"]);

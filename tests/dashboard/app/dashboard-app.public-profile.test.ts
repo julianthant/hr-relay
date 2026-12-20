@@ -41,7 +41,7 @@ for (const source of ["show", "poll", "initial", "initial-network"] as const) it
     if (source.startsWith("initial")) {
       assert.match(host.textContent ?? "", /Couldn.t start Relay/u);
       if (source === "initial") assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /The browser may not have closed\. No file or credential was changed\./);
-      assert.equal(host.querySelector("form"), null);
+      assert.equal(host.querySelector("form") === null, true);
       await act(async () => vi.advanceTimersByTimeAsync(1000));
       assert.equal(host.querySelector("form") === null, true);
       assert.equal(button("Reopen").disabled, false);
@@ -76,7 +76,7 @@ for (const route of ["/", "/?onboarding=login", "/?onboarding=ready", "/?onboard
     assert.doesNotMatch(host.textContent ?? "", /Demo:|UI mock|Both methods are registered/);
     assert.ok(calls.length > 0);
     assert.ok(calls.every(path => path === "/api/v1/profile/state"));
-    assert.equal(host.querySelector("form"), null);
+    assert.equal(host.querySelector("form") === null, true);
   } finally { await act(async () => root.unmount()); host.remove(); window.history.replaceState(null, "", previous); }
 });
 
@@ -95,7 +95,7 @@ for (const ready of [false, true]) it(`reopens the server draft stage without or
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, {}) })));
     assert.ok(host.querySelector(".hub-onboarding"));
-    assert.equal(host.querySelector("form"), null);
+    assert.equal(host.querySelector("form") === null, true);
     assert.ok(calls.length > 0); assert.ok(calls.every(path => path === "/api/v1/profile/state"));
     if (ready) assert.equal(host.querySelector<HTMLButtonElement>("main button:not(ol button)")?.disabled, false);
   } finally { await act(async () => root.unmount()); host.remove(); window.history.replaceState(null, "", previous); }
@@ -145,14 +145,14 @@ describe("served workspace startup", () => {
     const client = { ...appClient(), bootstrap: (signal?: AbortSignal) => live.bootstrap(signal), readProfileSession: (signal?: AbortSignal) => live.readProfileSession(signal) };
     try {
       await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
-      assert.equal(document.querySelector(".dashboard-shell"), null);
+      assert.equal(document.querySelector(".dashboard-shell") === null, true);
       await act(async () => environment.resolve(Response.json(access === "sample" ? { kind: "installed", profile: "development", scenario: "everyday" }
         : access === "installed" ? { kind: "installed", profile: "development" } : {}, { status: access === "unavailable" ? 503 : 200 })));
       await vi.waitFor(() => assert.ok(document.querySelector(access === "sample" ? ".dashboard-shell" : "[data-start-failure-cause]")));
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
       assert.equal(reads, 1);
       assert.equal(document.querySelector(".dashboard-shell") !== null, access === "sample");
-      assert.equal(document.querySelector(".hub-onboarding"), null);
+      assert.equal(document.querySelector(".hub-onboarding") === null, true);
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -243,7 +243,7 @@ describe("served workspace startup", () => {
     window.history.replaceState(null, "", "/?onboarding=" + onboarding);
     await mountSurface(appClient(), createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
     await vi.waitFor(() => assert.ok(document.querySelector(".dashboard-shell")));
-    assert.equal(document.querySelector(".hub-onboarding"), null);
+    assert.equal(document.querySelector(".hub-onboarding") === null, true);
   });
 
   it.each([
@@ -266,7 +266,7 @@ describe("served workspace startup", () => {
     await vi.waitFor(() => { assert.ok(document.querySelector("[data-start-failure-cause]")?.textContent?.includes("reload")); }, { timeout: 3000 });
     assert.ok(document.querySelector("[data-start-failure-cause]"));
     assert.equal(logoutWrites, 0);
-    assert.equal(document.querySelector(".hub-onboarding"), null);
+    assert.equal(document.querySelector(".hub-onboarding") === null, true);
   });
 
   it.each([false, true])("keeps the workspace closed from a stale signup URL and shows served unfinished logout=%s", async logoutIncomplete => {
@@ -275,10 +275,10 @@ describe("served workspace startup", () => {
       ...(logoutIncomplete ? { logoutIncomplete: true as const } : {}) }) };
     await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
     await vi.waitFor(() => { assert.ok(document.querySelector("[data-start-failure-cause]"));
-    assert.equal(document.querySelector(".hub-onboarding"), null); }, { timeout: 3000 });
+    assert.equal(document.querySelector(".hub-onboarding") === null, true); }, { timeout: 3000 });
     assert.equal(document.body.textContent?.includes("A log out did not finish. Reload to check its status."), logoutIncomplete);
     assert.doesNotMatch(document.body.textContent ?? "", /Log in to that profile/u);
-    assert.equal(document.querySelector(".switch-row"), null);
+    assert.equal(document.querySelector(".switch-row") === null, true);
   });
 
   it.each(["/", "/?onboarding=login", "/?onboarding=signup", "/?onboarding=setup"])("opens a blank active workspace at %s before Duo enrollment", async route => {
@@ -286,7 +286,7 @@ describe("served workspace startup", () => {
     const client = { ...appClient(), readProfileSession: async () => ({ state: "active" as const, duoState: "not-set-up" as const, epoch: 1, profileId: "00000000-0000-4000-8000-000000000002" }) };
     await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
     await vi.waitFor(() => assert.ok(document.querySelector(".dashboard-shell")), { timeout: 3000 });
-    assert.equal(document.querySelector(".hub-onboarding"), null);
+    assert.equal(document.querySelector(".hub-onboarding") === null, true);
   });
 
   it("opens the dashboard from a fresh read after cancelling interrupted setup", async () => {
@@ -330,6 +330,6 @@ describe("served workspace startup", () => {
     await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Go to dashboard")?.click(); });
     assert.equal(finished, true);
     await vi.waitFor(() => { assert.ok(document.querySelector("[data-start-failure-cause]"));
-    assert.equal(document.querySelector(".hub-onboarding"), null); }, { timeout: 3000 });
+    assert.equal(document.querySelector(".hub-onboarding") === null, true); }, { timeout: 3000 });
   });
 });

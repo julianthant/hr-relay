@@ -40,18 +40,27 @@ it("hands a signed-in start to the dashboard without ever mounting the sign-in p
 it("shows recovery for a workspace the server did not open", async () => {
   const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "signed-out", signUpRequired: false }) });
   try {
-    assert.ok(app.host.querySelector("[data-start-failure-cause]"));
-    assert.equal(app.host.querySelector("form"), null);
+    assert.match(app.host.querySelector("[data-start-failure-cause]")?.textContent ?? "", /workspace is unavailable.*reload/u);
+    assert.equal(app.host.querySelector("form") === null, true);
     assert.equal(loadingLabel(app.host), undefined);
   } finally { await app.stop(); }
 });
 
-it("shows the catalog reason and reload action for a refused start", async () => {
-  const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: "2 people are set up in this installation. Relay opens for only one." }) });
+it.each([
+  ["PROFILE_MULTIPLE_PEOPLE", "2 people are set up in this installation. Relay opens for only one.", "Relay found 2 local workspace records. Ask support to check which one to open."],
+  ["PROFILE_MULTIPLE_PEOPLE", "3 untrusted service details", "Relay found multiple local workspace records. Ask support to check which one to open."],
+  ["PROFILE_AUTHORITY_UNAVAILABLE", "untrusted service details", "The workspace is unavailable. Try reloading Relay. If it still won’t open, contact support."],
+  ["PROFILE_TRANSITION_BLOCKED", "untrusted service details", "Relay can’t open the workspace yet. Wait a moment, then reload."],
+  ["PROFILE_SESSION_STALE", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
+  ["PROFILE_AUTHORITY_CHANGED", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
+  ["PROFILE_RUNTIME_START_FAILED", "untrusted service details", "The workspace couldn’t start. Restart Relay."],
+])("shows workspace recovery for %s with %s", async (code, message, expected) => {
+  const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "refused", code, message }) });
   try {
     assert.match(app.host.textContent ?? "", /Couldn.t start Relay.*Reload/u);
-    assert.equal(app.host.querySelector("[data-start-failure-cause]")?.textContent, "2 people are set up in this installation. Relay opens for only one.");
-    assert.equal(app.host.querySelector("form"), null);
+    assert.equal(app.host.querySelector("[data-start-failure-cause]")?.textContent, expected);
+    assert.doesNotMatch(app.host.textContent ?? "", /untrusted service details/u);
+    assert.equal(app.host.querySelector("form") === null, true);
   } finally { await app.stop(); }
 });
 

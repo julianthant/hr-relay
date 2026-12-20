@@ -24,7 +24,12 @@ function focusArrival(row: HTMLElement, label: string | undefined, hold: boolean
   row.classList.remove("settings-search-arrival");
   void row.offsetWidth;
   row.classList.add("settings-search-arrival");
-  const clearCue = () => { row.classList.remove("settings-search-arrival"); row.removeAttribute("data-held"); row.style.removeProperty("--settings-arrival-left"); row.style.removeProperty("--settings-arrival-right"); };
+  const clearCue = () => {
+    row.classList.remove("settings-search-arrival");
+    row.removeAttribute("data-held");
+    row.style.removeProperty("--settings-arrival-left");
+    row.style.removeProperty("--settings-arrival-right");
+  };
   const events = hold ? ["input", "change", "pointerdown", "keydown"] : [];
   if (hold) row.setAttribute("data-held", "true");
   for (const type of events) row.addEventListener(type, clearCue, { once: true });
@@ -71,6 +76,9 @@ export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | nul
     document.addEventListener("keydown", stop, true);
     observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state", "hidden", "style"] });
     schedule();
-    return () => { stop(); restore?.(); };
+    return () => {
+      stop();
+      restore?.();
+    };
   }, [content, target, visit, section, label, hold, revealed]);
 }

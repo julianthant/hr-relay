@@ -7,11 +7,8 @@ import {
 SETTINGS_WORKFLOW_CAPABILITIES_SECTION_ID
 } from "../../../models/dashboard/settings.js";
 
-
 export type PreflightCheckWire = z.infer<typeof PreflightCheckWireSchema>;
 
-/** Which glyph a nav entry draws. A KEY rather than the component itself
- * because this module may not export a component (see the boundary note above) */
 export type SettingsNavIcon =
   | "general"
   | "display"
@@ -28,9 +25,6 @@ export type SettingsNavIcon =
   | "explorer"
   | "activity";
 
-
-/** The glyph for each SERVED section this build renders, keyed by the id the
- * server lists. A served id that is not here draws `unrendered` and the pane */
 const SERVED_NAV_ICON: Readonly<Record<string, SettingsNavIcon>> = Object.freeze({
   general: "general",
   performance: "performance",
@@ -54,7 +48,6 @@ const SETTINGS_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   "provider-env": "general",
   "protected-store": "account",
   credentials: "account",
-  // The Status pages are not part of the combined mock; links to them open General.
   storage: "general",
   preflight: "general",
   [SETTINGS_WORKFLOW_CAPABILITIES_SECTION_ID]: "general",
@@ -74,15 +67,12 @@ const clientEntry = (id: string, label: string, icon: SettingsNavIcon): Settings
   source: "client",
 });
 
-
 export interface SettingsNavEntry {
   readonly id: string;
   readonly label: string;
   readonly icon: SettingsNavIcon;
-  /** Served entries come from the bootstrap; client entries are owned by this bundle. */
   readonly source: "served" | "client";
 }
-
 
 export interface SettingsNavGroup {
   readonly id: "workspace" | "advanced" | "data" | "status" | "help";
@@ -90,26 +80,16 @@ export interface SettingsNavGroup {
   readonly entries: readonly SettingsNavEntry[];
 }
 
-
-/** The Help group's keyboard entry — the Help → Keyboard destination. */
 export const SETTINGS_KEYBOARD_SECTION_ID = "keyboard";
 
-
-/** Route token kept only for compatibility notices */
 export const SETTINGS_UI_CATALOG_SECTION_ID = "ui-catalog";
 export const SETTINGS_DATA_SECTION_IDS: ReadonlySet<string> = new Set(["explorer", "activity"]);
 
-
-/** The gear's stable DOM id, and the app shell's main region behind the
- * takeover — the two focus-restoration targets on close . */
 export const SETTINGS_GEAR_ID = "settings-gear";
 
 export const DASHBOARD_MAIN_REGION_ID = "dashboard-main-region";
 export const DASHBOARD_LOGS_REGION_ID = "dashboard-logs-region";
 
-
-/** The approved Settings page list stays available while the current editor
- * projection loads or fails. Each page still reads its values and edit */
 export function buildSettingsNav(
   editor?: EditableSettingsWire,
 ): readonly SettingsNavGroup[] {
@@ -136,21 +116,16 @@ export function buildSettingsNav(
   return groups;
 }
 
-
-/** Which section the page opens on, resolved from `?settings=`. An empty value is the demo's `initialSection` default —
- * the first entry. A */
 export type SettingsSectionResolution =
   | { readonly state: "open"; readonly entry: SettingsNavEntry }
   | { readonly state: "unknown"; readonly requested: string }
   | { readonly state: "empty" };
-
 
 export function resolveSettingsSection(
   groups: readonly SettingsNavGroup[],
   requested: string,
 ): SettingsSectionResolution {
   const entries = groups.flatMap((group) => group.entries);
-  // Existing editor deep links remain available outside the approved HUB navigation.
   if (requested === "performance") return { state: "open", entry: clientEntry("performance", "Performance", "performance") };
   const first = entries[0];
   if (requested.length === 0) {
