@@ -81,13 +81,15 @@ export type QueueView = (input: { entities: ModelEntities; key: string; seq: num
 };
 
 export interface NotificationView {
+  prepareSources?(entities: ModelEntities, database: AuthorityDatabase): void;
   render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase,
     read: { key: NotificationKey; phase(this: void, name: string): void; checkClosing(this: void): void }): unknown;
   update(entities: ModelEntities, changed: ReturnType<typeof readModelChanges>): void;
 }
 
-function recordedBody(replica: ViewHost, key: ViewKey, render: Parameters<typeof renderPublication>[1]) {
+function recordedBody(replica: ViewHost, model: ModelEntities, key: ViewKey, render: Parameters<typeof renderPublication>[1]) {
   return renderPublication(key, () => {
+    if (key === "notifications") replica.notifications?.prepareSources?.(model, replica.database);
     const { reads, value } = observeView(key === "lifecycle" ? { database: replica.database, history: replica.database } : replica, render);
     replica.reads.set(key, reads);
     return value;
@@ -97,7 +99,7 @@ function recordedBody(replica: ViewHost, key: ViewKey, render: Parameters<typeof
 function queueBody(replica: ViewHost, entities: ModelEntities, key: ViewKey, pinned: boolean): Publication | undefined {
   const { queueView, cursor, queue } = replica;
   if (cursor === undefined) throw new Error("dashboard-model-position-unavailable");
-  const result = currentHistoryView(replica, () => recordedBody(replica, key, () => {
+  const result = currentHistoryView(replica, () => recordedBody(replica, entities, key, () => {
     if (queueView === undefined) throw new Error("dashboard-queue-view-unregistered");
     const { value, builtAt, validUntil, partial } = queueView({ entities, key, seq: cursor.seq, ...(queue === undefined ? {} : { queue }) });
     return { key, pinned, body: JSON.stringify(value), bodySeq: cursor.seq, processRevision: queue?.revision ?? 0, builtAt, validUntil, partial };
@@ -127,7 +129,7 @@ export function renderView(replica: ViewHost, model: ModelEntities, key: ViewKey
     if (held !== undefined) return publication({ ...held, pinned });
   }
   if (key.startsWith("queue-day:")) return queueBody(replica, model, key, pinned);
-  const render = () => recordedBody(replica, key, () => renderModelView(replica, model, { key, pinned, bodySeq: seq }));
+  const render = () => recordedBody(replica, model, key, () => renderModelView(replica, model, { key, pinned, bodySeq: seq }));
   if (key === "lifecycle") return replica.database.withAuthorityReadSnapshot(() =>
     sourcePosition(replica.database).seq === replica.cursor?.seq ? render() : undefined);
   if (notificationKey(key)) return historyResult(replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica, render)));

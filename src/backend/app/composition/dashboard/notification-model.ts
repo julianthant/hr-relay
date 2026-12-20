@@ -1,7 +1,7 @@
 import { cachedRead, replayReads, readsChanged, type ViewReads } from "../../../storage/sqlite/read-model/recorded-reads.js";
 import type { ModelEntities } from "../../../storage/sqlite/read-model/model-entities.js";
 import type { NotificationView } from "../../../storage/sqlite/read-model/model-views.js";
-import { notificationCandidates, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
+import { notificationCandidates, prepareNotificationSources, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
@@ -79,6 +79,7 @@ export function notificationInboxView(entities: ModelEntities, native: Authority
 }
 
 export const notificationView = {
+  prepareSources: prepareNotificationSources,
   update(entities, changes) {
     updateNotificationIndex(entities, changes);
     const prior = modelLists.get(entities);

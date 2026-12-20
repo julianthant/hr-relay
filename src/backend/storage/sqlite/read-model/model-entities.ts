@@ -119,7 +119,6 @@ function readGlobals(database: AuthorityDatabase) {
     .filter(unsettled).map(intent => intent.writeIntentId)), (held, ids) => refreshUnsettledWrites(database.authority, held, ids));
   const pending = field(() => database.authority.artifactOutbox.listPending().length > 0);
   const notices = field(() => keylessReads.notifications(database));
-  const publications = field(() => ({ seq: database.changes.capturedChangeKey().changeLogSeq, records: database.authority.notificationPublications.list() }));
   const health = field(() => keylessReads.notification_states(database));
   const pools = field(() => keylessReads.worker_pools(database));
   const slots = field(() => keylessReads.worker_slots(database));
@@ -130,7 +129,6 @@ function readGlobals(database: AuthorityDatabase) {
     get unsettledWrites() { return writes(); },
     get pendingArtifacts() { return pending(); },
     get notices() { return notices(); },
-    get publications() { return publications(); },
     get health() { return health(); },
     get pools() { return pools(); },
     get slots() { return slots(); },

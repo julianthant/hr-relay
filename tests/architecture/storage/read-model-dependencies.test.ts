@@ -4,22 +4,71 @@ import ts from "typescript";
 import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE } from "../../../src/models/config/authority.js";
 import { walkFiles } from "../support/helpers/guard-files.js";
 
+function outer(node: ts.Node): ts.Node {
+  let parent = node.parent;
+  while (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isTypeAssertionExpression(parent)
+    || ts.isSatisfiesExpression(parent) || ts.isNonNullExpression(parent)) {
+    node = parent;
+    parent = node.parent;
+  }
+  return node;
+}
+
+function dependencyKey(value: string) {
+  return value === RUN_REFERENCES_TABLE || Object.hasOwn(AuthorityTableNameSchema.enum, value)
+    || /^(?:fact|intents|failures|receipts|result|checkpoints|edges|gates|shared|run)$/u.test(value)
+    || /^(?:family|run|item|worker|day|month|row|table):/u.test(value);
+}
+
+function registration(node: ts.Node, value: string, indexed: ReadonlySet<string>) {
+  const key = outer(node);
+  const name = ts.isComputedPropertyName(key.parent) ? key.parent : key;
+  const parent = name.parent;
+  if ((ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent) || ts.isMethodDeclaration(parent))
+    && parent.name === name && ts.isObjectLiteralExpression(parent.parent)) return lookupMap(parent.parent, indexed);
+  return !ts.isIdentifier(node) && registeredLiteral(parent, value);
+}
+
+function registeredLiteral(parent: ts.Node, value: string) {
+  if (ts.isArrayLiteralExpression(parent)) {
+    const call = outer(parent).parent;
+    return !ts.isCallExpression(call) || !["z.enum", "database.changes.readChangeInterval"].includes(call.expression.getText());
+  }
+  if (!ts.isCallExpression(parent) && !ts.isNewExpression(parent)) return false;
+  const call = parent.expression.getText();
+  if (call === "key.startsWith" && (value === "run:" || value === "item:")) return false;
+  return call !== "replica.dirty.add" || value !== "notifications";
+}
+
+function indexedMaps(file: ts.SourceFile) {
+  const indexed = new Set<string>();
+  function visit(node: ts.Node) {
+    if (ts.isElementAccessExpression(node) && !(ts.isCallExpression(node.parent)
+      && node.parent.expression === node && node.parent.getText() === "keylessReads[table](database)")) {
+      indexed.add(node.expression.getText());
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return indexed;
+}
+
+function lookupMap(node: ts.ObjectLiteralExpression, indexed: ReadonlySet<string>) {
+  const parent = outer(node).parent;
+  if (ts.isElementAccessExpression(parent)) return true;
+  if (!ts.isVariableDeclaration(parent)) return false;
+  const name = parent.name.getText();
+  return indexed.has(name) || /depend|invalidat/iu.test(name);
+}
+
 function violations(source: string) {
   const file = ts.createSourceFile("view.ts", source, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
+  const indexed = indexedMaps(file);
   function visit(node: ts.Node) {
-    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) {
-      const value = node.text;
-      const parent = ts.isTemplateHead(node) ? node.parent.parent : node.parent;
-      const array = ts.isArrayLiteralExpression(parent) && !(ts.isCallExpression(parent.parent)
-        && ["z.enum", "database.changes.readChangeInterval"].includes(parent.parent.expression.getText(file)));
-      const call = ts.isCallExpression(parent) ? parent.expression.getText(file) : "";
-      const registration = array || (call !== "replica.dirty.add" || value !== "notifications")
-        && /(?:add|set|has|register|depend|invalidate|push|track|record)/iu.test(call);
-      const literal = /^(?:fact|intents|failures|receipts|result|checkpoints|edges|gates|shared|run)$/u.test(value);
-      if (registration && (literal || value === RUN_REFERENCES_TABLE || AuthorityTableNameSchema.safeParse(value).success || /^(?:family|run|item|worker|day|month|row|table):/u.test(value))) {
-        found.push(`Use observeReads for ${value}`);
-      }
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) {
+      const argument = ts.isTemplateHead(node) ? node.parent : node;
+      if (dependencyKey(node.text) && registration(argument, node.text, indexed)) found.push(`Use observeReads for ${node.text}`);
     }
     ts.forEachChild(node, visit);
   }

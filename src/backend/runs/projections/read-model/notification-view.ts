@@ -1,4 +1,4 @@
-import { currentReads, replayReads, readsChanged, type ViewReads } from "../../../storage/sqlite/read-model/recorded-reads.js";
+import { currentReads, observeView, replayReads, readsChanged, type ViewReads } from "../../../storage/sqlite/read-model/recorded-reads.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
@@ -102,8 +102,19 @@ type Index = {
   reads?: ViewReads;
 };
 const indexes = new WeakMap<ModelEntities, Index>();
+const publicationCache = new WeakMap<ModelEntities, { reads: ViewReads; value: { seq: number; records: Publications } }>();
+
+export function prepareNotificationSources(model: ModelEntities, database: AuthorityDatabase) {
+  if (publicationCache.has(model)) return;
+  publicationCache.set(model, observeView({ database, history: database }, () => ({
+    seq: database.changes.capturedChangeKey().changeLogSeq,
+    records: database.authority.notificationPublications.list(),
+  })));
+}
 
 export function updateNotificationIndex(model: ModelEntities, changes: Changes) {
+  const cached = publicationCache.get(model);
+  if (cached && readsChanged(cached.reads, changes)) publicationCache.delete(model);
   const index = indexes.get(model);
   if (!index?.reads || !readsChanged(index.reads, changes)) return;
   for (const key of changes.changed.keys()) index.pending.add(key);
@@ -136,7 +147,10 @@ export function notificationCandidates(model: ModelEntities, database: Authority
     else index.rows.set(id, { run: entity.run, failures: entity.failures, receipt: receipts?.get(id) });
   }
   index.pending.clear();
-  const publications = model.globals.publications;
+  const cached = publicationCache.get(model);
+  if (!cached) throw new Error("notification-publications-unavailable");
+  replayReads(cached.reads);
+  const publications = cached.value;
   const candidates = projectCandidates([...index.rows.values()].sort(candidateOrder), publications.records, true);
   index.sources = { ...candidates, publicationSeq: publications.seq };
   return index.sources;
