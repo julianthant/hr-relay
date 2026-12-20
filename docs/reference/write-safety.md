@@ -304,6 +304,10 @@ An UNKNOWN submission never authorizes generic retry, another occurrence, cancel
 
 ## 4.1 Parked-write resolution
 
+Run Detail describes an explicitly marked structured receipt field by kind and path only.
+Its nested observations stay in the validated receipt. The dashboard cannot submit a proof
+or edit these fields. Only the registered reader can supply a fresh observation for recheck.
+
 Dashboard composition uses the readable workflow registry for `recheck-write`,
 `resolve-write-absent`, and `fail-read-back` on stored runs, including child-only workflows.
 Direct Start planning uses `SERVER_REGISTRY`.
