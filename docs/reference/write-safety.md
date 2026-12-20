@@ -101,6 +101,11 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
+Each Salary Cost Transfer receipt retains its earlier phases. The draft binds the employee,
+position and payroll selection. Redistribution records every group, its observed row IDs and
+its periods. Dates alone cannot establish membership. Validation binds each choice to a group.
+Submission requires the same draft ID and pending approval.
+
 Salary Cost Transfer forbids repeat writes. Its production probe returns unknown because the
 staged employee and the exact draft cannot be independently verified. A blank form cannot
 prove absence. Relay refuses the Not saved command for all four actions and keeps an empty

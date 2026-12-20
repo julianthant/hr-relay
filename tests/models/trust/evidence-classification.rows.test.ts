@@ -1,13 +1,15 @@
+import { redactValue } from "../../../src/rules/redaction/redaction.js";
+import { SaveSctDraft, CreateSctRedistribution, SaveSctValidation, SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { it } from "vitest";
 import {
-  EVIDENCE_FIELD_CLASSIFICATIONS, classifyEvidenceLeaf,
+  EVIDENCE_FIELD_CLASSIFICATIONS, classifyEvidenceLeaf, evidenceLeaves, redactEvidenceLeaf,
   evidenceScopeKey,
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "283e7fc0b2348f5376c677ace525f3e86e4ffd0968e532bc68dadc27d0935a4f";
+const EXPECTED_DIGEST = "b290a67d7d17466e668ecad12367d932b6eab6b7762b4bec6a0c574a5a9facaf";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +18,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4861);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4245);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -108,4 +110,21 @@ it("scopes approval evidence to the composed workflow", () => {
   assert.deepEqual(classification(scope, "decision"), diagnostic);
   assert.deepEqual(classification(scope, "eid"), identifier);
   assert.deepEqual(classification(scope, "evidenceDigest"), ["direct-identifier", "drop"]);
+});
+
+it.each([SaveSctDraft, CreateSctRedistribution, SaveSctValidation, SubmitSct])("classifies precisely the retained output and proof of $id", task => {
+  for (const kind of ["task-output", "write-proof"] as const) {
+    const scope = { kind, taskId: task.id };
+    const leaves = evidenceLeaves(kind === "task-output" ? task.example : task.example.receipt);
+    const declared = EVIDENCE_FIELD_CLASSIFICATIONS.filter(row => evidenceScopeKey(row.scope) === evidenceScopeKey(scope));
+    assert.deepEqual(declared.map(row => row.path).sort(), leaves.map(leaf => leaf.path).sort());
+    const fields = leaves.map(leaf => {
+      const { classification, transform } = classifyEvidenceLeaf(scope, leaf.path);
+      assert.deepEqual(redactEvidenceLeaf(scope, leaf), { key: leaf.path, state: "allowed", classification, transform: "allow", value: leaf.value });
+      const field = redactValue(classification, transform, leaf.value);
+      if (Array.isArray(leaf.value)) assert.partialDeepStrictEqual(field, { classification: "sensitive-hr", transform: "count", value: leaf.value.length });
+      return field;
+    });
+    assert.doesNotMatch(JSON.stringify(fields), /Lee, Jordan|SCT900001|10000001|00012345|09\/26\/2026|Apply Work-study/u);
+  }
 });

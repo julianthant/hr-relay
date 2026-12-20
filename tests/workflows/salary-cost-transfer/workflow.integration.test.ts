@@ -1,3 +1,6 @@
+import { SctSubmissionProof } from "../../../src/models/ui/ucpath-salary-cost-transfer.js";
+import { SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
+import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createCommandKernel } from "../../../src/backend/runs/commands/command-kernel.js";
@@ -7,7 +10,7 @@ import type { Clock } from "../../../src/rules/time/clock.js";
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../support/fixtures/intake-kernel-seams.js";
 import { testRunContinuation, testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { unusedWorkerPool } from "../../support/helpers/backend/unused-worker-pool.js";
-import type { AuthorityDatabase } from "../../support/helpers/synthetic-storage-admission.js";
+import { AuthorityDatabase } from "../../support/helpers/synthetic-storage-admission.js";
 import { afterEach, expect, it } from "vitest";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
@@ -163,4 +166,29 @@ it("stops before staging when no trustworthy draft search exists", async () => {
   expect(result.failures.length).toBeGreaterThan(0);
   expect(result.intents).toEqual([]);
   expect(f.events).toEqual(["payroll", "probe-draft"]);
+});
+
+it("reopens all four receipts with every payroll member and reconstructs the validated submission", async () => {
+  const f = await fixture();
+  const { settled, intents } = await f.run();
+  assert.equal(intents.length, 4);
+  f.h.closeDatabase();
+  const reopened = AuthorityDatabase.open({ path: f.h.path, busyTimeoutMs: 250, migrationOwner: "transfer-reopen" }, { clock: f.h.clock });
+  try {
+    const stored = reopened.authority.writeIntents.listByRun(settled.envelope.runId);
+    expect(stored).toEqual(intents);
+    const submitted = stored.find(intent => intent.taskId === SubmitSct.id);
+    assert.ok(submitted?.status === "committed");
+    const completion = SubmitSct.writeSafety.completion;
+    expect(submitted.completionProof.schemaHash).toBe(deriveSchemaHash(completion.proofSchema, "output"));
+    const proof = SctSubmissionProof.parse(submitted.completionProof.value);
+    expect(SubmitSct.output.parse(completion.outputFromProof(proof))).toEqual({ receipt: proof });
+    expect(proof.validation.run.groups).toEqual([
+      { groupId: "A", rowIds: ["9"], dates: ["10/10/2026"] },
+      { groupId: "B", rowIds: ["7"], dates: ["09/26/2026"] },
+    ]);
+    expect(proof.validation.run.draft.selection.selectedRows.map(row => row.rowId)).toEqual(["7", "9"]);
+    expect(proof.validation.choices.map(choice => choice.groupId)).toEqual(["A", "B"]);
+    expect(proof.approval).toBe("Pending");
+  } finally { reopened.close(); }
 });

@@ -11,7 +11,7 @@ import { sctComment, validateSctGroups } from "../../../../rules/salary-cost-tra
 import { defineStep, defineStepEntries, inheritStepProof, type WorkflowAuthor, type WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 
 const group = { key: "transfer", label: "Salary Cost Transfer", system: "ucpath",
-  description: "Select all eligible payroll rows. Saving is blocked. If a transfer is uncertain, inspect Review Salary Cost Transfer in UCPath. Do not retry from an empty form.",
+  description: "Select all eligible payroll rows. Saving is blocked. If a transfer is uncertain, inspect Review Salary Cost Transfer in UCPath. A blank form does not authorize another attempt.",
   review: {
     pages: [{
       id: "payroll", title: "Payroll Accounting Data", mode: "Read only", nodeIds: ["job", "payroll", "preview", "selection"],
@@ -48,23 +48,23 @@ const Result = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("submitted"), transactionId: SctSubmissionProof.shape.transactionId, approval: z.literal("Pending") }),
 ]);
 type Selection = z.output<typeof SctSelection>;
-type Filed = { output: z.output<typeof SaveSctDraft.output> };
+type Filed<T extends z.ZodType> = { output: z.output<T> };
 function bind(target: z.output<typeof SctTarget>) { return { target, expectedName: sctSelectionOf(target).expectedName }; }
 function draftTarget({ outputs }: { outputs: { selection: Selection } }) {
   return bind({ phase: "draft", selection: outputs.selection });
 }
-function runTarget(scope: { outputs: { selection: Selection; draft: Filed } }) {
+function runTarget(scope: { outputs: { selection: Selection; draft: Filed<typeof SaveSctDraft.output> } }) {
   const draft = SctDraftProof.parse(scope.outputs.draft.output.receipt);
   assertSctProofTarget(draftTarget(scope).target, draft);
   return bind({ phase: "run", draft });
 }
-function validationTarget(scope: Parameters<typeof runTarget>[0] & { outputs: { redistribute: Filed } }) {
+function validationTarget(scope: Parameters<typeof runTarget>[0] & { outputs: { redistribute: Filed<typeof CreateSctRedistribution.output> } }) {
   const run = SctRunProof.parse(scope.outputs.redistribute.output.receipt);
   assertSctProofTarget(runTarget(scope).target, run);
   const groups = validateSctGroups(run.groups, run.draft.selection.selectedRows);
   return bind({ phase: "validate", run, comments: sctComment(groups.map(group => group.dates)).comment, reasonCode: "Other (Specify in Comments)" });
 }
-function submissionTarget(scope: Parameters<typeof validationTarget>[0] & { outputs: { validate: Filed } }) {
+function submissionTarget(scope: Parameters<typeof validationTarget>[0] & { outputs: { validate: Filed<typeof SaveSctValidation.output> } }) {
   const validation = SctValidationProof.parse(scope.outputs.validate.output.receipt);
   assertSctProofTarget(validationTarget(scope).target, validation);
   return bind({ phase: "submit", validation });

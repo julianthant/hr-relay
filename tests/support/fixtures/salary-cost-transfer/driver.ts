@@ -19,7 +19,7 @@ const summary = UcpathJobSummarySchema.parse({ ...UcpathReadJobSummary.example, 
 function saved(target: Target) {
   switch (target.phase) {
     case "draft": return SctProof.parse({ ...target, draftId: "SCT900001", displayedName, status: "Initiated", observedAt });
-    case "run": return SctProof.parse({ ...target, groups: [{ groupId: "A", dates: ["10/10/2026"] }, { groupId: "B", dates: ["09/26/2026"] }], observedAt });
+    case "run": return SctProof.parse({ ...target, groups: [{ groupId: "A", rowIds: ["9"], dates: ["10/10/2026"] }, { groupId: "B", rowIds: ["7"], dates: ["09/26/2026"] }], observedAt });
     case "validate": return SctProof.parse({ ...target, choices: [{ groupId: "A", label: "Apply Work-study" }, { groupId: "B", label: "Apply Work-study" }], messages: "", submitEnabled: true, observedAt });
     case "submit": return SctProof.parse({ ...target, transactionId: "SCT900001", status: "Submitted", approval: "Pending", observedAt });
   }

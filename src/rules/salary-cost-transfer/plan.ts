@@ -2,10 +2,10 @@ import type { z } from "zod";
 import { FingerprintSchema } from "../identity/ids.js";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
 import { sha256Hex } from "../validation/sha256.js";
-import { SctSelection, type SctPayrollSnapshot, type SctTarget, type SctProof } from "../../models/ui/ucpath-salary-cost-transfer.js";
+import { SctSelection, type SctPayrollSnapshot, type SctTarget, SctProof } from "../../models/ui/ucpath-salary-cost-transfer.js";
 import type { SalaryCostTransferRequest } from "../../models/workflows/salary-cost-transfer/input.js";
 import type { UcpathJobSummarySchema } from "../../models/ui/ucpath-job-summary.js";
-import { sctUsDate, selectSctPayroll, sctComment, validateSctGroups } from "./selection.js";
+import { sctUsDate, selectSctPayroll, sctSelectionDigest } from "./selection.js";
 
 export function planSctSelection(request: z.output<typeof SalaryCostTransferRequest>, job: z.output<typeof UcpathJobSummarySchema>, payroll: z.output<typeof SctPayrollSnapshot>) {
   if (job.emplId !== request.emplId || canonicalJsonStringify(payroll.request) !== canonicalJsonStringify(request)
@@ -13,8 +13,7 @@ export function planSctSelection(request: z.output<typeof SalaryCostTransferRequ
   const jobs = job.jobRows.filter(row => row.positionNumber.state === "present" && row.positionNumber.value === request.positionNumber);
   if (jobs.length !== 1 || jobs[0].emplRecord !== payroll.emplRecord) throw new Error("SCT_SELECTION_INVALID: position does not identify one resolved employment record");
   const selectedRows = selectSctPayroll(payroll.rows, { positionNumber: request.positionNumber, fromDate: payroll.fromDate, thruDate: payroll.thruDate }, true);
-  const selectionDigest = FingerprintSchema.parse(sha256Hex(canonicalJsonStringify({
-    request, fromDate: payroll.fromDate, thruDate: payroll.thruDate, emplRecord: payroll.emplRecord, rows: payroll.rows })));
+  const selectionDigest = sctSelectionDigest(payroll);
   return SctSelection.parse({ request, expectedName: job.displayedName.trim(), payroll, selectedRows, selectionDigest });
 }
 export function sctSelectionOf(target: z.output<typeof SctTarget>) {
@@ -49,13 +48,10 @@ export function assertSctProofTarget(target: z.output<typeof SctTarget>, proof: 
   if (target.phase !== proof.phase || canonicalJsonStringify(protectedInput(target)) !== canonicalJsonStringify(protectedInput(proof))) {
     throw new Error("SCT_RECEIPT_MISMATCH: receipt identifies a different protected target");
   }
-  if (proof.phase === "run") validateSctGroups(proof.groups, proof.draft.selection.selectedRows);
-  if (proof.phase === "validate" && target.phase === "validate") {
-    const choices = target.run.groups.map(({ groupId }) => ({ groupId, label: "Apply Work-study" }));
-    if (proof.comments !== target.comments || proof.comments !== sctComment(target.run.groups.map(group => group.dates)).comment
-      || canonicalJsonStringify(choices) !== canonicalJsonStringify(proof.choices)) throw new Error("SCT_RECEIPT_MISMATCH: redistribution differs");
+  SctProof.parse(proof);
+  if (proof.phase === "validate" && target.phase === "validate" && proof.comments !== target.comments) {
+    throw new Error("SCT_RECEIPT_MISMATCH: redistribution differs");
   }
-  if (proof.phase === "draft" && proof.displayedName !== proof.selection.expectedName) throw new Error("SCT_RECEIPT_MISMATCH: saved draft names a different person");
 }
 
 export function sctTargetDigest(target: z.output<typeof SctTarget>) {

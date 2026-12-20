@@ -1,12 +1,11 @@
 import { z } from "zod";
 import { probeVerdictSchema } from "../../rules/write-safety/write-safety-primitives.js";
-import { DateOnlySchema, FingerprintSchema, IsoInstantSchema, PageStateIdSchema } from "../../rules/identity/ids.js";
+import { structuredProofField } from "../validation/proof-shape.js";
+import { SctUsDate, sctSelectionDigest, matchesSctGroups, sctCommentText, payrollDatesMatch } from "../../rules/salary-cost-transfer/selection.js";
+import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
+import { FingerprintSchema, IsoInstantSchema, PageStateIdSchema } from "../../rules/identity/ids.js";
 import { SalaryCostTransferRequest } from "../workflows/salary-cost-transfer/input.js";
 
-export const SctUsDate = z.string().regex(/^\d{2}\/\d{2}\/\d{4}$/u).refine(value => {
-  const [month, day, year] = value.split("/");
-  return DateOnlySchema.safeParse(`${year}-${month}-${day}`).success;
-});
 export const SCT_STAGED_STATE = PageStateIdSchema.parse("ucpath.salary-cost-transfer.staged");
 export const SCT_DISPLAYED_NAME = z.literal("ucpath.salary-cost-transfer.displayed-name").brand<"ObservationId">().parse("ucpath.salary-cost-transfer.displayed-name");
 const SctPhase = z.enum(["draft", "run", "validate", "submit"]);
@@ -18,16 +17,28 @@ export const SctPayrollSnapshot = z.strictObject({ request: SalaryCostTransferRe
   rows: z.array(SctPayrollRow).min(1), observedAt: IsoInstantSchema,
 }).refine(value => new Set(value.rows.map(row => row.rowId)).size === value.rows.length);
 export const SctSelection = z.strictObject({ request: SalaryCostTransferRequest, expectedName: z.string().min(1).refine(value => value === value.trim()),
-  payroll: SctPayrollSnapshot, selectedRows: z.array(SctPayrollRow).min(1), selectionDigest: FingerprintSchema });
-export const SctGroup = z.strictObject({ groupId: z.string().min(1), dates: z.array(SctUsDate).min(1) });
-export const SctDraftProof = z.strictObject({ phase: z.literal("draft"), selection: SctSelection, draftId: SctId,
-  status: z.literal("Initiated"), displayedName: z.string().min(1), observedAt: IsoInstantSchema });
-export const SctRunProof = z.strictObject({ phase: z.literal("run"), draft: SctDraftProof, groups: z.array(SctGroup).min(1), observedAt: IsoInstantSchema });
-export const SctValidationProof = z.strictObject({ phase: z.literal("validate"), run: SctRunProof,
+  payroll: SctPayrollSnapshot, selectedRows: z.array(SctPayrollRow).min(1), selectionDigest: FingerprintSchema }).refine(({ payroll, request, selectionDigest, selectedRows }) => {
+  const eligible = payroll.rows.filter(row => row.positionNumber === request.positionNumber && !row.disabled);
+  return canonicalJsonStringify(request) === canonicalJsonStringify(payroll.request)
+    && payrollDatesMatch(payroll)
+    && selectionDigest === sctSelectionDigest(payroll)
+    && canonicalJsonStringify(eligible) === canonicalJsonStringify(selectedRows)
+    && payroll.rows.every(row => row.selected === (row.positionNumber === request.positionNumber && !row.disabled));
+});
+export const SctGroup = z.strictObject({ groupId: z.string().min(1), rowIds: z.array(SctPayrollRow.shape.rowId).min(1), dates: z.array(SctUsDate).min(1) });
+export const SctDraftProof = z.strictObject({ phase: z.literal("draft"), selection: structuredProofField(SctSelection), draftId: SctId,
+  status: z.literal("Initiated"), displayedName: z.string().min(1), observedAt: IsoInstantSchema }).refine(value => value.displayedName === value.selection.expectedName);
+export const SctRunProof = z.strictObject({ phase: z.literal("run"), draft: structuredProofField(SctDraftProof),
+  groups: structuredProofField(z.array(SctGroup).min(1)), observedAt: IsoInstantSchema,
+}).refine(value => matchesSctGroups(value.groups, value.draft.selection.selectedRows));
+export const SctValidationProof = z.strictObject({ phase: z.literal("validate"), run: structuredProofField(SctRunProof),
   comments: z.string().min(1).max(254), reasonCode: z.literal("Other (Specify in Comments)"),
-  choices: z.array(z.strictObject({ groupId: z.string().min(1), label: z.literal("Apply Work-study") })).min(1),
-  messages: z.literal(""), submitEnabled: z.literal(true), observedAt: IsoInstantSchema });
-export const SctSubmissionProof = z.strictObject({ phase: z.literal("submit"), validation: SctValidationProof,
+  choices: structuredProofField(z.array(z.strictObject({ groupId: z.string().min(1), label: z.literal("Apply Work-study") })).min(1)),
+  messages: z.literal(""), submitEnabled: z.literal(true), observedAt: IsoInstantSchema,
+}).refine(({ run, choices, comments }) => choices.length === run.groups.length
+  && choices.every((choice, index) => choice.groupId === run.groups[index].groupId)
+  && comments === sctCommentText(run.groups.map(group => group.dates)).comment);
+export const SctSubmissionProof = z.strictObject({ phase: z.literal("submit"), validation: structuredProofField(SctValidationProof),
   transactionId: SctId, status: z.literal("Submitted"), approval: z.literal("Pending"), observedAt: IsoInstantSchema,
 }).refine(value => value.transactionId === value.validation.run.draft.draftId);
 const SctDraftTarget = z.strictObject({ phase: z.literal("draft"), selection: SctSelection });

@@ -10,13 +10,18 @@ it.each(["09/01/2026", "12/01/2026", "02/30/2026"])("refuses payroll date %s out
   expect(() => selectSctPayroll([{ ...row, payEndDate }], { positionNumber: row.positionNumber, fromDate: "09/13/2026", thruDate: "11/24/2026" })).toThrow();
 });
 it("salary-cost-transfer/periods — preserves all required groups and exact dates", () => {
-  const groups = [{ groupId: "group-0", dates: ["09/26/2026"] }];
+  const groups = [{ groupId: "group-0", rowIds: ["7"], dates: ["09/26/2026"] }];
   expect(validateSctGroups(groups, [row])).toEqual(groups);
-  expect(() => validateSctGroups([{ groupId: "group-0", dates: ["10/10/2026"] }], [row])).toThrow(/SCT_PERIODS_INVALID/u);
+  expect(() => validateSctGroups([{ groupId: "group-0", rowIds: ["7"], dates: ["10/10/2026"] }], [row])).toThrow(/SCT_PERIODS_INVALID/u);
 });
 it("builds the pinned sorted distinct PPE comment without exceeding its field", () => {
   expect(sctComment([["11/07/2026", "09/26/2026"], ["10/10/2026", "10/10/2026"]])).toEqual({ dates: ["09/26/2026", "10/10/2026", "11/07/2026"], comment: "Retroactively charging Work Study for PPE 09/26/2026, 10/10/2026, 11/07/2026." });
   expect(() => sctComment([[]])).toThrow();
   expect(() => sctComment([["02/30/2026"]])).toThrow();
   expect(sctUsDate("2026-09-13")).toBe("09/13/2026");
+});
+
+it.each([["7"], ["7", "7"], ["7", "8", "9"], ["7", "9"]])("refuses changed membership with identical dates for rows %#", (...rowIds) => {
+  const selected = [row, { ...row, rowId: "8" }];
+  expect(() => validateSctGroups([{ groupId: "A", dates: [row.payEndDate], rowIds }], selected)).toThrow(/SCT_PERIODS_INVALID/u);
 });

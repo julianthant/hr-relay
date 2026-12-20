@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { it, expect } from "vitest";
-import { createSctOperations } from "../../../../../src/backend/systems/ucpath/driver/salary-cost-transfer-operation.js";
+import { createSctOperations, unavailableSctOperations } from "../../../../../src/backend/systems/ucpath/driver/salary-cost-transfer-operation.js";
 import { payrollExample } from "../../../../../src/models/systems/ucpath/read-sct-payroll.js";
 import { selectionExample } from "../../../../../src/models/workflows/salary-cost-transfer/read-selection.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
@@ -19,6 +19,8 @@ it.each([false, true])("checks exact Classic payroll selection before Save when 
     await page.goto("https://payroll.invalid/");
     if (changed) await page.evaluate(() => { document.body.dataset.changed = "true"; });
     const driver = createSctOperations(() => undefined, page, manualClock(new Date(payrollExample.observedAt)));
+    expect(driver.commitSalaryCostTransfer).toBe(unavailableSctOperations.commitSalaryCostTransfer);
+    expect(driver.commitSalaryCostTransfer).toBe(driver.stageSalaryCostTransfer);
     const payroll = driver.readSalaryCostTransferPayroll(payrollExample.request);
     if (changed) await expect(payroll).rejects.toThrow(/SCT_SELECTION_INVALID/u);
     else {

@@ -13,18 +13,29 @@ function selection(scope: EvidenceValueScope, p: string) {
   return [...request(scope, p + "request."), ...payroll(scope, p + "payroll."), ...person(scope, p + "expectedName"),
     ...population(scope, p + "selectedRows"), ...identifierDigest(scope, p + "selectionDigest")];
 }
-function proof(scope: EvidenceValueScope, p: string) {
-  return [...open(scope, p + "phase", p + "observedAt", p + "status", p + "approval", p + "reasonCode", p + "submitEnabled"),
-    ...privateHr(scope, p + "transactionId", p + "draftId", p + "messages", p + "comments"), ...person(scope, p + "displayedName"),
-    ...population(scope, p + "choices", p + "groups"), ...selection(scope, p + "selection."),
-    ...["draft.", "run.draft.", "validation.run.draft."].flatMap(path => [
-      ...open(scope, p + path + "phase", p + path + "status", p + path + "observedAt"),
-      ...privateHr(scope, p + path + "draftId"), ...person(scope, p + path + "displayedName"), ...selection(scope, p + path + "selection."),
-    ]),
-    ...["run.", "validation.run."].flatMap(path => [...open(scope, p + path + "phase", p + path + "observedAt"), ...population(scope, p + path + "groups")]),
-    ...open(scope, p + "validation.phase", p + "validation.reasonCode", p + "validation.submitEnabled", p + "validation.observedAt"),
-    ...privateHr(scope, p + "validation.messages", p + "validation.comments"), ...population(scope, p + "validation.choices")];
+function draft(scope: EvidenceValueScope, p: string) {
+  return [...privateHr(scope, p + "draftId"), ...person(scope, p + "displayedName"), ...selection(scope, p + "selection.")];
 }
+function redistribution(scope: EvidenceValueScope, p: string) {
+  return [...population(scope, p + "groups"), ...proof(scope, p + "draft.", "draft")];
+}
+function validation(scope: EvidenceValueScope, p: string) {
+  return [...open(scope, p + "reasonCode", p + "submitEnabled"), ...privateHr(scope, p + "messages", p + "comments"),
+    ...population(scope, p + "choices"), ...proof(scope, p + "run.", "run")];
+}
+function submission(scope: EvidenceValueScope, p: string) {
+  return [...open(scope, p + "approval"), ...privateHr(scope, p + "transactionId"), ...proof(scope, p + "validation.", "validate")];
+}
+const phases = { draft, run: redistribution, validate: validation, submit: submission };
+function proof(scope: EvidenceValueScope, p: string, phase?: keyof typeof phases): unknown[] {
+  const status = phase === "validate" || phase === "run" ? [] : open(scope, p + "status");
+  const describe = phase === undefined ? Object.values(phases) : [phases[phase]];
+  return [...open(scope, p + "phase", p + "observedAt"), ...status, ...describe.flatMap(fields => fields(scope, p))];
+}
+const commits = [
+  ["ucpath/save-sct-draft", "draft"], ["ucpath/create-sct-redistribution", "run"],
+  ["ucpath/save-sct-validation", "validate"], ["ucpath/submit-sct", "submit"],
+] as const;
 const salaryCostTransferRows = [
   ...["salary-cost-transfer", "salary-cost-transfer-transfer"].flatMap(id => [
     ...request(workflowInput(id), ""), ...selection(workflowResult(id), "selection."),
@@ -32,8 +43,8 @@ const salaryCostTransferRows = [
   ]),
   ...payroll(taskOutput("ucpath/read-sct-payroll"), ""), ...selection(taskOutput("workflow:salary-cost-transfer/read-selection"), ""),
   ...open(taskOutput("ucpath/stage-sct-phase"), "stagedPageState", "phase"), ...identifierDigest(taskOutput("ucpath/stage-sct-phase"), "targetDigest"),
-  ...["ucpath/save-sct-draft", "ucpath/create-sct-redistribution", "ucpath/save-sct-validation", "ucpath/submit-sct"].flatMap(id => [
-    ...proof(taskOutput(id), "receipt."), ...proof(writeProof(id), ""),
+  ...commits.flatMap(([id, phase]) => [
+    ...proof(taskOutput(id), "receipt.", phase), ...proof(writeProof(id), "", phase),
   ]),
   ...["match", "verify"].flatMap(verb => {
     const scope = taskOutput("ucpath/" + verb + "-sct-phase");

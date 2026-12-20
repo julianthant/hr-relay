@@ -1,3 +1,5 @@
+import { writeContractViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
+import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { publicWriteTarget, resolveWriteCommandTarget } from "../../../../src/backend/runs/commands/write-command-target.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
@@ -512,4 +514,22 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       assert.equal(payload.decision?.context, "Kuali accepted the save; status unreadable. Check the separation document in Kuali.");
     });
   });
+});
+
+it.each([
+  ["ucpath/save-sct-draft", ["selection"]],
+  ["ucpath/create-sct-redistribution", ["draft", "groups"]],
+  ["ucpath/save-sct-validation", ["run", "choices"]],
+  ["ucpath/submit-sct", ["validation"]],
+] as const)("serves only read-only structured paths on the parked %s wire", async (taskId, paths) => {
+  const descriptor = DESCRIPTORS.find(item => item.id === "salary-cost-transfer");
+  assert.ok(descriptor);
+  const w = await world();
+  seed(w, { intent: parkedIntentOf({ taskId }) });
+  const section = ParkedWriteDetailWireSchema.parse(parkedSection(w, [...writeContractViewsOf(descriptor)]));
+  assert.equal(section.acceptsTransactionId, false);
+  const contract = section.proofContract;
+  assert.ok(contract.state === "served");
+  assert.deepEqual(contract.fields.filter(field => field.kind === "structured"), paths.map(path => ({ kind: "structured", path })));
+  assert.doesNotMatch(JSON.stringify(contract), /Lee, Jordan|SCT900001|10000001|00012345|09\/26\/2026|rowIds|payEndDate|selectionDigest/u);
 });
