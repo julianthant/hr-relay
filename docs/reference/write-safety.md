@@ -332,8 +332,12 @@ can replay as prerequisites. The transaction checks its receipt and later steps 
 The planner uses only records available before the fence and evaluates branches from those records.
 A recovered run can use an approval only from its validated continuation, with compatible
 input and the original gate evidence. An operator gate needs the matching applied command,
-actor and result. Workbook choices also need a completed selection and its native resolution
-event. An intermediate row choice cannot authorize replay.
+actor and result. Its audit must name the original gate and run and advance only that gate
+from the parked version to the next version. Workbook choices also need a completed selection.
+An intermediate row choice cannot authorize replay.
+Every gate needs its native resolution event and the corresponding lifecycle command and audit
+that queued the original run at that next version. A recovery run cannot supply its own resume
+as evidence for an inherited gate.
 A source gate needs the declared provider and attempt, with the same correlation key and
 digest derived from the run input and dependency outputs. The provider, source event ID,
 original run, gate and parked version identify the native resolution event. Its workflow,

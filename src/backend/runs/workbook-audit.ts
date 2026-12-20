@@ -1,4 +1,4 @@
-import type { CommandAuditRecord } from "../../rules/commands/commands.js";
+import { matchesGateTransition } from "../../rules/runs/gate-settlement.js";
 import { readTimelineRecords } from "../storage/events/timeline-reader.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
 import { schemaBoundValueSchema, deriveSchemaHash } from "../../models/validation/schema-bound-value.js";
@@ -13,21 +13,12 @@ import { readContinuationGate, RunContinuationRefusedError, validateRunContinuat
 import { batchReferenceGateId, batchReferenceRows, isBatchReferenceWorkflow, type BatchRows, type BatchSelection } from "./workbook-references.js";
 import { onboardingReference, referenceNative } from "./workbook-events.js";
 
-function requireGateTransition(gate: GateResultRecord, audit: CommandAuditRecord | undefined) {
-  const change = audit?.versionChanges[0];
-  if (!("commandId" in gate) || audit?.completedAt !== gate.resolvedAt || audit.request.commandId !== gate.commandId
-    || audit.versionChanges.length !== 1 || change?.target.family !== "gate" || change.target.runId !== gate.runId
-    || change.target.gateId !== gate.gateId || Number(change.before) !== gate.expectedVersion || change.after !== gate.expectedVersion + 1) {
-    throw new RunContinuationRefusedError("recheck-gate-approval-unproved");
-  }
-}
-
 export function authenticateOnboardingRosterChoice(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord, purpose?: "recheck") {
   const { roster, reference, group, binding } = onboardingReference(run);
   const row = schemaBoundValueSchema(OnboardingRosterChoiceSchema, deriveSchemaHash(OnboardingRosterChoiceSchema, "output")).parse(gate.result).value.row;
   const command = "commandId" in gate ? repositories.commands.get(gate.commandId) : undefined;
   const audit = "commandId" in gate ? repositories.commandAudits.findByCommand(gate.commandId) : undefined;
-  if (purpose === "recheck") requireGateTransition(gate, audit);
+  if (purpose === "recheck" && !matchesGateTransition(gate, audit)) throw new RunContinuationRefusedError("recheck-gate-approval-unproved");
   const eventId = "commandId" in gate ? lifecycleCommandId("timeline-gate-resolved", gate.commandId) : undefined;
   const recorded = eventId === undefined ? undefined : repositories.timelineEvents.get(eventId);
   const native = recorded?.payload.kind === "span" && recorded.payload.event.t === "gate.resolved" ? recorded.payload.event : undefined;
@@ -100,7 +91,7 @@ function authenticateBatchReferenceChoice(repositories: AuthorityRepositories, r
   if (data === undefined || !("commandId" in gate)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   const complete = completeBatchChoice(data, batchReferenceSelections(repositories, run, data));
   const command = repositories.commands.get(gate.commandId), audit = repositories.commandAudits.findByCommand(gate.commandId);
-  if (purpose === "recheck") requireGateTransition(gate, audit);
+  if (purpose === "recheck" && !matchesGateTransition(gate, audit)) throw new RunContinuationRefusedError("recheck-gate-approval-unproved");
   const recorded = repositories.timelineEvents.get(lifecycleCommandId("timeline-gate-resolved", gate.commandId));
   const event = recorded?.payload.kind === "span" && recorded.payload.event.t === "gate.resolved" ? recorded.payload.event : undefined;
   const checkGate = () => {

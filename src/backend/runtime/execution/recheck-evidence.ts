@@ -1,4 +1,3 @@
-import { matchesSourceSettlement } from "../../../rules/runs/gate-settlement.js";
 import { findGateDecision } from "../../../models/trust/gate-decisions.js";
 import { authenticateWorkbookReferenceExecution } from "../../runs/workbooks.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
@@ -15,7 +14,7 @@ import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/gra
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
-import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { matchesGateSettlement, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { matchesFencedKey } from "../writes/write-resolution-binding.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
 
@@ -52,7 +51,7 @@ function authenticateSource(authority: RunExecutionContext["deps"]["authority"],
     || source.correlationKey !== binding.correlationKey || source.correlationDigest !== binding.correlationDigest) {
     throw new RunContinuationRefusedError("recheck-gate-source-mismatch");
   }
-  if (!authority.withAuthorityTransaction?.(({ timelineEvents }) => matchesSourceSettlement(timelineEvents, run, gate))) {
+  if (!authority.withAuthorityTransaction?.(repositories => matchesGateSettlement(repositories, run, gate))) {
     throw new RunContinuationRefusedError("recheck-gate-source-unproved");
   }
 }
@@ -76,7 +75,8 @@ export function authenticateRecheckGate(
     throw new RunContinuationRefusedError("recheck-gate-unproved");
   }
   if (node.resolvedBy === "operator") {
-    const approved = "commandId" in gate && deps.authority.withAuthorityTransaction?.(repositories => matchesApproval(repositories, initial, gate));
+    const approved = "commandId" in gate && deps.authority.withAuthorityTransaction?.(repositories =>
+      matchesGateSettlement(repositories, source, gate) && matchesApproval(repositories, initial, gate));
     if (!approved) throw new RunContinuationRefusedError("recheck-gate-approval-unproved");
     return;
   }

@@ -1,3 +1,6 @@
+import type { GateResultRecord } from "../../../models/workflow/gates.js";
+import { settledGateResume } from "../../../rules/runs/gate-settlement.js";
+import { validateNativeLifecycleRequest } from "./native-lifecycle-request.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { RunContinuationSchema } from "../../../models/run/continuation.js";
@@ -76,6 +79,22 @@ export function captureRunContinuation(repositories: ContinuationRepositories, r
     gates.set(row.nodeId, { nodeId: row.nodeId, gateId: row.gateId, runId: row.runId, digest: continuationEvidenceDigest(row) });
   }
   return RunContinuationSchema.parse({ sources: [...sources.values()], checkpoints: [...checkpoints.values()], gates: [...gates.values()] });
+}
+
+export function matchesGateSettlement(repositories: AuthorityRepositories, run: RunRecord, gate: GateResultRecord) {
+  const expected = settledGateResume(repositories.timelineEvents, run, gate);
+  if (expected === undefined) return false;
+  const { commandId, runId, expectedVersion } = expected;
+  const command = repositories.lifecycleJournal.getCommand(commandId);
+  if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "transition"
+    || command.commandId !== commandId || command.recordedAt < gate.resolvedAt
+    || canonicalJsonStringify(command.request) !== canonicalJsonStringify(expected)) return false;
+  validateNativeLifecycleRequest(command);
+  const audit = repositories.lifecycleJournal.findAuditByCommand(commandId);
+  if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || String(audit.auditId) !== commandId
+    || audit.completedAt < command.recordedAt || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return false;
+  return audit.result.kind === "run" && audit.result.runId === runId
+    && audit.result.appliedVersion === expectedVersion + 1 && audit.result.terminal === undefined;
 }
 
 export function readContinuationGate(repositories: ContinuationRepositories, envelope: RunEnvelope, nodeId: string) {
