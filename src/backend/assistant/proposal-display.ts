@@ -37,8 +37,9 @@ export function dryRunStopStep(descriptor: AnyWorkflowDescriptor): string | unde
   const node = descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === boundary);
   return node === undefined ? undefined : runtimeNodeLabel(node);
 }
+const READ_ONLY_EFFECT = "Reads data and saves nothing.";
 export const startEffect = (descriptor: AnyWorkflowDescriptor, dryRun: boolean) => {
-  if (!dryRun) return guardsStart(descriptor, false) ? "Runs for real and saves." : "Reads data and saves nothing.";
+  if (!dryRun) return guardsStart(descriptor, false) ? "Runs for real and saves." : READ_ONLY_EFFECT;
   const step = dryRunStopStep(descriptor);
   return step === undefined ? "Stops before the commit." : `Stops before the commit: ${step}.`;
 };
@@ -61,9 +62,14 @@ export function skippedRuns(row: Parameters<typeof rowRuns>[0], match: ProposalD
 const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
 export type TypedProposalDraft = AssistantProposalDraft & Readonly<{ pdfReview?: readonly string[] }>;
 
-function confirmation(count: number, pdf: boolean) {
-  return pdf ? `Reply yes to start ${count === 1 ? "this run" : `all ${String(count)} runs`}.`
-  : count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`;
+function confirmation(draft: TypedProposalDraft) {
+  const count = draft.rows.length;
+  const mode = draft.dryRun ? "dry run" : draft.effect === READ_ONLY_EFFECT ? "read-only run" : undefined;
+  if (mode !== undefined) return count === 1 ? `Reply yes to start this ${mode}, or tell me what to change.`
+    : `Reply yes to start all ${String(count)} ${mode}s, or tell me which to skip or change.`;
+  if (draft.pdfReview !== undefined) return `Reply yes to start ${count === 1 ? "this run" : `all ${String(count)} runs`}.`;
+  if (draft.options === null) return "Reply yes to make this change, or tell me what to change.";
+  return count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`;
 }
 
 function proposalDetails(draft: TypedProposalDraft, ask: boolean): AssistantReplyPart[] {
@@ -71,7 +77,7 @@ function proposalDetails(draft: TypedProposalDraft, ask: boolean): AssistantRepl
   if (draft.rows.length === 0) return [plain("Every row was skipped.")];
   const options = draft.options === null ? [] : [plain(`Runs in a ${draft.options.browserMode === "headed" ? "visible" : "hidden"} browser, screenshots ${draft.options.captureBrowserScreenshots ? "on" : "off"}.`)];
   return [...options, ...(draft.pdfReview?.map(plain) ?? []), plain(draft.effect),
-    ...(ask ? [plain(confirmation(draft.rows.length, draft.pdfReview !== undefined))] : [])];
+    ...(ask ? [plain(confirmation(draft))] : [])];
 }
 
 export function assistantProposalParts(draft: TypedProposalDraft, ask = true): AssistantReplyPart[] {
