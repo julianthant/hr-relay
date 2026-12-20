@@ -12,7 +12,7 @@ import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-ha
 import { ELECTION_FIELDS, ELECTION_ROSTER_ID } from "../../../src/models/workflows/kronos-pay-rule/election.js";
 import { PayRuleResultSchema } from "../../../src/models/workflows/kronos-pay-rule/result.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
-import { RunTerminalEvidenceResultSchema } from "../../../src/models/run/result-record.js";
+import { RunTerminalEvidenceResultSchema } from "../../../src/models/run/result.js";
 import { PayRuleReadSchema, PEOPLE_DISPLAYED_EID, type PayRuleTarget } from "../../../src/models/ui/new-kronos-pay-rule.js";
 import { NewKronosTimecardDriverSchema } from "../../../src/models/ui/new-kronos-timecard.js";
 import { assertMintedMutationCapability } from "../../../src/workflow-kit/mutation-capability.js";
