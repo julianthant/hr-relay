@@ -445,7 +445,7 @@ Losing access or opening Settings ends automatic launch. Returning to the dialog
 an explicit Start and a fresh provider check when the run needs OCR.
 The environment also gates Start and Rerun submission, readiness preparation, queue and Logs mutations, decision commands, notification changes and Assistant commands. A refused environment never dispatches these writes or records a new command attempt. Assistant History reads saved conversations without importing, creating or selecting on the server. The displayed selection is local while the dashboard is read-only.
 
-An access transition invalidates the Assistant History resource. After access returns, History waits for a fresh read. Run command and rename dialogs close when their command scope changes. Focus returns to the launching control if it can receive focus, or to the dashboard main region. After recovery the operator opens a new confirmation or rename dialog.
+An access transition invalidates the Assistant History resource. After access returns, History waits for a fresh read. Run command and rename dialogs close when their command scope changes. Focus returns to the launching control if it can receive focus, or to the dashboard main region. After recovery the operator opens a new confirmation or rename dialog. An open inline queue rename also discards its draft on access loss, including blur during field removal, and requires a new edit after recovery.
 Network loss resumes using `lastEventId` and `lastProjectionGeneration`.
 Superseded stream completions cannot reconnect the new stream.
 An overtaken snapshot 503 still reaches the reconnect handler. Overtaken snapshots and browser aborts send no failed-read report.
