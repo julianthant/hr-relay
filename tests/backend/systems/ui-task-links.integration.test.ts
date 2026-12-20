@@ -38,8 +38,9 @@ function assertReferenceSources(wire: Wire): void {
 }
 
 function assertSalaryCostTransferSources(wire: Wire): void {
-  const tasks = wire.workflows.find(workflow => workflow.id === "salary-cost-transfer")?.nodes.flatMap(node => node.tasks);
-  assert.ok(tasks);
+  const transfer = wire.workflows.find(workflow => workflow.id === "salary-cost-transfer");
+  assert.ok(transfer);
+  const tasks = transfer.nodes.flatMap(node => node.tasks);
   for (const taskId of ["ucpath/save-sct-draft", "ucpath/create-sct-redistribution", "ucpath/save-sct-validation", "ucpath/submit-sct"]) {
     const task = tasks.find(candidate => candidate.taskId === taskId);
     assert.deepEqual(task?.contractSource, { state: "resolved", path: "src/models/systems/ucpath/save-sct-phase.ts" }, taskId);
