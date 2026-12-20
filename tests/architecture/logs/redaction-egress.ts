@@ -143,6 +143,8 @@ export function checkAssistantEgress(): void {
 export function checkHistoryOrigins(): void {
   const reviewed = [
     ["wire/bootstrap", "workflows[].start.inputRun.typedInput.controls[].refusal", "repository-authored"],
+    ["wire/bootstrap", "workflows[].start.launchModes.reason", "repository-authored"],
+    ["wire/bootstrap", "workflows[].start.launchModes.stopPoint", "repository-authored"],
     ["wire/dashboard-day", "attemptHistory[].endedAt.reason", "repository-authored"],
     ["wire/stream-envelope", "payload.attemptHistory[].endedAt.reason", "repository-authored"],
     ["wire/run-detail-section", "payload.notes[].operatorAction.value", "captured-hr-value"],

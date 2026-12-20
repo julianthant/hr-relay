@@ -276,8 +276,10 @@ when probe, note drain or activity-end persistence also fails. It cannot become 
 ## Launch availability
 
 `launchModes` in `src/backend/runs/start/launch-modes.ts` visits every transaction in the
-workflow's runtime graph and its bound child workflows, including descendants. The decision is
-independent of selected steps and conditional branches. A missing commit declaration, or a
+workflow's runtime graph and its bound child workflows, including descendants. Registry assembly
+binds the exact compiled descriptors before launch checks, including when a composition supplies
+its own worker modules. Recompiling a definition copy creates a distinct descriptor whose
+delegations need their own binding. The decision is independent of selected steps and conditional branches. A missing commit declaration, or a
 preview-only commit in a graph without dry-run support, yields `unverified` and blocks both modes.
 Otherwise any preview-only commit limits the entire graph to dry runs; distinct reasons and
 stop points are collected in traversal order. With all commits declared live, or no commits,

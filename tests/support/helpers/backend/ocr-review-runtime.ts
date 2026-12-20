@@ -3,7 +3,7 @@ import { createWorkbookLibraryAdapter } from "../../../../src/backend/processing
 import { ocrModule } from "../registered-workflows.js";
 import type { SpanEmitter } from "../../../../src/backend/logs/span-emitter.js";
 import type { createRetainedApprovedRecordReader } from "../../fixtures/ocr/retained-approved-records.js";
-import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createApprovedOcrRecordReader } from "../../../../src/backend/runs/lifecycle/approved-ocr-records.js";
@@ -34,7 +34,7 @@ import { createWriteSequencer } from "../../../../src/backend/runtime/writes/wri
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { SessionFactoryHarness } from "../phase1f-executor-harness.js";
-import type { WorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
+import { compileWorkflow, composeWorkflowModule, type WorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
 import { ocrPageStore } from "../../../../src/workflows/ocr-page/task-registry.js";
 import { readManualOcrReadingTask } from "../../../../src/workflows/ocr-page/tasks/read-manual-reading.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
@@ -130,13 +130,21 @@ function reviewStores(options: ReviewOptions, { pages }: ReturnType<typeof revie
   return stores;
 }
 
+function reviewCoordinator(options: ReviewOptions, ocr: AnyWorkflowDescriptor, member: WorkflowModule | undefined) {
+  if (options.coordinator !== true) return undefined;
+  const coordinator = workflowModuleOf("emergency-contact");
+  if (options.parent !== undefined || (ocr === ocrModule.descriptor
+    && member?.descriptor === childWorkflowModuleOf("emergency-contact", "emergency-contact-member").descriptor)) return coordinator;
+  return composeWorkflowModule(compileWorkflow({ ...coordinator.definition }), coordinator.stores);
+}
+
 async function openReview(world: World, options: ReviewOptions) {
   const actorId = options.actorId ?? "local-operator";
   if (options.reviewedPages !== undefined) assert.equal(options.reviewedPages.length, options.pageCount);
   const renderer = rendering();
   const ocrRoot = options.ocr ?? (options.retainedProducer === true ? retainedOcrModule : ocrModule);
-  const coordinator = options.coordinator === true ? workflowModuleOf("emergency-contact") : undefined;
   const member = options.member ?? (options.coordinator === true ? childWorkflowModuleOf("emergency-contact", "emergency-contact-member") : undefined);
+  const coordinator = reviewCoordinator(options, ocrRoot.descriptor, member);
   const root = options.parent ?? coordinator ?? ocrRoot;
   const drivers = reviewDrivers(options);
   const { sessions } = drivers;

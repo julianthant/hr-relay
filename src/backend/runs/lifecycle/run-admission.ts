@@ -60,12 +60,7 @@ export abstract class RunAdmission extends RunInterrupts {
       if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
       if (!this.runtimeMatches(request.runtimeConfig)) return refused({ reason: "runtime-stale" });
       if (!runSettingsAvailable(repositories, request)) return refused({ reason: "runtime-stale" });
-      if (this.dependencies.resolveDescriptor !== undefined) {
-        const descriptor = this.dependencies.resolveDescriptor(request.workflow);
-        if (descriptor === undefined || launchRefusal(descriptor, request.dryRun, request.parent !== undefined) !== undefined) {
-          return refused({ reason: "policy-refused" });
-        }
-      }
+      if (!this.#launchAllowed(request)) return refused({ reason: "policy-refused" });
       const runId = RunIdSchema.parse(this.dependencies.ids.uuid());
       if (repositories.deletedRuns.get(runId) !== undefined) return refused({ reason: "tombstoned" });
       if (repositories.runs.get(runId) !== undefined) return refused({ reason: "identity-conflict", field: "runId" });
@@ -98,6 +93,12 @@ export abstract class RunAdmission extends RunInterrupts {
       return { state: "applied", run };
     });
     return outcome;
+  }
+
+  #launchAllowed(request: z.infer<typeof CanonicalCreateRunRequestSchema>): boolean {
+    if (this.dependencies.resolveDescriptor === undefined) return true;
+    const descriptor = this.dependencies.resolveDescriptor(request.workflow);
+    return descriptor !== undefined && launchRefusal(descriptor, request.dryRun, request.parent !== undefined) === undefined;
   }
 
   #creationIdentity(repositories: AuthorityRepositories, request: z.infer<typeof CanonicalCreateRunRequestSchema>) {
