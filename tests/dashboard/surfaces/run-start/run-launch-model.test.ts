@@ -73,7 +73,9 @@ describe('served rerun launch source identity', () => {
       history = native;
       return createElement(ViewNavigationProvider, { route, setRoute: next => setRoute(next, 'replace'), children: createElement(Probe) });
     }
-    const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
     const original = window.location.href;
     const state: unknown = window.history.state;
     const confirm = () => controller?.openRerun(SOURCE, undefined, true);
@@ -100,7 +102,9 @@ describe('served rerun launch source identity', () => {
       controller = useRunLaunch(false, 'main', authority);
       return null;
     }
-    const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
     const original = {};
     const render = (authority: object) => act(async () => root?.render(createElement(Probe, { authority })));
     await render(original);
