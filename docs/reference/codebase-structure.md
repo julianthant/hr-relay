@@ -562,6 +562,8 @@ In `tests/support/helpers/`, `phase1f-executor-harness.ts` uses the scheduler an
 
 Shared composition setup lives in `tests/support/helpers/backend/{capability-wiring-world,write-recovery-world,dashboard-child-world,worker-loop-world}.ts`
 and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its allocation, hooks, and cleanup.
+`tests/support/helpers/dashboard/notification-mounts.ts` mounts the dashboard inbox with synthetic rows
+from `tests/support/fixtures/dashboard/notification-target-row.ts` for navigation and retry tests.
 `tests/support/helpers/dashboard/profiles/fixture-queue-seeds.ts` supplies the queue rows and worker cards for dashboard fixtures.
 `tests/support/helpers/credential-retention-proof.ts` validates child-process evidence for credential retention tests.
 `tests/support/compiled-process{,-setup,-loader}.ts` owns test child JavaScript preparation,

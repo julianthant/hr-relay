@@ -142,8 +142,11 @@ it("marks a deleted run on its own item, opens nothing and leaves it unread", as
   h.refuseTarget();
   const item = h.value.state.state === "ready" ? h.value.state.items[0] : undefined; assert(item);
   assert.equal(item.gone, undefined);
-  await act(async () => { h.value.open(item, { navigate: () => assert.fail("must not navigate"), opened: () => assert.fail("must not open"),
-    refused: () => assert.fail("a deleted run is item state, not a refusal"), current: () => true, ignored: () => {} }); await new Promise(resolve => setTimeout(resolve, 0)); });
+  await act(async () => {
+    h.value.open(item, { navigate: () => assert.fail("must not navigate"), opened: () => assert.fail("must not open"),
+      refused: () => assert.fail("a deleted run is item state, not a refusal"), current: () => true, ignored: () => {} });
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
   assert(h.value.state.state === "ready");
   assert.deepEqual(h.value.state.items.map(entry => [entry.id, entry.gone, entry.read]), [[item.id, true, false]]);
   assert.equal(h.commands.length, 0);

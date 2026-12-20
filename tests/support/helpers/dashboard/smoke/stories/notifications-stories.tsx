@@ -29,7 +29,8 @@ const TOAST = {
   info: toast(NOTICE_BY_TONE.info, 'text=/^Relay repaired a saved file/'),
 } satisfies Record<NotificationItem["tone"], Story>;
 
-function PopoverScene({ state: initialState, show: initial = "all", open = true, notice, openError, collapsed = false }: { state: NotificationsState; show?: NotificationsShow; open?: boolean; notice?: string; openError?: string; collapsed?: boolean }) {
+function PopoverScene({ state: initialState, show: initial = "all", open = true, notice, openError, collapsed = false }: {
+  state: NotificationsState; show?: NotificationsShow; open?: boolean; notice?: string; openError?: string; collapsed?: boolean }) {
   const [show, setShow] = useState(initial);
   const [state, setState] = useState(initialState);
   const keep = (kept: (item: NotificationItem) => boolean) => setState(current => current.state === "ready" ? { ...current, items: current.items.filter(kept) } : current);
@@ -47,7 +48,8 @@ function PopoverScene({ state: initialState, show: initial = "all", open = true,
   </StoryFrame>;
 }
 const POPOVER_SURFACE = '[aria-label="Notifications"][role="dialog"]';
-const popover = (title: string, state: NotificationsState, extra: Partial<Story> = {}, scene: { show?: NotificationsShow; notice?: string; openError?: string } = {}): Story => ({ title, ready: POPOVER_SURFACE, render: () => <PopoverScene state={state} {...scene} />, ...extra });
+const popover = (title: string, state: NotificationsState, extra: Partial<Story> = {}, scene: { show?: NotificationsShow; notice?: string; openError?: string } = {}): Story => ({
+  title, ready: POPOVER_SURFACE, render: () => <PopoverScene state={state} {...scene} />, ...extra });
 const POPOVER_STATE = {
   ready: popover("The popover with a few notifications", POPOVER_FEW),
   loading: popover("The popover while notifications load", { state: "loading" }, { slowFetch: { region: '[aria-label="Loading notifications"]' } }),

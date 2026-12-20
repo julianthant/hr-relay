@@ -25,7 +25,7 @@ export type SettingsNavigation = Readonly<{
   backToRun?: boolean;
   onSection: (next: string, target?: string) => void;
   onClose: () => void;
-  onExitGuardChange?: (guard: ((proceed: () => void) => void) | undefined) => void;
+  onExitGuardChange?: (guard: ((proceed: () => void, cancel?: () => void) => void) | undefined) => void;
 }>;
 
 type SettingsProfile = Readonly<{
@@ -107,7 +107,7 @@ export function SettingsPage(page: SettingsPageProps) {
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>
       <DiscardDialog open={exit.pendingExit !== undefined} totalDirty={exit.totalDirty} focusTarget={exit.exitFocusTarget}
-        onKeep={() => exit.setPendingExit(undefined)} onDiscard={exit.discardAndExit} />
+        onKeep={exit.keepEditing} onDiscard={exit.discardAndExit} />
     </TakeoverFrame>
   );
 }

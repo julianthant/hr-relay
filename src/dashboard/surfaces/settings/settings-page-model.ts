@@ -17,7 +17,7 @@ export function useSettingsAccessNotice(activeId: string | undefined) {
 }
 
 export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardChange: SettingsNavigation["onExitGuardChange"]) {
-  const [pendingExit, setPendingExit] = useState<(() => void) | undefined>(undefined);
+  const [pendingExit, setPendingExit] = useState<{ proceed: () => void; cancel: (() => void) | undefined }>();
   const exitFocusTarget = useRef<HTMLElement | null>(null);
   const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
   const hasDirtyDraft = totalDirty > 0;
@@ -30,10 +30,10 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
     window.addEventListener("beforeunload", preventUnload);
     return () => window.removeEventListener("beforeunload", preventUnload);
   }, [hasDirtyDraft]);
-  const requestExit = useCallback((proceed: () => void): void => {
+  const requestExit = useCallback((proceed: () => void, cancel?: () => void): void => {
     if (hasDirtyDraft) {
       exitFocusTarget.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setPendingExit(() => proceed);
+      setPendingExit({ proceed, cancel });
       return;
     }
     proceed();
@@ -58,9 +58,13 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
     editor.discard();
     editor.protectedEditor.discard();
     setPendingExit(undefined);
-    pendingExit();
+    pendingExit.proceed();
   };
-  return { pendingExit, setPendingExit, exitFocusTarget, totalDirty, requestExit, discardAndExit };
+  const keepEditing = (): void => {
+    setPendingExit(undefined);
+    pendingExit?.cancel?.();
+  };
+  return { pendingExit, keepEditing, exitFocusTarget, totalDirty, requestExit, discardAndExit };
 }
 
 type Arrival = Readonly<{

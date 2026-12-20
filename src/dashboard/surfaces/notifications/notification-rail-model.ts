@@ -1,8 +1,9 @@
+import type { NoticeNavigation } from "../../state/inbox-control.js";
 import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter.js";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
-import type { NotificationControl, NotificationDestination, NotificationItem, NotificationsState } from "./notifications-view-model.js";
+import type { NotificationControl, NotificationItem, NotificationsState } from "./notifications-view-model.js";
 import type { PersonPreferences } from "../../../models/config/person-preferences.js";
 
 type NotificationRailInput = Readonly<{
@@ -11,7 +12,7 @@ type NotificationRailInput = Readonly<{
   setOpen: (open: boolean) => void;
   onAlert?: (item: NotificationItem, sound: boolean) => void;
   scope?: object;
-  onOpenNotification: (destination: NotificationDestination, opened: () => void, refused: (message: string) => void, current: () => boolean) => void;
+  onOpenNotification: NoticeNavigation["navigate"];
 }>;
 
 export type NotificationRailModel = Readonly<{

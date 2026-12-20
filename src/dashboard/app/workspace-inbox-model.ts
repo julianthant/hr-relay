@@ -44,7 +44,7 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
     open: (item, navigation) => {
       if (!ids.has(item.id)) inbox.open(item, navigation);
       else if (item.destination.kind === "none") navigation.ignored();
-      else navigation.navigate(item.destination, navigation.opened, navigation.refused, navigation.current);
+      else navigation.navigate(item.destination, navigation.opened, navigation.refused, navigation);
     },
     canAct: id => ids.has(id) || inbox.canAct(id),
     canClear: id => ids.has(id) || inbox.canClear(id),
