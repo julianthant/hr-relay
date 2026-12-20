@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { expect, it } from "vitest";
 import ts from "typescript";
 import { AuthorityTableNameSchema, RUN_REFERENCES_TABLE } from "../../../src/models/config/authority.js";
@@ -30,13 +31,55 @@ function propertyWrite(access: ts.PropertyAccessExpression) {
   return parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
 }
 
-function identifierRegistration(node: ts.Identifier, indexed: ReadonlySet<string>) {
+function entityField(node: ts.Identifier) {
+  const field = node.parent.getText();
+  const object = node.parent.parent;
+  const owner = outer(object).parent;
+  if (ts.isCallExpression(owner) && owner.expression.getText() === "retain") {
+    return field === "run" || field === `get ${node.text}() { return ${node.text}(); }`;
+  }
+  if (ts.isVariableDeclaration(owner) && owner.name.getText() === "keylessReads") {
+    return /^(notifications|notification_states|worker_pools|worker_slots|auth_leases): \(database: AuthorityDatabase\) => (database\.|notificationHealth\()/u.test(field);
+  }
+  if (field === "runs" || field === "intents") return object.getText() === "{ runs, rows, tables, items, intents }";
+  return field === "runs: new RecordedRuns<RunEntity>()" || field.startsWith("runs: active.map(run =>");
+}
+
+function shorthandField(file: string, field: string, object: ts.Node) {
+  if (file === "model-lane.ts" && field === "notifications") {
+    return ts.isCallExpression(object.parent) && object.parent.expression.getText() === "createModelReplica";
+  }
+  if (file === "model-views.ts" && field === "runs") return object.getText().startsWith("{ runs, next: runs.length");
+  if (file === "lifecycle-view.ts" && field === "runs") {
+    return object.getText() === "{ ...facts, runtimeGeneration: facts.runtimeGeneration, runs, targets, quitUnavailable }";
+  }
+  return false;
+}
+
+function dataField(node: ts.Identifier) {
+  const field = node.parent.getText();
+  const object = node.parent.parent;
+  const file = basename(node.getSourceFile().fileName);
+  if (file === "model-entities.ts") return entityField(node);
+  if (ts.isShorthandPropertyAssignment(node.parent)) return shorthandField(file, field, object);
+  switch (file) {
+    case "model-replica.ts": return field === "notifications: input.notifications";
+    case "run-views.ts": return field === "runs: { get }";
+    case "recorded-reads.ts": return field === "runs: new Set()";
+    case "notification-view.ts": return field === "run: entity.run" || field === "failures: entity.failures";
+    case "queue-view.ts": return field === "run: entity.run";
+    case "run-detail-view.ts": return field === "run: row.run";
+    case "lifecycle-view.ts": return field === "runs: z.array(z.unknown())";
+    default: return false;
+  }
+}
+
+function identifierRegistration(node: ts.Identifier) {
   const parent = node.parent;
   if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
     return propertyWrite(parent) && parent.parent.getText() !== "held.run = run";
   }
-  if (!ts.isPropertyAssignment(parent) && !ts.isShorthandPropertyAssignment(parent) && !ts.isMethodDeclaration(parent)) return false;
-  return parent.name === node && ts.isObjectLiteralExpression(parent.parent) && lookupMap(parent.parent, indexed);
+  return "name" in parent && parent.name === node && ts.isObjectLiteralExpression(parent.parent) && !dataField(node);
 }
 
 function protocolArray(call: ts.Node, value: string) {
@@ -60,34 +103,11 @@ function protocolLiteral(node: ts.Node, value: string) {
     || (call === "replica.dirty.add" && value === "notifications");
 }
 
-function indexedMaps(file: ts.SourceFile) {
-  const indexed = new Set<string>();
-  function visit(node: ts.Node) {
-    if (ts.isElementAccessExpression(node) && !(ts.isCallExpression(node.parent)
-      && node.parent.expression === node && node.parent.getText() === "keylessReads[table](database)")) {
-      indexed.add(node.expression.getText());
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(file);
-  return indexed;
-}
-
-function lookupMap(node: ts.ObjectLiteralExpression, indexed: ReadonlySet<string>) {
-  const parent = outer(node).parent;
-  if (ts.isElementAccessExpression(parent) || ts.isCallExpression(parent) && parent.expression.getText() === "Object.assign") return true;
-  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) return true;
-  if (!ts.isVariableDeclaration(parent)) return false;
-  const name = parent.name.getText();
-  return indexed.has(name) || /depend|invalidat/iu.test(name);
-}
-
-function violations(source: string) {
-  const file = ts.createSourceFile("view.ts", source, ts.ScriptTarget.Latest, true);
+function violations(source: string, path = "view.ts") {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
-  const indexed = indexedMaps(file);
   function visit(node: ts.Node) {
-    if (ts.isIdentifier(node) && dependencyKey(node.text) && identifierRegistration(node, indexed)) {
+    if (ts.isIdentifier(node) && dependencyKey(node.text) && identifierRegistration(node)) {
       found.push(`Use observeReads for ${node.text}`);
     }
     if ((ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) && dependencyKey(node.text)
@@ -108,7 +128,7 @@ it("records read model dependencies through observeReads", () => {
   const roots = ["src/backend/storage/sqlite/read-model", "src/backend/runs/projections/read-model"];
   const files = roots.flatMap(root => walkFiles(root));
   expect(files.length).toBeGreaterThan(0);
-  expect(files.flatMap(path => violations(readFileSync(path, "utf8")).map(message => `${path} ${message}`))).toEqual([]);
+  expect(files.flatMap(path => violations(readFileSync(path, "utf8"), path).map(message => `${path} ${message}`))).toEqual([]);
 });
 
 it.each([
