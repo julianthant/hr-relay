@@ -115,6 +115,19 @@ it("settles a name mismatch as a failed child without assigning its ID", async (
   assert.equal(f.reads(), 1);
 });
 
+it("withholds the published ID when the hire name proves only one token", async () => {
+  const f = await fixture(processEidRow.livedName.split(" ")[0]);
+  const run = f.start({ source: "roster" }, [f.sheet]);
+  await f.execute(run);
+  await f.execute(run);
+  const result = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
+  assert.equal(result.members[0].state, "failed");
+  assert.ok(result.workbook && "libraryId" in result.workbook);
+  const row = f.database.authority.workbooks.read(result.workbook.libraryId)?.workbook.sheets[0].rows[1];
+  assert.equal(row?.cells[12].value, "");
+  assert.equal(f.reads(), 1);
+});
+
 it("retries a failed member through the kernel and preserves its captured row binding", async () => {
   let reads = 0;
   const sessions = sessionFactoryHarness({ ucpath: () => ({ ...healthyUcpathDriver(),
