@@ -199,6 +199,8 @@ async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, i
   const { context, commitContract, commitInput, envelope, recheck, absenceOperator } = input;
   const { system, key, keyDigest } = identity;
   let durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
+  const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
+  if (durable?.status === "retryable" && policy.kind === "unprovable") throw new Error(policy.reason);
   let resolvedProbeAt: number | undefined;
   if (recheck !== undefined) {
     if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {
