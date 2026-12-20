@@ -151,7 +151,8 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
     const confirmedB = ClearRunHistoryRequestSchema.parse({ commandId: randomUUID(), target: { profileId: bHistory.profileId, epoch: bHistory.epoch } });
     const newerB = await aTab.readProfileSession();
     assert.ok(newerB.state === "active");
-    assert.equal(newerB.profileId, bHistory.profileId); assert.ok(newerB.epoch > bHistory.epoch);
+    assert.equal(newerB.profileId, bHistory.profileId);
+    assert.ok(newerB.epoch > bHistory.epoch);
     await refuseWithoutEffects(confirmedB, "PROFILE_SESSION_STALE", 409);
     const bound = ClearRunHistoryRequestSchema.parse({ commandId: randomUUID(), target: { profileId: newerB.profileId, epoch: newerB.epoch } });
     const beforeA = snapshot()[0];
@@ -166,5 +167,9 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
     assert.equal(bDb.prepare("SELECT count(*) AS n FROM runs WHERE id=?").get(bHistory.runId)?.n, 0);
     assert.equal(bDb.prepare("SELECT count(*) AS n FROM run_evidence WHERE id=?").get(bHistory.eventId)?.n, 0);
     assert.equal(bDb.prepare("SELECT count(*) AS n FROM diagnostic_snapshots WHERE id=?").get(bHistory.bundleId)?.n, 0);
-  } finally { await app?.stop(); await peer.close(); await fixture.close(); }
+  } finally {
+    await app?.stop();
+    await peer.close();
+    await fixture.close();
+  }
 });

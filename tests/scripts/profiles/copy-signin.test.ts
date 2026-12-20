@@ -189,7 +189,11 @@ it("keeps echoed university credentials out of launcher errors and files", async
     const output = [...stdout.mock.calls, ...stderr.mock.calls].map(([chunk]) => String(chunk)).join("\n");
     for (const value of Object.values(credentials)) expect(output).not.toContain(value);
     expect(readdirSync(directory)).toEqual(["operator-signin.env"]);
-  } finally { request.mockRestore(); stdout.mockRestore(); stderr.mockRestore(); }
+  } finally {
+    request.mockRestore();
+    stdout.mockRestore();
+    stderr.mockRestore();
+  }
 });
 
 it("refuses a context without a browser and unbinds a non-loopback endpoint before refusing", async () => {

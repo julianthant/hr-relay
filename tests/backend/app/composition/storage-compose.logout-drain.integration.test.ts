@@ -50,7 +50,8 @@ it("refuses synchronous revocation without a completed controller drain", async 
   try {
     const before = f.profile.machine.readProfileRegistry();
     assert.throws(f.logout, blocked);
-    assert.deepEqual(f.profile.machine.readProfileRegistry(), before); assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []);
+    assert.deepEqual(f.profile.machine.readProfileRegistry(), before);
+    assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []);
     assert.equal(f.context.database.authority.runs.admission().state, "open");
   } finally { await f.close(); }
 });
@@ -109,7 +110,8 @@ it("rejects a changed native custody snapshot after the drain without publishing
     f.context.database.authority.notifications.create({ notificationId: randomUUID(), actorId: "local-operator", dedupeFingerprint: "e".repeat(64), trigger: "failed", channel: "ping",
       status: "unread", snooze: { state: "not-snoozed" }, title: "Fixture notice", summary: "Changed after drain", links: [{ kind: "run", runId: randomUUID() }],
       count: 1, lastSeenAt: at, version: 1, createdAt: at, updatedAt: at });
-    assert.throws(f.logout, blocked); assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []);
+    assert.throws(f.logout, blocked);
+    assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []);
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch);
     assert.equal(f.context.database.authority.runs.admission().state, "draining");
   } finally { await f.close(); }
@@ -125,7 +127,9 @@ it("retains the original failed worker closure and current epoch without repeati
     const contains = (error: unknown): boolean => error === primary || error instanceof AggregateError && error.errors.some(contains);
     assert.ok(contains(failure)); assert.equal(stops, 1); assert.throws(f.logout, blocked);
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch);
-    assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []); f.context.admission.assertProfileRuntime(); f.profile.lifetime.assertHeld();
+    assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []);
+    f.context.admission.assertProfileRuntime();
+    f.profile.lifetime.assertHeld();
   } finally { await f.close(true); }
 });
 
@@ -175,7 +179,8 @@ it("refuses a runtime-generation change that invalidates the owned new-run hold 
       || error instanceof AggregateError && error.errors.some(contains);
     await assert.rejects(drain, contains);
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch);
-    assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []); assert.throws(f.logout, blocked);
+    assert.deepEqual(f.runtime.storage.settlement.logoutOperations(), []);
+    assert.throws(f.logout, blocked);
   } finally { release.resolve(); await f.close(true); }
 });
 
@@ -280,5 +285,11 @@ it("forgets the signing-out person's ChatGPT account and leaves another person's
     assert.notEqual(forgotten.hostId, connected.hostId);
     await logOut(active.token, active.profileId);
     assert.equal(readFileSync(otherFile).equals(otherBytes), true);
-  } finally { await peer.close(); await runtime.logout.close(); machine.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); }
+  } finally {
+    await peer.close();
+    await runtime.logout.close();
+    machine.release();
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
 });

@@ -4,7 +4,8 @@ import type { CredentialInventory } from "./credential-inventory.js";
 import { withOperationProof } from "../storage/configuration/credential-safe-file.js";
 import { createSessionContext, close, closeOnboarding } from "./session-context.js";
 import { readDuoKeys, changeDuoKey, beginDuoReenrol, readDuoReenrol, showDuoReenrolBrowser, reopenDuoReenrolBrowser, openDuoReenrolPortal, startDuoReenrol, confirmDuoReenrol, cancelDuoReenrolAttempt, cancelDuoReenrol, closeDuoReenrol, commitDuoReenrol, duoReenrolCommitHeld } from "./session-reenrol.js";
-import { assertOnboardingAbort, readOnboarding, showOnboardingBrowser, reopenOnboardingBrowser, openOnboardingPortal, startOnboardingDuo, confirmOnboardingDuo, cancelOnboardingDuo, completeOnboarding, cancelOnboarding } from "./session-sign-up.js";
+import { assertOnboardingAbort, readOnboarding, showOnboardingBrowser, reopenOnboardingBrowser, openOnboardingPortal,
+  startOnboardingDuo, confirmOnboardingDuo, cancelOnboardingDuo, completeOnboarding, cancelOnboarding } from "./session-sign-up.js";
 import { recoverOnboarding } from "./session-recovery.js";
 import { reconcileDuoReenrolCommits } from "./session-duo-commit.js";
 import { openInstallationPerson, changeDetails } from "./session-open.js";

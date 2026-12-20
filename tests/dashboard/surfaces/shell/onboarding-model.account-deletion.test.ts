@@ -130,7 +130,10 @@ it("does not dispatch deletion while a transition blocks the session", async () 
   const h = await mount(f.client);
   const erase = h.session().deleteAccount;
   await act(async () => h.session().settleProfile({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }));
-  await act(async () => { await erase(); await h.session().deleteAccount(); });
+  await act(async () => {
+    await erase();
+    await h.session().deleteAccount();
+  });
   assert.equal(f.deletes().length, 0);
   assert.deepEqual(h.session().state, { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" });
 });

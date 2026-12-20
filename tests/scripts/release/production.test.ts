@@ -33,7 +33,8 @@ const active = { state: "active", profileId: "11111111-1111-4111-8111-1111111111
 const privateDiagnostic = "private\ndiagnostic";
 const temporaries: string[] = [];
 afterEach(() => {
-  pending.mockReset(); pause.mockReset();
+  pending.mockReset();
+  pause.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   for (const home of temporaries.splice(0)) rmSync(home, { recursive: true, force: true });
@@ -75,7 +76,10 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
     );
     const lock = await actual.acquireRuntimeLifetimeLock(0);
     const close = lock.close.bind(lock);
-    vi.spyOn(lock, "close").mockImplementation(async () => { await close(); operations.push("unlock"); });
+    vi.spyOn(lock, "close").mockImplementation(async () => {
+      await close();
+      operations.push("unlock");
+    });
     operations.push("lock");
     return lock;
   });
@@ -173,7 +177,6 @@ describe("failed production release", () => {
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at workspace.");
     expect(operations).toContain("stop dashboard");
   });
-
   it("refuses a different backend entry in the production checkout", async () => {
     const home = temporaryHome();
     const directory = join(home, "Projects", "hr-relay-production", "dist", "backend", "a".repeat(64));
@@ -186,7 +189,6 @@ describe("failed production release", () => {
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at dashboard startup.");
     expect(fetch).not.toHaveBeenCalled();
   });
-
   it("rebuilds the previous verified tag under the original lifetime lock when the new build fails", async () => {
     const { attempted, before, operations, release, report } = failedRelease(true, { failedBuilds: ["attempted"] });
     await expect(release()).rejects.toThrow(/^New dashboard build failed\.$/u);
@@ -201,7 +203,6 @@ describe("failed production release", () => {
     expect(operations).not.toContain("start dashboard");
     expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. The production checkout is at ${before.tag}. The dashboard is stopped.`);
   });
-
   it("reports unconfirmed rollback if rebuilding the previous tag also fails", async () => {
     const { before, operations, release, report } = failedRelease(true, { failedBuilds: ["attempted", "previous"] });
     await expect(release()).rejects.toThrow("New dashboard build failed. Local rollback could not be confirmed.");
@@ -209,7 +210,6 @@ describe("failed production release", () => {
     expect(operations).not.toContain("start dashboard");
     expect(report).not.toHaveBeenCalledWith(expect.stringContaining("The dashboard is stopped."));
   });
-
   it("checks the fixed subject under the release lock before spawning the dashboard", async () => {
     const lookup = vi.fn(async () => {});
     const checked = vi.fn();

@@ -15,7 +15,12 @@ import {
 import { fail } from "./control-files.js";
 import { SqliteCompanionSuffixSchema } from "../../../../models/storage/storage-status.js";
 
-const ProfileErasureHeadSchema = z.lazy(() => z.strictObject({ profileId: z.uuid(), originOperationId: z.uuid(), head: CredentialErasureHeadSchema, credentialKey: CredentialKeyWitnessSchema.optional() }));
+const ProfileErasureHeadSchema = z.lazy(() => z.strictObject({
+  profileId: z.uuid(),
+  originOperationId: z.uuid(),
+  head: CredentialErasureHeadSchema,
+  credentialKey: CredentialKeyWitnessSchema.optional()
+}));
 const PriorRestoreFileBindingSchema = z.strictObject({ dev: z.number().int().nonnegative(), ino: z.number().int().nonnegative(),
   byteSize: z.number().int().nonnegative(), sha256: z.string().regex(/^[0-9a-f]{64}$/u) });
 const CompletedRestoreCustodySchema = z.strictObject({ operationId: z.uuid(), profile: ProfileDatabaseBindingSchema,

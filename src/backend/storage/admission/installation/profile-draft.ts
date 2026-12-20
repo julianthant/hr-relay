@@ -159,7 +159,10 @@ export function prepareUnpublishedDraftAbort(control: string, locator: Installat
   if (canonicalJsonStringify(others(current)) !== canonicalJsonStringify(others(prior))
     || canonicalJsonStringify(witness) !== canonicalJsonStringify(prior) && canonicalJsonStringify(witness) !== canonicalJsonStringify(current)) fail("profile-draft-abort-control-changed");
   const operationPresent = lstatMaybe(operationPath) !== undefined, rootPresent = lstatMaybe(root) !== undefined;
-  if (operationPresent && canonicalJsonStringify(readProfileEvidence<z.infer<typeof SignUpOperationSchema>>(operationPath, schema?.options[0] ?? SignUpOperationSchema)) !== canonicalJsonStringify(operation)
+  if (operationPresent
+    && canonicalJsonStringify(readProfileEvidence<z.infer<typeof SignUpOperationSchema>>(
+      operationPath, schema?.options[0] ?? SignUpOperationSchema,
+    )) !== canonicalJsonStringify(operation)
     || (rootPresent || schema && headFile) && !operationPresent) fail("profile-draft-abort-order-invalid");
   if (rootPresent) assertDraftAbortRoot(root, capture);
   return () => {

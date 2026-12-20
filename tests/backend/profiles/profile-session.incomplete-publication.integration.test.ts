@@ -89,7 +89,8 @@ for (const change of ["unchanged", "mtimeNs", "ctimeNs"] as const) {
       } else {
         assert.throws(() => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime), /profile-incomplete-copy-membership-changed/u);
         assert.deepEqual(readFileSync(intentPath), journal);
-        assert.deepEqual(readFileSync(f.registryPath), registry); assert.deepEqual(existsSync(f.verifierPath), verifiers);
+        assert.deepEqual(readFileSync(f.registryPath), registry);
+        assert.deepEqual(existsSync(f.verifierPath), verifiers);
       }
       assert.deepEqual(readFileSync(f.databasePath), f.databaseBytes); assert.deepEqual(readFileSync(f.keyPath), f.keyBytes);
       assert.deepEqual(readFileSync(f.protectedPath), f.protectedBytes);
@@ -147,7 +148,8 @@ for (const boundary of ["intent", "operation", "registry", "continuity", "unlink
     assert.equal(fired, true); machine.release();
     const recovered = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
     await recovered.stopped.reclassifyIncompleteProfileAsDraft(f.profileId);
-    assert.equal(recovered.readProfileRegistry().profiles.length, 0); assert.equal(existsSync(f.verifierPath), false);
+    assert.equal(recovered.readProfileRegistry().profiles.length, 0);
+    assert.equal(existsSync(f.verifierPath), false);
     assert.equal(SignUpOperationSchema.parse(JSON.parse(readFileSync(f.operationPath, "utf8"))).profileId, f.profileId);
     assert.equal(readFileSync(f.keyPath).equals(f.keyBytes), true); assert.equal(readFileSync(f.databasePath).equals(f.databaseBytes), true); assert.equal(readFileSync(f.protectedPath).equals(f.protectedBytes), true);
     assert.equal(existsSync(intentPath), false); recovered.release(); await f.close();
@@ -173,7 +175,8 @@ for (const boundary of ["operation", "registry"] as const) {
     renameSync(f.protectedPath, savedSource);
     writeFileSync(f.protectedPath, f.protectedBytes, { mode: 0o600, flag: "wx" });
     assert.throws(() => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime), /profile-incomplete-(?:copy-membership|source)-changed/u);
-    assert.deepEqual(readFileSync(f.registryPath), registry); assert.deepEqual(existsSync(f.verifierPath), verifiers);
+    assert.deepEqual(readFileSync(f.registryPath), registry);
+    assert.deepEqual(existsSync(f.verifierPath), verifiers);
     assert.deepEqual(readFileSync(intentPath), intent); assert.deepEqual(readFileSync(f.protectedPath), f.protectedBytes);
     assert.deepEqual(readFileSync(savedSource), f.protectedBytes); assert.deepEqual(readFileSync(f.keyPath), f.keyBytes);
     assert.deepEqual(readFileSync(f.databasePath), f.databaseBytes);
@@ -186,7 +189,8 @@ it("refuses an unowned credential copy before historical publication changes", a
   copyFileSync(f.protectedPath, join(scratch, "foreign-protected-copy.json"));
   const registry = readFileSync(f.registryPath), verifiers = existsSync(f.verifierPath), machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
   await assert.rejects(machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId), /profile-incomplete-copy-membership-unproved/u);
-  assert.equal(readFileSync(f.registryPath).equals(registry), true); assert.equal(existsSync(f.verifierPath), verifiers);
+  assert.equal(readFileSync(f.registryPath).equals(registry), true);
+  assert.equal(existsSync(f.verifierPath), verifiers);
   assert.equal(readFileSync(f.keyPath).equals(f.keyBytes), true); assert.equal(existsSync(f.operationPath), false);
   machine.release(); await f.close();
 });
@@ -201,7 +205,8 @@ it("refuses a foreign physical database binding without withdrawing publication"
   const registry = readFileSync(f.registryPath), verifiers = existsSync(f.verifierPath), database = readFileSync(f.databasePath);
   const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.root, f.lifetime);
   await assert.rejects(machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId), /profile-database-binding-mismatch/u);
-  assert.equal(readFileSync(f.registryPath).equals(registry), true); assert.equal(existsSync(f.verifierPath), verifiers);
+  assert.equal(readFileSync(f.registryPath).equals(registry), true);
+  assert.equal(existsSync(f.verifierPath), verifiers);
   assert.equal(readFileSync(f.databasePath).equals(database), true); assert.equal(readFileSync(f.keyPath).equals(f.keyBytes), true);
   assert.equal(existsSync(f.operationPath), false);
   machine.release(); await f.close(); await foreign.close();
@@ -224,7 +229,8 @@ it("holds a tampered withdrawal intent and recovers only its exact sealed origin
   const original = readFileSync(intentPath), changed = JSON.parse(original.toString("utf8")) as { capture: { operation: { profileId: string } } };
   changed.capture.operation.profileId = randomUUID(); writeFileSync(intentPath, JSON.stringify(changed), { mode: 0o600 });
   assert.throws(() => machine.readProfileRegistry(), /profile-incomplete-reclassification-invalid/u);
-  assert.equal(readFileSync(f.registryPath).equals(registry), true); assert.equal(existsSync(f.verifierPath), verifiers);
+  assert.equal(readFileSync(f.registryPath).equals(registry), true);
+  assert.equal(existsSync(f.verifierPath), verifiers);
   assert.equal(readFileSync(f.databasePath).equals(f.databaseBytes), true); assert.equal(readFileSync(f.keyPath).equals(f.keyBytes), true);
   writeFileSync(intentPath, original, { mode: 0o600 });
   await machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId);
@@ -303,7 +309,8 @@ for (const history of ["deleted", "unknown"] as const) {
     else { assert.equal(inventory.counts.find(row => row.table === "write_attempts")?.count, 1); assert.equal(inventory.counts.find(row => row.table === "write_intents")?.count, 1); }
     readonly.release();
     await assert.rejects(machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId), /profile-incomplete-activity-present/u);
-    assert.equal(readFileSync(f.registryPath).equals(registry), true); assert.equal(existsSync(f.verifierPath), verifiers);
+    assert.equal(readFileSync(f.registryPath).equals(registry), true);
+  assert.equal(existsSync(f.verifierPath), verifiers);
     assert.equal(readFileSync(f.databasePath).equals(database), true); assert.equal(readFileSync(f.keyPath).equals(f.keyBytes), true);
     assert.equal(readFileSync(f.protectedPath).equals(f.protectedBytes), true); assert.equal(existsSync(f.operationPath), false);
     machine.release(); await f.close();

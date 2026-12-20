@@ -34,7 +34,10 @@ function tab(answer: (count: number) => Response, baseUrl = location.origin) {
 it.each(["lost", "busy", "refused"])("recovers a %s deletion reply on same-tab reload without another mutation", async outcome => {
   let mutations = 0, reads = 0;
   const client = createDashboardClient({ baseUrl: location.origin, fetchImpl: async url => {
-    if (url.endsWith("/state")) { reads++; return Response.json(active, { headers }); }
+    if (url.endsWith("/state")) {
+      reads++;
+      return Response.json(active, { headers });
+    }
     assert.ok(url.endsWith("/delete-account"));
     mutations++;
     if (outcome === "lost") throw new TypeError("lost");

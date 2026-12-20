@@ -37,7 +37,8 @@ import { manualClock, systemClock } from "../../../src/rules/time/clock.js";
 import { createBrowserRoots } from "../../../src/backend/storage/browser-roots.js";
 import { createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { scaledMs } from "../../support/time-scale.js";
-import { assertSeparateWorkspace, closeOrphanWorker, installPredecessorRegistration, privateDraftFixture, readyFixture, recoverFinishBoundary, requireOwnedBrowserExit, retainDraftBrowserDirectory } from "./onboarding-recovery-fixture.js";
+import { assertSeparateWorkspace, closeOrphanWorker, installPredecessorRegistration, privateDraftFixture,
+  readyFixture, recoverFinishBoundary, requireOwnedBrowserExit, retainDraftBrowserDirectory } from "./onboarding-recovery-fixture.js";
 
 it("refuses a canonical Chromium orphan after owner SIGKILL before erasure, then recovers only after native closure",async()=>{
   await runtimeLifetimeLock();
@@ -414,7 +415,9 @@ for (const change of ["same-length", "replacement"] as const) {
     if (change === "same-length") { const changed = Buffer.from(original); changed[0] = (changed[0] ?? 0) ^ 1; writeFileSync(pepperPath, changed, { mode: 0o600 }); }
     else { nativeFs.renameSync(pepperPath, retained); writeFileSync(pepperPath, original, { mode: 0o600, flag: "wx" }); }
     assert.throws(() => f.machine.readProfileRegistry(), /profile-onboarding-finish-seal-changed/u);
-    assert.equal(readFileSync(registryPath).equals(registry), true); assert.equal(existsSync(verifierPath), verifiers); assert.equal(existsSync(intentPath), true);
+    assert.equal(readFileSync(registryPath).equals(registry), true);
+    assert.equal(existsSync(verifierPath), verifiers);
+    assert.equal(existsSync(intentPath), true);
     if (change === "same-length") writeFileSync(pepperPath, original, { mode: 0o600 });
     else { nativeFs.unlinkSync(pepperPath); nativeFs.renameSync(retained, pepperPath); }
     const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(f.machine.stateRoot, "machine", "operations", `${f.draft.operationId}.json`), "utf8")));
@@ -497,7 +500,6 @@ it.each([false, true])("removes an uninitialized sign-up only after native key a
     assert.deepEqual(machine.readProfileRegistry().profiles, []);
   } finally { await profile.logout.close(); machine.release(); rmSync(f.root, { recursive: true }); }
 });
-
 it("cancels a ready sign-up, deleting local Duo material while preserving the remote enrollment", async () => {
   const f = await readyFixture();
   try {

@@ -79,7 +79,8 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
     if (phase === "admitted") assert.throws(() => settlement.beginErasure(active.token, { at: fields.at }), error => error === interruption);
     else assert.equal(settlement.beginErasure(active.token, { at: fields.at }).state, "cancelling");
   } finally { fault?.mockRestore(); syncBuiltinESMExports(); }
-  const pending = settlement.logoutOperations()[0]; assert.ok(pending);
+  const pending = settlement.logoutOperations()[0];
+  assert.ok(pending);
   const operationPath = join(f.machine.stateRoot, "machine", "operations", `${pending.operationId}.json`);
   const readOperation = () => LogoutOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
   if (phase === "incomplete") f.machine.machine.publishProfileOperation({ ...readOperation(), phase });

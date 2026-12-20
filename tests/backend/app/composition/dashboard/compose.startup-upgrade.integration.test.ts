@@ -148,7 +148,9 @@ it.each([8, 9, 10, 11, 12, 13] as const)("automatically upgrades registered sche
     application = await composeDashboardApplication({ lifetimeLock: profile.lifetime, admission: machine, isolation: rebuildRuntimeIsolation,
       backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
     assert.equal(starts, 1);
-    const response = await readState(application.port); assert.equal(PublicProfileStateSchema.parse(await response.json()).state, "active"); assert.ok(response.headers.get("x-relay-session"));
+    const response = await readState(application.port);
+    assert.equal(PublicProfileStateSchema.parse(await response.json()).state, "active");
+    assert.ok(response.headers.get("x-relay-session"));
     await application.stop(); application = undefined; machine = undefined;
     await upgradeRegisteredPersonStores(profile.workspace, profile.lifetime, hostFacts);
     assert.equal(starts, 1);
@@ -505,11 +507,13 @@ for (const [phase, move] of [["prepared", false], ["commit-intent", false], ["do
     const target = move ? realpathSync(mkdtempSync(join(tmpdir(), "startup-logout-layout-"))) : undefined;
     const convert = vi.spyOn(AuthorityDatabase.stopped, "convertStartupUpgradeLogout");
     try {
-      const active = session.openInstallationPerson({ at: new Date().toISOString() }); assert.ok(active.state === "active");
+      const active = session.openInstallationPerson({ at: new Date().toISOString() });
+      assert.ok(active.state === "active");
       sourceAdmission = f.machine.profiles.admitProfile(profileId);
       source = AuthorityDatabase.open(sourceAdmission, { path: f.path, migrationOwner: "startup-logout-source", busyTimeoutMs: 250 },
         { clock: systemClock, credentials: createCredentialStore({ admission: sourceAdmission, stateRoot: sourceAdmission.stateRoot }) });
-      const pending = settlement.beginErasure(active.token, { at: new Date().toISOString() }); assert.ok(pending.state === "cancelling" && pending.operationId);
+      const pending = settlement.beginErasure(active.token, { at: new Date().toISOString() });
+      assert.ok(pending.state === "cancelling" && pending.operationId);
       source.close();
       prepareUnenrolledPredecessor(f.machine, profileId);
       historicalTen(f.path);

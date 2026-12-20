@@ -8,6 +8,7 @@ import { z } from "zod";
 import { loadVitest, modulesOf, projectFor } from "../test/vitest-api.js";
 import { proofEvidence, UpgradeProofError } from "./accounts-upgrade-proof.js";
 
+const receiptRoot = tmpdir();
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const file = join(root, "tests/backend/storage/admission/installation.login-removal.integration.test.ts");
 const commit = z.string().regex(/^[0-9a-f]{40}$/u);
@@ -44,6 +45,12 @@ async function runProof(candidate: string) {
   } finally { await runner.close(); }
 }
 
+export function writeReceipt(receipt: ReturnType<typeof verifiedReceipt>) {
+  const path = join(mkdtempSync(join(receiptRoot, "relay-workspace-upgrade-")), "receipt.json");
+  writeFileSync(path, JSON.stringify(receipt, null, 2) + "\n", { flag: "wx", mode: 0o600, flush: true });
+  return path;
+}
+
 async function main() {
   const { values } = parseArgs({ options: { candidate: { type: "string" }, help: { type: "boolean" } } });
   if (values.help) {
@@ -54,8 +61,7 @@ async function main() {
   checkedBuild(candidate);
   const receipt = await runProof(candidate);
   checkedBuild(candidate);
-  const path = join(mkdtempSync(join(tmpdir(), "relay-workspace-upgrade-")), "receipt.json");
-  writeFileSync(path, JSON.stringify(receipt, null, 2) + "\n", { flag: "wx", mode: 0o600, flush: true });
+  const path = writeReceipt(receipt);
   process.stdout.write(`Synthetic workspace upgrade passed. Receipt ${path}\n`);
 }
 

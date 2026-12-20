@@ -19,9 +19,14 @@ export function stoppedLoginStore(root: string, workspace: string, loginFree = f
   const machine = join(root, "machine"), control = join(workspace, ".tracker", "control");
   const registry = join(machine, "profiles.json"), witness = join(control, "profile-registry.json"), marker = join(machine, "profile-registry-version.json");
   const current = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registry, "utf8")));
-  const prior = StoppedRegistryV5Schema.parse({ ...current, schemaVersion: 5, profiles: current.profiles.map(row => ({ ...row, lastSignedInAt: row.createdAt, ...(row.registration.workspace ? {} : loginFree
-    ? { registration: { ...row.registration, onboardingCompletion: { ...row.registration.onboardingCompletion, loginFree: true } } }
-    : { relayEmail: "fixture@example.invalid" }) })) });
+  const profiles = current.profiles.map(row => {
+    const person = { ...row, lastSignedInAt: row.createdAt };
+    if (row.registration.workspace) return person;
+    if (!loginFree) return { ...person, relayEmail: "fixture@example.invalid" };
+    const onboardingCompletion = { ...row.registration.onboardingCompletion, loginFree: true };
+    return { ...person, registration: { ...row.registration, onboardingCompletion } };
+  });
+  const prior = StoppedRegistryV5Schema.parse({ ...current, schemaVersion: 5, profiles });
   const before = z.looseObject({ digest: z.string() }).parse(JSON.parse(readFileSync(witness, "utf8")));
   stoppedLoginFiles(machine, loginFree ? [] : current.profiles.filter(row => !row.registration.workspace).map(row => row.profileId));
   writeFileSync(registry, JSON.stringify(prior));

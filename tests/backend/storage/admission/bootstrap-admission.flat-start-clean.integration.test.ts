@@ -29,10 +29,15 @@ async function assertFreshWorkspace(machine: Awaited<ReturnType<typeof acquireDa
     if (draft.state !== "onboarding") throw new Error("fresh draft required");
     assert.deepEqual(await profile.storage.session.cancelOnboarding(draft.token, draft.operationId), { state: "signed-out" });
     assert.equal(existsSync(join(machine.stateRoot, "profiles", draft.profileId)), false);
+    assert.deepEqual(machine.readProfileRegistry().profiles, []);
     const opened = profile.storage.session.openInstallationPerson({ at: systemClock.now().toISOString(), createWorkspace: true });
     assert.equal(opened.state, "active");
     assert.notEqual(opened.profileId, draft.profileId);
-    assert.equal(machine.readProfileRegistry().profiles[0]?.registration.workspace, true);
+    const { profiles } = machine.readProfileRegistry();
+    assert.deepEqual(profiles.map(row => row.profileId), [opened.profileId]);
+    assert.equal(profiles[0]?.registration.workspace, true);
+    assert.equal(profiles[0]?.duoState, "not-set-up");
+    return profiles;
   } finally { await profile.logout.close(); }
 }
 
@@ -40,6 +45,7 @@ it("backs up a flat store without credentials, starts empty, and opens a fresh w
   const f = await createHistoricalFlatProfileFixture();
   try {
     const machine = await acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime);
+    let registered: Awaited<ReturnType<typeof assertFreshWorkspace>>;
     try {
       assert.equal(machine.machine.requiresFlatStoreMigration(), false);
       assert.deepEqual(machine.readProfileRegistry().profiles, []);
@@ -55,10 +61,10 @@ it("backs up a flat store without credentials, starts empty, and opens a fresh w
       assert.equal(completed.phase, "complete"); assert.equal(completed.operationId, record.operationId);
       assert.ok(completed.result);
       assert.equal(completed.result.registryDigest, hash(Buffer.from(canonicalJsonStringify(machine.readProfileRegistry()))));
-      await assertFreshWorkspace(machine);
+      registered = await assertFreshWorkspace(machine);
     } finally { machine.release(); }
-    const restarted = await acquireDashboardEntrypointAdmission(profileBrowserClosure, f.workspace, "shared", f.lifetime);
-    assert.deepEqual(restarted.readProfileRegistry().profiles, []); restarted.release();
+    await f.lifetime.close();
+    assert.deepEqual((await restartReset(f.workspace)).profiles, registered);
   } finally { await f.close(); }
 });
 
