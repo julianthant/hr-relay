@@ -165,7 +165,8 @@ function prepareHealthWrite({ database, signal }: HealthInput) {
     const outcome = await result;
     if ("error" in outcome && outcome.error !== cancelled && !unusedClosed) throw outcome.error;
   }
-  return { records, result, ready: ready.promise, retain, cancelled, stopIdle, async fail(reason: unknown) {
+  const startup = signal === undefined ? undefined : Promise.race([ready.promise, result]);
+  return { records, result, startup, retain, cancelled, stopIdle, async fail(reason: unknown) {
     controller.abort(reason);
     const outcome = await result;
     if ("error" in outcome && outcome.error !== cancelled && outcome.error !== reason) throw outcome.error;
@@ -229,7 +230,7 @@ export function createNotificationHealthObserver(input: HealthInput) {
     }
     let advanced: HeartbeatSample | undefined;
     try {
-      if (signal !== undefined) await Promise.race([worker.ready, worker.result]);
+      await worker.startup;
       if (stopped()) return worker.fail(worker.cancelled);
       const { priorWal, fresh } = readWalObservation(input);
       if (fresh) return worker.fail(worker.cancelled);
