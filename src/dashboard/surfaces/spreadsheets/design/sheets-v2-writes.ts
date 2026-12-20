@@ -41,7 +41,11 @@ export function dropImport(adapter: Adapter): void {
 }
 export const pendingImportName = (adapter: Adapter): string | undefined => sessions.get(adapter)?.held?.document.name;
 
-export function editMapping(adapter: Adapter, id: string, { worksheet, patch, canEdit }: { worksheet: string; patch: Record<string, string | null>; canEdit: () => boolean }): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
+export function editMapping(
+  adapter: Adapter,
+  id: string,
+  { worksheet, patch, canEdit }: { worksheet: string; patch: Record<string, string | null>; canEdit: () => boolean },
+): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
   const writes = writesOf(adapter), current = adapter.draft(id)?.document;
   if (!canEdit() || !current) return Promise.resolve({ latest: true });
   adapter.change(id, withSheetMapping(current, worksheet, patch), true);
@@ -72,7 +76,7 @@ export async function closeDraft(adapter: Adapter, id: string, discard: boolean,
 }
 
 export function copyMapping(adapter: Adapter, id: string, worksheet: string, canEdit: () => boolean): Promise<LibraryChangeResult> {
-  const writes = writesOf(adapter), turn = writes.queue.then(() => canEdit() ? adapter.copyMapping(id, worksheet) : unavailable);
+  const writes = writesOf(adapter), turn = writes.queue.then(() => canEdit() ? adapter.copyMapping(id, worksheet) : changesUnavailable);
   writes.queue = turn;
   return turn;
 }
@@ -89,11 +93,12 @@ async function sendChange(adapter: Adapter, id: string, change: WorkbookLibraryA
   return result.state === 'uncertain' ? adapter.settleLibrary(id) : result;
 }
 
-const unavailable = { state: 'refused', message: 'Changes are unavailable. Try again when the library is ready.' } as const;
+export const changesUnavailable = { state: 'refused', message: 'Changes are unavailable. Try again when the library is ready.' } as const;
 
 export function writeLibrary(adapter: Adapter, id: string, change: WorkbookLibraryAction['change'], canEdit: () => boolean): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter);
-  const turn = settleEarlier(adapter, id).then(earlier => earlier?.state === 'uncertain' ? earlier : canEdit() ? sendChange(adapter, id, change) : unavailable);
+  const turn = settleEarlier(adapter, id)
+    .then(earlier => earlier?.state === 'uncertain' ? earlier : canEdit() ? sendChange(adapter, id, change) : changesUnavailable);
   writes.library.set(id, turn);
   return turn;
 }

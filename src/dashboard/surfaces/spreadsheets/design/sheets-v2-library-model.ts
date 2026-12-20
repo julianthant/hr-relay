@@ -1,13 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName, useShownTags, writeLibrary, writeTags } from './sheets-v2-writes.js';
+import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName, useShownTags } from './sheets-v2-writes.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
-import type { LibraryChangeResult, useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
-import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
+import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import { fieldsOf, sheetOf, useImportDraft, type Sheet } from './sheets-v2-model.js';
+import { fieldsOf, sheetOf, useImportDraft } from './sheets-v2-model.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
-import type { DialogKind } from './sheets-v2-dialogs.js';
-import type { MenuAction } from './sheets-v2-ui.js';
 import { prepareSpreadsheetColumns } from '../spreadsheet-column-import-model.js';
 import { importSpreadsheetInWorker } from '../spreadsheet-import-client.js';
 
@@ -16,8 +13,8 @@ function unusableRowsNote(count: number) {
 }
 
 type Wiring = ReturnType<typeof useSpreadsheetWiringAdapter>;
-type Adapter = Wiring['adapter'];
-type SheetToasts = ReturnType<typeof useSheetToasts>;
+export type Adapter = Wiring['adapter'];
+export type SheetToasts = ReturnType<typeof useSheetToasts>;
 export function useSheetToasts() {
   const { toast, dismiss } = useToasts();
   return { dismiss,
@@ -122,58 +119,14 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { notice, 
   return {
     importDraft: !notice && draft && { draft, adding: draft.adding === true, onChange: (next: typeof draft) => { if (canEdit()) setImportDraft(next); }, onDiscard, onAdd },
     importMenu: { onFile: (file: File) => void onFile(file), canEdit, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
-    sharePoint: !notice && sharePoint && { onClose: () => setSharePoint(false), onAdd: (source: { url: string; name: string }) => canEdit() ? addSharePoint(adapter, toasts, source) : Promise.resolve(false) },
-  };
-}
-
-interface SheetNavigation { readonly setOpenId: SetOpenId; readonly access: SheetAccess }
-
-export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { notice, canChange } }: SheetNavigation, { added, failed }: SheetToasts) {
-  const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
-  if (notice && dialog) setDialog(undefined);
-  const settled = async (work: Promise<LibraryChangeResult>, done?: string, failure = "Couldn't save the change") => {
-    const result = await work;
-    if (result.state === 'confirmed') {
-      if (done) added(done);
-      return true;
-    }
-    if (result.state === 'refused') failed(failure, result.message, failure);
-    else if (result.state === 'uncertain') failed('Not confirmed yet', result.message, 'sheets-pending');
-    else added('Change recorded', result.message, 'sheets-recorded');
-    return false;
-  };
-  const change = (id: string, edit: WorkbookLibraryAction['change'], done?: string, failure?: string) => canChange() ? settled(writeLibrary(adapter, id, edit, canChange), done, failure) : Promise.resolve(false);
-  const setTags = async (id: string, tags: readonly string[]) => {
-    if (!canChange()) return;
-    const result = await writeTags(adapter, id, { tags, canEdit: canChange });
-    if (result && result.state !== 'recorded') await settled(Promise.resolve(result), undefined, "Couldn't save the tags");
-  };
-  const menu = (id: string, action: MenuAction) => {
-    const sheet = sheets.find(item => item.id === id);
-    if (!canChange() || !sheet) return;
-    if (action === 'sync') void change(id, { kind: 'sync' }, `Synced ${sheet.name}`, `Couldn't sync ${sheet.name}`);
-    else if (action === 'pin') void change(id, { kind: sheet.pinned ? 'unpin' : 'pin' });
-    else setDialog({ kind: action, id });
-  };
-  const target = sheets.find(sheet => sheet.id === dialog?.id);
-  const dialogActions = (target: Sheet) => ({
-    rename: (name: string) => void change(target.id, { kind: 'rename', name }),
-    clone: async (name: string) => {
-      if (!canChange()) return 'Changes are unavailable. Try again when the library is ready.';
-      const result = await adapter.cloneLibrary(target.id, { name });
-      if (result.state !== 'confirmed') return result.message;
-      added(`Cloned ${target.name}`);
-      return undefined;
+    sharePoint: !notice && sharePoint && {
+      onClose: () => setSharePoint(false),
+      onAdd: (source: { url: string; name: string }) => canEdit() ? addSharePoint(adapter, toasts, source) : Promise.resolve(false),
     },
-    link: (url: string) => void change(target.id, { kind: 'link', url }, `Linked ${target.name}`),
-    remove: () => void change(target.id, { kind: 'remove' }).then(removed => {
-      if (!removed) return;
-      setOpenId(current => current === target.id ? null : current);
-    }),
-  });
-  return { menu, tags: (id: string, tags: readonly string[]) => void setTags(id, tags),
-    dialog: !notice && dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target), onClose: () => setDialog(undefined) } };
+  };
 }
+
+export interface SheetNavigation { readonly setOpenId: SetOpenId; readonly access: SheetAccess }
 
 export function useOpenSheetActions(adapter: Adapter, openId: string | null, { setOpenId, access: { canEdit } }: SheetNavigation, toasts: SheetToasts) {
   const { added, failed } = toasts;

@@ -109,7 +109,11 @@ it('preserves the original UNKNOWN intent and actual readback error without rese
 it('clears a typed refusal as a known result while preserving the local draft and opened version', async () => {
   const { client, adapter } = setup(); await adapter.open('saved'); const draft = book(); adapter.change('saved', draft, true);
   client.workbookSave.mockRejectedValue(new DashboardClientError({ kind: 'http', status: 422, code: 'WORKBOOK_INVALID', message: 'Workbook refused.' }));
-  const result = await adapter.save('saved', draft); assert.deepEqual(result, { state: 'refused', reason: ERROR_CATALOG.WORKBOOK_INVALID.text }); assert.equal(adapter.draft('saved')?.intent, undefined); assert.equal(adapter.draft('saved')?.document, draft); assert.equal(adapter.draft('saved')?.opened?.version, 3);
+  const result = await adapter.save('saved', draft);
+  assert.deepEqual(result, { state: 'refused', reason: ERROR_CATALOG.WORKBOOK_INVALID.text });
+  assert.equal(adapter.draft('saved')?.intent, undefined);
+  assert.equal(adapter.draft('saved')?.document, draft);
+  assert.equal(adapter.draft('saved')?.opened?.version, 3);
 });
 
 it('discards every ordinary draft and prevents late list and open responses from restoring discarded state', async () => {

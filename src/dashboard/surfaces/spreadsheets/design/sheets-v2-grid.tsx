@@ -135,7 +135,9 @@ function GridTable({ grid }: { grid: GridView }) {
   </table>;
 }
 
-export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy }: { fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl }) {
+export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy }: {
+  fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl;
+}) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => {

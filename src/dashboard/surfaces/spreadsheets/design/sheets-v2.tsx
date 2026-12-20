@@ -1,6 +1,7 @@
 import { EmptyState, FailureNotice, PageHeading, SearchInput } from '../../../ds/ui.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
-import { useLibraryActions, useOpenSheetActions, useSheetCatalog, useSheetImport, useSheetToasts } from './sheets-v2-library-model.js';
+import { useOpenSheetActions, useSheetCatalog, useSheetImport, useSheetToasts } from './sheets-v2-library-model.js';
+import { useLibraryActions } from './sheets-v2-library-actions.js';
 import { SheetDialog } from './sheets-v2-dialogs.js';
 import { SheetDetail, SheetDetailGrid, SheetDetailGridSkeleton } from './sheets-v2-detail.js';
 import { DraftDetail, ImportMenu, SharePointImport } from './sheets-v2-import.js';

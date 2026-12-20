@@ -172,13 +172,19 @@ it('settles an earlier unconfirmed change before sending the next one', async ()
   assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'pin' }]);
 });
 
-it.each([{ catalogLoading: true }, { catalogRefreshing: true }, { catalogError: 'down' }])('holds library changes but keeps SharePoint import while the installed catalog reports %o', async state => {
+const STALE_CATALOG = [{ catalogLoading: true }, { catalogRefreshing: true }, { catalogError: 'down' }];
+const UNAVAILABLE = /Changes are unavailable\. Try again when the library is ready\./u;
+const catalogState = (state: object) => {
   wiring.adapter.snapshot = vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending, ...state }));
+};
+const dialogText = () => document.body.querySelector('[role="dialog"]')?.textContent ?? '';
+
+it.each(STALE_CATALOG)('refuses a pin visibly but keeps SharePoint import while the installed catalog reports %o', async state => {
+  catalogState(state);
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
-  await openMenu('Keys.xlsx');
-  await click(byText('[role="menuitem"]', 'Rename'));
-  assert.equal(document.body.querySelector('[role="dialog"]'), null);
+  assert.match(document.body.textContent ?? '', /Couldn't save the change/u);
+  assert.match(document.body.textContent ?? '', UNAVAILABLE);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
   await click(byText('button', 'Import'));
   await click(byText('[role="menuitem"]', 'SharePoint linkStays in sync'));
@@ -186,6 +192,52 @@ it.each([{ catalogLoading: true }, { catalogRefreshing: true }, { catalogError: 
   await type(document.body.querySelector('input[aria-label="Name"]'), 'Roster 2');
   await click(byText('button', 'Add'));
   assert.deepEqual(wiring.adapter.importSharePoint?.mock.calls, [[{ source: 'sharepoint', url: LINK, name: 'Roster 2' }]]);
+});
+
+it.each(STALE_CATALOG)('keeps Rename open with the typed name and sends it only once the catalog is fresh after %o', async state => {
+  catalogState(state);
+  await render();
+  await openMenu('Keys.xlsx');
+  await click(byText('[role="menuitem"]', 'Rename'));
+  await type(document.body.querySelector('input[aria-label="Name"]'), 'Keys renamed');
+  await click(byText('button', 'Rename'));
+  assert.match(dialogText(), UNAVAILABLE);
+  assert.equal(document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'Keys renamed');
+  assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
+  catalogState({});
+  await click(byText('button', 'Rename'));
+  assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'rename', name: 'Keys renamed' }]);
+  assert.equal(document.body.querySelector('[role="dialog"]'), null);
+});
+
+it.each(STALE_CATALOG)('keeps Link and Delete open with a refusal and sends nothing while the installed catalog reports %o', async state => {
+  catalogState(state);
+  await render();
+  await openMenu('Keys.xlsx');
+  await click(byText('[role="menuitem"]', 'Link to SharePoint…'));
+  await type(document.body.querySelector('input[aria-label="Workbook link"]'), LINK);
+  await click(byText('button', 'Link'));
+  assert.match(dialogText(), UNAVAILABLE);
+  assert.equal(document.body.querySelector<HTMLInputElement>('input[aria-label="Workbook link"]')?.value, LINK);
+  await click(byText('button', 'Cancel'));
+  await openMenu('Keys.xlsx');
+  await click(byText('[role="menuitem"]', 'Delete'));
+  await click(byText('button', 'Delete spreadsheet'));
+  assert.match(document.body.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent ?? '', UNAVAILABLE);
+  assert.ok(host.querySelector('li[aria-label="Keys.xlsx"]'));
+  assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
+});
+
+it.each(STALE_CATALOG)('refuses a tag change visibly without showing or sending it while the installed catalog reports %o', async state => {
+  catalogState(state);
+  await render();
+  await click(host.querySelector('button[aria-label="Add a tag to Keys.xlsx"]'));
+  await type(document.body.querySelector('input[aria-label="Find or create a tag"]'), 'HR');
+  await click(byText('[role="menuitem"]', 'Create “HR”'));
+  assert.match(document.body.textContent ?? '', /Couldn't save the tags/u);
+  assert.match(document.body.textContent ?? '', UNAVAILABLE);
+  assert.doesNotMatch(host.querySelector('li[aria-label="Keys.xlsx"]')?.textContent ?? '', /HR/u);
+  assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
 });
 
 it('restores the list scroll and the opened row focus when Back is chosen while the spreadsheet is still opening', async () => {

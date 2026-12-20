@@ -10,7 +10,8 @@ import { draftTransition, isDraftRefusal, type DraftEvent, type SpreadsheetDraft
 
 export type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'workbookOpen' | 'workbookCreate' | 'workbookSave' | 'workbookCopyMapping'
   | 'workbookCatalog' | 'workbookCompatibility' | 'workbookLibraryAction' | 'workbookLibraryActionStatus' | 'workbookTypes' | 'workbookPutType' | 'workbookClone' | 'workbookImport'>;
-type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string; openFailure?: { id: string; cause: unknown }; error: string;
+type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string;
+  openFailure?: { id: string; cause: unknown }; error: string;
   catalog: readonly WorkbookLibraryEntry[]; compatibility?: WorkbookCompatibility; types: readonly WorkbookType[]; typesError: string;
   catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean;
   pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };

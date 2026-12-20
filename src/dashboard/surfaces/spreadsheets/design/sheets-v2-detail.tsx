@@ -11,20 +11,27 @@ import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
 
-export function SheetDetail({ sheet, onBack, onMenu, children, focusRef }: { sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode; focusRef: (element: HTMLElement | null) => void }) {
+export function SheetDetail({ sheet, onBack, onMenu, children, focusRef }: {
+  sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode; focusRef: (element: HTMLElement | null) => void;
+}) {
   return <div ref={focusRef} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
     <V2Button look="plain" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onBack}>Back</V2Button>
     <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
       {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
-      {sheet.sharePoint && onMenu ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a> : <span>{sheet.sharePoint ? 'SharePoint' : sheet.run ? 'Run output' : 'Imported'}</span>}
+      {sheet.sharePoint && onMenu
+        ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>
+        : <span>{sheet.sharePoint ? 'SharePoint' : sheet.run ? 'Run output' : 'Imported'}</span>}
       <span aria-hidden>·</span><span className="truncate">Updated {stamp(sheet.updatedAt)}</span></span>}
       actions={onMenu && <><PinButton sheet={sheet} onClick={() => onMenu('pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={onMenu} /></>} />
     {children}
   </div>;
 }
 
-export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, readOnly = false }: { document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void; copying?: boolean; readOnly?: boolean }) {
+export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, readOnly = false }: {
+  document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void;
+  copying?: boolean; readOnly?: boolean;
+}) {
   const [tab, setTab] = useState(document.sheets[0].id);
   const worksheet = document.sheets.find(item => item.id === tab) ?? document.sheets[0];
   const dataset = useMemo(() => datasetOf(worksheet), [worksheet]);

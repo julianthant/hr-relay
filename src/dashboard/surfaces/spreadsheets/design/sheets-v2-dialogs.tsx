@@ -6,37 +6,67 @@ import { Grey, V2Button } from './sheets-v2-ui.js';
 
 export type DialogKind = 'rename' | 'link' | 'clone' | 'delete';
 
-function Shell({ title, description, onClose, footer, children }: { title: string; description?: ReactNode; onClose: () => void; footer: ReactNode; children?: ReactNode }) {
+function Shell({ title, description, onClose, footer, children }: {
+  title: string; description?: ReactNode; onClose: () => void; footer: ReactNode; children?: ReactNode;
+}) {
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="sv2-dialog" size="sm" title={title} description={description}>
     {children && <DialogBody>{children}</DialogBody>}
     <DialogFooter>{footer}</DialogFooter>
   </DialogContent></Dialog>;
 }
 const Cancel = ({ onClose }: { onClose: () => void }) => <V2Button onClick={onClose}>Cancel</V2Button>;
+const Refusal = ({ text }: { text: string }) => <span role="alert" className="block">{text && <Grey className="mt-2 block text-ui-danger">{text}</Grey>}</span>;
 
+type Submit = Promise<string | undefined>;
 export interface DialogActions {
-  rename: (name: string) => void;
-  clone: (name: string) => Promise<string | undefined>;
-  link: (url: string) => void;
-  remove: () => void;
+  rename: (name: string) => Submit;
+  clone: (name: string) => Submit;
+  link: (url: string) => Submit;
+  remove: () => Submit;
+}
+
+const COPY = {
+  rename: { title: 'Rename spreadsheet', label: 'Name', submit: 'Rename' },
+  clone: { title: 'Clone spreadsheet', label: 'Name', submit: 'Clone' },
+  link: { title: 'Link to SharePoint', label: 'Workbook link', submit: 'Link' },
+} as const;
+
+function firstText(kind: DialogKind, sheet: Sheet) {
+  if (kind === 'rename') return sheet.name;
+  if (kind === 'clone') return `${sheet.name} copy`;
+  return kind === 'link' ? sheet.sharePoint ?? '' : '';
 }
 
 export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKind; sheet: Sheet; actions: DialogActions; onClose: () => void }) {
-  const [text, setText] = useState(kind === 'rename' ? sheet.name : kind === 'clone' ? `${sheet.name} copy` : kind === 'link' ? sheet.sharePoint ?? '' : '');
+  const [text, setText] = useState(() => firstText(kind, sheet));
   const [refusal, setRefusal] = useState('');
   const [busy, setBusy] = useState(false);
-  const done = (run: () => void) => () => { run(); onClose(); };
-  if (kind === 'rename') return <Shell title="Rename spreadsheet" onClose={onClose} footer={<><Cancel onClose={onClose} /><V2Button look="primary" disabled={!text.trim()} onClick={done(() => actions.rename(text.trim()))}>Rename</V2Button></>}>
-    <Field label="Name"><Input value={text} onChange={event => setText(event.target.value)} /></Field></Shell>;
-  if (kind === 'clone') {
-    const send = () => { setBusy(true); void actions.clone(text.trim()).then(message => { if (message === undefined) onClose(); else { setRefusal(message); setBusy(false); } }); };
-    return <Shell title="Clone spreadsheet" description={`A copy of ${sheet.name} as it is now.`} onClose={onClose} footer={<><Cancel onClose={onClose} /><V2Button look="primary" disabled={!text.trim() || busy} onClick={send}>Clone</V2Button></>}>
-      <Field label="Name"><Input aria-label="Name" value={text} onChange={event => { setText(event.target.value); setRefusal(''); }} /></Field>
-      {refusal && <Grey className="mt-2 block text-ui-danger">{refusal}</Grey>}</Shell>;
-  }
-  if (kind === 'link') return <Shell title={sheet.sharePoint ? 'Change SharePoint link' : 'Link to SharePoint'} description="Relay pulls this workbook in. It becomes read-only here." onClose={onClose}
-    footer={<><Cancel onClose={onClose} /><V2Button look="primary" disabled={!/^https:\/\//u.test(text.trim())} onClick={done(() => actions.link(text.trim()))}>Link</V2Button></>}>
-    <Field label="Workbook link"><Input placeholder="https://…sharepoint.com/…" value={text} onChange={event => setText(event.target.value)} /></Field></Shell>;
-  return <ConfirmDialog open onOpenChange={open => { if (!open) onClose(); }} title={`Delete ${sheet.name}?`} confirmLabel="Delete spreadsheet" destructive onConfirm={done(actions.remove)}
-    description="Runs that read it keep their results. SharePoint files are unchanged." />;
+  const send = (run: () => Submit) => () => {
+    if (busy) return;
+    setBusy(true);
+    setRefusal('');
+    void run().then(message => {
+      setBusy(false);
+      if (message === undefined) onClose();
+      else setRefusal(message);
+    });
+  };
+  if (kind === 'delete') return <ConfirmDialog open onOpenChange={open => { if (!open) onClose(); }} title={`Delete ${sheet.name}?`} confirmLabel="Delete spreadsheet"
+    destructive onConfirm={send(actions.remove)}
+    description={<>Runs that read it keep their results. SharePoint files are unchanged.<Refusal text={refusal} /></>} />;
+  const value = text.trim();
+  const run = { rename: () => actions.rename(value), clone: () => actions.clone(value), link: () => actions.link(value) }[kind];
+  const ready = kind === 'link' ? /^https:\/\//u.test(value) : value !== '';
+  const link = kind === 'link';
+  const description = link ? 'Relay pulls this workbook in. It becomes read-only here.' : kind === 'clone' ? `A copy of ${sheet.name} as it is now.` : undefined;
+  const footer = <><Cancel onClose={onClose} /><V2Button look="primary" disabled={!ready || busy} onClick={send(run)}>{COPY[kind].submit}</V2Button></>;
+  return <Shell title={link && sheet.sharePoint ? 'Change SharePoint link' : COPY[kind].title} description={description} onClose={onClose} footer={footer}>
+    <Field label={COPY[kind].label}>
+      <Input aria-label={COPY[kind].label} placeholder={link ? 'https://…sharepoint.com/…' : undefined} value={text}
+        onChange={event => {
+          setText(event.target.value);
+          setRefusal('');
+        }} />
+    </Field>
+    <Refusal text={refusal} /></Shell>;
 }

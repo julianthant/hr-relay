@@ -5,5 +5,7 @@ import type { SheetsStoryServer } from "../../../../fixtures/dashboard/spreadshe
 import { StoryFrame } from "./story-frame.js";
 
 export function SpreadsheetsHost({ server, sample = false }: { server: SheetsStoryServer; sample?: boolean }) {
-  return <StoryFrame><DashboardClientProvider client={server.client}><main className="min-h-0 flex-1 overflow-y-auto px-8 py-6"><DashboardAccessContext.Provider value={sample ? "sample" : "installed"}><SheetsV2 /></DashboardAccessContext.Provider></main></DashboardClientProvider></StoryFrame>;
+  return <StoryFrame><DashboardClientProvider client={server.client}><main className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+    <DashboardAccessContext.Provider value={sample ? "sample" : "installed"}><SheetsV2 /></DashboardAccessContext.Provider>
+  </main></DashboardClientProvider></StoryFrame>;
 }

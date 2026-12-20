@@ -6,13 +6,19 @@ import type { SheetFold } from './sheets-v2-filter-model.js';
 import { type Sheet, stamp } from './sheets-v2-model.js';
 import { PinButton, SheetMenu, SyncStatus, TagMenu, TagsFit, V2Button, type MenuAction } from './sheets-v2-ui.js';
 
-export interface RowActions { open: (id: string) => void; menu: (id: string, action: MenuAction) => void; logs: (sheet: Sheet) => void; tags: (id: string, tags: readonly string[]) => void; bank: readonly string[]; readOnly?: boolean }
+export interface RowActions {
+  open: (id: string) => void; menu: (id: string, action: MenuAction) => void; logs: (sheet: Sheet) => void;
+  tags: (id: string, tags: readonly string[]) => void; bank: readonly string[]; readOnly?: boolean;
+}
 
 const COLS = 'grid items-center gap-x-4 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_150px_64px]';
 const LINK = 'inline-flex max-w-full items-center gap-1 hover:text-ui-primary hover:underline';
 function SourceCell({ sheet, readOnly }: { sheet: Sheet; readOnly?: boolean }) {
   if (sheet.sharePoint) return <>
-    {readOnly ? <span>SharePoint</span> : <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className={`${LINK} sv2-row-title`} onClick={event => event.stopPropagation()}><span className="truncate">SharePoint</span><ExternalLink aria-hidden className={`${dsIcon.sm} shrink-0`} /></a>}
+    {readOnly ? <span>SharePoint</span>
+      : <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className={`${LINK} sv2-row-title`} onClick={event => event.stopPropagation()}>
+        <span className="truncate">SharePoint</span><ExternalLink aria-hidden className={`${dsIcon.sm} shrink-0`} />
+      </a>}
     {sheet.sync && <div className="sv2-row-desc truncate"><SyncStatus sheet={sheet} /></div>}
   </>;
   return <span>{sheet.run ? 'Run output' : 'Imported'}</span>;
@@ -20,7 +26,13 @@ function SourceCell({ sheet, readOnly }: { sheet: Sheet; readOnly?: boolean }) {
 
 export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions }) {
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
-  return <li data-sheet={sheet.id} tabIndex={0} aria-label={sheet.name} onClick={() => actions.open(sheet.id)} onKeyDown={event => { if (event.key === 'Enter' && event.target === event.currentTarget) { event.preventDefault(); actions.open(sheet.id); } }}
+  return <li data-sheet={sheet.id} tabIndex={0} aria-label={sheet.name} onClick={() => actions.open(sheet.id)}
+    onKeyDown={event => {
+      if (event.key === 'Enter' && event.target === event.currentTarget) {
+        event.preventDefault();
+        actions.open(sheet.id);
+      }
+    }}
     className={`${COLS} sv2-row cursor-pointer border-t border-ui-stroke ds-text-ui hover:bg-ui-hover`}>
     <div className="min-w-0">
       <div className="sv2-row-title truncate" title={sheet.name}>{sheet.run
@@ -29,7 +41,10 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
     </div>
     <TagsFit sheet={sheet} after={!actions.readOnly && <TagMenu name={sheet.name} tags={sheet.tags} bank={actions.bank} onChange={tags => actions.tags(sheet.id, tags)} />} />
     <div className="min-w-0 text-ui-muted"><SourceCell sheet={sheet} readOnly={actions.readOnly} /></div>
-    {!actions.readOnly && <div className="flex justify-end" onClick={stop}><PinButton sheet={sheet} onClick={() => actions.menu(sheet.id, 'pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={action => actions.menu(sheet.id, action)} /></div>}
+    {!actions.readOnly && <div className="flex justify-end" onClick={stop}>
+      <PinButton sheet={sheet} onClick={() => actions.menu(sheet.id, 'pin')} />
+      <SheetMenu sheet={sheet} label={sheet.name} onAction={action => actions.menu(sheet.id, action)} />
+    </div>}
   </li>;
 }
 

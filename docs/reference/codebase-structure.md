@@ -430,7 +430,8 @@ SharePoint workbook links. The [spreadsheet wiring adapter](../../src/dashboard/
 sends them through the typed client to `POST /api/v1/workbooks/import`.
 
 In `src/dashboard/surfaces/spreadsheets/design/`, `sheets-v2-access-model.ts` admits library edits
-using dashboard access, `sheets-v2-filter-model.ts` owns the library search, filters and expanded group,
+using dashboard access, `sheets-v2-library-actions.ts` sends pin, tag and menu changes only while the
+catalog is fresh and reports a refusal otherwise, `sheets-v2-filter-model.ts` owns the library search, filters and expanded group,
 and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the library and a workbook.
 
 Person Lookup has five chunk harnesses at `src/workflows/person-lookup/steps/<step>/step.ts`:
