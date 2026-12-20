@@ -2,8 +2,16 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, it, vi } from "vitest";
+import { createSettingsQueries } from "../../../../src/dashboard/client/queries/settings-queries.js";
+import { createDashboardTransport } from "../../../../src/dashboard/client/transport.js";
+import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
+import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
+import { PreflightRerunCommandRequestSchema } from "../../../../src/models/preflight/preflight-contract.js";
+import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
+import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
+import { settleAll, snapshot, typed } from "./run-start.dialog-plan.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
@@ -112,6 +120,68 @@ it("keeps combined failures out of Account when credential presence cannot be re
   assert.equal(onFixCheck.mock.calls.length, 0);
   assert.match(dialog.text(), /verify UCSD sign-in settings/u);
   assert.equal(dialog.disabled("Start run"), true);
+});
+
+it.each([false, true])("identifies an unavailable settings read and requires explicit recovery, rerun = %s", async rerun => {
+  const open = vi.fn();
+  const planned = vi.fn(async () => { throw new Error("Unexpected launch plan"); });
+  const executed = vi.fn(async () => { throw new Error("Unexpected launch command"); });
+  const pending = Promise.withResolvers<void>();
+  const rerunPreflight = vi.fn(async (request: unknown) => {
+    const command = PreflightRerunCommandRequestSchema.parse(request);
+    await pending.promise;
+    assert.equal(h.READY.state, "present");
+    assert.ok(command.target.expectedDescriptorFingerprint);
+    return { state: "completed" as const, commandId: command.commandId, report: {
+      ...h.READY.report, configFingerprint: command.target.expectedConfigFingerprint, descriptorFingerprint: command.target.expectedDescriptorFingerprint,
+    } };
+  });
+  const settings = await settingsStoryServer().client.editableSettings();
+  let recovered = false;
+  const fetchImpl = vi.fn(async (url: string) => {
+    assert.equal(new URL(url).pathname, "/api/v1/settings/editable");
+    return recovered ? Response.json(settings) : Response.json({
+      state: "error", code: "SYNTHETIC_SETTINGS_FAILURE", message: "Synthetic internal error", retryable: true,
+    }, { status: 503 });
+  });
+  const { editableSettings } = createSettingsQueries(createDashboardTransport({ baseUrl: "http://relay.test", fetchImpl }));
+  const dialog = await h.openDialog(h.stubClient({
+    editableSettings, rerunPreflight, submitStartPlan: planned, executeCommand: executed,
+    readPreflight: async () => recovered ? h.READY : combined,
+    preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
+    rerunValues: async () => ({ state: "available", snapshot }),
+    previewRerunWarnings: async request => RerunWarningWireSchema.parse({ workflowId: typed.workflowId,
+      rerun: { source: RerunWarningRequestSchema.parse(request).source, warnings: [], warningDigest: h.HASH } }),
+  }), { workflows: [typed], panelWorkflowId: typed.workflowId,
+    ...(rerun ? { rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick: true } : {}) });
+  const props = { settingsFix: { duoNotSetUp: true, open } };
+  await dialog.rerender(props);
+  if (!rerun) await dialog.type(h.TYPED);
+  if (dialog.stage() !== "Start") await dialog.press("Next");
+  await settleAll();
+  const checks = document.querySelector('section[aria-label="Checks"]');
+  assert.ok(checks);
+  const alert = checks.querySelector('[role="alert"]');
+  assert.equal(alert?.textContent, "Relay couldn’t check UCSD or Duo settings.Check again");
+  assert.equal(alert?.querySelector("[title]")?.getAttribute("title"), "Relay couldn’t check UCSD or Duo settings.");
+  assert.equal(dialog.disabled("Start live run"), true);
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  await dialog.rerender(props);
+  assert.equal(rerunPreflight.mock.calls.length, 0);
+
+  recovered = true;
+  await dialog.press("Check again");
+  assert.equal(rerunPreflight.mock.calls.length, 1);
+  assert.equal(checks.querySelector('[role="status"]')?.textContent, "Checking");
+  assert.ok(document.activeElement?.closest(".launch-dialog"));
+  assert.equal(dialog.disabled("Start live run"), true);
+  await act(async () => pending.resolve());
+  await settleAll();
+  assert.equal(checks.querySelector('[role="status"]')?.textContent, "All checks passed");
+  assert.equal(checks.querySelector('[role="alert"]'), null);
+  assert.equal(dialog.disabled("Start live run"), false);
+  assert.ok(document.activeElement?.closest(".launch-dialog"));
+  assert.deepEqual([open.mock.calls, planned.mock.calls, executed.mock.calls, h.closed], [[], [], [], []]);
 });
 
 it("leaves passing and local workflows alone without reading protected settings", async () => {
