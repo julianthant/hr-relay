@@ -1,12 +1,10 @@
 import { z } from "zod";
-import { EvidenceLeafPathSchema, EvidenceValueScopeSchema, type EvidenceLeaf, type EvidenceValueScope } from "./evidence-leaf.js";
+import { EvidenceFieldClassificationSchema, type EvidenceFieldClassification, type EvidenceValueScope } from "./evidence-field.js";
+import type { EvidenceLeaf } from "./evidence-leaf.js";
 import { maskObservedOcrSsn } from "./observed-ocr.js";
 import { CompareReferenceFields, referenceComparisonForGate } from "../processing/workbooks/reference-fields.js";
 import {
-  DataClassificationSchema,
-  EvidenceTransformSchema,
   RedactedFieldSchema,
-  evidenceTransformAllowed,
   redactDiagnosticFields,
   redactValue,
 } from "../../rules/redaction/redaction.js";
@@ -27,23 +25,11 @@ import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
 import { workStudyRows } from "./evidence-classification/work-study.js";
 
 export { evidenceScopeKey, maskObservedOcrSsn };
-export { EvidenceLeafPathSchema, EvidenceValueScopeSchema, evidenceLeaves, type EvidenceLeaf, type EvidenceValueScope } from "./evidence-leaf.js";
-
-export const EvidenceFieldClassificationSchema = z.strictObject({
-  scope: EvidenceValueScopeSchema,
-  path: EvidenceLeafPathSchema,
-  classification: DataClassificationSchema,
-  transform: EvidenceTransformSchema,
-}).superRefine((entry, context) => {
-  if (!evidenceTransformAllowed(entry.classification, entry.transform)) {
-    context.addIssue({
-      code: "custom",
-      path: ["transform"],
-      message: `${entry.transform} is forbidden for ${entry.classification}`,
-    });
-  }
-});
-export type EvidenceFieldClassification = z.infer<typeof EvidenceFieldClassificationSchema>;
+export {
+  EvidenceFieldClassificationSchema, EvidenceLeafPathSchema, EvidenceValueScopeSchema,
+  type EvidenceFieldClassification, type EvidenceValueScope,
+} from "./evidence-field.js";
+export { evidenceLeaves, type EvidenceLeaf } from "./evidence-leaf.js";
 
 export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassification[] = Object.freeze([
   ...workStudyRows,
