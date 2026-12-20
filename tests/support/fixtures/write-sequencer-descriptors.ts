@@ -11,20 +11,17 @@ import { defineTaskContract } from "../../../src/models/task/task-contract.js";
 import type { RuntimeFlowNode } from "../../../src/models/workflow/graph.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../src/models/workflow/presentation.js";
 import { CONFIG_SNAPSHOT } from "./phase1c-contract-fixtures.js";
-
 import {
   WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID,
   WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_FINGERPRINT, WriteFixtureProbe, WriteFixturePrepare, WriteFixtureCommit,
   WriteFixtureSaveCommit, WRITE_FIXTURE_NOW,
 } from "./write-sequencer-contracts.js";
-
 const WriteFixtureInput = z.strictObject({ eid: EidSchema });
 const WriteFixtureCanonicalInput = defineCanonicalInput(
   WriteFixtureInput,
   z.strictObject({ eid: EidSchema }),
   [{ eid: WRITE_FIXTURE_EID }],
 );
-
 interface FixtureDescriptorOptions {
   readonly contractFingerprint?: string;
   readonly version?: number;
@@ -33,18 +30,15 @@ interface FixtureDescriptorOptions {
   readonly omittable?: boolean;
   readonly enqueue?: "reject-active" | "allow-parallel";
   readonly commitEid?: string;
-
   readonly dryRun?: "stop-after-prepare" | "unsupported";
   readonly traversal?: boolean;
 }
-
 function oneTimeCommit(unprovable: boolean) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
   return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
     writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, repeat: "forbidden",
       recoveryAbsence: unprovable ? { kind: "unprovable", reason: "An empty form cannot prove that Save failed." } : writeSafety.idempotency.recoveryAbsence } } });
 }
-
 function buildDescriptor(
   commitVariant: "receipt" | "save-verify" | ReturnType<typeof oneTimeCommit>,
   options: FixtureDescriptorOptions = {},
@@ -288,4 +282,17 @@ export function writeFixtureQueuedRun(options: Readonly<{
     createdAt: WRITE_FIXTURE_NOW,
     updatedAt: WRITE_FIXTURE_NOW,
   };
+}
+
+export function phasedWriteFixture() {
+  const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
+  const commit = defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
+    writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, key: ({ eid }) => `${eid}|fixture-submit` } } });
+  const prepare = { uses: WriteFixturePrepare, bind: ({ input }: { input: z.output<typeof WriteFixtureInput> }) => ({ eid: input.eid }) };
+  const options = { prepare, dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000 } as const;
+  const graph = flow(WriteFixtureInput)
+    .transaction("draft", { ...options, dependsOn: [], commit: { uses: WriteFixtureSaveCommit, bind: prepare.bind } })
+    .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["draft"], commit: { uses: commit, bind: prepare.bind } })
+    .build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output });
+  return { descriptor: defineWorkflowDescriptor({ ...descriptorMetadata({}, WriteFixtureCanonicalInput), flow: graph }), commit };
 }
