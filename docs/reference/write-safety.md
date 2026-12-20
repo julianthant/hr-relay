@@ -8,14 +8,14 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | --- | --- |
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
-| Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
+| Transaction admission, including standalone OnBase replay refusal, and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
 | Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
 | Unforgeable commit capability | `src/workflow-kit/mutation-capability.ts`; system driver `commit` methods |
 | Permanent keys, intent generations, atomic settlement, and authenticated resolution | `src/backend/storage/sqlite/authority-database.ts`, `migrations.ts`, and `write-commit-contracts.ts` in that folder |
 | Negative recovery evidence | `src/rules/write-safety/write-safety.ts` |
-| Crash recovery and typed operator resolution | `src/backend/runtime/writes/write-recovery.ts` |
+| Crash recovery and typed operator resolution, including the standalone OnBase positive-proof requirement | `src/backend/runtime/writes/write-recovery.ts` |
 | Durable recovery activity, action notes and required read captures | `src/backend/runtime/writes/recovery-activity.ts`, `src/models/run/recovery-activity.ts` |
 | Resolution target identity | `src/backend/runtime/writes/write-resolution-binding.ts` |
 | No generic retry or cancellation over an unresolved write | `src/backend/runs/commands/run-lifecycle-commands.ts` |
@@ -44,7 +44,7 @@ The completion union contains three kinds:
 - `save-verify` invokes its declared read verifier after the commit callback settles.
 - `upload-verify` invokes its declared read verifier. Its optional `unverifiableByPage` declaration requires `policy: "always-park"`, a reason, and an `operatorAttestationExample`. That path parks after the click instead of reporting automatic completion.
 
-`REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY` currently has no admitted contracts. Registered commits use `save-verify` or, for OnBase Import, `upload-verify`.
+`REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY` currently has no admitted contracts. Registered commits use `save-verify` or, for the OnBase filing child, `upload-verify`.
 
 `idempotency` declares a read `probe`, a pure `key(input)`, and `recoveryAbsence`. Optional `retiredKeys` identify immutable keys that cannot be interpreted under the current contract. Before a real or dry-run probe, the sequencer rejects duplicate current/retired key material and refuses if any retired key has an intent. It does not rewrite the old row or use it as current proof.
 
@@ -450,8 +450,8 @@ Import action; dry runs stop after preparation.
 
 `onbase/match-import` and `onbase/verify-import` require exact retrieval filters, a fresh complete
 result census, matching employee/document metadata and the downloaded PDF digest. A success
-banner cannot prove completion. Uncertain submission stays parked with operator-only negative
-recovery. For standalone OnBase Import, the held write requires positive saved-page proof.
+banner cannot prove completion. Uncertain submission stays parked. The standalone OnBase Import
+path requires positive saved-page proof to settle the held write.
 Relay refuses absence-based replay and closing an unresolved read-back as failed. The permanent
 key is shared with Emergency Contact filing, so an earlier unresolved occurrence also blocks
 the standalone path. Retrieval selectors and the probe-to-fence budget require live operator

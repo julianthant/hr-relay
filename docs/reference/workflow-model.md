@@ -22,10 +22,11 @@ The callback returns ordered `[WorkflowTimelineGroup, readonly AnyWorkflowEntry[
 terminal `result` declaration. Tuple order determines presentation. Typed entry references determine
 execution dependencies.
 
-Start surfaces declare typed input or an upload input. A PDF upload declaration names the document
-collection, as-of date and reviewer fields in the canonical input. Bootstrap carries this metadata
-to the existing PDF picker. Its authenticated uploads form one submission, with fresh reading IDs;
-the served operator/date facts and those IDs remain fixed while the plan is reviewed.
+Start surfaces declare typed input or an upload input. A PDF upload declaration names either a
+single document field or a document collection with as-of date and reviewer fields. Bootstrap
+carries this metadata to the PDF picker. A single document field yields one submission per PDF.
+A collection yields one submission containing the set. Reading IDs and any served operator and
+date facts remain fixed while the plan is reviewed.
 
 A typed input control is a boolean switch or a `kind: "date"` control. A date control is one
 MM/DD/YYYY value for the whole start. The start plan refuses every entry with the control's declared
@@ -179,6 +180,8 @@ Each workflow's `index.ts` declares its definition, workflow task store and step
 `src/workflows/registry.ts` lists the registrations by hand: `PUBLIC_WORKFLOWS` in Run picker order,
 `ASSISTANT_ONLY_WORKFLOWS` for Assistant starts, and `CHILD_ONLY_WORKFLOWS` for workflows admitted
 through declared delegation edges.
+OnBase Import is public. Its declared edges admit OCR review and the child-only OnBase filing
+workflow. Emergency Contact also reaches the filing child through its member workflow.
 `src/backend/app/registries/workflow-bindings.ts` composes each entry against the shared task-store
 inventory, so a missing or unbound store or contract fails at startup.
 

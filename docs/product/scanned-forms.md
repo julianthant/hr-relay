@@ -28,10 +28,10 @@ time:
 ## File approved pages in OnBase
 
 I choose OnBase Import under Documents, attach one or more Emergency Contact PDFs and start a run.
-Relay keeps each PDF and its original page numbers. In Logs, I open the OCR review, check the
-employee and page for each record, then approve the pages I want to file. This workflow uses
-the Emergency Contact OCR form and its required review fields. Its UCPath and CRM actions are
-identity lookups.
+Each PDF starts its own run and keeps its original page numbers. In Logs, I open that run’s OCR
+review, confirm the employee and page, and approve the records I want to file. The shared
+Emergency Contact OCR form requires the employee’s name, the contact’s name and the contact’s
+relationship to the employee. OnBase Import uses UCPath and CRM for identity lookups.
 
 A dry run prepares the approved pages and stops before Import. Each page gets its own result.
 When OnBase cannot confirm a filing, that page stays on hold pending proof of the saved PDF.

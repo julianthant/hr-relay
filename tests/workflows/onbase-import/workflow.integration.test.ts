@@ -3,7 +3,10 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { workflowModuleOf, childWorkflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
+import { lifecycleCommandId } from "../../../src/backend/runs/lifecycle/run-record-service.js";
+import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { OcrReviewRecordSchema } from "../../../src/models/ocr/review-record.js";
+import { terminalEvidenceResult } from "../../../src/models/run/result-record.js";
 import { approvedOnbasePage } from "../../../src/models/workflows/onbase-import/approved-page.js";
 import { reviewCommands } from "../../support/helpers/backend/ocr-review-input.js";
 import { extractOnbasePage } from "../../../src/backend/systems/onbase/tasks/read-source-page.js";
@@ -114,7 +117,16 @@ it("refuses a delayed approval after the reviewed revision changes", async () =>
   const approval = f.approval();
   const revision = f.review.revision;
   assert.equal(f.canonical.kernel.execute(f.command("discard-ocr-record", revision)).state, "applied");
-  assert.equal(f.canonical.kernel.execute(approval).state, "rejected");
+  const { runs, ocrReviews, gateResults } = f.database.authority;
+  const { runId, gateId, expectedVersion } = approval.target;
+  assert.equal(ocrReviews.latest(runId)?.revision, revision + 1);
+  const current = runs.get(runId);
+  assert.ok(current?.lifecycle.state === "parked-gate" && current.version > expectedVersion);
+  const refusal = f.canonical.kernel.execute(approval);
+  assert.ok(refusal.state === "conflict");
+  assert.equal(refusal.currentVersion, current.version);
+  assert.deepEqual(ocrReviews.snapshots(runId), []);
+  assert.equal(gateResults.get(`${runId}:${gateId}`), undefined);
   assert.deepEqual(f.children().map(child => child.envelope.workflow), ["ocr"]);
   assert.equal(f.filing.pages.length, 0);
 });
@@ -124,11 +136,30 @@ it("cancels the independent PDF run before approval without opening an OnBase se
   const parent = f.database.authority.runs.get(f.parentRun.envelope.runId);
   assert.ok(parent);
   const approval = f.approval();
-  const cancelled = f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
+  const commandId = randomUUID();
+  const cancelled = f.canonical.kernel.execute({ commandId, requestedAt: f.clock.now().toISOString(),
     requestedBy: "local-operator", source: "dashboard", family: "run", type: "cancel",
     reason: "The wrong PDF was attached.", target: { runId: parent.envelope.runId, expectedVersion: parent.version } });
   assert.equal(cancelled.state, "applied");
-  assert.equal(f.canonical.kernel.execute(approval).state, "rejected");
+  const { ocrReviews, gateResults, runResults } = f.database.authority;
+  const { runId, gateId, expectedVersion } = approval.target;
+  const [ocr] = f.children();
+  assert.deepEqual(f.children().map(child => child.envelope.workflow), ["ocr"]);
+  assert.ok(ocr?.lifecycle.state === "terminal" && ocr.lifecycle.outcome === "cancelled" && ocr.version > expectedVersion);
+  const refusal = f.canonical.kernel.execute(approval);
+  assert.ok(refusal.state === "conflict");
+  assert.equal(refusal.currentVersion, ocr.version);
+  assert.deepEqual(ocrReviews.snapshots(runId), []);
+  assert.equal(gateResults.get(`${runId}:${gateId}`), undefined);
+  const result = runResults.get(parent.envelope.runId);
+  assert.ok(result);
+  const proof = terminalEvidenceResult(result);
+  assert.ok(proof?.kind === "lifecycle-evidence" && proof.outcome === "cancelled");
+  assert.equal(proof.commandId, lifecycleCommandId("operator-cancel", { commandId, runId: parent.envelope.runId }));
+  const receipts = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle, descriptors: [f.root.descriptor] });
+  const receipt = receipts.ensureReceipt(parent.envelope.runId);
+  assert.equal(receipt.result, "cancelled");
+  assert.equal(receipt.actions.some(action => action.kind === "commit"), false);
   assert.equal(f.filing.pages.length, 0);
 });
 
@@ -159,7 +190,7 @@ it("retains a parked lost acknowledgement with one Import and refuses a retry", 
 });
 
 
-it("keeps the verified page and records the rejected sibling without a receipt", async () => {
+it("keeps the verified page and records the rejected sibling without filing proof", async () => {
   const f = await fixture();
   f.filing.next.onOpen = () => { f.filing.next.page = { noMatch: f.filing.pages.length > 0 }; };
   approve(f);
@@ -171,12 +202,31 @@ it("keeps the verified page and records the rejected sibling without a receipt",
   assert.equal(members.length, 2);
   const verified = members.find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done");
   const failed = members.find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
-  assert.ok(verified && failed);
+  assert.ok(verified && failed?.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed");
   const { sourcePage } = OnbaseWorkflowCanonicalInputSchema.parse(verified.input.parsed.value);
   assert.ok(f.database.authority.runResults.get(verified.envelope.runId));
   assert.deepEqual(Buffer.from(f.filing.saved()[0]?.bytes ?? []), Buffer.from(await extractOnbasePage(f.filing.bytes, sourcePage)));
-  assert.equal(f.database.authority.runResults.get(failed.envelope.runId), undefined);
-  assert.deepEqual(f.database.authority.writeIntents.listByRun(failed.envelope.runId), []);
+  const { runResults, writeIntents } = f.database.authority;
+  const failedResult = runResults.get(failed.envelope.runId);
+  assert.ok(failedResult);
+  const failure = terminalEvidenceResult(failedResult);
+  assert.ok(failure?.kind === "failed-evidence");
+  assert.equal(failure.authorization.failureId, failed.lifecycle.failureId);
+  assert.deepEqual(writeIntents.listByRun(failed.envelope.runId), []);
+  const [intent] = writeIntents.listByRun(verified.envelope.runId);
+  assert.ok(intent?.status === "committed");
+  const descriptor = f.resolve("onbase");
+  assert.ok(descriptor);
+  const receipts = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle, descriptors: [descriptor] });
+  const saved = receipts.ensureReceipt(verified.envelope.runId);
+  const commits = saved.actions.filter(action => action.kind === "commit");
+  assert.equal(commits.length, 1);
+  assert.equal(commits[0]?.writeState, "verified");
+  assert.equal(commits[0]?.proofRef, intent.bindingProof.proofId);
+  assert.equal(commits[0]?.proved?.completion, "upload-verify");
+  const refused = receipts.ensureReceipt(failed.envelope.runId);
+  assert.equal(refused.result, "failed");
+  assert.equal(refused.actions.some(action => action.kind === "commit"), false);
   assert.equal(f.filing.imports(), 1);
 });
 

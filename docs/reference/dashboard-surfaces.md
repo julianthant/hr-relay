@@ -74,9 +74,10 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
-OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
-person's page. The I-9 Check person child has no source entry. Workflow
+Separations, Onboarding, Work-Study, Emergency Contact, OnBase Import and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
+OnBase and CRM Doc Download are `hidden`. Emergency Contact members and OnBase Import delegate to
+the hidden OnBase child to file each approved page. OnBase Import submits each selected PDF as a
+separate run. The shared PDF picker currently displays “One run for all files.” The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the
 rows rather than a second browser status authority.
@@ -402,7 +403,9 @@ the exact selected records; uncertain creation checks the original command witho
 [Data intake](data-intake-and-edit-data.md#44-durable-extracted-records) owns provenance, source bindings
 and authority details.
 
-The parent form type controls the fields. Manual mode starts with blank predefined records.
+The parent form type controls the fields. OnBase Import uses the Emergency Contact form, which
+requires the employee name, contact name and contact relationship for approval. Manual mode
+starts with blank predefined records.
 Every current OCR shape omits Notes. Employee IDs must match `^10\d{6}$`; invalid IDs, unknown
 records, and missing required fields block approval. A valid manually entered ID has no provenance
 warning, but manual provenance remains distinct from verified lookup evidence. I-9 page selections

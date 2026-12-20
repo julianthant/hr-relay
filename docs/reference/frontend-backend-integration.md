@@ -101,7 +101,11 @@ Bootstrap projects the admitted person registry name as the actor label. Appeara
 The declared values are `served`, `assistant-only` and `hidden`. `workflowSource` throws `WORKFLOW_SOURCE_UNDECLARED`
 for an absent ID. `PRODUCT_WORKFLOW_COMPOSITION` supplies the static product policy;
 `DashboardApp` receives `productWorkflowComposition` by default. The catalog uses the registered
-workflows marked `served` in the source policy. UCPath Check is `assistant-only` and can serve assistant-started runs without a public launch entry. Workflows marked `hidden` support their registered parent flows without public catalog or assistant entries. The I-9 Check person child has no source entry.
+workflows marked `served` in the source policy. OnBase Import is served and submits one entry per
+selected PDF. Its OnBase child remains hidden. UCPath Check is `assistant-only` and can serve
+assistant-started runs without a public launch entry. Workflows marked `hidden` support their
+registered parent flows without public catalog or assistant entries. The I-9 Check person child
+has no source entry.
 Tests pass the sample composition from
 [`tests/support/helpers/dashboard/mock-world/`](../../tests/support/helpers/dashboard/mock-world/).
 The product uses the served producers.
