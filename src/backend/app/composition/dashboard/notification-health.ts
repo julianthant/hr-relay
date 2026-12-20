@@ -156,15 +156,16 @@ function prepareHealthWrite({ database, signal }: HealthInput) {
   const stop = () => controller.abort(cancelled);
   signal?.addEventListener("abort", stop, { once: true });
   const retain = () => signal?.removeEventListener("abort", stop);
+  const ready = Promise.withResolvers<void>();
   let unusedClosed = false;
-  const result = database.dashboard.writeNotificationHealth(records.promise, controller.signal, () => { unusedClosed = true; })
+  const result = database.dashboard.writeNotificationHealth(records.promise, controller.signal, () => { unusedClosed = true; }, ready.resolve)
     .catch((error: unknown) => ({ error })).finally(retain);
   async function stopIdle() {
     controller.abort(cancelled);
     const outcome = await result;
     if ("error" in outcome && outcome.error !== cancelled && !unusedClosed) throw outcome.error;
   }
-  return { records, result, retain, cancelled, stopIdle, async fail(reason: unknown) {
+  return { records, result, ready: ready.promise, retain, cancelled, stopIdle, async fail(reason: unknown) {
     controller.abort(reason);
     const outcome = await result;
     if ("error" in outcome && outcome.error !== cancelled && outcome.error !== reason) throw outcome.error;
@@ -228,6 +229,7 @@ export function createNotificationHealthObserver(input: HealthInput) {
     }
     let advanced: HeartbeatSample | undefined;
     try {
+      if (signal !== undefined) await Promise.race([worker.ready, worker.result]);
       if (stopped()) return worker.fail(worker.cancelled);
       const { priorWal, fresh } = readWalObservation(input);
       if (fresh) return worker.fail(worker.cancelled);
