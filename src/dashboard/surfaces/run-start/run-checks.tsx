@@ -18,10 +18,11 @@ export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecks
   const problems = rows.filter(row => row.verdict !== "pass");
   return <section aria-label="Checks" className="launch-section">
     <div className="launch-section-head">
-      <div>
+      <div className="flex-wrap">
         <h3>Checks</h3>
-        <span role="status" className={checks.state === "checking" ? STATUS : "sr-only"}>
+        <span role="status" className={checks.state === "checking" ? STATUS : checks.state === "sample-read-only" ? "basis-full text-body text-ui-secondary" : "sr-only"}>
           {checks.state === "checking" && <><span aria-hidden><Spinner label="Checking" className={dsIcon.md} /></span><span className="sr-only">Checking</span></>}
+          {checks.state === "sample-read-only" && checks.message}
           {checks.state === "ready" && (failedCheckSentence(checks) ?? (problems.length === 0 ? "All checks passed" : `${problems.length} ${problems.length === 1 ? "warning" : "warnings"}`))}
         </span>
       </div>

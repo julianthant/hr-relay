@@ -1,8 +1,24 @@
-/** Log search in real Chromium: the count is what is painted, one match is current, and moving to a match shows it. jsdom has no CSS.highlights. */
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import type { Page } from "@playwright/test";
 
-/** How many ranges are painted, and whether the current one is inside the log's visible box. */
+for (const viewport of DESKTOP_VIEWPORTS) {
+  test(`opening Logs shows the pending decision without focusing its actions at ${viewport.width}`, async ({ mount, page }) => {
+    await page.setViewportSize(viewport);
+    await mount("run-panel/decision/review-before-write");
+    const form = page.getByRole("form", { name: "Review before writing" });
+    await expect(form).toBeInViewport({ ratio: 1 });
+    await expect(form.getByRole("button", { name: "Confirm" })).toBeEnabled();
+    await expect(form.locator(":focus")).toHaveCount(0);
+    const logs = page.getByRole("region", { name: "Run logs", exact: true });
+    await logs.press("Home");
+    await expect.poll(() => logs.evaluate(node => node.scrollTop)).toBe(0);
+    await expect(form).not.toBeInViewport();
+    await page.getByRole("button", { name: "Jump to latest" }).click();
+    await expect(form).toBeInViewport({ ratio: 1 });
+  });
+}
+
 const painted = (page: Page) => page.evaluate(() => {
   const current = [...(CSS.highlights.get("log-match-current") ?? [])] as Range[];
   const box = current[0]?.getBoundingClientRect();
