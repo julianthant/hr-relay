@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
 import type { ProfileOnboardingState, PublicProfileState } from "../../../models/profiles/public-profile.js";
+import { DashboardClientError } from "../../client/errors.js";
 import type { DashboardClient } from "../../client/index.js";
 import { createServedOnboardingPort, scopeReplaced, type ServedOnboardingPort } from "./onboarding-model.js";
-import { closureUncertain, failedState, heldLogout, sameDraft } from "./onboarding-profile-state.js";
+import { closureUncertain, failedState, sameDraft } from "./onboarding-profile-state.js";
 import { nextSettlement, sessionView, waitFlags, type SessionSettlement } from "./onboarding-settlement.js";
 import { runExclusive, useProfileAccountActions } from "./onboarding-account-model.js";
 
@@ -16,7 +16,11 @@ export type SessionCore = Readonly<{
 }>;
 
 function readSession(core: SessionCore, current: () => boolean, settle = core.settle): Promise<void> {
-  return core.client.readProfileSession().then(value => { if (current()) settle(value); }, () => { if (current()) core.fail(); });
+  return core.client.readProfileSession().then(value => { if (current()) settle(value); }, (error: unknown) => {
+    if (!current()) return;
+    if (error instanceof DashboardClientError && error.kind === "schema") settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    else core.fail();
+  });
 }
 
 function useSessionCore(client: DashboardClient, enabled: boolean, setSettlement: Dispatch<SetStateAction<SessionSettlement | undefined>>, setReadRevision: Dispatch<SetStateAction<number>>) {
@@ -101,8 +105,8 @@ function useOnboardingPoll(core: SessionCore, onboarding: ProfileOnboardingState
 type Awaiting = ReturnType<typeof waitFlags>;
 
 function settlesWait(value: PublicProfileState, loggingOut: boolean, pendingLogout: string | undefined, recovering: boolean): boolean {
-  if (value.state === "active") return true;
-  if (recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out")) return true;
+  if (value.state === "active") return !loggingOut || pendingLogout !== undefined;
+  if (recovering && !closureUncertain(value) && !staleRead(value)) return true;
   return loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout);
 }
 
@@ -110,12 +114,13 @@ function useAwaitingSessionPoll(core: SessionCore, { awaitingSession, loggingOut
   useEffect(() => {
     const { client } = core;
     if (!core.enabled || !awaitingSession) return;
-    const askAgain = (value: PublicProfileState) => value.state === "refused" && heldLogout(value) !== undefined || value.state === "active" && pendingLogout === undefined;
     return everySecond(() => core.busy.current, () => {
       const current = core.watch(core.generation.current);
-      return client.readProfileSession().then(value => current() && loggingOut && askAgain(value) ? client.logOutProfile() : value).then(value => {
+      return client.readProfileSession().then(value => {
         if (current() && settlesWait(value, loggingOut, pendingLogout, recovering)) core.settle(value);
-      }, () => {});
+      }, (error: unknown) => {
+        if (current() && error instanceof DashboardClientError && error.kind === "schema") core.settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+      });
     });
   }, [core, awaitingSession, loggingOut, pendingLogout, recovering]);
 }

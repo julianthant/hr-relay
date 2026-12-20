@@ -40,7 +40,7 @@ describe("Settings > Account erasure", () => {
     const dialog = document.body.querySelector('[role="dialog"]');
     assert.ok(dialog);
     assert.equal(dialog.querySelector("h1, h2, h3, h4")?.textContent, "Erase Relay data");
-    assert.match(dialog.textContent ?? "", /runs, history, settings, saved UCPath credentials and Duo keys/u);
+    assert.match(dialog.textContent ?? "", /runs, history, settings, saved UCSD credentials and Duo keys/u);
     assert.match(dialog.textContent ?? "", /Relay will open a blank dashboard/u);
     assert.match(dialog.textContent ?? "", /Devices remain registered in Duo/u);
     assert.equal(document.activeElement?.textContent, "Cancel");

@@ -52,6 +52,6 @@ export function sessionView(settlement: SessionSettlement | undefined, client: D
 export function waitFlags(state: PublicProfileState | undefined, failure: boolean) {
   const loggingOut = heldLogout(state) !== undefined;
   const recovering = failure && state === undefined || closureUncertain(state);
-  const awaitingSession = recovering || loggingOut || state !== undefined && failedState(state);
+  const awaitingSession = recovering || loggingOut;
   return { awaitingSession, loggingOut, pendingLogout: state?.state === "cancelling" ? state.operationId : undefined, recovering };
 }

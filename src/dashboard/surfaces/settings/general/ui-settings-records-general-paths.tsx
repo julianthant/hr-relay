@@ -131,7 +131,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
       value={<Button ref={trigger} variant="danger" disabled={presentation.state !== "ready"} onClick={() => setConfirming(true)}>{deleting ? "Erasing…" : "Erase Relay data"}</Button>} />
     <Dialog open={confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
       <DialogContent title="Erase Relay data" size="sm"
-        description="This permanently erases your local runs, history, settings, saved UCPath credentials and Duo keys. Relay will open a blank dashboard. You can’t undo this. Devices remain registered in Duo."
+        description="This permanently erases your local runs, history, settings, saved UCSD credentials and Duo keys. Relay will open a blank dashboard. You can’t undo this. Devices remain registered in Duo."
         onOpenAutoFocus={event => {
           event.preventDefault();
           cancel.current?.focus();

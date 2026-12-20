@@ -590,7 +590,11 @@ Only a successful signed-out response without pending logout or resume permits t
 The last read carries neither credential. A validated active opening with both headers replaces
 the old binding. Refusals and ambiguous results preserve recovery evidence. The tab never
 repeats Finish, Cancel or Erase automatically.
-The dashboard ignores retired login and signup links.
+The dashboard ignores retired login and signup links. A credential-free active response without
+session or resume headers opens the read-only sample only after the typed environment read
+confirms a seeded scenario. Missing or unavailable environment authority leaves startup refused.
+Sample reads never establish installed session credentials. Terminal startup refusals stop polling;
+interrupted logout and browser closure keep their read-only recovery checks.
 
 A same-origin state read without a session credential or valid resume proof opens the installation's
 one ready workspace and answers `active`. A genuinely empty installation creates a workspace with

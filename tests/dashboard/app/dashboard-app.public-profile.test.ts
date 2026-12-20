@@ -123,6 +123,39 @@ describe("served signed-out appearance", () => {
 describe("served workspace startup", () => {
   afterEach(dispose);
 
+  it.each([["sample", "/"], ["sample", "/?onboarding=signup"], ["installed", "/"], ["unavailable", "/"]] as const)("settles headerless same-origin startup for %s access at %s", async (access, route) => {
+    window.history.replaceState(null, "", route);
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { locks: { request: (_key: string, run: () => unknown) => run() } }));
+    let reads = 0;
+    const environment = Promise.withResolvers<Response>();
+    const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000002", duoState: "ready", epoch: 1, account: { lastSignedInAt: "2026-11-10T16:30:00.000Z" } };
+    const live = createDashboardClient({ baseUrl: location.origin, fetchImpl: async (url, init) => {
+      assert.equal(init?.method ?? "GET", "GET");
+      const headers = new Headers(init?.headers);
+      assert.ok(headers.has("x-relay-tab"));
+      assert.equal(headers.has("x-relay-session"), false);
+      if (url.endsWith("/state")) {
+        reads++;
+        return Response.json(active);
+      }
+      if (url.endsWith("/bootstrap")) return Response.json(APP_BOOTSTRAP);
+      if (url.endsWith("/environment")) return environment.promise;
+      throw new Error("unexpected startup request");
+    } });
+    const client = { ...appClient(), bootstrap: (signal?: AbortSignal) => live.bootstrap(signal), readProfileSession: (signal?: AbortSignal) => live.readProfileSession(signal) };
+    try {
+      await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
+      assert.equal(document.querySelector(".dashboard-shell"), null);
+      await act(async () => environment.resolve(Response.json(access === "sample" ? { kind: "installed", profile: "development", scenario: "everyday" }
+        : access === "installed" ? { kind: "installed", profile: "development" } : {}, { status: access === "unavailable" ? 503 : 200 })));
+      await vi.waitFor(() => assert.ok(document.querySelector(access === "sample" ? ".dashboard-shell" : "[data-start-failure-cause]")));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
+      assert.equal(reads, 1);
+      assert.equal(document.querySelector(".dashboard-shell") !== null, access === "sample");
+      assert.equal(document.querySelector(".hub-onboarding"), null);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("keeps a fresh Run draft mounted when an old protected response arrives after reopening", async () => {
     window.history.replaceState(null, "", "/");
     const old = Promise.withResolvers<Response>(), dispatched = Promise.withResolvers<void>(), publicRead = Promise.withResolvers<Response>();
@@ -218,14 +251,21 @@ describe("served workspace startup", () => {
     ["was refused while it finishes", { state: "refused" as const, code: "PROFILE_LOGOUT_BLOCKED" as const }],
   ])("keeps checking while a logout %s and keeps the workspace closed once it completes", async (_name, waiting) => {
     window.history.replaceState(null, "", "/");
-    let finished = false, reads = 0;
-    const client = { ...appClient(), readProfileSession: async () => { reads++; return finished ? { state: "signed-out" as const, signUpRequired: false } : waiting; } };
+    let finished = false, reads = 0, logoutWrites = 0;
+    const client = { ...appClient(), logOutProfile: async () => {
+      logoutWrites++;
+      return { state: "signed-out" as const };
+    }, readProfileSession: async () => {
+      reads++;
+      return finished ? { state: "signed-out" as const, signUpRequired: false } : waiting;
+    } };
     await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
     await vi.waitFor(() => { assert.equal(reads >= 2, true); }, { timeout: 3000 });
     assert.equal(document.querySelector("[data-start-failure-cause], .form-error")?.textContent, operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"));
     finished = true;
     await vi.waitFor(() => { assert.ok(document.querySelector("[data-start-failure-cause]")?.textContent?.includes("reload")); }, { timeout: 3000 });
     assert.ok(document.querySelector("[data-start-failure-cause]"));
+    assert.equal(logoutWrites, 0);
     assert.equal(document.querySelector(".hub-onboarding"), null);
   });
 
