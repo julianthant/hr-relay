@@ -704,7 +704,9 @@ Successful enqueue closes the takeover to the dashboard; navigation alone is not
 
 ## Analytics
 
-The displayed label is Analytics; its source folder and route IDs remain `activity`.
+The displayed label is Analytics; its source folder and route IDs remain `activity`. Keyboard Retry keeps
+focus in the report results during recovery and returns to Retry on a repeated refusal. The Runs list
+retains its heading focus. Passive reads do not claim focus.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
@@ -735,6 +737,9 @@ Explorer mounts in Settings and reads the current registered definition through 
 In Explorer and Logs, Tab enters a pick table at the selected radio or the first option. Arrow keys move focus and selection together and wrap at either end. The text field remains a separate Tab stop.
 
 The served review spec renders options, steps, field disclosures and source details. Loading and unavailable definitions have their own states. After a refused refresh, a previously loaded definition can remain visible with an unavailable notice. The Explorer route is read-only.
+A refused initial read announces the definition failure. Keyboard Retry keeps focus in the definition
+region during recovery and returns to Retry on a repeated refusal. Changing workflow or moving focus
+ends that recovery focus request.
 
 ## Removed routes and specimen
 

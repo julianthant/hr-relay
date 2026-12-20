@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useState, type Ref } from "react";
 import { BarChart3 } from "lucide-react";
 import { Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
+import { dsFocus } from "../../ds/theme/tokens.js";
+import { useReportRetryFocus } from "../shared/report-retry-focus-model.js";
 import { ActivityBreadcrumbs, ActivityDrilldown } from './activity-drilldown.js';
 import type { ActivityDrilldownData, ActivityBrowse, ActivitySelectionHandler } from './activity-drilldown-model.js';
 import { ActivitySkeleton } from "./activity-loading.js";
@@ -16,12 +18,12 @@ type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection
 
 type ReportBodyProps = Readonly<{
   data: ActivityViewState; range: ActivityDateRange; workflow: string; held: boolean; pending: boolean; blocked: boolean;
-  browsing?: ActivityBrowsing; onRetry?: () => void;
+  browsing?: ActivityBrowsing; onRetry?: () => void; retryAction?: Ref<HTMLButtonElement>;
 }>;
 
-function ReportContent({ data, range, workflow, held, pending, blocked, browsing, onRetry }: ReportBodyProps) {
+function ReportContent({ data, range, workflow, held, pending, blocked, browsing, onRetry, retryAction }: ReportBodyProps) {
   if (data.state === "loading") return <ActivitySkeleton />;
-  if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry }} />
+  if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry, ref: retryAction }} />
     : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
   if (browsing?.selection) return <ActivityDrilldown report={data.report} selection={browsing.selection} onSelection={browsing.onSelection}
     browse={browsing.browse} pending={pending} blocked={blocked} onRetry={onRetry} />;
@@ -31,8 +33,10 @@ function ReportContent({ data, range, workflow, held, pending, blocked, browsing
 }
 
 function ReportBody(props: ReportBodyProps) {
-  return <div className="min-w-0" aria-busy={props.data.state === "loading" || props.pending || props.held || undefined}>
-    <ReportContent {...props} />
+  const scope = JSON.stringify([props.range, props.browsing?.selection]);
+  const focus = useReportRetryFocus(scope, props.data.state === "unavailable" ? "failed" : props.data.state === "loading" ? "loading" : "ready", props.onRetry);
+  return <div ref={focus.region} tabIndex={-1} role="group" aria-label="Analytics results" onBlur={focus.cancel} className={`min-w-0 ${dsFocus}`} aria-busy={props.data.state === "loading" || props.pending || props.held || undefined}>
+    <ReportContent {...props} retryAction={focus.action} onRetry={props.onRetry && (props.data.state === "loaded" ? props.onRetry : focus.run)} />
   </div>;
 }
 

@@ -10,6 +10,7 @@ import { activityRangeValue, type ActivityDateRange } from '../../../../src/dash
 import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
 import { ACTIVITY_SAMPLE_RANGE, ACTIVITY_SAMPLE_TODAY, activitySample, useActivitySampleReport } from '../../../support/fixtures/dashboard/activity-sample.js';
 import { analyticsPeriodLabel } from '../../../../src/dashboard/surfaces/activity/analytics-model.js';
+import { clientOf, selection, changeRunData } from '../../../support/helpers/dashboard/activity-wiring-fixtures.js';
 import type { ActivityViewState } from '../../../../src/dashboard/surfaces/activity/activity-view-model.js';
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 Reflect.set(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -244,4 +245,68 @@ it('agrees on one run total across the Runs figure, the status figures and the t
 it('opens runs with a real button', async () => {
   await render(data);
   assert.equal(document.querySelector('a[href="#"]') === null, true);
+});
+
+it.each(["recover", "move focus before failure", "move focus", "leave view"] as const)("keeps Analytics retry focus scoped to the active read: %s", async mode => {
+  const selected = selection();
+  const first = Promise.withResolvers<typeof selected>();
+  const second = Promise.withResolvers<typeof selected>();
+  const third = Promise.withResolvers<typeof selected>();
+  const refresh = Promise.withResolvers<typeof selected>();
+  const reads = [first, second, third, refresh];
+  const client = { ...clientOf(selected), activityPopulation: () => reads.shift()!.promise };
+  const host = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("button"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(ActivityReport, { client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {} })));
+  const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry")!;
+  const activateRetry = async () => { await act(async () => { retry().focus(); retry().click(); }); };
+  await act(async () => first.reject(new Error("synthetic initial failure")));
+  assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't load Analytics/);
+  await activateRetry();
+  assert.equal(document.activeElement?.getAttribute("aria-label"), "Analytics results");
+  const period = host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]')!;
+  if (mode === "move focus before failure") period.focus();
+  await act(async () => second.reject(new Error("synthetic repeated failure")));
+  assert.equal(document.activeElement, mode === "move focus before failure" ? period : retry());
+  await activateRetry();
+  if (mode === "move focus") period.focus();
+  if (mode === "leave view") outside.focus();
+  if (mode === "leave view") await act(async () => root?.render(null));
+  await act(async () => third.resolve(selected));
+  if (mode === "recover" || mode === "move focus before failure") {
+    assert.ok(host.querySelector('[aria-label="Runs"]'));
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Analytics results");
+    period.focus();
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.equal(reads.length, 0, "a passive refresh started");
+    await act(async () => refresh.resolve(selected));
+    assert.equal(document.activeElement, period);
+  } else {
+    assert.equal(document.activeElement, mode === "move focus" ? period : outside);
+    if (mode === "leave view") assert.equal(host.childElementCount, 0);
+  }
+});
+
+it("keeps the Runs heading available on keyboard retry and leaves subsequent focus alone", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("button"));
+  root = createRoot(host);
+  const onRetry = vi.fn();
+  const renderRuns = (browse?: { state: "unavailable"; reason: string }) => act(async () => {
+    root?.render(createElement(ActivityView, { data, period: samplePeriod(ACTIVITY_SAMPLE_RANGE), onRetry,
+      browsing: { selection: { metric: "completed", page: 0 }, onSelection() {}, browse } }));
+  });
+  await renderRuns({ state: "unavailable", reason: "Synthetic read failure" });
+  const heading = host.querySelector('[aria-label="Analytics runs"] h2');
+  assert.ok(heading);
+  const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
+  assert.ok(retry);
+  await act(async () => { retry.focus(); retry.click(); });
+  assert.equal(onRetry.mock.calls.length, 1);
+  assert.equal(document.activeElement, heading);
+  outside.focus();
+  await renderRuns();
+  assert.equal(document.activeElement, outside);
+  assert.ok(host.querySelector('[aria-label="Search runs"]'));
 });

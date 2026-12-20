@@ -1,6 +1,6 @@
 import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type Ref, type MouseEvent } from 'react';
 import { ArrowDownUp } from 'lucide-react';
 import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table } from '../../ds/ui.js';
 import { dsIcon } from '../../ds/theme/tokens.js';
@@ -82,9 +82,9 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
   </>;
 }
 
-function DrilldownBody({ result, missing, onRetry, ...list }: Omit<RunsTableProps, 'result'> & Readonly<{ result: ActivityDrilldownData; missing: boolean; onRetry?: () => void }>) {
+function DrilldownBody({ result, missing, onRetry, retryAction, ...list }: Omit<RunsTableProps, 'result'> & Readonly<{ result: ActivityDrilldownData; missing: boolean; onRetry?: () => void; retryAction: Ref<HTMLButtonElement> }>) {
   if (missing) return <LoadingRegion label="Loading Analytics runs"><SettingsRowsSkeleton rows={3} presentation="result" /></LoadingRegion>;
-  const action = onRetry ? { label: 'Retry', onClick: onRetry } : undefined;
+  const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
   if (result.state === 'unavailable') return <FailureNotice sentence={result.reason} action={action} />;
   const { run } = result;
   if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice sentence="Run details are unavailable for this report." action={action} />;
@@ -95,6 +95,11 @@ function DrilldownBody({ result, missing, onRetry, ...list }: Omit<RunsTableProp
 
 export function ActivityDrilldown({ report, selection, onSelection, browse, pending = false, blocked = false, onRetry }: { report: ActivitySummary; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData; pending?: boolean; blocked?: boolean; onRetry?: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const retryAction = useRef<HTMLButtonElement>(null);
+  const retry = onRetry && ((event?: MouseEvent<HTMLButtonElement>) => {
+    if (event?.detail === 0 && document.activeElement === retryAction.current) heading.current?.focus({ preventScroll: true });
+    onRetry();
+  });
   const filterKey = JSON.stringify([selection.sort, selection.query]);
   const focusContext = `${selection.metric}:${selection.workflow ?? ''}:${selection.run ?? ''}`;
   const previousFocus = useRef({ filterKey, focusContext });
@@ -109,6 +114,6 @@ export function ActivityDrilldown({ report, selection, onSelection, browse, pend
   const openRun = result.state === 'loaded' ? result.run : undefined;
   return <section aria-label="Analytics runs" className="min-w-0">
     <h2 ref={heading} tabIndex={-1} className={`mb-1 mt-0 w-fit rounded-sm text-section outline-none ${openRun ? 'sr-only' : ''}`}>{openRun ? `${openRun.subject} logs` : title}</h2>
-    <DrilldownBody result={result} missing={pending && browse === undefined} onRetry={onRetry} selection={selection} onSelection={onSelection} title={title} locked={pending || blocked} />
+    <DrilldownBody result={result} missing={pending && browse === undefined} onRetry={retry} retryAction={retryAction} selection={selection} onSelection={onSelection} title={title} locked={pending || blocked} />
   </section>;
 }

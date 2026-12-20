@@ -33,7 +33,7 @@ function useActivityRead<Value>(client: ActivityClient | undefined, name: string
   return { resource, read: useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot) };
 }
 
-function useActivityRange(client: ActivityClient | undefined, range: ActivityDateRange, enabled: boolean) {
+function useActivityRange(client: ActivityClient | undefined, range: ActivityDateRange, enabled: boolean, attempt: number) {
   const request = useMemo<ActivityRequest>(() => ({ client, from: range.from, to: range.to, enabled }), [client, range.from, range.to, enabled]);
   const { resource, read: base } = useActivityRead<ActivityPopulationSelection>(client, `activity:${range.from}:${range.to}`);
   const selection = enabled ? base.value : undefined;
@@ -67,13 +67,13 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
       }, () => resource.snapshot());
     });
     return () => controller.abort();
-  }, [activeClient, request, resource, revision, version, authority, rangeKey]);
+  }, [activeClient, request, resource, revision, version, authority, rangeKey, attempt]);
   return { request, resource, base, selection, authority, rangeKey, held };
 }
 
 type ActivityRange = ReturnType<typeof useActivityRange>;
 
-function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy) {
+function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, sources: WorkflowSourcePolicy, attempt: number) {
   const { request, selection, authority, rangeKey } = range;
   const { client, enabled } = request;
   const browseKey = canonicalJsonStringify(browse === null ? null : JSON.parse(JSON.stringify(browse)));
@@ -96,7 +96,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
       if (active) setSettled({ request: browseRequest, error });
     });
     return () => { active = false; };
-  }, [client, enabled, selection, browseInput, browseRequest, sources, browseResource, authority, rangeKey]);
+  }, [client, enabled, selection, browseInput, browseRequest, sources, browseResource, authority, rangeKey, attempt]);
   return { browseInput, browseRequest, cachedBrowse, settled };
 }
 
@@ -175,9 +175,9 @@ function activityNotice(range: ActivityRange, view: ActivityBrowseState, state: 
 }
 
 export function useActivityWiring(client: ActivityClient | undefined, range: ActivityDateRange, browse: ActivityBrowse | null,
-  { sources, enabled }: { sources: WorkflowSourcePolicy; enabled: boolean }) {
-  const activityRange = useActivityRange(client, range, enabled);
-  const view = useActivityBrowse(activityRange, browse, sources);
+  { sources, enabled, attempt = 0 }: { sources: WorkflowSourcePolicy; enabled: boolean; attempt?: number }) {
+  const activityRange = useActivityRange(client, range, enabled, attempt);
+  const view = useActivityBrowse(activityRange, browse, sources, attempt);
   const state = useBrowseView(activityRange, view, browse);
   const pairHistory = usePairHistory(activityRange, state.completed, browse, sources);
   const history = !state.invalidBrowse && state.completed === undefined ? pairHistory : undefined;

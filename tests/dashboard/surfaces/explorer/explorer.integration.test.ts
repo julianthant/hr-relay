@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { ViewNavigationContext } from "../../../../src/dashboard/app/navigation/view-route-model.js";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
+import { dropKeptResults } from "../../../../src/dashboard/state/async-resource.js";
 import { WorkflowExplorer } from "../../../../src/dashboard/surfaces/explorer/explorer.js";
 import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
@@ -131,4 +132,44 @@ it("opens on the workflow the address names until the operator picks another", a
   assert.equal(shown(), "onboarding");
   await choose('[aria-label="Explorer workflow"]', "separations");
   assert.equal(shown(), "separations");
+});
+
+it.each(["recover", "move focus before failure", "move focus", "leave view"] as const)("keeps Explorer retry focus scoped to the active read: %s", async mode => {
+  const first = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
+  const second = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
+  const third = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
+  const refresh = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
+  const reads = [first, second, third, refresh];
+  const delayed = { workflowExplorer: () => reads.shift()!.promise } as never;
+  const host = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("button"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(WorkflowExplorer, { catalog, client: delayed }))));
+  const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry")!;
+  await act(async () => first.reject(new Error("synthetic initial failure")));
+  assert.equal(host.querySelectorAll('[role="alert"]').length, 1);
+  assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /workflow definition/i);
+  await click(retry());
+  assert.equal(document.activeElement?.getAttribute("aria-label"), "Workflow definition");
+  const picker = host.querySelector<HTMLElement>('[aria-label="Explorer workflow"]')!;
+  if (mode === "move focus before failure") picker.focus();
+  await act(async () => second.reject(new Error("synthetic repeated failure")));
+  assert.equal(document.activeElement, mode === "move focus before failure" ? picker : retry());
+  await click(retry());
+  if (mode === "move focus") picker.focus();
+  if (mode === "leave view") outside.focus();
+  if (mode === "leave view") await act(async () => root?.render(null));
+  await act(async () => third.resolve(FIXTURE_EXPLORER_WIRE));
+  if (mode === "recover" || mode === "move focus before failure") {
+    assert.ok(host.querySelector("#run-options"));
+    assert.equal(document.activeElement?.getAttribute("aria-label"), "Workflow definition");
+    picker.focus();
+    await act(async () => dropKeptResults(delayed));
+    assert.equal(reads.length, 0, "a passive refresh started");
+    await act(async () => refresh.resolve(FIXTURE_EXPLORER_WIRE));
+    assert.equal(document.activeElement, picker);
+  } else {
+    assert.equal(document.activeElement, mode === "move focus" ? picker : outside);
+    if (mode === "leave view") assert.equal(host.childElementCount, 0);
+  }
 });

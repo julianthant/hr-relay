@@ -15,18 +15,14 @@ export interface ActivityReportWiring {
 }
 export type ActivityReportHook = (...inputs: Parameters<typeof useActivityWiring>) => ActivityReportWiring;
 
-export function ActivityReport(props: Omit<Parameters<typeof ActivityReportBody>[0], "onRetry">) {
+export function ActivityReport({ range, onRange, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES }: { range: string; onRange: (range: string) => void; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy }) {
   const [attempt, setAttempt] = useState(0);
-  return <ActivityReportBody key={attempt} {...props} onRetry={() => setAttempt(count => count + 1)} />;
-}
-
-function ActivityReportBody({ range, onRange, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES, onRetry }: { onRetry: () => void; range: string; onRange: (range: string) => void; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy }) {
   const [notice, setNotice] = useState<{ scope: object; text: string }>();
   const [selection, setSelection] = useViewState('activityBrowse', null);
   const navigation = useViewNavigation();
   const resolved = useMemo(() => parseActivityRange(range, today), [range, today]);
   const scope = useMemo(() => ({ client, from: resolved.from, to: resolved.to }), [client, resolved.from, resolved.to]);
-  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: !resolved.refusal });
+  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: !resolved.refusal, attempt });
   const onSelection = useCallback<ActivitySelectionHandler>((next, mode = 'push') => {
     if (!wire.exportReady && next?.run !== undefined) return;
     if (navigation) navigation.update({ activityBrowse: next }, mode);
@@ -44,7 +40,7 @@ function ActivityReportBody({ range, onRange, client, today = "", useReport = us
   const badRange = { state: "unavailable" as const, reason: "That date range is not valid. Pick a period above." };
   if (resolved.refusal && parseActivityRange("", today).refusal) return <section aria-label="Analytics report" className="settings-reference-page settings-data-section"><PageHeading title="Analytics" description="Report unavailable" /><p role="alert" className="text-body text-ui-danger">That date range is not valid.</p></section>;
   const period = { range: resolved, today, onRange: (next: ActivityDateRange) => { setNotice(undefined); setSelection(null); onRange(activityRangeValue(next)); } };
-  return <ActivityView data={resolved.refusal ? badRange : wire.data} onRetry={resolved.refusal ? undefined : onRetry} period={period}
+  return <ActivityView data={resolved.refusal ? badRange : wire.data} onRetry={resolved.refusal ? undefined : () => setAttempt(count => count + 1)} period={period}
     browsing={{ selection, onSelection, browse: wire.browse }} pending={wire.pending} reading={wire.reading} blocked={!wire.exportReady}
     onExport={wire.exportReady ? onExport : undefined}
     notice={notice?.scope === scope ? notice.text : wire.notice}
