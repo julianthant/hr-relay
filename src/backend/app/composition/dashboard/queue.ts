@@ -67,7 +67,7 @@ function replicaProjection(history: AuthorityDatabase, stateRoot: string, state:
     timeline: history.authority.timelineEvents, stateRoot, clock, appVersion: laneAppVersion(),
     descriptorSetHash: LANE_DESCRIPTOR_SET_HASH, ledger: createTransactionHistory(history.authority), queueCapabilities: workflowQueueCapabilities,
     descriptors: readableDescriptors, replica: true,
-    ...(model === undefined ? { reader: source, authority } : queueModelInputs(model.entities, source, authority, model.dependencies)),
+    ...(model === undefined ? { reader: source, authority } : queueModelInputs(model.entities, source, authority)),
   });
 }
 

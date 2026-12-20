@@ -1,6 +1,7 @@
+import { cachedRead, replayReads, readsChanged, type ViewReads } from "../../../storage/sqlite/read-model/recorded-reads.js";
 import type { ModelEntities } from "../../../storage/sqlite/read-model/model-entities.js";
 import type { NotificationView } from "../../../storage/sqlite/read-model/model-views.js";
-import { notificationCandidates, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
+import { notificationCandidates, prepareNotificationSources, updateNotificationIndex } from "../../../runs/projections/read-model/notification-view.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
@@ -66,20 +67,23 @@ function renderNotifications(native: AuthorityDatabase, history: AuthorityDataba
   return { from: now, until, view: { list, listed, standing, targets, collections } };
 }
 
-const modelLists = new WeakMap<object, ReturnType<typeof renderNotifications>>();
+const modelLists = new WeakMap<object, { value: ReturnType<typeof renderNotifications>; reads: ViewReads }>();
 export function notificationInboxView(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase, read?: RenderRead) {
   const now = systemClock.nowMs(), prior = modelLists.get(entities);
-  const current = prior && prior.from <= now && now < prior.until ? prior : renderNotifications(native, history, entities.globals.notices, { now, read });
+  const current = prior && prior.value.from <= now && now < prior.value.until ? prior
+    : cachedRead({ database: native, history }, () => renderNotifications(native, history, entities.globals.notices, { now, read }));
+  replayReads(current.reads);
   read?.checkClosing();
   modelLists.set(entities, current);
-  return current.view;
+  return current.value.view;
 }
 
 export const notificationView = {
+  prepareSources: prepareNotificationSources,
   update(entities, changes) {
-    const dirty = updateNotificationIndex(entities, changes);
-    if (dirty) modelLists.delete(entities);
-    return dirty;
+    updateNotificationIndex(entities, changes);
+    const prior = modelLists.get(entities);
+    if (prior && readsChanged(prior.reads, changes)) modelLists.delete(entities);
   },
   render(entities, native, history, read) {
     const { key } = read;

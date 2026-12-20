@@ -488,15 +488,19 @@ it("refuses a Queue pin beyond the remaining bytes without dropping the active r
   settle();
 });
 
-it("read recorder migration #2835 — renders only the affected Queue days at a peer heartbeat and updates full month counts on insertion", async () => {
+it("refreshes Queue run reads, missing month members, related runs and shared slots", async () => {
   const f = await fixture("read-model-queue-dependencies");
   const peer = AuthorityDatabase.open({ path: f.path, migrationOwner: "queue-dependency-peer", busyTimeoutMs: 250 });
   cleanups.push(() => peer.close());
   const run = runRecordOf({ seed: 74, enqueuedAt: "2026-09-09T12:00:00.000Z" });
   const claim = claimRun(f.database, run, systemClock.now().toISOString());
-  const render = vi.fn<QueueView>(({ key, seq, dependencies }) => {
-    if (key === "queue-day:2026-08-10") dependencies?.add(`run:${run.envelope.runId}`);
-    return { value: { f: { position: seq } } };
+  const next = runRecordOf({ seed: 75, enqueuedAt: "2026-09-10T12:00:00.000Z" });
+  const render = vi.fn<QueueView>(({ key, seq, entities, queue }) => {
+    const rows = key.startsWith(queueKey) || (queue && key === "queue-day:2026-08-10");
+    const member = key === queueKey || key === "queue-day:2026-09-08";
+    return { value: { f: { position: seq }, slots: entities.globals.slots.length,
+      version: rows ? entities.runs.get(run.envelope.runId)?.run.version : undefined,
+      included: member ? entities.runs.has(next.envelope.runId) : undefined } };
   });
   const { host: { readModel }, frames, settle } = lane(f.database, { queueView: render });
   const keys = [queueKey, "queue-day:2026-09-09:rows", "queue-day:2026-09-08", "queue-day:2026-09-08:rows",
@@ -516,12 +520,17 @@ it("read recorder migration #2835 — renders only the affected Queue days at a 
   expect(entries.map(entry => entry.table)).toEqual(expect.arrayContaining(["runs", "run_search"]));
   settle();
   expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual(keys.slice(0, 2));
-  expect(readModel.body(queueKey)).toMatchObject({ seq, body: JSON.stringify({ f: { position: seq } }) });
+  expect(readModel.body(queueKey)?.seq).toBe(seq);
+  expect(JSON.parse(readModel.body(queueKey)?.body ?? "null")).toMatchObject({ f: { position: seq }, included: false });
   expect(keys.slice(2).map(key => readModel.body(key))).toEqual(before.slice(2));
   render.mockClear();
-  peer.authority.runs.enqueue(runRecordOf({ seed: 75, enqueuedAt: "2026-09-10T12:00:00.000Z" }));
+  peer.authority.runs.enqueue(next);
   settle();
   expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual([keys[2], keys[0]]);
+  expect(JSON.parse(readModel.body(keys[2])?.body ?? "null")).toMatchObject({ included: true });
+  const linked = readModel.open(keys[4], owner.signal, { revision: 1, facts: "{}" });
+  settle();
+  await linked;
   render.mockClear();
   if (renewed.state !== "renewed") throw new Error("expected a renewed claim");
   expect(peer.authority.runs.advanceRevision({ runId: run.envelope.runId, expectedVersion: renewed.run.version,

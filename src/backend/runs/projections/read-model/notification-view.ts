@@ -1,3 +1,4 @@
+import { currentReads, observeView, replayReads, readsChanged, type ViewReads } from "../../../storage/sqlite/read-model/recorded-reads.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
@@ -14,8 +15,6 @@ import type { ModelEntities, readModelChanges } from "../../../storage/sqlite/re
 function observation(event: z.input<typeof NotificationTriggerEventSchema>, identity: string, occurredAt: string): NotificationObservation {
   return { event: NotificationTriggerEventSchema.parse(event), source: { identity: sha256Hex(`notification-occurrence:${event.kind}:${identity}`), occurredAt } };
 }
-export const NOTIFICATION_SOURCE_TABLES = Object.freeze(["runs", "deleted_runs", "run_failures", "run_receipts", "run_results", "notifications"] as const);
-
 type Candidate = { run: RunRecord; failures: readonly FailureRecord[]; receipt: RunEvidenceReceipt | undefined };
 type TriggerInput = z.input<typeof NotificationTriggerEventSchema>;
 type Publications = ReturnType<AuthorityDatabase["authority"]["notificationPublications"]["list"]>;
@@ -100,21 +99,26 @@ type Index = {
   rows: Map<string, Candidate>;
   pending: Set<string>;
   sources?: NotificationSourceRead & { publicationSeq: number };
-  publications?: { seq: number; records: Publications };
+  reads?: ViewReads;
 };
 const indexes = new WeakMap<ModelEntities, Index>();
+const publicationCache = new WeakMap<ModelEntities, { reads: ViewReads; value: { seq: number; records: Publications } }>();
 
-const DISPLAY_TABLES = ["notification_states", "commands", "command_audits", "worker_slots", "run_checkpoints",
-  "gate_results", "run_state_facts", "run_delegations"] as const;
+export function prepareNotificationSources(model: ModelEntities, database: AuthorityDatabase) {
+  if (publicationCache.has(model)) return;
+  publicationCache.set(model, observeView({ database, history: database }, () => ({
+    seq: database.changes.capturedChangeKey().changeLogSeq,
+    records: database.authority.notificationPublications.list(),
+  })));
+}
 
-export function updateNotificationIndex(model: ModelEntities, changes: Changes): boolean {
-  if (!NOTIFICATION_SOURCE_TABLES.some(table => changes.tables.has(table))) return DISPLAY_TABLES.some(table => changes.tables.has(table));
+export function updateNotificationIndex(model: ModelEntities, changes: Changes) {
+  const cached = publicationCache.get(model);
+  if (cached && readsChanged(cached.reads, changes)) publicationCache.delete(model);
   const index = indexes.get(model);
-  if (index === undefined) return true;
-  if (changes.tables.has("notifications")) delete index.publications;
+  if (!index?.reads || !readsChanged(index.reads, changes)) return;
   for (const key of changes.changed.keys()) index.pending.add(key);
   delete index.sources;
-  return true;
 }
 
 function candidateOrder(a: Candidate, b: Candidate) {
@@ -132,7 +136,9 @@ function needsCandidate({ run, failures, receipts }: NonNullable<ReturnType<Mode
 export function notificationCandidates(model: ModelEntities, database: AuthorityDatabase) {
   const index: Index = indexes.get(model) ?? { rows: new Map(), pending: new Set(model.runs.keys()) };
   indexes.set(model, index);
+  if (index.reads) replayReads(index.reads);
   if (index.sources !== undefined) return index.sources;
+  index.reads = currentReads();
   const receiptIds = [...index.pending].filter(id => (model.runs.get(id)?.receipts.length ?? 0) > 0);
   const receipts = receiptIds.length === 0 ? undefined : database.authority.evidenceReceipts.findByRuns(receiptIds);
   for (const id of index.pending) {
@@ -141,9 +147,12 @@ export function notificationCandidates(model: ModelEntities, database: Authority
     else index.rows.set(id, { run: entity.run, failures: entity.failures, receipt: receipts?.get(id) });
   }
   index.pending.clear();
-  index.publications ??= { seq: database.changes.capturedChangeKey().changeLogSeq, records: database.authority.notificationPublications.list() };
-  const candidates = projectCandidates([...index.rows.values()].sort(candidateOrder), index.publications.records, true);
-  index.sources = { ...candidates, publicationSeq: index.publications.seq };
+  const cached = publicationCache.get(model);
+  if (!cached) throw new Error("notification-publications-unavailable");
+  replayReads(cached.reads);
+  const publications = cached.value;
+  const candidates = projectCandidates([...index.rows.values()].sort(candidateOrder), publications.records, true);
+  index.sources = { ...candidates, publicationSeq: publications.seq };
   return index.sources;
 }
 
