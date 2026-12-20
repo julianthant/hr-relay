@@ -229,10 +229,12 @@ it("reports notification activity counts without subscribing the view to those c
   replica.step();
   replica.step();
   expect(activity).toContainEqual(expect.stringMatching(/^notifications snapshot .*\(0 notices, 1 runs\)$/u));
-  expect(frames.at(-1)?.views.map(view => view.key)).toContain("notifications");
+  const initial = frames.at(-1);
+  expect(initial?.state === "live" && initial.views.some(view => view.key === "notifications")).toBe(true);
   entries.push({ table: "notifications", op: "update", rowKey: ["fixture"], keys: [], seq: 1 },
     { table: "runs", op: "update", rowKey: ["fixture"], keys: [`run:${row.envelope.runId}`], seq: 2 });
   replica.step();
-  expect(frames.at(-1)).toMatchObject({ state: "live", seq: 2 });
-  expect(frames.at(-1)?.views.map(view => view.key)).not.toContain("notifications");
+  const next = frames.at(-1);
+  expect(next).toMatchObject({ state: "live", seq: 2 });
+  expect(next?.state === "live" && next.views.some(view => view.key === "notifications")).toBe(false);
 });

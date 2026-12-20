@@ -42,12 +42,12 @@ function currentHistoryView<Value>(replica: ViewHost, read: () => Value): Value 
   return replica.history.withAuthorityReadSnapshot(() => sourcePosition(replica.database).seq === replica.cursor?.seq ? read() : HISTORY_MOVED);
 }
 
-function notificationRead(replica: ViewHost, key: NotificationKey) {
+function notificationRead(replica: ViewHost, key: NotificationKey, counts: string) {
   const start = replica.clock.monotonicMs();
   let checks = 0;
   const phase = (name: string) => {
     const elapsed = Math.round(replica.clock.monotonicMs() - start);
-    replica.activity?.(`${key.split(":", 1)[0]} ${name} ${elapsed} ms ${checks} checks`);
+    replica.activity?.(`${key.split(":", 1)[0]} ${name} ${elapsed} ms ${checks} checks${counts}`);
   };
   phase("snapshot");
   return { key, phase, checkClosing() {
@@ -56,11 +56,11 @@ function notificationRead(replica: ViewHost, key: NotificationKey) {
   } };
 }
 
-function modelView(replica: ViewHost, entities: ModelEntities, key: ViewKey) {
+function modelView(replica: ViewHost, entities: ModelEntities, key: ViewKey, counts: string) {
   if (notificationKey(key)) {
     const view = replica.notifications;
     if (view === undefined) throw new Error("notification-view-unregistered");
-    const read = notificationRead(replica, key);
+    const read = notificationRead(replica, key, counts);
     return view.render(entities, replica.database, replica.history, read);
   }
   if (key === "lifecycle") return lifecycleFacts(entities, replica.database.authority);
@@ -113,11 +113,11 @@ export function activeRun(model: ModelEntities, key: ViewKey) {
   return run !== undefined && runClaim(run) !== undefined;
 }
 
-function renderModelView(replica: ViewHost, model: ModelEntities, frame: { key: ViewKey; pinned: boolean; bodySeq: number }) {
+function renderModelView(replica: ViewHost, model: ModelEntities, frame: { key: ViewKey; pinned: boolean; bodySeq: number }, counts: string) {
   const { key } = frame;
   const kind = key.split(":", 1)[0];
   replica.activity?.(`synchronous render ${kind}`);
-  const view = modelView(replica, model, key);
+  const view = modelView(replica, model, key, counts);
   replica.activity?.(`serialize ${kind}`);
   return { ...frame, body: JSON.stringify(view) };
 }
@@ -129,7 +129,8 @@ export function renderView(replica: ViewHost, model: ModelEntities, key: ViewKey
     if (held !== undefined) return publication({ ...held, pinned });
   }
   if (key.startsWith("queue-day:")) return queueBody(replica, model, key, pinned);
-  const render = () => recordedBody(replica, model, key, () => renderModelView(replica, model, { key, pinned, bodySeq: seq }));
+  const counts = replica.activity && notificationKey(key) ? ` (${model.globals.notices.length} notices, ${model.runs.size} runs)` : "";
+  const render = () => recordedBody(replica, model, key, () => renderModelView(replica, model, { key, pinned, bodySeq: seq }, counts));
   if (key === "lifecycle") return replica.database.withAuthorityReadSnapshot(() =>
     sourcePosition(replica.database).seq === replica.cursor?.seq ? render() : undefined);
   if (notificationKey(key)) return historyResult(replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica, render)));
