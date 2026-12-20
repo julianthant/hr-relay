@@ -12,7 +12,6 @@ function ocrManifestHeadLeaves(scope: EvidenceValueScope, prefix: string): unkno
 function ocrManifestLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrManifestHeadLeaves(scope, prefix), ...ocrPrivateLeaves(scope, `${prefix}pages`)];
 }
-
 function ocrPageInputLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [
     ...ocrArtifactLeaves(scope, `${prefix}document.`),
@@ -116,7 +115,8 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
     ...ocrRosterLeaves(workflowInput(id), "roster."), ...open(workflowInput(id), "onbaseFiling"),
   ]),
   ...[...["emergency-contact", "emergency-contact-members", "onbase-import", "onbase-import-members"].map(workflowResult),
-    taskOutput("workflow:emergency-contact/read-result")].flatMap(scope => [...approvedOcrReferenceLeaves(scope, "approval."), ...ocrPrivateLeaves(scope, "members")]),
+    taskOutput("workflow:emergency-contact/read-result"), taskOutput("workflow:onbase-import/read-result")]
+    .flatMap(scope => [...approvedOcrReferenceLeaves(scope, "approval."), ...ocrPrivateLeaves(scope, "members")]),
   ...["emergency-contact", "emergency-contact-members"].flatMap(id => open(workflowResult(id), "state", "reason")),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-people"), "people"),
   ...open(taskOutput("workflow:i9-check-start/read-reference-conflicts"), "needsChoice"),

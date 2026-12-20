@@ -11,7 +11,7 @@ import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import type { ParkedWriteCheckAcknowledgement } from "../../../rules/commands/commands.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
-import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import { PositiveIntSchema } from "../../../rules/identity/ids.js";
@@ -28,6 +28,7 @@ import type { ProbeReadDeps } from "./idempotency-probe.js";
 import type { RunConfigFingerprintBinding } from "../workers/worker-sessions.js";
 
 import {
+  findFailedReadBackNode,
   requireParkedWriteCheckTarget,
   requireWriteResolutionBinding,
   type TransactionRuntimeNode,
@@ -213,30 +214,31 @@ function requestResolution(deps: WriteResolutionDependencies, repositories: Auth
   };
 }
 
+function failReadBack(deps: WriteResolutionDependencies, repositories: AuthorityRepositories,
+  context: WriteResolutionContext & { command: Extract<WriteResolutionContext["command"], { type: "fail-read-back" }> }) {
+  const { command, intent, run } = context;
+  if (approvedOnbaseFilingNeedsReadBack(run.envelope)) {
+    rejectCommandRequest(command, "policy-refused", "Check for the exact saved OnBase page. This import remains on hold.");
+  }
+  if (intent.status !== "parked") throw new Error("parked-write-resolution-required");
+  const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
+  if (attempt?.outcome.state !== "parked" || !isFailedReadBack(attempt.outcome.authorityReason.code)) {
+    rejectCommandRequest(command, "invalid-state", "The parked write has no failed read-back to close.");
+  }
+  const descriptor = deps.descriptors.resolve(run.envelope.workflow);
+  if (descriptor === undefined || descriptor.version !== run.envelope.descriptorVersion
+    || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
+    rejectCommandRequest(command, "capability-unavailable", "The workflow for this read-back failure is unavailable.");
+  }
+  const node = findFailedReadBackNode(descriptor, run, intent);
+  if (node === undefined) rejectCommandRequest(command, "capability-unavailable", "The original write step is unavailable.");
+  return requestResolution(deps, repositories, context, node);
+}
+
 export function createWriteResolutionExecutor(deps: WriteResolutionDependencies): WriteResolutionExecutor {
   return Object.freeze({
     recheck(repositories: AuthorityRepositories, context: WriteResolutionContext) {
-      if (context.command.type === "fail-read-back") {
-        const { command, intent, run } = context;
-        if (approvedOnbaseFilingNeedsReadBack(run.envelope)) {
-          rejectCommandRequest(command, "policy-refused", "Check for the exact saved OnBase page. This import remains on hold.");
-        }
-        if (intent.status !== "parked") throw new Error("parked-write-resolution-required");
-        const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
-        if (attempt?.outcome.state !== "parked" || !isFailedReadBack(attempt.outcome.authorityReason.code)) {
-          rejectCommandRequest(command, "invalid-state", "The parked write has no failed read-back to close.");
-        }
-        const descriptor = deps.descriptors.resolve(run.envelope.workflow);
-        if (descriptor === undefined || descriptor.version !== run.envelope.descriptorVersion
-          || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
-          rejectCommandRequest(command, "capability-unavailable", "The workflow for this read-back failure is unavailable.");
-        }
-        const node = descriptorRuntimeNodes(descriptor).find((candidate): candidate is TransactionRuntimeNode =>
-          candidate.kind === "transaction" && candidate.commit.uses.id === intent.taskId
-          && intent.bindingProof.afterPrepareSpanPath === `${run.envelope.traceId}/${candidate.id}/prepare`);
-        if (node === undefined) rejectCommandRequest(command, "capability-unavailable", "The original write step is unavailable.");
-        return requestResolution(deps, repositories, context, node);
-      }
+      if (context.command.type === "fail-read-back") return failReadBack(deps, repositories, { ...context, command: context.command });
       if (context.command.type !== "recheck-write") throw new Error("write-recheck-command-required");
       requireResolvableIntent(context);
       const { node } = requireResolutionTarget(deps, repositories, context, "recheck");

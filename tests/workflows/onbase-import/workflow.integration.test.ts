@@ -7,6 +7,7 @@ import { lifecycleCommandId } from "../../../src/backend/runs/lifecycle/run-reco
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { OcrReviewRecordSchema } from "../../../src/models/ocr/review-record.js";
 import { terminalEvidenceResult } from "../../../src/models/run/result.js";
+import { ReadOnbaseImportResult } from "../../../src/models/workflows/onbase-import/read-result.js";
 import { approvedOnbasePage } from "../../../src/models/workflows/onbase-import/approved-page.js";
 import { reviewCommands } from "../../support/helpers/backend/ocr-review-input.js";
 import { extractOnbasePage } from "../../../src/backend/systems/onbase/tasks/read-source-page.js";
@@ -86,6 +87,16 @@ it("onbase-import/approved-pages — files only the exact released PDF page thro
     { repositories: f.database.authority, reader: f.canonical.lifecycle }, settled, f.children(), f.resolve));
   assert.deepEqual(rows?.members.map(row => row.statusLabel), ["Not approved", "Saved"]);
   assert.equal(rows?.members[1]?.target.runId, filed.envelope.runId);
+});
+
+it("onbase-import/restart — reapproves the exact page on a fresh run without filing twice", async () => {
+  const f = await fixture();
+  const selected = f.review.records[1];
+  assert.ok(selected);
+  approve(f, [selected.recordId]);
+  const first = await f.canonical.execute(f.parentRun, signal());
+  assert.ok(first.run?.lifecycle.state === "terminal" && first.run.lifecycle.outcome === "done");
+  assert.equal(f.filing.imports(), 1);
   f.filing.next.page = { saved: f.filing.saved() };
   const restart = f.canonical.start(f.root.descriptor, f.parentRun.input.raw, { dryRun: false });
   const waiting = await f.canonical.execute(restart, signal());
@@ -99,7 +110,7 @@ it("onbase-import/approved-pages — files only the exact released PDF page thro
   assert.equal(f.filing.imports(), 1);
 });
 
-it("carries dry run from the PDF parent through approval and stops before Import", async () => {
+it("onbase-import/dry-run — carries dry run from the PDF parent through approval and stops before Import", async () => {
   const f = await fixture(true);
   approve(f);
   const result = await f.canonical.execute(f.parentRun, signal());
@@ -163,7 +174,7 @@ it("cancels the independent PDF run before approval without opening an OnBase se
   assert.equal(f.filing.pages.length, 0);
 });
 
-it("retains a parked lost acknowledgement with one Import and refuses a retry", async () => {
+it("onbase-import/unknown — retains a parked lost acknowledgement with one Import and refuses a retry", async () => {
   const f = await fixture();
   f.filing.next.page = { lostClick: true };
   const selected = f.review.records[0];
@@ -175,6 +186,12 @@ it("retains a parked lost acknowledgement with one Import and refuses a retry", 
   assert.ok(parked?.lifecycle.state === "parked-write");
   const [intent] = f.database.authority.writeIntents.listByRun(parked.envelope.runId);
   assert.ok(intent?.status === "parked");
+  const parent = f.database.authority.runs.get(f.parentRun.envelope.runId);
+  assert.ok(parent);
+  const rows = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(
+    { repositories: f.database.authority, reader: f.canonical.lifecycle }, parent, f.children(), f.resolve));
+  assert.equal(rows?.members[0]?.statusLabel, "Needs review");
+  assert.equal(rows?.members[0]?.target.runId, parked.envelope.runId);
   const retry = f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
     requestedBy: "local-operator", source: "dashboard", family: "run", type: "retry",
     target: { runId: parked.envelope.runId, expectedVersion: parked.version } });
@@ -185,12 +202,17 @@ it("retains a parked lost acknowledgement with one Import and refuses a retry", 
       intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
     payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } });
   assert.ok(absent.state === "rejected" && absent.code === "policy-refused");
+  const failedReadBack = f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
+    requestedBy: "local-operator", source: "dashboard", family: "run", type: "fail-read-back",
+    target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
+      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } });
+  assert.ok(failedReadBack.state === "rejected" && failedReadBack.code === "policy-refused");
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
   assert.equal(f.filing.imports(), 1);
 });
 
-
-it("keeps the verified page and records the rejected sibling without filing proof", async () => {
+async function partialFiling() {
   const f = await fixture();
   f.filing.next.onOpen = () => { f.filing.next.page = { noMatch: f.filing.pages.length > 0 }; };
   approve(f);
@@ -203,6 +225,26 @@ it("keeps the verified page and records the rejected sibling without filing proo
   const verified = members.find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done");
   const failed = members.find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
   assert.ok(verified && failed?.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed");
+  return { f, parent: parent.run, verified, failed };
+}
+
+it("onbase-import/partial-failure — persists both settled outcomes in the parent accounting", async () => {
+  const { f, parent, verified, failed } = await partialFiling();
+  const { runResults, runCheckpoints } = f.database.authority;
+  const { workflow, itemId, attempt, runId } = parent.envelope;
+  const checkpoint = runCheckpoints.listByAttempt(workflow, itemId, "read-result", attempt).find(entry => entry.runId === runId);
+  assert.ok(checkpoint);
+  const accounting = ReadOnbaseImportResult.output.parse(checkpoint.output.value);
+  assert.deepEqual(accounting.members.map(member => [member.state, member.runId]), [
+    ["done", verified.envelope.runId], ["failed", failed.envelope.runId],
+  ]);
+  const parentResult = runResults.get(runId);
+  assert.ok(parentResult);
+  assert.deepEqual(parentResult.result.value, accounting);
+});
+
+it("keeps the verified page and records the rejected sibling without filing proof", async () => {
+  const { f, verified, failed } = await partialFiling();
   const { sourcePage } = OnbaseWorkflowCanonicalInputSchema.parse(verified.input.parsed.value);
   assert.ok(f.database.authority.runResults.get(verified.envelope.runId));
   assert.deepEqual(Buffer.from(f.filing.saved()[0]?.bytes ?? []), Buffer.from(await extractOnbasePage(f.filing.bytes, sourcePage)));
@@ -230,7 +272,7 @@ it("keeps the verified page and records the rejected sibling without filing proo
   assert.equal(f.filing.imports(), 1);
 });
 
-it("refuses a substituted PDF or two approved people claiming the same original page", async () => {
+it("onbase-import/ambiguous-page — refuses a substituted PDF or two approved people claiming the same original page", async () => {
   const f = await fixture();
   const { review } = f.review.seed;
   const [first, second] = f.review.records;

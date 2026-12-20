@@ -82,6 +82,13 @@ export interface WriteResolutionBindingInput {
   readonly repositories: WriteBindingRepositories;
 }
 
+export function findFailedReadBackNode(descriptor: AnyWorkflowDescriptor, run: RunRecord,
+  intent: Extract<WriteIntentRecord, { status: "parked" }>): TransactionRuntimeNode | undefined {
+  return descriptorRuntimeNodes(descriptor).find((candidate): candidate is TransactionRuntimeNode =>
+    candidate.kind === "transaction" && candidate.commit.uses.id === intent.taskId
+    && intent.bindingProof.afterPrepareSpanPath === `${run.envelope.traceId}/${candidate.id}/prepare`);
+}
+
 function lookupTransactionNode(
   descriptor: AnyWorkflowDescriptor,
   intent: WriteIntentRecord,

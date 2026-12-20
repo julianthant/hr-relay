@@ -239,7 +239,8 @@ it('serves implemented saved-row and CRM starts without stale implementation ref
         documentField: 'document', fileNameField: 'fileName', readingIdField: 'readingId', fixed: { roster: null, reading: { kind: 'subscription' } },
       });
       const uploadDryRun = (id: string) => wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === id)?.start?.uploadRun?.supportsDryRun;
-      expect([uploadDryRun('emergency-contact'), uploadDryRun('i9-check-start'), uploadDryRun('onbase-import')]).toEqual([true, true, true]);
+      expect([uploadDryRun('emergency-contact'), uploadDryRun('i9-check-start')]).toEqual([true, true]);
+      expect(uploadDryRun('onbase-import')).toBe(true);
     }
     assertPdfStarts();
     const emergency = DESCRIPTORS.find(descriptor => descriptor.id === "emergency-contact");

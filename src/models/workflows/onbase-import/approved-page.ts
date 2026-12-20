@@ -3,7 +3,8 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { OnbaseWorkflowInputSchema } from "../onbase/input.js";
 import { subjectName } from "../ocr/review-records.js";
 import type { OcrReviewCheckpoint } from "../ocr/review-seed.js";
-import type { OnbaseImportInput } from "./input.js";
+import type { RunRecord } from "../../run/record.js";
+import { ONBASE_IMPORT_WORKFLOW_ID, OnbaseImportInputSchema, type OnbaseImportInput } from "./input.js";
 
 type PageReview = Pick<OcrReviewCheckpoint, "formType"> & {
   readonly records: readonly { recordId: string; sourcePage: number }[];
@@ -21,4 +22,9 @@ export function approvedOnbasePage(document: OnbaseImportInput["document"], reco
   const referenceName = subjectName(record.fields, "emergency-contact");
   if (referenceName === null) return undefined;
   return OnbaseWorkflowInputSchema.parse({ document, sourcePage, ucpathId: record.assertedEid, referenceName });
+}
+
+export function standaloneFilingDocument(parent: RunRecord): OnbaseImportInput["document"] | undefined {
+  if (parent.envelope.workflow !== ONBASE_IMPORT_WORKFLOW_ID) return undefined;
+  return OnbaseImportInputSchema.parse(parent.input.parsed.value).document;
 }

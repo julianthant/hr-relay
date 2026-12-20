@@ -1,5 +1,6 @@
-import { z } from "zod";
-import { ONBASE_DOCUMENT_TYPE, OnbaseSavedDocumentSchema } from "../../../../models/systems/onbase/import-document.js";
+import type { z } from "zod";
+import { ONBASE_DOCUMENT_TYPE } from "../../../../models/systems/onbase/import-document.js";
+import { OnbaseResultSchema } from "../../../../models/workflows/onbase/result.js";
 import type { OnbaseWorkflowInputSchema } from "../../../../models/workflows/onbase/input.js";
 import { OnbaseCommitImport } from "../../../../models/systems/onbase/upload-import.js";
 import { OnbasePrepareImport } from "../../../../models/systems/onbase/stage-import.js";
@@ -8,12 +9,8 @@ import { defineStep, defineStepEntries, inheritStepProof, type WorkflowAuthor, t
 import { defineWorkflowStep } from "../../../../workflow-kit/workflow.js";
 import { buildSource } from "../source-page/step.js";
 
-export const OnbaseResultSchema = z.strictObject({
-  disposition: z.enum(["committed", "already-present", "omitted"]),
-  savedDocument: OnbaseSavedDocumentSchema.optional(),
-}).refine(({ disposition, savedDocument }) => (disposition === "omitted") === (savedDocument === undefined), {
-  path: ["savedDocument"], message: "A saved document is required only for a committed or already-present import.",
-});
+export { OnbaseResultSchema };
+
 const importManual: StepManualDeclaration = {
   off: "manual",
   form: { fields: [] },

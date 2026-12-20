@@ -373,7 +373,8 @@ owns the PayPath read, staging, Save driver surface and refusals; the four Save 
 Its task implementations live in `tasks/read-source-page.ts`, `stage-import.ts`, `match-import.ts`, `upload-import.ts` and `verify-import.ts`, matching each contract's task ID for implementation fingerprints.
 `src/workflows/onbase-import/` is the standalone PDF parent. It uses the shared OCR approval
 builder and delegates approved pages to the child-only workflow. The input and exact page mapping
-live in `src/models/workflows/onbase-import/`.
+live in `src/models/workflows/onbase-import/`. Its `tasks/read-result.ts` accounts for each
+approved page using the retained child outcomes after delegation settles.
 
 The corresponding contract files live under `src/models/systems/onbase/` with those same task names;
 `import-document.ts` owns their shared import schemas, policy, examples and saved-document validation.
