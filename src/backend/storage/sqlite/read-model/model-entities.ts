@@ -55,7 +55,7 @@ export function runEvidence(authority: AuthorityRepositories, run: RunRecord, da
   const intents = field(() => authority.writeIntents.listByRun(runId));
   const failures = field(() => authority.failures.listByRun(runId));
   const receipts = field(() => authority.evidenceReceipts.listByRun(runId));
-  const result = field(() => authority.runResults.get(runId));
+  const result = run.lifecycle.state === "terminal" ? field(() => authority.runResults.get(runId)) : () => undefined;
   const checkpoints = field(() => authority.runCheckpoints.listByItem(workflow, itemId, runId));
   const edges = field(() => authority.dependencies.listByParentRun(runId));
   return retain({
@@ -186,11 +186,11 @@ function affectedRows(entries: readonly ChangeEntry[], entities: ModelEntities, 
       intents.add(id);
     }
     for (const key of entry.keys) {
-      if (key.startsWith("run:")) {
-        runs.add(key.slice(4));
-        if (entry.table === "runs" || entry.table === "deleted_runs") rows.add(key.slice(4));
-      }
       if (key.startsWith("item:")) items.add(key.slice(5));
+      if (!key.startsWith("run:")) continue;
+      const id = key.slice(4);
+      runs.add(id);
+      if (entry.table === "runs" || entry.table === "deleted_runs") rows.add(id);
     }
     if (entry.table === "delegation_dependencies") {
       for (const parent of dependencyParents(entities, authority, entry)) runs.add(parent);
@@ -200,6 +200,11 @@ function affectedRows(entries: readonly ChangeEntry[], entities: ModelEntities, 
     if (items.has(JSON.stringify([envelope.workflow, envelope.itemId]))) runs.add(id);
   }
   return { runs, rows, tables, items, intents };
+}
+
+function sameEvidenceScope(before: RunRecord, after: RunRecord) {
+  return before.envelope.itemId === after.envelope.itemId && before.envelope.workflow === after.envelope.workflow
+    && (before.lifecycle.state === "terminal") === (after.lifecycle.state === "terminal");
 }
 
 export function readModelChanges(database: AuthorityDatabase, entities: ModelEntities, entries: readonly ChangeEntry[]) {
@@ -212,7 +217,7 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
     const run = rowsMoved ? authority.runs.get(id) : held?.run;
     if (!run) {
       if (rowsMoved) changed.set(id, undefined);
-    } else if (!held || held.run.envelope.itemId !== run.envelope.itemId || held.run.envelope.workflow !== run.envelope.workflow) {
+    } else if (!held || !sameEvidenceScope(held.run, run)) {
       changed.set(id, runEvidence(authority, run, database));
     } else {
       const updated = refresh(held, tables, intents);

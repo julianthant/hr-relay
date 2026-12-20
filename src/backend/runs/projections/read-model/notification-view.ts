@@ -125,11 +125,8 @@ function needsCandidate({ run, failures, receipts }: NonNullable<ReturnType<Mode
 export function notificationCandidates(model: ModelEntities, database: AuthorityDatabase) {
   const index: Index = indexes.get(model) ?? { rows: new Map(), pending: new Set(model.runs.keys()) };
   indexes.set(model, index);
-  if (index.sources !== undefined && index.reads) {
-    replayReads(index.reads);
-    return index.sources;
-  }
   if (index.reads) replayReads(index.reads);
+  if (index.sources !== undefined) return index.sources;
   index.reads = currentReads();
   const receiptIds = [...index.pending].filter(id => (model.runs.get(id)?.receipts.length ?? 0) > 0);
   const receipts = receiptIds.length === 0 ? undefined : database.authority.evidenceReceipts.findByRuns(receiptIds);
