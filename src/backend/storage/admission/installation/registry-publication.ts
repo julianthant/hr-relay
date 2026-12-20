@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { assertProvedDuoMethods, ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileOperation,
+import { firstDuoProof, ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileOperation,
   type ProfileRegistryDocument, type ProfileSelectionChangeReason } from "../../../../models/profiles/profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -146,9 +146,9 @@ function assertFirstDuoPublication(stateRoot: string, before: ProfileRegistryDoc
   const operation = operations[0];
   if (operations.length !== 1 || operation?.kind !== "duo-reenrol" || !operation.first || !operation.commit
     || before.activeProfileId !== profileId || before.sessionGeneration !== operation.first.epoch
-    || operation.commit.retireIds.length !== 0 || operation.commit.stagedIds.length !== 1
-    || operation.commit.stagedIds[0] !== operation.draft.attempts.at(-1)?.ceremony?.credentialId) fail("profile-duo-publication-unproved");
-  assertProvedDuoMethods(operation.draft);
+    || operation.commit.retireIds.length !== 0 || operation.commit.stagedIds.length !== 1) fail("profile-duo-publication-unproved");
+  const proof = firstDuoProof(operation.draft);
+  if (operation.commit.first?.proofDigest !== proof.proofDigest || operation.commit.stagedIds[0] !== proof.credentialId) fail("profile-duo-publication-unproved");
 }
 
 function assertRetainedProfiles(stateRoot: string, before: ProfileRegistryDocument, document: ProfileRegistryDocument): void {

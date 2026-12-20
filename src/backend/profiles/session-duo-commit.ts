@@ -2,7 +2,7 @@ import type { SessionContext } from "./session-context.js";
 import { createDuoCredentialStore, DuoCredentialError } from "../storage/configuration/duo-credential-store.js";
 import { admittedProfile, retainOnboardingBrowserFailure, writeOperation, deleteOperation, readOperations } from "./session-authority.js";
 import { systemClock } from "../../rules/time/clock.js";
-import { assertProvedDuoMethods, type DuoReenrolOperation } from "../../models/profiles/profile.js";
+import { firstDuoProof, type DuoReenrolOperation } from "../../models/profiles/profile.js";
 import { withProfileLock } from "./registry.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
@@ -48,26 +48,26 @@ export function discardDuoReenrol(ctx: SessionContext, operation: DuoReenrolOper
 export function prepareDuoReenrolCommit(ctx: SessionContext, operation: DuoReenrolOperation): DuoReenrolCommitIntent {
   const draft = reenrolDraft(operation);
   ctx.onboarding.verifyProved(draft);
-  const receipt = draft.attempts.findLast(entry => entry.generation === draft.generation);
-  const proved = receipt?.ceremony === undefined ? [] : [receipt.ceremony.credentialId];
+  const credentialId = operation.first ? firstDuoProof(operation.draft).credentialId
+    : draft.attempts.findLast(entry => entry.generation === draft.generation)?.ceremony?.credentialId;
   let intent: DuoReenrolCommitIntent;
   try { intent = duoStore(ctx, operation.profileId).prepareReenrolCommit(draft.accountId); }
   catch (error) {
     if (error instanceof DuoCredentialError && error.code === "DUO_CREDENTIAL_CONFLICT") throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_REFUSED", { cause: error });
     throw error;
   }
-  if (canonicalJsonStringify([...intent.stagedIds].sort()) !== canonicalJsonStringify([...proved].sort())) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_REFUSED");
+  if (intent.stagedIds.length !== 1 || intent.stagedIds[0] !== credentialId) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_REFUSED");
   return intent;
 }
 
 export function publishDuoCommit(ctx: SessionContext, operation: DuoReenrolOperation, intent: DuoReenrolCommitIntent): void {
   const { profileId, operationId, first } = operation;
   if (first) {
-    assertProvedDuoMethods(operation.draft);
+    const proof = firstDuoProof(operation.draft);
     const registry = ctx.registry.read(), row = registry.profiles.find(entry => entry.profileId === profileId);
     if (!row?.registration.workspace || registry.activeProfileId !== profileId || registry.sessionGeneration !== first.epoch
       || first.protectedRevision !== universityRevision(ctx, profileId) || intent.retireIds.length || intent.stagedIds.length !== 1
-      || intent.stagedIds[0] !== operation.draft.attempts.at(-1)?.ceremony?.credentialId) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
+      || intent.first?.proofDigest !== proof.proofDigest || intent.stagedIds[0] !== proof.credentialId) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
     duoStore(ctx, profileId).commitReenrol(intent);
     if (row.duoState === "not-set-up") ctx.registry.update(profileId, { duoState: "ready" });
   } else duoStore(ctx, profileId).commitReenrol(intent);

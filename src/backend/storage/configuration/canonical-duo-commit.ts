@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { firstDuoProof, type DuoReenrolOperation } from "../../../models/profiles/profile.js";
 import { z } from "zod";
 import { DuoCredentialRecordSchema, DuoReenrolCommitIntentSchema, type DuoCredentialRecord, type DuoReenrolCommitIntent } from "../../../models/config/duo-credential-store.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -67,6 +68,13 @@ function commitClassifier({ admission, readHead, read }: DuoRecords) {
 function convergent(state: Readonly<{ head: Classification; record: Classification }>): boolean {
   return state.record !== "unprovable" && (state.head === "applied" || state.head === "not-applied" && state.record === "not-applied");
 }
+function firstCommitBinding({ binding, draft }: { binding: NonNullable<DuoReenrolOperation["first"]>; draft: DuoReenrolOperation["draft"] }, record: DuoCredentialRecord) {
+  const proof = firstDuoProof(draft), [credential] = record.credentials;
+  if (record.credentials.length !== 1 || credential?.credentialId !== proof.credentialId
+    || canonicalJsonStringify(credential.scope) !== canonicalJsonStringify(proof.scope)) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+  return { ...binding, proofDigest: proof.proofDigest };
+}
+
 function prepareCommit({ readHead, readDuo, locked, assertReenrolAccount, translate }: DuoRecords) {
   return {
     prepareDuoReenrolCommit(accountId: string): DuoReenrolCommitIntent {
@@ -74,7 +82,8 @@ function prepareCommit({ readHead, readDuo, locked, assertReenrolAccount, transl
         const owner = z.uuid().parse(accountId);
         return locked(() => {
           const { revision, record } = readDuo(), { head, key } = readHead();
-          const first = assertReenrolAccount(record, owner);
+          const enrollment = assertReenrolAccount(record, owner);
+          const first = enrollment && firstCommitBinding(enrollment, record);
           const intent = { ...(first && { first }), commitId: randomUUID(), accountId: owner, duoRevision: revision,
             stagedIds: record.credentials.filter(row => row.scope.accountId === owner).map(row => row.credentialId),
             retireIds: record.credentials.filter(row => row.state === "ready").map(row => row.credentialId) };

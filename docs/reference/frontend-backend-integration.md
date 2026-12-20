@@ -606,6 +606,9 @@ uses the same Duo operations for the first key and replacement. After saving bot
 begin setup against the active workspace. A saved password does not establish a university session.
 The setup step `ready` means the key can be committed. Read profile state and the key list after
 commit or cancellation. A lost reply leaves the outcome uncertain until readback.
+After resume, only the current session for the same workspace can cancel an older first-key draft.
+It cannot continue or commit that draft. Resume settles an interrupted cancellation when safe.
+Start a new setup after checking the workspace and keys.
 
 Opening advances the session generation by the same rule as resume and ignores the password
 lockout. Concurrent reads join that opening. A proof from before it stays valid for the rest of the

@@ -134,7 +134,13 @@ export function universityRevision(ctx: SessionContext, profileId: string): numb
   return revision;
 }
 
-export function requireReenrol(ctx: SessionContext, token: string, operationId: string, allowAbort = false): { session: { profileId: string; epoch: number; admission: RuntimeAdmission }; operation: DuoReenrolOperation } {
+function authorizedEpoch(epoch: number, current: number, cancel: boolean) {
+  return epoch === current || cancel && epoch < current;
+}
+
+export function requireReenrol(ctx: SessionContext, token: string, operationId: string, mode: "continue" | "inspect" | "cancel" = "continue"): {
+  session: { profileId: string; epoch: number; admission: RuntimeAdmission }; operation: DuoReenrolOperation;
+} {
   const session = requireSession(ctx, token);
   if ("state" in session) throw new ProfileSessionRefusedError(session.code);
   const operation = registeredReenrol(ctx, operationId);
@@ -144,10 +150,10 @@ export function requireReenrol(ctx: SessionContext, token: string, operationId: 
     throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
   }
   if (operation.first !== undefined) {
-    if (operation.first.epoch !== session.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    if (!allowAbort && operation.first.protectedRevision !== universityRevision(ctx, session.profileId)) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_CHANGED");
+    if (!authorizedEpoch(operation.first.epoch, session.epoch, mode === "cancel")) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    if (mode === "continue" && operation.first.protectedRevision !== universityRevision(ctx, session.profileId)) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_CHANGED");
   }
-  if (!allowAbort && operation.abort !== undefined) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
+  if (mode === "continue" && operation.abort !== undefined) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
   return { session, operation };
 }
 
