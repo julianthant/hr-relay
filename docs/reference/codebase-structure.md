@@ -128,7 +128,7 @@ src/
 │          storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
-│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
+│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-import,onboarding,person-lookup,
 │              separations,ucpath-check,work-study}/
 └── cli.ts
 ```
@@ -371,6 +371,10 @@ owns the PayPath read, staging, Save driver surface and refusals; the four Save 
 
 `src/workflows/onbase/` registers a child-only per-person Emergency Contact PDF import with source-page and import-document step proofs. Its system store and semantic driver live in `src/backend/systems/onbase/`; `src/backend/storage/sqlite/exclusive-session-leases.ts` owns the durable identity-session lease and its migration. The browser factory holds that lease through proven browser closure; uncertainty and process loss do not expire it.
 Its task implementations live in `tasks/read-source-page.ts`, `stage-import.ts`, `match-import.ts`, `upload-import.ts` and `verify-import.ts`, matching each contract's task ID for implementation fingerprints.
+`src/workflows/onbase-import/` is the standalone PDF parent. It uses the shared OCR approval
+builder and delegates approved pages to the child-only workflow. The input and exact page mapping
+live in `src/models/workflows/onbase-import/`.
+
 The corresponding contract files live under `src/models/systems/onbase/` with those same task names;
 `import-document.ts` owns their shared import schemas, policy, examples and saved-document validation.
 

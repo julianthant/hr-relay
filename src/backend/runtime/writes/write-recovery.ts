@@ -1,3 +1,4 @@
+import { approvedOnbaseFilingNeedsReadBack } from "../../../rules/write-safety/parked-resolution.js";
 import { executeRecoveryFindings, executeRecoveryProbe, RecoveryActivityError } from "./recovery-activity.js";
 import { UcpathReadTransactionFindings } from "../../../models/systems/ucpath/read-transaction-findings.js";
 import { UcpathTerminationTargetSchema } from "../../../models/ui/ucpath-smart-hr-termination.js";
@@ -217,6 +218,9 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
     recheck(repositories: AuthorityRepositories, context: WriteResolutionContext) {
       if (context.command.type === "fail-read-back") {
         const { command, intent, run } = context;
+        if (approvedOnbaseFilingNeedsReadBack(run.envelope)) {
+          rejectCommandRequest(command, "policy-refused", "Check for the exact saved OnBase page. This import remains on hold.");
+        }
         if (intent.status !== "parked") throw new Error("parked-write-resolution-required");
         const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
         if (attempt?.outcome.state !== "parked" || !isFailedReadBack(attempt.outcome.authorityReason.code)) {
@@ -251,6 +255,9 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       requireResolvableIntent(context);
       if (context.intent.status !== "parked" || context.command.payload.occurrenceKeyDigest !== context.intent.idempotencyKeyDigest) {
         rejectCommandRequest(context.command, "invalid-state", "Resolution must attest the exact new write occurrence");
+      }
+      if (approvedOnbaseFilingNeedsReadBack(context.run.envelope)) {
+        rejectCommandRequest(context.command, "policy-refused", "Check for the exact saved OnBase page. This import remains on hold.");
       }
       const { node } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
       const policy = node.commit.uses.writeSafety.idempotency.recoveryAbsence;

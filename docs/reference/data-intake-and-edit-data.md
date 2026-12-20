@@ -242,6 +242,12 @@ keeps their original numeric type. Boolean, date, fractional and invalid EID val
 
 #### Approved Emergency Contact consumption
 
+OnBase Import delegates a separate OCR review for each original PDF. The approved-record
+invocation retains the exact release and source record IDs. It checks each selected source page
+against the reviewed document and refuses multiple selected records for the same page before
+starting any filing. The filing child receives the approved employee, original document and page.
+The queue joins the OCR row to that child through the authenticated invocation.
+
 The Emergency Contact PDF operation awaits OCR release before reading or acquiring contacts.
 The local `ocr.approved-snapshot` capability authenticates the current run, attempt, claim and
 registered task, its exact native OCR child, and the reference returned by that child's terminal

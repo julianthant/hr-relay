@@ -34,6 +34,7 @@ export const INTEGRATION_SCENARIO_FILES = [
   "tests/backend/systems/onbase/tasks/read-source-page.test.ts",
   "tests/backend/systems/onbase/driver/interpreter.test.ts",
   "tests/workflows/onbase/workflow.integration.test.ts",
+  "tests/workflows/onbase-import/workflow.integration.test.ts",
 ] as const;
 export const ExecutableScenarioSpecSchema = z.strictObject({
   scenarioId: ScenarioIdSchema,
@@ -92,6 +93,7 @@ export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchem
   { scenarioId: "onbase/committed", file: "tests/workflows/onbase/workflow.integration.test.ts" },
   { scenarioId: "onbase/unknown", file: "tests/workflows/onbase/workflow.integration.test.ts" },
   { scenarioId: "onbase/dry-run", file: "tests/workflows/onbase/workflow.integration.test.ts" },
+  { scenarioId: "onbase-import/approved-pages", file: "tests/workflows/onbase-import/workflow.integration.test.ts" },
   { scenarioId: "i9-lookup/signed", file: I9_LOOKUP_FILE },
   { scenarioId: "i9-lookup/unsigned", file: I9_LOOKUP_FILE },
   { scenarioId: "i9-lookup/historical", file: I9_LOOKUP_FILE },

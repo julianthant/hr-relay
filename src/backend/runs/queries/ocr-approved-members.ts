@@ -1,3 +1,5 @@
+import { approvedOnbasePage } from "../../../models/workflows/onbase-import/approved-page.js";
+import { OnbaseImportInputSchema } from "../../../models/workflows/onbase-import/input.js";
 import { OcrApprovalReferenceSchema } from "../../../models/workflows/ocr/result.js";
 import { QueueRecordMembersSchema, UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMembers } from "../../../models/dashboard/projection.js";
 import { ocrSnapshotDigest } from "../../../models/ocr/review.js";
@@ -52,11 +54,21 @@ function approvalSnapshot({ repositories, reader }: ApprovalContext, approval: u
   const snapshot = readOcrSnapshotsAuthority(repositories,review).find(snapshot => snapshot.snapshotId === reference.snapshotId);
   if (snapshot === undefined || snapshot.sourceRunId !== reference.sourceRunId || snapshot.revision !== reference.revision
     || ocrSnapshotDigest(snapshot) !== reference.digest) throw new OcrReviewRefusedError();
-  return snapshot;
+  return { snapshot, review: review.revision.seed.review };
+}
+
+function directFilingMatches(parent: RunRecord, member: RunRecord, record: ReturnType<typeof approvalSnapshot>["snapshot"]["records"][number],
+  { snapshot, review }: ReturnType<typeof approvalSnapshot>) {
+  if (member.envelope.workflow !== "onbase") return false;
+  const { document } = OnbaseImportInputSchema.parse(parent.input.parsed.value);
+  const expected = approvedOnbasePage(document, record, review, snapshot.records);
+  return expected !== undefined && canonicalJsonStringify(expected) === canonicalJsonStringify(member.input.parsed.value);
 }
 
 function approvalBindings({ repositories, assertPublishedCheckpoint }: ApprovalContext, parent: RunRecord,
-  snapshot: ReturnType<typeof approvalSnapshot>, approval: unknown) {
+  source: ReturnType<typeof approvalSnapshot>, approval: unknown) {
+  const { snapshot } = source;
+  const directFiling = parent.envelope.workflow === "onbase-import";
   const groups = repositories.dependencies.groups(parent.envelope.runId)
     .filter(({ group }) => group.invocation.nodeId === "members" && group.invocation.edgeId === "approved-records");
   if (groups.length > 1) throw new OcrReviewRefusedError();
@@ -65,14 +77,15 @@ function approvalBindings({ repositories, assertPublishedCheckpoint }: ApprovalC
   if (group !== undefined) {
     const bind = (index: number, member: AuthenticatedGroup["children"][number]) => {
       const input = member.child.input.parsed.value;
-      const memberRecord = retainedField(input, "record");
-      const recordId = retainedField(memberRecord, "recordId");
+      const sourceIds = group.invocation.children[index]?.sourceRecordIds;
+      const memberRecord = directFiling ? undefined : retainedField(input, "record");
+      const recordId = directFiling ? sourceIds?.[0] : retainedField(memberRecord, "recordId");
       const record = snapshot.records.find(record => record.recordId === recordId);
-      if (record === undefined || canonicalJsonStringify(retainedField(input, "approval")) !== canonicalJsonStringify(approval)
-        || canonicalJsonStringify(memberRecord) !== canonicalJsonStringify(record)
-        || group.invocation.children[index]?.sourceRecordIds !== undefined
-          && canonicalJsonStringify(group.invocation.children[index]?.sourceRecordIds) !== canonicalJsonStringify([record.recordId])
-        || bound.has(record.recordId)) throw new OcrReviewRefusedError();
+      if (record === undefined || bound.has(record.recordId)) throw new OcrReviewRefusedError();
+      if (directFiling ? sourceIds?.length !== 1 || !directFilingMatches(parent, member.child, record, source)
+        : canonicalJsonStringify(retainedField(input, "approval")) !== canonicalJsonStringify(approval)
+          || canonicalJsonStringify(memberRecord) !== canonicalJsonStringify(record)
+          || sourceIds !== undefined && canonicalJsonStringify(sourceIds) !== canonicalJsonStringify([record.recordId])) throw new OcrReviewRefusedError();
       bound.set(record.recordId, member);
     };
     const { checkpoint } = originalCheckpoint(repositories,group,"approved-records");
@@ -93,8 +106,7 @@ type Member = AuthenticatedGroup["children"][number];
 
 export function approvedParentMembers(context: ApprovalContext, parent: RunRecord, source: QueueRecordMembers, approval: unknown) {
   const { repositories } = context;
-  const snapshot = approvalSnapshot(context, approval);
-  const bindings = approvalBindings(context, parent, snapshot, approval);
+  const bindings = approvalBindings(context, parent, approvalSnapshot(context, approval), approval);
   const { group, bound, selected, presentations } = bindings;
   const runIds = [...new Set([...source.runIds, ...[...bound.values()].flatMap(member => member.history),
     ...[...presentations.values()].flatMap(({ held, filing }) => [...held?.history ?? [], ...filing?.history ?? []])])];
@@ -134,7 +146,9 @@ function approvedRow({ repositories, resolve }: ApprovalContext, row: RecordRow,
       target: { ...runLink(repositories, waiting.status !== "interrupted" && waiting.run.envelope.runId === filing?.filing.current.runId ? member.child : waiting.run, id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
   }
   const { child, descriptor, status, statusLabel } = memberPresentation(repositories, member, resolve);
-  return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running", statusLabel,
+  const filingHeld = child.envelope.workflow === "onbase" && child.lifecycle.state === "parked-write";
+  return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) || filingHeld ? status : "running",
+    statusLabel: filingHeld ? "Needs review" : statusLabel,
     target: { ...runLink(repositories, child, () => descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
 }
 

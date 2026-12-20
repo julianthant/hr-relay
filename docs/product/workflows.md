@@ -9,6 +9,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Person Lookup | Finds an employee by name or employee ID and reports whether they are active | UCPath, CRM | Running |
 | Separations | Processes a separation request end to end: reads the request, checks timecards, files the termination, completes the request | Kuali, Kronos, UCPath | Running |
 | Emergency Contact | Reads scanned emergency-contact forms, waits for my review, then updates each person's record and files the form | UCPath, OnBase | In review |
+| OnBase Import | Reviews emergency-contact PDFs and files the approved pages | OnBase, UCPath and CRM for identity lookup | In review |
 | Onboarding | Pulls a new hire's onboarding record, finds them in UCPath and starts their I-9 | CRM, UCPath, I-9 Complete | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath and looks up who signed Section 2 | UCPath, I-9 Complete | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
@@ -56,6 +57,7 @@ Queue as rows under it. A child never starts on its own. A parent must declare t
 | --- | --- |
 | Emergency Contact | `ocr`, then one `emergency-contact-member` per approved person |
 | `emergency-contact-member` | `onbase`, which files the page |
+| OnBase Import | `ocr`, then one `onbase` per approved page |
 | I-9 Check | `ocr`, then one `i9-check` per approved person |
 | `ocr` | one `ocr-page` per PDF page, Person Lookup and `i9-lookup` |
 | Onboarding | `i9-lookup` |

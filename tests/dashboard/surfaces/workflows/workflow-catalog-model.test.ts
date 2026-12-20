@@ -45,8 +45,8 @@ describe("frontend workflow catalog", () => {
   });
 
   it("lists only the served workflows the sources policy declares and hides child workflows", () => {
-    expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual(["separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "i9-check-start"]);
-    expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "work-study"]);
+    expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual(["separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "onbase-import", "i9-check-start"]);
+    expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "onbase-import", "onboarding", "person-lookup", "separations", "work-study"]);
     expect(catalog.every(entry => entry.source === "served" && entry.served !== undefined)).toBe(true);
     expect(servedLaunchWorkflows(catalog).map(flow => flow.workflowId).sort()).toEqual(catalog.map(entry => entry.id).sort());
     expect(catalog.find(entry => entry.id === "onboarding")).toMatchObject({ launch: { state: "served" } });
@@ -133,7 +133,8 @@ describe("frontend workflow catalog", () => {
     expect(WORKFLOW_SOURCES.onbase).toBe("hidden");
     expect(catalog.find(entry => entry.id === "onbase")).toBeUndefined();
     const picker = renderToStaticMarkup(createElement(RunWorkflowPicker, { catalog, value: "", query: "", onQuery: noop, onChange: noop }));
-    expect(picker).not.toContain("OnBase");
+    expect(picker).toContain('aria-label="OnBase Import"');
+    expect(picker).not.toContain('aria-label="OnBase Emergency Contact"');
     expect(childWorkflowModuleOf("emergency-contact-member", "onbase").descriptor.id).toBe("onbase");
   });
 

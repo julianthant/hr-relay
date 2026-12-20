@@ -8,6 +8,7 @@ import { hasProtectedTransactionInput, retainedRunProtectedBindings } from "../.
 import { IsoInstantSchema, type BrowserSystemId, type IsoInstant } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
+import { approvedOnbaseFilingNeedsReadBack } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
@@ -217,7 +218,9 @@ async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, i
   const { system, key, keyDigest } = identity;
   let durable = deps.authority.authority.writeIntents.findByPermanentKey(system, key);
   const policy = commitContract.writeSafety.idempotency.recoveryAbsence;
-  if (durable?.status === "retryable" && policy.kind === "unprovable") throw new Error(policy.reason);
+  if (durable?.status === "retryable" && (policy.kind === "unprovable" || approvedOnbaseFilingNeedsReadBack(context.run.envelope))) {
+    throw new Error(policy.kind === "unprovable" ? policy.reason : "An earlier OnBase import requires exact saved-page verification.");
+  }
   let resolvedProbeAt: number | undefined;
   if (recheck !== undefined) {
     if (durable?.status !== "parked" || durable.writeIntentId !== recheck.intent.writeIntentId || durable.version !== recheck.intent.version) {

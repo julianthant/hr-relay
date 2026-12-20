@@ -7,6 +7,7 @@
   "work-study": "served",
   "ocr": "hidden",
   "emergency-contact": "served",
+  "onbase-import": "served",
   "onbase": "hidden",
   "i9-check-start": "served",
   "crm-doc-download": "hidden"

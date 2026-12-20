@@ -5,12 +5,10 @@ import { contactInputLeaves, contactPlannedOutputLeaves, contactSetLeaves, conta
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
-
 function ocrManifestHeadLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrArtifactLeaves(scope, `${prefix}document.`), ...open(scope, `${prefix}pageCount`),
     ...ocrPrivateLeaves(scope, `${prefix}fingerprint`)];
 }
-
 function ocrManifestLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrManifestHeadLeaves(scope, prefix), ...ocrPrivateLeaves(scope, `${prefix}pages`)];
 }
@@ -110,17 +108,19 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
     ...open(workflowResult(id), "disposition", "step"), ...contactProofLeaves(workflowResult(id), "proof."),
   ]),
   ...["emergency-contact-member-contact-plan", "emergency-contact-member-reference-check"].flatMap(id => contactPlannedOutputLeaves(workflowResult(id))),
+  ...["emergency-contact", "emergency-contact-read-document", "emergency-contact-members", "onbase-import", "onbase-import-members"].flatMap(id => [
+    ...ocrArtifactLeaves(workflowInput(id), "document."), ...open(workflowInput(id), "reading.kind", "extractWithOcr", "rosterChoice"),
+    ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
+  ]),
   ...["emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
-    ...ocrArtifactLeaves(workflowInput(id), "document."), ...ocrRosterLeaves(workflowInput(id), "roster."),
-    ...open(workflowInput(id), "reading.kind", "onbaseFiling", "extractWithOcr", "rosterChoice"), ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
+    ...ocrRosterLeaves(workflowInput(id), "roster."), ...open(workflowInput(id), "onbaseFiling"),
   ]),
-  ...[workflowResult("emergency-contact"), workflowResult("emergency-contact-members"), taskOutput("workflow:emergency-contact/read-result")].flatMap(scope => [
-    ...approvedOcrReferenceLeaves(scope, "approval."), ...ocrPrivateLeaves(scope, "members"),
-  ]),
+  ...[...["emergency-contact", "emergency-contact-members", "onbase-import", "onbase-import-members"].map(workflowResult),
+    taskOutput("workflow:emergency-contact/read-result")].flatMap(scope => [...approvedOcrReferenceLeaves(scope, "approval."), ...ocrPrivateLeaves(scope, "members")]),
   ...["emergency-contact", "emergency-contact-members"].flatMap(id => open(workflowResult(id), "state", "reason")),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-people"), "people"),
   ...open(taskOutput("workflow:i9-check-start/read-reference-conflicts"), "needsChoice"),
-  ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
+  ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members", "onbase-import", "onbase-import-members"].flatMap(id => [
     ...open(gateResult(id, "worksheet-row-choice"), "decision"), ...ocrPrivateLeaves(gateResult(id, "worksheet-row-choice"), "referenceDigest", "rows"),
   ]),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-requests"), "people", "children"),

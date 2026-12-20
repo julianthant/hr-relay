@@ -161,7 +161,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       return { harness, database, path, clock, admission,
         ...("workbookReferences" in review ? { workbookReferences: review.workbookReferences } : {}),
         artifacts, artifactReader, sources, canonical, run, parentRun, result, approval, worksheetContinuation,
-        reading, corrected, pageBytes, command, root, resolve, stores, signerReads, pageReads, ocrCalls, readResult: () => {
+        reading, corrected, pageBytes, readings, command, root, resolve, stores, signerReads, pageReads, ocrCalls, readResult: () => {
           const checkpoint = database.authority.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId,
             "read-result", run.envelope.attempt).at(-1); assert.ok(checkpoint);
           return ReadOcrResult.output.parse(checkpoint.output.value);

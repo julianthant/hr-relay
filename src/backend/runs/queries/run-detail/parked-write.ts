@@ -1,7 +1,7 @@
 import { publicWriteTarget } from "../../commands/write-command-target.js";
 import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
 import { evaluateWriteResolutionBinding, requireParkedWriteCheckTarget } from "../../../runtime/writes/write-resolution-binding.js";
-import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/parked-resolution.js";
+import { acceptsRecheckTransactionId, approvedOnbaseFilingNeedsReadBack } from "../../../../rules/write-safety/parked-resolution.js";
 import { retainedUcpathFindings } from "./ucpath-findings.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { ParkedWriteCheckTargetSchema, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
@@ -144,6 +144,7 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
 }
 
 export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent }: ParkedWrite) {
+  if (approvedOnbaseFilingNeedsReadBack(authority.envelope)) return { canFileAgain: false, canMarkFailed: false, readBack };
   const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
   const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
