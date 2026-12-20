@@ -91,6 +91,13 @@ function inputLabelOf(surface: InputRunSurface, mode: TypedMode): string {
   return mode?.inputLabel ?? inputRunFieldLabel(surface.parser);
 }
 
+function typedSelection(surface: InputRunSurface, draft: TypedInputDraft) {
+  const declaration = surface.typedInput;
+  const values = declaration === undefined ? draft : { ...typedInputDefaults(declaration), ...draft };
+  const mode = declaration === undefined ? undefined : typedInputMode(declaration, values);
+  return { declaration, values, mode };
+}
+
 export function TypedInput({ surface, workflowId, text, onText, preview, inputRef, draft = {}, locked = false, onValue, rows }: {
   surface: InputRunSurface;
   workflowId: string;
@@ -106,9 +113,7 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
   const errorBase = useId();
   const inputError = preview.dateProblems === undefined ? preview.problem : null;
   const inputErrorId = inputError === null ? undefined : `${errorBase}-input`;
-  const declaration = surface.typedInput;
-  const values = declaration === undefined ? draft : { ...typedInputDefaults(declaration), ...draft };
-  const mode = declaration === undefined ? undefined : typedInputMode(declaration, values);
+  const { declaration, values, mode } = typedSelection(surface, draft);
   const dates = dateControlsOf(declaration, mode);
   const editableParser = editableParserOf(surface, mode);
   const separator = entrySeparator(editableParser, declaration);
