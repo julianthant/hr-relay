@@ -39,11 +39,15 @@ it("lists the main workflows only; sub-workflows and mock workflows are absent",
   const host = await mount();
   const options = await openPicker(host);
   const listed = options.map(option => option.textContent?.trim());
-  assert.deepEqual(listed.slice(0, 1), ["Person Lookup"]);
-  for (const name of ["Separations", "Onboarding", "Emergency Contact", "I-9 Check"]) assert.ok(listed.includes(name), name);
+  assert.deepEqual(listed, [
+    "Person Lookup", "Separations", "I-9 Check", "Onboarding", "Work-Study", "Emergency Contact", "CRM Document Download",
+  ]);
   for (const sub of ["OCR", "OCR Page", "I-9 Lookup", "Emergency Contact member", "OnBase Emergency Contact"]) assert.ok(!listed.includes(sub), sub);
-  for (const mock of ["Kronos Pay Rule", "Oath Signature", "CRM Document Download"]) assert.ok(!listed.includes(mock), mock);
+  for (const mock of ["Kronos Pay Rule", "Oath Signature"]) assert.ok(!listed.includes(mock), mock);
   assert.ok(options.every(option => option.textContent === option.textContent?.trim()), "no indented entries");
+  await click(options.find(option => option.getAttribute("data-value") === "crm-doc-download") ?? null);
+  assert.equal(host.querySelector('[aria-label="Explorer workflow"]')?.getAttribute("data-value"), "crm-doc-download");
+  assert.ok(host.querySelector('[aria-label="Workflow steps"]')?.textContent?.includes("Find latest CRM records"));
 });
 
 it("a step's starts line naming a sub-workflow shows a main workflow that starts it", async () => {

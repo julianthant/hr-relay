@@ -245,6 +245,7 @@ it("lists main workflows in the picker and serves delegated workflows on the ste
       { id: "onboarding", title: "Onboarding", depth: 0 },
       { id: "work-study", title: "Work-Study", depth: 0 },
       { id: "emergency-contact", title: "Emergency Contact", depth: 0 },
+      { id: "crm-doc-download", title: "CRM Document Download", depth: 0 },
     ]);
   } finally {
     await world.dispose();
