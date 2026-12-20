@@ -119,7 +119,7 @@ async function signIn({ createDashboardClient, operatorCredentials }: Dependenci
     return response;
   } });
   const state = await client.readProfileSession();
-  if (state.state !== "signed-out" || state.signUpRequired === true || state.logoutIncomplete === true) throw new Error("read-lanes-g4-copy-session-refused");
+  if (state.state !== "active" && (state.state !== "signed-out" || state.signUpRequired === true || state.logoutIncomplete === true)) throw new Error("read-lanes-g4-copy-session-refused");
   const credentials = operatorCredentials();
   const active = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });
   const { proof, session } = auth;

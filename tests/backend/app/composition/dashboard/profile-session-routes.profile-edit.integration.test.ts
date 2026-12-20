@@ -9,7 +9,6 @@ import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/pre
 import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { publicProfileShellFixture as fixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
 
-/** A served dashboard with one finished sign-up, and the details route, account and actor reads of that session. */
 async function withSignedInDashboard(body: (served: Readonly<{ base: string; credential: string; change(body: unknown, session?: string): Promise<{ status: number; body: unknown }>;
   account(): Promise<ProfileAccount | undefined>; actor(): Promise<string> }>) => Promise<void>): Promise<void> {
   const f = await fixture();
@@ -38,7 +37,7 @@ it("serves a details change to the signed-in session only and serves the new val
   await withSignedInDashboard(async ({ base, credential, change, account, actor }) => {
     const original = await account();
 
-    assert.deepEqual(await change({ initials: "FX" }), { status: 409, body: { state: "refused", code: "PROFILE_SESSION_STALE" } });
+    assert.deepEqual(await change({ initials: "FX" }, "active.foreign"), { status: 409, body: { state: "refused", code: "PROFILE_SESSION_STALE" } });
     const foreign = await fetch(`${base}/api/v1/profile/account/details`, { method: "POST", headers: { origin: "http://foreign.invalid", "content-type": "application/json", "x-relay-session": credential },
       body: JSON.stringify({ initials: "FX" }) });
     assert.deepEqual([foreign.status, await foreign.json()], [403, { state: "refused", code: "PROFILE_SESSION_STALE" }]);

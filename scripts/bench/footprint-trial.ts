@@ -139,7 +139,7 @@ async function signIn({ createDashboardClient, credentials }: TrialDependencies,
     return response;
   } });
   const before = await client.readProfileSession();
-  if (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true) {
+  if (before.state !== "active" && (before.state !== "signed-out" || before.signUpRequired === true || before.logoutIncomplete === true)) {
     throw new Error("footprint-development-session-refused");
   }
   const signedIn = await client.signInProfile({ email: credentials.RELAY_EMAIL, password: credentials.RELAY_PASSWORD });

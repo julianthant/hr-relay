@@ -1,10 +1,11 @@
 # Storage and backups
 
-Where Relay keeps its data, how two people share one machine and how backups and upgrades work.
+Where Relay keeps its data, who can open it and how backups and upgrades work.
 
 Relay keeps everything on the machine it runs on, in the operating system's per-user application
-data folder. Two people can share a machine. Each person who signs up gets their own database,
-their own browser profiles and their own encrypted credentials, and signing in opens only theirs.
+data folder. An installation holds one person, with their own database, browser profiles and
+encrypted credentials. Relay opens that person when it starts, so my operating system login is what
+guards them. Two people who share a machine each use their own operating system user.
 
 ## What one machine holds
 
@@ -33,7 +34,7 @@ their own browser profiles and their own encrypted credentials, and signing in o
 - **Repair is narrow.** Startup tries to restore the newest verified backup only if the database
   is missing or SQLite cannot open it or read its catalog or profile metadata. Restore requires
   proof of the source's writes. If that proof is unavailable or Relay finds other damage, it
-  holds the person out of sign-in and leaves their storage in place.
+  does not open the person and leaves their storage in place.
 - **Credentials are separate.** They are encrypted on disk with keys held in the OS keychain.
   Backups carry no key bytes, and restoring a database does not replace the credentials.
 

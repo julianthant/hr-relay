@@ -10,6 +10,7 @@ live in the [reference docs](../README.md#reference). Dashboard presentation liv
 | [Dashboard startup speed](dashboard-startup-speed.md) | Startup proofs, the exact-image receipt and the ready target. |
 | [Desktop release signing](desktop-release-signing.md) | Packaging and update trust. |
 | [Fresh-account testing](profiles-fresh-account-testing.md) | Profile creation and OS credential storage. |
+| [One person per installation](profiles-one-person-per-installation.md) | Who Relay opens at start and what guards their data. |
 | [Onboarding in operator requests](profiles-onboarding-terminology.md) | Profile setup and the HR hire workflow. |
 | [Workflow spreadsheet output](spreadsheets-workflow-output.md) | Library publication and exports. |
 | [Operation-scoped storage proofs](storage-operation-scoped-proofs.md) | Storage locks, proof reuse and publication. |

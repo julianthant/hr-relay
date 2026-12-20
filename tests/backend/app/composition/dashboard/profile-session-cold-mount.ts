@@ -87,7 +87,8 @@ async function joinMount(input: {
     assert.ok(response.headers.has("x-relay-session") && response.headers.has("x-relay-resume"));
   }
   assert.ok(first.headers.get("x-relay-resume") === second.headers.get("x-relay-resume"));
-  assert.deepEqual(await state(), { state: "signed-out", signUpRequired: false });
+  const settled = await state();
+  assert.ok(settled.state === "active" && settled.epoch === epoch + 1);
 }
 
 export async function verifyColdMount() {

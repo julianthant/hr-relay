@@ -26,7 +26,7 @@ interface ProductionSmokeInput {
   origin: string;
   target: ProductionReleaseTarget;
   checkLookupSubject?: () => Promise<TestDataCommandOutcome>;
-  waitForSignedOut: () => Promise<string>;
+  waitForReady: () => Promise<string>;
   assertListener: (pid: string) => void;
   git: (...args: string[]) => string;
   stop: () => Promise<void>;
@@ -60,7 +60,6 @@ function checkFastDuoFiles(checkout: string): void {
   }
 }
 
-/** Runs inside the release checkout, so its own stager, Playwright and Chromium are the ones probed. */
 export async function probeCheckoutBrowser(checkout: string, origin: string): Promise<void> {
   await probe("Fast Duo files", () => checkFastDuoFiles(checkout));
   const browser = await probe("full Chromium launch", () => chromium.launch({ channel: "chromium", headless: true, timeout: browserTimeoutMs }));
@@ -75,7 +74,8 @@ export async function probeCheckoutBrowser(checkout: string, origin: string): Pr
       const signIn = `${origin}/?${PROFILE_ONBOARDING_ROUTE_KEY}=login`;
       const response = await page.goto(signIn, { timeout: browserTimeoutMs });
       if (!response?.ok() || response.url() !== signIn) throw new Error("The sign-in route was unavailable.");
-      await page.getByRole("heading", { name: "Log in to Relay", exact: true }).waitFor({ state: "visible", timeout: browserTimeoutMs });
+      const opened = page.getByRole("complementary", { name: "Workspace", exact: true });
+      await page.getByRole("heading", { name: "Log in to Relay", exact: true }).or(opened).waitFor({ state: "visible", timeout: browserTimeoutMs });
     });
   } finally {
     await probe("full Chromium shutdown", () => browser.close());
@@ -149,7 +149,7 @@ export async function probeProductionPersonLookup(query: (path: string, body?: s
 }
 
 export async function probeProductionDashboard(input: ProductionSmokeInput, report: (message: string) => void): Promise<void> {
-  const { assertListener, checkout, checkLookupSubject, git, origin, target, waitForSignedOut, stop } = input;
+  const { assertListener, checkout, checkLookupSubject, git, origin, target, waitForReady, stop } = input;
   let updater: string;
   try {
     if (checkLookupSubject !== undefined) {
@@ -157,7 +157,7 @@ export async function probeProductionDashboard(input: ProductionSmokeInput, repo
         if ((await checkLookupSubject()).exitCode !== 0) throw new Error("Person Lookup test data is unavailable.");
       });
     }
-    const pid = await probe("signed-out startup", waitForSignedOut);
+    const pid = await probe("dashboard startup", waitForReady);
     await probe("release checkout", () => {
       if (git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD"
         || git("rev-parse", "HEAD") !== target.commit

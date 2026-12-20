@@ -227,10 +227,10 @@ describe("failed production release", () => {
     const other = join(directory, "other.js");
     const listener = { home, command: `node ${join(directory, "relay-backend.js")} ${other}` };
     const { release } = failedRelease(true, { listener });
-    await expect(release()).rejects.toThrow("Production dashboard smoke failed at signed-out startup.");
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at dashboard startup.");
     expect(fetch).not.toHaveBeenCalled();
     listener.command = `node ${other}`;
-    await expect(release()).rejects.toThrow("Production dashboard smoke failed at signed-out startup.");
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at dashboard startup.");
     expect(fetch).not.toHaveBeenCalled();
   });
 
