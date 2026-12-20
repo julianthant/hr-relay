@@ -9,6 +9,7 @@ import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fi
 import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/first-screen.js";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { browseResult, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
 import { ActivityPopulationBrowseSchema } from "../../../../src/models/dashboard/activity.js";
 import { parseRoute } from "../../../../src/dashboard/app/navigation/url-state.js";
@@ -21,11 +22,13 @@ afterEach(disposeHttpRouteHarness);
 const servedAnalytics: typeof MOCK_WORKFLOW_COMPOSITION = workflows => ({ ...MOCK_WORKFLOW_COMPOSITION(workflows), useActivityReport: undefined });
 
 it.each([
-  ["HTTP 503 refusal", false, 503],
-  ["HTTP 503 refusal with moved focus", true, 503],
-  ["malformed successful response", false, 200],
+  ["HTTP 503 refusal", "results", 503],
+  ["HTTP 503 refusal with moved focus", "outside", 503],
+  ["HTTP 503 refusal with focus on Previous period", "toolbar", 503],
+  ["malformed successful response", "results", 200],
 ] as const)("reveals a cold Analytics Failed runs link and recovers on Retry after %s", async (_case, moveFocus, status) => {
-  const selected = selection();
+  const selected = selection(undefined, "2026-08-04");
+  assert.ok(selected.report.from > FIXTURE_DAY_WIRE.day);
   const browse = { metric: "failed", page: 0 } as const;
   const at = `/?settings=activity&activity=${selected.report.from}..${selected.report.to}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
   const server = dashboardServer();
@@ -70,20 +73,28 @@ it.each([
       retry.focus();
       retry.click();
     });
-    assert.equal(document.activeElement, region);
+    assert.equal(document.activeElement === region, true);
     assert.equal(region.getAttribute("aria-busy"), "true");
-    if (moveFocus) outside.focus();
+    const period = app.host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]');
+    assert.ok(period);
+    const destination = { toolbar: period, outside, results: region }[moveFocus];
+    if (destination !== region) destination.focus();
+    assert.equal(document.activeElement === destination, true);
     await act(async () => retryResponse.resolve(Response.json(selected)));
     await vi.waitFor(() => {
       assert.equal(region.hasAttribute("aria-busy"), false);
       assert.ok(region.querySelector('table[aria-label="Failed runs"]')?.textContent?.includes("Person 2"));
     }, { timeout: 10_000, interval: 50 });
-    assert.equal(region.querySelector('[role="alert"]'), null);
+    assert.equal(region.querySelector('[role="alert"]') === null, true);
     assert.equal(reads, 2);
     assert.equal(app.paths.filter(path => path === browsePath).length, 1);
     assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
     assert.equal(parseRoute(window.location.search).settings, "activity");
-    assert.equal(document.activeElement, moveFocus ? outside : region);
+    assert.equal(period.isConnected, false);
+    assert.equal(document.activeElement === (moveFocus === "outside" ? outside : region), true);
+    assert.ok(region.matches('section[tabindex="-1"].ds-focus'));
+    const search = region.querySelector<HTMLInputElement>('input[aria-label="Search runs"]');
+    assert.ok(search && search.tabIndex === 0 && !search.disabled);
   } finally { await app.stop(); }
 }, 30_000);
 

@@ -1,5 +1,5 @@
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
-import { Fragment, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import {
   BodySection, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
   DropdownMenuTrigger, DelayedSpinner, IconButton, PageHeading, SegmentedChoice, StatusDot, type DsStatus,
@@ -27,15 +27,15 @@ function ReadingSpinner({ reading }: { reading: boolean }) {
   return <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>;
 }
 
-export function AnalyticsToolbar({ range, shown = range, reading = false, today, onRange, workflows, workflow, onWorkflow, exportButton }: {
+export function AnalyticsToolbar({ range, shown = range, reading = false, today, onRange, workflows, workflow, onWorkflow, exportButton, toolbarRef }: {
   range: ActivityDateRange; today: string;
   shown?: ActivityDateRange; reading?: boolean; onRange: (range: ActivityDateRange) => void;
-  workflows: readonly AnalyticsWorkflow[]; workflow: string; onWorkflow: (id: string) => void; exportButton: ReactNode;
+  workflows: readonly AnalyticsWorkflow[]; workflow: string; onWorkflow: (id: string) => void; exportButton: ReactNode; toolbarRef?: Ref<HTMLDivElement>;
 }) {
   const quick = QUICK.find(option => { const candidate = quickRange(option.value, today); return candidate.from === range.from && candidate.to === range.to; })?.value;
   return <>
     <PageHeading title="Analytics" description="Run results and typical run time over a period." />
-    <div className="ds-toolbar-row mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div ref={toolbarRef} className="ds-toolbar-row mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
       <SegmentedChoice hideLabel label="Report period" value={(quick ?? "") as Quick} options={QUICK} onChange={value => onRange(quickRange(value, today))} />
       {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to && <span className="flex items-center gap-2"><span className="flex items-center gap-1">
         <IconButton size="xs" label="Previous period" icon={<ChevronLeft aria-hidden className={dsIcon.md} />} onClick={() => onRange(shiftRange(range, -1))} />

@@ -371,7 +371,7 @@ it("keeps the Runs heading available on keyboard retry and leaves subsequent foc
   assert.ok(host.querySelector('[aria-label="Search runs"]'));
 });
 
-it.each(["stay in results", "move outside"] as const)("preserves focus when retained Analytics runs arrive after Retry: %s", async mode => {
+it.each(["stay in results", "move outside", "focus temporary toolbar"] as const)("preserves focus when retained Analytics runs arrive after Retry: %s", async mode => {
   const selected = selection();
   const first = Promise.withResolvers<typeof selected>();
   const second = Promise.withResolvers<typeof selected>();
@@ -390,7 +390,9 @@ it.each(["stay in results", "move outside"] as const)("preserves focus when reta
   const region = host.querySelector('[aria-label="Analytics results"]');
   assert.ok(region);
   assert.equal(document.activeElement === region, true);
-  if (mode === "move outside") outside.focus();
+  const destination = mode === "focus temporary toolbar" ? host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]')! : outside;
+  if (mode !== "stay in results") destination.focus();
+  assert.equal(document.activeElement === (mode === "stay in results" ? region : destination), true);
   await act(async () => second.resolve(selected));
   assert.equal(document.activeElement === (mode === "move outside" ? outside : region), true);
   assert.ok(region.matches('section[tabindex="-1"].ds-focus'));
