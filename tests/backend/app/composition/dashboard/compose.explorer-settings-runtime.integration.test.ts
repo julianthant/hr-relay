@@ -210,7 +210,9 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
 
   it("releases the health worker witness when shutdown cancels profile admission", async () => {
     const clock = manualClock(new Date("2026-08-28T12:00:00.000Z"));
-    const profile = await createProfileFixture(clock);
+    const world = createDashboardPortTestWorld(() => {}, () => {});
+    cleanups.push(world.cleanup);
+    const profile = await world.createProfileFixture(clock);
     const held = join(profile.workspace, "worker-held");
     const release = join(profile.workspace, "worker-release");
     const preload = `
@@ -234,7 +236,10 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     ]);
     const runtime = await composeDashboardRuntime({ lifetimeLock: profile.lifetime, ...profile.dashboardInput,
       isolation: rebuildRuntimeIsolation, backendPortOverride: 0, env: {}, clock, repoRoot: profile.workspace });
-    cleanups.push(() => runtime.stop());
+    world.cleanups.push(async () => {
+      await runtime.stop();
+      assert.ok(existsSync(release));
+    });
     const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${String(runtime.port)}` });
     await client.editableSettings();
     await vi.waitFor(() => assert.ok(existsSync(held)), { timeout: scaledMs(10_000) });
@@ -246,9 +251,9 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
       if (String(path).includes("stopped-store-") && String(path).endsWith(".lock")) writeFileSync(release, "");
       return original(path, flags, mode);
     });
-    await runtime.stop();
-    assert.ok(existsSync(release));
-    assert.equal(sent.mock.calls.length, 0);
+    await world.cleanup();
+    assert.deepEqual(sent.mock.calls.map(([message]) => message), [{ kind: "cancel" }]);
+    assert.equal(worker.exitCode, 0);
     assert.ok(closed.mock.calls.some(([child]) => child === worker));
     assert.equal(worker.signalCode, null);
   });

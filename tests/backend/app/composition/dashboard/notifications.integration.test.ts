@@ -46,7 +46,8 @@ it.each(["proved", "unproved"])("stops after an unused prepared worker exits wit
     await vi.advanceTimersByTimeAsync(45_000);
     expect(owned).toHaveBeenCalledOnce();
     const child = owned.mock.calls[0][0];
-    await once(child, "message");
+    expect((await once(child, "message"))[0]).toEqual({ kind: "request-admission" });
+    expect((await once(child, "message"))[0]).toMatchObject({ kind: "ready" });
     const unproved = new Error("runtime-lifetime-child-close-unproved");
     if (proof === "unproved") closed.mockImplementationOnce(() => { throw unproved; });
     expect(child.kill("SIGKILL")).toBe(true);
@@ -105,7 +106,8 @@ it("keeps the failure of an exited prepared worker when publication starts befor
   try {
     await observe("prepare");
     const child = owned.mock.calls[0][0];
-    await once(child, "message");
+    expect((await once(child, "message"))[0]).toEqual({ kind: "request-admission" });
+    expect((await once(child, "message"))[0]).toMatchObject({ kind: "ready" });
     expect(child.kill("SIGKILL")).toBe(true);
     await expect(write.mock.results[0].value).rejects.toThrow("witness-write-outcome-unknown");
     await expect(observe()).rejects.toThrow("witness-write-outcome-unknown");

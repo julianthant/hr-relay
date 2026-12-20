@@ -24,14 +24,14 @@ function traceHealthWorker(lifetime: Awaited<ReturnType<typeof createBoundProfil
   return vi.spyOn(lifetime, "share").mockImplementation(child => {
     if (!child.spawnargs.some(arg => arg.endsWith("witness-write-worker.ts"))) return share(child);
     mark("fork");
-    child.once("message", (message: unknown) => {
+    child.on("message", (message: unknown) => {
       if (typeof message === "object" && message !== null && "kind" in message && message.kind === "ready") mark("ready");
     });
     child.once("close", () => mark("close"));
     const transfer = share(child);
     child.send = new Proxy(child.send.bind(child), {
       apply(send, receiver: typeof child, args: Parameters<typeof child.send>) {
-        mark("send");
+        if (Array.isArray(args[0])) mark("send");
         return send.apply(receiver, args);
       },
     });
