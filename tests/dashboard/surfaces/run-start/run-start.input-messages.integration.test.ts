@@ -42,6 +42,17 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     assert.match(dialog.text(), /Parsed input/u);
     assert.match(dialog.text(), /Lee, Jordan, x, x/u);
     assert.doesNotMatch(dialog.text(), RAW);
+    const box = dialog.typedInput();
+    assert.equal(box.getAttribute("aria-invalid"), "true");
+    assert.equal(document.getElementById(box.getAttribute("aria-describedby") ?? "")?.textContent, "Match needs DOB or SSN; both cannot be x.");
+    const search = document.querySelector<HTMLInputElement>('input[type="radio"][value="search"]');
+    assert.ok(search);
+    await act(async () => search.click());
+    await dialog.type("Example, Person");
+    assert.match(dialog.text(), /Parsed input1 run/u);
+    assert.equal(box.getAttribute("aria-invalid"), null);
+    assert.equal(box.getAttribute("aria-describedby"), null);
+    assert.equal(dialog.disabled("Next"), false);
   });
 
   it("says what Match expects when an entry has too few parts", async () => {
@@ -51,23 +62,38 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     assert.match(dialog.text(), /Use Last, First, DOB, SSN; separate people with semicolons\./u);
   });
 
-  it("reads \"abc\" in Separations as \"Kuali ID must contain digits.\" with its row", async () => {
+  it("associates the Kuali document format with the Separations editor until correction", async () => {
     const dialog = await open("separations");
-    await dialog.type("abc");
-    assert.match(dialog.text(), /Kuali ID must contain digits\./u);
+    await dialog.type("abc; 12; 123456789");
     assert.match(dialog.text(), /Parsed input/u);
     assert.doesNotMatch(dialog.text(), RAW);
+    const box = dialog.typedInput();
+    const notice = document.getElementById(box.getAttribute("aria-describedby") ?? "");
+    assert.equal(notice?.textContent, "Enter a Kuali document number (three to eight digits, the number printed at the top of the separation request).");
+    assert.equal(box.getAttribute("aria-invalid"), "true");
+    assert.equal(dialog.disabled("Next"), true);
+    await dialog.type("4502");
+    assert.equal(box.getAttribute("aria-invalid"), null);
+    assert.equal(box.getAttribute("aria-describedby"), null);
+    assert.equal(notice?.isConnected, false);
+    assert.equal(dialog.disabled("Next"), false);
   });
 
-  it("starts Work-Study's Effective date on the dashboard day and reads \"abc\" as the approved sentence", async () => {
+  it("starts Work-Study on the dashboard day and explains rejected employee IDs", async () => {
     const dialog = await open("work-study");
     const date = document.body.querySelector<HTMLInputElement>('input[aria-label="Effective date"]');
     assert.ok(date);
     assert.match(date.value, /^\d{2}\/\d{2}\/\d{4}$/u);
     assert.doesNotMatch(dialog.text(), /Choose a valid effective date/u);
-    await dialog.type("abc");
-    assert.match(dialog.text(), /Employee IDs must contain at least five digits\./u);
-    assert.doesNotMatch(dialog.text(), RAW);
+    const box = dialog.typedInput();
+    for (const invalid of ["abc", "10000", "100000", "1000000", "11000001", "100000001"]) {
+      await dialog.type(invalid);
+      assert.equal(box.getAttribute("aria-invalid"), "true");
+      const notice = document.getElementById(box.getAttribute("aria-describedby") ?? "");
+      assert.equal(notice?.textContent, "Enter an employee ID (eight digits beginning 10).");
+      assert.equal(dialog.disabled("Next"), true);
+      assert.doesNotMatch(dialog.text(), RAW);
+    }
   });
 
   it("shows the semicolon separator by example in Person Lookup", async () => {
@@ -112,6 +138,25 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
 
 describe("Separations and Work-Study entries", () => {
   const parsedRows = () => [...document.querySelectorAll('[aria-label="Parsed input"] .font-mono')];
+
+  it("marks only the invalid Work-Study entry and clears the editor error on removal", async () => {
+    const dialog = await open("work-study");
+    await dialog.type("10000001, 10000; 10000002\n10000001");
+    assert.deepEqual(parsedRows().map(row => row.classList.contains("text-ui-danger")), [false, true, false, false]);
+    assert.equal(dialog.disabled("Next"), true);
+    await dialog.press("Remove 10000");
+    const box = dialog.typedInput();
+    assert.equal(document.activeElement, box);
+    assert.equal(box.getAttribute("aria-invalid"), null);
+    assert.equal(box.getAttribute("aria-describedby"), null);
+    assert.deepEqual(parsedRows().map(row => row.textContent), ["10000001", "10000002"]);
+    assert.equal(dialog.disabled("Next"), false);
+    await dialog.type("1000000");
+    await dialog.type("10000001");
+    assert.equal(box.getAttribute("aria-invalid"), null);
+    assert.equal(box.getAttribute("aria-describedby"), null);
+    assert.equal(dialog.disabled("Next"), false);
+  });
 
   it("drops a repeated Separations ID as Person Lookup does", async () => {
     const dialog = await open("separations");
