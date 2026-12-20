@@ -7,7 +7,7 @@ import { readDuoKeys, changeDuoKey, beginDuoReenrol, readDuoReenrol, showDuoReen
 import { signUp, assertOnboardingAbort, readOnboarding, showOnboardingBrowser, reopenOnboardingBrowser, openOnboardingPortal, startOnboardingDuo, confirmOnboardingDuo, cancelOnboardingDuo, completeOnboarding, cancelOnboarding } from "./session-sign-up.js";
 import { recoverOnboarding } from "./session-recovery.js";
 import { reconcileDuoReenrolCommits } from "./session-duo-commit.js";
-import { signIn, resumeSignedInProfile, changePassword, changeUsername, changeDetails } from "./session-login.js";
+import { signIn, openInstallationPerson, resumeSignedInProfile, changePassword, changeUsername, changeDetails } from "./session-login.js";
 import { accountOf } from "./session-authority.js";
 import { logOut, confirmPendingLogoutLogin, authorizeLogoutContinuation, resumeLogout, deleteLoggedOutAccount, logoutOperations } from "./session-logout.js";
 import { prepareCurrentStorage, readCurrentAuthority, revalidateAuthority } from "./session-snapshot.js";
@@ -97,7 +97,7 @@ export function createProfileSession(input: Parameters<typeof createSessionConte
     recoverOnboarding: recoverOnboarding.bind(null, ctx),
     reconcileDuoReenrolCommits: reconcileDuoReenrolCommits.bind(null, ctx),
     signIn: signIn.bind(null, ctx),
-    resumeSignedInProfile: resumeSignedInProfile.bind(null, ctx),
+    openInstallationPerson: openInstallationPerson.bind(null, ctx), resumeSignedInProfile: resumeSignedInProfile.bind(null, ctx),
     changePassword: changePassword.bind(null, ctx),
     changeUsername: changeUsername.bind(null, ctx),
     account: accountOf.bind(null, ctx),

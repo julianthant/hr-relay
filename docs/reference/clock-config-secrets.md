@@ -1205,7 +1205,7 @@ Source snapshot removal, isolated binding/login-copy database close, authenticat
 The signed-out profile state reports `signUpRequired` for an empty installation. Sign-up creates a
 private draft and publishes the person only after both Duo methods and Finish are proved.
 It also reports `logoutIncomplete` while a registered profile is cancelling or a logout operation is
-unfinished. Log in continues that logout; sign-up names this next step. An existing installation opens
+unfinished, and Relay does not open the person at start until it settles. Log in continues that logout; sign-up names this next step. An existing installation opens
 Log in from a sign-up URL unless the operator chooses Sign up from the login page.
 
 The confirmed `POST /api/v1/profile/delete-account` command requires the confirmation's

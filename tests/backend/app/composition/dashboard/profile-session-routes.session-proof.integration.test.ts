@@ -55,9 +55,14 @@ it("completes authenticated onboarding without sending a host cookie", async () 
       }
       return reply;
     } });
-    assert.deepEqual(await fresh.readProfileSession(), { state: "signed-out", signUpRequired: false });
+    const unsigned = await fresh.readProfileSession();
+    assert.ok(unsigned.state === "active" && unsigned.epoch === epoch);
     assert.deepEqual(await fresh.resumeProfile(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
-    await assert.rejects(fresh.bootstrap());
+    await fresh.bootstrap();
+    const refusedHeaders: Record<string, string>[] = [{ "x-relay-session": "active.foreign" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }];
+    for (const headers of refusedHeaders) {
+      assert.equal((await fetch(`${origin}/api/v1/bootstrap`, { headers })).status, 401, JSON.stringify(headers));
+    }
     const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
     assert.equal((await fresh.signInProfile({ ...login, password: "incorrect-fixture-password" })).state, "refused");
     assert.equal((await fresh.signInProfile(login)).state, "active");
@@ -167,8 +172,16 @@ it.each(["logout", "login before settlement", "login after settlement", "login d
     assert.equal(settlement.mock.calls.length, settlementsBeforeLogin);
     assert.equal(fixture.machine.readProfileRegistry().activeProfileId, null);
     const stranger = createDashboardClient({ baseUrl: origin });
-    assert.equal((await stranger.readProfileSession()).state, "signed-out");
-    assert.deepEqual(await stranger.logOutProfile(), { state: "refused", code: "PROFILE_SESSION_STALE" });
+    const foreign = createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("x-relay-session", "active.foreign");
+      return fetch(url, { ...init, headers });
+    } });
+    for (const client of [stranger, foreign]) {
+      assert.equal((await client.readProfileSession()).state, "signed-out");
+      assert.deepEqual(await client.logOutProfile(), { state: "refused", code: "PROFILE_SESSION_STALE" });
+      assert.deepEqual(await client.deleteProfileAccount(confirmation), { state: "refused", code: "PROFILE_SESSION_STALE" });
+    }
     const reloaded = load();
     assert.equal((await reloaded.readProfileSession()).state, "cancelling");
     const details = { firstName: "", lastName: "", email: "fixture@ucsd.edu", password: "disposable-fixture-password" };

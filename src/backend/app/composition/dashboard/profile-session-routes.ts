@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { join } from "node:path";
 import { DashboardEnvironmentSchema } from "../../../../models/dashboard/environment.js";
-import { PublicProfileStateSchema } from "../../../../models/profiles/public-profile.js";
+import { multiplePeopleRefusal, PublicProfileStateSchema, type PublicProfileState } from "../../../../models/profiles/public-profile.js";
 import { appendEmergencyFault } from "../../../logs/emergency-faults.js";
 import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
 import { startDashboardHttpServer, type DashboardHttpListener } from "../../../transports/http/http-server.js";
@@ -16,8 +16,8 @@ import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/start
 import { registerProfileAccountRoutes } from "./profile-account-routes.js";
 import { docsDemoRefuses, type DashboardComposeInput } from "./runtime-contracts.js";
 import { composeApplicationStop } from "./shutdown-custody.js";
-import { applicationEnvironment, openProfileRuntime, profileContext, type ProfileContext } from "./profile-context.js";
-import { activeMount, profileAdmission } from "./profile-activation.js";
+import { applicationEnvironment, openProfileRuntime, profileContext, type ProfileContext, type Selection } from "./profile-context.js";
+import { activeMount, profileAdmission, startupOpening } from "./profile-activation.js";
 import { registerSignIn, logoutHandler, transitionGuard } from "./profile-sign-in-routes.js";
 import { registerOnboarding } from "./profile-onboarding-routes.js";
 
@@ -49,45 +49,65 @@ function profileIngress(ctx: ProfileContext) {
 }
 
 function signedOut(ctx: ProfileContext, request: Request) {
-  const { machine, profileRuntime, verifiedResumeBinding } = ctx;
-  const resumeState = (registry: ReturnType<typeof machine.readProfileRegistry>) =>
-    verifiedResumeBinding(request, registry) === undefined ? {} : { resumable: true };
-  const registry = machine.readProfileRegistry();
-  return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: registry.profiles.length === 0,
-    ...resumeState(registry),
-    ...(registry.profiles.some(row => row.lifecycle === "cancelling") || profileRuntime.storage.session.logoutOperations().some(operation => operation.phase !== "complete")) && { logoutIncomplete: true } });
+  const { machine, profileRuntime, uncredentialed, verifiedResumeBinding } = ctx;
+  const registry = machine.readProfileRegistry(), signUpRequired = registry.profiles.length === 0;
+  const resumable = verifiedResumeBinding(request, registry) !== undefined;
+  const logoutIncomplete = registry.profiles.some(row => row.lifecycle === "cancelling")
+    || profileRuntime.storage.session.logoutOperations().some(operation => operation.phase !== "complete");
+  return { opens: !signUpRequired && uncredentialed(request) && !resumable && !logoutIncomplete,
+    state: PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired, ...(resumable && { resumable }), ...(logoutIncomplete && { logoutIncomplete }) }) };
 }
 
-function stateReader(ctx: ProfileContext, waitThrough: ReturnType<typeof transitionGuard>) {
-  const { machine, sessions, profileRuntime, carries, current, activeState, verifiedResumeBinding } = ctx;
+async function unmountedReply(ctx: ProfileContext, c: Context, openAtStart: ReturnType<typeof startupOpening>): Promise<Response | "opened"> {
+  const { machine, sessions, profileRuntime, carries } = ctx, { onboardingSelection: draft, pending } = sessions, request = c.req.raw;
+  if (draft !== undefined && carries(request, draft.sessionId, "draft")) {
+    return c.json(profileRuntime.storage.session.readOnboarding(draft.token, draft.operationId));
+  }
+  if (pending !== undefined && carries(request, pending.sessionId)) {
+    const busyCounts = profileRuntime.logout.busyCounts(pending.profileId);
+    return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: pending.operationId, busyCounts }));
+  }
+  const severalPeople = multiplePeopleRefusal(machine.readProfileRegistry().profiles);
+  if (severalPeople !== undefined) return c.json(PublicProfileStateSchema.parse(severalPeople));
+  const { opens, state } = signedOut(ctx, request);
+  const opened = opens ? await openAtStart() : "signed-out";
+  if (opened === "opened") return opened;
+  return opened === "signed-out" ? c.json(state) : c.json(opened.body, opened.status);
+}
+
+function mountedState(ctx: ProfileContext, request: Request, mounted: Selection): PublicProfileState {
+  const { machine, profileRuntime, carries, uncredentialed, current, activeState, verifiedResumeBinding } = ctx;
+  if (!carries(request, mounted.sessionId)) {
+    const resumable = verifiedResumeBinding(request) !== undefined;
+    if (resumable || !uncredentialed(request)) {
+      profileRuntime.storage.assertCurrent(mounted.token);
+      return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...(resumable && { resumable }) });
+    }
+    const severalPeople = multiplePeopleRefusal(machine.readProfileRegistry().profiles);
+    if (severalPeople !== undefined) return PublicProfileStateSchema.parse(severalPeople);
+  }
+  const active = current(request);
+  return PublicProfileStateSchema.parse(activeState(active.profileId, active.epoch));
+}
+
+function stateReader(ctx: ProfileContext, waitThrough: ReturnType<typeof transitionGuard>, openAtStart: ReturnType<typeof startupOpening>) {
+  const { machine, sessions, uncredentialed, issue } = ctx;
   const readState = async (c: Context): Promise<Response> => {
+    const request = c.req.raw, mounted = sessions.selection;
     c.header("cache-control", "no-store");
-    waitThrough(c.req.raw, "read");
-    if (sessions.selection === undefined && sessions.onboardingSelection !== undefined && carries(c.req.raw, sessions.onboardingSelection.sessionId, "draft")) {
-      return c.json(profileRuntime.storage.session.readOnboarding(sessions.onboardingSelection.token, sessions.onboardingSelection.operationId));
+    waitThrough(request, "read");
+    if (mounted === undefined) {
+      const reply = await unmountedReply(ctx, c, openAtStart);
+      return reply === "opened" ? readState(c) : reply;
     }
-    if (sessions.selection === undefined && sessions.pending !== undefined && carries(c.req.raw, sessions.pending.sessionId)) {
-      const busyCounts = profileRuntime.logout.busyCounts(sessions.pending.profileId);
-      return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: sessions.pending.operationId, busyCounts }));
-    }
-    const resumeState = (registry: ReturnType<typeof machine.readProfileRegistry>) =>
-      verifiedResumeBinding(c.req.raw, registry) === undefined ? {} : { resumable: true };
-    if (sessions.selection === undefined) return c.json(signedOut(ctx, c.req.raw));
-    const mounted = sessions.selection;
-    const state = await machine.machine.withDashboardRegistryProof(() => {
-      if (sessions.transitioning || sessions.selection !== mounted) return undefined;
-      if (!carries(c.req.raw, mounted.sessionId)) {
-        profileRuntime.storage.assertCurrent(mounted.token);
-        return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...resumeState(machine.readProfileRegistry()) });
-      }
-      const active = current(c.req.raw);
-      return PublicProfileStateSchema.parse(activeState(active.profileId, active.epoch));
-    });
-    waitThrough(c.req.raw, "read");
+    const state = await machine.machine.withDashboardRegistryProof(() =>
+      sessions.transitioning || sessions.selection !== mounted ? undefined : mountedState(ctx, request, mounted));
+    waitThrough(request, "read");
     if (state === undefined || sessions.transitioning || sessions.selection !== mounted) {
       if (sessions.selection !== undefined) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       return readState(c);
     }
+    if (state.state === "active" && uncredentialed(request)) issue(c, mounted);
     return c.json(state);
   };
   return readState;
@@ -105,7 +125,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   app.onError((error, c) => { const failure = publicFailure(error); return c.json(failure.body, failure.status); });
   app.use("/api/v1/profile/*", profileIngress(ctx));
   const waitThrough = transitionGuard(ctx);
-  const readState = stateReader(ctx, waitThrough);
+  const mountActive = activeMount(ctx);
+  const readState = stateReader(ctx, waitThrough, startupOpening(ctx, mountActive));
   app.get("/api/v1/profile/state", c => readState(c));
   app.get("/api/v1/environment", c => { c.header("Cache-Control", "no-store"); return c.json(DashboardEnvironmentSchema.parse({ kind: "installed", profile: runtimeProfile })); });
   app.use("/api/v1/profile/sign-in", operatorMutationIngressGuard);
@@ -116,7 +137,6 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   app.use("/api/v1/profile/onboarding/*", operatorMutationIngressGuard);
   app.use("/api/v1/profile/account/*", operatorMutationIngressGuard);
   app.use("/api/v1/profile/duo/reenrol/*", operatorMutationIngressGuard);
-  const mountActive = activeMount(ctx);
   const endSession = logoutHandler(ctx, waitThrough);
   registerSignIn(app, ctx, waitThrough, { admitProfile: profileAdmission(ctx, mountActive), endSession });
   registerOnboarding(app, ctx, mountActive);

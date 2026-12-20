@@ -39,6 +39,10 @@ export const ProfileRegistryDocumentSchema = z.strictObject({
 });
 export type ProfileRegistryDocument = z.infer<typeof ProfileRegistryDocumentSchema>;
 
+export function readyPeople(profiles: readonly ProfileRegistryRow[]): readonly ProfileRegistryRow[] {
+  return profiles.filter(row => row.lifecycle === "ready" && row.registration.onboardingCompletion !== undefined);
+}
+
 const ProfileSelectionChangeReasonSchema = z.enum([
   "profile-activated", "profile-sign-in-refused", "profile-logout-requested", "profile-logout-continuation",
   "profile-registry-published", "profile-incomplete-reclassified", "profile-authority-restored", "profile-startup-held",

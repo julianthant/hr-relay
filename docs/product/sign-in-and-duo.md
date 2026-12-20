@@ -1,13 +1,14 @@
 # Sign-in and Duo
 
-The two sign-ins Relay has, and how Fast Duo answers Duo prompts without a phone.
+How Relay opens, how it signs in to university systems, and how Fast Duo answers Duo prompts without a phone.
 
-## Two sign-ins
+## One sign-in
 
-I sign in to Relay with a Relay email and password, which opens my database. Relay stores a
-verifier for that password, not the password.
+Relay opens my workspace when it starts, without asking for an email or password. My operating
+system login is the only gate. If more than one person is set up in the installation, Relay refuses
+to open and says how many.
 
-Relay then signs in to the university systems as me, through single sign-on and Duo. It uses my
+Relay signs in to the university systems as me, through single sign-on and Duo. It uses my
 own account, so it can do only what I can already do.
 
 ## The problem Fast Duo solves

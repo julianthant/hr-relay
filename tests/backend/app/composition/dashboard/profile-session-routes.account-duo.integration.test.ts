@@ -44,9 +44,9 @@ it("admits Account and Duo mutations before parsing their request bodies", async
       assert.equal(plain.status, 415, path);
       assert.equal(WireErrorSchema.parse(await plain.json()).code, "OPERATOR_MUTATION_MEDIA_TYPE_REFUSED", path);
     }
-    const unsigned = await fetch(`${base}/api/v1/profile/duo/reenrol/begin`, { method: "POST",
-      headers: { origin: base, "content-type": "application/json" }, body: "{" });
-    assert.deepEqual([unsigned.status, await unsigned.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
+    const foreign = await fetch(`${base}/api/v1/profile/duo/reenrol/begin`, { method: "POST",
+      headers: { origin: base, "content-type": "application/json", "x-relay-session": "active.foreign" }, body: "{" });
+    assert.deepEqual([foreign.status, await foreign.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
   });
 });
 
