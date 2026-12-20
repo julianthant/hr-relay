@@ -160,7 +160,10 @@ function prepareHealthWrite({ database, signal }: HealthInput, closures: Set<unk
   const ready = Promise.withResolvers<void>();
   let unusedClosed = false;
   const result = database.dashboard.writeNotificationHealth(records.promise, controller.signal, () => { unusedClosed = true; }, ready.resolve)
-    .catch((error: unknown) => { rememberUnprovedSourceClosure(closures, error); return { error }; }).finally(retain);
+    .catch((error: unknown) => {
+      rememberUnprovedSourceClosure(closures, error);
+      return { error };
+    }).finally(retain);
   async function stopIdle() {
     controller.abort(cancelled);
     const outcome = await result;
