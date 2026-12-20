@@ -16,7 +16,7 @@ import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../src/
 import { ASSISTANT_FAILURES, AssistantHistoryResultSchema, AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantHistoryOperation, type AssistantM1Request } from "../../../../src/models/dashboard/assistant.js";
 import { StorageHealthConcernSchema } from "../../../../src/rules/notifications/notification-triggers.js";
 import { healthyRuntimePreflightRunners } from "../../fixtures/preflight-seams.js";
-import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../admission-fixture.js";
+import { createBoundProfileFixture } from "../admission-fixture.js";
 import { chatGptFixture } from "../chatgpt-account-fixtures.js";
 import type { HoldDependency } from "../interleaving-harness.js";
 import { exactHttpFaultLoopDelay } from "./http-route-harness.js";
@@ -107,7 +107,7 @@ async function serveAssistant(owner: ServedAssistantOwner, options: FixtureOptio
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
   owner.runtime = runtime;
   copyWorkspaceInputs(f.workspace);
-  const active = runtime.storage.session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("selected fixture required");
   const context = runtime.storage.selectedContext(active.token);

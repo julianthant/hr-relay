@@ -6,7 +6,7 @@ import { DuoReenrolStateSchema, type DeleteProfileAccountRequest } from "../../.
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { healthyDashboardPreflightReport } from "../../support/fixtures/preflight-seams.js";
 
-const activationHeaders = { "x-relay-session": "fixture-session", "x-relay-resume": "fixture-proof" };
+const activationHeaders = { "x-relay-session": "fixture-session" };
 
 it("keeps real profile responses and fixed failures distinct without retry or token projection", async () => {
   const requests: { path: string; origin: unknown; body: unknown }[] = [];
@@ -14,9 +14,10 @@ it("keeps real profile responses and fixed failures distinct without retry or to
     requests.push({ path: new URL(url).pathname, origin: new Headers(init?.headers).get("origin"), body: init?.body });
     return Response.json({ state: "error", code: "RUNTIME_CUSTODY_UNCERTAIN" }, { status: 500 });
   } });
-  assert.deepEqual(await client.logOutProfile(), { state: "error", code: "RUNTIME_CUSTODY_UNCERTAIN" });
+  const confirmation = { confirmed: true as const, expectedProfileId: "00000000-0000-4000-8000-000000000001", expectedEpoch: 1 };
+  assert.deepEqual(await client.deleteProfileAccount(confirmation), { state: "error", code: "RUNTIME_CUSTODY_UNCERTAIN" });
   assert.equal(requests.length, 1);
-  assert.deepEqual(requests[0], { path: "/api/v1/profile/logout", origin: "http://127.0.0.1:5174", body: "{}" });
+  assert.deepEqual(requests[0], { path: "/api/v1/profile/delete-account", origin: "http://127.0.0.1:5174", body: JSON.stringify(confirmation) });
 });
 
 it("preserves first-run report and unavailable results through the shared completion parser", async () => {
@@ -102,24 +103,14 @@ it("requires explicit confirmation for account deletion and carries empty-machin
   assert.deepEqual(calls, [{ path: "/api/v1/profile/delete-account", body: request }]);
 });
 
-it("posts a password and a username change to their routes and returns the served result, including a refused body", async () => {
-  const seen: { path: string; body: unknown }[] = [];
-  const results = [{ state: "changed" }, { state: "refused", code: "PROFILE_USERNAME_TAKEN" }];
-  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async (url, init) => {
-    seen.push({ path: new URL(url).pathname, body: init?.body });
-    return Response.json(results[seen.length - 1], { status: 200 });
-  } });
-  assert.deepEqual(await client.changeProfilePassword({ currentPassword: "a", newPassword: "b" }), { state: "changed" });
-  assert.deepEqual(await client.changeProfileUsername({ currentPassword: "a", newUsername: "x@ucsd.edu" }), { state: "refused", code: "PROFILE_USERNAME_TAKEN" });
-  assert.deepEqual(seen, [
-    { path: "/api/v1/profile/account/password", body: JSON.stringify({ currentPassword: "a", newPassword: "b" }) },
-    { path: "/api/v1/profile/account/username", body: JSON.stringify({ currentPassword: "a", newUsername: "x@ucsd.edu" }) },
-  ]);
+it("omits signup, local login and credential changes", () => {
+  const client = createDashboardClient({ baseUrl: "http://fixture.test" });
+  for (const removed of ["signUpProfile", "signInProfile", "resumeProfile", "logOutProfile", "changeProfilePassword", "changeProfileUsername"]) assert.equal(removed in client, false);
 });
 
 it("posts a details change and returns the served account or the refusal", async () => {
   const seen: { path: string; body: unknown }[] = [];
-  const account = { name: "Sam Rivera", initials: "SR", timekeeper: "Sam Rivera", timekeeperInitials: "SR", lastSignedInAt: "2026-11-01T10:00:00Z" };
+  const account = { name: "Sam Rivera", initials: "SR", timekeeper: "Sam Rivera", timekeeperInitials: "SR" };
   const results = [{ state: "changed", account }, { state: "refused", code: "PROFILE_INITIALS_REFUSED" }];
   const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async (url, init) => {
     seen.push({ path: new URL(url).pathname, body: init?.body });
@@ -208,7 +199,7 @@ it("binds a served re-enrolment to the requested operation and the selected prof
   const served = (operation: string, profile: string) => DuoReenrolStateSchema.parse({ state: "duo-reenrol", operationId: operation, profileId: profile, step: "duo",
     methods: { key: idle }, browser: { state: "checking", generation: 0 } });
   const responses: unknown[] = [];
-  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:3938", fetchImpl: async url => Response.json(responses.shift(), { headers: url.endsWith("/sign-in") ? activationHeaders : {} }) });
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:3938", fetchImpl: async url => Response.json(responses.shift(), { headers: url.endsWith("/state") ? activationHeaders : {} }) });
   const mismatch = async (call: () => Promise<unknown>) => {
     await assert.rejects(call, (error: unknown) => {
       assert.ok(error instanceof DashboardClientError);
@@ -219,7 +210,7 @@ it("binds a served re-enrolment to the requested operation and the selected prof
   responses.push(served(otherOperation, profileId));
   await mismatch(() => client.readProfileDuoReenrol({ operationId }));
   responses.push({ state: "active", profileId, epoch: 2, duoState: "ready" });
-  const signedIn = await client.signInProfile({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+  const signedIn = await client.readProfileSession();
   assert.equal(signedIn.state, "active");
   for (const call of [
     () => client.readProfileDuoReenrol({ operationId }),
@@ -269,7 +260,7 @@ it("binds a completed re-enrolment to the selected profile", async () => {
   const operationId = "00000000-0000-4000-8000-000000000001";
   const profileId = "00000000-0000-4000-8000-000000000003", otherProfile = "00000000-0000-4000-8000-000000000004";
   const responses: unknown[] = [];
-  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:3938", fetchImpl: async url => Response.json(responses.shift(), { headers: url.endsWith("/sign-in") ? activationHeaders : {} }) });
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:3938", fetchImpl: async url => Response.json(responses.shift(), { headers: url.endsWith("/state") ? activationHeaders : {} }) });
   const mismatch = async (call: () => Promise<unknown>) => {
     await assert.rejects(call, (error: unknown) => {
       assert.ok(error instanceof DashboardClientError);
@@ -280,7 +271,7 @@ it("binds a completed re-enrolment to the selected profile", async () => {
     });
   };
   responses.push({ state: "active", profileId, epoch: 2, duoState: "ready" });
-  const signedIn = await client.signInProfile({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+  const signedIn = await client.readProfileSession();
   assert.equal(signedIn.state, "active");
   for (const call of [
     () => client.cancelProfileDuoReenrol({ operationId }),

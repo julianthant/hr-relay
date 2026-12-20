@@ -1,9 +1,10 @@
 import { inspectStoppedStore, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
+import * as processRoot from "../../../../src/backend/storage/admission/process-root.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { addPendingShutdownBackup, createShutdownBackupLaunch, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { acquireLifetimeLockAfterShutdownBackup, completePendingShutdownBackup, SHUTDOWN_BACKUP_WAIT_MS } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
@@ -116,8 +117,10 @@ it("round-trips, removes and refuses a malformed pending shutdown-backup record"
     assert.deepEqual(readdirSync(join(workspace, rebuildRuntimeIsolation.stateRoot)), []);
     writeFileSync(file, '{"people":["not-a-uuid"]}');
     assert.throws(() => readPendingShutdownBackup(workspace));
+    assert.throws(() => hasPendingShutdownBackup(workspace));
     writeFileSync(file, '{"people":[]}');
     assert.throws(() => readPendingShutdownBackup(workspace));
+    assert.throws(() => hasPendingShutdownBackup(workspace));
   } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
 
@@ -255,4 +258,35 @@ it("a starting dashboard never swallows an unproved source closure from the back
   const g = pending([A], undefined, closure);
   await assert.rejects(completePendingShutdownBackup({ ...g.deps, warn: g.warn }), closure);
   assert.deepEqual(g.calls.warned, []);
+});
+
+it.each(["directory", "dangling link", "invalid parent"])("refuses pending backup evidence with a %s", problem => {
+  const workspace = mkdtempSync(join(tmpdir(), "pending-backup-"));
+  const root = join(workspace, rebuildRuntimeIsolation.stateRoot);
+  const file = join(root, "shutdown-backup.pending.json");
+  try {
+    mkdirSync(root, { recursive: true });
+    if (problem === "directory") mkdirSync(file);
+    else if (problem === "dangling link") symlinkSync(join(root, "missing"), file);
+    else {
+      rmSync(root, { recursive: true });
+      writeFileSync(root, "invalid parent");
+    }
+    assert.throws(() => readPendingShutdownBackup(workspace));
+    assert.throws(() => hasPendingShutdownBackup(workspace));
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
+
+it("propagates denied pending backup inspection", () => {
+  const workspace = mkdtempSync(join(tmpdir(), "pending-backup-"));
+  const failure = Object.assign(new Error("Pending backup inspection denied"), { code: "EACCES" });
+  writePendingShutdownBackup(workspace, [A]);
+  const inspect = vi.spyOn(processRoot, "lstatMaybe").mockImplementation(() => { throw failure; });
+  try {
+    assert.throws(() => readPendingShutdownBackup(workspace), error => error === failure);
+    assert.throws(() => hasPendingShutdownBackup(workspace), error => error === failure);
+  } finally {
+    inspect.mockRestore();
+    rmSync(workspace, { recursive: true, force: true });
+  }
 });

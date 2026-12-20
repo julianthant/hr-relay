@@ -69,8 +69,8 @@ describe("native settings domain invariants", () => {
     }
   });
 
-  it("accepts the replacement login after the account password change", async () => {
-    const { profile } = await fixture();
+  it("opens the same workspace without changing university credentials", async () => {
+    const { profile, store } = await fixture();
     const { machine } = profile;
     const openSession = () => {
       const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot,
@@ -79,19 +79,13 @@ describe("native settings domain invariants", () => {
       return session;
     };
     const session = openSession();
-    const active = session.resumeSignedInProfile({ at: "2026-10-01T12:02:00.000Z" });
+    const before = store.read();
+    const active = session.openInstallationPerson({ at: "2026-10-01T12:02:00.000Z" });
     assert.equal(active.state, "active");
-    const newPassword = "replacement-fixture-password";
-    const changed = session.changePassword(active.token, { currentPassword: "disposable-fixture-password", newPassword, at: "2026-10-01T12:03:00.000Z" });
-    assert.equal(changed.state, "changed");
-
-    const freshSession = openSession();
-    const refused = freshSession.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-01T12:04:00.000Z" });
-    assert.equal(refused.state, "refused");
-    assert.equal(refused.code, "PROFILE_SIGN_IN_REFUSED");
-    const signedIn = freshSession.signIn({ email: "fixture@ucsd.edu", password: newPassword, at: "2026-10-01T12:05:00.000Z" });
-    assert.equal(signedIn.state, "active");
-    assert.equal(signedIn.profileId, active.profileId);
+    const reopened = openSession().openInstallationPerson({ at: "2026-10-01T12:05:00.000Z" });
+    assert.equal(reopened.state, "active");
+    assert.equal(reopened.profileId, active.profileId);
+    assert.deepEqual(store.read(), before);
   });
 
   it("still applies protected Settings writes for the SharePoint roster URL", async () => {

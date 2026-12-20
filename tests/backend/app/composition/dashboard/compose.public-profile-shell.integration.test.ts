@@ -1,3 +1,5 @@
+import { composeDashboardApplication, historicalDraft } from "../../../../support/helpers/backend/public-profile-shell.js";
+import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { assertRuntimeLifetimeHeld, runtimeLifetimeLock } from "../../../../support/helpers/backend/runtime-lifetime.js";
 import { request as httpRequest } from "node:http";
 import { randomBytes, createHash, generateKeyPairSync, randomUUID } from "node:crypto";
@@ -16,12 +18,12 @@ import * as debugEvents from "../../../../../src/backend/logs/debug-events.js";
 
 vi.mock("../../../../../src/backend/transports/http/http-server.js", { spy: true });
 vi.mock("../../../../../src/backend/app/composition/profile-runtime.js", { spy: true });
-import { composeDashboardApplication, composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { publicProfileShellFixture as fixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
+import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import { publicProfileShellFixture as fixture, readyPublicSignUp, seedHistoricalPerson } from "../../../../support/helpers/backend/public-profile-shell.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
-import { ProfileVerifierDocumentSchema, SignUpOperationSchema } from "../../../../../src/models/profiles/profile.js";
+import { SignUpOperationSchema } from "../../../../../src/models/profiles/profile.js";
 import type { DraftDuoCapability, ProfileOnboardingDuoProvider } from "../../../../../src/backend/profiles/onboarding-duo.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
@@ -37,7 +39,7 @@ it("leaves the machine boot spool untouched when the profile spool is corrupt an
   const clock = manualClock(systemClock.now());
   const openProfile = () => {
     const runtime = profileStorage.composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
-    const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+    const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     assert.equal(active.state, "active");
     return { runtime, token: active.token };
   };
@@ -101,9 +103,7 @@ for (const scenario of [{ action: "complete", withCause: true, unknownFirst: tru
     try {
       const beginSignup = async () => {
         if (!scenario.unknownFirst) return readyPublicSignUp(base);
-        const signup = await post("sign-up", { firstName: "Held", lastName: "Fixture", email: "held-fixture@ucsd.edu", password: "disposable-held-fixture",
-          ucpathUsername: "held-fixture@ucsd.edu", ucpathPassword: "disposable-held-fixture" });
-        return { draft: PublicProfileStateSchema.parse(await signup.json()), credential: signup.headers.get("x-relay-session") ?? undefined };
+        return historicalDraft(base, "held-fixture@ucsd.edu");
       };
       const { draft, credential } = await beginSignup();
       assert.ok(credential); assert.equal(draft.state, "onboarding"); if (draft.state !== "onboarding") throw new Error("draft required");
@@ -186,7 +186,7 @@ for (const closeFails of [false, true]) it(`preserves startup recovery failure a
   }
 });
 
-it("serves public profile state without minting a selected profile, actor or authority database", async () => {
+it("guards workspace opening and account requests on the public profile shell", async () => {
   const f = await fixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
@@ -195,9 +195,8 @@ it("serves public profile state without minting a selected profile, actor or aut
       backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
       frontendProbe: () => Promise.resolve({ state: "owned" as const }) });
     const base = `http://127.0.0.1:${String(runtime.port)}`;
-    const response = await fetch(`${base}/api/v1/profile/state`);
-    assert.deepEqual(PublicProfileStateSchema.parse(await response.json()), { state: "signed-out", signUpRequired: true });
-    assert.equal(response.headers.get("x-relay-session"), null);
+    assert.equal((await fetch(`${base}/api/v1/bootstrap`)).status, 401);
+    assert.equal(f.machine.readProfileRegistry().activeProfileId, null);
     const proxyHost = `localhost:${String(rebuildRuntimeIsolation.frontendPort)}`;
     const proxyRequest = (path: string, host: string, body?: string) => new Promise<{ status: number | undefined; body: unknown }>((resolve, reject) => {
       const request = httpRequest(`${base}${path}`, { method: body === undefined ? "GET" : "POST",
@@ -209,9 +208,7 @@ it("serves public profile state without minting a selected profile, actor or aut
       });
       request.on("error", reject); request.end(body);
     });
-    const proxyState = await proxyRequest("/api/v1/profile/state", proxyHost);
-    assert.equal(proxyState.status, 200); assert.deepEqual(proxyState.body, { state: "signed-out", signUpRequired: true });
-    const invalidProfile = await proxyRequest("/api/v1/profile/sign-up", proxyHost, "{}");
+    const invalidProfile = await proxyRequest("/api/v1/profile/delete-account", proxyHost, "{}");
     assert.equal(invalidProfile.status, 400); assert.deepEqual(invalidProfile.body, { state: "error", code: "SCHEMA_INVALID" });
     const foreignHost = `localhost:${String(rebuildRuntimeIsolation.frontendPort + 1)}`;
     assert.equal((await proxyRequest("/api/v1/profile/state", foreignHost)).status, 403);
@@ -223,31 +220,35 @@ it("serves public profile state without minting a selected profile, actor or aut
       { origin: "http://foreign.invalid", "content-type": "application/json" },
       { origin: base, "content-type": "text/plain" },
     ]) {
-      const denied = await fetch(`${base}/api/v1/profile/sign-up`, { method: "POST", headers, body: "not a credential envelope" });
+      const denied = await fetch(`${base}/api/v1/profile/delete-account`, { method: "POST", headers, body: "not a credential envelope" });
       assert.ok(denied.status === 403 || denied.status === 415);
       assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
     }
+    const proxyState = await proxyRequest("/api/v1/profile/state", proxyHost);
+    assert.equal(proxyState.status, 200);
+    assert.equal(PublicProfileStateSchema.parse(proxyState.body).state, "active");
+    assert.equal(f.machine.readProfileRegistry().profiles.length, 1);
   } finally { await runtime?.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
 });
 
 it("records unknown profile failure name, code and source frames without message values and stops cleanly", async () => {
   const f = await fixture();
   const actual = await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/profile-runtime.js");
+  await seedHistoricalPerson(f.machine, { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
   const sensitive = "disposable-private-value fixture@fixture-mail.example.org";
   const error = Object.assign(new TypeError(sensitive), { code: "SYNTHETIC_PROFILE_FAILURE" });
   error.stack = `TypeError: ${sensitive}\n    at login (/repo/src/backend/profiles/profile-session.ts:454:3)\n    at ${sensitive}\n    at private (/private/${sensitive}:1:2)`;
   error.cause = error;
   const spy = vi.spyOn(profileStorage, "composeProfileRuntime").mockImplementation(input => {
     const current = actual.composeProfileRuntime(input);
-    return { ...current, storage: { ...current.storage, session: { ...current.storage.session, signIn() { throw error; } } } };
+    return { ...current, storage: { ...current.storage, session: { ...current.storage.session, openInstallationPerson() { throw error; } } } };
   });
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
     app = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation,
       repoRoot: f.root, backendPortOverride: 0, frontendPortOverride: 0, env: {} });
     const base = `http://127.0.0.1:${app.port}`;
-    const response = await fetch(`${base}/api/v1/profile/sign-in`, { method: "POST", headers: { origin: base, "content-type": "application/json" },
-      body: JSON.stringify({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" }) });
+    const response = await fetch(`${base}/api/v1/profile/state`);
     assert.equal(response.status, 500);
     assert.deepEqual(await response.json(), { state: "error", code: "INTERNAL_FAILURE" });
     const log = readFileSync(join(f.machine.stateRoot, "logs", "boot.jsonl"), "utf8");
@@ -259,7 +260,7 @@ it("records unknown profile failure name, code and source frames without message
   } finally { spy.mockRestore(); await app?.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
 });
 
-it("uses a real verifier and selected session credential, rejects foreign browser captures and performs canonical logout with an open subscription", async () => {
+it("rejects foreign browser captures and rotates the session on restart with an open subscription", async () => {
   const temporary = mkdtempSync(join(realpathSync(tmpdir()), "public-profile-temp-alias-"));
   const priorEnvironment = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
   using _environment = { [Symbol.dispose]() {
@@ -303,17 +304,13 @@ it("uses a real verifier and selected session credential, rejects foreign browse
     const base = `http://127.0.0.1:${String(runtime.port)}`;
     const post = (path: string, body: unknown, credential?: string) => fetch(`${base}${path}`, { method: "POST",
       headers: { origin: base, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
-    const signup = await post("/api/v1/profile/sign-up", { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password",
-      ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" });
-    const draft = PublicProfileStateSchema.parse(await signup.json()); assert.equal(draft.state, "onboarding");
-    if (draft.state !== "onboarding") throw new Error("fixture actual signup draft required");
+    const { draft, credential: draftCredential } = historicalDraft(base);
     assert.equal(draft.methods.key.state, "idle");
-    const draftCredential = signup.headers.get("x-relay-session"); assert.ok(draftCredential);
-    assert.equal(signup.headers.has("set-cookie"), false); assert.match(draftCredential, /^draft\.[a-f0-9]{64}$/u);
+    assert.match(draftCredential, /^draft\.[a-f0-9]{64}$/u);
     assert.equal((await fetch(`${base}/api/v1/bootstrap`, { headers: { "x-relay-session": draftCredential } })).status, 401);
     assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
     assert.equal(f.machine.readProfileRegistry().activeProfileId, null);
-    assert.equal(ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json"), "utf8"))).profiles.length, 0);
+    assert.equal(existsSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json")), false);
     assert.equal((await post("/api/v1/profile/onboarding/complete", { operationId: draft.operationId }, draftCredential)).status, 409);
     assert.equal((await post("/api/v1/profile/onboarding/duo/start", { operationId: randomUUID(), method: "key" }, draftCredential)).status, 409);
     assert.equal((await post("/api/v1/profile/onboarding/duo/start", { operationId: draft.operationId, method: "key" }, "relay-profile-onboarding=foreign")).status, 409);
@@ -341,7 +338,7 @@ it("uses a real verifier and selected session credential, rejects foreign browse
     const bootstrap = await fetch(`${base}/api/v1/bootstrap`, { headers: { "x-relay-session": credential, origin: base } });
     assert.equal(bootstrap.status, 200);
     assert.equal(FrontendBootstrapWireSchema.parse(await bootstrap.json()).actor.label, "Fixture Operator");
-    assert.equal((await fetch(`${base}/api/v1/bootstrap`)).status, 200);
+    assert.equal((await fetch(`${base}/api/v1/bootstrap`)).status, 401);
     for (const path of ["/api/v1/bootstrap", "/events", "/artifacts/foreign"]) {
       assert.equal((await fetch(`${base}${path}`, { headers: { "x-relay-session": "relay-profile-session=foreign" } })).status, 401);
     }
@@ -356,17 +353,20 @@ it("uses a real verifier and selected session credential, rejects foreign browse
     assert.equal(events.status, 200);
     const eventReader = events.body?.getReader(); assert.ok(eventReader);
     assert.equal((await eventReader.read()).done, false);
-    const logout = PublicProfileStateSchema.parse(await (await post("/api/v1/profile/logout", {}, credential)).json());
-    assert.deepEqual(logout, { state: "signed-out", signUpRequired: false });
+    await runtime.stop();
+    runtime = undefined;
     try { await eventReader.cancel(); }
     catch (error) { assert.ok(error instanceof Error); assert.match(error.message, /terminated|aborted|closed/u); }
-    assert.equal(f.machine.readProfileRegistry().activeProfileId, null);
-    assert.equal(f.machine.readProfileRegistry().profiles.find(row => row.profileId === active.profileId)?.credentialState, "saved");
+    const reopened = acquireEntrypointAdmission(f.root, "exclusive", f.lifetime);
+    runtime = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: reopened, isolation: rebuildRuntimeIsolation, repoRoot: f.root,
+      backendPortOverride: Number(new URL(base).port), frontendPortOverride: 0, onboardingDuo, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+    assert.equal(reopened.readProfileRegistry().activeProfileId, active.profileId);
+    assert.equal(reopened.readProfileRegistry().profiles.find(row => row.profileId === active.profileId)?.credentialState, "saved");
     assert.deepEqual(credentialPaths.map(path => createHash("sha256").update(readFileSync(path)).digest("hex")), retainedCredentials);
     assert.equal((await fetch(`${base}/api/v1/bootstrap`, { headers: { "x-relay-session": credential } })).status, 401);
-    const login = await post("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+    const login = await fetch(`${base}/api/v1/profile/state`);
     const restored = PublicProfileStateSchema.parse(await login.json()); assert.equal(restored.state, "active");
-    assert.ok(login.headers.get("x-relay-session") !== credential);
+    assert.ok(login.headers.get("x-relay-session") && login.headers.get("x-relay-session") !== credential);
     assert.equal((await fetch(`${base}/api/v1/bootstrap`, { headers: { "x-relay-session": credential } })).status, 401);
   } finally {
     await runtime?.stop();
@@ -385,7 +385,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
     const profile = composeProfile(input);
     return { ...profile, storage: { ...profile.storage,
       selectedContext(token) { context = profile.storage.selectedContext(token); return context; }, async prepareSelectedContext(token) { context = await profile.storage.prepareSelectedContext(token); return context; },
-      session: { ...profile.storage.session, logOut(token, request) {
+      settlement: { ...profile.storage.settlement, beginErasure(token, request) {
         assert.ok(context);
         const { stateRoot, profileBinding } = context.admission;
         const reader = openDashboardLogReader(stateRoot, profileBinding, 500);
@@ -393,7 +393,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
           committedSettlements = reader.page({ after: 0, limit: 500 }).filter(({ payload }) =>
             payload.kind === "debug" && payload.event.category === "sse" && payload.event.phase === "settled").length;
         } finally { reader.close(); }
-        return profile.storage.session.logOut(token, request);
+        return profile.storage.settlement.beginErasure(token, request);
       } },
     } };
   });
@@ -436,15 +436,22 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
       const reader = response.body?.getReader(); assert.ok(reader); readers.push(reader);
       assert.equal((await reader.read()).done, false);
     }
-    logout = fetch(`${base}/api/v1/profile/logout`, { method: "POST", headers: { "x-relay-session": credential, origin: base, "content-type": "application/json" }, body: "{}" });
+    mkdirSync(join(f.root, ".tracker", "control", "profile-control-upgrades", `${randomUUID()}.${profileBinding.profileId}.authority`), { recursive: true, mode: 0o700 });
+    logout = fetch(`${base}/api/v1/profile/delete-account`, { method: "POST", headers: { "x-relay-session": credential, origin: base, "content-type": "application/json" },
+      body: JSON.stringify({ confirmed: true, expectedProfileId: profileBinding.profileId, expectedEpoch: epoch }) });
     await drained.promise;
     assert.deepEqual(finalDiagnostics, [epoch, epoch]);
     assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch);
     const reconnect = await subscribe(); assert.equal(reconnect.status, 401);
     assert.deepEqual(await reconnect.json(), { state: "refused", code: "PROFILE_SESSION_STALE" });
     release.resolve();
-    const result = await logout; assert.equal(result.status, 200);
-    assert.deepEqual(await result.json(), { state: "signed-out", signUpRequired: false });
+    const result = await logout;
+    assert.equal(result.status, 409);
+    assert.deepEqual(await result.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+    const replay = await fetch(`${base}/api/v1/profile/delete-account`, { method: "POST", headers: { "x-relay-session": credential, origin: base, "content-type": "application/json" },
+      body: JSON.stringify({ confirmed: true, expectedProfileId: profileBinding.profileId, expectedEpoch: epoch }) });
+    assert.equal(replay.status, 409);
+    assert.deepEqual(await replay.json(), { state: "refused", code: "PROFILE_SESSION_STALE" });
     assert.equal(committedSettlements, 2);
     assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch + 1);
     const after = await subscribe(); assert.equal(after.status, 401);
@@ -466,21 +473,18 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
   }
 });
 
-it("aborts an unpublished pre-enrollment draft through erasure before accepting changed Details", async () => {
+async function cancelAndReplaceDraft(started: boolean) {
   const f = await fixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   try {
     runtime = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation, repoRoot: f.root,
-      backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+      backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
     const base = `http://127.0.0.1:${String(runtime.port)}`;
     const post = (path: string, body: unknown, credential?: string) => fetch(`${base}${path}`, { method: "POST",
       headers: { origin: base, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
-    const signup = await post("/api/v1/profile/sign-up", { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password",
-      ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" });
-    const draft = PublicProfileStateSchema.parse(await signup.json());
-    if (draft.state !== "onboarding") throw new Error("fixture unpublished draft required");
-    const credential = signup.headers.get("x-relay-session"); assert.ok(credential);
+    const { draft, credential } = historicalDraft(base);
     assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
+    if (started) assert.equal((await post("/api/v1/profile/onboarding/duo/start", { operationId: draft.operationId, method: "key" }, credential)).status, 200);
     const cancelled = await post("/api/v1/profile/onboarding/cancel", { operationId: draft.operationId }, credential);
     assert.equal(cancelled.status, 200); assert.deepEqual(PublicProfileStateSchema.parse(await cancelled.json()), { state: "signed-out" });
     assert.equal(f.machine.readProfileRegistry().profiles.length, 0); assert.equal(f.machine.readProfileRegistry().activeProfileId, null);
@@ -489,15 +493,16 @@ it("aborts an unpublished pre-enrollment draft through erasure before accepting 
     assert.equal(existsSync(join(f.machine.stateRoot, "machine", "erasures", `${draft.profileId}.json`)), false);
     assert.equal(existsSync(join(f.machine.stateRoot, "profiles", draft.profileId)), false);
     assert.equal((await fetch(`${base}/api/v1/bootstrap`, { headers: { "x-relay-session": credential } })).status, 401);
-    const replacement = PublicProfileStateSchema.parse(await (await post("/api/v1/profile/sign-up", {
-      firstName: "Changed", lastName: "Details", email: "changed@ucsd.edu", password: "new-disposable-fixture-password",
-      ucpathUsername: "changed@ucsd.edu", ucpathPassword: "new-disposable-fixture-password" })).json());
-    assert.equal(replacement.state, "onboarding");
-    if (replacement.state !== "onboarding") throw new Error("fixture replacement draft required");
-    assert.notEqual(replacement.profileId, draft.profileId); assert.notEqual(replacement.operationId, draft.operationId);
-    assert.equal(f.machine.readProfileRegistry().profiles.length, 0);
+    const replacement = PublicProfileStateSchema.parse(await (await fetch(base + "/api/v1/profile/state")).json());
+    assert.ok(replacement.state === "active" && replacement.duoState === "not-set-up");
+    assert.notEqual(replacement.profileId, draft.profileId);
+    assert.equal(f.machine.readProfileRegistry().profiles.length, 1);
+    assert.deepEqual(f.machine.machine.readProfileOperations(), []);
   } finally { await runtime?.stop(); f.machine.release(); rmSync(f.root, { recursive: true, force: true }); }
-});
+}
+
+it("aborts an unpublished partially enrolled draft through erasure before opening a blank workspace", () => cancelAndReplaceDraft(true));
+it("erases a draft without a Relay login before opening a blank workspace", () => cancelAndReplaceDraft(false));
 
 for (const scenario of ["idle-tab", "in-flight", "ordinary-500"] as const) it(`cleanly stops the public shell after ${scenario} while awaiting admitted cleanup`, async () => {
   const f = await fixture(), entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();

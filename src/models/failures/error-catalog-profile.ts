@@ -50,8 +50,8 @@ export const PROFILE_ERRORS = Object.freeze({
     "Initials must be 1 to 8 letters A to Z.",
     EmptyParametersSchema,
   ),
-  PROFILE_SIGN_IN_REFUSED: catalogEntry(
-    "That email and password did not match a profile on this computer.",
+  PROFILE_SETUP_REFUSED: catalogEntry(
+    "Check the setup information and try again.",
     EmptyParametersSchema,
   ),
   PROFILE_CREDENTIAL_CONVERSION_REQUIRED: catalogEntry(
@@ -62,55 +62,32 @@ export const PROFILE_ERRORS = Object.freeze({
     "More than one person is set up in this installation. Relay opens for only one.",
     EmptyParametersSchema,
   ),
-  PROFILE_OTHER_EMAIL: catalogEntry(
-    "This email already has a profile here. Log in to continue.",
-    EmptyParametersSchema,
-  ),
-  PROFILE_ACCOUNT_DELETION_REFUSED: catalogEntry("Account deletion did not finish. Restart Relay to settle it.", EmptyParametersSchema),
+  PROFILE_ALREADY_SET_UP: catalogEntry("Relay is already set up.", EmptyParametersSchema),
+  PROFILE_ACCOUNT_DELETION_REFUSED: catalogEntry("Data erasure did not finish. Restart Relay to settle it.", EmptyParametersSchema),
   PROFILE_LOGOUT_BLOCKED: catalogEntry(
-    "Log out waits until this profile’s work can stop.",
+    "Relay is waiting for work to stop.",
     EmptyParametersSchema,
   ),
-  PROFILE_LOGOUT_INCOMPLETE: catalogEntry("A log out did not finish. Log in to that profile to finish it.", EmptyParametersSchema),
+  PROFILE_LOGOUT_INCOMPLETE: catalogEntry("Restart Relay to finish stopping work.", EmptyParametersSchema),
   PROFILE_STARTUP_CONVERSION_REFUSED: catalogEntry("This profile’s startup conversion did not finish. Restart Relay.", EmptyParametersSchema),
   PROFILE_CONNECTION_FAILED: catalogEntry("Could not connect to Relay. Check that it is running.", EmptyParametersSchema),
   PROFILE_AUTHORITY_UNAVAILABLE: catalogEntry("The profile is unavailable.", EmptyParametersSchema),
-  PROFILE_SESSION_LOG_UNAVAILABLE: catalogEntry("The sign-in change could not be recorded, so it did not finish.", EmptyParametersSchema),
+  PROFILE_SESSION_LOG_UNAVAILABLE: catalogEntry("The session change could not be recorded, so it did not finish.", EmptyParametersSchema),
   PROFILE_AUTHORITY_CHANGED: catalogEntry("The profile changed. Reload it before continuing.", EmptyParametersSchema),
   PROFILE_RUNTIME_START_FAILED: catalogEntry(
-    "You are signed in, but the dashboard did not open. Restart Relay.",
+    "The dashboard did not open. Restart Relay.",
     EmptyParametersSchema,
   ),
   PROFILE_SESSION_STALE: catalogEntry(
-    "This sign-in is no longer active. Sign in again.",
+    "This session is no longer active. Reload Relay.",
     EmptyParametersSchema,
   ),
   PROFILE_LOGOUT_INVENTORY_BLOCKED: catalogEntry(
     "Saved work sign-in was removed, but a backup still has a copy.",
     EmptyParametersSchema,
   ),
-  PROFILE_CURRENT_PASSWORD_REFUSED: catalogEntry(
-    "The current password was not accepted. Nothing was changed.",
-    EmptyParametersSchema,
-  ),
-  PROFILE_USERNAME_TAKEN: catalogEntry(
-    "Another profile on this computer already uses that email. Nothing was changed.",
-    EmptyParametersSchema,
-  ),
-  PROFILE_USERNAME_REFUSED: catalogEntry(
-    "Enter a different @ucsd.edu email with no spaces. Nothing was changed.",
-    EmptyParametersSchema,
-  ),
   PROFILE_DETAILS_CHANGE_UNKNOWN: catalogEntry(
     "Save unconfirmed. Check the saved value. Leave it if right.",
-    EmptyParametersSchema,
-  ),
-  PROFILE_LOGIN_CHANGE_UNKNOWN: catalogEntry(
-    "Your sign-in change may not have saved. Try the new login, then old.",
-    EmptyParametersSchema,
-  ),
-  PROFILE_LOGIN_CHANGE_BUSY: catalogEntry(
-    "Another save was running, so your sign-in was not changed. Try again.",
     EmptyParametersSchema,
   ),
   PROFILE_DUO_REENROL_OPEN: catalogEntry(
@@ -130,12 +107,8 @@ export const PROFILE_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   PROFILE_FLAT_STORE_MIGRATION_FAILED: catalogEntry("The old backup could not be verified. Startup stopped; data is kept.", EmptyParametersSchema),
-  PROFILE_SIGN_UP_OTHER_SIGNED_IN: catalogEntry(
-    "Another profile is signed in. Log it out first.",
-    EmptyParametersSchema,
-  ),
   PROFILE_TRANSITION_BLOCKED: catalogEntry(
-    "Sign in waits until the other profile logs out.",
+    "Wait for Relay to finish the current operation.",
     EmptyParametersSchema,
   ),
   PROFILE_RESTORE_BROWSER_CUSTODY_UNPROVED: catalogEntry(

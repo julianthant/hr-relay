@@ -1,8 +1,8 @@
 # Onboarding in operator requests
 
-Read an unqualified request about onboarding as Relay profile creation and sign-in, including
-Duo setup and Finish.
+Use *onboarding* for getting the operator ready to work. The dashboard opens directly.
+The operator saves university credentials and sets up a Duo security key in Settings → Account
+when a workflow requires university access.
 
-The operator uses onboarding for getting a new Relay user into the dashboard. Keep requests about
-the HR hire workflow scoped to that workflow and call it the Onboarding workflow.
+Call the HR hire process the Onboarding workflow.
 [Terminology and source owners](../reference/terminology.md).

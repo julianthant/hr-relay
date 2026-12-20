@@ -44,7 +44,7 @@ it("serves only the genuine token-owned profile and refuses its later missing ca
   let restarted: ReturnType<typeof acquireEntrypointAdmission> | undefined;
   let dashboardStopped = false;
   try {
-    const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+    const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
     assert.equal(active.state, "active");
     if (active.state !== "active") throw new Error("actual profile sign-in required");
     assert.equal(existsSync(join(profile.machine.stateRoot, "state.db")), false);
