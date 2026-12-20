@@ -93,11 +93,11 @@ type HealthRecords = readonly z.input<typeof NotificationHealthSchema>[];
 
 export function bindDashboard(session: SessionReader<"admission" | "assertOpen" | "database" | "openMode" | "changeKey" | "activityReadConnection" | "queueReadConnection" | "runSummaryConnection">) {
   return {
-    async writeNotificationHealth(records: HealthRecords | Promise<HealthRecords>, signal?: AbortSignal, onUnusedClosed?: () => void) {
+    async writeNotificationHealth(records: HealthRecords | Promise<HealthRecords>, signal?: AbortSignal, onUnusedClosed?: () => void, onReady?: () => void) {
       const owner = session();
       owner.assertOpen();
       if (owner.openMode !== "read-write" || owner.database.isTransaction || Array.isArray(records) && records.length === 0) throw new Error("health-write-scope-invalid");
-      const generation = await submitWitnessWrite(owner.admission, records, undefined, { signal, onUnusedClosed });
+      const generation = await submitWitnessWrite(owner.admission, records, undefined, { signal, onUnusedClosed, onReady });
       return { generation, key: owner.changeKey() };
     },
     checkQueueDaySources: (day: string, previous?: number | QueueDayObservation) => checkQueueDaySources(session().queueReadConnection, day, previous),
