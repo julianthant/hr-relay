@@ -134,6 +134,7 @@ it("does not resume an unrelated gate from another step's confirmed receipt", as
   await h.resume();
   const stopped = database.authority.runs.get(runId);
   assert.ok(stopped?.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed");
+  assert.ok(typeof stopped.lifecycle.errorSummary === "string");
   assert.match(stopped.lifecycle.errorSummary, /cannot resume across transaction/u);
   assert.deepEqual(world.events, before);
   assert.equal(database.authority.writeIntents.listByRun(runId).length, 1);
@@ -194,6 +195,7 @@ it("refuses stale checkpoint eligibility after confirming a draft and approving 
   await h.resume();
   const stopped = database.authority.runs.get(runId);
   assert.ok(stopped?.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed", JSON.stringify(stopped?.lifecycle));
+  assert.ok(typeof stopped.lifecycle.errorSummary === "string");
   assert.match(stopped.lifecycle.errorSummary, /stale|freshness/iu);
   assert.deepEqual(world.events, before);
   assert.equal(database.authority.writeIntents.listByRun(runId).length, 1);
