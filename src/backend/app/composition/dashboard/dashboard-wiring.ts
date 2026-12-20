@@ -60,7 +60,8 @@ function initialReads(ctx: Startup) {
   const { samples, projection, workerMembers, queueFacts, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports, clock, stateRoot,
     appVersion, setHash, binding: admission.profileBinding, readLanes, timeline: foldOnlyTimeline(history.authority.timelineEvents),
     snapshotWorkers: () => workerState.snapshotWorkers(), startupPending: id => workerState.startupPending(id) });
-  return { subscriptionAccount, assistantAccess, ocrAccount, history, reader, activity, activityPopulation, reports, readActivityDocument, samples, projection, workerMembers, queueFacts, notificationReads, workerState };
+  return { subscriptionAccount, assistantAccess, ocrAccount, history, reader, activity, activityPopulation, reports, readActivityDocument,
+    samples, projection, workerMembers, queueFacts, notificationReads, workerState };
 }
 
 type Reads = Startup & ReturnType<typeof initialReads>;

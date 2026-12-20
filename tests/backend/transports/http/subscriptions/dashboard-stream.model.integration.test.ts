@@ -39,7 +39,9 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
     bindRunDetailReadLane(detail, lanes, runDetailLane);
     const read = vi.fn((id: string, signal: AbortSignal) => readRunPanel(detail, id, signal));
     const dayRead = vi.spyOn(projection, "requestDashboardDay");
-    const hub = createDashboardStreamHub({ projection, modelStream: { ...lanes, panel: (id, body, signal) => pushedRunPanel(detail, id, body, signal) }, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+    const hub = createDashboardStreamHub({ projection,
+      modelStream: { ...lanes, panel: (id, body, signal) => pushedRunPanel(detail, id, body, signal) },
+      backfillGaps: { detected: () => assert.fail("unexpected gap") },
       runPanels: { read, describeRefusal: failureStatus } });
     try {
       const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
@@ -65,7 +67,11 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
       assert.equal(read.mock.calls.length, 0);
       assert.equal(connection.pending, 0);
     } finally { hub.close(); }
-  } finally { peer.close(); await lanes.close(); await f.dispose(); }
+  } finally {
+    peer.close();
+    await lanes.close();
+    await f.dispose();
+  }
 });
 
 it("holds a rebuild until live, resets the generation and fails pending demand on degradation", async () => {
@@ -79,7 +85,14 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
   const live: ModelFrame = { state: "live", seq: 0, acknowledged: 0, views: [], removed: [] };
   emit(live);
   const hub = createDashboardStreamHub({ projection: world.projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
-    modelStream: { model: readModel, onModelFrame(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; } } });
+    modelStream: {
+      model: readModel,
+      onModelFrame(listener) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    },
+  });
   try {
     const connection = await hub.connect({ day: DAY });
     const day = world.projection.buildLaneDay(DAY);
@@ -106,6 +119,9 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
     emit({ state: "degraded" });
     await assert.rejects(waiting, DashboardReadModelError);
     assert.equal(hub.subscriberCount(), 0);
-  } finally { hub.close(); await world.dispose(); }
+  } finally {
+    hub.close();
+    await world.dispose();
+  }
   assert.equal(listeners.size, 0);
 });

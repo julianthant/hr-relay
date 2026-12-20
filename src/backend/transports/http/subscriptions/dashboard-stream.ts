@@ -77,7 +77,6 @@ export class DashboardStreamHub {
   #disposePublications?: () => void;
   readonly #model?: ReturnType<typeof subscribeModelStream>;
   #sourcesDisposed = false;
-
   constructor(deps: DashboardStreamHubDeps) {
     this.#projection = deps.projection;
     this.#replay = new StreamReplay(z.number().int().positive().parse(deps.retention ?? 256));
@@ -218,7 +217,11 @@ export class DashboardStreamHub {
       { projection: this.#projection, change: unstampedChange, diagnostics: this.#diagnostics });
     return Object.freeze({
       initial: Object.freeze(initial),
-      next: async () => { const value = await read(); check?.(); return value; },
+      next: async () => {
+        const value = await read();
+        check?.();
+        return value;
+      },
       get pending(): number { return subscriber.pending; },
       close: (): void => { this.#closeSubscriber(subscriber); },
     });
