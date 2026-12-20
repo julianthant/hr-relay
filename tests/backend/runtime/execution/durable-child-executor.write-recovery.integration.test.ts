@@ -512,6 +512,19 @@ it("rechecks a lost receipt against the approved child without another admission
       writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId,
       bindingProofDigest: intent.bindingProofDigest }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } };
   assert.equal(f.execution.kernel.execute(command).state, "applied");
+  const verifier = f.execution.childRuns.verifyRetainedChild?.bind(f.execution.childRuns);
+  assert.ok(verifier);
+  const before = [...f.driver.events];
+  f.execution.childRuns.verifyRetainedChild = (context, evidence) => verifier({ ...context,
+    scope: { ...context.scope, input: { emplId: WRITE_FIXTURE_EID, text: "other record", mode: "ok" } } }, evidence);
+  const held = await f.execution.execute(f.run, world.SIGNAL);
+  assert.ok(held.run?.lifecycle.state === "parked-write", JSON.stringify(held.run?.lifecycle));
+  assert.deepEqual(f.driver.events, before);
+  const retained = f.database.authority.writeIntents.get(intent.writeIntentId);
+  assert.ok(retained?.status === "parked" && retained.recheck === undefined && retained.currentAttemptId === intent.currentAttemptId);
+  f.execution.childRuns.verifyRetainedChild = verifier;
+  const next = { ...command, commandId: randomUUID(), target: { ...command.target, expectedVersion: held.run.version } };
+  assert.equal(f.execution.kernel.execute(next).state, "applied");
   f.driver.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
   const done = await f.execution.execute(f.run, world.SIGNAL);
   assert.ok(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome === "done", JSON.stringify(done.run?.lifecycle));

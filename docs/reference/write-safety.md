@@ -319,8 +319,10 @@ It uses only records available before the fence and evaluates branches from thos
 An earlier transaction needs this run's committed proof for the same step and permanent key.
 A completed child needs the original manifest, ordered membership and terminal evidence.
 The worker verifies the child plan without admitting children. It never runs an earlier task
-or submission to fill a gap. Only a confirmed settlement lets later steps continue under
-their usual admission checks.
+or submission to fill a gap. If a prerequisite fails verification, the same worker releases
+the checked request and parks the original attempt for a fresh operator decision.
+After confirmation, an operator gate may reuse the settled write only when the gate or
+its dependent resume step requires it. Later steps keep their usual admission checks.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 

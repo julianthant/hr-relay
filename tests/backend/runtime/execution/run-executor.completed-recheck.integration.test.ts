@@ -39,8 +39,10 @@ it.each(["present", "absent", "foreign", "unknown"] as const)("rechecks a later 
   assert.equal(kernel.execute(resolutionCommand("recheck-write", target, {})).state, "applied");
   assert.equal(kernel.execute(resolutionCommand("recheck-write", target, {})).state, "conflict");
   const restarted = harness.restart();
-  world.probeResults.push(verdict === "present" ? { state: "present", proof: { transactionId: "T998877" } }
-    : verdict === "absent" ? submitAbsent : verdict === "foreign" ? absent : { state: "unknown", reason: "offline", observedAt: WRITE_FIXTURE_NOW });
+  world.probeResults.push({
+    present: { state: "present", proof: { transactionId: "T998877" } }, absent: submitAbsent, foreign: absent,
+    unknown: { state: "unknown", reason: "offline", observedAt: WRITE_FIXTURE_NOW },
+  }[verdict]);
   const offset = world.events.length;
   await restarted.resume();
   const resumed = restarted.database.authority.runs.get(runId);
@@ -48,6 +50,7 @@ it.each(["present", "absent", "foreign", "unknown"] as const)("rechecks a later 
   assert.deepEqual(world.events.slice(offset).filter(event => /probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
   if (verdict !== "present") {
     assert.ok(resumed?.lifecycle.state === "parked-write" && settled?.status === "parked" && settled.recheck === undefined);
+    if (verdict === "absent") assert.equal(settled.authorityReason.code, "inline-recovery-absent");
     assert.equal(settled.currentAttemptId, intent.currentAttemptId);
     assert.equal(settled.generation, intent.generation);
     return;
@@ -72,6 +75,9 @@ it("returns an unproved draft to the original hold and accepts a new check after
   assert.ok(original?.status === "parked" && original.recheck === undefined && original.currentAttemptId === intent.currentAttemptId);
   assert.deepEqual(world.events, before);
   assert.equal(kernel.execute(stale).state, "conflict");
+  const foreign = request(held.version);
+  assert.equal(kernel.execute({ ...foreign, target: { ...foreign.target, writeAttemptId: randomUUID() } }).state, "rejected");
+  assert.deepEqual(harness.database.authority.writeIntents.get(intent.writeIntentId), original);
   eid = WRITE_FIXTURE_EID;
   assert.equal(kernel.execute(request(held.version)).state, "applied");
   world.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
@@ -80,8 +86,8 @@ it("returns an unproved draft to the original hold and accepts a new check after
   assert.deepEqual(world.events.slice(before.length).filter(event => /probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
 });
 
-it.each([true, false])("requires the next approval after confirming a draft when approved is %s", async approved => {
-  const { descriptor, commit } = phasedWriteFixture(true);
+async function confirmedDraft(review: true | "unrelated", approved: boolean) {
+  const { descriptor, commit } = phasedWriteFixture(review);
   const h = await roundTrip(descriptor, undefined, descriptor, commit);
   const { database, world, kernel } = h;
   const runId = WRITE_FIXTURE_RUN_ID;
@@ -105,6 +111,22 @@ it.each([true, false])("requires the next approval after confirming a draft when
   assert.equal(answer("other").state, "rejected");
   assert.equal(world.events.filter(e => e.startsWith("commit-click:")).length, 1);
   assert.equal(answer("approval").state, "applied");
+  return { h, database, world, runId };
+}
+
+it("does not resume an unrelated gate from another step's confirmed receipt", async () => {
+  const { h, database, world, runId } = await confirmedDraft("unrelated", true);
+  const before = [...world.events];
+  await h.resume();
+  const stopped = database.authority.runs.get(runId);
+  assert.ok(stopped?.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed");
+  assert.match(stopped.lifecycle.errorSummary, /cannot resume across transaction/u);
+  assert.deepEqual(world.events, before);
+  assert.equal(database.authority.writeIntents.listByRun(runId).length, 1);
+});
+
+it.each([true, false])("requires the next approval after confirming a draft when approved is %s", async approved => {
+  const { h, database, world, runId } = await confirmedDraft(true, approved);
   const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
   world.probeResults.push({ ...absent, evidence: { ...absent.evidence,
     idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${WRITE_FIXTURE_EID}|fixture-submit`) } });

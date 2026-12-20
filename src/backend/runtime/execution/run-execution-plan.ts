@@ -222,8 +222,11 @@ function planNode(p: Planning, node: RuntimeFlowNode, index: number) {
 
 function requireReadOnlyRecheck(p: Planning) {
   if (p.recheck === undefined) return;
-  if (p.startAt === undefined || p.plan.get(p.startAt)?.mode !== "execute" || p.patchedInserts.length > 0) {
+  if (p.startAt === undefined || p.recheck.active && p.plan.get(p.startAt)?.mode !== "execute" || p.patchedInserts.length > 0) {
     throw new RunContinuationRefusedError("recheck-target-not-active");
+  }
+  if (p.recheck.confirmedNodes?.some(id => p.plan.get(id)?.mode !== "replay")) {
+    throw new RunContinuationRefusedError("recheck-confirmed-prerequisite-unavailable");
   }
   requireRetainedAncestors(p);
 }

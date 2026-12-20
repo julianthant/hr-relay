@@ -273,7 +273,7 @@ export function writeFixtureQueuedRun(options: Readonly<{
   };
 }
 
-export function phasedWriteFixture(review = false, draftEid = () => WRITE_FIXTURE_EID) {
+export function phasedWriteFixture(review: boolean | "unrelated" = false, draftEid: () => string = () => WRITE_FIXTURE_EID) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
   const commit = defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
     writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, key: ({ eid }) => `${eid}|fixture-submit` } } });
@@ -286,11 +286,11 @@ export function phasedWriteFixture(review = false, draftEid = () => WRITE_FIXTUR
   const decision = z.strictObject({ approved: z.boolean() });
   const result = review ? graph
     .gate("approval", { dependsOn: [], label: "Release", result: decision, resolvedBy: "operator" })
-    .branch("release", { dependsOn: ["approval", "draft"], choose: ({ outputs }) => outputs.approval.approved ? "yes" : "no",
+    .branch("release", { dependsOn: review === "unrelated" ? ["approval"] : ["approval", "draft"], choose: ({ outputs }) => outputs.approval.approved ? "yes" : "no",
       cases: { yes: [WRITE_FIXTURE_NODE_ID], no: ["declined"] } })
     .gate("declined", { dependsOn: ["release"], label: "Declined", resolvedBy: "operator", result: decision,
       when: { kind: "not-equals", of: { from: "input", path: "eid" }, value: WRITE_FIXTURE_EID } })
-    .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["release", "draft"], commit: { uses: commit, bind: prepare.bind } })
+    .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["release"], commit: { uses: commit, bind: prepare.bind } })
     .build({ schema: decision, dependsOn: ["approval"], derive: ({ outputs }) => outputs.approval })
     : graph.transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["draft"], commit: { uses: commit, bind: prepare.bind } })
     .build({ schema: WriteFixtureCommit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output });

@@ -138,10 +138,11 @@ function resumePoint(context: RunExecutionContext, problems: string[]) {
   const startAt = envelope.startAt;
   const startIndex = startPosition(context, problems);
   const startNode = startIndex === undefined ? undefined : nodes[startIndex];
-  const recheck = recheckInputs(context, startIndex, startNode);
-  const recheckCheckpoints = recheck?.checkpoints;
   const previousNode = startIndex === undefined ? undefined : nodes[startIndex - 1];
-  const resolvedResumeGate = recheckCheckpoints === undefined ? resumeGate(context, startNode, previousNode) : undefined;
+  const gate = resumeGate(context, startNode, previousNode);
+  const recheck = recheckInputs(context, startIndex, startNode, gate);
+  const recheckCheckpoints = recheck?.checkpoints;
+  const resolvedResumeGate = recheck?.active ? undefined : gate;
   const ownGateResume = resolvedResumeGate?.runId === runId;
   const reviewComparison = ownGateResume && resolvedResumeGate !== undefined ? referenceComparisonForGate(resolvedResumeGate.nodeId) : undefined;
   const postWriteReview = reviewComparison !== undefined && !envelope.dryRun
@@ -151,7 +152,7 @@ function resumePoint(context: RunExecutionContext, problems: string[]) {
     : originalCheckpoint(deps.authority.authority, initial, node.id, postWriteReview.claimGeneration);
   const reviewSkippedBranches = new Set<string>();
   const retainedTransaction = (node: RuntimeFlowNode) => node.kind === "transaction"
-    && (recheckCheckpoints !== undefined && (node === startNode || recheckCheckpoints.has(node.id))
+    && (recheckCheckpoints !== undefined && (recheck?.active && node === startNode || recheckCheckpoints.has(node.id))
       || postWriteReview !== undefined && nodes.indexOf(node) < (startIndex ?? 0)
       || envelope.continuation?.checkpoints.some(row => row.nodeId === node.id) === true);
   const pendingCommits = nodes.filter(node => node.kind === "transaction" && !retainedTransaction(node)
