@@ -339,6 +339,7 @@ it("moves an unfinished sign-up with no settings activation, preserving its oper
     runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts, onboardingDuo: syntheticOnboardingDuo() });
     await runtime.storage.session.recoverOnboarding();
     assert.equal(existsSync(movedOperation), false); assert.equal(existsSync(stateRoot), false);
+    assert.ok(operation.firstName !== undefined && operation.lastName !== undefined);
     const resumed = runtime.storage.session.signUp(withFixtureUcpath({ firstName: operation.firstName, lastName: operation.lastName, createdAt: operation.createdAt,
       email: "fixture@ucsd.edu", password: "disposable-fixture-password" }));
     assert.equal(resumed.state, "onboarding");

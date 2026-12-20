@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { createProfileVerifiers } from "../../../src/backend/storage/configuration/verifier-store.js";
 import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
 
@@ -78,7 +79,7 @@ it("recovers the recorded workspace instead of allocating another after interrup
   const world = await createProfileSessionWorld();
   try {
     const pending = world.machine.machine.beginProfileSignUp({
-      workspace: true, emailKey: null, createdAt: at, commandFingerprint: "a".repeat(64),
+      workspace: true, emailKey: null, createdAt: IsoInstantSchema.parse(at), commandFingerprint: "a".repeat(64),
     });
     const opened = world.open().openInstallationPerson({ at, createWorkspace: true });
     assert.ok(opened.state === "active" && opened.profileId === pending.profileId);
@@ -91,7 +92,7 @@ it("holds an unfinished named draft without assigning a workspace owner", async 
   const world = await createProfileSessionWorld();
   try {
     const pending = world.machine.machine.beginProfileSignUp({
-      emailKey: null, firstName: alex.firstName, lastName: alex.lastName, createdAt: at, commandFingerprint: "a".repeat(64),
+      emailKey: null, firstName: alex.firstName, lastName: alex.lastName, createdAt: IsoInstantSchema.parse(at), commandFingerprint: "a".repeat(64),
     });
     const before = world.machine.readProfileRegistry();
     const held = world.open().openInstallationPerson({ at, createWorkspace: true });

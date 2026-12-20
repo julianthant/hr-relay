@@ -107,6 +107,7 @@ export function installPredecessorRegistration(f: Awaited<ReturnType<typeof read
     const owner = f.machine.profiles.admitProfile(draft.profileId);
     try { source = captureProfileCredentialFixture(owner); } finally { owner.release(); }
   }
+  assert.ok(operation.firstName !== undefined && operation.lastName !== undefined);
   installPredecessorProfileCredentials(source, `${operation.firstName.charAt(0)}${operation.lastName.charAt(0)}`.toUpperCase());
 }
 
