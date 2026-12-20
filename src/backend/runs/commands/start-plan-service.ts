@@ -15,7 +15,7 @@ import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { buildRerunPlan, previewRerunWarnings } from "../start/rerun.js";
-import { RerunRefusedError } from "../start/rerun-source.js";
+import { requireRerunSource, RerunRefusedError } from "../start/rerun-source.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema, type RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
 import { projectRerunPlanForOperator } from "../../../models/run/rerun.js";
 import { StartPlanRecordSchema, derivePlannedInputFingerprint, type StartPlanRecord } from "../../../models/run/start-plan.js";
@@ -64,8 +64,11 @@ export interface StartPlanService {
 
 function assertLaunchMode(descriptor: AnyWorkflowDescriptor, ingress: StartPlanIngress, deps?: StartPlanServiceDeps): void {
   const source = ingress.rerunSource;
-  const inputs = source !== undefined && ingress.submissions.length === 0 && deps !== undefined
-    ? () => [deps.authority.withAuthorityTransaction(repositories => repositories.runs.get(source.runId)?.input.parsed.value)]
+  const inputs = source !== undefined && deps !== undefined
+    ? () => deps.authority.withAuthorityTransaction(repositories => {
+      const run = requireRerunSource(repositories, source);
+      return ingress.submissions.length === 0 ? [run.input.parsed.value] : ingress.submissions;
+    })
     : ingress.submissions;
   checkPlanLaunch(descriptor, ingress.dryRun, inputs, ingress.testSubject);
 }

@@ -1,4 +1,7 @@
-import { isOwnerLost, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { isOwnerLost, requireLifecycleApplied, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { childPolicyModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
@@ -36,6 +39,20 @@ describe("canonical run-record service", () => {
     assert.equal(new Set(runs.map((run) => run.envelope.runId)).size, 5);
     assert.equal(database.getMeta().authorityGeneration, before + 5);
     assert.equal(published.length, 5);
+  });
+
+  it("refuses transaction creation without a resolved descriptor outside the fixture fallback", async () => {
+    const f = await fixture();
+    using database = AuthorityDatabase.open(f.admission,
+      { path: join(f.root, "state.db"), migrationOwner: "admission-proof", busyTimeoutMs: 250 },
+      { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
+    const service = new RunRecordService({ database, clock: f.clock,
+      ids: { uuid: () => assert.fail("refusal must precede ID reservation") },
+      publishQueued: () => assert.fail("refusal must precede publication") });
+    const request = { ...f.request, dryRun: false };
+    assert.deepEqual(service.create(request), { state: "refused", refusal: { reason: "policy-refused" } });
+    assert.deepEqual(database.authority.runs.listByWorkflow(request.workflow), []);
+    assert.equal(database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
   });
 
   it.each([false, true])("preserves optional creation metadata when supplied: %s", async supplied => {

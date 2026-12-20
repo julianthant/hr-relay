@@ -13,7 +13,7 @@ import { admitDelegation } from "./delegation-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import { approvalBuildId, recordAdmission } from "./run-recovery.js";
 import { RunInterrupts } from "./run-interrupts.js";
-import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
+import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecordServiceDependencies, RunRecoveryOutcome } from "./run-record-service.js";
 
 function creationMetadata(
   { sessionId, appVersion }: Pick<z.infer<typeof CanonicalCreateRunRequestSchema>, "sessionId" | "appVersion">,
@@ -25,6 +25,12 @@ function creationMetadata(
 }
 
 export abstract class RunAdmission extends RunInterrupts {
+  static readonly #descriptorlessFixtures = new WeakSet<RunRecordServiceDependencies["database"]>();
+
+  static allowDescriptorlessFixtureRuns(database: RunRecordServiceDependencies["database"]): void {
+    RunAdmission.#descriptorlessFixtures.add(database);
+  }
+
   readonly #enqueue: RunRecordOperationPort["enqueue"];
 
   constructor(...args: ConstructorParameters<typeof RunInterrupts>) {
@@ -106,7 +112,7 @@ export abstract class RunAdmission extends RunInterrupts {
   }
 
   #launchAllowed(request: z.infer<typeof CanonicalCreateRunRequestSchema>): boolean {
-    if (this.dependencies.resolveDescriptor === undefined) return true;
+    if (this.dependencies.resolveDescriptor === undefined) return RunAdmission.#descriptorlessFixtures.has(this.dependencies.database);
     const descriptor = this.dependencies.resolveDescriptor(request.workflow);
     return descriptor !== undefined && launchRefusal(descriptor, request.dryRun, request.parent !== undefined, [request.input.parsed.value]) === undefined;
   }

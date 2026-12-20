@@ -6,6 +6,7 @@ import { AuthorityDatabaseOptionsSchema } from "../../../src/backend/storage/sql
 import { dirname, join, resolve, sep } from "node:path";
 import { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import type { Clock } from "../../../src/rules/time/clock.js";
+import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { bindFixtureLogQueue } from "./storage/captured-logs.js";
 
 type FixtureWorker = Readonly<{ database: RealAuthorityDatabase; workerId: string; clock: Clock }>;
@@ -43,6 +44,7 @@ export function transferBoundFixtureWorkers(prior: RealAuthorityDatabase, admiss
   }
   registerBoundProfile(admission, machine);
   for (const worker of retained) registerBoundFixtureWorker({ ...worker, database: successor, path });
+  RunRecordService.allowDescriptorlessFixtureRuns(successor);
   fixturePaths.set(successor, path);
   return successor;
 }
@@ -88,6 +90,7 @@ export function registerBoundFixtureWorker(input: FixtureWorker & Readonly<{ pat
   if (entry?.admission !== admission || input.database.backup.getSourceDatabaseIdentity() !== RealAuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource())) {
     throw new Error("fixture-worker-database-owner-mismatch");
   }
+  RunRecordService.allowDescriptorlessFixtureRuns(input.database);
   fixturePaths.set(input.database, input.path);
   if ([...entry.workers].some(worker => worker.workerId === input.workerId)) throw new Error("fixture-worker-owner-already-retained");
   const worker = Object.freeze({ database: input.database, workerId: input.workerId, clock: input.clock });
@@ -213,6 +216,7 @@ export const AuthorityDatabase = new Proxy(RealAuthorityDatabase, {
         const admission = boundProfileAdmission(path);
         const database = target.open(admission, input, { ...options, credentials: options.credentials ?? boundProfileCredentials(admission) });
         bindFixtureLogQueue(database);
+        RunRecordService.allowDescriptorlessFixtureRuns(database);
         fixturePaths.set(database, path);
         return database;
       };

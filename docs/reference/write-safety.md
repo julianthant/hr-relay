@@ -287,8 +287,10 @@ exact transaction with `modeSkipsTransaction`. Only that root node and sealed co
 Every input must match the declared mode. Other preview-only nodes still block live work.
 
 Onboarding permits live Rehire because hire review forbids a new-hire decision in that mode.
-New hire can reach remote I-9 creation, which Relay cannot verify. Dry run stops before saving
-a new profile and never clicks Create I-9. A later review choice cannot make live Start safe.
+New hire can reach remote I-9 creation, which Relay cannot verify. If review calls for a new
+I-9 profile, dry run stops before saving it and never clicks Create I-9. The existing-person
+path, including Rehire, skips I-9 creation and stops before UCPath Save and Submit. A later
+review choice cannot make live Start safe.
 Relay checks retained input again at confirmation, retry, recovery and worker Preflight.
 
 With all commits declared live, or no commits, the state is `live`. Graph dry-run support still governs the preview option.

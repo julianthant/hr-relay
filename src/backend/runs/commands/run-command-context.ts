@@ -84,7 +84,7 @@ export function lifecycleRefusal(request: CommandRequest, refusal: RunRecordRefu
     case "conflict": return conflict(request, refusal.currentVersion, "run version changed");
     case "schema-mismatch": return reject(request, "schema-mismatch", "run schema changed");
     case "source-deleted": case "tombstoned": return reject(request, "target-deleted", "run was deleted");
-    case "policy-refused": return reject(request, "policy-refused", "run policy refuses this operation");
+    case "policy-refused": return reject(request, "policy-refused", refusal.message ?? "run policy refuses this operation");
     case "shared-checkpoint": return reject(request, "policy-refused", "This run owns a checkpoint still referenced by retained evidence.");
     case "unresolved-write": return reject(request, "policy-refused", "This run has an unresolved external write.");
     case "runtime-stale": return reject(request, "schema-mismatch", "runtime configuration changed");

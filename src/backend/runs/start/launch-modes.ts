@@ -42,8 +42,7 @@ function unsupportedMessage(descriptor: AnyWorkflowDescriptor, support: Extract<
 
 type LaunchInputs = readonly unknown[] | (() => readonly unknown[]);
 
-function matchesMode(source: LaunchInputs, mode: string): boolean {
-  const inputs = typeof source === "function" ? source() : source;
+function matchesMode(inputs: readonly unknown[], mode: string): boolean {
   return inputs.length > 0 && inputs.every(input => typeof input === "object" && input !== null && "mode" in input && input.mode === mode);
 }
 
@@ -53,7 +52,9 @@ function launchBlock(descriptor: AnyWorkflowDescriptor, dryRun: boolean, inputs:
   const modes = launchModes(descriptor);
   if (modes.state === "unverified") return { code: "capability-unavailable", message: modes.reason };
   if (!dryRun) {
-    if (modes.state === "live" || (modes.liveInputMode !== undefined && matchesMode(inputs, modes.liveInputMode))) return undefined;
+    if (modes.state === "live") return undefined;
+    const values = typeof inputs === "function" ? inputs() : inputs;
+    if (modes.liveInputMode !== undefined && matchesMode(values, modes.liveInputMode)) return undefined;
     return { code: "capability-unavailable", message: modes.reason };
   }
   const support = workflowDryRunSupport(descriptor);

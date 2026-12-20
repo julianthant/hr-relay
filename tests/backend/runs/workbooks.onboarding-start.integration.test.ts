@@ -77,18 +77,28 @@ describe("selected saved Onboarding row start authority", () => {
     const f = await fixture(installed);
     const hire = { ...f.submission(), mode: "new-hire" };
     const request = { ...f.request(), submissions: [hire] };
-    const refusal = { message: "Relay cannot verify remote I-9 creation for a new hire." };
+    const refusal = { message: "Relay cannot verify remote I-9 creation for this workflow." };
     assert.throws(() => f.plan(request), refusal);
-    assert.throws(() => f.plan({ ...request, rerunSource: { runId: UUID_4, expectedVersion: 1, intent: "rerun", selectedStepKeys: [] } }), refusal);
+    const missing = { runId: UUID_4, expectedVersion: 1, intent: "rerun", selectedStepKeys: [] };
+    for (const submissions of [request.submissions, []]) {
+      assert.throws(() => f.plan({ ...request, submissions, rerunSource: missing }),
+        { code: "target-not-found", message: "Rerun source does not exist" });
+    }
     assert.throws(() => f.plan({ ...request, submissions: [f.submission(), hire] }), refusal);
-    assert.throws(() => f.plan({ ...request, submissions: [{ ...hire, mode: "unknown" }] }), refusal);
+    const missingMode = { email: hire.email, configuredJobEndDate: hire.configuredJobEndDate };
+    for (const submission of [missingMode, { ...hire, mode: "unknown" }]) {
+      assert.throws(() => f.plan({ ...request, submissions: [submission] }), refusal);
+    }
     assert.deepEqual(f.plannerIds.minted(), []);
     assert.deepEqual(f.database.authority.runs.listByWorkflow(installed.id), []);
     assert.equal(launchRefusal(installed, false), refusal.message);
     assert.equal(launchRefusal(installed, false, false, [f.submission()]), undefined);
     const preview = f.plan({ ...request, dryRun: true });
     assert.equal(preview.record.planned.length, 1);
-    assert.equal(f.start(preview.record)[0].envelope.dryRun, true);
+    const source = f.start(preview.record)[0];
+    assert.equal(source.envelope.dryRun, true);
+    assert.throws(() => f.plan({ ...request, rerunSource: { ...missing,
+      runId: source.envelope.runId, expectedVersion: source.version } }), refusal);
     const rehire = f.plan({ ...f.request([second]), workbookReferences: [f.selection(1, "people", "second")] });
     assert.equal(f.start(rehire.record)[0].envelope.dryRun, false);
   });
@@ -98,7 +108,7 @@ describe("selected saved Onboarding row start authority", () => {
     assert.ok(skip);
     const changed = compileWorkflow({ ...onboardingWorkflow, modeSkipsTransaction: { ...skip, nodeId: "i9-profile-save" } }).descriptor;
     const f = await fixture(changed);
-    assert.throws(() => f.plan(), { message: "Relay cannot verify remote I-9 creation for a new hire." });
+    assert.throws(() => f.plan(), { message: "Relay cannot verify remote I-9 creation for this workflow." });
     assert.deepEqual(f.plannerIds.minted(), []);
   });
 

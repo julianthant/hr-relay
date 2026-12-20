@@ -277,7 +277,6 @@ function recoverAttempt(source: AttemptSource, request: z.infer<typeof Canonical
     continuationOwner: request.continuationOwner, appVersion: request.appVersion, publication,
   });
 }
-
 type SuccessorAttempt = {
   command: z.infer<typeof RunLifecycleCommandRecordSchema>;
   delegation: ReturnType<typeof prepareDelegationRetry> | undefined;
@@ -295,7 +294,8 @@ function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttemp
   const { dependencies, port, repositories, run, descriptor } = source;
   const { command, delegation, continuation, appVersion, publication } = attempt;
   const { workflow, itemId } = run.envelope;
-  if (launchRefusal(descriptor, run.envelope.dryRun, run.envelope.parent !== undefined, [run.input.parsed.value]) !== undefined) return refused({ reason: "policy-refused" });
+  const message = launchRefusal(descriptor, run.envelope.dryRun, run.envelope.parent !== undefined, [run.input.parsed.value]);
+  if (message !== undefined) return refused({ reason: "policy-refused", message });
   const item = { workflow, itemId };
   if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem(item)
     .some(entry => entry.lifecycle.state !== "terminal")) return refused({ reason: "policy-refused" });

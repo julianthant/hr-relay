@@ -48,7 +48,7 @@ export async function delegationConfigResources(input: {
     observations,
     async observe(run: RunRecord, signal: AbortSignal) {
       const selected = resources.forRun(run);
-      const scope = preflight.runScope(run.envelope);
+      const scope = preflight.runScope(run.envelope, run.input.parsed.value);
       const report = await preflight.admission.prepare(scope, signal);
       assert.ok(report.results.every(result => result.status === "pass"));
       preflight.admission.assertReady(scope);

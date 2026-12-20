@@ -67,6 +67,7 @@ const database = AuthorityDatabase.open(admission, { path: data.path, busyTimeou
   { clock, terminalizationHooks: { afterFailureStorageStep: (step) => { if (step === "failure") pause(); } },
     lifecycleHooks: { afterClaimSelection: () => { if (data.operation.kind === "claim") pause(); } }, credentials });
 bindFixtureLogQueue(database);
+RunRecordService.allowDescriptorlessFixtureRuns(database);
 const service = new RunRecordService({ database, clock, ids: { uuid: () => data.runId }, publishQueued: () => undefined },
   { afterCreateReservation: pause });
 if (data.operation.kind === "own-terminal-failure") {

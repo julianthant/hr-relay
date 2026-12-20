@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { launchModes, launchRefusal } from "../../../../src/backend/runs/start/launch-modes.js";
 import { LaunchModesSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
@@ -34,14 +35,14 @@ it.each(["missing", "preview-only"])("blocks %s metadata before unsupported dry-
   try {
     const message = "Relay cannot verify a supported launch mode for this workflow.";
     assert.deepEqual(launchModes(descriptor), { state: "unverified", supportsDryRun: false, reason: message });
-    const prepare = h.planner.prepareAndPlan;
-    assert.ok(prepare);
+    const { planner } = h;
+    assert.ok(typeof planner.prepareAndPlan === "function");
     for (const dryRun of [false, true]) {
       assert.throws(() => h.proposal(undefined, undefined, dryRun), { message });
-      await assert.rejects(prepare({ workflowId: descriptor.id, submissions: [], dryRun,
+      await assert.rejects(planner.prepareAndPlan({ workflowId: descriptor.id, submissions: [], dryRun,
         rerunSource: { runId: UUID_4, expectedVersion: 1, intent: "rerun", selectedStepKeys: [] } }, new AbortController().signal), { message });
     }
-    await assert.rejects(prepare({ workflowId: descriptor.id, submissions: [{}], dryRun: true, testSubject: "synthetic" },
+    await assert.rejects(planner.prepareAndPlan({ workflowId: descriptor.id, submissions: [{}], dryRun: true, testSubject: "synthetic" },
       new AbortController().signal), { message });
     assert.deepEqual(h.planIds.minted(), []);
     assert.deepEqual(h.queueRoots, []);
@@ -75,7 +76,8 @@ it("refuses direct live Start and Rerun before planning and preserves explicit p
     assert.throws(() => h.proposal(), { message: hold.reason });
     await assert.rejects(h.planner.prepareAndPlan?.({ workflowId: h.descriptor.id, submissions: [], dryRun: false,
       rerunSource: { runId: UUID_4, expectedVersion: 1, intent: "rerun", selectedStepKeys: [] } },
-    new AbortController().signal) ?? assert.fail("missing prepared planner"), { message: hold.reason });
+    new AbortController().signal) ?? assert.fail("missing prepared planner"),
+    { code: "target-not-found", message: "Rerun source does not exist" });
     assert.deepEqual(h.planIds.minted(), []);
     assert.deepEqual(h.queueRoots, []);
     const preview = h.proposal(undefined, undefined, true);
@@ -110,5 +112,25 @@ it("refuses a live parent before enqueue when its registered child is preview-on
     assert.deepEqual(h.planIds.minted(), []);
     assert.deepEqual(h.database.authority.runs.listByWorkflow(parent.id), []);
     assert.deepEqual(h.queueRoots, []);
+  } finally { await h.dispose(); }
+});
+
+it("returns the launch reason when Retry would create a forbidden live successor", async () => {
+  const h = await sourceBoundHarness();
+  try {
+    const source = h.start(h.proposal());
+    const run = requireLifecycleApplied(h.lifecycle.transition({ commandId: h.ids.uuid(),
+      runId: source.envelope.runId, expectedVersion: source.version,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: h.clock.now().toISOString() } }));
+    h.registerDescriptor(candidate(hold));
+    assert.equal(h.descriptor.contractFingerprint, run.envelope.contractFingerprint);
+    const result = h.kernel.execute({ commandId: h.ids.uuid(), requestedAt: h.clock.now().toISOString(),
+      requestedBy: "local-operator", source: "dashboard", family: "run", type: "retry",
+      target: { runId: run.envelope.runId, expectedVersion: run.version } });
+    assert.ok(result.state === "rejected");
+    assert.equal(result.code, "policy-refused");
+    assert.equal(result.message, hold.reason);
+    assert.equal(h.queueRoots.length, 1);
+    assert.deepEqual(h.database.authority.runs.listByWorkflow(h.descriptor.id), [run]);
   } finally { await h.dispose(); }
 });

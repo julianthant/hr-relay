@@ -153,7 +153,7 @@ export function composeRuntimePreflight(input: RuntimeInput) {
       ? PreflightAdmissionScopeSchema.parse({ ...identity, descriptorFingerprint: input.descriptorSetHash, requestedCapabilities: ["executor.run"] })
       : workflowPreflightScope(descriptor(workflowId), { ...identity, ...(requestedInstance === undefined ? {} : { resolvedInstance: requestedInstance }) });
   };
-  const runScope = (envelope: RunEnvelope, inputValue?: unknown): PreflightAdmissionScope => {
+  const runScope = (envelope: RunEnvelope, inputValue: unknown): PreflightAdmissionScope => {
     const workflow = resolveWorkflowDescriptor(input.runDescriptors ?? input.descriptors, envelope.workflow);
     const reason = launchRefusal(workflow, envelope.dryRun, envelope.parent !== undefined, [inputValue]);
     if (reason !== undefined) throw new PreflightAdmissionRefusal("blocked", reason);
