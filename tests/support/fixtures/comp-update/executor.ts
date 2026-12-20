@@ -58,7 +58,9 @@ export function compensationExecutorFixture(options: { noJob?: boolean; noHours?
       return { ...input, lastDateWorked: options.noHours ? null : "08/03/2026", lastClockInDate: options.oldClockIn ? "07/31/2026" : "08/03/2026", complete: true as const, observedAt: now };
     },
   };
-  return { ucpath, kronos, events, stores: compensationSyntheticStore(options.initialAbsence !== false, events, now), changeDate: () => { historyStart = "04/02/2026"; }, changePosition: () => { positionNumber = "40012346"; } };
+  return { ucpath, kronos, events, stores: compensationSyntheticStore(options.initialAbsence !== false, events, now),
+    changeDate: () => { historyStart = "04/02/2026"; }, changePosition: () => { positionNumber = "40012346"; },
+  };
 }
 
 function compensationSyntheticStore(firstAbsence: boolean, events: string[], observedAt: string) {
