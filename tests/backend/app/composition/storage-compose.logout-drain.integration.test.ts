@@ -1,3 +1,4 @@
+import { fixturePerson } from "../../../support/helpers/backend/historical-profile.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -14,7 +15,7 @@ import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
-import { createBoundProfileFixture, finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -245,8 +246,8 @@ it("forgets the signing-out person's ChatGPT account and leaves another person's
   };
   const connect = (repository: ReturnType<typeof repositoryFor>) => repository.withLock(async transaction => { transaction.replace(connected, null); });
   const signUp = async (email: string) => {
-    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
-      password: "disposable-fixture-password", createdAt: clock.now().toISOString() })));
+    const active = await fixturePerson(machine, runtime.storage.session, { firstName: "Fixture", lastName: "Operator", email,
+      password: "disposable-fixture-password", createdAt: clock.now().toISOString() });
     if (active.state !== "active") throw new Error("actual signup required"); return active;
   };
   const logOut = async (token: string, profileId: string) => {
@@ -257,7 +258,6 @@ it("forgets the signing-out person's ChatGPT account and leaves another person's
   };
   try {
     const other = await signUp("other@ucsd.edu");
-    // A connected account kept from before sign-out forgot it: written after this person's drain.
     const kept = repositoryFor(other.token);
     await runtime.logout.drainForLogout(other.token); await connect(kept); await logOut(other.token, other.profileId);
     const otherFile = join(machine.stateRoot, "profiles", other.profileId, "credentials", "chatgpt-account.json"), otherBytes = readFileSync(otherFile);

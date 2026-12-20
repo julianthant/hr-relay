@@ -1159,7 +1159,7 @@ canonical credential-head metadata and source fingerprints. It cannot read crede
 ordinary writes. Failed native or descriptor closure retains the actual owners and lifetime listener;
 no successor admission or automatic retry is permitted while closure remains uncertain.
 
-Fresh machine bootstrap owns the registry, verifier and installation-control evidence without a root database or selected profile. A supported pre-profile flat store starts clean through the verified startup migration below; unsupported unbound state remains refused. Normal boot never assigns a default profile. Canonical bound database metadata binds immutable installation and profile UUIDs before writable configuration or repository construction. A control-authenticated pending sign-up issues exact database-only setup; ready storage claims require canonical binding. Normal registry publication cannot add profiles: the credential owner captures exact canonical committed replay in an opaque value-free witness, and installation control revalidates its bounded document/journal/anchor evidence when publishing the ready row.
+Fresh machine bootstrap owns the registry, verifier and installation-control evidence without a root database or selected profile. A supported pre-profile flat store starts clean through the verified startup migration below; unsupported unbound state remains refused. An eligible dashboard state read can create one unnamed workspace under the profile lock after proving an empty registry and compatible operation custody. Creation uses the canonical credential key and an authenticated initial empty document. Publication uses the existing operation and registry journals and checks the exact initialized records before adding the workspace. The registry records workspace creation separately from a completed Duo onboarding. An interrupted creation can continue only its own recorded operation. A named draft or ambiguous store remains subject to its existing refusal and recovery. Canonical database metadata binds immutable installation and profile UUIDs before writable configuration or repository construction. Ready storage claims require canonical binding.
 
 Admission identity has one owner in `storage/admission/admission-identity.ts`; only the token-protected `RuntimeAdmission` constructor registers identities. Profile children depend on genuine installation custody and actual captured person/session epoch. Ordinary mutation transactions admit current selection and session epoch before BEGIN and revalidate that same owner before COMMIT. Open-database liveness checks retain cleanup and inspection custody after revocation; they do not refresh stale effect authority. Setup remains bound to its exact current Signup2 operation. Publishing Finish permits only its existing exact publication-read callback, not ordinary setup credential access. Flat runtime callers remain refused.
 
@@ -1199,11 +1199,11 @@ Source snapshot removal, isolated binding/login-copy database close, authenticat
 
 ### Account deletion
 
-The signed-out profile state reports `signUpRequired` for an empty installation. Sign-up creates a
-private draft and publishes the person only after both Duo methods and Finish are proved.
-It also reports `logoutIncomplete` while a registered profile is cancelling or a logout operation is
-unfinished, and Relay does not open the person at start until it settles. Log in continues that logout; sign-up names this next step. An existing installation opens
-Log in from a sign-up URL unless the operator chooses Sign up from the login page.
+A fresh installation opens an empty workspace on its first eligible profile state read.
+The signed-out response uses `signUpRequired` to indicate an empty registry. An unfinished
+logout reports `logoutIncomplete` and blocks opening until settlement completes. An existing
+private draft still requires a proved Duo key and Finish before publication.
+After confirmed erasure, Relay clears the selected session and opens a fresh workspace.
 
 The confirmed `POST /api/v1/profile/delete-account` command requires the confirmation's
 `expectedProfileId` and `expectedEpoch`. The server compares both against the cookie-authenticated
@@ -1214,6 +1214,9 @@ settlement. Only the completed exact-person logout can authorize deletion; ordin
 continues to retain credentials. `maintenance/account-deletion.ts` owns the installation journal
 `account-deletion.json`, with exact file/directory membership, native key metadata, and prior/next
 registry, verifier and browser documents. Stopped custody and process closure precede erasure.
+Finish records `loginFree: true` in the registry completion only for setup without a Relay login.
+Deletion and restart require zero verifier rows and no Relay email for that person or an unnamed
+workspace. Every other person still requires exactly one verifier, including older people without a stored Relay email.
 Unresolved or parked writes refuse before erasure, preserving their UNKNOWN/no-retry evidence.
 The operation deletes the native key, the person's managed tree (including local backups, artifacts
 and browser profiles), and canonical machine credential files, then removes only that person's
@@ -1279,9 +1282,24 @@ base64url in Duo custody and convert to standard base64 only at the Chromium pro
 Actual provider failures still retain their error and block Finish through the existing custody checks.
 The first open of a credential store retires any stored transport `internal` row and its head counter.
 
-Setting Duo up again for an active profile is a separate `duo-reenrol` operation beside the active session. The same draft owner
-runs its attempts under a fresh account, but a proved credential is staged, not confirmed, so workflows keep signing with the
-ready set. Commit requires both methods. Its fence proves the profile idle and sets an in-process commit hold in one authority
+Settings → Account starts a `duo-reenrol` operation beside the active session. An unnamed
+workspace with Duo not yet set up needs both saved UCSD fields and an authenticated empty Duo
+record. The first operation binds its draft account to the current session generation and protected
+Settings revision. Changing that revision requires cancelling the draft and starting again.
+Relay accepts a revision-zero empty record only after authenticating the file. A missing or damaged
+file blocks enrollment. Replacement still needs a ready key or the receipt
+for removing the last key.
+
+The draft owner stages the proved security key. Workflows can use only the existing ready set.
+Commit checks the ceremony and confirmation. For a first key the authenticated intent also covers
+the operation, session generation, protected revision and a digest of the draft and its attempts.
+Only one completed attempt may follow closed retries. Its generation, account, browser scope and
+credential must match the staged key. Duplicate attempts and unresolved outcomes block publication.
+Relay publishes the key, marks the same workspace
+ready for Duo and then removes the journal. Stopped recovery checks the same proof before completing
+an interrupted publication. Cancellation leaves the workspace and its history intact.
+
+The commit fence proves the profile idle and sets an in-process commit hold in one authority
 transaction; the intent, head and record then publish under that hold, and the hold clears only once they are proved. A failure
 after the intent gets one validated reconciliation, never a retry, and the result is reported uncertain; a recorded intent keeps
 every session of that profile stale until boot reconciles it under stopped custody or holds that person. Logout and delete
@@ -1293,7 +1311,14 @@ discard leaves the person signed out for the next sign-in to retry. An uncommitt
 its profile; a recorded commit intent does.
 
 Draft Duo publication resumes only its authenticated prior/next intent, including stopped recovery.
-The native onboarding Finish intent owns verifier and registry publication together; verifier preparation does not publish an account. Fresh database, key, protected credential, verifier-pepper file identity/digest and method witnesses precede that intent. Exact prior/next prefixes recover together, while a changed source remains HOLD.
+Under the registry mutation lock, setup refuses a new operation if a registered person or a
+sign-up operation already exists. Finish and restart check the same boundary before publishing
+a new person. They can continue the original operation for that person.
+The native onboarding Finish intent binds the registry change to database, key, protected credential
+and Duo evidence. A null `emailKey` identifies setup without a Relay login. Finish checks that no
+verifier exists for that person and leaves the verifier document unchanged. A string `emailKey`
+requires verifier publication and the pepper witness, including for older operations without a
+`relay` field. Recovery validates the same evidence before completing an interrupted Finish.
 Finish recovery retains the exact Finish identity and immutable method receipts; it does not repeat
 enrollment or create a replacement generation. Whole-draft cancellation drains provider custody,
 retains its authenticated original encrypted apply as an explicitly owned transaction source, and

@@ -1,5 +1,5 @@
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
-import { ProfileDetailsChangeResultSchema, ProfileLoginChangeResultSchema, PublicProfileStateSchema, type PublicProfileState } from "../../models/profiles/public-profile.js";
+import { ProfileDetailsChangeResultSchema, PublicProfileStateSchema, type PublicProfileState } from "../../models/profiles/public-profile.js";
 import { DashboardClientError, WIRE_ERROR_BODY } from "./errors.js";
 
 export const posted = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
@@ -9,7 +9,6 @@ function refusalOr(body: unknown): unknown {
   return wire.success ? { state: "refused", code: wire.data.code } : body;
 }
 
-export const parseLoginChange = (body: unknown) => ProfileLoginChangeResultSchema.parse(refusalOr(body));
 export const parseDetailsChange = (body: unknown) => ProfileDetailsChangeResultSchema.parse(refusalOr(body));
 export const parseProfileState = (body: unknown): PublicProfileState => PublicProfileStateSchema.parse(refusalOr(body));
 

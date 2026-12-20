@@ -1,5 +1,9 @@
 import type { EditorValue } from "../../../../models/dashboard/settings-editor.js";
 
+export const UNIVERSITY_CREDENTIAL_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  ucpathUserId: "UCSD username", ucpathPassword: "UCSD password",
+});
+
 export const PROFILE_WORKFLOW_FACTS = [
   { key: "displayName", label: "Timekeeper name", target: "profile.displayName" },
   { key: "initials", label: "Timekeeper initials", target: "profile.initials" },

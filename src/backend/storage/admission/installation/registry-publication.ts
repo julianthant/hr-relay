@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileOperation,
+import { firstDuoProof, ProfileOperationSchema, ProfileRegistryDocumentSchema, SignUpOperationSchema, type ProfileOperation,
   type ProfileRegistryDocument, type ProfileSelectionChangeReason } from "../../../../models/profiles/profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -14,7 +14,7 @@ import { atomicJson, fail, privateDirectory, privateFile, readProfileEvidence, r
 import type { InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
 import { ProfileContinuitySchema } from "./profile-control-formats.js";
-import { ProfilePublicationSchema, profileRegistryWitness } from "./profile-registry-evidence.js";
+import { ProfilePublicationSchema, profileRegistryWitness, readProfileOperations } from "./profile-registry-evidence.js";
 
 export function prepareRegistryWrite(locator: InstallationLocator, before: ProfileRegistryDocument, document: ProfileRegistryDocument,
   reason: ProfileSelectionChangeReason): () => void {
@@ -52,6 +52,10 @@ export function prepareProfileRegistryPublication({ control, resolvedLocator: lo
     if (canonicalJsonStringify(others(published.operations)) !== canonicalJsonStringify(others(intent.prior.operations))) fail("profile-operation-publication-uncertain");
     const operationPath = join(locator.stateRoot, "machine", "operations", `${operationId}.json`);
     if (mutation.kind === "write") {
+      const entry = mutation.operation;
+      if (entry.kind === "sign-up" && !intent.prior.operations.some(row => row.operationId === operationId)) {
+        assertSetupAvailable(locator.stateRoot, document, entry);
+      }
       if (canonicalJsonStringify(readProfileEvidence(operationPath, ProfileOperationSchema)) !== canonicalJsonStringify(mutation.operation)) fail("profile-operation-publication-uncertain");
     } else if (lstatMaybe(operationPath)) fail("profile-operation-publication-uncertain");
   } else if (canonicalJsonStringify(published.operations) !== canonicalJsonStringify(intent.prior.operations)) fail("profile-operation-publication-uncertain");
@@ -77,9 +81,9 @@ type RegistryMutation = Readonly<{ document: ProfileRegistryDocument; held: Priv
 
 function stableSignUp(operation: SignUpOperation) {
   return { operationId: operation.operationId, profileId: operation.profileId,
-    commandId: operation.commandId, writeId: operation.writeId, emailKey: operation.emailKey, firstName: operation.firstName,
-    lastName: operation.lastName, createdAt: operation.createdAt, commandFingerprint: operation.commandFingerprint,
-    relay: operation.relay ?? null,
+    commandId: operation.commandId, writeId: operation.writeId, emailKey: operation.emailKey, firstName: operation.firstName ?? null,
+    lastName: operation.lastName ?? null, createdAt: operation.createdAt, commandFingerprint: operation.commandFingerprint,
+    relay: operation.relay ?? null, workspace: operation.workspace ?? null,
     credentials: { operationId: operation.credentials.operationId, keyId: operation.credentials.keyId, generation: operation.credentials.generation } };
 }
 
@@ -91,42 +95,74 @@ function assertSignUpUnchanged(before: SignUpOperation, input: SignUpOperation):
     || before.onboarding?.finish !== undefined && canonicalJsonStringify(input.onboarding?.finish) !== canonicalJsonStringify(before.onboarding.finish)) fail("profile-signup-intent-changed");
 }
 
+export function assertSetupAvailable(stateRoot: string, document: ProfileRegistryDocument, completing?: SignUpOperation): void {
+  if (document.profiles.some(row => row.profileId !== completing?.profileId)
+    || readProfileOperations(stateRoot, ProfileOperationSchema).some(row => row.operationId !== completing?.operationId
+      && (row.kind === "sign-up" || completing?.workspace && (row.kind !== "logout" || row.phase !== "complete")))) {
+    fail("profile-already-set-up");
+  }
+}
+
 function assertNewProfileOperation(document: ProfileRegistryDocument, input: ProfileOperation, creating: boolean): void {
   if (input.kind === "sign-up" && !creating) fail("profile-signup-intent-unissued");
   if (input.kind === "logout" && !document.profiles.some(row => row.profileId === input.profileId)) fail("profile-logout-unregistered");
   if (input.kind === "duo-reenrol" && (input.commit !== undefined || input.abort !== undefined || input.draft.attempts.length !== 0
-    || !document.profiles.some(row => row.profileId === input.profileId && row.lifecycle === "ready" && row.duoState === "ready"))) fail("profile-duo-reenrol-unissued");
+    || !document.profiles.some(row => row.profileId === input.profileId && row.lifecycle === "ready"
+      && (input.first === undefined ? row.duoState === "ready" : row.registration.workspace && row.duoState === "not-set-up"
+        && document.activeProfileId === input.profileId && document.sessionGeneration === input.first.epoch)))) fail("profile-duo-reenrol-unissued");
 }
 
-function assertProfileOperation(directory: string, document: ProfileRegistryDocument, input: ProfileOperation, creating: boolean): void {
-  const path = join(directory, `${input.operationId}.json`);
+function assertProfileOperation(stateRoot: string, document: ProfileRegistryDocument, input: ProfileOperation, creating: boolean): void {
+  const path = join(stateRoot, "machine", "operations", `${input.operationId}.json`);
   if (!lstatMaybe(path)) {
     assertNewProfileOperation(document, input, creating);
+    if (creating && input.kind === "sign-up") assertSetupAvailable(stateRoot, document, input);
     return;
   }
   const before = readStrict(path, ProfileOperationSchema);
   if (before.kind !== input.kind || before.profileId !== input.profileId) fail("profile-operation-identity-mismatch");
-  if (before.kind === "sign-up" && input.kind === "sign-up") assertSignUpUnchanged(before, input);
+  if (before.kind === "sign-up" && input.kind === "sign-up") {
+    assertSignUpUnchanged(before, input);
+    if (!before.onboarding?.finish && input.onboarding?.finish) assertSetupAvailable(stateRoot, document, input);
+  }
   if (before.kind === "duo-reenrol" && input.kind === "duo-reenrol") assertDuoOperationUnchanged(before, input);
 }
 
 type DuoOperation = Extract<ProfileOperation, { kind: "duo-reenrol" }>;
 function assertDuoOperationUnchanged(before: DuoOperation, input: DuoOperation): void {
-  if (before.createdAt !== input.createdAt || before.draft.accountId !== input.draft.accountId || before.draft.generation !== input.draft.generation
+  if (canonicalJsonStringify(before.first ?? null) !== canonicalJsonStringify(input.first ?? null)
+    || before.createdAt !== input.createdAt || before.draft.accountId !== input.draft.accountId || before.draft.generation !== input.draft.generation
     || before.commit !== undefined && canonicalJsonStringify(input.commit) !== canonicalJsonStringify(before.commit)
     || before.abort !== undefined && canonicalJsonStringify(input.abort) !== canonicalJsonStringify(before.abort)) fail("profile-duo-reenrol-intent-changed");
 }
 
-function assertRetainedProfiles(before: ProfileRegistryDocument, document: ProfileRegistryDocument): void {
+function retainedRegistration({ lifecycle: _lifecycle, lastSignedInAt: _lastSignedInAt, firstName: _firstName, lastName: _lastName,
+  initials: _initials, timekeeperName: _timekeeperName, timekeeperInitials: _timekeeperInitials, ...retained }: ProfileRegistryDocument["profiles"][number]) {
+  return retained;
+}
+
+function assertFirstDuoPublication(stateRoot: string, before: ProfileRegistryDocument, profileId: string): void {
+  const operations = readProfileOperations(stateRoot, ProfileOperationSchema).filter(entry => entry.kind === "duo-reenrol" && entry.profileId === profileId);
+  const operation = operations[0];
+  if (operations.length !== 1 || operation?.kind !== "duo-reenrol" || !operation.first || !operation.commit
+    || before.activeProfileId !== profileId || before.sessionGeneration !== operation.first.epoch
+    || operation.commit.retireIds.length !== 0 || operation.commit.stagedIds.length !== 1) fail("profile-duo-publication-unproved");
+  const proof = firstDuoProof(operation.draft);
+  if (operation.commit.first?.proofDigest !== proof.proofDigest || operation.commit.stagedIds[0] !== proof.credentialId) fail("profile-duo-publication-unproved");
+}
+
+function assertRetainedProfiles(stateRoot: string, before: ProfileRegistryDocument, document: ProfileRegistryDocument): void {
   if (document.profiles.length !== before.profiles.length || document.profiles.some(row => {
     const original = before.profiles.find(prior => prior.profileId === row.profileId);
     if (original === undefined) return true;
     const { relayEmail: priorEmail, ...prior } = original;
     const { relayEmail: nextEmail, ...next } = row;
+    if (prior.registration.workspace && prior.duoState === "not-set-up" && next.duoState === "ready") {
+      assertFirstDuoPublication(stateRoot, before, row.profileId);
+      prior.duoState = "ready";
+    }
     return priorEmail !== nextEmail && nextEmail === undefined
-      || canonicalJsonStringify({ ...next, lifecycle: prior.lifecycle, lastSignedInAt: prior.lastSignedInAt,
-        firstName: prior.firstName, lastName: prior.lastName, initials: prior.initials, timekeeperName: prior.timekeeperName,
-        timekeeperInitials: prior.timekeeperInitials }) !== canonicalJsonStringify(prior);
+      || canonicalJsonStringify(retainedRegistration(next)) !== canonicalJsonStringify(retainedRegistration(prior));
   })) fail("profile-registry-registration-required");
 }
 
@@ -158,7 +194,7 @@ class RegistryPublisher implements RegistryPublication {
       const intentPath = join(control, "profile-publication.json");
       if (lstatMaybe(intentPath)) fail("profile-publication-pending");
       const next = ProfileRegistryDocumentSchema.parse(document);
-      assertRetainedProfiles(before, next);
+      assertRetainedProfiles(locator.stateRoot, before, next);
       if (expected !== undefined && canonicalJsonStringify(before) !== canonicalJsonStringify(expected)
         || next.installationId !== before.installationId || next.revision !== before.revision + 1
         || next.sessionGeneration < before.sessionGeneration) fail("profile-registry-publication-conflict");
@@ -177,7 +213,7 @@ class RegistryPublisher implements RegistryPublication {
     const operation = SignUpOperationSchema.parse({ ...fields, schemaVersion: 2, kind: "sign-up", phase: "applying",
       operationId, profileId, commandId: randomUUID(), writeId: randomUUID(),
       credentials: { operationId, keyId: randomUUID(), generation: 1, phase: "planned" },
-      onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });
+      ...(fields.workspace ? {} : { onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } }) });
     this.#publishOperation(operation, true);
     return operation;
   };
@@ -189,7 +225,7 @@ class RegistryPublisher implements RegistryPublication {
     this.withRegistryMutation(({ document, assertCurrent }) => {
       if (lstatMaybe(join(control, "profile-publication.json"))) fail("profile-publication-pending");
       const directory = join(locator.stateRoot, "machine", "operations");
-      if (typeof input !== "string") assertProfileOperation(directory, document, input, creating);
+      if (typeof input !== "string") assertProfileOperation(locator.stateRoot, document, input, creating);
       const operation = typeof input === "string" ? { kind: "delete" as const, operationId: z.uuid().parse(input) }
         : { kind: "write" as const, operation: ProfileOperationSchema.parse(input) };
       const prior = readStrict(join(control, "profile-registry.json"), ProfileContinuitySchema);

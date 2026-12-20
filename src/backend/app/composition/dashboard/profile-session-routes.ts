@@ -54,7 +54,7 @@ function signedOut(ctx: ProfileContext, request: Request) {
   const resumable = verifiedResumeBinding(request, registry) !== undefined;
   const logoutIncomplete = registry.profiles.some(row => row.lifecycle === "cancelling")
     || profileRuntime.storage.session.logoutOperations().some(operation => operation.phase !== "complete");
-  return { opens: !signUpRequired && uncredentialed(request) && !resumable && !logoutIncomplete,
+  return { opens: uncredentialed(request) && !resumable && !logoutIncomplete,
     state: PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired, ...(resumable && { resumable }), ...(logoutIncomplete && { logoutIncomplete }) }) };
 }
 

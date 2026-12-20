@@ -1,56 +1,44 @@
 import type { Page } from "@playwright/test";
 import type { ProfileOnboardingBrowser, ProfileOnboardingMethodState, PublicProfileState } from "../../../../../../src/models/profiles/public-profile.js";
-import { ErrorCodeSchema } from "../../../../../../src/rules/identity/ids.js";
+import { BootFailureNotice } from "../../../../../../src/dashboard/app/dashboard-screen.js";
+import { operatorFailureSentence } from "../../../../../../src/models/failures/error-catalog.js";
 import { TooltipProvider } from "../../../../../../src/dashboard/ds/ui.js";
 import { Onboarding } from "../../../../../../src/dashboard/surfaces/shell/onboarding.js";
 import { OnboardingSetup } from "../../../../../../src/dashboard/surfaces/shell/onboarding-setup.js";
-import { signInProblems, type OnboardingStep } from "../../../../../../src/dashboard/surfaces/shell/onboarding-model.js";
-import { SIGN_IN_DETAILS, duoDraft, sceneStubPort, type SignInScene } from "../../../../fixtures/dashboard/sign-in-story-fixtures.js";
+import { type OnboardingStep } from "../../../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { duoDraft, sceneStubPort, type SignInScene } from "../../../../fixtures/dashboard/sign-in-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 
 type MethodState = ProfileOnboardingMethodState["state"];
 type BrowserState = ProfileOnboardingBrowser["state"];
 type SessionState = Exclude<PublicProfileState["state"], "active">;
 const noop = () => undefined;
-const OPERATION = "00000000-0000-4000-8000-000000000001";
 
 function SignInPage({ scene }: { scene: SignInScene }) {
   const port = sceneStubPort(scene);
-  const problems = signInProblems(scene.session, scene.authorityUnavailable === true);
   return <div data-app-root="" data-demo-theme="dark" className="flex h-screen min-h-[var(--ds-h-desktop-min)] min-w-[var(--ds-w-desktop-min)] flex-col overflow-hidden bg-[color:var(--ds-surface-page)] text-[color:var(--ds-fg)]">
     <TooltipProvider>{scene.setup !== undefined
       ? <OnboardingSetup page={scene.setup} port={port} />
-      : <Onboarding step={scene.step ?? "login"} onStep={noop} onDashboard={noop} port={port} authenticated={false} resumable={scene.resumable === true}
-        {...(problems.problem === undefined ? {} : { problem: problems.problem })} {...(problems.signInProblem === undefined ? {} : { signInProblem: problems.signInProblem })} />}</TooltipProvider>
+      : <Onboarding step={scene.step ?? "duo"} onCancelled={noop} onDashboard={noop} port={port} />}</TooltipProvider>
   </div>;
 }
 
-async function fillDetails(page: Page, scene: SignInScene): Promise<void> {
-  const fill = async () => { for (const [label, value] of SIGN_IN_DETAILS) {
-    const input = page.getByLabel(label, { exact: true });
-    if (await input.count() > 0) await input.fill(value);
-  } };
-  if (scene.fill === true || scene.ucpath === true) await fill();
-  if (scene.ucpath === true) {
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
-    if (scene.fill === true) await fill();
-  }
-}
-
 async function play(page: Page, scene: SignInScene): Promise<void> {
-  await fillDetails(page, scene);
   let pressedInDialog = false;
   for (const name of scene.press ?? []) {
     if (await page.locator('[role="dialog"]').count() > 0) pressedInDialog = true;
     await page.getByRole("button", { name, exact: true }).last().click();
   }
   if (scene.wait !== undefined) await page.clock.runFor(scene.wait);
-  if (scene.submit === true) await page.getByRole("button", { name: scene.step === "signup" ? scene.ucpath === true ? "Create profile" : "Continue" : "Log in" }).click();
   if (scene.confirm === true) await page.getByRole("button", { name: "Add this device" }).click();
-  if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel sign-up") return;
+  if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel setup") return;
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" });
+  if (scene.noReply) {
+    await page.locator('[role="alert"]:focus').waitFor();
+    return;
+  }
   if (pressedInDialog) {
-    const trigger = page.getByRole("button", { name: /^(Cancel sign-up|Cancelling…)$/u });
+    const trigger = page.getByRole("button", { name: /^(Cancel setup|Cancelling…)$/u });
     const target = await trigger.isDisabled() ? page.getByRole("heading", { name: "Set up Duo", exact: true }) : trigger;
     await target.and(page.locator(":focus")).waitFor();
   }
@@ -64,42 +52,37 @@ function scene(title: string, input: SignInScene, shows?: string): Story {
   const waits = input.wait !== undefined;
   const ready = shows !== undefined ? `text="${shows}"` : input.confirm === true ? '[role="dialog"]'
     : input.setup !== undefined ? 'h1:has-text("Set up Duo"), h2:has-text("Set up Duo")'
-    : input.step === "signup" ? `button:has-text("${input.ucpath === true ? "Create profile" : "Continue"}")` : input.step === "ready" ? 'button:has-text("Go to dashboard")'
-    : input.step === "duo" ? '[aria-label="Duo methods"]' : 'button:has-text("Log in")';
+    : input.step === "ready" ? 'button:has-text("Go to dashboard")'
+    : '[aria-label="Duo methods"]';
   return { title, render: () => <SignInPage scene={input} />, ready, play: page => play(page, input), ...(waits ? { clock: true as const } : {}) };
 }
 
 const STEP = {
-  login: scene("Log in, nothing typed", { step: "login" }),
-  signup: scene("Sign up, nothing typed", { step: "signup" }),
   duo: scene("Duo step, nothing started", { step: "duo", draft: duoDraft("idle") }),
   ready: scene("Setup finished, ready for the dashboard", { step: "ready", draft: duoDraft("complete") }),
 } satisfies Record<OnboardingStep, Story>;
 
+function startupFailure(title: string, reason = operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE")): Story {
+  return { title, ready: '[data-start-failure-cause]', render: () => <div data-app-root="" data-demo-theme="dark">
+    <BootFailureNotice reason={reason} />
+  </div> };
+}
+
 const SESSION = {
-  "signed-out": scene("Signed out of a machine with no profile", { step: "signup", session: { state: "signed-out", signUpRequired: true } }),
-  error: scene("The session could not be read", { step: "login", session: { state: "error", code: ErrorCodeSchema.parse("PROFILE_AUTHORITY_UNAVAILABLE") } }),
-  cancelling: scene("A log out still settling", { step: "login", session: { state: "cancelling", operationId: OPERATION } }),
-  onboarding: scene("A sign-up part way through Duo", { step: "duo", draft: duoDraft("pending"), session: duoDraft("pending") }),
-  refused: scene("A sign-in the session refused", { step: "login", session: { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" } }),
+  "signed-out": startupFailure("No workspace authority"),
+  error: startupFailure("The session could not be read"),
+  cancelling: startupFailure("A log out still settling", operatorFailureSentence("PROFILE_LOGOUT_BLOCKED")),
+  onboarding: scene("Interrupted legacy Duo setup", { step: "duo", draft: duoDraft("pending") }),
+  refused: startupFailure("Initial profile read refused"),
 } satisfies Record<SessionState, Story>;
 
-type SignInProblem = "authority-unavailable" | "logout-blocked" | "logout-incomplete" | "browser-closure-unproved" | "resuming" | "wrong-password" | "field-errors" | "sign-up-field-errors";
+type SignInProblem = "authority-unavailable" | "logout-blocked" | "logout-incomplete" | "browser-closure-unproved";
 const PROBLEM = {
-  "authority-unavailable": scene("Relay could not reach the profile", { step: "login", authorityUnavailable: true }),
-  "logout-blocked": scene("A log out blocked by a running profile", { step: "login", session: { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" } }),
-  "logout-incomplete": scene("A log out that did not finish", { step: "login", session: { state: "signed-out", logoutIncomplete: true } }),
-  "browser-closure-unproved": scene("The last browser was not proved closed", { step: "login", session: { state: "error", code: ErrorCodeSchema.parse("BROWSER_CLOSURE_UNPROVED") } }),
-  resuming: scene("Opening the workspace of a person still signed in", { step: "login", resumable: true }, "Opening your workspace…"),
-  "wrong-password": scene("A sign-in answered with a wrong password", { step: "login", refuse: true, fill: true, press: ["Log in"] }, "Wrong email or password"),
-  "field-errors": scene("Log in sent empty", { step: "login", submit: true }),
-  "sign-up-field-errors": scene("Sign up sent empty", { step: "signup", submit: true }),
+  "authority-unavailable": startupFailure("Relay could not reach the workspace"),
+  "logout-blocked": startupFailure("A log out blocked by a running profile", operatorFailureSentence("PROFILE_LOGOUT_BLOCKED")),
+  "logout-incomplete": startupFailure("A log out that did not finish", operatorFailureSentence("PROFILE_LOGOUT_INCOMPLETE")),
+  "browser-closure-unproved": startupFailure("The last browser was not proved closed", operatorFailureSentence("BROWSER_CLOSURE_UNPROVED")),
 } satisfies Record<SignInProblem, Story>;
-
-const UCPATH = {
-  "ucpath-empty": scene("Sign up, UCPath login not typed", { step: "signup", ucpath: true }),
-  "ucpath-errors": scene("UCPath login sent empty", { step: "signup", ucpath: true, submit: true }),
-} satisfies Record<string, Story>;
 
 const METHOD = {
   unavailable: scene("Security key cannot be set up from here", { step: "duo", draft: duoDraft("unavailable") }),
@@ -120,16 +103,14 @@ const BROWSER = {
   failed: scene("Setup window failed to open", withBrowser({ state: "failed", generation: 1, code: "DUO_SETUP_OPEN_FAILED" })),
 } satisfies Record<BrowserState, Story>;
 
-type InFlight = "logging-in" | "creating-profile" | "opening-slow" | "waiting-slow" | "cancel-confirm" | "cancelling" | "cancel-no-reply"
+type InFlight = "opening-slow" | "waiting-slow" | "cancel-confirm" | "cancelling" | "cancel-no-reply"
   | "finishing" | "finish-no-reply" | "opening-dashboard";
 const ACTION = {
-  "logging-in": scene("Log in sent, waiting for an answer", { step: "login", fill: true, press: ["Log in"] }, "Logging in…"),
-  "creating-profile": scene("Sign up sent, waiting for an answer", { step: "signup", ucpath: true, fill: true, press: ["Create profile"] }, "Creating profile…"),
   "opening-slow": scene("Setup window taking longer than usual", { step: "duo", draft: duoDraft("idle", { state: "opening", generation: 1 }), wait: 10_000 }, "Still opening setup window…"),
   "waiting-slow": scene("Duo taking longer than usual", { step: "duo", draft: duoDraft("pending"), wait: 10_000 }, "Still waiting for Duo to add Security key"),
-  "cancel-confirm": scene("Asked to confirm cancelling the sign-up", { step: "duo", draft: duoDraft("pending"), press: ["Cancel sign-up"] }, "Cancel sign-up?"),
-  cancelling: scene("Cancelling the sign-up", { step: "duo", draft: duoDraft("pending"), press: ["Cancel sign-up", "Cancel sign-up"] }, "Cancelling…"),
-  "cancel-no-reply": scene("No reply to cancelling the sign-up", { step: "duo", noReply: true, draft: duoDraft("pending"), press: ["Cancel sign-up", "Cancel sign-up"] },
+  "cancel-confirm": scene("Asked to confirm cancelling setup", { step: "duo", draft: duoDraft("pending"), press: ["Cancel setup"] }, "Cancel setup?"),
+  cancelling: scene("Cancelling setup", { step: "duo", draft: duoDraft("pending"), press: ["Cancel setup", "Cancel setup"] }, "Cancelling…"),
+  "cancel-no-reply": scene("No reply to cancelling setup", { step: "duo", noReply: true, draft: duoDraft("pending"), press: ["Cancel setup", "Cancel setup"] },
     "No reply from Relay. Reload the page to check."),
   finishing: scene("Finish setup sent, waiting for an answer", { step: "duo", draft: duoDraft("complete"), press: ["Finish setup"] }, "Finishing…"),
   "finish-no-reply": scene("No reply to Finish setup", { step: "duo", noReply: true, draft: duoDraft("complete"), press: ["Finish setup"] },
@@ -138,7 +119,8 @@ const ACTION = {
 } satisfies Record<InFlight, Story>;
 
 type SetupWindow = "not-started" | "key-pending" | "still-waiting" | "key-complete" | "key-failed" | "duo-page" | "duo-confirm"
-  | "reenrol-switching" | "reenrol-waiting" | "reenrol-uncertain" | "reenrol-cancelling";
+  | "reenrol-switching" | "reenrol-waiting" | "reenrol-uncertain" | "reenrol-cancelling"
+  | "first-key-interrupted" | "first-key-cancelling" | "first-key-cancellation-unverified";
 const busySwitch = "Relay will switch to the new key when this profile is idle. Busy with 1 run, 2 artifacts.";
 const uncertainSwitch = "The Duo switch may not have finished. If the profile stays closed, restart Relay.";
 const SETUP = {
@@ -155,6 +137,11 @@ const SETUP = {
   "reenrol-uncertain": scene("The Duo switch outcome is uncertain", { setup: "fast", reenrol: true, draft: duoDraft("complete"),
     reenrolSwitch: { waiting: false, switching: false, feedback: uncertainSwitch } }, uncertainSwitch),
   "reenrol-cancelling": scene("Cancelling setting Duo up again", { setup: "fast", reenrol: true, draft: duoDraft("complete"), press: ["Cancel setup"] }, "Cancelling…"),
+  "first-key-interrupted": scene("Interrupted first Duo setup", { setup: "fast", cancelOnly: true }, "Interrupted Duo setup"),
+  "first-key-cancelling": scene("Cancelling interrupted first Duo setup", { setup: "fast", cancelOnly: true, press: ["Cancel setup"] }, "Cancelling…"),
+  "first-key-cancellation-unverified": scene("First Duo cancellation could not be verified", { setup: "fast", cancelOnly: true,
+    reenrolSwitch: { waiting: false, switching: false, held: true, feedback: "Cancellation could not be verified. Reload to check Account." } },
+  "Cancellation could not be verified. Reload to check Account."),
 } satisfies Record<SetupWindow, Story>;
 
-export const SIGN_IN_STORIES = defineSurface("sign-in", { step: STEP, session: SESSION, problem: PROBLEM, ucpath: UCPATH, method: METHOD, browser: BROWSER, action: ACTION, setup: SETUP });
+export const SIGN_IN_STORIES = defineSurface("sign-in", { step: STEP, session: SESSION, problem: PROBLEM, method: METHOD, browser: BROWSER, action: ACTION, setup: SETUP });

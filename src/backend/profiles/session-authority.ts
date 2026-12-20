@@ -107,7 +107,8 @@ export function requireSession(ctx: SessionContext, token: string): { profileId:
   }
   const row = current.profiles.find(entry => entry.profileId === session.profileId);
   if (current.activeProfileId !== session.profileId || current.sessionGeneration !== session.epoch
-    || row?.lifecycle !== "ready" || row.relayEmail === undefined || row.credentialState !== "saved" || row.registration.onboardingCompletion === undefined
+    || row?.lifecycle !== "ready" || (row.relayEmail !== undefined) !== session.hasRelayLogin || row.credentialState !== "saved"
+    || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)
     || ctx.commitHolds.has(session.profileId)
     || ctx.admission.machine.readProfileOperations().some(operation => operation.kind === "logout" ? operation.phase !== "complete"
       : operation.profileId === session.profileId && (operation.kind === "sign-up" || operation.commit !== undefined))) {

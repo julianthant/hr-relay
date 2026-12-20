@@ -3,6 +3,7 @@ import { DashboardAccessContext } from "../../state/client-context-model.js";
 import type { useEditableSettings } from "./editor/settings-editor-model.js";
 import type { SettingsSearchResult } from "./navigation/settings-search-model.js";
 import { useSettingsSearchArrival } from "./navigation/settings-search-target-model.js";
+import { DUO_SECURITY_TARGET } from "./preflight/preflight-remedy-model.js";
 import type { SettingsNavigation } from "./settings.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
@@ -65,10 +66,10 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
 
 type Arrival = Readonly<{
   activeId: string | undefined; searchTarget: string | undefined; requestedTarget: string | undefined;
-  backToRun: boolean; selected: SettingsSearchResult | undefined; hold: boolean;
+  backToRun: boolean; selected: SettingsSearchResult | undefined; hold: boolean; duoReturnFocus?: RefObject<boolean>;
 }>;
 
-export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { activeId, searchTarget, requestedTarget, backToRun, selected, hold }: Arrival) {
+export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { activeId, searchTarget, requestedTarget, backToRun, selected, hold, duoReturnFocus }: Arrival) {
   const [searchVisit, setSearchVisit] = useState(0);
   const scrollPositions = useRef(new Map<string, number>());
   const target = selected?.target;
@@ -81,7 +82,10 @@ export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { a
     element.addEventListener("scroll", remember, { passive: true });
     return () => { element.removeEventListener("scroll", remember); };
   }, [content, activeId, searchTarget, searchVisit]);
-  useSettingsSearchArrival(content, { target, visit: searchVisit, section: activeId, label: selected?.label, hold });
+  useSettingsSearchArrival(content, {
+    target, visit: searchVisit, section: activeId, label: selected?.label, hold,
+    duoReturnFocus: target === DUO_SECURITY_TARGET ? duoReturnFocus : undefined,
+  });
   useEffect(() => { if (backToRun && requestedTarget === undefined) content.current?.focus(); }, [content, backToRun, requestedTarget]);
   return { searchContext, onVisit: () => setSearchVisit(visit => visit + 1) };
 }

@@ -75,8 +75,8 @@ export const DecisionAnswerWireSchema = z.strictObject({
   label: Text,
   at: IsoInstantSchema,
   actor: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("person"), name: Text }),
-    z.strictObject({ kind: z.literal("assistant"), onBehalfOf: z.strictObject({ name: Text }) }),
+    z.strictObject({ kind: z.literal("person"), name: Text.optional() }),
+    z.strictObject({ kind: z.literal("assistant"), onBehalfOf: z.strictObject({ name: Text.optional() }) }),
   ]),
   evidence: z.strictObject({ runId: RunIdSchema, day: LocalDateSchema }).optional(),
 }).refine(answer => answer.evidence === undefined || answer.actor.kind === "assistant" && answer.optionId === "saved");

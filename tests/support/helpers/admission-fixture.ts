@@ -1,3 +1,4 @@
+import { seedHistoricalProfile } from "./backend/historical-profile.js";
 import { CanonicalCredentialHeadSchema, createCanonicalCredentials } from "../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { withOperationProof } from "../../../src/backend/storage/configuration/credential-safe-file.js";
 import { type OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -95,7 +96,6 @@ export function readAuthenticatedCredentialFixture(machineRoot: string, profileI
   if (frame === undefined) throw new Error("fixture-protected-frame-required");
   return frame.value;
 }
-
 export function rewriteAuthenticatedCredentialFixture(machineRoot: string, profileId: string, change: (payload: unknown) => unknown,
   kind: "protected" | "duo" = "protected"): void {
   const payload = change(readAuthenticatedCredentialFixture(machineRoot, profileId, kind));
@@ -112,7 +112,6 @@ export function rewriteAuthenticatedCredentialFixture(machineRoot: string, profi
   const ciphertext = Buffer.concat([cipher.update(bytes), cipher.final()]);
   writeFileSync(path, canonicalJsonStringify({ ...header, ciphertext: ciphertext.toString("base64"), tag: cipher.getAuthTag().toString("base64") }), { mode: 0o600 });
 }
-
 const failedBoundProfileFixtures = new Set<Readonly<{ workspace: string; admissions: readonly RuntimeAdmission[]; primary: unknown; lifetime: RuntimeLifetimeLock }>>();
 
 export function prepareUnenrolledPredecessor(machine: RuntimeAdmission, profileId: string): void {
@@ -134,7 +133,8 @@ async function admitFixtureProfile(context: ProfileContext) {
     email: options.email ?? BOUND_FIXTURE_SIGN_IN.email, createdAt: "2026-10-01T12:00:00.000Z" };
   const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot,
     activity: { hasUnquiescedWork: () => false } });
-  const draft = options.pending === "storage" ? undefined : session.signUp(withFixtureUcpath(fields));
+  const historical = options.pending === undefined && options.email !== undefined && machine.readProfileRegistry().profiles.length > 0;
+  const draft = historical ? await seedHistoricalProfile(machine, fields, "ready") : options.pending === "storage" ? undefined : session.signUp(withFixtureUcpath(fields));
   if (draft !== undefined && draft.state !== "onboarding") throw new Error(`fixture draft was not created: ${draft.code}`);
   const operation = draft ?? machine.machine.beginProfileSignUp({ firstName: fields.firstName, lastName: fields.lastName,
     createdAt: IsoInstantSchema.parse(fields.createdAt), emailKey: createProfileVerifiers(machine.stateRoot).emailKeyFor(fields.email),
@@ -155,7 +155,7 @@ async function admitFixtureProfile(context: ProfileContext) {
     registerBoundProfile(admission, machine);
     return active;
   };
-  if (options.pending === undefined) await finish();
+  if (options.pending === undefined && !historical) await finish();
   if (options.sharedMachine === true) {
     await session.close();
     admission.release();

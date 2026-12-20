@@ -122,6 +122,7 @@ function verifierAccess(files: VerifierFiles, prepareVerifier: ReturnType<typeof
   const { pepper, read, write } = files;
   return {
     ...resumeProofs(pepper),
+    has(profileId: string): boolean { return read().profiles.some(row => row.profileId === profileId); },
     identify(email: string): "unknown" | { readonly profileId: string } {
       return emailMatch(read().profiles, pepper().bytes, email);
     },

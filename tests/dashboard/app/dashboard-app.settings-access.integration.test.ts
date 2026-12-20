@@ -52,7 +52,7 @@ async function openSettings(environment: () => Promise<DashboardEnvironment>) {
       if (installedHistoryCreate(path, init, installed, installedHistory)) return app.request(url, init);
       if (allowInstalledEdit && path === "/api/v1/profile/account/details" && typeof init?.body === "string") {
         profileChanges.push(JSON.parse(init.body));
-        return Response.json({ state: "changed", account: { name: "Synthetic Edited", initials: "SE", timekeeper: "Smoke Test", timekeeperInitials: "ST", lastSignedInAt: "2026-11-10T08:30:00-08:00" } });
+        return Response.json({ state: "changed", account: { name: "Synthetic Edited", initials: "SE", timekeeper: "Synthetic Edited", timekeeperInitials: "ST", lastSignedInAt: "2026-11-10T08:30:00-08:00" } });
       }
       return Response.json({ code: "FIXTURE_UNAVAILABLE" }, { status: 503 });
     }
@@ -102,7 +102,7 @@ async function activate(node: HTMLElement) {
   });
 }
 
-async function openSection(section = "Account", target = '[aria-label="Edit name"]') {
+async function openSection(section = "Account", target = '[aria-label="Edit timekeeper name"]') {
   const search = document.querySelector<HTMLInputElement>('input[aria-label="Search settings"]');
   assert.ok(search);
   await act(async () => {
@@ -131,7 +131,10 @@ it("keeps General and Account controls read-only from keyboard navigation in a s
   await activate(button("Connect"));
   await openSection();
   assert.match(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
-  for (const label of ["Edit name", "Edit initials", "Edit username", "Change Relay password", "Edit timekeeper name", "Edit timekeeper initials", "Edit UCPath username", "Edit UCPath password", "Set up again", "Rename Smoke security key", "Remove Smoke security key", "Delete"]) {
+  for (const removed of ["Edit name", "Edit initials", "Edit username", "Change Relay password"]) {
+    assert.equal(settingsContent().querySelector(`[aria-label="${removed}"]`) === null, true);
+  }
+  for (const label of ["Edit timekeeper name", "Edit timekeeper initials", "Edit UCSD username", "Edit UCSD password", "Set up again", "Rename Smoke security key", "Remove Smoke security key", "Erase Relay data"]) {
     const action = button(label);
     assert.ok(action.disabled, label);
     await activate(action);
@@ -150,32 +153,32 @@ it("leaves settings locked until environment recovery admits installed actions",
   assert.ok(machine().matches(":disabled"));
   assert.ok(button("Connect").disabled);
   await openSection();
-  assert.ok(button("Edit name").disabled);
-  assert.ok(button("Change Relay password").disabled);
-  await activate(button("Change Relay password"));
+  assert.ok(button("Edit timekeeper name").disabled);
+  assert.ok(button("Edit UCSD password").disabled);
+  await activate(button("Edit UCSD password"));
   await act(async () => pending.reject(new DashboardClientError({ kind: "network", message: "Synthetic environment failure" })));
   const notice = [...document.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Couldn't read which environment is open."));
   assert.ok(notice);
-  assert.ok(button("Edit name").disabled);
-  assert.ok(button("Delete").disabled);
+  assert.ok(button("Edit timekeeper name").disabled);
+  assert.ok(button("Erase Relay data").disabled);
   assert.ok(document.querySelector('[role="dialog"]') === null, "no account action dialog opens");
   assert.deepEqual(effects, []);
   assert.equal(popup.mock.calls.length, 0);
   const retry = notice.querySelector<HTMLButtonElement>("button");
   assert.ok(retry);
   await activate(retry);
-  await vi.waitFor(() => assert.ok(!button("Edit name").disabled));
+  await vi.waitFor(() => assert.ok(!button("Edit timekeeper name").disabled));
   await vi.waitFor(() => assert.deepEqual(installedHistory, ["create"]));
   assert.deepEqual(effects, ["/api/v1/assistant/history"]);
   await openSection("General", '[data-settings-path="preferences.preventSleepWhileRunning"]');
   assert.ok(!machine().matches(":disabled"));
   assert.equal(button("Connect").disabled, false);
   await openSection();
-  assert.equal(button("Edit name").disabled, false);
-  await activate(button("Edit name"));
+  assert.equal(button("Edit timekeeper name").disabled, false);
+  await activate(button("Edit timekeeper name"));
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
-  const input = dialog.querySelector<HTMLInputElement>('input[aria-label="Name"]');
+  const input = dialog.querySelector<HTMLInputElement>('input[aria-label="Timekeeper name"]');
   assert.ok(input);
   permitInstalledEdit();
   await act(async () => {
@@ -188,7 +191,7 @@ it("leaves settings locked until environment recovery admits installed actions",
   await vi.waitFor(() => assert.match(settingsContent().textContent ?? "", /Synthetic Edited/u));
   assert.deepEqual(effects, ["/api/v1/assistant/history", "/api/v1/profile/account/details"]);
   assert.deepEqual(installedHistory, ["create"]);
-  assert.deepEqual(profileChanges, [{ name: { firstName: "Synthetic", lastName: "Edited" } }]);
+  assert.deepEqual(profileChanges, [{ timekeeperName: "Synthetic Edited" }]);
 });
 
 it("closes an outstanding Settings read opened from Assistant and loads a fresh response on reopen", async () => {

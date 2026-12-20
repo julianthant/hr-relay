@@ -1,3 +1,5 @@
+import { sha256Hex } from "../../rules/validation/sha256.js";
+import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { z } from "zod";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { DuoEnrollmentScopeSchema } from "../config/duo-credential-store.js";
@@ -91,3 +93,27 @@ export const SignUpOnboardingSchema = z.strictObject({
   abort: z.strictObject({ operationId: z.uuid(), generation: z.number().int().safe().positive() }).optional(),
 });
 export type SignUpDuoAttempt = z.infer<typeof SignUpDuoAttemptSchema>;
+
+type DuoProofDraft = Readonly<{ accountId: string; generation: number; attempts: readonly SignUpDuoAttempt[] }>;
+
+export function assertProvedDuoMethods(draft: DuoProofDraft) {
+  const attempt = draft.attempts.findLast(entry => entry.generation === draft.generation);
+  if (attempt?.state !== "complete" || attempt.scope?.accountId !== draft.accountId || attempt.providerClosedAt === undefined
+    || attempt.ceremony === undefined || attempt.portal !== undefined && attempt.ceremony.credentialId !== attempt.portal.credentialId
+    || attempt.operatorConfirmedAt === undefined && attempt.portal === undefined) {
+    throw new Error("profile-onboarding-incomplete");
+  }
+  return { attempt, credentialId: attempt.ceremony.credentialId };
+}
+
+export function firstDuoProof(draft: DuoProofDraft) {
+  const { attempt, credentialId } = assertProvedDuoMethods(draft);
+  const ids = new Set(draft.attempts.map(entry => entry.attemptId));
+  if (draft.generation !== 1 || ids.size !== draft.attempts.length || attempt.scope?.armId !== attempt.attemptId
+    || attempt.scope.expiresAt !== attempt.expiresAt || attempt.failure !== undefined
+    || draft.attempts.some(entry => entry.generation !== draft.generation || entry.providerClosedAt === undefined
+      || entry !== attempt && (entry.state !== "closed" || entry.failure?.kind === "unknown"))) {
+    throw new Error("profile-onboarding-incomplete");
+  }
+  return { credentialId, scope: attempt.scope, proofDigest: sha256Hex(canonicalJsonStringify(draft)) };
+}
