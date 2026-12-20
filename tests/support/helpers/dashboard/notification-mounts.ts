@@ -9,7 +9,7 @@ import { FIXTURE_DAY_WIRE } from "./mock-world/fixture-queue.js";
 import { FIXTURE_IDS } from "../../fixtures/dashboard/fixture-queue.js";
 import { serveNotificationList, streamingRunPanel } from "./serve-run-panel.js";
 import { createFixtureBff } from "./fixture-bff.js";
-import { ActorIdSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { ActorIdSchema, ErrorCodeSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { LocalDateSchema } from "../../../../src/rules/identity/ids.js";
 import type { NotificationDestination } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
@@ -84,7 +84,7 @@ function inboxClient(requested: RequestTarget, missing: boolean, mixed: boolean,
   const refuseInboxStatus = () => {
     assert(store);
     store.apply([{ model: "notification-status", key: ActorIdSchema.parse("local-operator"),
-      value: { state: "unavailable", error: { state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic read failure", retryable: true } } }]);
+      value: { state: "unavailable", error: { state: "error", code: ErrorCodeSchema.parse("DASHBOARD_READ_FAILED"), message: "Synthetic read failure", retryable: true } } }]);
   };
   return { client, reads, refreshInbox, refuseInboxStatus };
 }
