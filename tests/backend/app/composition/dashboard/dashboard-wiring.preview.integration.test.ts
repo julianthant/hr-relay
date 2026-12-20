@@ -204,6 +204,7 @@ it("serves seeded profile, queue, run detail, shell and notices without making S
     assert.deepEqual(DashboardEnvironmentSchema.parse(await read("/environment")), { kind: "installed", profile: "development", scenario: "everyday" });
     const bootstrap = FrontendBootstrapWireSchema.parse(await read("/bootstrap"));
     assert.equal(bootstrap.actor.label, "Fixture Example");
+    assert.equal(bootstrap.preflight, undefined, "a read-only preview has no observed installation checks");
     const queue = DashboardDayWireSchema.parse(await read(`/dashboard?day=${searchPartitionDay(now)}`));
     assert.deepEqual(queue.queueSurfaces.map(row => row.runId), [runId]);
     const detail = RunDetailWireSchema.parse(await read(`/runs/${runId}`));
