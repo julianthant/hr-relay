@@ -42,3 +42,10 @@ it("rejects fresh stores, retained login files and unapproved receipt fields", (
     assert.throws(() => verifiedReceipt(candidate, [...observations.map(passed), ...cases]), { message: "conversion-listing-unproved" });
   }
 });
+
+it("refuses untyped metadata in place of required upgrade evidence", () => {
+  const completed = [passed(listing), ...cases.filter(test => test.evidence !== "direct-open")];
+  for (const evidence of [undefined, null, true, 1, "DIRECT-OPEN"]) {
+    assert.throws(() => verifiedReceipt(candidate, [...completed, passed(evidence)]), { message: "upgrade-unproved-direct-open" });
+  }
+});

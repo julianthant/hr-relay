@@ -1,21 +1,16 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { closeSync, mkdtempSync, openSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
+import { openProductionSession, productionOrigin as origin, quitIdleDashboard } from "./production-session.js";
+import { rebuildRuntimeIsolation, runtimeProfile } from "../../src/backend/app/config/runtime-isolation.js";
 import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/compose.js";
 import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError, type RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
-import { ApplicationLifecycleSchema } from "../../src/models/dashboard/application-lifecycle.js";
-import { ProfileLoginRequestSchema, PublicProfileStateSchema } from "../../src/models/profiles/public-profile.js";
-import { ApplicationCommandRequestSchema, CommandResultSchema } from "../../src/rules/commands/commands.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { backendBundle, GENERATION } from "../dev/relay-start.js";
 import { remote, type PublishedReleaseTarget } from "./github.js";
 import { probeProductionDashboard, probeProductionPersonLookup, ProductionSmokeError, type ProductionReleaseTarget } from "./production-smoke.js";
-import { waitForIdleDashboard } from "./release.js";
 
 const { backendPort, lockPort } = rebuildRuntimeIsolation;
 const pollMs = 1000;
@@ -55,7 +50,6 @@ function runsBundledBackend(pid: string, checkout: string): boolean {
 interface Control {
   checkout: string | undefined;
   lock: RuntimeLifetimeLock | undefined;
-  token: string | undefined;
   report: (message: string) => void;
 }
 
@@ -132,45 +126,9 @@ function spawnedListener(child: ChildProcess, checkout: string) {
   return pid;
 }
 
-const origin = `http://127.0.0.1:${backendPort}`;
-
-const query = ({ token }: Control, path: string, body?: string) => fetch(origin + path, {
-  method: body === undefined ? "GET" : "POST",
-  headers: { ...(token === undefined ? {} : { "x-relay-session": token }),
-    ...(body === undefined ? {} : { origin, "content-type": "application/json" }) },
-  body,
-  redirect: "error",
-  signal: AbortSignal.timeout(5000),
-});
-
-async function signIn(control: Control) {
-  if (!process.stdin.isTTY) throw new Error("Run the release from an interactive terminal to sign in to the dashboard.");
-  const terminal = createInterface({ input: process.stdin, output: process.stderr });
-  let email: string;
-  try { email = await terminal.question("Production Relay sign-in email: "); }
-  finally { terminal.close(); }
-  const password = execFileSync("/bin/bash", ["-c", 'IFS= read -r -s -p "Production Relay password: " password && printf "%s" "$password"'], {
-    encoding: "utf8", stdio: ["inherit", "pipe", "inherit"],
-  });
-  process.stderr.write("\n");
-  const request = ProfileLoginRequestSchema.parse({ email, password });
-  const response = await query(control, "/api/v1/profile/sign-in", JSON.stringify(request));
-  const state: unknown = await response.json();
-  control.token = response.headers.get("x-relay-session") ?? undefined;
-  if (!response.ok || PublicProfileStateSchema.safeParse(state).data?.state !== "active" || control.token === undefined) {
-    throw new Error("Production Relay sign-in did not return an active session.");
-  }
-}
-
-async function snapshot(control: Control) {
-  const response = await query(control, "/api/v1/application-lifecycle");
-  if (!response.ok) throw new Error("Could not read live run status. Supply the active production dashboard session.");
-  const body: unknown = await response.json();
-  return ApplicationLifecycleSchema.parse(body);
-}
-
 interface Startup {
   child?: ChildProcess;
+  session?: Awaited<ReturnType<typeof openProductionSession>>;
   shutdown?: Promise<void>;
 }
 
@@ -195,11 +153,9 @@ async function waitForReady(control: Control, startup: Startup, checkout: string
     if (startupError !== undefined) throw startupError;
     const pid = spawnedListener(startup.child, checkout);
     if (pid !== undefined) {
-      const response = await fetch(`${origin}/api/v1/profile/state`, { signal: AbortSignal.timeout(5000), redirect: "error" });
-      const state: unknown = await response.json();
-      const started = PublicProfileStateSchema.safeParse(state).data?.state;
-      if (response.ok && (started === "active" || started === "signed-out")) return pid;
-      throw new Error("The production listener did not return the expected ready state.");
+      startup.session = await openProductionSession(() => assertListener(startup, checkout, pid));
+      if (systemClock.monotonicMs() >= deadline) break;
+      return pid;
     }
     await sleep(pollMs);
   }
@@ -213,7 +169,7 @@ function assertListener({ child }: Startup, checkout: string, pid: string) {
 type CheckSubject = (lock: RuntimeLifetimeLock, checkout: string) => Promise<TestDataCommandOutcome>;
 
 async function deployAndRestartDashboard(control: Control, { previous, ...target }: PublishedReleaseTarget,
-  postSmokeLookup?: () => Promise<void>, checkLookupSubject?: CheckSubject) {
+  checkLookupSubject: CheckSubject) {
   const { report } = control;
   const startup: Startup = {};
   try {
@@ -223,14 +179,19 @@ async function deployAndRestartDashboard(control: Control, { previous, ...target
       stop: () => stop(startup),
       waitForReady: () => waitForReady(control, startup, checkout),
       assertListener: pid => assertListener(startup, checkout, pid),
-      ...(checkLookupSubject === undefined ? {} : { checkLookupSubject: () => {
+      checkLookupSubject: () => {
         const { lock } = control;
         if (lock === undefined) throw new Error("Stopped dashboard custody is required before the test-data check.");
         return checkLookupSubject(lock, checkout);
-      } }),
+      },
     }, report);
-    try { await postSmokeLookup?.(); }
-    catch (error) {
+    try {
+      if (startup.session === undefined) throw new Error("Missing production session.");
+      await startup.session.confirm();
+      await probeProductionPersonLookup(startup.session.query);
+      await startup.session.confirm();
+      report("Production Person Lookup passed with zero write intents, write attempts, and confirmed operations.");
+    } catch (error) {
       if (error instanceof ProductionSmokeError) throw error;
       throw new Error("Production release lookup failed.", { cause: error });
     }
@@ -251,50 +212,36 @@ async function deployAndRestartDashboard(control: Control, { previous, ...target
     }
     throw error;
   }
-  report(postSmokeLookup === undefined ? "The production dashboard is ready for sign-in." : "The production dashboard is ready.");
+  report("The production dashboard is ready.");
 }
 
 async function stopIdleDashboard(control: Control) {
   const { report } = control;
   if (process.platform !== "darwin") throw new Error("Production deployment is supported on the release Mac.");
+  if (runtimeProfile !== "production") throw new Error("The release requires the production runtime profile.");
   control.checkout = join(realpathSync(homedir()), "Projects", "hr-relay-production");
   cleanCheckout(control.checkout);
-  const pid = listener(control.checkout);
-  if (pid !== undefined) {
-    await signIn(control);
-    while (true) {
-      const status = await waitForIdleDashboard(() => snapshot(control), () => sleep(pollMs), report);
-      if (status.state !== "ready" || listener(control.checkout) !== pid) throw new Error("The production dashboard changed while preparing to quit.");
-      const request = ApplicationCommandRequestSchema.parse({ family: "application", type: "pause-all-and-quit",
-        commandId: randomUUID(), requestedBy: "local-operator", requestedAt: systemClock.now().toISOString(), source: "dashboard",
-        target: { runtimeGeneration: status.runtimeGeneration }, payload: { confirmed: true, targets: [] } });
-      const response = await query(control, "/api/v1/commands", JSON.stringify(request));
-      const body: unknown = await response.json();
-      const outcome = CommandResultSchema.parse(body);
-      if (outcome.commandId !== request.commandId) throw new Error("The dashboard quit reply did not match the request.");
-      if (response.ok && outcome.state === "applied") break;
-      if (outcome.state !== "rejected" || outcome.code !== "policy-refused" || (await snapshot(control)).targets.length === 0) {
-        throw new Error("Relay refused to quit. Preserve the running dashboard and inspect its status.");
-      }
+  try {
+    const pid = listener(control.checkout);
+    if (pid !== undefined) {
+      await quitIdleDashboard(() => {
+        if (listener(control.checkout) !== pid) throw new Error("The dashboard listener changed.");
+      }, report);
     }
+  } catch {
+    throw new Error("Could not verify dashboard ownership, session or idle quit. Check for an interrupted quit before taking action. "
+      + "If the older version is still running normally, resolve all unfinished runs and use its Quit command when idle. "
+      + "Confirm shutdown and backup before retrying. Do not force quit.");
   }
   await hold(control);
 }
 
-async function lookupPerson(control: Control) {
-  control.token = undefined;
-  await signIn(control);
-  await probeProductionPersonLookup((path, body) => query(control, path, body));
-  control.report("Production Person Lookup passed with zero write intents, write attempts, and confirmed operations.");
-}
-
 export function productionRelease(report: (message: string) => void) {
-  const control: Control = { checkout: undefined, lock: undefined, token: undefined, report };
+  const control: Control = { checkout: undefined, lock: undefined, report };
   return {
     stopIdleDashboard: () => stopIdleDashboard(control),
-    lookupPerson: () => lookupPerson(control),
-    deployAndRestartDashboard: (target: PublishedReleaseTarget, lookup?: () => Promise<void>, check?: CheckSubject) =>
-      deployAndRestartDashboard(control, target, lookup, check),
+    deployAndRestartDashboard: (target: PublishedReleaseTarget, check: CheckSubject) =>
+      deployAndRestartDashboard(control, target, check),
     close: () => close(control),
   };
 }

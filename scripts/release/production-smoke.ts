@@ -8,7 +8,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
 import { stageFastDuoExtension } from "../../src/backend/runtime/browser/fast-duo-extension.js";
 import { PROFILE_ENROLLMENT_EXTENSION_MODE } from "../../src/models/config/duo-credential-store.js";
-import { PROFILE_ONBOARDING_ROUTE_KEY } from "../../src/models/profiles/public-profile.js";
+import { productionOrigin } from "./production-session.js";
 import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/compose.js";
 import { ExplainRunViewSchema } from "../../src/backend/runs/explain/explain-run.js";
 import { PERSON_LOOKUP_CANARY } from "../../src/models/config/test-data.js";
@@ -25,7 +25,7 @@ interface ProductionSmokeInput {
   checkout: string;
   origin: string;
   target: ProductionReleaseTarget;
-  checkLookupSubject?: () => Promise<TestDataCommandOutcome>;
+  checkLookupSubject: () => Promise<TestDataCommandOutcome>;
   waitForReady: () => Promise<string>;
   assertListener: (pid: string) => void;
   git: (...args: string[]) => string;
@@ -35,7 +35,7 @@ interface ProductionSmokeInput {
 const browserTimeoutMs = 10_000;
 const checkoutProbeTimeoutMs = 60_000;
 const lookupTimeoutMs = 5 * 60_000;
-const checkoutChecks = ["Fast Duo files", "full Chromium launch", "sign-in route", "full Chromium shutdown"] as const;
+const checkoutChecks = ["Fast Duo files", "full Chromium launch", "workspace", "full Chromium shutdown"] as const;
 
 export class ProductionSmokeError extends Error {
   constructor(readonly check: string) {
@@ -61,21 +61,22 @@ function checkFastDuoFiles(checkout: string): void {
 }
 
 export async function probeCheckoutBrowser(checkout: string, origin: string): Promise<void> {
+  if (origin !== productionOrigin) throw new ProductionSmokeError("workspace");
   await probe("Fast Duo files", () => checkFastDuoFiles(checkout));
   const browser = await probe("full Chromium launch", () => chromium.launch({ channel: "chromium", headless: true, timeout: browserTimeoutMs }));
   try {
-    await probe("sign-in route", async () => {
+    await probe("workspace", async () => {
       const context = await browser.newContext({ serviceWorkers: "block" });
       await context.route("**/*", route => {
         const request = route.request();
         return request.method() === "GET" && new URL(request.url()).origin === origin ? route.continue() : route.abort();
       });
       const page = await context.newPage();
-      const signIn = `${origin}/?${PROFILE_ONBOARDING_ROUTE_KEY}=login`;
-      const response = await page.goto(signIn, { timeout: browserTimeoutMs });
-      if (!response?.ok() || response.url() !== signIn) throw new Error("The sign-in route was unavailable.");
-      const opened = page.getByRole("complementary", { name: "Workspace", exact: true });
-      await page.getByRole("heading", { name: "Log in to Relay", exact: true }).or(opened).waitFor({ state: "visible", timeout: browserTimeoutMs });
+      const root = `${origin}/`;
+      const response = await page.goto(root, { timeout: browserTimeoutMs });
+      if (response?.status() !== 200 || response.url() !== root || response.request().redirectedFrom() !== null) throw new Error("The workspace was unavailable.");
+      await page.getByRole("complementary", { name: "Workspace", exact: true }).waitFor({ state: "visible", timeout: browserTimeoutMs });
+      if (page.url() !== root) throw new Error("The workspace moved.");
     });
   } finally {
     await probe("full Chromium shutdown", () => browser.close());
@@ -103,7 +104,7 @@ export async function probeProductionPersonLookup(query: (path: string, body?: s
   const { workflowId, testSubject } = PERSON_LOOKUP_CANARY;
   const request = async (path: string, body?: unknown): Promise<unknown> => {
     const response = await query(`/api/v1/${path}`, body === undefined ? undefined : JSON.stringify(body));
-    if (!response.ok) throw new Error("The dashboard refused the lookup request.");
+    if (response.status !== 200) throw new Error("The dashboard refused the lookup request.");
     return response.json();
   };
   const runId = await probe("Person Lookup start", async () => {
@@ -152,11 +153,9 @@ export async function probeProductionDashboard(input: ProductionSmokeInput, repo
   const { assertListener, checkout, checkLookupSubject, git, origin, target, waitForReady, stop } = input;
   let updater: string;
   try {
-    if (checkLookupSubject !== undefined) {
-      await probe("Person Lookup test-data check", async () => {
-        if ((await checkLookupSubject()).exitCode !== 0) throw new Error("Person Lookup test data is unavailable.");
-      });
-    }
+    await probe("Person Lookup test-data check", async () => {
+      if ((await checkLookupSubject()).exitCode !== 0) throw new Error("Person Lookup test data is unavailable.");
+    });
     const pid = await probe("dashboard startup", waitForReady);
     await probe("release checkout", () => {
       if (git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD"
