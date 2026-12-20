@@ -1,3 +1,4 @@
+import { withViewFallback } from "../../../storage/sqlite/read-model/model-publication.js";
 import type { DashboardDayWire } from "../../../../models/dashboard/projection.js";
 import type { WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
 import { LocalDateSchema, type Fingerprint } from "../../../../rules/identity/ids.js";
@@ -133,14 +134,12 @@ export class QueueDayCache {
   }
 
   #workerSurfaceKey(members: readonly WorkerSlotRecord[]): string | { state: "unavailable" } {
-    try {
+    return withViewFallback<string | { state: "unavailable" }>(() => {
       const views = this.deps.authority.workerMembers?.();
       if (views === undefined) return { state: "unavailable" };
       const pending = [...new Set(members.map(member => member.workflow))]
         .filter(workflow => this.deps.authority.workerStartupPending?.(workflow) === true);
       return JSON.stringify([views, pending]);
-    } catch {
-      return { state: "unavailable" };
-    }
+    }, () => ({ state: "unavailable" }));
   }
 }

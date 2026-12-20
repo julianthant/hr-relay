@@ -1,28 +1,20 @@
 import { runClaim } from "../../../../models/run/record.js";
-import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
-import { systemClock, type Clock } from "../../../../rules/time/clock.js";
+import { systemClock } from "../../../../rules/time/clock.js";
 import { CHANGE_LOG_PAGE_ENTRIES } from "../authority-change-admission.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
-import { lifecycleFacts, readColdModelPage, readModelChanges, startColdModel, type ModelEntities } from "./model-entities.js";
-import type { ModelFrame, ModelRequest, NotificationKey, ViewBody, ViewKey } from "./model-protocol.js";
-import { addActiveViews, discardView, invalidateObservedViews, invalidateRuns, nextViews, notificationKey, runKey, trackOpens } from "./model-invalidation.js";
-import { renderRun, type RunReads, type RunView } from "./run-views.js";
+import { readColdModelPage, readModelChanges, startColdModel, type ModelEntities } from "./model-entities.js";
+import { applyPublications, ModelReadCancelled, type Publication } from "./model-publication.js";
+import { queueChanges } from "./queue-dependencies.js";
+import type { ModelFrame, ModelRequest, ViewKey } from "./model-protocol.js";
+import { activeRun, renderView, sourcePosition, type NotificationView, type QueueView, type SourcePosition, type ViewHost } from "./model-views.js";
+import { addActiveViews, discardView, invalidateObservedViews, invalidateRuns, nextViews, trackOpens } from "./model-invalidation.js";
+import type { RunView } from "./run-views.js";
 
-const STARTUP_PAGE_SIZE = 25;
 const REBUILD_DEADLINE_MS = 120_000;
 
-function sourcePosition(database: AuthorityDatabase) {
-  const { authorityGeneration } = database.getMeta();
-  const { changeLogSeq: seq, schemaCookie } = database.changes.capturedChangeKey();
-  return { authorityGeneration, schemaCookie, seq };
-}
-
-type SourcePosition = ReturnType<typeof sourcePosition>;
-class ModelReadCancelled extends Error {}
 class ModelSourceMovedError extends Error {}
-const HISTORY_MOVED = Symbol("dashboard-model-history-source-moved");
 
 function pageAfter(database: AuthorityDatabase, cursor: SourcePosition) {
   const current = sourcePosition(database);
@@ -36,78 +28,15 @@ function pageAfter(database: AuthorityDatabase, cursor: SourcePosition) {
   return { current, entries };
 }
 
-function currentHistoryView<Value>(replica: Replica, read: () => Value): Value | typeof HISTORY_MOVED {
-  return replica.history.withAuthorityReadSnapshot(() => sourcePosition(replica.database).seq === replica.cursor?.seq ? read() : HISTORY_MOVED);
-}
-
-function notificationRead(replica: Replica, entities: ModelEntities, key: NotificationKey) {
-  const start = replica.clock.monotonicMs();
-  let checks = 0;
-  const phase = (name: string) => {
-    const elapsed = Math.round(replica.clock.monotonicMs() - start);
-    replica.activity?.(`${key.split(":", 1)[0]} ${name} ${elapsed} ms ${checks} checks (${entities.globals.notices.length} notices, ${entities.runs.size} runs)`);
-  };
-  phase("snapshot");
-  return { key, phase, checkClosing() {
-    checks++;
-    if (replica.closing?.()) throw new ModelReadCancelled("model-lane-closing");
-  } };
-}
-
-function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
-  if (notificationKey(key)) {
-    const view = replica.notifications;
-    if (view === undefined) throw new Error("notification-view-unregistered");
-    const read = notificationRead(replica, entities, key);
-    return replica.database.withAuthorityReadSnapshot(() => currentHistoryView(replica,
-      () => view.render(entities, replica.database, replica.history, read)));
-  }
-  if (key === "lifecycle") return replica.database.withAuthorityReadSnapshot(() =>
-    sourcePosition(replica.database).seq === replica.cursor?.seq ? lifecycleFacts(entities, replica.database.authority) : HISTORY_MOVED);
-  if (key.startsWith("startup:")) {
-    const offset = Number(key.slice("startup:".length));
-    const runs = replica.database === replica.history
-      ? [...entities.runs.values()].slice(offset, offset + STARTUP_PAGE_SIZE).map(row => row.run)
-      : currentHistoryView(replica, () => replica.history.authority.runs.listPage({ offset, limit: STARTUP_PAGE_SIZE }));
-    if (runs === HISTORY_MOVED) return HISTORY_MOVED;
-    return { runs, next: runs.length < STARTUP_PAGE_SIZE ? null : offset + STARTUP_PAGE_SIZE };
-  }
-  const id = runKey(key);
-  if (id !== undefined) return currentHistoryView(replica, () => renderRun(replica, entities, key, id));
-  const day = key.slice("queue-day:".length);
-  const matches = (at: string) => searchPartitionDay(new Date(at)) === day;
-  return [...[...entities.runs.values()].filter(({ run }) => matches(run.envelope.enqueuedAt))
-    .map(({ run }) => ({ runId: run.envelope.runId, revision: run.version })),
-  ...[...entities.archived].filter(([, run]) => matches(run.enqueuedAt)).map(([runId, run]) => ({ runId, revision: run.version }))];
-}
-
-export interface NotificationView {
-  render(entities: ModelEntities, native: AuthorityDatabase, history: AuthorityDatabase,
-    read: { key: NotificationKey; phase(this: void, name: string): void; checkClosing(this: void): void }): unknown;
-  update(entities: ModelEntities, changed: ReturnType<typeof readModelChanges>): boolean;
-}
-
-export interface Replica {
-  readonly runView?: RunView | undefined;
-  readonly reads: Map<ViewKey, RunReads>;
+export interface Replica extends ViewHost {
   readonly repin: Set<ViewKey>;
   readonly fresh: Set<ViewKey>;
   yielding: boolean;
   through?: number;
   facts?: string;
-  readonly closing: (() => boolean) | undefined;
-  readonly activity: ((phase: string) => void) | undefined;
-  readonly notifications: NotificationView | undefined;
-  readonly database: AuthorityDatabase;
-  readonly history: AuthorityDatabase;
   readonly emit: (frame: ModelFrame) => void;
-  readonly bodies: ReturnType<typeof createModelBodyCache<ViewBody>>;
   readonly observed: Set<ViewKey>;
-  readonly opened: Map<ViewKey, number>;
-  readonly dirty: Set<ViewKey>;
-  readonly clock: Pick<Clock, "monotonicMs">;
   entities: ModelEntities | undefined;
-  cursor: SourcePosition | undefined;
   offset: number | undefined;
   degraded: boolean;
   acknowledged: number;
@@ -115,65 +44,51 @@ export interface Replica {
 }
 
 function request(replica: Replica, message: ModelRequest): void {
-  if (message.kind === "model-touch") {
-    replica.bodies.get(message.key);
-    return;
-  }
+  if (message.kind === "model-touch") return void replica.bodies.get(message.key);
   replica.acknowledged = message.request;
   if (message.kind === "model-tick") return;
-  const { key } = message;
+  if (message.kind === "model-open" && message.queue !== undefined && message.queue.revision !== replica.queue?.revision) {
+    replica.queue = message.queue;
+    replica.releasing.clear();
+    for (const view of replica.observed) if (view.startsWith("queue-day:")) replica.dirty.add(view);
+  }
   if (message.kind === "model-open" && message.facts !== undefined && message.facts !== replica.facts) {
     replica.runView?.updateFacts?.(message.facts);
     replica.facts = message.facts;
     invalidateRuns(replica);
   }
-  trackOpens(replica, key, message.kind === "model-open" ? 1 : -1);
-}
-
-function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewBody | undefined {
-  const id = runKey(key);
-  const run = id === undefined ? undefined : model.runs.get(id)?.run;
-  const pinned = replica.opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
-  if (!replica.dirty.has(key) && id !== undefined) {
-    const held = replica.bodies.get(key);
-    if (held !== undefined) return { ...held, pinned };
-  }
-  const kind = key.split(":", 1)[0];
-  replica.activity?.(`synchronous render ${kind} (${model.globals.notices.length} notices, ${model.runs.size} runs)`);
-  const view = modelView(replica, model, key);
-  replica.activity?.(`serialize ${kind}`);
-  return view === HISTORY_MOVED ? undefined : { key, pinned, body: JSON.stringify(view) };
+  trackOpens(replica, message);
 }
 
 function publishViews(replica: Replica, model: ModelEntities, seq: number): void {
   const { dirty, bodies, observed } = replica;
+  const outcomes = new Map<ViewKey, Publication>();
   const { alone, now, later } = nextViews(replica, model);
-  const removed = new Set(later), retry = new Set(later), rendered: ViewBody[] = [];
+  const removed = new Set(later), retry = new Set(later);
   replica.yielding = false;
   for (const key of now) {
     const released = discardView(replica, model, key);
-    const item = released ? undefined : renderView(replica, model, key);
+    const item = released ? undefined : renderView(replica, model, key, seq);
     if (item !== undefined) {
-      rendered.push(item);
+      outcomes.set(key, item);
       if (replica.fresh.delete(key)) replica.yielding = alone;
-      continue;
-    }
-    if (!released) retry.add(key);
-    removed.add(key);
+    } else removed.add(key);
+    if (item === undefined && !released) retry.add(key);
   }
-  const evicted = bodies.apply(removed, rendered.map(value => ({ key: value.key, pinned: value.pinned, value })));
-  for (const key of evicted) removed.add(key);
+  const { failed, views } = applyPublications(bodies, removed, outcomes, key => activeRun(model, key));
+  for (const { key } of failed) replica.opened.delete(key);
   for (const key of removed) {
     observed.delete(key);
     replica.reads.delete(key);
+    replica.dependencies.delete(key);
   }
-  const views = rendered.filter(({ key }) => !removed.has(key));
-  for (const { key } of views) observed.add(key);
   replica.repin.clear();
+  for (const { key } of views) observed.add(key);
   dirty.clear();
+  replica.releasing.clear();
   for (const key of retry) dirty.add(key);
   if (rebuildExpired(replica)) { invalidate(replica, true); return; }
-  replica.emit({ state: "live", seq, views, removed: [...removed], acknowledged: replica.acknowledged });
+  replica.emit({ state: "live", seq, views, removed: [...removed], ...(failed.length === 0 ? {} : { failed }), acknowledged: replica.acknowledged });
   replica.rebuildStartedAt = undefined;
 }
 
@@ -212,7 +127,7 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   });
   const { current, changed, entries } = page;
   if (changed !== undefined) {
-    invalidateObservedViews(replica, model, changed);
+    invalidateObservedViews(replica, model, changed, queueChanges(model, changed, entries));
     for (const [id, entity] of changed.changed) {
       if (entity === undefined) {
         model.runs.delete(id);
@@ -248,8 +163,10 @@ function resetScan(replica: Replica): void {
   replica.bodies.clear();
   replica.observed.clear();
   replica.reads.clear();
-  replica.dirty.clear();
   replica.repin.clear();
+  replica.dependencies.clear();
+  replica.dirty.clear();
+  replica.releasing.clear();
 }
 
 function invalidate(replica: Replica, degraded: boolean): boolean {
@@ -283,13 +200,13 @@ function step(replica: Replica): boolean {
 
 export function createModelReplica(input: { readonly database: AuthorityDatabase; readonly history: AuthorityDatabase; readonly emit: Replica["emit"];
   readonly runView?: RunView | undefined;
-  readonly closing?: Replica["closing"]; readonly activity?: Replica["activity"];
+  readonly closing?: Replica["closing"]; readonly activity?: Replica["activity"]; readonly queueView?: QueueView;
   readonly notifications?: NotificationView | undefined; readonly limit?: number | undefined; readonly clock?: Replica["clock"] }) {
   const clock = input.clock ?? systemClock;
-  const replica: Replica = { closing: input.closing, activity: input.activity,
-    notifications: input.notifications, database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
+  const replica: Replica = { closing: input.closing, activity: input.activity, notifications: input.notifications, queueView: input.queueView,
+    database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
     runView: input.runView, reads: new Map(), repin: new Set(), fresh: new Set(), yielding: false,
-    observed: new Set(), opened: new Map(), dirty: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
+    dependencies: new Map(), observed: new Set(), opened: new Map(), dirty: new Set(), releasing: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
     acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };
   return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica) };
 }

@@ -1,3 +1,4 @@
+import { withViewFallback } from "../../../storage/sqlite/read-model/model-publication.js";
 import { WorkerCardUnavailableReasonSchema, type DashboardDayWire, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { workerPoolMember, type WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
@@ -30,7 +31,6 @@ type WorkerCards = Pick<DashboardDayWire, "workerAuthority" | "workerCards"> & {
   observedWorkers: ReadonlySet<string>;
 };
 
-/** The task contract a span ran, read from the run's own descriptor version only. */
 function taskIdOf(descriptors: Descriptors, run: RunRecord, nodeId: string, spanPath: string): string | undefined {
   const descriptor = descriptors.resolve(run.envelope.workflow);
   if (descriptor === undefined || descriptor.version !== run.envelope.descriptorVersion) return undefined;
@@ -58,12 +58,14 @@ function workerTimeline(input: WorkerCardInput, runId: string): WorkerTimeline {
   const descriptor = descriptors.resolve(read.run.envelope.workflow);
   if (descriptor !== undefined && (descriptor.version !== read.run.envelope.descriptorVersion
     || descriptor.contractFingerprint !== read.run.envelope.contractFingerprint)) {
-    try {
+    const incompatible = withViewFallback<WorkerTimeline | undefined>(() => {
       assertRunStateTimelineCompatible(read.run, descriptor.timeline, authority, context.presentation(read.run).steps);
-    } catch (error) {
+      return undefined;
+    }, error => {
       if (error instanceof LogIdentityRefusedError) return { state: "unavailable", reason: "timeline-incompatible" };
       throw error;
-    }
+    });
+    if (incompatible !== undefined) return incompatible;
   }
   const surface = surfaces.find(candidate => candidate.runId === runId);
   if (surface === undefined) return { state: "unavailable", reason: "run-not-in-day" };
@@ -121,15 +123,14 @@ function projectWorkerCard(input: WorkerCardInput, { slot, views, sample, observ
 
 function appendCard(input: WorkerCardInput, card: MemberCardInput,
   workerCards: WorkerCards["workerCards"], unavailable: WorkerCards["unavailableWorkerCards"]): void {
-  try {
+  withViewFallback(() => {
     workerCards.push(projectWorkerCard(input, card));
-  } catch (error) {
-    // A broken sample is a seed error. A broken real card leaves its siblings available.
+  }, error => {
     if (card.sample) throw error;
     const reason = WorkerCardUnavailableReasonSchema.safeParse(error instanceof Error ? error.message : undefined);
     unavailable.push({ member: workerPoolMember(card.slot), workerId: card.slot.workerId,
       availability: { state: "unavailable", reason: reason.success ? reason.data : "worker-card-unavailable" } });
-  }
+  });
 }
 
 function workerAuthorityView(members: readonly WorkerSlotRecord[] | undefined, views: readonly WorkerMemberView[] | undefined): WorkerCards["workerAuthority"] {
@@ -149,19 +150,17 @@ export function projectQueueWorkerCards(input: WorkerCardInput): WorkerCards {
   const workerCards: WorkerCards["workerCards"] = [];
   const unavailableWorkerCards: WorkerCards["unavailableWorkerCards"] = [];
   let members: readonly WorkerSlotRecord[] | undefined;
-  let workerAuthority: WorkerCards["workerAuthority"];
-  try {
+  const workerAuthority = withViewFallback<WorkerCards["workerAuthority"]>(() => {
     members = authority.listWorkerSlots?.().filter(member => member.retiredAt === null && descriptors.resolve(member.workflow) !== undefined);
     const views = authority.workerMembers?.();
-    workerAuthority = workerAuthorityView(members, views);
+    const snapshot = workerAuthorityView(members, views);
     const samples = new Set(authority.listSampleWorkerSlots?.() ?? []);
     for (const slot of [...members ?? [], ...samples]) {
       if (views === undefined) continue;
       appendCard(trackedRead, { slot, views, sample: samples.has(slot), observedWorkers }, workerCards, unavailableWorkerCards);
     }
-  } catch (error) {
-    workerAuthority = { state: "unavailable", members: [...(members ?? [])],
-      reason: error instanceof Error ? error.message : "Worker authority could not be verified." };
-  }
+    return snapshot;
+  }, error => ({ state: "unavailable", members: [...(members ?? [])],
+    reason: error instanceof Error ? error.message : "Worker authority could not be verified." }));
   return { workerAuthority, workerCards, unavailableWorkerCards, sharedRuns, observedWorkers };
 }
