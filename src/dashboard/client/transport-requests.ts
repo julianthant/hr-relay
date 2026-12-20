@@ -108,7 +108,10 @@ async function readBounded(context: TransportContext, path: string, init: Reques
       const response = await readWithDeadline(signal => sendUnbounded(context, path, { ...init, signal }), read.code, read.deadline, init?.signal ?? undefined);
       if (finalResponse(response, attempt === read.attempts)) return response;
     } catch (error) {
-      if (init?.signal?.aborted) throw networkError(`${read.method} ${path}`, init.signal.reason);
+      if (init?.signal?.aborted) {
+        const reason: unknown = init.signal.reason;
+        throw readDeadlineExpired(reason) ? reason : networkError(`${read.method} ${path}`, reason);
+      }
       if (finalFailure(error, attempt === read.attempts)) throw error;
     }
     await new Promise(resolve => setTimeout(resolve, BOUNDED_READ_RETRY_MS));
@@ -140,7 +143,7 @@ export async function send(context: TransportContext, path: string, init?: Reque
     reportFailure(context, { path, body: response.body, status: response.ok ? response.status : Math.max(400, response.status), method: init?.method });
     return response;
   } catch (error) {
-    if (init?.signal?.aborted) markDashboardRequestCancelled(error);
+    if (init?.signal?.aborted && !readDeadlineExpired(error)) markDashboardRequestCancelled(error);
     else {
       reportFailure(context, { path, body: { state: "error" }, status: 200, method: init?.method, reason: unansweredReason(error) });
       markDashboardErrorReported(error);

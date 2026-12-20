@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, expect, it, vi } from "vitest";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardReportDeliveryError } from "../../../src/dashboard/client/errors.js";
+import { SETTINGS_READ_DEADLINE_MS } from "../../../src/dashboard/client/read-deadline.js";
+import { createSettingsRead } from "../../../src/dashboard/state/settings-read-model.js";
+import { FIXTURE_EDITABLE_SETTINGS } from "../../support/fixtures/dashboard/fixture-settings.js";
 
 const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready" };
 const malformedSettings = (): Response => Response.json({ state: "PRIVATE_PAGE_TEXT" });
@@ -19,7 +22,12 @@ function settingsClient(settingsRead: (signal: AbortSignal | null | undefined, r
   const client = createDashboardClient({ baseUrl: "http://relay.test", surface: () => "settings",
     fetchImpl: async (url, init) => {
       if (url.endsWith("/profile/state")) return Response.json(active);
-      if (url.endsWith("/debug/errors")) { const body = init?.body; assert.ok(typeof body === "string"); reports.push(JSON.parse(body)); return Response.json({ state: "recorded" }); }
+      if (url.endsWith("/debug/errors")) {
+        const body = init?.body;
+        assert.ok(typeof body === "string");
+        reports.push(JSON.parse(body));
+        return Response.json({ state: "recorded" });
+      }
       reads += 1;
       return settingsRead(init?.signal, reads);
     } });
@@ -68,8 +76,16 @@ describe("handled dashboard failure reports", () => {
     const client = createDashboardClient({ baseUrl: "http://relay.test", surface: () => "settings",
       fetchImpl: async (url, init) => {
         requests.push(url);
-        if (!activated && url.endsWith("/profile/state")) { activated = true; return Response.json(active); }
-        if (url.endsWith("/debug/errors")) { const body = init?.body; assert.ok(typeof body === "string"); reports.push(JSON.parse(body)); return Response.json({ state: "recorded" }); }
+        if (!activated && url.endsWith("/profile/state")) {
+          activated = true;
+          return Response.json(active);
+        }
+        if (url.endsWith("/debug/errors")) {
+          const body = init?.body;
+          assert.ok(typeof body === "string");
+          reports.push(JSON.parse(body));
+          return Response.json({ state: "recorded" });
+        }
         if (kind === "network" || kind === "settings-network") throw new Error("PRIVATE_NAME PRIVATE_EID PRIVATE_CREDENTIAL");
         if (kind === "schema" || kind === "workbook-schema") return Response.json({ state: "PRIVATE_PAGE_TEXT" });
         if (kind === "refused") return Response.json({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
@@ -94,7 +110,10 @@ describe("handled dashboard failure reports", () => {
     const reading = Promise.withResolvers<void>();
     const partialBody = (): Response => new Response(new ReadableStream<Uint8Array>({
       start: controller => { controller.enqueue(new TextEncoder().encode("{\"state\":")); },
-      pull: () => { reading.resolve(); return new Promise<void>(() => undefined); },
+      pull: () => {
+        reading.resolve();
+        return new Promise<void>(() => undefined);
+      },
     }));
     const { client, reports, reads } = settingsClient(async (signal, read) => {
       if (read > 1) return malformedSettings();
@@ -112,6 +131,45 @@ describe("handled dashboard failure reports", () => {
     await assert.rejects(client.editableSettings({ signal: new AbortController().signal }), { code: "SETTINGS_READ_UNAVAILABLE" });
     await expectOneSchemaReport(reports);
     assert.equal(reads(), 2);
+  });
+  it("reports the outer editable settings deadline once and recovers on a new read", async () => {
+    const started = Promise.withResolvers<AbortSignal>();
+    const late = Promise.withResolvers<Response>();
+    const { client, reports, reads } = settingsClient(async (signal, read) => {
+      if (read > 1) return Response.json(FIXTURE_EDITABLE_SETTINGS);
+      assert.ok(signal);
+      started.resolve(signal);
+      return late.promise;
+    });
+    await client.readProfileSession();
+    const read = vi.fn((signal: AbortSignal) => client.editableSettings({ signal }));
+    const resource = createSettingsRead<Awaited<ReturnType<typeof read>>>();
+    vi.useFakeTimers();
+    try {
+      const visit = new AbortController();
+      const pending = resource.read(read, "SETTINGS_INITIAL_READ_UNAVAILABLE", undefined, visit.signal);
+      const failed = pending.catch((error: unknown) => error);
+      const transportSignal = await started.promise;
+      await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS);
+      const deadline = await failed;
+      assert.ok(deadline instanceof Error);
+      assert.equal(transportSignal.reason, deadline);
+      const attempt = read.mock.results[0];
+      assert.ok(attempt?.type === "return");
+      await assert.rejects(attempt.value, (error: unknown) => error instanceof Error && error.cause === deadline);
+      assert.equal(visit.signal.aborted, false);
+      assert.deepEqual(resource.snapshot(), { state: "failed", value: undefined, error: deadline });
+      expect(reports).toEqual([expect.objectContaining({
+        route: "/api/v1/settings", surface: "settings", code: "DASHBOARD_READ_FAILED", reason: "read-deadline",
+      })]);
+      const recovered = await resource.read(read, "SETTINGS_INITIAL_READ_UNAVAILABLE", undefined, visit.signal);
+      late.resolve(malformedSettings());
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepEqual(resource.snapshot(), { state: "loaded", value: recovered });
+      assert.equal(reads(), 2);
+      assert.equal(reports.length, 1);
+      assert.doesNotMatch(JSON.stringify(reports), /PRIVATE_/u);
+    } finally { vi.useRealTimers(); }
   });
   it("reports a malformed settings read that races a cancelled one exactly once", async () => {
     const opened = Promise.withResolvers<void>();
@@ -147,7 +205,11 @@ describe("handled dashboard failure reports", () => {
     const requests: string[] = [];
     try {
       const client = createDashboardClient({ baseUrl: "http://relay.test", surface: () => "settings",
-        fetchImpl: async url => { requests.push(url); if (requests.length === 1) return Response.json(active); throw new Error("PRIVATE_CREDENTIAL"); } });
+        fetchImpl: async url => {
+          requests.push(url);
+          if (requests.length === 1) return Response.json(active);
+          throw new Error("PRIVATE_CREDENTIAL");
+        } });
       await client.readProfileSession();
       await assert.rejects(client.readProfileSession());
       await vi.waitFor(() => assert.equal(surfaced.length, 1));
@@ -166,8 +228,14 @@ describe("handled dashboard failure reports", () => {
       return Response.json({ state: "refused", code: "PROFILE_SESSION_STALE" }, { status: 401 });
     } });
     await client.readProfileSession();
-    if (phase === "signed-out") { state = { state: "signed-out" }; await client.readProfileSession(); }
-    if (phase === "logout") { state = { state: "signed-out" }; await client.logOutProfile(); }
+    if (phase === "signed-out") {
+      state = { state: "signed-out" };
+      await client.readProfileSession();
+    }
+    if (phase === "logout") {
+      state = { state: "signed-out" };
+      await client.logOutProfile();
+    }
     await assert.rejects(client.editableSettings());
     await client.reportError({ reportId: crypto.randomUUID(), clientId: crypto.randomUUID(), release: "dashboard",
       route: "/", surface: "app", code: "DASHBOARD_UNHANDLED_ERROR", message: "Synthetic page failure" });
