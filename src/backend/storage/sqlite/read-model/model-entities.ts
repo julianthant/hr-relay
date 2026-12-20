@@ -1,3 +1,4 @@
+import { observeView, RecordedRuns, replayReads } from "./recorded-reads.js";
 import { applicationPauseOf, interruptTransition } from "../../../../rules/runs/run-interrupt.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
@@ -8,53 +9,69 @@ import { StorageHealthConcernSchema } from "../../../../rules/notifications/noti
 import type { AuthorityRepositories } from "../authority-repositories.js";
 
 const RUN_PAGE = 200;
-export const KEYLESS_MODEL_TABLES = ["notifications", "notification_states", "worker_pools", "worker_slots", "auth_leases"] as const;
+type Refresh = (tables: ReadonlySet<string>, intents: ReadonlySet<string>) => boolean;
+const refreshers = new WeakMap<object, Refresh[]>();
 
-type Family = "run" | "fact" | "intents" | "failures" | "receipts" | "result" | "checkpoints" | "edges" | "gates";
-const EVERY_FAMILY: readonly Family[] = ["run", "fact", "intents", "failures", "receipts", "result", "checkpoints", "edges", "gates"];
-const runFamilies: Partial<Record<ChangeEntry["table"], readonly Family[]>> = {
-  runs: ["run"], deleted_runs: ["run"], run_state_facts: ["fact"], write_intents: ["intents"], run_failures: ["failures"],
-  run_receipts: ["receipts"], run_results: ["result"], run_checkpoints: ["checkpoints"], run_delegations: EVERY_FAMILY,
-  delegation_dependencies: ["edges"], gate_results: ["gates"],
-};
+function fields(database?: AuthorityDatabase) {
+  const updates: Refresh[] = [];
+  function field<T>(load: () => T, patch?: (held: T, ids: ReadonlySet<string>) => T) {
+    if (!database) {
+      const value = load();
+      return () => value;
+    }
+    const source = { database, history: database };
+    let held = observeView(source, load);
+    updates.push((tables, ids) => {
+      if (!Array.from(held.reads.tables).some(table => tables.has(table))) return false;
+      if (patch) held.value = patch(held.value, ids);
+      else held = observeView(source, load);
+      return true;
+    });
+    return () => {
+      replayReads(held.reads);
+      return held.value;
+    };
+  }
+  function retain<T extends object>(value: T) {
+    refreshers.set(value, updates);
+    return value;
+  }
+  return { field, retain };
+}
 
-export function runEvidence(authority: AuthorityRepositories, run: RunRecord) {
+function refresh(value: object, tables: ReadonlySet<string>, intents: ReadonlySet<string>) {
+  const updates = refreshers.get(value);
+  if (!updates) throw new Error("dashboard-model-field-reads-missing");
+  let changed = false;
+  for (const update of updates) if (update(tables, intents)) changed = true;
+  return changed;
+}
+
+export function runEvidence(authority: AuthorityRepositories, run: RunRecord, database?: AuthorityDatabase) {
   const { runId, workflow, itemId, parent } = run.envelope;
-  return {
-    run,
-    gates: authority.gateResults.listByRun(runId),
-    fact: authority.runStateFacts.list(runId).at(-1),
-    intents: authority.writeIntents.listByRun(runId),
-    failures: authority.failures.listByRun(runId),
-    receipts: authority.evidenceReceipts.listByRun(runId),
-    result: authority.runResults.get(runId),
-    checkpoints: authority.runCheckpoints.listByItem(workflow, itemId, runId),
-    edges: authority.dependencies.listByParentRun(runId),
-    parent,
-  };
+  const { field, retain } = fields(database);
+  const gates = field(() => authority.gateResults.listByRun(runId));
+  const fact = field(() => authority.runStateFacts.list(runId).at(-1));
+  const intents = field(() => authority.writeIntents.listByRun(runId));
+  const failures = field(() => authority.failures.listByRun(runId));
+  const receipts = field(() => authority.evidenceReceipts.listByRun(runId));
+  const result = field(() => authority.runResults.get(runId));
+  const checkpoints = field(() => authority.runCheckpoints.listByItem(workflow, itemId, runId));
+  const edges = field(() => authority.dependencies.listByParentRun(runId));
+  return retain({
+    run, parent,
+    get gates() { return gates(); },
+    get fact() { return fact(); },
+    get intents() { return intents(); },
+    get failures() { return failures(); },
+    get receipts() { return receipts(); },
+    get result() { return result(); },
+    get checkpoints() { return checkpoints(); },
+    get edges() { return edges(); },
+  });
 }
 
 type RunEntity = ReturnType<typeof runEvidence>;
-
-function refreshRun(authority: AuthorityRepositories, runId: string, held: RunEntity | undefined, families: ReadonlySet<Family>): RunEntity | undefined {
-  const run = held === undefined || families.has("run") ? authority.runs.get(runId) : held.run;
-  if (run === undefined) return undefined;
-  if (held === undefined) return runEvidence(authority, run);
-  const { workflow, itemId, parent } = run.envelope;
-  const read = <Value>(family: Family, current: Value, load: () => Value): Value => families.has(family) ? load() : current;
-  return {
-    run,
-    gates: read("gates", held.gates, () => authority.gateResults.listByRun(runId)),
-    fact: read("fact", held.fact, () => authority.runStateFacts.list(runId).at(-1)),
-    intents: read("intents", held.intents, () => authority.writeIntents.listByRun(runId)),
-    failures: read("failures", held.failures, () => authority.failures.listByRun(runId)),
-    receipts: read("receipts", held.receipts, () => authority.evidenceReceipts.listByRun(runId)),
-    result: read("result", held.result, () => authority.runResults.get(runId)),
-    checkpoints: read("checkpoints", held.checkpoints, () => authority.runCheckpoints.listByItem(workflow, itemId, runId)),
-    edges: read("edges", held.edges, () => authority.dependencies.listByParentRun(runId)),
-    parent,
-  };
-}
 
 function notificationHealth(authority: AuthorityRepositories) {
   return StorageHealthConcernSchema.options.flatMap(concern => {
@@ -71,7 +88,7 @@ const keylessReads = {
   auth_leases: (database: AuthorityDatabase) => database.dashboard.readApplicationActivity("duo-leases"),
 } as const;
 
-export function readKeylessRows(database: AuthorityDatabase, table: typeof KEYLESS_MODEL_TABLES[number]): readonly unknown[] {
+export function readKeylessRows(database: AuthorityDatabase, table: keyof typeof keylessReads): readonly unknown[] {
   return keylessReads[table](database);
 }
 
@@ -96,17 +113,30 @@ function refreshUnsettledWrites(authority: AuthorityRepositories, current: Set<s
 }
 
 function readGlobals(database: AuthorityDatabase) {
-  return {
-    application: admissionFacts(database.authority),
-    unsettledWrites: new Set<string>(database.dashboard.readApplicationActivity("write-intents").filter(unsettled).map(intent => intent.writeIntentId)),
-    pendingArtifacts: database.authority.artifactOutbox.listPending().length > 0,
-    notices: keylessReads.notifications(database),
-    health: keylessReads.notification_states(database),
-    pools: keylessReads.worker_pools(database),
-    slots: keylessReads.worker_slots(database),
-    batches: database.authority.runSessions.list(),
-    leases: keylessReads.auth_leases(database),
-  };
+  const { field, retain } = fields(database);
+  const application = field(() => admissionFacts(database.authority));
+  const writes = field(() => new Set<string>(database.dashboard.readApplicationActivity("write-intents")
+    .filter(unsettled).map(intent => intent.writeIntentId)), (held, ids) => refreshUnsettledWrites(database.authority, held, ids));
+  const pending = field(() => database.authority.artifactOutbox.listPending().length > 0);
+  const notices = field(() => keylessReads.notifications(database));
+  const publications = field(() => ({ seq: database.changes.capturedChangeKey().changeLogSeq, records: database.authority.notificationPublications.list() }));
+  const health = field(() => keylessReads.notification_states(database));
+  const pools = field(() => keylessReads.worker_pools(database));
+  const slots = field(() => keylessReads.worker_slots(database));
+  const batches = field(() => database.authority.runSessions.list());
+  const leases = field(() => keylessReads.auth_leases(database));
+  return retain({
+    get application() { return application(); },
+    get unsettledWrites() { return writes(); },
+    get pendingArtifacts() { return pending(); },
+    get notices() { return notices(); },
+    get publications() { return publications(); },
+    get health() { return health(); },
+    get pools() { return pools(); },
+    get slots() { return slots(); },
+    get batches() { return batches(); },
+    get leases() { return leases(); },
+  });
 }
 
 export interface ModelEntities {
@@ -116,21 +146,21 @@ export interface ModelEntities {
 }
 
 export function startColdModel(database: AuthorityDatabase): ModelEntities {
-  return { runs: new Map(), archived: new Map(), globals: readGlobals(database) };
+  return database.withAuthorityReadSnapshot(() => ({ runs: new RecordedRuns<RunEntity>(), archived: new Map(), globals: readGlobals(database) }));
 }
 
 export function readColdModelPage(database: AuthorityDatabase, history: AuthorityDatabase, offset: number) {
-  return history.withAuthorityReadSnapshot(() => {
+  return database.withAuthorityReadSnapshot(() => history.withAuthorityReadSnapshot(() => {
     const page = history.authority.runs.listPage({ offset, limit: RUN_PAGE });
     const rows = [], archive = [];
     for (const run of page) {
       const { runId, enqueuedAt } = run.envelope;
       const native = database === history ? run : database.authority.runs.get(runId);
       if (native === undefined) archive.push({ runId, enqueuedAt, version: run.version, parentId: run.envelope.parent?.runId });
-      else rows.push(runEvidence(database.authority, native));
+      else rows.push(runEvidence(database.authority, native, database));
     }
     return { rows, archive, next: page.length === RUN_PAGE ? offset + RUN_PAGE : undefined };
-  });
+  }));
 }
 
 function dependencyParents(entities: ModelEntities, authority: AuthorityRepositories, entry: ChangeEntry): readonly string[] {
@@ -145,16 +175,9 @@ function dependencyParents(entities: ModelEntities, authority: AuthorityReposito
   return parents;
 }
 
-function addFamilies(target: Map<string, Set<Family>>, id: string, families: readonly Family[]): void {
-  const held = target.get(id) ?? new Set<Family>();
-  for (const family of families) held.add(family);
-  target.set(id, held);
-}
-
-function modelDependencies(entries: readonly ChangeEntry[], entities: ModelEntities, authority: AuthorityRepositories) {
-  const runs = new Map<string, Set<Family>>(), items = new Map<string, Set<Family>>();
-  const tables = new Set<ChangeEntry["table"]>();
-  const intents = new Set<string>();
+function affectedRows(entries: readonly ChangeEntry[], entities: ModelEntities, authority: AuthorityRepositories) {
+  const runs = new Set<string>(), items = new Set<string>(), intents = new Set<string>();
+  const tables = new Set<string>();
   for (const entry of entries) {
     tables.add(entry.table);
     if (entry.table === "write_intents") {
@@ -162,41 +185,43 @@ function modelDependencies(entries: readonly ChangeEntry[], entities: ModelEntit
       if (typeof id !== "string") throw new Error("dashboard-model-intent-key-invalid");
       intents.add(id);
     }
-    const families = runFamilies[entry.table];
-    if (families === undefined) continue;
     for (const key of entry.keys) {
-      if (key.startsWith("run:")) addFamilies(runs, key.slice(4), families);
-      if (key.startsWith("item:")) addFamilies(items, key.slice(5), families);
+      if (key.startsWith("run:")) runs.add(key.slice(4));
+      if (key.startsWith("item:")) items.add(key.slice(5));
     }
-    if (entry.table !== "delegation_dependencies") continue;
-    for (const parent of dependencyParents(entities, authority, entry)) addFamilies(runs, parent, families);
+    if (entry.table === "delegation_dependencies") {
+      for (const parent of dependencyParents(entities, authority, entry)) runs.add(parent);
+    }
   }
   for (const [id, { run: { envelope } }] of items.size === 0 ? [] : entities.runs) {
-    const families = items.get(JSON.stringify([envelope.workflow, envelope.itemId]));
-    if (families !== undefined) addFamilies(runs, id, [...families]);
+    if (items.has(JSON.stringify([envelope.workflow, envelope.itemId]))) runs.add(id);
   }
   return { runs, tables, items, intents };
 }
 
 export function readModelChanges(database: AuthorityDatabase, entities: ModelEntities, entries: readonly ChangeEntry[]) {
   const { authority } = database;
-  const { runs, tables, items, intents } = modelDependencies(entries, entities, authority);
+  const { runs, tables, items, intents } = affectedRows(entries, entities, authority);
   const changed = new Map<string, RunEntity | undefined>();
-  for (const [id, families] of runs) changed.set(id, refreshRun(authority, id, entities.runs.get(id), families));
-  const globals = { ...entities.globals };
-  if (tables.has("notifications")) globals.notices = keylessReads.notifications(database);
-  if (tables.has("notification_states")) globals.health = keylessReads.notification_states(database);
-  if (tables.has("worker_pools")) globals.pools = keylessReads.worker_pools(database);
-  if (tables.has("worker_slots")) globals.slots = keylessReads.worker_slots(database);
-  if (tables.has("run_batches")) globals.batches = authority.runSessions.list();
-  if (tables.has("auth_leases")) globals.leases = keylessReads.auth_leases(database);
-  if (tables.has("commands") || tables.has("settings")) globals.application = admissionFacts(authority);
-  if (tables.has("artifacts")) globals.pendingArtifacts = authority.artifactOutbox.listPending().length > 0;
-  globals.unsettledWrites = refreshUnsettledWrites(authority, entities.globals.unsettledWrites, intents);
-  const lifecycleChanged = changed.size > 0 || globals.unsettledWrites !== entities.globals.unsettledWrites
-    || globals.application !== entities.globals.application || globals.leases !== entities.globals.leases
-    || globals.pendingArtifacts !== entities.globals.pendingArtifacts;
-  return { changed, globals, tables, items, lifecycleChanged, familiesByRun: runs };
+  const rowsMoved = entries.some(entry => entry.table === "runs" || entry.table === "deleted_runs");
+  for (const id of runs) {
+    const held = entities.runs.get(id);
+    const run = rowsMoved ? authority.runs.get(id) : held?.run;
+    if (!run) {
+      if (rowsMoved) changed.set(id, undefined);
+    } else if (!held || held.run.envelope.itemId !== run.envelope.itemId || held.run.envelope.workflow !== run.envelope.workflow) {
+      changed.set(id, runEvidence(authority, run, database));
+    } else {
+      const updated = refresh(held, tables, intents);
+      if (rowsMoved) {
+        held.run = run;
+        held.parent = run.envelope.parent;
+      }
+      if (updated || rowsMoved) changed.set(id, held);
+    }
+  }
+  refresh(entities.globals, tables, intents);
+  return { changed, globals: entities.globals, tables, items };
 }
 
 function resumeAwaitsRetry(authority: AuthorityRepositories, runId: string) {

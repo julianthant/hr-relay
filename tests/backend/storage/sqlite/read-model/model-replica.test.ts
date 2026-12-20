@@ -29,6 +29,8 @@ function publishingWorld() {
       host.publish(frame);
     },
     notifications: { update: () => true, render(_entities, _native, _history, { key }) {
+      readTable("notifications");
+      readTable("runs");
       rendered.push(key);
       if (live.publishing) commit();
       return [];
@@ -98,7 +100,7 @@ function recordedViews() {
   const { database, readTable, entries } = runViewSource([row]);
   const host = createReadModel(message => replica.request(message));
   const keys = ["queue-day:2026-09-09", "notification-list", `run-panel:${row.envelope.runId}`, "lifecycle", "notifications"] as const;
-  const replica = createModelReplica({ database, emit: host.publish,
+  const replica = createModelReplica({ database, history: database, emit: host.publish,
     queueView({ entities }) {
       readTable("command_audits");
       readTable("commands");

@@ -178,7 +178,7 @@ it.each([10, 266, 522])("recovers the replica on archived read I/O failure %i", 
   expect(host.readModel.body("lifecycle")).toBeUndefined();
 });
 
-it("read recorder migration #2835 — limits a peer journal rename to its day but refreshes every day for a shared admission hold", async () => {
+it("limits a peer rename to run readers and refreshes all readers of admission", async () => {
   const world = createCommandKernelTestWorld();
   const writer = await world.createHarness();
   cleanups.push(async () => {
@@ -192,8 +192,10 @@ it("read recorder migration #2835 — limits a peer journal rename to its day bu
   const run = writer.database.authority.runs.get(id);
   if (run === undefined) throw new Error("missing started run");
   using reader = AuthorityDatabase.open({ path: profile.path, migrationOwner: "model-journal-peer", busyTimeoutMs: 250 });
-  const render = vi.fn<QueueView>(({ entities, key }) => ({ value: key.startsWith("queue-day:2026-07-31")
-    ? { name: entities.runs.get(id)?.run.displayName } : {} }));
+  const render = vi.fn<QueueView>(({ entities, key, queue }) => ({ value: {
+    name: key.startsWith("queue-day:2026-07-31") ? entities.runs.get(id)?.run.displayName : undefined,
+    admission: queue && entities.globals.application.admission,
+  } }));
   const { host: { readModel }, settle } = lane(reader, { queueView: render });
   const keys = ["queue-day:2026-07-31", "queue-day:2026-07-31:rows", "queue-day:2026-06-20", "queue-day:2026-06-20:rows"] as const;
   const owner = new AbortController();
@@ -209,6 +211,9 @@ it("read recorder migration #2835 — limits a peer journal rename to its day bu
   expect(render.mock.calls.map(([input]) => input.key).sort()).toEqual(keys.slice(0, 2));
   expect(readModel.body(keys[0])).toMatchObject({ seq, body: JSON.stringify({ name: "Updated title" }) });
   expect(keys.slice(2).map(key => readModel.body(key))).toEqual(historical);
+  const shared = readModel.open(keys[0], owner.signal, { revision: 1, facts: "{}" });
+  settle();
+  await shared;
   render.mockClear();
   const runtime = writer.database.authority.runtimeConfig.get();
   if (runtime === undefined) throw new Error("missing runtime");

@@ -10,8 +10,11 @@ function violations(source: string) {
   function visit(node: ts.Node) {
     if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node)) {
       const value = node.text;
-      const parent = node.parent;
-      const registration = ts.isArrayLiteralExpression(parent) || ts.isCallExpression(parent)
+      const parent = ts.isTemplateHead(node) ? node.parent.parent : node.parent;
+      const array = ts.isArrayLiteralExpression(parent) && !(ts.isCallExpression(parent.parent)
+        && ["z.enum", "database.changes.readChangeInterval"].includes(parent.parent.expression.getText(file)));
+      const registration = array || ts.isCallExpression(parent)
+        && parent.expression.getText(file) !== "replica.dirty.add"
         && /(?:add|set|has|register|depend|invalidate)/iu.test(parent.expression.getText(file));
       if (registration && (AuthorityTableNameSchema.safeParse(value).success || /^(?:family|run|item|worker|day|month|row):/u.test(value))) {
         found.push(`Use observeReads for ${value}`);
