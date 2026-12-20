@@ -42,7 +42,13 @@ it("quits only through the issued production session after a fresh empty lifecyc
     return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: [{ family: "application", runtimeGeneration: 4 }] });
   });
   const report = vi.fn();
-  await quitIdleDashboard(vi.fn(), report);
+  const verify = vi.fn(async (_requestedAt: string) => {});
+  const beforeQuit = vi.fn(() => verify);
+  const confirm = await quitIdleDashboard(vi.fn(), report, beforeQuit);
+  expect(beforeQuit).toHaveBeenCalledWith(active.profileId);
+  expect(verify).not.toHaveBeenCalled();
+  await confirm();
+  expect(verify).toHaveBeenCalledWith(ApplicationCommandRequestSchema.parse(JSON.parse(String(send.mock.calls[5][1].body))).requestedAt);
   expect(report).toHaveBeenCalledOnce();
   expect(pause).toHaveBeenCalledExactlyOnceWith(1000);
   expect(send.mock.calls.map(([url]) => url)).toEqual([
@@ -74,7 +80,7 @@ it.each([
 ] as const)("stops before lifecycle on %s", async (_problem, replies) => {
   const responses = replies();
   const send = transport(...responses);
-  await expect(quitIdleDashboard(vi.fn(), vi.fn())).rejects.toThrow();
+  await expect(quitIdleDashboard(vi.fn(), vi.fn(), () => vi.fn())).rejects.toThrow();
   expect(send).toHaveBeenCalledTimes(responses.length);
   expect(send.mock.calls.every(([url]) => url.endsWith("/environment") || url.endsWith("/profile/state"))).toBe(true);
 });
@@ -83,7 +89,7 @@ it.each([
   { state: "quitting" }, { quitUnavailable: true }, { targets: null }, { runtimeGeneration: 0 },
 ])("requires available idle evidence before quit with %j", async change => {
   const send = transport(Response.json(installed), opened(), Response.json(active), Response.json({ ...idle, ...change }));
-  await expect(quitIdleDashboard(vi.fn(), vi.fn())).rejects.toThrow("quit is unavailable");
+  await expect(quitIdleDashboard(vi.fn(), vi.fn(), () => vi.fn())).rejects.toThrow("quit is unavailable");
   expect(send).toHaveBeenCalledTimes(4);
 });
 
@@ -101,7 +107,7 @@ it.each(["lost", "wrong command", "wrong generation", "pending", "failed status"
     return Response.json({ commandId, state: "applied", affectedTargets: [{ family: "application", runtimeGeneration }] },
       { status: problem === "failed status" ? 500 : 200 });
   });
-  await expect(quitIdleDashboard(vi.fn(), vi.fn())).rejects.toThrow();
+  await expect(quitIdleDashboard(vi.fn(), vi.fn(), () => vi.fn())).rejects.toThrow();
   expect(send).toHaveBeenCalledTimes(5);
 });
 

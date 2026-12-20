@@ -23,7 +23,7 @@ try {
         if (!values.go) report("Dry run. GitHub checks and tag discovery are read-only.");
         report([
           `1. Verify the required production checks for staging PR #${number}.`,
-          "2. Verify the production session if running, wait for active runs to finish, quit the idle dashboard, and acquire its lifetime lock.",
+          "2. Verify the production session if running, wait for active runs to finish, quit the idle dashboard, wait for shutdown backup completion, and verify the new copy under the lifetime lock.",
           "3. Merge the checked staging head into main through GitHub and publish a dated release with generated notes.",
           "4. Open or reuse the main-to-staging sync PR.",
           "5. Fetch and verify the release tag, switch the production checkout, install dependencies, and build the dashboard.",

@@ -1,15 +1,19 @@
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StartCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { installCheckout } from "../../support/fixtures/release/production.js";
+import { workspaceProof } from "../../../scripts/release/production-session.js";
 import { probeCheckoutBrowser, probeProductionDashboard, probeProductionPersonLookup } from "../../../scripts/release/production-smoke.js";
 
 const chromium = vi.hoisted(() => ({ launch: vi.fn() }));
 vi.mock("playwright", () => ({ chromium }));
 
 const origin = "http://127.0.0.1:3938";
+const opening = { state: "active", profileId: "11111111-1111-4111-8111-111111111111", epoch: 1, duoState: "ready" };
+const proof = workspaceProof(opening);
 const root = `${origin}/`;
 const target = { tag: "v2026.11.30", commit: "a".repeat(40) };
 const tooling = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
@@ -28,18 +32,13 @@ function temporary(): string {
   return directory;
 }
 
-function releaseCheckout(output: string, status = 0, checkout = temporary()): string {
-  const bin = join(checkout, "node_modules", ".bin");
-  mkdirSync(bin, { recursive: true });
-  const tsx = join(bin, "tsx");
-  writeFileSync(tsx, `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@" > "${join(checkout, "invocation")}"\nprintf '${output.replaceAll("\n", "\\n")}'\nexit ${String(status)}\n`);
-  chmodSync(tsx, 0o755);
-  return checkout;
+function releaseCheckout(output: string, status = 0) {
+  return installCheckout(temporary(), output, status);
 }
 
-function production(checkout = releaseCheckout("passed\n"), gitOverrides: ReadonlyMap<string, string> = new Map()) {
+function production(checkout = releaseCheckout(`passed ${proof}\n`), gitOverrides: ReadonlyMap<string, string> = new Map()) {
   const report = vi.fn();
-  const waitForReady = vi.fn(async () => "4321");
+  const waitForReady = vi.fn(async () => ({ pid: "4321", proof }));
   const input = {
     checkout, origin, target, waitForReady,
     checkLookupSubject: async () => ({ exitCode: 0 as const, output: "" }),
@@ -57,16 +56,28 @@ function production(checkout = releaseCheckout("passed\n"), gitOverrides: Readon
   return { input, report };
 }
 
-function browser() {
+function browser(states: readonly unknown[] = [opening]) {
   const visible = vi.fn(async () => {});
   const getWorkspace = vi.fn(() => ({ waitFor: visible }));
   const navigation = (status: number, url: string, redirected = false) => ({
     status: () => status, url: () => url, request: () => ({ redirectedFrom: () => redirected ? {} : null }),
   });
-  const goto = vi.fn(async () => navigation(200, root));
+  const frame = {};
+  const responses = states.map(state => ({
+    ...navigation(200, origin + "/api/v1/profile/state"), frame: () => frame, json: async () => state,
+  }));
+  let observe: (response: typeof responses[number]) => void;
+  const on = (event: string, listener: typeof observe) => {
+    expect(event).toBe("response");
+    observe = listener;
+  };
+  const goto = vi.fn(async () => {
+    responses.forEach(response => observe(response));
+    return navigation(200, root);
+  });
   const context = {
     route: vi.fn(async () => {}),
-    newPage: vi.fn(async () => ({ goto, getByRole: getWorkspace, url: () => root })),
+    newPage: vi.fn(async () => ({ on, mainFrame: () => frame, goto, getByRole: getWorkspace, url: () => root })),
   };
   const instance = {
     newContext: vi.fn(async () => context),
@@ -148,7 +159,7 @@ describe("production dashboard smoke", () => {
   });
 
   it.each([
-    { problem: "exits non-zero after claiming a pass", output: "passed\n", status: 1 },
+    { problem: "exits non-zero after claiming a pass", output: `passed ${proof}\n`, status: 1 },
     { problem: "prints an unknown verdict", output: `${privateDiagnostic}\n`, status: 0 },
   ])("stops the dashboard when the release checkout probe $problem", async ({ output, status }) => {
     const { input, report } = production(releaseCheckout(output, status));
@@ -276,12 +287,23 @@ describe("release checkout browser probe", () => {
   it("stages Fast Duo files, then renders the workspace in full Chromium", async () => {
     const { instance, goto, getWorkspace, visible } = browser();
 
-    await probeCheckoutBrowser(tooling, origin);
+    await expect(probeCheckoutBrowser(tooling, origin)).resolves.toBe(proof);
 
     expect(chromium.launch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channel: "chromium", headless: true }));
     expect(goto).toHaveBeenCalledExactlyOnceWith(root, expect.anything());
     expect(getWorkspace).toHaveBeenCalledExactlyOnceWith("complementary", { name: "Workspace", exact: true });
     expect(visible).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "visible" }));
+    expect(instance.close).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { problem: "missing", states: [] },
+    { problem: "inactive", states: [{ state: "signed-out" }] },
+    { problem: "inconsistent", states: [opening, { ...opening, epoch: 2 }] },
+  ])("rejects a visible workspace with $problem opening evidence", async ({ states }) => {
+    const { instance, visible } = browser(states);
+    await expect(probeCheckoutBrowser(tooling, origin)).rejects.toThrow("failed at workspace.");
+    expect(visible).toHaveBeenCalledOnce();
     expect(instance.close).toHaveBeenCalledOnce();
   });
 

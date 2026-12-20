@@ -4,7 +4,10 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { openProductionSession, productionOrigin as origin, quitIdleDashboard } from "./production-session.js";
-import { rebuildRuntimeIsolation, runtimeProfile } from "../../src/backend/app/config/runtime-isolation.js";
+import { prepareShutdownVerification } from "./production-backup.js";
+import { SHUTDOWN_BACKUP_WAIT_MS } from "../../src/backend/app/bootstrap/secure-env-bootstrap.js";
+import { hasPendingShutdownBackup } from "../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../../src/backend/app/config/runtime-isolation.js";
 import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/compose.js";
 import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError, type RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { systemClock } from "../../src/rules/time/clock.js";
@@ -88,15 +91,32 @@ function prepareCheckout({ lock, checkout }: Control, { tag, commit }: Productio
 }
 
 async function hold(control: Control) {
-  const deadline = systemClock.monotonicMs() + startupTimeoutMs;
+  const workspace = applicationDataWorkspace();
+  let deadline = systemClock.monotonicMs() + startupTimeoutMs;
+  let backupDeadline: number | undefined;
   while (control.lock === undefined) {
+    const now = systemClock.monotonicMs();
+    if (backupDeadline !== undefined && now >= backupDeadline) {
+      throw new Error("Shutdown backup is unfinished. Keep production stopped for recovery.");
+    }
+    if (hasPendingShutdownBackup(workspace)) {
+      backupDeadline ??= now + SHUTDOWN_BACKUP_WAIT_MS;
+      await sleep(pollMs);
+      deadline += systemClock.monotonicMs() - now;
+      continue;
+    }
     try { control.lock = await acquireRuntimeLifetimeLock(lockPort); }
     catch (error) {
-      if (!(error instanceof RuntimeAlreadyRunningError) || systemClock.monotonicMs() >= deadline) throw error;
+      if (!(error instanceof RuntimeAlreadyRunningError)) throw error;
+      if (hasPendingShutdownBackup(workspace)) continue;
+      if (systemClock.monotonicMs() >= deadline) throw error;
       await sleep(pollMs);
+      continue;
     }
+    if (hasPendingShutdownBackup(workspace)) await close(control);
   }
   if (listener(control.checkout) !== undefined) throw new Error("The production dashboard still owns its HTTP listener.");
+  return control.lock;
 }
 
 function listener(checkout: string | undefined) {
@@ -155,7 +175,7 @@ async function waitForReady(control: Control, startup: Startup, checkout: string
     if (pid !== undefined) {
       startup.session = await openProductionSession(() => assertListener(startup, checkout, pid));
       if (systemClock.monotonicMs() >= deadline) break;
-      return pid;
+      return { pid, proof: startup.session.proof };
     }
     await sleep(pollMs);
   }
@@ -221,19 +241,25 @@ async function stopIdleDashboard(control: Control) {
   if (runtimeProfile !== "production") throw new Error("The release requires the production runtime profile.");
   control.checkout = join(realpathSync(homedir()), "Projects", "hr-relay-production");
   cleanCheckout(control.checkout);
+  let verify: (() => Promise<void>) | undefined;
   try {
     const pid = listener(control.checkout);
     if (pid !== undefined) {
-      await quitIdleDashboard(() => {
+      verify = await quitIdleDashboard(() => {
         if (listener(control.checkout) !== pid) throw new Error("The dashboard listener changed.");
-      }, report);
+      }, report, prepareShutdownVerification);
     }
   } catch {
     throw new Error("Could not verify dashboard ownership, session or idle quit. Check for an interrupted quit before taking action. "
       + "If the older version is still running normally, resolve all unfinished runs and use its Quit command when idle. "
       + "Confirm shutdown and backup before retrying. Do not force quit.");
   }
-  await hold(control);
+  const lock = await hold(control);
+  if (verify !== undefined) {
+    try { await verify(); }
+    catch (cause) { throw new Error("Could not verify the shutdown backup for this quit. Keep production stopped for recovery.", { cause }); }
+  }
+  lock.assertHeld();
 }
 
 export function productionRelease(report: (message: string) => void) {
