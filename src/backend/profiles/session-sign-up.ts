@@ -38,19 +38,17 @@ function registrationFields(ctx: SessionContext, fields: SignUpFields) {
   return { emailKey, relay: { email: fields.email, salt, passwordVerifier } };
 }
 
-function setupConflict(ctx: SessionContext, firstRun: boolean) {
+function setupConflict(ctx: SessionContext) {
   const selection = ctx.registry.read(), operations = readOperations(ctx);
-  const draft = operations.find(entry => entry.kind === "sign-up");
-  if (draft !== undefined && (firstRun || draft.emailKey === null)) return refusal("PROFILE_ALREADY_SET_UP");
-  if (readyPeople(selection.profiles).some(row => firstRun || row.relayEmail === undefined && !ctx.verifiers.has(row.profileId))) return refusal("PROFILE_ALREADY_SET_UP");
+  if (operations.some(entry => entry.kind === "sign-up") || readyPeople(selection.profiles).length > 0) return refusal("PROFILE_ALREADY_SET_UP");
   if (selection.profiles.some(row => row.lifecycle === "cancelling") || operations.some(entry => entry.kind === "logout" && entry.phase !== "complete")) return refusal("PROFILE_LOGOUT_INCOMPLETE");
   if (selection.activeProfileId !== null) return refusal("PROFILE_SIGN_UP_OTHER_SIGNED_IN");
-  return draft === undefined ? undefined : refusal("PROFILE_TRANSITION_BLOCKED");
+  return undefined;
 }
 
-function signUpLocked(ctx: SessionContext, fields: SignUpFields, names: ReturnType<typeof deriveProfileNames>, firstRun: boolean): OnboardingProfileSession | ProfileRefusal {
+function signUpLocked(ctx: SessionContext, fields: SignUpFields, names: ReturnType<typeof deriveProfileNames>): OnboardingProfileSession | ProfileRefusal {
   ctx.admission.assertWritable();
-  const conflict = setupConflict(ctx, firstRun || fields.email === undefined);
+  const conflict = setupConflict(ctx);
   if (conflict !== undefined) return conflict;
   const username = ProtectedValueSchemas.ucpathUserId.safeParse(fields.ucpathUsername);
   const password = ProtectedValueSchemas.ucpathPassword.safeParse(fields.ucpathPassword);
@@ -154,7 +152,7 @@ export async function cancelOnboarding(ctx: SessionContext, token: string, opera
   });
 }
 
-export function signUp(ctx: SessionContext, fields: SignUpFields, firstRun = false): OnboardingProfileSession | ProfileRefusal {
+export function signUp(ctx: SessionContext, fields: SignUpFields): OnboardingProfileSession | ProfileRefusal {
   let names: ReturnType<typeof deriveProfileNames>;
   try {
     names = deriveProfileNames(fields.firstName, fields.lastName);
@@ -164,7 +162,7 @@ export function signUp(ctx: SessionContext, fields: SignUpFields, firstRun = fal
   }
   ctx.admission.assertWritable();
   ctx.admission.lifetime.assertRuntimeAvailable();
-  return withProfileLock(ctx.machineRoot, () => signUpLocked(ctx, fields, names, firstRun));
+  return withProfileLock(ctx.machineRoot, () => signUpLocked(ctx, fields, names));
 }
 
 export function assertOnboardingAbort(ctx: SessionContext, token: string, operationId: string): void {

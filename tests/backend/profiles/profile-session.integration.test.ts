@@ -1,3 +1,4 @@
+import { fixturePerson } from "../../support/helpers/backend/historical-profile.js";
 import * as fileIdentities from "../../../src/backend/storage/file-identity.js";
 import { forceExactFileMetadata } from "../../support/helpers/exact-file-metadata.js";
 import { createCanonicalCredentials } from "../../../src/backend/storage/configuration/canonical-credential-store.js";
@@ -18,6 +19,12 @@ import { authenticateDocument } from "../../../src/backend/storage/configuration
 import { useProfileSessionFixture } from "./profile-session-fixture.js";
 
 const { createProfileSession, machineAdmissions, settleLogout, temp } = useProfileSessionFixture();
+
+function historicalPerson(root: string, session: ReturnType<typeof createProfileSession>, fields: Parameters<typeof fixturePerson>[2]) {
+  const machine = machineAdmissions.get(root);
+  assert.ok(machine);
+  return fixturePerson(machine, session, fields);
+}
 
 function readAuthenticatedCredentialFixture(machineRoot: string, profileId: string): unknown {
   const machine = machineAdmissions.get(machineRoot); assert.ok(machine);
@@ -237,9 +244,9 @@ describe("profile session", () => {
     assert.equal(currentRecord.record.entries.ucpathPassword.value, "secret-one");
     assert.equal(Object.hasOwn(currentRecord.record.entries, "timekeeperName"), false);
     assert.equal((await settleLogout(session, session.logOut(returned.token, { at: "2026-09-06T12:09:00.000Z" }))).state, "signed-out");
-    const sam = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
+    const sam = await historicalPerson(root, session, {
       firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:08:00.000Z",
-    })));
+    });
     assert.equal(sam.state, "active");
     if (sam.state !== "active") return;
     assert.throws(() => session.readFile(sam.token, join("..", alex.profileId, "state.db")));
@@ -265,9 +272,9 @@ describe("profile session", () => {
     assert.equal(alex.state, "active");
     if (alex.state !== "active") return;
     assert.equal((await settleLogout(session, session.logOut(alex.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
-    const sam = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
+    const sam = await historicalPerson(root, session, {
       firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:01:00.000Z",
-    })));
+    });
     assert.equal(sam.state, "active");
     if (sam.state !== "active") return;
     assert.equal((await settleLogout(session, session.logOut(sam.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
@@ -283,7 +290,7 @@ describe("profile session", () => {
     assert.equal(readFileSync(join(root, "profiles", alex.profileId, "credentials", "protected.json"), "utf8").includes("secret-one"), false);
   });
 
-  it("tells sign-up that a profile left signed in must log out first", async () => {
+  it("refuses another sign-up while the owner is signed in", async () => {
     const root = await temp();
     const session = createProfileSession({ machineRoot: root });
     const alex = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
@@ -294,7 +301,7 @@ describe("profile session", () => {
       firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:01:00.000Z",
     }));
     assert.equal(refused.state, "refused");
-    if (refused.state === "refused") assert.equal(refused.code, "PROFILE_SIGN_UP_OTHER_SIGNED_IN");
+    if (refused.state === "refused") assert.equal(refused.code, "PROFILE_ALREADY_SET_UP");
     assert.equal((JSON.parse(readFileSync(join(root, "machine", "profiles.json"), "utf8")) as { profiles: unknown[] }).profiles.length, 1);
   });
 
@@ -377,9 +384,9 @@ describe("profile session", () => {
     let originalSource: ReturnType<typeof database.logout.capturePendingLogoutSource>;
     try { originalSource = database.logout.capturePendingLogoutSource(); } finally { database.close(); owner.release(); }
     assert.equal((await settleLogout(session, session.logOut(alex.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
-    const sam = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
+    const sam = await historicalPerson(root, session, {
       firstName: "Sam", lastName: "Rivera", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:01:00.000Z",
-    })));
+    });
     assert.equal(alex.state, "active");
     assert.equal(sam.state, "active");
     if (alex.state !== "active" || sam.state !== "active") return;
@@ -462,7 +469,7 @@ async function readIsolationFixture() {
   const a = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({ firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z" })));
   assert.equal(a.state, "active"); assert.ok(a.state === "active");
   assert.equal((await settleLogout(session, session.logOut(a.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
-  const b = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({ firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:02:00.000Z" })));
+  const b = await historicalPerson(root, session, { firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:02:00.000Z" });
   assert.equal(b.state, "active"); assert.ok(b.state === "active");
   const sibling = join(root, "profiles", b.profileId), marker = randomBytes(32);
   assert.equal((await settleLogout(session, session.logOut(b.token, { at: "2026-09-06T12:03:00.000Z" }))).state, "signed-out");

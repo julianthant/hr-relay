@@ -1,8 +1,9 @@
+import { seedHistoricalProfile } from "./historical-profile.js";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BOUND_FIXTURE_SIGN_IN, createSyntheticProfileSession, finishProfileOnboarding, withFixtureUcpath } from "../admission-fixture.js";
+import { BOUND_FIXTURE_SIGN_IN } from "../admission-fixture.js";
 import { runtimeLifetimeLock } from "./runtime-lifetime.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -44,11 +45,7 @@ export async function publicProfileShellFixture(lifetime?: Parameters<typeof acq
 }
 
 export async function seedHistoricalPerson(machine: Awaited<ReturnType<typeof publicProfileShellFixture>>["machine"], login: { email: string; password: string }) {
-  const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot });
-  try {
-    const draft = session.signUp(withFixtureUcpath({ ...login, firstName: "Fixture", lastName: "Operator", createdAt: "2026-10-01T12:00:00.000Z" }));
-    assert.equal((await finishProfileOnboarding(session, draft)).state, "active");
-  } finally { await session.close(); }
+  await seedHistoricalProfile(machine, { ...login, firstName: "Fixture", lastName: "Operator", createdAt: "2026-10-01T12:00:00.000Z" }, "ready");
 }
 
 export async function signInHistoricalSecondPerson({ machine }: Awaited<ReturnType<typeof publicProfileShellFixture>>, origin: string) {

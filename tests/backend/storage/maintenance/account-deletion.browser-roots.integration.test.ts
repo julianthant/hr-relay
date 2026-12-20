@@ -1,3 +1,4 @@
+import { fixturePerson } from "../../../support/helpers/backend/historical-profile.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -15,7 +16,7 @@ import { admitCommandBrowser, commandProfileDirectory, createBrowserRoots } from
 import { AccountDeletionSchema } from "../../../../src/backend/storage/maintenance/account-deletion.js";
 import { fixedLayoutEntries } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
 vi.mock("../../../../src/backend/storage/maintenance/process-closure.js", async load => ({
@@ -37,8 +38,8 @@ async function fixture(commands = false) {
     hostFacts: { primaryDisplay: null }, onboardingDuo: syntheticOnboardingDuo() });
   const retainedBrowsers: BrowserRoot[] = [];
   async function signup(email: string) {
-    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
-      password: "disposable-fixture-password", createdAt: systemClock.now().toISOString() })));
+    const active = await fixturePerson(machine, runtime.storage.session, { firstName: "Fixture", lastName: "Operator", email,
+      password: "disposable-fixture-password", createdAt: systemClock.now().toISOString() });
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("actual signup required");
     if (commands) {
       const context = runtime.storage.selectedContext(active.token), profileRoot = join(context.admission.stateRoot, "browsers");
