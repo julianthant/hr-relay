@@ -212,7 +212,7 @@ export const PRODUCTION_PLANS: Readonly<Record<string, Readonly<{ asserted: read
   "onboarding::ucpath-hire": { asserted: [], omitted: [], manual: ["concurrent-hire-create", "concurrent-hire-receipt", "hire-create", "hire-receipt"] },
   "onboarding::master-results": { asserted: [], omitted: [], manual: ["concurrent-master-results", "master-results"] },
   "work-study::ucpath-auth": { asserted: ["paypath-position"], omitted: [] },
-  "work-study::transaction": { asserted: [], omitted: ["save-transaction", "transaction-plan"] },
+  "work-study::transaction": { asserted: [], omitted: ["active-status", "kronos-clock-in", "review-work-study-date", "save-transaction", "transaction-plan"] },
   "i9-check-start::documents": { asserted: [], omitted: ["read-approved-records", "read-documents", "read-people"] },
   "i9-check-start::roster-reference": { asserted: [], omitted: ["read-reference", "read-reference-conflicts", "read-requests", "worksheet-row-choice"] },
   "i9-check-start::retention": { asserted: [], omitted: ["check-people", "read-rows"] },
@@ -246,7 +246,7 @@ export const PRODUCTION_WHOLE_DESCRIPTOR_PLANS: Readonly<Record<string, Readonly
   },
   [WORK_STUDY_ID]: {
     asserted: ["paypath-position"],
-    omitted: ["save-transaction", "transaction-plan"],
+    omitted: ["active-status", "kronos-clock-in", "review-work-study-date", "save-transaction", "transaction-plan"],
   },
   [I9_CHECK_START_ID]: {
     asserted: [],

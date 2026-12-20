@@ -61,6 +61,7 @@ export interface Idempotency<Input extends z.ZodType> {
   readonly probe: ReadTaskReference;
   readonly key: (input: z.output<Input>) => string;
   readonly repeat?: "forbidden";
+  readonly conflictingKeys?: (input: z.output<Input>) => readonly string[];
   readonly retiredKeys?: Array<Readonly<{
     key: (input: z.output<Input>) => string;
     reason: string;
@@ -121,6 +122,7 @@ export const WriteSafetyRuntimeSchema = z.strictObject({
     probe: ReadTaskReferenceSchema,
     key: RuntimeFunctionSchema,
     repeat: z.literal("forbidden").optional(),
+    conflictingKeys: RuntimeFunctionSchema.optional(),
     retiredKeys: z.array(z.strictObject({
       key: RuntimeFunctionSchema,
       reason: z.string().min(1),

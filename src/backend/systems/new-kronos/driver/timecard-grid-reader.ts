@@ -93,7 +93,8 @@ async function harvestOnce({ assertCurrent, page, NewKronosRowPairingError }: Re
     if (rawLabel === null) throw new NewKronosRowPairingError("timecard date row has no text content");
     dataByKey.delete(key);
     const label = rawLabel.replace(/\s+/g, " ").trim();
-    const match = /([A-Za-z]{3})\s+(\d{1,2})\/(\d{1,2})/.exec(label);
+    const match = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(\d{1,2})\/(\d{1,2})$/iu.exec(label);
+    if (match === null && label !== "") throw new NewKronosRowPairingError("Ambiguous timecard date");
     if (match !== null) {
       month = Number(match[2]);
       day = Number(match[3]);

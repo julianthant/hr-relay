@@ -361,7 +361,7 @@ Its `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the ar
 reference reads live in `backend/workbooks/` and the `workbooks.library` provider; tasks accept
 lookup keys while the native run owner supplies the exact retained library and named version.
 
-`src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
+`src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, checks the active Person Org assignment and requires a current-month New Kronos In punch. The transaction step owns hire-date review and plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare
 Save transaction; the plan rule lives in `src/rules/work-study/plan.ts` and the duplicate and receipt verdict over
 SS Smart HR transaction findings in `src/rules/work-study/transaction-verdict.ts`. `src/models/ui/ucpath-paypath.ts`

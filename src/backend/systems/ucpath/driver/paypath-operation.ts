@@ -1,3 +1,5 @@
+import { pacificCalendarDay } from "../../../../rules/time/separation-calendar.js";
+import { readHireHistory } from "./work-study-history.js";
 import type { FrameLocator, Locator, Page } from "playwright";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
@@ -55,7 +57,7 @@ function payPathControls(assertCurrent: () => void, page: Page) {
     }
   };
   const alertShown = async () => new UcpathPayPathRefusedError("paypath-alert-shown",
-    await reached("paypath-alert-shown", () => textOf(ui.alertText(page).first())));
+    await reached("paypath-alert-shown", () => textOf(ui.alertText(page))));
   return { assertCurrent, page, shown, shownWithin, click, textOf, valueOf, reached, alertShown };
 }
 
@@ -139,7 +141,7 @@ function payPathHeader({ assertCurrent, reached, textOf, shown }: Controls) {
 }
 
 const stagedKey = (input: UcpathPayPathWorkStudyTarget) =>
-  JSON.stringify([input.emplId, input.expectedName, input.positionNumber, input.effectiveDate, input.positionChangeReason, input.positionPool, input.comments]);
+  JSON.stringify([input.emplRecord, input.verifiedOn, input.originalDate, input.emplId, input.expectedName, input.positionNumber, input.effectiveDate, input.positionChangeReason, input.positionPool, input.comments]);
 
 async function openRecord(controls: Controls, emplId: UcpathPayPathWorkStudyTarget["emplId"]) {
   const { assertCurrent, page, reached, click, shown, shownWithin, alertShown, textOf } = controls;
@@ -186,6 +188,45 @@ async function openRecord(controls: Controls, emplId: UcpathPayPathWorkStudyTarg
   });
 }
 
+async function assertAssignment(controls: Controls, target: UcpathPayPathWorkStudyTarget, clock: Clock) {
+  const frame = ui.frame(controls.page);
+  if (await controls.textOf(ui.emplIdDisplay(frame)) !== target.emplId || await payPathHeader(controls).headerName(frame) !== target.expectedName) {
+    throw new UcpathPayPathRefusedError("subject-mismatch");
+  }
+  const emplRecord = await controls.textOf(ui.emplRecordDisplay(frame));
+  if (!target.emplRecord || emplRecord !== target.emplRecord) {
+    throw new UcpathPayPathRefusedError("paypath-position-mismatch");
+  }
+  if (target.verifiedOn !== undefined && target.verifiedOn !== pacificCalendarDay(clock.now().toISOString())) {
+    throw new UcpathPayPathRefusedError("unexpected-page-state");
+  }
+  return emplRecord;
+}
+
+function dateReader(controls: Controls, clock: Clock, clear: () => void): UcpathPayPathDriver["checkWorkStudyDate"] {
+  return async input => {
+    clear();
+    const { frame } = await openRecord(controls, input.emplId);
+    const fields = payPathFields(controls);
+    const emplRecord = await assertAssignment(controls, input, clock);
+    await fields.assertPosition(frame, input.positionNumber);
+    if (await ui.alertOk(controls.page).isVisible()) throw new UcpathPayPathRefusedError("unexpected-page-state");
+    controls.assertCurrent();
+    try {
+      await fields.fillField(frame, ui.effectiveDate(frame), input.effectiveDate, "ucpath.paypath.effective-date");
+    } catch (error) {
+      controls.assertCurrent();
+      if (!(error instanceof UcpathPayPathRefusedError) || error.code !== "paypath-alert-shown" || !error.alertText) throw error;
+      const alert = error.alertText;
+      const historyDate = /position['’]s first effective date\.?$/iu.test(alert)
+        ? await readHireHistory(controls.assertCurrent, controls.page, input) : undefined;
+      return { emplRecord, observedAt: clock.now().toISOString(), alert, ...(historyDate === undefined ? {} : { historyDate }) };
+    }
+    if (await controls.valueOf(ui.effectiveDate(frame)) !== input.effectiveDate) throw new UcpathPayPathRefusedError("staged-value-mismatch");
+    return { emplRecord, observedAt: clock.now().toISOString() };
+  };
+}
+
 async function saveControl({ shown }: Controls, frame: FrameLocator) {
   const save = ui.saveAndSubmit(frame);
   await shown(save);
@@ -193,7 +234,7 @@ async function saveControl({ shown }: Controls, frame: FrameLocator) {
   return save;
 }
 
-function submitPayPath(controls: Controls, fields: ReturnType<typeof payPathFields>, consume: (input: UcpathPayPathWorkStudyTarget) => void):
+function submitPayPath(clock: Clock, controls: Controls, fields: ReturnType<typeof payPathFields>, consume: (input: UcpathPayPathWorkStudyTarget) => void):
   UcpathPayPathDriver["submitPayPathWorkStudy"] {
   const { page, assertCurrent, textOf, reached, shown } = controls;
   const { readStagedValues, assertPosition } = fields;
@@ -208,6 +249,7 @@ function submitPayPath(controls: Controls, fields: ReturnType<typeof payPathFiel
     const save = await saveControl(controls, frame);
     await shown(save);
     await reached("paypath-position-mismatch", () => assertPosition(frame, input.positionNumber));
+    await assertAssignment(controls, input, clock);
     await clickWithMutationCapability(capability, save, BOUND_MS);
     assertCurrent();
     recordBrowserAction("clicked", "ucpath.paypath.save-and-submit");
@@ -216,7 +258,7 @@ function submitPayPath(controls: Controls, fields: ReturnType<typeof payPathFiel
       save.waitFor({ state: "detached", timeout: BOUND_MS }).then(() => "left-staged-page" as const),
     ]).catch(() => "unseen" as const);
     assertCurrent();
-    if (outcome === "alert") throw new UcpathPayPathSubmitRefusedError(await textOf(ui.alertText(page).first()));
+    if (outcome === "alert") throw new UcpathPayPathSubmitRefusedError(await textOf(ui.alertText(page)));
     if (outcome === "unseen") throw new Error("paypath-submit-outcome-unseen");
     await ui.busy(frame).waitFor({ state: "hidden", timeout: BOUND_MS });
     assertCurrent();
@@ -247,10 +289,13 @@ export function createUcpathPayPathOperations(assertCurrent: () => void, page: P
   const fields = payPathFields(controls);
   const { fillField, openTab, assertPosition, readStagedValues } = fields;
   return {
+    checkWorkStudyDate: dateReader(controls, clock, () => { staged = undefined; }),
     readPayPathPosition: positionReader(controls, clock, () => { staged = undefined; }),
     async stagePayPathWorkStudy(input) {
       staged = undefined;
+      if (!input.verifiedOn) throw new UcpathPayPathRefusedError("unexpected-page-state");
       const { frame, displayedName, emplId } = await openRecord(controls, input.emplId);
+      await assertAssignment(controls, input, clock);
       await assertPosition(frame, input.positionNumber);
       await fillField(frame, ui.effectiveDate(frame), input.effectiveDate, "ucpath.paypath.effective-date");
       await fillField(frame, ui.positionChangeReason(frame), input.positionChangeReason, "ucpath.paypath.position-change-reason");
@@ -260,6 +305,7 @@ export function createUcpathPayPathOperations(assertCurrent: () => void, page: P
       await openTab(frame, ui.additionalPayDataTab(frame), "ucpath.paypath.additional-pay-data-tab");
       await fillField(frame, ui.initiatorComments(frame), input.comments, "ucpath.paypath.initiator-comments");
       const values = await readStagedValues(frame, input.positionNumber);
+      await assertAssignment(controls, input, clock);
       await saveControl(controls, frame);
       const result = UcpathPayPathStagedSchema.parse({
         pageStateId: UCPATH_PAYPATH_WORK_STUDY_STAGED, emplId, displayedName, values, observedAt: clock.now().toISOString(),
@@ -272,7 +318,7 @@ export function createUcpathPayPathOperations(assertCurrent: () => void, page: P
       return payPathHeader(controls).headerName(ui.frame(page));
     },
 
-    submitPayPathWorkStudy: submitPayPath(controls, fields, input => {
+    submitPayPathWorkStudy: submitPayPath(clock, controls, fields, input => {
       if (staged === undefined || staged !== stagedKey(input)) throw new UcpathPayPathRefusedError("unexpected-page-state");
       staged = undefined;
     }),

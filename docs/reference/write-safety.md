@@ -114,6 +114,8 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
+Work-Study checks the reviewed position against active Person Org employment. A reversible PayPath date check can offer a correction only for an explicit rejection before submission. The operator approves the verified hire date for the same employee, record and position. The current Pacific month must contain a New Kronos In punch on or after both the hire and effective dates through today. Preview and live admission refuse an existing intent under either original key. The duplicate probe checks both dates. A second rejection stops the run.
+
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
 kind shows the effective date; any row on that date is unknown and the run refuses with nothing staged, so an

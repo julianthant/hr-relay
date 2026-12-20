@@ -90,11 +90,11 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_28 registered stores · 111 bound tasks · 0 pending contracts._
+_28 registered stores · 113 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
-**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 33 (23 read · 5 prepare · 5 commit)
+**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 34 (24 read · 5 prepare · 5 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
@@ -115,10 +115,11 @@ _28 registered stores · 111 bound tasks · 0 pending contracts._
 | `ucpath/search-person-org-assignments` | Search employee assignments | read | search | `ucpath` (read) | — | `kind="by-eid"`, `emplId` | `results`, `selection` | 4h | bound |
 | `ucpath/read-job-summary` | Job Summary | read | read | `ucpath` (read) | — | `emplId`, `asOf` | `pageStateId`, `emplId`, `displayedName`, `jobRows`, `rowCount`, `renderContext`, `observedAt` | 4h | bound |
 | `ucpath/read-paypath-position` | Read PayPath position data | read | read | `ucpath` (read) | — | `emplId` | `pageStateId`, `emplId`, `displayedName`, `position`, `observedAt` | 0 (re-read every run) | bound |
-| `ucpath/match-paypath-work-study` | Probe PayPath work-study transaction | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
-| `ucpath/stage-paypath-work-study` | Stage PayPath work-study transaction | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `staged`, `stagedPageState` | — | bound |
-| `ucpath/submit-paypath-work-study` | Submit PayPath work-study transaction | commit | submit | `ucpath` (transaction) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `receipt` | — | bound |
-| `ucpath/verify-paypath-work-study` | Verify filed PayPath work-study transaction | read | verify | `ucpath` (read) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
+| `ucpath/read-work-study-assignment` | Check active employment and PayPath date | read | read | `ucpath` (read) | — | `emplId`, `emplRecord`, `originalDate`, `verifiedOn`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `emplId`, `emplRecord`, `positionNumber`, `requestedDate`, `hireDate`, `expectedName`, `observedAt`, `correction`, `source` | 0 (re-read every run) | bound |
+| `ucpath/match-paypath-work-study` | Probe PayPath work-study transaction | read | match | `ucpath` (read) | — | `emplId`, `emplRecord`, `originalDate`, `verifiedOn`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
+| `ucpath/stage-paypath-work-study` | Stage PayPath work-study transaction | prepare | stage | `ucpath` (transaction) | — | `emplId`, `emplRecord`, `originalDate`, `verifiedOn`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `staged`, `stagedPageState` | — | bound |
+| `ucpath/submit-paypath-work-study` | Submit PayPath work-study transaction | commit | submit | `ucpath` (transaction) | — | `emplId`, `emplRecord`, `originalDate`, `verifiedOn`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `receipt` | — | bound |
+| `ucpath/verify-paypath-work-study` | Verify filed PayPath work-study transaction | read | verify | `ucpath` (read) | — | `emplId`, `emplRecord`, `originalDate`, `verifiedOn`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/match-existing-termination` | Probe UCPath Termination | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `emplRecord`, `effectiveDate`, `template`, `reasonCode`, `lastDateWorked`, `initiatorComments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/stage-termination` | Stage UCPath Termination | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `emplRecord`, `effectiveDate`, `template`, `reasonCode`, `lastDateWorked`, `initiatorComments` | `stagedPageState`, `emplId`, `observedName`, `observedEmplRecord`, `template`, `transactionDate`, `effectiveDate`, `resolvedReasonOption`, `observedReasonOptions`, `lastDateWorked`, `lastDateWorkedOverridden`, `transactionIdDisplay`, `observedAt` | — | bound |
 | `ucpath/create-termination` | Submit UCPath Termination | commit | create | `ucpath` (transaction) | — | `emplId`, `expectedName`, `emplRecord`, `effectiveDate`, `template`, `reasonCode`, `lastDateWorked`, `initiatorComments` | `receipt` | — | bound |
@@ -200,10 +201,11 @@ _No tasks registered._
 
 ### `new-kronos`
 
-**Kind:** browser store · **Browser system:** `new-kronos` · **Driver declaration:** `semantic-ready` · **Tasks:** 2 (2 read · 0 prepare · 0 commit)
+**Kind:** browser store · **Browser system:** `new-kronos` · **Driver declaration:** `semantic-ready` · **Tasks:** 3 (3 read · 0 prepare · 0 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
+| `new-kronos/read-work-study-clock-in` | Verify a current-month In punch | read | read | `new-kronos` (read) | — | `assignment`, `approval` | `rangeStart`, `rangeEnd`, `punchDate` | 0 (re-read every run) | bound |
 | `new-kronos/search-employee` | Search New Kronos For Employee | read | search | `new-kronos` (read) | — | `emplId`, `searchTimeoutMs` | `query`, `totalCount`, `candidates`, `matched`, `selectedCount`, `panelContext` | ∞ | bound |
 | `new-kronos/read-separation-timecard` | Read New Kronos Separation Timecard | read | read | `new-kronos` (read) | — | `emplId`, `rangeStart`, `rangeEnd` | `subject`, `range`, `grid` | ∞ | bound |
 
@@ -416,7 +418,7 @@ Each registry imports implementations from its adjacent `tasks/` folder.
 | `ucpath` | Person and employment reads, plus protected hire, termination, pending sweep, PayPath work-study, and Emergency Contact operations. |
 | `crm` | Onboarding record and date reads, hire-data reads, identity verification, document search, and verified PDF downloads. |
 | `kuali` | Separation action search and document read; finalization probe, field staging, Save, and saved-field verification. The driver commits only through the registered Save control. Saving field values does not advance the document workflow. |
-| `new-kronos` | Employee search and separation timecard reads. The timecard contract includes subject, requested range, and grid observations; downstream separation rules classify the dates. |
+| `new-kronos` | Employee search, separation timecards and Work-Study In punches. The timecard contract includes subject, requested range, and grid observations; downstream separation rules classify the dates. |
 | `onbase` | Source-page extraction, exclusive browser staging and Import, and saved-PDF probe and verification. |
 | `i9` | Profile search and record reads, protected profile Save and remote-record creation, and saved-effect verification. |
 | `servicenow`, `old-kronos`, `sharepoint` | Browser store declarations without tasks or runtime system bindings. |

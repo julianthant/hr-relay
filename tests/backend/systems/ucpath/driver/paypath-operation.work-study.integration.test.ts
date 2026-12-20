@@ -18,7 +18,7 @@ function installRecord(positionNumber: string) {
     event.stopImmediatePropagation();
     document.body.innerHTML = `
       <span id="UC_E102_PP_HDR_NAME_DISPLAY">Lee, Jordan</span>
-      <span id="UC_E102_PP_HDR_EMPLID"></span>
+      <span id="UC_E102_PP_HDR_EMPL_RCD">0</span><span id="UC_E102_PP_HDR_EMPLID"></span>
       <a href="#position">Position Data</a>
       <a href="#job">Job Data</a>
       <a href="#pay">Additional Pay Data</a>
@@ -39,7 +39,7 @@ function installRecord(positionNumber: string) {
   }, true);
 }
 
-it.each(["on open", "before Save", "after the final tab postback"])("refuses a different position %s even when the employee and form values agree", async when => {
+it.each(["on open", "before Save", "after the final tab postback", "on a different record"])("refuses a different position %s even when the employee and form values agree", async when => {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
@@ -54,7 +54,7 @@ it.each(["on open", "before Save", "after the final tab postback"])("refuses a d
     const reviewed = await driver.readPayPathPosition({ emplId });
     assert.equal(reviewed.position.positionNumber, "40012345");
     const target = {
-      emplId, expectedName: reviewed.displayedName, positionNumber: reviewed.position.positionNumber,
+      emplId, emplRecord: "0", verifiedOn: "08/03/2026", expectedName: reviewed.displayedName, positionNumber: reviewed.position.positionNumber,
       effectiveDate: "08/03/2026", positionChangeReason: "JRL", positionPool: "F", comments: "Synthetic work-study award",
     } as const;
     const frame = UCPATH_PAYPATH_UI.frame(page);
@@ -64,7 +64,9 @@ it.each(["on open", "before Save", "after the final tab postback"])("refuses a d
       assert.equal(await UCPATH_PAYPATH_UI.effectiveDate(frame).inputValue(), "");
     } else {
       await driver.stagePayPathWorkStudy(target);
-      if (when === "before Save") {
+      if (when === "on a different record") {
+        await UCPATH_PAYPATH_UI.emplRecordDisplay(frame).evaluate(node => { node.textContent = "1"; });
+      } else if (when === "before Save") {
         await UCPATH_PAYPATH_UI.positionNumber(frame).fill("40054321");
       } else {
         await UCPATH_PAYPATH_UI.additionalPayDataTab(frame).evaluate(tab => {

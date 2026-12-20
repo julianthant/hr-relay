@@ -210,6 +210,12 @@ describe("timecard grid structural completeness", () => {
     startField: new FakeField("08/27/2026"), endField: new FakeField("08/27/2026"), gridHarvests,
   });
 
+  it("rejects a malformed date beside an In punch instead of carrying forward the preceding day", async () => {
+    const dataRows = [{ key: "day-1", cells: empty }, { key: "day-2", cells: punches }];
+    await assert.rejects(readGrid({ headers, dateRows: [dateRows[0]!, { key: "day-2", label: "Tue 6/2 or 6/3" }], dataRows }),
+      /Ambiguous timecard date/u);
+  });
+
   it("refuses equal-sized panes shifted by one row before attributing a punch to the previous day", async () => {
     const dataRows = [{ key: "day-2", cells: punches }, { key: "day-3", cells: empty }];
     await assert.rejects(readGrid({ headers, dateRows, dataRows }), /unpaired timecard row keys/u);
@@ -262,6 +268,7 @@ describe("timecard grid structural completeness", () => {
       gridHarvests: virtualizedGrid ? [opening, opening, opening, rotated] : [ordered, rotated],
     });
     assert.deepEqual(read.grid.punchDates, ["06/02/2026"]);
+    assert.deepEqual(read.grid.inPunchDates, ["06/02/2026"]);
     assert.equal(read.grid.lastPunchDate, "06/02/2026");
     assert.equal(read.grid.populatedRows, 1);
   });

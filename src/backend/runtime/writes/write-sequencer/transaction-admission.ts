@@ -46,6 +46,16 @@ function completed(outcome: unknown): CompletedAdmission {
 
 export function requireCurrentPermanentKey(deps: Pick<AdmissionDeps, "authority">, input: CurrentPermanentKey): void {
   const { commitContract, commitInput, system, key: currentKey, protectedTransaction } = input;
+  const conflicts = commitContract.writeSafety.idempotency.conflictingKeys;
+  if (conflicts !== undefined) {
+    const keys: unknown = Reflect.apply(conflicts, undefined, [commitInput]);
+    if (!Array.isArray(keys)) throw new Error("Invalid conflicting transaction keys");
+    for (const candidate of keys) {
+      if (deps.authority.authority.writeIntents.findByPermanentKey(system, IdempotencyKeySchema.parse(candidate)) !== undefined) {
+        throw new Error("The original transaction has a recorded write intent. Resolve it before filing a correction.");
+      }
+    }
+  }
   const retired = commitContract.writeSafety.idempotency.retiredKeys;
   if (retired === undefined) return;
   const seen = new Set<string>([currentKey]);

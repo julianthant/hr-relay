@@ -1,5 +1,5 @@
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { open, person, population, taskOutput, ucpathReadEvidence, workflowInput, workflowResult } from "./support/row-builders.js";
+import { open, person, privateHr, population, taskOutput, ucpathReadEvidence, workflowInput, workflowResult } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 
 const PERSON_LOOKUP_INPUT = workflowInput("person-lookup");
@@ -15,6 +15,7 @@ function resolvedIdentityLeaves(scope: EvidenceValueScope, prefix: string): unkn
       at("state"), at("shouldCheckCrm"), at("ucpathFound"), at("crmErrorCode"), at("selected"), at("selected.department"), at("selected.jobTitle"), at("selected.employeeStatus"), at("selected.hdh"),
       at("selected.hrStatus"), at("selected.startDate"), at("selected.effectiveDate"), at("selected.terminationDate"), at("selected.terminationReason"), at("crmRecord"),
       at("crmIdentity"), at("crmIdentity.department"), at("crmIdentity.firstDayOfService"), at("crmRecord.recordId"), at("crmRecord.recordUrl"), at("crmRecord.department"), at("crmRecord.firstDayOfService"), at("crmRecord.dateSigned"), at("crmState"), at("method")),
+    ...privateHr(scope, at("selected.emplRecord"), at("selected.positionNumber")),
     ...person(scope, at("selected.emplId"), at("selected.name"), at("crmRecord.emplId"), at("crmRecord.name"), at("crmIdentity.emplId"), at("crmIdentity.name"), at("recoveryEid")),
     ...population(scope, at("candidateEids"), at("unselectedCrmRecords")),
   ];
@@ -43,7 +44,6 @@ function personLookupResultLeaves(scope: EvidenceValueScope): unknown[] {
 }
 
 export const personLookupRows: readonly unknown[] = deepFreeze([
-  /* person-lookup ingress */
   ...[PERSON_LOOKUP_INPUT,
     ...["person-lookup-searching", "person-lookup-cross-verify", "person-lookup-active-status", "person-lookup-crm-dates", "person-lookup-reference-check"].map(workflowInput),
   ].flatMap(scope => [
@@ -54,7 +54,6 @@ export const personLookupRows: readonly unknown[] = deepFreeze([
 
   ...ucpathReadEvidence.search,
 
-  /* crm/read-onboarding-record */
   ...person(CRM_RECORD, "record.emplId", "record.fullName", "queriedEid"),
   ...open(CRM_RECORD, "state", "record.recordId", "record.rawStage", "reason"),
 

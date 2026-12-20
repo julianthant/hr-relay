@@ -42,9 +42,9 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   const command = (run: RunRecord, request: Readonly<Record<string, unknown>>) => execution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(),
     requestedAt: clock.now().toISOString(), requestedBy: "local-operator", ...request }));
 
-  const continueAnyway = (run: RunRecord) => {
+  const continueAnyway = (run: RunRecord, gateId = referenceGateId(current(run))) => {
     const answer = GateArmAnswerRequestSchema.parse({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
-      family: "gate", type: "answer-gate-arm", target: { runId: run.envelope.runId, gateId: referenceGateId(current(run)), expectedVersion: current(run).version }, payload: { arm: "continue" } });
+      family: "gate", type: "answer-gate-arm", target: { runId: run.envelope.runId, gateId, expectedVersion: current(run).version }, payload: { arm: "continue" } });
     const resolution = resolveGateArmAnswer(gateDeps, answer, undefined);
     assert.ok(resolution.state === "accepted", JSON.stringify(resolution));
     return execution.kernel.execute(resolution.request);

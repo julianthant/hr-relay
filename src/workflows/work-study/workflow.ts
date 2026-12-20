@@ -8,7 +8,7 @@ import { workStudyUcpathAuthDefinition } from "./steps/ucpath-auth/step.js";
 
 export const workStudyWorkflow = defineWorkflow({
   id: "work-study", version: 1, code: "ws", label: "Work-Study", icon: "ClipboardCheck", category: "operations",
-  summary: "Opens UCPath PayPath Actions for each employee and files the work-study transaction: the supplied effective date, reason JRL and pool F, with matching comments. Dry run fills it and saves nothing.",
+  summary: "Checks active employment and a New Kronos In punch this Pacific month before filing in PayPath with reason JRL and pool F. Review any verified hire-date correction first. Dry run fills the form and saves nothing.",
   requiredWorkbookFields: [], referenceCheck: defineReferenceCheck({ key: "eid", input: { eid: "emplId" }, outputs: {
     "paypath-position": { eid: "emplId", fullName: "displayedName" },
   } }),

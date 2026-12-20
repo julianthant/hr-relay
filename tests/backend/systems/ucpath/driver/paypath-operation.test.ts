@@ -92,7 +92,7 @@ describe("UCPath PayPath read on a fake page", () => {
 
 const COMMENTS = "Updated pool id to F per work study award 08/03/2026";
 const target = UcpathPayPathWorkStudyTargetSchema.parse({
-  emplId: EMPL_ID, expectedName: "Lee, Jordan", positionNumber: "40012345", effectiveDate: "08/03/2026",
+  emplId: EMPL_ID, emplRecord: "0", verifiedOn: "08/03/2026", expectedName: "Lee, Jordan", positionNumber: "40012345", effectiveDate: "08/03/2026",
   positionChangeReason: "JRL", positionPool: "F", comments: COMMENTS,
 });
 const OPEN = ["click:category", "click:actions", "fill:empl-id-input=10000001", "click:search"];
@@ -111,6 +111,23 @@ function world(options: Parameters<typeof fakeUcpathPayPathPage>[0] = {}) {
 }
 
 describe("UCPath PayPath work-study staging on a fake page", () => {
+  it.each([undefined, "08/02/2026"])("refuses an absent or stale clock-in check dated %s before filling", async verifiedOn => {
+    const h = world();
+    await assert.rejects(h.driver.stagePayPathWorkStudy({ ...target, verifiedOn }), { message: "unexpected-page-state" });
+    assert.equal(h.actions.some(action => action.startsWith("fill:effective-date")), false);
+  });
+
+  it("captures the date rejection from the effective date postback without staging or submitting", async () => {
+    const alert = "Effective date precedes the most recent hire date of 08/04/2026.";
+    const h = world({ alertAfterFill: alert });
+    assert.deepEqual(await h.driver.checkWorkStudyDate(target), {
+      emplRecord: "0", observedAt: "2026-08-03T18:00:00.000Z", alert,
+    });
+    assert.deepEqual(h.actions, [...OPEN, ...filled("effective-date", target.effectiveDate)]);
+    await assert.rejects(h.driver.submitPayPathWorkStudy(target, capability()));
+    assert.equal(h.actions.includes("click:save"), false);
+  });
+
   it("fills Position Data and both comments in the legacy order, reads every value back and never clicks Save", async () => {
     const h = world();
     assert.deepEqual(await h.driver.stagePayPathWorkStudy(target), {

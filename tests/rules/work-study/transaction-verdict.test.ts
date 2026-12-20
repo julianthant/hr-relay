@@ -17,6 +17,12 @@ const findings = (rows: readonly ReturnType<typeof row>[]): UcpathTransactionFin
   observedAt: "2026-08-03T18:00:00.000Z", source: "ss-smart-hr-list-and-detail",
 });
 
+it("refuses a transaction on the original date when probing a corrected filing", () => {
+  const corrected = { ...target, originalDate: "08/01/2026" };
+  expect(workStudyPrewriteVerdict(corrected, findings([row({ startDate: corrected.originalDate })])).state).toBe("unknown");
+  expect(workStudyPrewriteVerdict(corrected, findings([])).state).toBe("absent");
+});
+
 it("after the Save, proves the filed transaction from the one work-study row on the effective date", () => {
   expect(workStudySavedVerdict(target, findings([row(), row({ transactionId: "T002209000", startDate: "07/01/2026" })]))).toEqual({
     state: "present", proof: {

@@ -22,7 +22,7 @@ import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run
 import { createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createReferenceCheckWriteWorld } from "../../../support/helpers/backend/reference-check-write-world.js";
 import { sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
-import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
+import { workStudyDrivers } from "../../../support/fixtures/work-study-drivers.js";
 import { deterministicPayPathOperations } from "../../../../src/backend/systems/ucpath/driver/paypath-fake.js";
 import { UcpathPayPathReadSchema } from "../../../../src/models/ui/ucpath-paypath.js";
 import { workStudyWorkflow } from "../../../../src/workflows/work-study/workflow.js";
@@ -47,7 +47,7 @@ it("withholds the bound Work-Study employee ID in executed observations, served 
     emplId: input.emplId, displayedName: "Synthetic Employee",
     position: { effectiveDate: "07/01/2026", positionChangeReason: "", positionPool: "", positionNumber: "40012345" },
   }) });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath, { emplId: input.emplId, name: "Synthetic Employee" }));
   const { descriptor } = compileWorkflow(workStudyWorkflow);
   const f = await referenceWorld.fixture(descriptor, sessions);
   const run = await f.execute(f.start(input, [], true, { protectedSubmissionBindings: [{
@@ -105,7 +105,7 @@ it.each(["changed", "equal"] as const)("checks a plain Work-Study Start against 
     emplId: input.emplId, displayedName: "Lee, Jordan",
     position: { effectiveDate: "07/01/2026", positionChangeReason: "", positionPool: "", positionNumber: "40012345" },
   }) });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath));
   const f = await referenceWorld.fixture(compileWorkflow(workStudyWorkflow).descriptor, sessions);
   const missing = f.spreadsheet("New roster", "Missing people", ["eid"], [["10000009"]]);
   const prior = selection === "equal" ? missing : f.spreadsheet("Prior roster", "People", ["eid"], [[input.emplId]]);

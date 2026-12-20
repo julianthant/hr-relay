@@ -9,10 +9,13 @@ import { buildRunDetail } from "../../../src/backend/runs/queries/run-detail.js"
 import { buildRunLogsWhole } from "../../../src/backend/runs/queries/run-logs.js";
 import { createWriteResolutionExecutor } from "../../../src/backend/runtime/writes/write-recovery.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { requireCurrentPermanentKey } from "../../../src/backend/runtime/writes/write-sequencer/transaction-admission.js";
+import { UcpathSubmitPayPathWorkStudy } from "../../../src/models/systems/ucpath/submit-paypath-work-study.js";
+import { workStudyTarget } from "../../../src/rules/work-study/plan.js";
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
-import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
+import { workStudyDrivers } from "../../support/fixtures/work-study-drivers.js";
 import { deterministicPayPathOperations } from "../../../src/backend/systems/ucpath/driver/paypath-fake.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
@@ -65,9 +68,8 @@ type StartSelection = Pick<Parameters<ReturnType<typeof canonicalChildExecution>
 async function workStudyRun(options: Parameters<typeof deterministicPayPathOperations>[0] & { dryRun?: boolean; selection?: StartSelection } = {}) {
   const { dryRun, selection, ...paypathOptions } = options;
   const paypath = deterministicPayPathOperations({ read, ...paypathOptions });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({
-    ...createDeterministicUcpathPersonOrgDriver(), ...paypath, readTransactionFindings: paypath.readTransactionFindings, read: paypath.read,
-  }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath, selection?.stepOmissions?.some(item => item.step === "ucpath-auth")
+    ? { name: "Fixture, PayPath", positionNumber: "40012346" } : {}));
   const h = await world.executorHarness({ descriptor: compiled.descriptor, sessions });
   const { database, clock, path } = h.authority;
   const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
@@ -273,7 +275,7 @@ it.each(["answer-lost", "nothing-filed", "unrelated-change"] as const)("rechecks
 
 it("rechecks a parked PayPath Save after a compatible build change without clicking again", async () => {
   const paypath = deterministicPayPathOperations({ read, submit: "answer-lost" });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath));
   const f = await referenceWorld.fixture(compiled.descriptor, sessions);
   const reference = f.spreadsheet("Fall roster", "Awards", ["eid", "fullName"], [[INPUT.emplId, "Other, Person"]]);
   const review = await f.execute(f.start(INPUT, [reference]));
@@ -305,7 +307,7 @@ it("rechecks a parked PayPath Save after a compatible build change without click
 
 it("refuses a new PayPath Save approved under an earlier build", async () => {
   const paypath = deterministicPayPathOperations({ read });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath));
   const f = await referenceWorld.fixture(compiled.descriptor, sessions);
   const started = f.start(INPUT, []);
   build.id = "b".repeat(64);
@@ -320,7 +322,7 @@ it("refuses a new PayPath Save approved under an earlier build", async () => {
 
 it("rechecks a parked PayPath Save using the workbook capture held by the fenced run", async () => {
   const paypath = deterministicPayPathOperations({ read, submit: "answer-lost" });
-  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const sessions = sessionFactoryHarness(workStudyDrivers(paypath));
   const f = await referenceWorld.fixture(compiled.descriptor, sessions);
   const reference = f.spreadsheet("Fall roster", "Awards", ["eid"], [[INPUT.emplId]]);
   const preview = await f.execute(f.start(INPUT, [reference], true));
@@ -363,4 +365,16 @@ it.each<[string, Parameters<typeof deterministicPayPathOperations>[0], RegExp]>(
   assert.deepEqual(f.intents, []);
   assert.equal(f.lifecycle, "terminal");
   assert.equal(WorkStudyResultSchema.safeParse(f.stored?.result.value).success, false, "a refused person has no saved result");
+});
+
+it("blocks a corrected key when the earlier PayPath answer was lost", async () => {
+  const f = await workStudyRun({ submit: "answer-lost" });
+  assert.equal(f.lifecycle, "parked-write");
+  const target = workStudyTarget(WorkStudyResultSchema.shape.plan.parse(PLAN));
+  const commitInput = { ...target, originalDate: target.effectiveDate, effectiveDate: "08/04/2026" };
+  assert.throws(() => requireCurrentPermanentKey({ authority: f.database }, {
+    commitContract: UcpathSubmitPayPathWorkStudy, commitInput, protectedTransaction: true, system: "ucpath",
+    key: UcpathSubmitPayPathWorkStudy.writeSafety.idempotency.key(commitInput),
+  }), /original transaction has a recorded write intent/u);
+  assert.equal(f.commits(), 1);
 });

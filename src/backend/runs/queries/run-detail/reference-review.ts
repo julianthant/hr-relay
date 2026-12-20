@@ -1,3 +1,5 @@
+import { dateEvidence } from "../../../../rules/work-study/eligibility.js";
+import { AssignmentSchema, DATE_REVIEW, WorkStudyDateDecision } from "../../../../models/systems/ucpath/read-work-study-assignment.js";
 import type { IdentityGateAnswerResolution } from "../../commands/operator-command-ingress.js";
 import type { CommandRequest, GateArmAnswerRequest } from "../../../../rules/commands/commands.js";
 import { parseCommand } from "../../../../rules/commands/parse-command.js";
@@ -27,6 +29,13 @@ import { hireReviewCheckpoint, hireReviewFacts, hireReviewDecision, resolveHireA
 
 export function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecord, gateId: string): RunDecisionWire | undefined {
   const arms = findGateDecision(authority.envelope.workflow, gateId)?.arms;
+  if (gateId === DATE_REVIEW && arms !== undefined) {
+    const job = hireReviewCheckpoint(deps, authority, "active-status", { schema: AssignmentSchema, ownAttempt: true });
+    if (!job?.correction) return undefined;
+    return referenceReviewDecision(deps, authority, arms, { gateId, title: "Use the verified hire date?",
+      context: "PayPath rejected the requested date before submission. Cancel to stop without filing.",
+      strip: { label: "Effective date", value: job.requestedDate, outcome: job.hireDate } });
+  }
   const comparison = referenceComparisonForGate(gateId);
   if (comparison !== undefined && arms !== undefined) {
     return referenceDecision(deps, authority, { gateId, comparison, arms });
@@ -113,12 +122,18 @@ function resolveReferenceReviewAnswer(deps: RunDetailQueryDeps, answer: GateArmA
   if (authority.lifecycle.state !== "parked-gate" || authority.lifecycle.gateId !== gateId
     || authority.version !== answer.target.expectedVersion || answer.payload.arm !== "continue" || answer.payload.rowId !== undefined) return refused("invalid-state", REFERENCE_CHECK_REVIEW_TEXT.stale);
   const { commandId, requestedAt, requestedBy, source, target } = answer;
+  if (gateId === DATE_REVIEW) {
+    const job = hireReviewCheckpoint(deps, authority, "active-status", { schema: AssignmentSchema, ownAttempt: true });
+    if (!job?.correction) return refused("invalid-state", "The verified hire date is unavailable.");
+    return { state: "accepted", request: parseCommand({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate", target,
+      payload: { result: { schemaHash: deriveSchemaHash(WorkStudyDateDecision, "output"), value: { decision: "continue", evidenceDigest: dateEvidence(job) } } } }) };
+  }
   return { state: "accepted", request: parseCommand({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate",
     target, payload: { result: { schemaHash: deriveSchemaHash(ReferenceReviewSchema, "output"), value: { decision: "continue" } } } }) };
 }
 
 export function resolveGateArmAnswer(deps: RunDetailQueryDeps, answer: GateArmAnswerRequest, journaled: CommandRequest | undefined): IdentityGateAnswerResolution {
-  if (referenceComparisonForGate(answer.target.gateId) !== undefined)
+  if (String(answer.target.gateId) === DATE_REVIEW || referenceComparisonForGate(answer.target.gateId) !== undefined)
     return resolveReferenceReviewAnswer(deps, answer, journaled);
   return resolveHireAnswer(deps, answer, journaled);
 }

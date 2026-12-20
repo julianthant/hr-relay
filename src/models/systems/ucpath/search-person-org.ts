@@ -1,19 +1,17 @@
-/** A discriminated union, not "a candidate or null with a status beside it": resolved, ambiguous and not-found are three outcomes, and ambiguity is one nothing downstream may auto-resolve. */
 import { z } from "zod";
 import { EidSchema, taskId } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 
 export const UcpathEmployeeStatusSchema = z.enum(["active", "inactive", "terminated", "unknown"]);
 
-
-
 export const UcpathCandidateSchema = z.strictObject({
   emplId: EidSchema,
+  emplRecord: z.string().optional(),
+  positionNumber: z.string().optional(),
   name: z.string().min(1),
   department: z.string().min(1),
   jobTitle: z.string().min(1),
   employeeStatus: UcpathEmployeeStatusSchema,
-  /** Housing/Dining/Hospitality affiliation, which the operator can choose to keep. */
   hdh: z.boolean(),
   hrStatus: z.string(),
   startDate: z.string(),
@@ -62,11 +60,8 @@ export const SearchPersonOrg = defineTaskContract({
   input: SearchPersonOrgInputSchema,
   output: SearchPersonOrgOutputSchema,
   errorCodes: ["BROWSER_SCREENSHOT_CAPTURE_FAILED", "PERSON_LOOKUP_UCPATH_SEARCH_FAILED"],
-  // Name search resolves identity; it cannot require an already-known EID.
   subject: { kind: "none", reason: "the person search resolves identity rather than confirming it" },
   freshness: {
-    // Person/org rows change on HR action, not continuously; four hours is short
-    // enough that a same-day replay is re-read before it can feed a write.
     defaultMaxAgeMs: 4 * 60 * 60 * 1000,
     defaultOverride: "forbidden",
   },
@@ -75,7 +70,6 @@ export const SearchPersonOrg = defineTaskContract({
     "person-lookup/s1",
     "person-lookup/s8",
     "person-lookup/s12",
-    // Reject drill-back details whose EID differs from the selected row.
     "person-lookup/f1",
   ],
   example: {
