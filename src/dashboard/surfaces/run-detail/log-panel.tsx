@@ -59,6 +59,7 @@ export type LogPanelBody = Readonly<{
   navigation?: ReactNode;
   content?: ReactNode;
   initialStepId?: string;
+  openingReady?: boolean;
   searchNotes?: SearchLogNotes;
   afterStep?: (id: string) => ReactNode;
   timeNote?: (id: string) => ReactNode;
@@ -108,7 +109,7 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   body?: LogPanelBody;
 }) {
   const [searching, setSearching] = useState(false);
-  const { navigation, content, initialStepId, searchNotes, afterStep, timeNote, trailingContent } = body;
+  const { navigation, content, initialStepId, openingReady, searchNotes, afterStep, timeNote, trailingContent } = body;
   const { runActions } = header;
   const head: PanelHeadProps = { title, header, searching, onSearching: setSearching };
   const below = <>
@@ -117,7 +118,7 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   </>;
   return <section id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className="ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-table)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]">
     {content ? <><PanelHead {...head} />{below}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
-      trailingContent={trailingContent} initialStepId={initialStepId} onDecision={onDecision} onCancelRun={onCancelRun}
+      trailingContent={trailingContent} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
       searchNotes={searchNotes} navigation={feedNavigation(head, timeline, below)} />}
   </section>;
 });
