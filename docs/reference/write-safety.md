@@ -318,7 +318,11 @@ For a receipt recheck, the planner reads the native checkpoint history up to the
 After pause and resume, continuation validation still applies. Only steps before the parked transaction
 can replay as prerequisites. The transaction checks its receipt and later steps follow normal admission.
 The planner uses only records available before the fence and evaluates branches from those records.
-An operator gate needs the matching applied approval command. A source gate needs the
+A recovered run can use an approval only from its validated continuation, with compatible
+input and the original gate evidence. An operator gate needs the matching applied command,
+actor and result. Workbook choices also need a completed selection and its native resolution
+event. An intermediate row choice cannot authorize replay.
+A source gate needs the
 declared provider and attempt, with the same correlation key and digest derived from the
 run input and dependency outputs. Neither resolver can stand in for the other.
 An earlier transaction needs this run's committed proof for the same step and permanent key.

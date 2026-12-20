@@ -1,5 +1,9 @@
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
+import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { recordHistoricalRecover } from "../../../support/helpers/backend/record-historical-recover.js";
 import * as continuation from "../../../../src/backend/storage/sqlite/run-continuation.js";
-import { deriveGateResultCheckpointFingerprint, SourceGateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
+import { deriveGateResultCheckpointFingerprint, OperatorGateResultRecordSchema, SourceGateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
 import { randomUUID } from "node:crypto";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
@@ -7,7 +11,7 @@ import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { phasedWriteFixture } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { approvedWriteDescriptor, phasedWriteFixture } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, resolutionCommand } = createParkedWriteRoundTripTestWorld();
@@ -317,4 +321,94 @@ it("probes a parked write once after pause and resume without repeating submissi
   assert.ok(settled?.status === "committed" && settled.currentAttemptId === intent.currentAttemptId && settled.generation === intent.generation);
   const run = restarted.database.authority.runs.get(runId);
   assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+});
+
+async function recoverApprovedRun() {
+  const descriptor = approvedWriteDescriptor;
+  const h = await roundTrip(descriptor, undefined, descriptor);
+  const { database, kernel, clock } = h;
+  h.enqueue();
+  await h.resume();
+  const runId = WRITE_FIXTURE_RUN_ID;
+  const parked = database.authority.runs.get(runId);
+  const node = descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === "approval");
+  assert.ok(parked?.lifecycle.state === "parked-gate" && node?.kind === "gate");
+  const answer = { commandId: randomUUID(), family: "gate", type: "resolve-gate", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: WRITE_FIXTURE_NOW, target: { runId, expectedVersion: parked.version, gateId: node.id },
+    payload: { result: { schemaHash: deriveSchemaHash(node.result, "output"), value: { approved: true } } } };
+  assert.equal(kernel.execute(answer).state, "applied");
+  assert.equal(kernel.execute(answer).state, "already-applied");
+  const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
+  const { workerId } = testWorkerLifetime(database, descriptor.id, 1);
+  const claim = lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId, runtimeConfig: selectRunRuntime(database.authority) });
+  assert.ok(claim.state === "applied" && claim.run.envelope.runId === runId);
+  const interrupted = database.withAuthorityTransaction(repositories => repositories.runs.transition({
+    runId, expectedVersion: claim.run.version, now: WRITE_FIXTURE_NOW, claim: { workerId, claimGeneration: claim.run.claimGeneration },
+    lifecycle: { state: "terminal", outcome: "interrupted", endedAt: WRITE_FIXTURE_NOW },
+  }));
+  assert.ok(interrupted.state === "applied");
+  const result = recordHistoricalRecover({ database, clock, lifecycle }, descriptor, { commandId: randomUUID(), family: "run", type: "recover-run",
+    source: "dashboard", requestedBy: "local-operator", requestedAt: WRITE_FIXTURE_NOW, target: { runId, expectedVersion: interrupted.run.version } });
+  assert.ok(result.state === "applied");
+  const target = result.affectedTargets[0];
+  assert.ok(target?.family === "run" && target.runId !== runId);
+  assert.equal(database.authority.runs.get(target.runId)?.envelope.continuation?.gates[0]?.runId, runId);
+  return { h, runId: target.runId };
+}
+
+async function restartedApprovedWrite() {
+  const { h, runId } = await recoverApprovedRun();
+  const { world, database, kernel } = h;
+  world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("lost submission reply"); };
+  await h.resume();
+  const parked = database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  const { writeIntentId, intentGeneration } = parked.lifecycle;
+  const original = database.authority.writeIntents.get(writeIntentId);
+  assert.ok(original?.status === "parked");
+  const request = resolutionCommand("recheck-write", { runId, expectedVersion: parked.version, writeIntentId, intentGeneration }, {});
+  assert.equal(kernel.execute(request).state, "applied");
+  assert.equal(kernel.execute(request).state, "already-applied");
+  const restarted = h.restart();
+  return { restarted, world, writeIntentId, intentGeneration, original, runId };
+}
+
+it("probes once after restart using the interrupted run's original approval", async () => {
+  const { restarted, world, writeIntentId, intentGeneration, original, runId } = await restartedApprovedWrite();
+  const offset = world.events.length;
+  world.probeResults.push({ state: "present", proof: world.commitOutput });
+  await restarted.resume();
+  assert.deepEqual(world.events.slice(offset).filter(event => /probe|commit-click|prepare|verify/u.test(event)), ["probe"]);
+  assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  const settled = restarted.database.authority.writeIntents.get(writeIntentId);
+  assert.ok(settled?.status === "committed" && settled.currentAttemptId === original.currentAttemptId && settled.generation === intentGeneration);
+  const done = restarted.database.authority.runs.get(runId);
+  assert.ok(done?.lifecycle.state === "terminal" && done.lifecycle.outcome === "done");
+});
+
+it.each(["actor", "foreign run", "lost probe reply"] as const)("keeps a recovered write parked on %s without another submission", async damage => {
+  const { restarted, world, writeIntentId, intentGeneration, original, runId } = await restartedApprovedWrite();
+  const { authority } = restarted.database;
+  const [gate] = authority.gateResults.listByRun(WRITE_FIXTURE_RUN_ID);
+  assert.ok(gate && "commandId" in gate);
+  const altered = OperatorGateResultRecordSchema.parse({ ...gate, ...(damage === "actor" ? { resolvedBy: "other-operator" } : { runId: randomUUID() }) });
+  const read = continuation.readContinuationGate;
+  const spy = vi.spyOn(continuation, "readContinuationGate").mockImplementation((repositories, envelope, id) =>
+    damage !== "lost probe reply" && envelope.runId === runId && id === gate.nodeId ? altered : read(repositories, envelope, id));
+  const offset = world.events.length;
+  world.probeResults.push({ state: "unknown", reason: "lost reply", observedAt: WRITE_FIXTURE_NOW });
+  try {
+    await restarted.resume();
+  } finally {
+    spy.mockRestore();
+  }
+  const expected = damage === "lost probe reply" ? ["probe"] : [];
+  assert.deepEqual(world.events.slice(offset).filter(event => /probe|commit-click|prepare|verify/u.test(event)), expected);
+  assert.equal(world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  const held = authority.runs.get(runId);
+  assert.ok(held?.lifecycle.state === "parked-write" && held.lifecycle.writeIntentId === writeIntentId);
+  const intent = authority.writeIntents.get(writeIntentId);
+  assert.ok(intent?.status === "parked" && intent.recheck === undefined && intent.generation === intentGeneration);
+  assert.equal(intent.currentAttemptId, original.currentAttemptId);
 });

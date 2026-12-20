@@ -1,5 +1,7 @@
+import { findGateDecision } from "../../../models/trust/gate-decisions.js";
+import { authenticateWorkbookReferenceExecution } from "../../runs/workbooks.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
-import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type SourceGateResultRecord } from "../../../models/workflow/gates.js";
+import { deriveGateResultCheckpointFingerprint, type GateResultRecord, type OperatorGateResultRecord, type SourceGateResultRecord } from "../../../models/workflow/gates.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
@@ -47,22 +49,36 @@ function matchesSource(source: SourceGateResultRecord["source"], binding: Return
     && source.correlationKey === binding.correlationKey && source.correlationDigest === binding.correlationDigest;
 }
 
+function matchesApproval(repositories: AuthorityRepositories, initial: RunExecutionContext["initial"], gate: OperatorGateResultRecord) {
+  if (findGateDecision(initial.envelope.workflow, gate.gateId)?.resolution.source !== "workbook-reference") {
+    return repositories.commands.matchesGateApproval(gate);
+  }
+  const audit = repositories.commandAudits.findByCommand(gate.commandId);
+  const change = audit?.versionChanges[0];
+  if (audit?.completedAt !== gate.resolvedAt || audit.request.commandId !== gate.commandId || audit.versionChanges.length !== 1
+    || change?.target.family !== "gate" || change.target.runId !== gate.runId || change.target.gateId !== gate.gateId
+    || Number(change.before) !== gate.expectedVersion || change.after !== gate.expectedVersion + 1) return false;
+  const choice = authenticateWorkbookReferenceExecution(repositories, initial);
+  return choice !== undefined && canonicalJsonStringify(choice.gate) === canonicalJsonStringify(gate);
+}
+
 export function authenticateRecheckGate(
   context: { initial: RunExecutionContext["initial"]; deps: Pick<RunExecutionContext["deps"], "authority" | "gateSources"> },
-  node: Extract<RuntimeFlowNode, { kind: "gate" }>, gate: GateResultRecord, evidence: { fencedAt: number; scope: RuntimeScope },
+  node: Extract<RuntimeFlowNode, { kind: "gate" }>, gate: GateResultRecord, evidence: { fencedAt: number; scope: RuntimeScope; source?: RunExecutionContext["initial"] },
 ) {
   const { deps, initial } = context;
-  if (gate.runId !== initial.envelope.runId || gate.nodeId !== node.id || String(gate.gateId) !== String(node.id)
+  const source = evidence.source ?? initial;
+  if (gate.runId !== source.envelope.runId || gate.nodeId !== node.id || String(gate.gateId) !== String(node.id)
     || Date.parse(gate.resolvedAt) > evidence.fencedAt || gate.checkpointFingerprint !== deriveGateResultCheckpointFingerprint(gate.result)) {
     throw new RunContinuationRefusedError("recheck-gate-unproved");
   }
   if (node.resolvedBy === "operator") {
-    const approved = "commandId" in gate && deps.authority.withAuthorityTransaction?.(repositories => repositories.commands.matchesGateApproval(gate));
+    const approved = "commandId" in gate && deps.authority.withAuthorityTransaction?.(repositories => matchesApproval(repositories, initial, gate));
     if (!approved) throw new RunContinuationRefusedError("recheck-gate-approval-unproved");
     return;
   }
   if (!("source" in gate) || !deps.gateSources) throw new RunContinuationRefusedError("recheck-gate-source-unproved");
-  const binding = deps.gateSources.bind(node, { run: initial, canonicalInput: evidence.scope.input,
+  const binding = deps.gateSources.bind(node, { run: source, canonicalInput: evidence.scope.input,
     dependencyOutputs: evidence.scope.outputs, parkedVersion: gate.expectedVersion });
   if (!matchesSource(gate.source, binding)) {
     throw new RunContinuationRefusedError("recheck-gate-source-mismatch");
