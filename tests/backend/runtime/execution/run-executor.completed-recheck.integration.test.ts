@@ -1,8 +1,10 @@
+import * as continuation from "../../../../src/backend/storage/sqlite/run-continuation.js";
+import { deriveGateResultCheckpointFingerprint, SourceGateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
 import { randomUUID } from "node:crypto";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import assert from "node:assert/strict";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { phasedWriteFixture } from "../../../support/fixtures/write-sequencer-descriptors.js";
@@ -217,7 +219,7 @@ it("restores the original draft after target refusal and never reopens it on a l
   assert.deepEqual(world.events, before);
 });
 
-it("uses the approved inputs without rereading eligibility when a later submission itself needs a receipt", async () => {
+async function requestedApprovedSubmission() {
   const { h, database, world, runId, eligibility } = await confirmedDraft(true, true);
   const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
   world.probeResults.push({ ...absent, evidence: { ...absent.evidence,
@@ -230,6 +232,48 @@ it("uses the approved inputs without rereading eligibility when a later submissi
   const { writeIntentId, intentGeneration } = run.lifecycle;
   assert.equal(h.kernel.execute(resolutionCommand("recheck-write", {
     runId, expectedVersion: run.version, writeIntentId, intentGeneration }, {})).state, "applied");
+  return { h, database, world, runId, eligibility, writeIntentId, intentGeneration };
+}
+
+it("keeps the submission parked without probing or resubmitting when a source replaces operator approval", async () => {
+  const { h, database, world, runId, writeIntentId, intentGeneration } = await requestedApprovedSubmission();
+  const [gate] = database.authority.gateResults.listByRun(runId);
+  const run = database.authority.runs.get(runId);
+  assert.ok(run && gate && "commandId" in gate);
+  const original = database.authority.writeIntents.get(writeIntentId);
+  assert.ok(original?.status === "parked");
+  const { nodeId, gateId, expectedVersion, resolvedAt, result } = gate;
+  const checkpointFingerprint = deriveGateResultCheckpointFingerprint(result);
+  const spoof = SourceGateResultRecordSchema.parse({ runId, nodeId, gateId, expectedVersion, resolvedAt, result, checkpointFingerprint,
+    source: { kind: "external", sourceId: "fixture", eventId: "event", eventDigest: checkpointFingerprint,
+      correlationKey: "fixture", correlationDigest: checkpointFingerprint, attempt: run.envelope.attempt } });
+  const read = continuation.readContinuationGate;
+  const spy = vi.spyOn(continuation, "readContinuationGate").mockImplementation((repositories, envelope, id) =>
+    envelope.runId === runId && id === nodeId ? spoof : read(repositories, envelope, id));
+  const before = [...world.events];
+  world.probeResults.push({ state: "unknown", reason: "offline", observedAt: WRITE_FIXTURE_NOW });
+  try {
+    await h.resume();
+  } finally {
+    spy.mockRestore();
+  }
+  assert.deepEqual(world.events, before);
+  const held = database.authority.runs.get(runId);
+  assert.ok(held?.lifecycle.state === "parked-write");
+  assert.equal(held.lifecycle.writeIntentId, writeIntentId);
+  assert.equal(held.lifecycle.intentGeneration, intentGeneration);
+  const intent = database.authority.writeIntents.get(writeIntentId);
+  assert.ok(intent?.status === "parked" && intent.recheck === undefined);
+  assert.equal(intent.currentAttemptId, original.currentAttemptId);
+  assert.equal(h.kernel.execute(resolutionCommand("recheck-write", {
+    runId, expectedVersion: held.version, writeIntentId, intentGeneration }, {})).state, "applied");
+  await h.resume();
+  assert.deepEqual(world.events.slice(before.length).filter(event => /probe|commit-click/u.test(event)), ["probe"]);
+  assert.equal(database.authority.writeIntents.get(writeIntentId)?.status, "parked");
+});
+
+it("uses the approved inputs without rereading eligibility when a later submission itself needs a receipt", async () => {
+  const { h, database, world, runId, eligibility, writeIntentId } = await requestedApprovedSubmission();
   eligibility.eid = "10899999";
   h.clock.advanceWall(60000);
   const offset = world.events.length;

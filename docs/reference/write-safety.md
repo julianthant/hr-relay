@@ -316,6 +316,9 @@ attempt under this policy. A positive recheck can still confirm the original wri
 
 For a receipt recheck, the planner reads the native checkpoint history up to the original park.
 It uses only records available before the fence and evaluates branches from those records.
+An operator gate needs the matching applied approval command. A source gate needs the
+declared provider and attempt, with the same correlation key and digest derived from the
+run input and dependency outputs. Neither resolver can stand in for the other.
 An earlier transaction needs this run's committed proof for the same step and permanent key.
 A completed child needs the original manifest, ordered membership and terminal evidence.
 The worker verifies the child plan without admitting children. It never runs an earlier task
