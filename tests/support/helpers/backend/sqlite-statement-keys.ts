@@ -1,6 +1,6 @@
 export const statementKeys = {
   runOwnerExclusivity: "SELECT count(*) AS count FROM runs JOIN deleted_runs ON deleted_runs.run_id=runs.id WHERE 1",
-  runCompletionRevisions: "sha256:872306f34ced94a424b09fc195db0b4553821f07dbeb4b49d1158a100c278fcb",
+  runCompletionRevisions: "sha256:88c17bcd59f075d4f6398259ea903023da31c3e296b00246d10f7936ba5bd0c2",
   runCompletionConsequences: "sha256:494885f8a48cd500b72d8cbeddf230843c21c68dce8197b81401d07a45a4049c",
   finalRunsBindResultOwner: "sha256:acbc63319cdfa6fca49c71cb7623a5ef051e8a9d49a1e62d7e9bdff9265ea333",
   failedRunsBindFailure: "sha256:18e896abad74fc42ac6a1e4f4d5b186ac4da9b78bc67e292488e7535f907bbc6",
@@ -20,7 +20,7 @@ export const statementKeys = {
   receipts: "sha256:d7b05587b147b6f1341a59d7e22d23a25fcba6b788bcb48cb9ae013046198a46",
   coverageReceipt: "sha256:de165d2f13ac8f2e181ab47449aa163c57f0a8ab913d72a67f0efdfae169bb68",
   ocr: "sha256:7c19a856bff15f3906aba500029022d09e3b1c410cb169eb02a1165f047d41a6",
-  actor: "sha256:2425970761e3a21395422a255ec23c7df50fdbd5d854aeddab22ab64396f678f",
+  actor: "sha256:7483c91574bbadac48c14e5bcb66655768d628f9b1c432d10976533b36b0fc97",
   preference: "sha256:590ab49e0ac664d527fb5586ceb916fe7e9f930d01b52cba19f1a9d91f8d401b",
   references: "sha256:49e2c5776058858f9353b8f9969e2a2d78e4d35bebe8295315f027458c7cdbce",
   fts: "sha256:1d6df054eda1d401435bb1fca59f4306cef096e93e276123b15532d256065688",

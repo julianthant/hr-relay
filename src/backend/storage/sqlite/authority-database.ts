@@ -4,6 +4,7 @@ import type { CredentialStore } from "../../../models/config/credential-store.js
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
+import { WorkerRuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import type { LogMutation } from "../events/log-mutations.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { AuthorityDatabaseOptionsSchema, type AuthorityMetaSchema } from "./authority-connection.js";
@@ -167,6 +168,7 @@ export class AuthorityDatabase implements Disposable {
     admission.assertProfileRuntime();
     const options = AuthorityDatabaseOptionsSchema.parse(input);
     const database = new AuthorityDatabase(admission, options, { clock, writeCommitHooks, terminalizationHooks, lifecycleHooks, credentials, slowOperation });
+    if (options.migrationOwner === "witness-write-worker" && admission.lifetime instanceof WorkerRuntimeLifetimeLock) return database;
     return admitWritableOpen(AuthorityDatabase.#internals, database, options, admission);
   }
 

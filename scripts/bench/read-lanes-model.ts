@@ -1,3 +1,4 @@
+import type { RuntimeAdmission } from "../../src/backend/storage/admission/admission.js";
 import { z } from "zod";
 import { runBench } from "./bench-result.js";
 import { benchDatabase } from "./bench-sqlite.js";
@@ -37,7 +38,7 @@ const countsSchema = z.strictObject({ entries: z.int(), pages: z.int(), through:
 const lifecycleUpdateSchema = z.strictObject({ committed: z.int(), published: z.int(), peakMs: z.number().nonnegative(),
   stalls: z.array(z.strictObject({ atMs: z.number(), delayMs: z.number() })) });
 
-export async function measureKeylessInvalidations(database: AuthorityDatabase, model: ReadModel) {
+export async function measureKeylessInvalidations(database: AuthorityDatabase, model: ReadModel, admission: RuntimeAdmission) {
   const seed = keylessInvalidations(database, 0);
   const workload = initializeKeylessWorkload(database);
   const after = database.changes.capturedChangeKey().changeLogSeq;
@@ -48,7 +49,7 @@ export async function measureKeylessInvalidations(database: AuthorityDatabase, m
   let lifecycleUpdate;
   const probe = startModelStallSeries();
   try {
-    writeKeylessWorkload(database, workload);
+    await writeKeylessWorkload(admission, workload);
     const committed = database.changes.capturedChangeKey().changeLogSeq;
     const snapshot = await lifecycle.snapshot(signal);
     const published = model.body("lifecycle")?.seq;
