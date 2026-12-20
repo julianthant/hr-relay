@@ -5,7 +5,6 @@ import { CheckCircle2, GitCompare, X } from "lucide-react";
 import { useCallback, useState } from "react";
 import {
   Button,
-  FailureNotice,
   IconButton,
   PanelBody,
   PanelHeader,
@@ -134,9 +133,8 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
 
 function SessionBody(props: StageProps) {
   const { resource, session, busy, issue, problem, recovery, pending, reloading, reload } = props.wiring;
-  if (recovery === null && session === undefined && problem === null) {
-    return resource.state === "loading" ? <IntakeSkeleton />
-      : <FailureNotice sentence="Session not readable; reload and try again." />;
+  if (resource.state === "loading" && recovery === null && session === undefined && problem === null) {
+    return <IntakeSkeleton />;
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">

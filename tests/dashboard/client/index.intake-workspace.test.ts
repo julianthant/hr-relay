@@ -36,6 +36,24 @@ it("a failed correction preserves the editor draft", async () => {
   assert.equal(h.calls.length, 1); assert.equal(input.value, "10456712"); assert.equal(input.isConnected, true);
 });
 
+it("retries an unreadable initial session without reopening the workspace", async () => {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  const h = await mount(before, {
+    read: async count => {
+      if (count === 1) throw new Error("Synthetic initial read failure");
+      return Response.json(before);
+    },
+  });
+  assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
+  assert.equal(h.button("Retry reading the session").disabled, false);
+  await flush(() => h.button("Retry reading the session").click());
+  assert.equal(h.readUrls.length, 2);
+  assert.equal(h.readUrls[1], h.readUrls[0]);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.button("Re-validate").disabled, false);
+  assert.doesNotMatch(h.host.textContent ?? "", /Could not read the latest session/u);
+});
+
 it.each([false, true])("retries a failed conflict read with the correction draft intact and manual focus=%s", async (moveFocus) => {
   const before = FIXTURE_INTAKE_VALIDATED;
   const latest = { ...before, expectedVersion: before.expectedVersion + 2 };
@@ -70,6 +88,13 @@ it.each([false, true])("retries a failed conflict read with the correction draft
   });
   const save = h.button("Save and recheck");
   await press(save);
+  assert.equal(save.disabled, true);
+  assert.equal(h.button("Re-validate").disabled, true);
+  await flush(() => {
+    save.click();
+    h.button("Re-validate").click();
+  });
+  assert.equal(h.calls.length, 1);
   await press(h.button("Reload the session"));
   assert.equal(document.activeElement === holder, true);
   if (moveFocus) close.focus();
@@ -333,11 +358,16 @@ it("offers a session reload when intake validation was saved and superseded", as
   await flush(() => h.button("Re-validate").click());
   assert.match(h.host.textContent ?? "", /Saved, but the session changed again/u);
   assert.equal(h.host.textContent?.includes("Check what happened"), false);
+  assert.equal(h.button("Fix cell").disabled, true);
+  assert.equal(h.button("Re-validate").disabled, true);
+  await flush(() => h.button("Re-validate").click());
+  assert.equal(h.calls.length, 1);
   await flush(() => h.button("Reload the session").click());
   assert.equal(h.calls.length, 1);
   assert.equal(h.readUrls.length, 3);
   assert.ok(h.readUrls.every(url => url === h.readUrls[0]));
   assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.button("Fix cell").disabled, false);
 });
 
 it("reports when intake validation was never sent and offers no receipt check", async () => {

@@ -59,10 +59,11 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     return stop;
   }, [client, sessionId, owner]);
 
+  const busy = commands.busy || commands.problem?.kind === "conflict" || resource.state !== "loaded" || resource.stale;
   const dispatch = commands.issue;
   const issue: typeof commands.issue = (session, command, pendingKey) => {
-    if (resource.state === "loaded" && !resource.stale && resource.session === session) dispatch(session, command, pendingKey);
+    if (!busy && resource.session === session) dispatch(session, command, pendingKey);
   };
   const reloading = resource.state === "loaded" && resource.stale;
-  return { ...commands, issue, resource, session: displayedSession(resource), reload, reloading, busy: commands.busy || resource.state !== "loaded" || resource.stale };
+  return { ...commands, issue, resource, session: displayedSession(resource), reload, reloading, busy };
 }
