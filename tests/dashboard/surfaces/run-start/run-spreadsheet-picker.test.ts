@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
-import { SpreadsheetRow } from "../../../../src/dashboard/surfaces/run-start/run-spreadsheet-picker.js";
+import { SpreadsheetPicker, SpreadsheetRow } from "../../../../src/dashboard/surfaces/run-start/run-spreadsheet-picker.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
@@ -32,4 +32,46 @@ it("shows the spreadsheet name and keeps worksheet selection and removal availab
   assert.ok(remove);
   await act(async () => remove.click());
   assert.equal(onRemove.mock.calls.length, 1);
+});
+
+async function menuKey(target: HTMLElement, key: string) {
+  await act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+}
+
+it.each([false, true])("visits disabled spreadsheet explanations before returning to search (all disabled: %s)", async allDisabled => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  const onPick = vi.fn();
+  await act(async () => root?.render(createElement(SpreadsheetPicker, { label: "Add spreadsheet", busy: false, onPick,
+    options: [{ libraryId: "unavailable", name: "A unavailable", pinned: true, disabled: true, description: "Cannot use this workbook" },
+      { libraryId: "second", name: "B roster", pinned: true, disabled: allDisabled }] })));
+  await act(async () => host.querySelector("button")?.click());
+  const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const search = document.body.querySelector<HTMLInputElement>('input[aria-label="Find a spreadsheet"]');
+  assert.ok(search); assert.equal(items.length, 2);
+  await act(async () => items[1].focus());
+  await menuKey(items[1], "ArrowUp");
+  assert.equal(document.activeElement?.textContent?.trim(), items[0].textContent?.trim());
+  await menuKey(items[0], "ArrowUp");
+  assert.equal(document.activeElement?.getAttribute("aria-label"), search.getAttribute("aria-label"));
+  assert.equal(onPick.mock.calls.length, 0);
+});
+
+it("returns from a disabled first worksheet to search without changing the selection", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  const onChange = vi.fn();
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(SpreadsheetRow, {
+    name: "Roster", busy: false, onRemove: vi.fn(), sheets: { mode: "many", max: 1, ready: true, picked: ["first"], onChange,
+      worksheets: [{ sheetId: "first", sheetName: "First" }, { sheetId: "last", sheetName: "Last" }] } }))));
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Roster worksheets, First"]')?.click());
+  const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')];
+  const search = document.body.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]');
+  assert.ok(search); assert.equal(items.length, 2); assert.equal(items[0].getAttribute("aria-disabled"), "true");
+  await act(async () => items[1].focus());
+  await menuKey(items[1], "ArrowUp");
+  assert.equal(document.activeElement?.textContent?.trim(), items[0].textContent?.trim());
+  await menuKey(items[0], "ArrowUp");
+  assert.equal(document.activeElement?.getAttribute("aria-label"), search.getAttribute("aria-label"));
+  assert.equal(onChange.mock.calls.length, 0);
 });

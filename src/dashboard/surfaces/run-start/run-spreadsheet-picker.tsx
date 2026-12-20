@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, Plus, Table2, X } from "lucide-react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip, TooltipProvider } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
@@ -11,6 +11,13 @@ export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: 
 export interface PickerOption { readonly libraryId: string; readonly name: string; readonly description?: string; readonly pinned: boolean; readonly disabled: boolean }
 
 const GUIDANCE = "Pin spreadsheets in Spreadsheets to list them here. Search finds the rest.";
+
+function returnToSearch(event: KeyboardEvent<HTMLElement>, search: HTMLInputElement | null): void {
+  if (event.key !== "ArrowUp" || event.target !== event.currentTarget.querySelector('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  search?.focus();
+}
 
 export function SpreadsheetPicker({ label, options, busy, onPick }: {
   label: string; options: readonly PickerOption[]; busy: boolean; onPick: (libraryId: string) => void;
@@ -32,11 +39,7 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
         event.stopPropagation();
         setOpen(false);
       }
-      if (event.key === "ArrowUp" && event.target === event.currentTarget.querySelector('[role="menuitem"]:not([aria-disabled="true"])')) {
-        event.preventDefault();
-        event.stopPropagation();
-        search.current?.focus();
-      }
+      returnToSearch(event, search.current);
     }}>
       <div className="p-1" onKeyDown={event => { if (!["Escape", "ArrowDown", "ArrowUp"].includes(event.key)) event.stopPropagation(); }}>
         <SearchInput ref={search} aria-label="Find a spreadsheet" placeholder="Find a spreadsheet" value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" spellCheck={false} />
@@ -56,6 +59,7 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
   owner: string; worksheets: readonly SheetWorksheet[]; picked: readonly string[]; mode: "one" | "many"; disabled: boolean; max?: number | undefined; readOnly: boolean; onChange: (sheetIds: readonly string[]) => void;
 }) {
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLowerCase();
   const found = worksheets.filter(worksheet => worksheet.sheetName.toLowerCase().includes(needle)).toReversed();
   const names = worksheets.filter(worksheet => picked.includes(worksheet.sheetId)).map(worksheet => worksheet.sheetName);
@@ -63,9 +67,9 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
   return <DropdownMenu onOpenChange={open => { if (open) setQuery(""); }}>
     <DropdownMenuTrigger asChild><Button variant="outline" size="sm" disabled={disabled} aria-label={mode === "one" ? `${owner} worksheet, ${names[0] ?? "none chosen"}` : `${owner} worksheets, ${names.length === 0 ? "none chosen" : text}`}
       className="ds-menu-trigger max-w-48 min-w-0" iconAfter={<ChevronDown aria-hidden className={dsIcon.sm} />}><span className="min-w-0 truncate">{text}</span></Button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="w-64">
+    <DropdownMenuContent align="end" className="w-64" onKeyDownCapture={event => returnToSearch(event, search.current)}>
       <div className="p-1" onKeyDown={event => { if (!["Escape", "ArrowDown", "ArrowUp"].includes(event.key)) event.stopPropagation(); }}>
-        <SearchInput aria-label="Find a worksheet" placeholder="Find a worksheet" value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" spellCheck={false} />
+        <SearchInput ref={search} aria-label="Find a worksheet" placeholder="Find a worksheet" value={query} onChange={event => setQuery(event.target.value)} autoComplete="off" spellCheck={false} />
       </div>
       <DropdownMenuGroup aria-label={`${owner} worksheets`} className="max-h-56 overflow-y-auto">
         {mode === "one"
