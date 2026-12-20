@@ -1,6 +1,7 @@
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { NotificationSourceRead } from "../../../../src/backend/runs/notifications/observation.js";
-import { NOTIFICATION_SOURCE_TABLES, projectCandidates } from "../../../../src/backend/runs/projections/read-model/notification-view.js";
+import { NOTIFICATION_SOURCE_TABLES } from "../../../../src/backend/app/composition/dashboard/notifications.js";
+import { projectCandidates } from "../../../../src/backend/runs/projections/read-model/notification-view.js";
 
 export function collectNotificationSources(database: AuthorityDatabase): NotificationSourceRead {
   const { runs, failures, evidenceReceipts, notificationPublications } = database.authority;

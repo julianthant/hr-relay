@@ -6,7 +6,6 @@ import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
 import { readColdModelPage, readModelChanges, startColdModel, type ModelEntities } from "./model-entities.js";
 import { applyPublications, ModelReadCancelled, type Publication } from "./model-publication.js";
-import { queueChanges } from "./queue-dependencies.js";
 import type { ModelFrame, ModelRequest, ViewKey } from "./model-protocol.js";
 import { activeRun, renderView, sourcePosition, type NotificationView, type QueueView, type SourcePosition, type ViewHost } from "./model-views.js";
 import { addActiveViews, discardView, invalidateObservedViews, invalidateRuns, nextViews, trackOpens } from "./model-invalidation.js";
@@ -81,7 +80,6 @@ function publishViews(replica: Replica, model: ModelEntities, seq: number): void
   for (const key of removed) {
     observed.delete(key);
     replica.reads.delete(key);
-    replica.dependencies.delete(key);
   }
   replica.repin.clear();
   for (const { key } of views) observed.add(key);
@@ -128,14 +126,14 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   });
   const { current, changed, entries } = page;
   if (changed !== undefined) {
-    invalidateObservedViews(replica, model, changed, queueChanges(model, changed, entries));
+    invalidateObservedViews(replica, model, changed);
     for (const [id, entity] of changed.changed) {
       if (entity === undefined) {
         model.runs.delete(id);
         continue;
       }
       model.runs.set(id, entity);
-      if (runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
+      if (changed.rows.has(id) && runClaim(entity.run) !== undefined) addActiveViews(dirty, id);
     }
     model.globals = changed.globals;
   }
@@ -165,7 +163,6 @@ function resetScan(replica: Replica): void {
   replica.observed.clear();
   replica.reads.clear();
   replica.repin.clear();
-  replica.dependencies.clear();
   replica.dirty.clear();
   replica.releasing.clear();
 }
@@ -207,7 +204,7 @@ export function createModelReplica(input: { readonly database: AuthorityDatabase
   const replica: Replica = { closing: input.closing, activity: input.activity, notifications: input.notifications, queueView: input.queueView,
     database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
     runView: input.runView, reads: new Map(), repin: new Set(), fresh: new Set(), yielding: false,
-    dependencies: new Map(), observed: new Set(), opened: new Map(), dirty: new Set(), releasing: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
+    observed: new Set(), opened: new Map(), dirty: new Set(), releasing: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
     acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };
   return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica) };
 }
