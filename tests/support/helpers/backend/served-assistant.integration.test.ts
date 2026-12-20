@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { it } from "vitest";
+import { StorageHealthConcernSchema } from "../../../../src/rules/notifications/notification-triggers.js";
 import { runCloseInterleavings, type HoldDependency } from "../interleaving-harness.js";
 import { notificationFirstPasses } from "../dashboard/notification-first-passes.js";
 import { startServedAssistant, withServedAssistant, type ServedAssistantFixture } from "./served-assistant.js";
@@ -11,7 +12,17 @@ const phases = {
   release: ["close dashboard runtime", "close account transport", "close profile"],
 };
 
-it.each(Object.entries(phases))("finishes the served assistant fixture at every %s await", async (_phase, steps) => {
+function seedFreshHealth({ database }: ServedAssistantFixture["context"], clock: ServedAssistantFixture["clock"]) {
+  const at = clock.now().toISOString();
+  database.withAuthorityTransaction(repos => {
+    for (const concern of StorageHealthConcernSchema.options) {
+      if (concern === "outbox-stalled") continue;
+      repos.notificationHealth.put({ concern, observedAt: at, createdAt: at, occurrence: 0, active: false, samples: [] });
+    }
+  });
+}
+
+it.each(Object.entries(phases))("finishes the served assistant fixture at every %s await", async (phase, steps) => {
   const originalFetch = globalThis.fetch;
   await runCloseInterleavings(wrap => {
     const observed: string[] = [];
@@ -25,7 +36,8 @@ it.each(Object.entries(phases))("finishes the served assistant fixture at every 
     const heldAtFinish: string[] = [];
     return {
       async open() {
-        finish = startServedAssistant({ hold, body: async opened => { fixture = opened; } });
+        finish = startServedAssistant({ hold, beforeDashboard: phase === "readiness" ? undefined : seedFreshHealth,
+          body: async opened => { fixture = opened; } });
         await finish();
         assert.deepEqual(observed, steps);
       },
