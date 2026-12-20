@@ -5,8 +5,10 @@ import { CHANGE_LOG_PAGE_ENTRIES } from "../authority-change-admission.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import { AuthoritySnapshotChangedError } from "../authority-errors.js";
 import { createModelBodyCache } from "./body-cache.js";
-import { lifecycleFacts, readColdModelPage, readModelChanges, runEvidence, startColdModel, type ModelEntities } from "./model-entities.js";
+import { lifecycleFacts, readColdModelPage, readModelChanges, startColdModel, type ModelEntities } from "./model-entities.js";
 import type { ModelFrame, ModelRequest, NotificationKey, ViewBody, ViewKey } from "./model-protocol.js";
+import { addActiveViews, discardView, invalidateObservedViews, invalidateRuns, nextViews, notificationKey, runKey, trackOpens } from "./model-invalidation.js";
+import { renderRun, type RunReads, type RunView } from "./run-views.js";
 
 const STARTUP_PAGE_SIZE = 25;
 const REBUILD_DEADLINE_MS = 120_000;
@@ -34,16 +36,8 @@ function pageAfter(database: AuthorityDatabase, cursor: SourcePosition) {
   return { current, entries };
 }
 
-function runKey(key: ViewKey): string | undefined {
-  return key.startsWith("run-detail:") || key.startsWith("run-panel:") ? key.slice(key.indexOf(":") + 1) : undefined;
-}
-
 function currentHistoryView<Value>(replica: Replica, read: () => Value): Value | typeof HISTORY_MOVED {
   return replica.history.withAuthorityReadSnapshot(() => sourcePosition(replica.database).seq === replica.cursor?.seq ? read() : HISTORY_MOVED);
-}
-
-function notificationKey(key: ViewKey): key is NotificationKey {
-  return key === "notifications" || key.startsWith("notification-");
 }
 
 function notificationRead(replica: Replica, entities: ModelEntities, key: NotificationKey) {
@@ -79,16 +73,7 @@ function modelView(replica: Replica, entities: ModelEntities, key: ViewKey) {
     return { runs, next: runs.length < STARTUP_PAGE_SIZE ? null : offset + STARTUP_PAGE_SIZE };
   }
   const id = runKey(key);
-  if (id !== undefined) {
-    const entity = entities.runs.get(id);
-    if (entity?.unreadable === true) return { refused: "RUN_UNREADABLE" };
-    if (!entities.archived.has(id)) return entity ?? null;
-    return currentHistoryView(replica, () => {
-      const run = replica.history.authority.runs.get(id);
-      if (run === undefined) throw new Error("dashboard-model-history-run-unavailable");
-      return runEvidence(replica.history.authority, run);
-    });
-  }
+  if (id !== undefined) return currentHistoryView(replica, () => renderRun(replica, entities, key, id));
   const day = key.slice("queue-day:".length);
   const matches = (at: string) => searchPartitionDay(new Date(at)) === day;
   return [...[...entities.runs.values()].filter(({ run }) => matches(run.envelope.enqueuedAt))
@@ -102,21 +87,14 @@ export interface NotificationView {
   update(entities: ModelEntities, changed: ReturnType<typeof readModelChanges>): boolean;
 }
 
-function invalidated(key: ViewKey, changed: ReturnType<typeof readModelChanges>, entities: ModelEntities): boolean {
-  const { tables } = changed;
-  if (key === "lifecycle") return changed.lifecycleChanged;
-  if (key.startsWith("startup:")) return changed.changed.size > 0;
-  const id = runKey(key);
-  if (id !== undefined) return changed.changed.has(id);
-  const day = key.slice("queue-day:".length);
-  for (const [runId, next] of changed.changed) {
-    const previous = entities.runs.get(runId);
-    if ([previous, next].some(entity => entity !== undefined && searchPartitionDay(new Date(entity.run.envelope.enqueuedAt)) === day)) return true;
-  }
-  return tables.has("worker_slots") || tables.has("worker_pools") || tables.has("run_batches") || tables.has("auth_leases");
-}
-
-interface Replica {
+export interface Replica {
+  readonly runView?: RunView | undefined;
+  readonly reads: Map<ViewKey, RunReads>;
+  readonly repin: Set<ViewKey>;
+  readonly fresh: Set<ViewKey>;
+  yielding: boolean;
+  through?: number;
+  facts?: string;
   readonly closing: (() => boolean) | undefined;
   readonly activity: ((phase: string) => void) | undefined;
   readonly notifications: NotificationView | undefined;
@@ -144,22 +122,22 @@ function request(replica: Replica, message: ModelRequest): void {
   replica.acknowledged = message.request;
   if (message.kind === "model-tick") return;
   const { key } = message;
-  const count = replica.opened.get(key) ?? 0;
-  if (message.kind === "model-open") replica.opened.set(key, count + 1);
-  else if (count <= 1) replica.opened.delete(key);
-  else replica.opened.set(key, count - 1);
-  replica.dirty.add(key);
-}
-
-function addActiveViews(dirty: Set<ViewKey>, id: string): void {
-  dirty.add(`run-detail:${id}`);
-  dirty.add(`run-panel:${id}`);
+  if (message.kind === "model-open" && message.facts !== undefined && message.facts !== replica.facts) {
+    replica.runView?.updateFacts?.(message.facts);
+    replica.facts = message.facts;
+    invalidateRuns(replica);
+  }
+  trackOpens(replica, key, message.kind === "model-open" ? 1 : -1);
 }
 
 function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewBody | undefined {
   const id = runKey(key);
   const run = id === undefined ? undefined : model.runs.get(id)?.run;
   const pinned = replica.opened.has(key) || (run !== undefined && runClaim(run) !== undefined);
+  if (!replica.dirty.has(key) && id !== undefined) {
+    const held = replica.bodies.get(key);
+    if (held !== undefined) return { ...held, pinned };
+  }
   const kind = key.split(":", 1)[0];
   replica.activity?.(`synchronous render ${kind} (${model.globals.notices.length} notices, ${model.runs.size} runs)`);
   const view = modelView(replica, model, key);
@@ -168,20 +146,30 @@ function renderView(replica: Replica, model: ModelEntities, key: ViewKey): ViewB
 }
 
 function publishViews(replica: Replica, model: ModelEntities, seq: number): void {
-  const { dirty, bodies, observed, opened } = replica;
-  const removed = new Set<ViewKey>(), retry = new Set<ViewKey>(), rendered: ViewBody[] = [];
-  for (const key of dirty) {
-    const released = (key.startsWith("startup:") || key.startsWith("notification-publication:")) && !opened.has(key);
+  const { dirty, bodies, observed } = replica;
+  const { alone, now, later } = nextViews(replica, model);
+  const removed = new Set(later), retry = new Set(later), rendered: ViewBody[] = [];
+  replica.yielding = false;
+  for (const key of now) {
+    const released = discardView(replica, model, key);
     const item = released ? undefined : renderView(replica, model, key);
-    if (item !== undefined) { rendered.push(item); continue; }
+    if (item !== undefined) {
+      rendered.push(item);
+      if (replica.fresh.delete(key)) replica.yielding = alone;
+      continue;
+    }
     if (!released) retry.add(key);
     removed.add(key);
   }
   const evicted = bodies.apply(removed, rendered.map(value => ({ key: value.key, pinned: value.pinned, value })));
   for (const key of evicted) removed.add(key);
-  for (const key of removed) observed.delete(key);
+  for (const key of removed) {
+    observed.delete(key);
+    replica.reads.delete(key);
+  }
   const views = rendered.filter(({ key }) => !removed.has(key));
   for (const { key } of views) observed.add(key);
+  replica.repin.clear();
   dirty.clear();
   for (const key of retry) dirty.add(key);
   if (rebuildExpired(replica)) { invalidate(replica, true); return; }
@@ -215,12 +203,6 @@ function coldLoad(replica: Replica): boolean {
   return true;
 }
 
-function invalidateObservedViews(replica: Replica, model: ModelEntities, changed: ReturnType<typeof readModelChanges>): void {
-  const { notifications, observed, dirty } = replica;
-  const noticesChanged = notifications?.update(model, changed);
-  for (const key of observed) if (notificationKey(key) ? noticesChanged : invalidated(key, changed, model)) dirty.add(key);
-}
-
 function follow(replica: Replica, model: ModelEntities, after: SourcePosition): boolean {
   const { database, dirty } = replica;
   replica.activity?.("synchronous change page and evidence");
@@ -244,7 +226,18 @@ function follow(replica: Replica, model: ModelEntities, after: SourcePosition): 
   const seq = entries.at(-1)?.seq ?? after.seq;
   replica.cursor = { ...current, seq };
   if (seq < current.seq) return true;
-  if (dirty.size > 0 || seq !== after.seq || replica.rebuildStartedAt !== undefined) publishViews(replica, model, seq);
+  const publish = () => publishCurrent(replica, model, seq, after.seq);
+  return replica.runView?.withSnapshot === undefined ? publish() : replica.runView.withSnapshot(publish, dirty, replica.repin);
+}
+
+function publishCurrent(replica: Replica, model: ModelEntities, seq: number, previous: number): boolean {
+  const { dirty } = replica;
+  const through = replica.runView?.highWaterMark();
+  if (through !== undefined && through !== replica.through) {
+    replica.through = through;
+    invalidateRuns(replica);
+  }
+  if (dirty.size > 0 || replica.repin.size > 0 || seq !== previous || replica.rebuildStartedAt !== undefined) publishViews(replica, model, seq);
   return dirty.size > 0;
 }
 
@@ -254,7 +247,9 @@ function resetScan(replica: Replica): void {
   replica.offset = undefined;
   replica.bodies.clear();
   replica.observed.clear();
+  replica.reads.clear();
   replica.dirty.clear();
+  replica.repin.clear();
 }
 
 function invalidate(replica: Replica, degraded: boolean): boolean {
@@ -287,11 +282,13 @@ function step(replica: Replica): boolean {
 }
 
 export function createModelReplica(input: { readonly database: AuthorityDatabase; readonly history: AuthorityDatabase; readonly emit: Replica["emit"];
+  readonly runView?: RunView | undefined;
   readonly closing?: Replica["closing"]; readonly activity?: Replica["activity"];
   readonly notifications?: NotificationView | undefined; readonly limit?: number | undefined; readonly clock?: Replica["clock"] }) {
   const clock = input.clock ?? systemClock;
   const replica: Replica = { closing: input.closing, activity: input.activity,
     notifications: input.notifications, database: input.database, history: input.history, emit: input.emit, bodies: createModelBodyCache(input.limit), clock,
+    runView: input.runView, reads: new Map(), repin: new Set(), fresh: new Set(), yielding: false,
     observed: new Set(), opened: new Map(), dirty: new Set(), entities: undefined, cursor: undefined, offset: undefined, degraded: false,
     acknowledged: 0, rebuildStartedAt: clock.monotonicMs() };
   return { request: (message: ModelRequest) => request(replica, message), step: () => step(replica) };

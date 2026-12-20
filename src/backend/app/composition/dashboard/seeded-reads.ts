@@ -26,7 +26,8 @@ import { composeSeededPreflight } from "./seeded-preflight.js";
 import { bindSeededRunRead } from "./seeded-run-read.js";
 import type { SeededStore } from "./seeded-store.js";
 import { createOperatorRunDetail, detailDescriptors } from "./run-detail.js";
-import { PackageVersionSchema, type StartupCleanup } from "./runtime-contracts.js";
+import { PackageVersionSchema } from "./package-version.js";
+import { type StartupCleanup } from "./runtime-contracts.js";
 import { composeShellReads } from "./shell-reads.js";
 import { mountSeededSectionReads } from "./seeded-section-reads.js";
 

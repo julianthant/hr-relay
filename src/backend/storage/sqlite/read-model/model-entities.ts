@@ -11,12 +11,12 @@ import type { AuthorityRepositories } from "../authority-repositories.js";
 const RUN_PAGE = 200;
 export const KEYLESS_MODEL_TABLES = ["notifications", "notification_states", "worker_pools", "worker_slots", "auth_leases"] as const;
 
-type Family = "run" | "fact" | "intents" | "failures" | "receipts" | "result" | "checkpoints" | "edges";
-const EVERY_FAMILY: readonly Family[] = ["run", "fact", "intents", "failures", "receipts", "result", "checkpoints", "edges"];
+type Family = "run" | "fact" | "intents" | "failures" | "receipts" | "result" | "checkpoints" | "edges" | "gates";
+const EVERY_FAMILY: readonly Family[] = ["run", "fact", "intents", "failures", "receipts", "result", "checkpoints", "edges", "gates"];
 const runFamilies: Partial<Record<ChangeEntry["table"], readonly Family[]>> = {
   runs: ["run"], deleted_runs: ["run"], run_state_facts: ["fact"], write_intents: ["intents"], run_failures: ["failures"],
   run_receipts: ["receipts"], run_results: ["result"], run_checkpoints: ["checkpoints"], run_delegations: EVERY_FAMILY,
-  delegation_dependencies: ["edges"],
+  delegation_dependencies: ["edges"], gate_results: ["gates"],
 };
 
 function loadEvidence(authority: AuthorityRepositories, run: RunRecord) {
@@ -24,6 +24,7 @@ function loadEvidence(authority: AuthorityRepositories, run: RunRecord) {
   const checkpoints = authority.runCheckpoints.listByItem(workflow, itemId, runId);
   return {
     run,
+    gates: authority.gateResults.listByRun(runId),
     fact: authority.runStateFacts.list(runId).at(-1),
     intents: authority.writeIntents.listByRun(runId),
     failures: authority.failures.listByRun(runId),
@@ -38,7 +39,7 @@ function loadEvidence(authority: AuthorityRepositories, run: RunRecord) {
 type RunEntity = ReturnType<typeof loadEvidence> & { readonly unreadable?: true };
 
 function unreadableIdentity(run: RunRecord): RunEntity {
-  return { run, fact: undefined, intents: [], failures: [], receipts: [], result: undefined, checkpoints: [], edges: [],
+  return { run, gates: [], fact: undefined, intents: [], failures: [], receipts: [], result: undefined, checkpoints: [], edges: [],
     parent: run.envelope.parent, unreadable: true };
 }
 
@@ -65,6 +66,7 @@ function refreshEvidence(authority: AuthorityRepositories, runId: string, held: 
   const read = <Value>(family: Family, current: Value, load: () => Value): Value => families.has(family) ? load() : current;
   return {
     run,
+    gates: read("gates", held.gates, () => authority.gateResults.listByRun(runId)),
     fact: read("fact", held.fact, () => authority.runStateFacts.list(runId).at(-1)),
     intents: read("intents", held.intents, () => authority.writeIntents.listByRun(runId)),
     failures: read("failures", held.failures, () => authority.failures.listByRun(runId)),
@@ -198,12 +200,12 @@ function modelDependencies(entries: readonly ChangeEntry[], entities: ModelEntit
     const families = items.get(JSON.stringify([envelope.workflow, envelope.itemId]));
     if (families !== undefined) addFamilies(runs, id, [...families]);
   }
-  return { runs, tables, intents };
+  return { runs, tables, items, intents };
 }
 
 export function readModelChanges(database: AuthorityDatabase, entities: ModelEntities, entries: readonly ChangeEntry[]) {
   const { authority } = database;
-  const { runs, tables, intents } = modelDependencies(entries, entities, authority);
+  const { runs, tables, items, intents } = modelDependencies(entries, entities, authority);
   const changed = new Map<string, RunEntity | undefined>();
   for (const [id, families] of runs) changed.set(id, refreshRun(authority, id, entities.runs.get(id), families));
   const globals = { ...entities.globals };
@@ -219,7 +221,7 @@ export function readModelChanges(database: AuthorityDatabase, entities: ModelEnt
   const lifecycleChanged = changed.size > 0 || globals.unsettledWrites !== entities.globals.unsettledWrites
     || globals.application !== entities.globals.application || globals.leases !== entities.globals.leases
     || globals.pendingArtifacts !== entities.globals.pendingArtifacts;
-  return { changed, globals, tables, lifecycleChanged };
+  return { changed, globals, tables, items, lifecycleChanged };
 }
 
 function resumeAwaitsRetry(authority: AuthorityRepositories, runId: string) {

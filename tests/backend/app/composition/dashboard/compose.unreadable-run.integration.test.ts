@@ -168,9 +168,13 @@ async function expectModelServes(model: ReadModel, runs: { readonly damaged: str
   expect(startup.runs.map(run => run.envelope.runId)).toEqual(expect.arrayContaining([runs.damaged, ...runs.healthy]));
   const day = z.array(z.object({ runId: z.string() })).parse(await viewOf(model, `queue-day:${DAY}`));
   expect(day.map(row => row.runId)).toEqual(expect.arrayContaining([runs.damaged, ...runs.healthy]));
-  expect(await viewOf(model, `run-detail:${runs.damaged}`)).toEqual({ refused: "RUN_UNREADABLE" });
-  expect(await viewOf(model, `run-panel:${runs.damaged}`)).toEqual({ refused: "RUN_UNREADABLE" });
-  for (const id of runs.healthy) expect(await viewOf(model, `run-detail:${id}`)).toMatchObject({ run: { envelope: { runId: id } } });
+  const refusal = { state: "refused", name: "RunUnreadableError", message: "Run unreadable." };
+  expect(await viewOf(model, `run-detail:${runs.damaged}`)).toEqual(refusal);
+  expect(await viewOf(model, `run-panel:${runs.damaged}`)).toEqual(refusal);
+  for (const id of runs.healthy) {
+    const reply = z.strictObject({ state: z.literal("served"), body: z.string() }).parse(await viewOf(model, `run-detail:${id}`));
+    expect(JSON.parse(reply.body)).toMatchObject({ runId: id });
+  }
   expect(model.position().state).toBe("live");
 }
 

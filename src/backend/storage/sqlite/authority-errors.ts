@@ -65,6 +65,13 @@ export function readConfinedRun<Result>(input: Readonly<{ runId: string; read: (
   }
 }
 
+export class DashboardReadModelError extends CatalogedError<"DASHBOARD_READ_MODEL_UNAVAILABLE"> {
+  constructor(cause?: unknown) {
+    super("DASHBOARD_READ_MODEL_UNAVAILABLE", { disposition: "unavailable", retryable: true, wireText: "catalog" }, undefined, { cause });
+    this.name = "DashboardReadModelError";
+  }
+}
+
 export class AuthoritySnapshotChangedError extends CatalogedError<"STORAGE_SNAPSHOT_CHANGED"> {
   constructor() {
     super("STORAGE_SNAPSHOT_CHANGED", { disposition: "unavailable", retryable: true, wireText: "catalog" }, "isolated-history-snapshot-changed");

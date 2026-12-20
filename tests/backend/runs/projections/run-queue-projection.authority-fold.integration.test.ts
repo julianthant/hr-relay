@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
-import { createOperatorProjection, queueDaySnapshotRun } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { queueDaySnapshotRun } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import * as recordMemberReads from "../../../../src/backend/runs/queries/ocr-record-members.js";
 import * as delegationAuthority from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import * as changeAdmission from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
