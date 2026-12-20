@@ -19,6 +19,25 @@ export function searchForPeople(fullPage: boolean, selectedCount: number) {
     <iframe id="editor" width="960" height="600"></iframe>`;
 }
 
+const payRuleEditorControls = `<div hidden id="innerListBoxdropdownlisteditorpayRuleGrid"><button hidden class="pe-search-button" onclick="lookup.hidden=false">Search</button></div>
+    <div class="modal-window-pe" id="lookup" hidden>
+      <input oninput="choice.hidden = this.value !== 'SX-8-OT-30'">
+      <div class="jqx-grid"><button hidden id="choice" onclick="accept.disabled=false">SX-8-OT-30</button></div>
+      <button id="accept" disabled onclick="code.textContent=choice.textContent; lookup.hidden=true">OK</button>
+    </div>
+    <div id="datetimeeditorpayRuleGrideffectiveDate" hidden>
+      <button class="jqx-icon-calendar" onclick="calendar.hidden=false">Calendar</button>
+      <input id="inputdatetimeeditorpayRuleGrideffectiveDate"
+        onkeydown="if(event.key==='Enter' && this.value){ dateCell.textContent=this.value; save.disabled=false; }">
+      <div hidden id="calendar" class="jqx-calendar">
+        <span class="jqx-calendar-title-content" id="month">August 2026</span>
+        <button class="jqx-icon-arrow-left" onclick="month.textContent='July 2026'">Earlier</button>
+        <button class="jqx-calendar-cell-month jqx-calendar-cell-othermonth">1</button>
+        <button class="jqx-calendar-cell-month" onclick="inputdatetimeeditorpayRuleGrideffectiveDate.value='7/1/2026'; calendar.hidden=true">1</button>
+        <button class="jqx-calendar-cell-month">11</button>
+      </div>
+    </div>`;
+
 export function peopleEditor(emplId: string, addRow: boolean, options: {
   originalDate?: string; changedDate?: string; earlierDate?: string; savedOriginalDate?: string;
 } = {}) {
@@ -44,24 +63,7 @@ export function peopleEditor(emplId: string, addRow: boolean, options: {
         <div role="gridcell" id="dateCell" onclick="datetimeeditorpayRuleGrideffectiveDate.hidden=false"></div>
       </div>
     </div>
-    <div hidden id="innerListBoxdropdownlisteditorpayRuleGrid"><button hidden class="pe-search-button" onclick="lookup.hidden=false">Search</button></div>
-    <div class="modal-window-pe" id="lookup" hidden>
-      <input oninput="choice.hidden = this.value !== 'SX-8-OT-30'">
-      <div class="jqx-grid"><button hidden id="choice" onclick="accept.disabled=false">SX-8-OT-30</button></div>
-      <button id="accept" disabled onclick="code.textContent=choice.textContent; lookup.hidden=true">OK</button>
-    </div>
-    <div id="datetimeeditorpayRuleGrideffectiveDate" hidden>
-      <button class="jqx-icon-calendar" onclick="calendar.hidden=false">Calendar</button>
-      <input id="inputdatetimeeditorpayRuleGrideffectiveDate"
-        onkeydown="if(event.key==='Enter' && this.value){ dateCell.textContent=this.value; save.disabled=false; }">
-      <div hidden id="calendar" class="jqx-calendar">
-        <span class="jqx-calendar-title-content" id="month">August 2026</span>
-        <button class="jqx-icon-arrow-left" onclick="month.textContent='July 2026'">Earlier</button>
-        <button class="jqx-calendar-cell-month jqx-calendar-cell-othermonth">1</button>
-        <button class="jqx-calendar-cell-month" onclick="inputdatetimeeditorpayRuleGrideffectiveDate.value='7/1/2026'; calendar.hidden=true">1</button>
-        <button class="jqx-calendar-cell-month">11</button>
-      </div>
-    </div>
+    ${payRuleEditorControls}
     <div id="com.kronos.wfc.ngui.peopleeditor.save">
       <button id="save" disabled aria-label="Save"
         onclick="sessionStorage.saves=String(Number(sessionStorage.saves || 0)+1); sessionStorage.code=code.textContent; sessionStorage.date=dateCell.textContent; this.disabled=true">Save</button>

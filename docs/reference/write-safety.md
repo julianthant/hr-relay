@@ -119,9 +119,12 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 Pay rule changes reserve one employee and effective date, independent of the proposed code.
 A receipt must match the employee, date and complete elected rule before preview or reuse.
 An opposite election stops for review. Rerun cannot authorize a second Save for that date.
+The transaction replays a checkpoint owned by the run or its authenticated continuation.
+A separately scheduled run with a matching durable receipt records its own already-present
+settlement. The original Save or successful recovery retains its committed settlement.
 Before the transaction, a People read checkpoints a digest of the employee, election and complete
-dated grid. The probe and preparation check that digest. An existing election must still be present
-to count as already saved. The latest earlier rule must match the roster, dates must be unique
+dated grid. The probe and preparation check that digest. A live probe must find the existing election
+to count it as already present. The latest earlier rule must match the roster, dates must be unique
 and no later assignment may exist. The guarded Save checks the employee and the exact staged rows.
 Both readbacks and a parked recheck require the original rows plus the single elected row.
 A recheck binds the transaction to the original checkpoint before opening People. Missing evidence

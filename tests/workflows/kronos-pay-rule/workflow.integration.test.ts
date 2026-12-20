@@ -13,6 +13,7 @@ import { ELECTION_FIELDS, ELECTION_ROSTER_ID, PayRulePlanSchema } from "../../..
 import { PayRuleResultSchema } from "../../../src/models/workflows/kronos-pay-rule/result.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { RunTerminalEvidenceResultSchema } from "../../../src/models/run/result.js";
+import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety.js";
 import { payRuleHistoryDigest } from "../../../src/rules/kronos/pay-rule-verdict.js";
 import { PayRuleReadSchema, PEOPLE_DISPLAYED_EID, type PayRuleTarget } from "../../../src/models/ui/new-kronos-pay-rule.js";
 import { NewKronosTimecardDriverSchema } from "../../../src/models/ui/new-kronos-timecard.js";
@@ -133,6 +134,19 @@ it("kronos-pay-rule/transaction saves once and requires two fresh readbacks", as
   assert.deepEqual(replay.failures, []);
   assert.equal(f.events.filter(event => event === "save").length, 1);
   assert.equal(PayRuleResultSchema.parse(replay.result).state, "already-set");
+  assert.deepEqual(PayRuleResultSchema.parse(replay.result).receipt, value.receipt);
+  assert.deepEqual(replay.intents, []);
+  const { runCheckpoints, runResults, writeIntents } = f.database.authority;
+  const [intent] = writeIntents.listByRun(result.runId);
+  assert.ok(intent?.status === "committed");
+  const publication = writeIntents.getPublication(intent.writeIntentId);
+  assert.ok(publication);
+  const { workflow, itemId, attempt } = replay.started.envelope;
+  const checkpoint = runCheckpoints.listByAttempt(workflow, itemId, "save-rule", attempt).find(row => row.runId === replay.runId);
+  assert.ok(checkpoint);
+  assert.equal(TransactionOutcomeSchema.parse(checkpoint.output.value).disposition, "already-present");
+  assert.deepEqual(checkpoint.output.reusedWrite, { writeIntentId: intent.writeIntentId, publicationEventId: publication.timeline.eventId });
+  assert.equal(PayRuleResultSchema.parse(runResults.get(result.runId)?.result.value).state, "updated");
 });
 
 it("kronos-pay-rule/already-set reuses a single matching entry without a second save", async () => {
@@ -161,6 +175,10 @@ it.each([
   const reused = await f.run();
   assert.deepEqual(reused.failures, []);
   assert.deepEqual(PayRuleResultSchema.parse(reused.result).receipt, PayRuleResultSchema.parse(first.result).receipt);
+  assert.equal(PayRuleResultSchema.parse(reused.result).state, "already-set");
+  const reusedCheckpoint = runCheckpoints.listByAttempt(reused.started.envelope.workflow, reused.started.envelope.itemId,
+    "save-rule", reused.started.envelope.attempt).find(row => row.runId === reused.runId);
+  assert.equal(TransactionOutcomeSchema.parse(reusedCheckpoint?.output.value).proofSource, "durable-intent");
   for (const dryRun of [true, false]) {
     const changed = await f.run(dryRun, true);
     const { workflow, itemId, attempt } = changed.started.envelope;
@@ -272,5 +290,19 @@ it.each([
   assert.deepEqual(f.events, ["history", "probe", "prepare", "identity", "save", "probe", "probe", "probe"]);
   assert.equal(PayRuleResultSchema.parse(f.database.authority.runResults.get(result.runId)?.result.value).state, "updated");
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
+  assert.equal(f.events.filter(event => event === "save").length, 1);
+  assert.deepEqual(f.database.authority.runCheckpoints.listByAttempt(workflow, itemId, "rule-history", attempt), snapshots);
+  const committed = f.database.authority.writeIntents.get(intent.writeIntentId);
+  const publication = f.database.authority.writeIntents.getPublication(intent.writeIntentId);
+  assert.ok(committed?.status === "committed" && publication);
+  assert.equal(TransactionOutcomeSchema.parse(publication.checkpoint.output.value).proofSource, "recovery-probe");
+  const replay = await f.run();
+  assert.deepEqual(replay.failures, []);
+  assert.equal(PayRuleResultSchema.parse(replay.result).state, "already-set");
+  assert.deepEqual(PayRuleResultSchema.parse(replay.result).receipt,
+    PayRuleResultSchema.parse(f.database.authority.runResults.get(result.runId)?.result.value).receipt);
+  assert.deepEqual(replay.intents, []);
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), committed);
+  assert.deepEqual(f.database.authority.writeIntents.getPublication(intent.writeIntentId), publication);
   assert.equal(f.events.filter(event => event === "save").length, 1);
 });
