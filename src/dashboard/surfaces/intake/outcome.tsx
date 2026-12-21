@@ -58,7 +58,7 @@ function HistoricalConfirmation({ confirmation }: Readonly<{ confirmation: Intak
     )}>
       <CheckCircle2 aria-hidden className={cn(dsIcon.lg, "mt-px shrink-0 text-[color:var(--ds-success-fg)]")} />
       <div className={cn("flex min-w-0 flex-1 flex-col", dsGap.tight)}>
-        <div className={cn(dsText.ui, "font-semibold", dsFg.base)}>{INTAKE_STATUS_COPY[confirmation]}</div>
+        <div className={cn(dsText.ui, "font-medium", dsFg.base)}>{INTAKE_STATUS_COPY[confirmation]}</div>
         <div className={cn(dsText.body, dsFg.secondary)}>
           The latest session includes the changes made since that step.
         </div>

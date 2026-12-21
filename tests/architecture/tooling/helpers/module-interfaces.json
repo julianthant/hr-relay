@@ -2205,6 +2205,36 @@
       "frozenImports": []
     },
     {
+      "folder": "src/dashboard/surfaces/intake",
+      "interfaces": [
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/intake-model.ts",
+        "src/dashboard/surfaces/intake/intake-command-model.ts",
+        "src/dashboard/surfaces/intake/intake-client.ts"
+      ],
+      "private": [
+        "src/dashboard/surfaces/intake/validation-editor-model.ts"
+      ],
+      "privateImporters": [
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/validation.tsx"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/dashboard/state",
+      "interfaces": [
+        "src/dashboard/state/intake-wiring-adapter.ts"
+      ],
+      "private": [
+        "src/dashboard/state/intake-retained-attempts.ts"
+      ],
+      "privateImporters": [
+        "src/dashboard/state/intake-wiring-adapter.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/dashboard/surfaces/run-start",
       "interfaces": [
         "src/dashboard/surfaces/run-start/run-launch.tsx",

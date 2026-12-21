@@ -55,7 +55,7 @@ function publishOutcome(
     if (typeof readback !== "object" || readback === null || !("session" in readback)) throw new Error("Intake confirmation lacks session evidence");
     const session = IntakeSessionWireSchema.parse(readback.session);
     const version = settlement.receipt?.appliedVersion ?? settlement.receipt?.noOpVersion ?? session.expectedVersion;
-    adopt(session, request, { keepRead: settlement.keepRead, version });
+    adopt(session, settlement.confirmation ? undefined : request, { keepRead: settlement.keepRead, version });
     if (!settlement.keepRead) setConfirmation(settlement.confirmation ?? null);
     setProblem(null);
     return;
@@ -188,11 +188,12 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   const issue = useCallback((session: IntakeSessionWire, command: IntakeCommand, pendingKey: string) =>
     issueIntake(ctx, session, command, pendingKey), [ctx]);
   const recovery = retained === undefined ? null : { waiting: retained.state === "pending", retry: () => retryIntake(ctx, retained.request.commandId) };
-  const confirmation = publication?.view === view ? publication.confirmation : null;
+  const clearConfirmation = useCallback(() => setPublication(undefined), []);
+  useEffect(() => { if (problem !== null) clearConfirmation(); }, [problem, clearConfirmation]);
   const publishConfirmation = useCallback(() => {
     if (!active.current || current.current !== view) return;
     const next = takeIntakeConfirmation(view);
     if (next !== null) setPublication({ view, confirmation: next });
   }, [view]);
-  return { issue, pending, problem, setProblem, confirmation, publishConfirmation, recovery, busy, commandView: view };
+  return { issue, pending, problem, setProblem, confirmation: problem === null && publication?.view === view ? publication.confirmation : null, publishConfirmation, clearConfirmation, recovery, busy, commandView: view };
 }

@@ -114,7 +114,7 @@ it.each([
   const check = h.button(CHECK);
   check.focus();
   await flush(() => check.click());
-  assert.equal(statusRegion(h), liveRegion);
+  assert.equal(statusRegion(h) === liveRegion, true);
   assert.equal(liveRegion.textContent, "Waiting for Relay to answer…");
   await flush(() => {
     h.button(CHECK).click();
@@ -144,18 +144,18 @@ it.each([
   const announcements = [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])')]
     .filter(element => element.textContent?.includes(title));
   assert.equal(announcements.length, 1);
-  assert.equal(announcements[0], liveRegion);
-  assert.equal(statusRegion(h), liveRegion);
+  assert.equal(announcements[0] === liveRegion, true);
+  assert.equal(statusRegion(h) === liveRegion, true);
   assert.equal(h.host.textContent?.includes(CHECK), false);
   assert.equal(mapping.getAttribute("aria-selected"), "true");
-  assert.equal(document.activeElement, expectedFocus);
+  assert.equal(document.activeElement === expectedFocus, true);
   assert.equal(h.button("Re-validate").disabled, false);
   const start = [...h.host.querySelectorAll("button")].find(button => /^Start \d+ runs?$/u.test(button.textContent?.trim() ?? ""));
   assert.equal(start?.disabled, true);
   const review = stage(h, "Review");
   await selectStage(review);
   assert.equal(review.getAttribute("aria-selected"), "true");
-  assert.equal(statusRegion(h), liveRegion);
+  assert.equal(statusRegion(h) === liveRegion, true);
   assert.ok(liveRegion.textContent?.includes(title));
   const panelId = review.getAttribute("aria-controls");
   assert.ok(panelId);
@@ -297,7 +297,7 @@ it.each([
   await flush(() => h.button("Re-validate").click());
   assert.equal(h.button("Re-validate").disabled, true);
   assert.equal(review.getAttribute("aria-selected"), "true");
-  assert.equal(stagePanel(h, review).querySelector('section[aria-label="Corrected cells"]'), null);
+  assert.equal(stagePanel(h, review).querySelector('section[aria-label="Corrected cells"]') === null, true);
   current = latest;
   const liveRegion = statusRegion(h);
   const check = h.button(CHECK);
@@ -305,17 +305,17 @@ it.each([
     check.focus();
     check.click();
   });
-  assert.equal(statusRegion(h), liveRegion);
+  assert.equal(statusRegion(h) === liveRegion, true);
   assert.equal(liveRegion.textContent, "Waiting for Relay to answer…");
-  assert.equal(document.activeElement, liveRegion.parentElement);
+  assert.equal(document.activeElement === liveRegion.parentElement, true);
   assert.ok(lost);
   const request = lost;
   await flush(() => receipt.resolve(Response.json(historicalIntakeReceipt(request, false))));
 
   const selected = stageLabel === "Mapping" ? mapping : review;
   assert.equal(selected.getAttribute("aria-selected"), "true");
-  assert.equal(document.activeElement, selected);
-  assert.equal(statusRegion(h), liveRegion);
+  assert.equal(document.activeElement === selected, true);
+  assert.equal(statusRegion(h) === liveRegion, true);
   assert.match(liveRegion.textContent ?? "", /Earlier update confirmed/u);
   assert.equal(liveRegion.textContent?.includes(LATER_INTAKE_CORRECTION), false);
   assert.equal(h.host.textContent?.includes(CHECK), false);
@@ -335,7 +335,7 @@ it.each([
   if (validationCleared) assert.match(panel.textContent ?? "", /Rows not checked yet/u);
   else assert.doesNotMatch(panel.textContent ?? "", /Rows not checked yet/u);
   assertCorrectionHistory(panel, expectedRow);
-  assert.equal(statusRegion(h), liveRegion);
+  assert.equal(statusRegion(h) === liveRegion, true);
   assert.match(liveRegion.textContent ?? "", /Earlier update confirmed/u);
   assert.equal(h.calls.length, 2);
   assert.equal(h.enqueued, 0);
