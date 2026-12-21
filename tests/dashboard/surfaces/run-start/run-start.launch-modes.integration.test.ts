@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { act, createElement, Fragment } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
+import { projectStartRows, projectStartSteps, startRowWire } from "../../../../src/backend/runs/start/step-selection.js";
 import { previewWorkbookRows } from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
 import { effectiveLaunchModes } from "../../../../src/dashboard/surfaces/run-start/run-start-request-model.js";
 import { freshLaunchDraft } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
@@ -16,6 +18,7 @@ import { RunHistoryTargetSchema } from "../../../../src/models/dashboard/run-his
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
+import { runDialogReferenceReads } from "../../../support/fixtures/dashboard/run-dialog-reference-fixtures.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { typed, snapshot, settleAll, planFor } from "./run-start.dialog-plan.js";
 
@@ -29,11 +32,16 @@ const live = { ...typed, launchModes: { state: "live" as const, supportsDryRun: 
 const unverified = { ...typed, launchModes: { state: "unverified" as const, supportsDryRun: true,
   reason: "Transaction support is unverified." } };
 
+function assertExternalPreflight() {
+  const checks = document.querySelector('section[aria-label="Checks"]');
+  assert.match(checks?.querySelector('[role="status"]')?.textContent ?? "", /External preflight passed/u);
+  assert.doesNotMatch(checks?.textContent ?? "", /Ready to start|All checks passed/u);
+}
+
 function blockedReview(text: string, reason: RegExp) {
   const footer = document.querySelector('[role="dialog"] [data-slot="dialog-footer"]');
   assert.match(footer?.querySelector('[role="status"]')?.textContent ?? "", reason);
-  const checks = document.querySelector('section[aria-label="Checks"]');
-  assert.match(checks?.querySelector('[role="status"]')?.textContent ?? "", /External preflight passed/u);
+  assertExternalPreflight();
   assert.doesNotMatch(text, /Ready to start|All checks passed/u);
 }
 
@@ -183,6 +191,85 @@ it("recomputes conditional Onboarding availability after a saved-row mode edit",
     const preview = previewWorkbookRows(surface, rows, { mode });
     assert.equal(effectiveLaunchModes(conditional, { ...facts, preview }).state, expected);
   }
+});
+
+it("reports only external preflight while the original Rehire Start stays locked", async () => {
+  const descriptor = DESCRIPTORS.find(entry => entry.id === "onboarding");
+  assert.ok(descriptor?.surfaces.inputRun && descriptor.workbookReference);
+  const { id, label, version, requiredWorkbookFields, workbookReference } = descriptor;
+  const workflow = { ...typed, workflowId: id, label, version, launchModes: launchModes(descriptor),
+    requiredWorkbookFields: [...requiredWorkbookFields], workbookReference,
+    steps: projectStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire),
+    inputRun: { state: "present" as const, surface: descriptor.surfaces.inputRun } };
+  const workbook = runDialogReferenceReads(["First"], workbookReference.id, {
+    workflowId: id, label, keyFieldId: workbookReference.keyFieldId, writableFields: workbookReference.writableFields,
+    fields: requiredWorkbookFields, row: ["hire@example.test", "Example Hire", null, null, null],
+  });
+  const planned = vi.fn(async (request: unknown) => {
+    const asked = StartPlanRequestSchema.parse(request);
+    const plan = planFor(asked);
+    const selectedRow = asked.workbookReferences?.[0]?.selectedRow;
+    assert.deepEqual(selectedRow, { sheetId: "first", rowId: "row-1" });
+    return { ...plan, planned: plan.planned.map(entry => ({ ...entry,
+      workbookReferences: entry.workbookReferences?.map(reference => ({ ...reference, selectedRow })),
+    })) };
+  });
+  const dispatch = Promise.withResolvers<never>();
+  const executed = vi.fn((_request: unknown) => dispatch.promise);
+  const receipt = Promise.withResolvers<{ state: "unavailable" }>();
+  const checked = vi.fn((_command: unknown, _dryRun: boolean) => receipt.promise);
+  const applied = vi.fn();
+  const dialog = await h.openDialog(h.stubClient({ ...workbook, submitStartPlan: planned, executeCommand: executed,
+    startCommandResult: checked }), { workflows: [workflow], panelWorkflowId: id }, applied);
+  await settleAll();
+  await h.chooseReference("Roster", "First");
+  const rehire = document.querySelector<HTMLInputElement>('input[type="radio"][value="rehire"]');
+  assert.ok(rehire);
+  await act(async () => rehire.click());
+  await dialog.press("Next");
+  await settleAll();
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(dialog.disabled("Start live run"), false);
+  assert.match(dialog.text(), /Ready to start/u);
+  assert.deepEqual([planned.mock.calls, executed.mock.calls, checked.mock.calls], [[], [], []]);
+  await dialog.press("Start live run");
+  const retained = readLaunchRecovery(window.sessionStorage, h.ACTOR_ID);
+  assert.ok(retained);
+  assert.deepEqual(executed.mock.calls, [[retained]]);
+  const verification = readLaunchVerificationPlan(window.sessionStorage, h.ACTOR_ID);
+  assert.equal(verification?.dryRun, false);
+  assert.deepEqual(verification?.rehire, {});
+  assert.deepEqual(checked.mock.calls, []);
+  assert.equal(dialog.disabled("Start live run"), true);
+  assertExternalPreflight();
+  await act(async () => dispatch.reject(new Error("Start reply lost")));
+  assert.deepEqual(checked.mock.calls, []);
+  assert.equal(dialog.disabled("Start live run"), true);
+  assert.equal(dialog.disabled("Check result"), false);
+  assertExternalPreflight();
+  const surface = document.querySelector('[role="dialog"]');
+  assert.ok(surface);
+  await dialog.press("Check result");
+  assert.equal(checked.mock.calls.length, 1);
+  const [checkedCommand, checkedDryRun] = checked.mock.lastCall ?? [];
+  assert.deepEqual([checkedCommand, checkedDryRun], [retained, false]);
+  assert.equal(dialog.disabled("Check result"), true);
+  assert.equal(dialog.disabled("Start live run"), true);
+  assert.match(dialog.text(), /Checking the original Rehire start/u);
+  assertExternalPreflight();
+  assert.ok(surface.contains(document.activeElement));
+  await act(async () => receipt.resolve({ state: "unavailable" }));
+  assert.equal(dialog.stage(), "Start");
+  assert.match(dialog.text(), /Rehire start could not be confirmed and stays locked/u);
+  assertExternalPreflight();
+  assert.equal(dialog.disabled("Check result"), false);
+  assert.equal(dialog.disabled("Start live run"), true);
+  assert.equal(dialog.disabled("1 Input"), true);
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Replay exact submission"), false);
+  assert.ok(surface.contains(document.activeElement));
+  assert.equal(await dialog.enter({ on: surface }), false);
+  assert.deepEqual(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), retained);
+  assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length, checked.mock.calls.length, applied.mock.calls.length], [1, 1, 1, 0]);
 });
 
 async function remountRetainedLive(kind: "Rehire" | "Rehire from another session" | "held live") {

@@ -29,7 +29,7 @@ const h = createRunStartDialogHarness();
 const MAIN_REGION_ID = "test-main";
 const scenarios = ["successor chain", "unrelated run", "missing root", "substituted root", "substituted receipt root", "wrong root mode",
   "wrong receipt count", "missing supersession", "wrong supersession revision", "recovery from Rerun"] as const;
-type Scenario = typeof scenarios[number];
+type Scenario = typeof scenarios[number] | "Queue rename after supersession";
 let mounted: Root | undefined;
 
 afterEach(async () => {
@@ -56,7 +56,9 @@ function recoveryFixture(scenario: Scenario) {
       origin: { kind: "start-plan", startPlanId: plan.startPlanId, actorId: plan.plannedBy } } });
   const retry = QueueSurfaceWireSchema.parse({ ...original, runId: uuidOf(703), attempt: 3 });
   const later = QueueSurfaceWireSchema.parse({ ...retry, runId: uuidOf(704), attempt: 4 });
-  const candidateRows = scenario === "recovery from Rerun" ? [original, superseded] : [later, retry, original, superseded];
+  const priorRow: QueueSurfaceWire = scenario === "Queue rename after supersession" ? { ...superseded, rowRevision: superseded.rowRevision + 1,
+    displayName: { state: "present", value: "Renamed after supersession" } } : superseded;
+  const candidateRows = scenario === "recovery from Rerun" ? [original, priorRow] : [later, retry, original, priorRow];
   const rows = candidateRows.flatMap<z.input<typeof QueueSurfaceWireSchema>>(row => {
     if ((scenario === "missing root" && row === original) || (scenario === "missing supersession" && row === superseded)) return [];
     if (scenario === "substituted root" && row === original) return [{ ...row, itemId: uuidOf(705) }];
@@ -80,7 +82,7 @@ function attemptHistory(row: QueueSurfaceWire) {
       entries: [{ ...identity, partitionDay: FIXTURE_DAY_WIRE.day }] } });
 }
 
-it.each(scenarios)("checks the original Start receipt with %s", async scenario => {
+async function checkOriginalReceipt(scenario: Scenario) {
   const f = recoveryFixture(scenario);
   retainLaunchFinal(window.sessionStorage, f.command, f.plan, {});
   const applied = vi.fn();
@@ -89,7 +91,8 @@ it.each(scenarios)("checks the original Start receipt with %s", async scenario =
   const itemAttemptHistory = vi.fn(async (runId: string) => {
     const row = [f.original, f.superseded, f.retry].find(candidate => candidate.runId === runId);
     assert.ok(row);
-    return attemptHistory(row);
+    const historyRow = scenario === "Queue rename after supersession" && row === f.superseded ? { ...row, rowRevision: row.rowRevision + 1 } : row;
+    return attemptHistory(historyRow);
   });
   const runDetail = vi.fn(async (runId: string) => {
     const detail = FIXTURE_RUN_DETAILS[FIXTURE_IDS.failedRun];
@@ -131,9 +134,9 @@ it.each(scenarios)("checks the original Start receipt with %s", async scenario =
   await h.settle();
   assert.equal(startCommandResult.mock.calls.length, 1);
   assert.deepEqual(executeCommand.mock.calls, []);
-  if (scenario === "successor chain" || scenario === "recovery from Rerun") {
+  if (scenario === "successor chain" || scenario === "Queue rename after supersession" || scenario === "recovery from Rerun") {
     assert.deepEqual(itemAttemptHistory.mock.calls.map(([id]) => id), [f.original.runId, f.superseded.runId]);
-    assert.deepEqual(runDetail.mock.calls.map(([id]) => id), scenario === "successor chain" ? [f.later.runId, f.retry.runId] : []);
+    assert.deepEqual(runDetail.mock.calls.map(([id]) => id), rerun === undefined ? [f.later.runId, f.retry.runId] : []);
     assert.deepEqual(applied.mock.calls, [[f.plan.workflowId, 1, f.original.runId, f.day.day]]);
     assert.equal(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), null);
     assert.equal(document.querySelector('[role="dialog"]'), null);
@@ -154,4 +157,9 @@ it.each(scenarios)("checks the original Start receipt with %s", async scenario =
     assert.equal(document.querySelector('[role="dialog"]'), null);
     assert.ok(document.activeElement === host, "dialog close restores focus to the mounted main region");
   });
-});
+}
+
+it.each(scenarios)("checks the original Start receipt with %s", checkOriginalReceipt);
+
+it("confirms the original Start receipt after a Queue rename of the superseded run",
+  () => checkOriginalReceipt("Queue rename after supersession"));

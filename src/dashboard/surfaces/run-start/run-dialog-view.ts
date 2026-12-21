@@ -106,13 +106,16 @@ function modeBlocker({ launchModes, input, isRerun }: Pick<RunDialogViewInput, "
   }
 }
 
-function launchReadiness(display: Pick<RunDialogViewInput, "launchModes" | "input" | "isRerun" | "readOnlyReason" | "authorityReplaced">, modeBlocked: boolean | undefined, onLastStage: boolean) {
+function launchReadiness(display: Pick<RunDialogViewInput, "launchModes" | "input" | "isRerun" | "readOnlyReason" | "authorityReplaced" | "checkOnly">, modeBlocked: boolean | undefined, onLastStage: boolean) {
   const modeReason = modeBlocker(display, modeBlocked);
   const accessReason = display.readOnlyReason;
   const launchBlocker = onLastStage ? [
     modeReason, accessReason === undefined ? undefined : `${accessReason} Open an available installed dashboard to start a run.`,
   ].filter(Boolean).join(" ") : "";
-  return { modeReason, launchBlocker, preflightOnly: Boolean(modeBlocked || accessReason !== undefined || display.authorityReplaced) };
+  return {
+    modeReason, launchBlocker,
+    preflightOnly: Boolean(modeBlocked || accessReason !== undefined || display.authorityReplaced || display.checkOnly),
+  };
 }
 
 export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {

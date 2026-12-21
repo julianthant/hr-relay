@@ -18,7 +18,7 @@ type SupersedeTarget = NonNullable<LaunchVerificationPlan["planned"][number]["su
 type DaySnapshot = Awaited<ReturnType<ReadbackClient["dashboardDay"]>>;
 type HistoryPage = Awaited<ReturnType<ReadbackClient["itemAttemptHistory"]>>;
 export type RecoveredStart = Readonly<{ runId: string; partitionDay: string; count: number }>;
-type RunReadback = Readonly<{ command: StartCommand; plan: LaunchVerificationPlan | undefined; runs: readonly string[]; liveRuns: ReadonlyMap<string, LiveRun>; snapshots: readonly DaySnapshot[] }>;
+type RunReadback = Readonly<{ command: StartCommand; plan: LaunchVerificationPlan | undefined; runs: readonly string[]; liveRuns: ReadonlyMap<string, LiveRun>; snapshots: readonly DaySnapshot[]; authenticated: boolean }>;
 
 function mismatch(evidence: unknown): Mismatch {
   return { state: "mismatch", evidence };
@@ -76,32 +76,32 @@ function originMatches(row: QueueSurfaceWire, command: StartCommand): boolean {
     && row.session.origin.actorId === command.requestedBy;
 }
 
-function supersededRowMatches(row: QueueSurfaceWire, prior: SupersedeTarget | undefined): boolean {
-  return prior !== undefined && row.traceId === prior.traceId && row.attempt === prior.attempt && row.rowRevision === prior.version + 1 && row.status === "cancelled";
+function supersededRowMatches(row: QueueSurfaceWire, prior: SupersedeTarget, confirmedRevision: number | undefined): boolean {
+  const transitionRevision = prior.version + 1;
+  return row.traceId === prior.traceId && row.attempt === prior.attempt && row.status === "cancelled"
+    && (row.rowRevision === transitionRevision || (row.rowRevision > transitionRevision && row.rowRevision === confirmedRevision));
 }
-
 function createdRowMatches(row: QueueSurfaceWire, { command, plan }: RunReadback, rootIds: ReadonlySet<string>): boolean {
   return row.actorId === command.requestedBy && row.configFingerprint === command.payload.configFingerprint
     && row.descriptorHash === command.payload.descriptorFingerprint && (plan === undefined || row.dryRun === plan.dryRun)
     && (row.parent === null || rootIds.has(row.parent.runId));
 }
-
 function runRowMatches(runId: string, readback: RunReadback, rootIds: ReadonlySet<string>, superseded: readonly SupersedeTarget[]): boolean {
-  const { command, liveRuns, snapshots } = readback;
+  const { command, liveRuns, snapshots, authenticated } = readback;
   const entry = liveRuns.get(runId);
   const row = snapshots.find(snapshot => snapshot.day.valueOf() === entry?.partitionDay.valueOf())?.queueSurfaces.find(candidate => candidate.runId === runId);
   if (row === undefined || entry === undefined || row.workflowId !== command.target.workflowId || row.itemId !== entry.itemId
     || row.attempt !== entry.attempt || row.rowRevision.valueOf() < entry.rowRevision.valueOf()) return false;
   const prior = superseded.find(target => target.runId === runId);
-  return prior === undefined ? originMatches(row, command) && createdRowMatches(row, readback, rootIds) : supersededRowMatches(row, prior);
+  return prior === undefined ? originMatches(row, command) && createdRowMatches(row, readback, rootIds)
+    : supersededRowMatches(row, prior, authenticated ? entry.rowRevision : undefined);
 }
-
 function rootsMatch(roots: readonly QueueSurfaceWire[], rootIds: ReadonlySet<string>, { runs, plan }: RunReadback): boolean {
   return roots.length > 0 && rootIds.size === roots.length && !roots.some(row => !runs.includes(row.runId))
     && (plan === undefined || roots.length === plan.planned.length);
 }
-function queueReadback(readback: RunReadback, reply: CommandResult, authenticated: boolean) {
-  const { command, plan, runs, liveRuns, snapshots } = readback;
+function queueReadback(readback: RunReadback, reply: CommandResult) {
+  const { command, plan, runs, liveRuns, snapshots, authenticated } = readback;
   const rows = snapshots.flatMap(snapshot => snapshot.queueSurfaces);
   const evidence = { reply, snapshots, liveRuns: [...liveRuns.values()] };
   const superseded = plan?.planned.flatMap(entry => entry.supersedeTargets ?? []) ?? [];
@@ -162,7 +162,7 @@ async function readLaunchTargets(client: ReadbackClient, command: StartCommand, 
   }
   const days = new Set([...liveRuns.values()].map(entry => entry.partitionDay));
   const snapshots = await Promise.all([...days].map(day => signal === undefined ? client.dashboardDay(day) : client.dashboardDay(day, signal)));
-  return queueReadback({ command, plan, runs, liveRuns, snapshots }, reply, authenticated);
+  return queueReadback({ command, plan, runs, liveRuns, snapshots, authenticated }, reply);
 }
 
 async function checkRehireStart(client: DashboardClient, command: StartCommand,
