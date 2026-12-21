@@ -106,7 +106,10 @@ it("upgrades schema 58 with a settled save removing a populated worksheet", () =
     assert.deepEqual(JSON.parse(replay.ownership_json), ownership);
     assert.deepEqual(JSON.parse(replay.sync_context_json), { captured: false, witnesses: [] });
     assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
-  } finally { database?.close(); rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    database?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it.each(["malformed", "missing", "added"] as const)("refuses %s removed-worksheet ownership during schema 58 upgrade", kind => {
