@@ -8,8 +8,8 @@ import { CommandIdSchema, type ActorId } from "../../../rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { validateNativeLifecycleRequest } from "../../storage/sqlite/native-lifecycle-request.js";
-import { CanonicalCreateRunRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { RetainedCreateRunRequestSchema, validateNativeLifecycleRequest } from "../../storage/sqlite/native-lifecycle-request.js";
+import { CanonicalRecoverRunRequestSchema, CanonicalTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 
 type StartRequest = z.infer<typeof StartCommandRequestSchema>;
 type ReceiptLookup = Readonly<{ commandId: string; actorId: ActorId; commandFingerprint: string; dryRun: boolean }>;
@@ -55,14 +55,14 @@ function matchesPlannedInput(plan: StartPlanRecord, entry: PlannedEntry, run: Ru
     && same(input.workbookReferences ?? [], entry.workbookReferences ?? []);
 }
 
-function matchesCreatePlanBinding(plan: StartPlanRecord, request: z.infer<typeof CanonicalCreateRunRequestSchema>): boolean {
+function matchesCreatePlanBinding(plan: StartPlanRecord, request: z.infer<typeof RetainedCreateRunRequestSchema>): boolean {
   return request.workflow === plan.workflowId && request.dryRun === plan.dryRun
     && request.configSnapshotId === plan.configSnapshotId && request.configFingerprint === plan.configFingerprint
     && request.contractFingerprint === plan.descriptorFingerprint;
 }
 
 function matchesCreatedRun(plan: StartPlanRecord, entry: PlannedEntry, run: RunRecord, creation: NonNullable<ReturnType<typeof lifecycleEvidence>>): boolean {
-  const request = CanonicalCreateRunRequestSchema.parse(creation.command.request);
+  const request = RetainedCreateRunRequestSchema.parse(creation.command.request);
   return creation.result.appliedVersion === 1 && creation.result.terminal === undefined
     && same(creation.result.continuation, plan.rerun?.continuation)
     && same(request.continuation, plan.rerun?.continuation)
@@ -72,6 +72,20 @@ function matchesCreatedRun(plan: StartPlanRecord, entry: PlannedEntry, run: RunR
     && same(request.input, valueFreeProtectedData(run.input, retainedRunProtectedBindings(run)));
 }
 
+function matchesSuccessorAudit(authority: Authority, source: NonNullable<ReturnType<Authority["commands"]["readForNotice"]>>,
+  target: { family: "run"; runId: string }): boolean {
+  const audit = authority.commandAudits.findByCommand(source.request.commandId);
+  if (audit === undefined || !same(audit.request, source.request) || !same(audit.result, source.result)) return false;
+  const changes = audit.versionChanges.filter(change => same(change.target, target));
+  return changes.length === 1 && changes[0]?.before === 0 && changes[0].after === 1;
+}
+
+function matchesSuccessorResult(result: CommandAuditRecord["result"] | undefined, commandId: string,
+  target: { family: "run"; runId: string }): boolean {
+  return result?.state === "applied" && result.commandId === commandId
+    && result.affectedTargets.filter(affected => same(affected, target)).length === 1;
+}
+
 function matchesSuccessorCommand(authority: Authority, runId: string, previousId: string,
   origin: NonNullable<ReturnType<Authority["lifecycleJournal"]["findRunOrigin"]>>): boolean {
   const request = CanonicalRecoverRunRequestSchema.parse(origin.request);
@@ -79,12 +93,13 @@ function matchesSuccessorCommand(authority: Authority, runId: string, previousId
   if (request.sourceCommandId === undefined) return false;
   const source = authority.commands.readForNotice(request.sourceCommandId);
   const type = origin.operation === "retry" ? "retry" : "recover-run";
+  const target = { family: "run" as const, runId };
   return origin.commandId === lifecycleCommandId(`operator-${type}`, request.sourceCommandId)
     && source?.state === "succeeded" && source.request.family === "run" && source.request.type === type
     && source.request.commandId === request.sourceCommandId && source.request.target.runId === request.runId
     && source.request.target.expectedVersion === request.expectedVersion
-    && source.result?.state === "applied" && source.result.commandId === request.sourceCommandId
-    && source.result.affectedTargets.filter(target => same(target, { family: "run", runId })).length === 1;
+    && matchesSuccessorResult(source.result, request.sourceCommandId, target)
+    && matchesSuccessorAudit(authority, source, target);
 }
 
 function mismatchesSuccessorLineage(previous: RunRecord, envelope: RunRecord["envelope"]): boolean {
