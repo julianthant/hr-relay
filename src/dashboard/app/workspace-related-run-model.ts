@@ -47,12 +47,12 @@ function linkOpens({ canSelectWorkflowId, dataSources }: LinkAuthority, link: Re
   return owner.parent === target ? parentReciprocates(row, link) : childReciprocates(row, link);
 }
 
-async function resolveRelatedRun(client: WorkspaceScope["client"], authority: LinkAuthority, link: RelatedLink, origin: AppRouteState): Promise<RunNavigation> {
+async function resolveRelatedRun(client: WorkspaceScope["client"], authority: () => LinkAuthority, link: RelatedLink, origin: AppRouteState): Promise<RunNavigation> {
   const refused: RunNavigation = { state: "refused", message: notificationTargetUnavailable() };
   try {
     const detail = await client.runDetail(link.owner.runId);
     if (!runDetailMatches(detail, link.owner)) return refused;
-    return await resolveRunNavigation(client, { kind: "run", runId: link.target.runId, day: link.target.partitionDay }, origin, (_id, row) => linkOpens(authority, link, row));
+    return await resolveRunNavigation(client, { kind: "run", runId: link.target.runId, day: link.target.partitionDay }, origin, (_id, row) => linkOpens(authority(), link, row));
   } catch { return refused; }
 }
 
@@ -60,25 +60,26 @@ export function useRelatedRunOpening({ commandScope, dayView, catalog, rows, wor
   const { client, scope, currentScope } = commandScope, { day, served } = dayView, { dataSources } = catalog;
   const { canSelectWorkflowId } = rows, { activate } = workflow, { leaveSettings } = navigation;
   const requests = useRef(0);
-  const servedRef = useRef(served);
-  servedRef.current = served;
+  const live = useRef({ served, canSelectWorkflowId, dataSources, activate });
+  live.current = { served, canSelectWorkflowId, dataSources, activate };
   return useCallback((target: RelatedTarget): void => {
     const request = ++requests.current, origin = routeRef.current;
     const owner = served?.queueSurfaces.find(row => row.parent === target || row.linkedRuns.includes(target));
     if (owner === undefined) return;
     const link = { owner, target, day };
     openResolvedRun({
-      resolve: () => resolveRelatedRun(client, { canSelectWorkflowId, dataSources }, link, origin),
-      current: () => requests.current === request && currentScope.current === scope && routeRef.current === origin && linkStillServed(servedRef.current, link),
+      resolve: () => resolveRelatedRun(client, () => live.current, link, origin),
+      current: () => requests.current === request && currentScope.current === scope && routeRef.current === origin && linkStillServed(live.current.served, link),
       open: result => {
         if (result.state === "refused") {
           toast({ tone: "danger", title: "Workflow unavailable", description: result.message });
-          return;
+          return false;
         }
-        if (canSelectWorkflowId(target.workflowId) && !activate(target.workflowId)) return;
+        if (live.current.canSelectWorkflowId(target.workflowId) && !live.current.activate(target.workflowId)) return false;
         setRoute({ ...result.route, view: { ...result.route.view, queueMember: undefined } });
+        return true;
       },
       leaveSettings, settingsOpen: origin.settings !== undefined,
     });
-  }, [client, scope, currentScope, day, served, dataSources, canSelectWorkflowId, activate, leaveSettings, routeRef, setRoute, toast]);
+  }, [client, scope, currentScope, day, served, leaveSettings, routeRef, setRoute, toast]);
 }

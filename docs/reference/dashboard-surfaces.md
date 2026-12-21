@@ -456,8 +456,23 @@ still waiting on the operator. An unsettled recovery-command notice and read-onl
 No notifications and no unread notifications are separate empty states.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
-closes the popover; a target that cannot open raises a toast without navigating to an approximate workflow, and a deleted run says so
-on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a
+closes the popover. An open failure appears in the panel's status region, with focus and unread state
+preserved for another attempt. Each refusal updates the same mounted status region, including repeated
+refusals with identical text. An enabled recovery notice without a destination announces a refusal.
+While a row is opening, activating it again does nothing. If Settings
+asks whether to discard a draft, replacing the confirmation cancels its previous attempt. Keep editing cancels the current attempt and restores the original focus. The panel stays open with the
+same filter and the row is ready to retry. Closing the panel discards the failure and invalidates a pending open.
+Clearing a row, removing it from the inbox or changing its destination cancels a pending open.
+A refresh that retains the same notice and destination lets it continue. If a refresh removes
+the focused row, focus returns to the panel header. If the route or notice changes while Settings
+asks for confirmation, confirming the obsolete exit keeps both drafts. After Discard changes,
+the run destination is read again. Both drafts stay in the mounted Settings page until the validated
+navigation leaves it. Browser Back cancels that read's navigation as soon as the history event arrives,
+before the Settings entry is restored. Back then receives its own confirmation. A failed or cancelled
+read keeps Settings and its drafts.
+When confirmation closes without navigation, focus returns to the row if it can receive focus,
+or to the Notifications panel if the row is gone or disabled.
+A deleted run says so on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a
 health observation. During that interval the server refuses Clear and any Clear all selection that includes the warning.
 If the health write fails, the warning remains protected until a saved observation covers it. The operator can then dismiss it
 without opening Settings. Clear all skips the warning while the condition is still active.
@@ -739,7 +754,27 @@ Successful enqueue closes the takeover to the dashboard; navigation alone is not
 
 ## Analytics
 
-The displayed label is Analytics; its source folder and route IDs remain `activity`.
+The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
+focus in the report results during recovery and returns to Retry on a repeated refusal of the same
+report read. The named results section accepts scripted focus and stays outside the Tab order.
+A same-authority reset keeps the population refusal and Retry mounted. A successful passive read
+moves focus to Analytics results only when it removes the focused Retry.
+A passive refresh keeps the drilldown refusal and Retry in place until the read settles. Activating
+Retry joins a refresh already in progress or starts a new retry, and replaces the refusal with the
+Runs loading region. Loaded Runs and Logs keep their search controls mounted during this read.
+Keyboard Retry moves focus to the visible Runs heading. A repeated refusal
+returns focus to Retry if the same selection is still active and the heading still has focus. If
+success removes a focused Retry or opens Logs while the heading holds focus, focus moves to the
+Runs heading or the visible Logs region. Both targets show the keyboard focus ring.
+When a population retry first reveals a retained Runs selection, focus stays on any control that
+remains mounted. If breadcrumbs replace the toolbar while focus is on one of its controls or in its
+workflow menu, focus moves to Analytics results. Tab can reach Search runs once the browse settles.
+A cold link to a Runs selection reveals the Analytics failure and Retry when its population read
+fails. The dependent browse waits for a population snapshot and the selection remains in the route.
+If a reset interrupts the first selected Runs or Logs read and the population refresh fails,
+Analytics keeps the selection and shows the population failure with one Retry in the Runs region.
+Retry reads the population again before resuming the selected read. Rows and Logs for that
+selection appear only after its authoritative read settles.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
@@ -749,7 +784,12 @@ coverage/performance sections, and snapshot-bound browse. The server filters and
 20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
 and appear in its drilldown. Screen readers announce each summary label once. The colored dots
 are decorative. Pending filter reads retain
-controls and settled rows, mark stale authority, and refuse row navigation/export until settlement.
+controls and settled rows, mark stale authority, and refuse row navigation and export until settlement.
+A same-authority reset keeps the last complete report and browse together, including the focused
+Runs or Logs control. The browser reads the current population before refreshing its browse.
+If a population or browse refresh fails, loaded Runs and Logs keep the retained pair visible with
+the failure reason and one Retry. Paging, opening Logs from stale rows, and exporting retained data
+remain blocked until a fresh read succeeds. An authority change clears the retained pair.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
 unavailable; production and test transactions remain separate from run counts.
@@ -769,7 +809,17 @@ Explorer mounts in Settings and reads the current registered definition through 
 
 In Explorer and Logs, Tab enters a pick table at the selected radio or the first option. Arrow keys move focus and selection together and wrap at either end. The text field remains a separate Tab stop.
 
-The served review spec renders options, steps, field disclosures and source details. Loading and unavailable definitions have their own states. After a refused refresh, a previously loaded definition can remain visible with an unavailable notice. The Explorer route is read-only.
+The served review spec renders options, steps, field disclosures and source details. Loading and
+unavailable definitions have their own states. A same-authority reset keeps the mounted definition
+and its local choices while revalidating it. A failed refresh leaves an unavailable notice with
+Retry beside the retained definition. Cross-workflow links from that definition require a current
+read. An authority change clears the retained definition. The Explorer route is read-only.
+A refused initial read announces the definition failure. Keyboard Retry moves focus to the named
+Workflow definition section while reading. The section accepts scripted focus and stays outside
+the Tab order. On repeat refusal, Retry takes focus if the same definition is still active and the
+section still holds focus. During a passive refresh the refusal and Retry stay mounted until
+success. Success moves focus to Workflow definition only when it removes the focused Retry.
+Recovery, a workflow change or moving focus ends the focus request.
 
 ## Removed routes and specimen
 
