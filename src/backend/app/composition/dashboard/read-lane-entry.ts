@@ -16,6 +16,7 @@ navigation.set(import.meta.resolve("./run-detail.js"), () => import("./run-detai
 navigation.set(import.meta.resolve("./settings.js"), () => import("./settings.js"));
 
 const search = new Map<string, () => Promise<unknown>>([
+  [import.meta.resolve("../../../runs/queries/daily-records.js"), () => import("../../../runs/queries/daily-records.js")],
   [import.meta.resolve("../../../runs/queries/calendar.js"), () => import("../../../runs/queries/calendar.js")],
   [import.meta.resolve("./assistant-failure-patterns.js"), () => import("./assistant-failure-patterns.js")],
   [import.meta.resolve("./shell.js"), () => import("./shell.js")],

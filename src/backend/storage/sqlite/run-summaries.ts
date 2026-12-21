@@ -6,10 +6,11 @@ import { failureResolutionFromRow } from "./failure-resolution.js";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { z } from "zod";
 import { CalendarStoreQuerySchema, CalendarWireSchema } from "../../../models/dashboard/calendar.js";
+import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { QueueStatusSchema } from "../../../models/dashboard/projection.js";
 import { RunStateSchema, type RunRecord } from "../../../models/run/record.js";
 import { RunEnvelopeSchema } from "../../../models/run/envelope.js";
-import { RunIdSchema } from "../../../rules/identity/ids.js";
+import { PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { RunSummarySourceSchema, SummaryQuerySchema, type DelegationWaitState } from "../../../models/run/summary.js";
 import { deriveRunStatus } from "../../../rules/runs/run-status.js";
 import { isQueueTopLevel, type QueueParent } from "../../../models/dashboard/queue-parent.js";
@@ -167,8 +168,7 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
         }
         const last = candidates.at(-1);
         if (selected.length > query.limit || candidates.length <= query.limit || last === undefined) break;
-        const day = z.object({ local_day: z.string() }).parse(statements.prepare("SELECT local_day FROM runs WHERE id=?").get(last.envelope.runId));
-        after = { localDay: day.local_day, runId: last.envelope.runId };
+        after = { localDay: searchPartitionDay(new Date(last.envelope.enqueuedAt)), runId: last.envelope.runId };
       }
       const rows = snapshot(sourceGeneration, selected, waits, query.topLevel === true ? parents : undefined);
       const items = rows.slice(0, query.limit), last = items.at(-1);
@@ -177,18 +177,17 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
     calendar(sourceGeneration: number, input: { month: string; day: string; today: string }) {
       const { month, day, today } = CalendarStoreQuerySchema.parse(input);
       if (day > today) throw new Error("calendar-future-day");
-      const countRow = z.object({ day: z.iso.date(), count: z.number().int().positive() });
+      const countRow = z.strictObject({ day: z.iso.date(), workflowId: z.null(), records: PositiveIntSchema });
       const monthStart = `${month}-01`, monthEnd = `${month}-31`;
-      const counts = new Map(statements.prepare(`SELECT local_day AS day,count(*) AS count FROM runs ${runIndex(database, "runs_day_idx")}
-        WHERE parent_id IS NULL AND local_day BETWEEN ? AND ? AND local_day<=? GROUP BY local_day ORDER BY local_day`)
-        .all(monthStart, monthEnd, today)
-        .map(raw => { const row = countRow.parse(raw); return [row.day, row.count] as const; }));
-      const date = z.iso.date().nullable();
-      const roots = z.strictObject({ first: date, last: date, previous: date, next: date }).parse(statements.prepare(`
-        SELECT min(local_day) AS first,max(local_day) AS last,
-          max(CASE WHEN local_day<? THEN local_day END) AS previous,
-          min(CASE WHEN local_day>? THEN local_day END) AS next
-        FROM runs ${runIndex(database, "runs_day_idx")} WHERE parent_id IS NULL AND local_day<=?`).get(day, day, today));
+      const reads: IndexedDayReads = { prepare: sql => statements.prepare(sql), runIndex: () => runIndex(database, "runs_day_idx") };
+      const counts = new Map(readMonthCounts(reads, { month, today, kind: "roots" })
+        .map(raw => { const row = countRow.parse(raw); return [row.day, row.records] as const; }));
+      const roots = {
+        first: seekDay(reads, { today, order: "ASC", rootsOnly: true }),
+        last: seekDay(reads, { today, order: "DESC", rootsOnly: true }),
+        previous: seekDay(reads, { today, order: "DESC", rootsOnly: true, relativeTo: day }),
+        next: seekDay(reads, { today, order: "ASC", rootsOnly: true, relativeTo: day }),
+      };
       const days = new Set(counts.keys());
       for (const boundary of Object.values(roots)) if (boundary !== null) days.add(boundary);
       const dateBindings: string[] = [];
@@ -223,7 +222,7 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
           if (envelope.runId !== parent.childRunId || envelope.parent?.runId !== parent.parentId) throw new Error("queue-parent-source-unavailable");
           const linked = [...parentage([envelope])].filter(([, fact]) => fact?.runId === parent.parentId && fact.visibility === "linked").map(([runId]) => runId);
           if (linked.length === 0) continue;
-          const linkedCounts = selectLinkedCounts.all(JSON.stringify(linked), parent.parentId, today, ...dateBindings).map(raw => countRow.parse(raw));
+          const linkedCounts = selectLinkedCounts.all(JSON.stringify(linked), parent.parentId, today, ...dateBindings).map(raw => LinkedCount.parse(raw));
           for (const row of linkedCounts) {
             days.add(row.day);
             if (row.day >= monthStart && row.day <= monthEnd) counts.set(row.day, (counts.get(row.day) ?? 0) + row.count);
@@ -242,4 +241,68 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
         nextDay: day < today && (next === null || today < next) ? today : next });
     },
   };
+}
+
+type NavigationConnection = {
+  authorityReadSnapshot<T>(read: () => T): T;
+  validateSources(): void;
+  prepare: DatabaseSync["prepare"];
+  runIndex(index: "runs_day_idx"): string;
+};
+type BatchEdge = Readonly<{ owner: string; member: string; edge: string; group: string }>;
+
+const LinkedCount = z.strictObject({ day: z.iso.date(), count: PositiveIntSchema });
+const RunCount = z.strictObject({ workflowId: WorkflowIdSchema, day: z.iso.date(), records: PositiveIntSchema });
+const Boundary = z.strictObject({ day: z.iso.date() });
+
+const dailyRecordsParentGroupSql = `SELECT CASE WHEN e.value IS NOT NULL THEN json_extract(e.value,'$.group')
+    WHEN p.workflow=r.workflow AND json_extract(r.envelope_json,'$.shape')='operation-member'
+      AND json_extract(p.envelope_json,'$.shape')='operation' THEN p.workflow ELSE '' END
+  FROM runs AS p LEFT JOIN json_each(?) AS e ON json_extract(e.value,'$.owner')=p.workflow
+    AND json_extract(e.value,'$.member')=r.workflow AND json_extract(e.value,'$.edge')=json_extract(r.envelope_json,'$.parent.edgeId')
+  WHERE p.id=r.parent_id AND p.trace_id=json_extract(r.envelope_json,'$.parent.tracePrefix')`;
+
+export const dailyRecordsGroupSql = `CASE WHEN r.parent_id IS NULL THEN r.workflow ELSE coalesce((${dailyRecordsParentGroupSql}), '!') END`;
+
+type IndexedDayReads = Pick<NavigationConnection, "prepare" | "runIndex">;
+type MonthCountQuery = { month: string; today: string } & (
+  { kind: "roots" } | { kind: "daily-records"; edges: readonly BatchEdge[] }
+);
+
+function readMonthCounts(connection: IndexedDayReads, query: MonthCountQuery) {
+  const group = query.kind === "roots" ? "NULL" : dailyRecordsGroupSql;
+  const roots = query.kind === "roots" ? "AND r.parent_id IS NULL" : "";
+  const visible = query.kind === "roots" ? "" : "WHERE workflowId NOT IN ('', '!')";
+  const dimensions = query.kind === "roots" ? "day" : "workflowId,day";
+  const args = query.kind === "roots" ? [] : [JSON.stringify(query.edges)];
+  return connection.prepare(`
+    WITH sources AS (
+      SELECT r.local_day AS day, ${group} AS workflowId
+      FROM runs AS r ${connection.runIndex("runs_day_idx")}
+      WHERE r.local_day BETWEEN ? AND ? AND r.local_day<=? ${roots}
+    )
+    SELECT workflowId,day,count(*) AS records FROM sources ${visible}
+    GROUP BY ${dimensions} ORDER BY ${dimensions}
+  `).all(...args, `${query.month}-01`, `${query.month}-31`, query.today);
+}
+
+function seekDay(connection: IndexedDayReads, { today, rootsOnly, order, relativeTo }:
+  { today: string; rootsOnly: boolean; order: "ASC" | "DESC"; relativeTo?: string }) {
+  const roots = rootsOnly ? "AND parent_id IS NULL" : "";
+  const relative = relativeTo === undefined ? "" : order === "ASC" ? "AND local_day>?" : "AND local_day<?";
+  const row = connection.prepare(`SELECT local_day AS day FROM runs ${connection.runIndex("runs_day_idx")}
+    WHERE local_day<=? ${roots} ${relative} ORDER BY local_day ${order} LIMIT 1`)
+    .get(today, ...(relativeTo === undefined ? [] : [relativeTo]));
+  return row === undefined ? null : Boundary.parse(row).day;
+}
+
+export function readDailyRecordsNavigation(connection: NavigationConnection, { month, today, edges }:
+  { month: string; today: string; edges: readonly BatchEdge[] }) {
+  return connection.authorityReadSnapshot(() => {
+    connection.validateSources();
+    const counts = readMonthCounts(connection, { kind: "daily-records", month, today, edges }).map(row => RunCount.parse(row));
+    const firstDay = seekDay(connection, { today, rootsOnly: false, order: "ASC" });
+    const lastDay = seekDay(connection, { today, rootsOnly: false, order: "DESC" });
+    return { counts, coverage: { firstDay, lastDay } };
+  });
 }

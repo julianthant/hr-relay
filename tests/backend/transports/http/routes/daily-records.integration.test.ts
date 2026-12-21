@@ -1,0 +1,120 @@
+import { Hono } from "hono";
+import readXlsxFile from "read-excel-file/node";
+import { expect, it } from "vitest";
+import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
+import { composeShellLaneReads } from "../../../../../src/backend/app/composition/dashboard/shell.js";
+import { registerDailyRecordsRoute } from "../../../../../src/backend/transports/http/routes/daily-records.js";
+import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
+import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
+import { DailyRecordsWireSchema } from "../../../../../src/models/dashboard/daily-records.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
+import { testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { id, foundationFixture } from "../../../../support/helpers/database-foundation/fixtures.js";
+import { insertMeasuredSearchRun } from "../../../../support/helpers/backend/cross-date-search-harness.js";
+import { OPERATOR_JSON_HEADERS } from "../../../../support/helpers/backend/http-route-harness.js";
+
+type Fixture = Awaited<ReturnType<typeof foundationFixture>>;
+
+function enqueue({ db, run }: Fixture, seed: number, at: string) {
+  const runId = id(seed);
+  db.authority.runs.enqueue(RunRecordSchema.parse({ ...run,
+    envelope: { ...run.envelope, runId, itemId: runId, enqueuedAt: at, traceId: `pl-235900-${seed}` },
+    lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at }));
+  return runId;
+}
+
+const query = { month: "2026-08", from: "2026-08-03", to: "2026-08-03", workflow: "person-lookup", outcome: "pending" };
+
+async function getRecords(app: DashboardApp, selection: Record<string, string> = query) {
+  const response = await app.request(`/api/v1/records/daily?${new URLSearchParams(selection)}`);
+  const body: unknown = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(200);
+  return DailyRecordsWireSchema.parse(body);
+}
+
+function postExport(app: DashboardApp, payload: unknown) {
+  return app.request("/api/v1/records/daily/export", {
+    method: "POST", headers: OPERATOR_JSON_HEADERS, body: JSON.stringify(payload),
+  });
+}
+
+it("exports all matching retained days through the profile read host with no visible page slice", async () => {
+  const f = await foundationFixture();
+  try {
+    for (let seed = 5001; seed <= 5101; seed++) enqueue(f, seed, "2026-08-04T06:59:00.000Z");
+    enqueue(f, 5200, "2026-07-31T18:00:00.000Z");
+    enqueue(f, 5201, "2026-08-04T07:00:00.000Z");
+    const cancelled = enqueue(f, 5202, "2026-07-30T18:00:00.000Z");
+    const now = f.clock.now().toISOString();
+    const commandId = id(5203);
+    expect(testRunService(f.db, f.clock).transition({ commandId, runId: cancelled, expectedVersion: 1,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } }).state).toBe("applied");
+    expect(f.db.authority.runResults.get(cancelled)?.result.value).toMatchObject({
+      kind: "lifecycle-evidence", outcome: "cancelled", commandId,
+    });
+    const other = insertMeasuredSearchRun(f.db, { authorityPath: f.path, seed: 4300, enqueuedAt: "2026-08-03T20:00:00.000Z" });
+
+    const lanes = createComposedDashboardReadHost({ admission: f.profile.admission, database: f.db, clock: f.clock, lanes: ["navigation", "search"] });
+    try {
+      const app: DashboardApp = new Hono();
+      registerDailyRecordsRoute(app, composeShellLaneReads(lanes, new Uint8Array(32).fill(5)).dailyRecords);
+      app.onError((error, c) => {
+        const failure = failureStatus(error);
+        return c.json(failure.body, failure.status);
+      });
+      const before = f.db.getMeta();
+      const visible = await getRecords(app);
+      expect(visible.rows).toHaveLength(100);
+      expect(visible.totals.records).toBe(101);
+      expect(visible.workflows).toContainEqual(expect.objectContaining({
+        workflowId: "separations", days: [{ day: "2026-08-03", records: 1 }],
+      }));
+      expect(visible.nextOffset).toBe(100);
+      const selection = { ...query, selectionDigest: visible.selectionDigest };
+      const secondPage = await getRecords(app, { ...selection, offset: String(visible.nextOffset) });
+      expect(secondPage.totals).toEqual(visible.totals);
+      expect(secondPage.selectionDigest).toBe(visible.selectionDigest);
+      expect(secondPage.rows).toHaveLength(1);
+      expect(new Set([...visible.rows, ...secondPage.rows].map(row => row.id)).size).toBe(101);
+      const day = await postExport(app, { selection, scope: "day", format: "csv" });
+      expect(day.status).toBe(200);
+      const csv = await day.text();
+      expect(csv.trimEnd().split("\r\n")).toHaveLength(102);
+      expect(csv).not.toContain(other.envelope.runId);
+      expect(csv).not.toContain(id(5001));
+      expect(csv).not.toContain("separations");
+
+      const rangeQuery = { ...query, to: "2026-08-04" };
+      const range = await getRecords(app, rangeQuery);
+      const rangeExport = await postExport(app, {
+        selection: { ...rangeQuery, selectionDigest: range.selectionDigest }, scope: "range", format: "csv",
+      });
+      expect(rangeExport.status).toBe(200);
+      expect((await rangeExport.text()).trimEnd().split("\r\n")).toHaveLength(103);
+
+      const workbook = await postExport(app, { selection, scope: "workbook", format: "xlsx" });
+      expect(workbook.status).toBe(200);
+      const sheets = await readXlsxFile(Buffer.from(await workbook.arrayBuffer()));
+      expect(sheets.map(({ sheet }) => sheet)).toEqual(["2026-08-04", "2026-08-03", "2026-07-31"]);
+      expect(sheets.map(({ data }) => data.length)).toEqual([2, 102, 3]);
+      expect(sheets[1]?.data[1]?.slice(0, 4)).toEqual(["2026-08-03", "person-lookup", "pending", 1]);
+      expect(sheets[2]?.data.slice(1).map(row => row.slice(0, 3))).toEqual([
+        ["2026-07-31", "person-lookup", "pending"], ["2026-07-31", "person-lookup", "pending"],
+      ]);
+
+      const emptyQuery = { ...query, from: "2025-08-03", to: "2025-08-03", month: "2025-08" };
+      const empty = await getRecords(app, emptyQuery);
+      expect((await postExport(app, { selection: { ...emptyQuery, selectionDigest: empty.selectionDigest },
+        scope: "day", format: "csv" })).status).toBe(409);
+      expect((await postExport(app, { selection: { ...selection, outcome: "cancelled" },
+        scope: "workbook", format: "xlsx" })).status).toBe(503);
+
+      expect(f.db.getMeta()).toEqual(before);
+      enqueue(f, 5400, "2026-08-03T22:00:00.000Z");
+      const stale = await postExport(app, { selection, scope: "workbook", format: "csv" });
+      expect(stale.status).toBe(503);
+      expect(await stale.json()).toMatchObject({ code: "DASHBOARD_SNAPSHOT_OVERTAKEN" });
+      expect(stale.headers.has("content-disposition")).toBe(false);
+    } finally { await lanes.close(); }
+  } finally { await f.dispose(); }
+});

@@ -218,6 +218,52 @@ bind the exact run and section revision. `StartPlanWire` binds descriptor/config
 accepted options, selected steps, and a plan token. A displayed preview does not certify these
 backend paths are connected to that preview.
 
+### Daily records
+
+`GET /api/v1/records/daily` accepts a worksheet `month` and inclusive Pacific `from` and
+`to` dates spanning up to 31 days. Optional `workflow` and `outcome` filters apply to the
+record selection. Label worksheet day counts as **retained source runs**. The navigation field
+`workflows[].days[].records` counts indexed runs by their displayed workflow and their own
+Pacific enqueue date, before selection filters. It includes batch owners and eligible members,
+and a run can project zero, one or several selected records. Coverage spans retained run
+history through today. The selected range alone supplies Records and distinct-people totals. Some runs lack retained person or write
+evidence.
+
+The route serves at most 100 rows per page. Omit unused filters and pagination options.
+Reuse `selectionDigest` with `nextOffset`
+to read more pages. Refresh the visible selection if its digest is overtaken.
+The profile admission applies to every read. The response includes opaque keys for counting
+resolved people and links to retained Logs. Rows with a withheld identity carry
+`identityRestricted: true` and a null person. A receipt can expose a verified submission or an
+observed existing item. The action's completion kind identifies upload verification.
+
+`POST /api/v1/records/daily/export` accepts same-origin loopback JSON under the active
+profile admission. The envelope contains exactly `selection`, `scope` and `format`.
+Pass the visible selection's `month`, `from`, `to`, required `workflow`, optional
+`outcome` and `selectionDigest` inside `selection`. A change to the visible selection
+requires a fresh digest.
+
+- `scope: "day"` requires equal dates and exports that Pacific day.
+- `scope: "range"` exports the inclusive Pacific date range.
+- `scope: "workbook"` exports every retained matching day through today for the
+  selected workflow and outcome, across months.
+
+Both formats use the Records population under a bounded read snapshot and include
+every matching row in scope. XLSX uses one worksheet per matching Pacific day, named
+`YYYY-MM-DD`. CSV uses one table with a Pacific day column. Downloads use a fixed
+attachment name and `Cache-Control: no-store`. They include workflow identifiers as
+text, outcome, attempt, action facts and timestamps. The Employee column uses the bounded
+label from each visible Records row. Identity indicates when the label is unavailable or the
+subject is unidentified or restricted. Job and Document contain permitted display numbers and
+keep their leading zeros. Exports omit employee keys, artifact references, run identifiers,
+tracking tokens, protected input and log content. CSV values pass through the
+spreadsheet formula escape and XLSX text cells use the string type.
+
+An empty visible selection or a read that exceeds the 5,000 source run or row limit
+returns a refusal without an attachment. An overtaken digest or a change during
+collection also refuses the download. Export collection reads the workflow's
+indexed population separately from the monthly worksheet summary.
+
 ## Command outcomes and recovery
 
 OCR correction, discard and restore use the `ocr-review` command family with an exact run and

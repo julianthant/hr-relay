@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { SETTINGS_SCHEMA_HASH } from "../../../../models/config/settings.js";
 import type { RunQueueProjection } from "../../../runs/projections/run-queue-projection.js";
 import { laneAuthorityMeta, laneWorkbookCompatibility, type BootstrapQueryDeps } from "../../../runs/queries/bootstrap.js";
+import { createDailyRecordsReader } from "../../../runs/queries/daily-records.js";
 import { createCalendarQuery } from "../../../runs/queries/calendar.js";
 import { createAuthorityCrossDateSearchService, storedSearchQueuedTitle } from "../../../runs/queries/search.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
@@ -12,12 +13,14 @@ import { DASHBOARD_CATALOG_MODULES, READABLE_WORKFLOW_MODULES } from "../../regi
 export const searchDescriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
 export const registeredWorkflows = READABLE_WORKFLOW_MODULES.map(module => module.descriptor.id);
 
+export const dailyRecordsLabels = Object.freeze(Object.fromEntries(READABLE_WORKFLOW_MODULES.map(({ descriptor }) => [descriptor.id, descriptor.label])));
+
 export type ShellReadInput = Pick<BootstrapQueryDeps,
   "appVersion" | "actorLabel" | "clock" | "descriptorSetHash" | "preflightReport" | "workbookCompatibility">
   & { readLanes?: DashboardReadLanes; projection: Pick<RunQueueProjection, "runFold" | "generation">; database: AuthorityDatabase; sourceIdentity: string };
 
 export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8Array = randomBytes(32),
-  lane?: Pick<ShellRouteDeps, "searchPage"> & { calendar: NonNullable<ShellRouteDeps["calendar"]> }) {
+  lane?: Pick<ShellRouteDeps, "searchPage" | "dailyRecords"> & { calendar: NonNullable<ShellRouteDeps["calendar"]> }) {
   const { database, clock, sourceIdentity } = input;
   const search = createAuthorityCrossDateSearchService({ database, sourceIdentity, clock, cursorSigningKey, descriptors: searchDescriptors, registeredWorkflows,
     queuedTitle: runId => storedSearchQueuedTitle(database, runId) });
@@ -26,6 +29,8 @@ export function composeShellReads(input: ShellReadInput, cursorSigningKey: Uint8
     preflightReport: input.preflightReport, projection: input.projection,
     authorityMeta: input.readLanes === undefined ? () => database.getMeta() : laneAuthorityMeta(input.readLanes),
     workbookCompatibility: input.readLanes === undefined ? input.workbookCompatibility : laneWorkbookCompatibility(input.readLanes) };
-  return { routes: { bootstrap, search, calendar: lane?.calendar ?? createCalendarQuery(database.dashboard, clock),
+  const dailyRecords = lane?.dailyRecords ?? createDailyRecordsReader({ database, clock, sourceIdentity,
+    personKey: Buffer.from(cursorSigningKey).toString("hex"), labels: dailyRecordsLabels });
+  return { routes: { bootstrap, search, dailyRecords, calendar: lane?.calendar ?? createCalendarQuery(database.dashboard, clock),
     ...(lane?.searchPage === undefined ? {} : { searchPage: lane.searchPage }) }, sourceIdentity };
 }

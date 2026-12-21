@@ -1,0 +1,113 @@
+import { z } from "zod";
+import { BrowserSystemIdSchema, FingerprintSchema, IsoInstantSchema, ItemIdSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
+import { WriteCompletionKindSchema } from "../write-safety/write-resolution.js";
+import { CalendarMonthSchema } from "./calendar.js";
+
+export const DAILY_RECORDS_PAGE_SIZE = 100;
+export const DAILY_RECORDS_MAX_ROWS = 5_000;
+export const DailyRecordOutcomeSchema = z.enum([
+  "pending", "completed", "failed", "cancelled", "preview", "observed-existing",
+  "verified-submission", "unknown",
+]);
+
+export const DailyRecordsSelectionSchema = z.strictObject({
+  from: z.iso.date(),
+  to: z.iso.date(),
+  workflow: WorkflowIdSchema.optional(),
+  outcome: DailyRecordOutcomeSchema.optional(),
+}).refine(({ from, to }) => from <= to && Date.parse(to) - Date.parse(from) < 31 * 86_400_000, {
+  message: "Select up to 31 consecutive days in order.",
+});
+
+export const DailyRecordsQuerySchema = z.strictObject({
+  month: CalendarMonthSchema,
+  ...DailyRecordsSelectionSchema.shape,
+  offset: z.number().int().nonnegative().optional(),
+  selectionDigest: FingerprintSchema.optional(),
+}).refine(value => DailyRecordsSelectionSchema.safeParse({
+  from: value.from, to: value.to,
+}).success, { message: "Select up to 31 consecutive days in order." })
+  .refine(({ offset, selectionDigest }) => !offset || selectionDigest !== undefined, {
+    path: ["selectionDigest"], message: "Use the selection digest when reading another page.",
+  });
+
+export const DailyRecordsExportRequestSchema = z.strictObject({
+  selection: z.strictObject({
+    month: CalendarMonthSchema,
+    ...DailyRecordsSelectionSchema.shape,
+    workflow: WorkflowIdSchema,
+    selectionDigest: FingerprintSchema,
+  }),
+  scope: z.enum(["day", "range", "workbook"]),
+  format: z.enum(["xlsx", "csv"]),
+}).refine(({ selection }) => DailyRecordsSelectionSchema.safeParse({
+  from: selection.from, to: selection.to,
+}).success, { path: ["selection"], message: "Select up to 31 consecutive days in order." })
+  .refine(({ scope, selection }) => scope !== "day" || selection.from === selection.to, {
+    path: ["scope"], message: "A day export requires exactly one selected day.",
+  });
+
+export type DailyRecordsExportRequest = z.infer<typeof DailyRecordsExportRequestSchema>;
+
+const RunLinkSchema = z.strictObject({
+  runId: RunIdSchema,
+  section: z.literal("logs"),
+  partitionDay: z.iso.date().optional(),
+});
+
+export const DailyRecordSchema = z.strictObject({
+  id: z.string().min(1),
+  workflowId: WorkflowIdSchema,
+  day: z.iso.date(),
+  runId: RunIdSchema,
+  parentRunId: RunIdSchema.nullable(),
+  itemId: ItemIdSchema,
+  attempt: PositiveIntSchema,
+  person: z.strictObject({ key: FingerprintSchema, label: z.string().min(1).max(160).nullable() }).nullable(),
+  identityRestricted: z.literal(true).optional(),
+  job: z.string().min(1).nullable(),
+  document: z.string().min(1).nullable(),
+  outcome: DailyRecordOutcomeSchema,
+  action: z.strictObject({ system: BrowserSystemIdSchema, completion: WriteCompletionKindSchema, at: IsoInstantSchema }).nullable(),
+  queuedAt: IsoInstantSchema,
+  finishedAt: IsoInstantSchema.nullable(),
+  link: RunLinkSchema,
+});
+
+export const DailyRecordsExportRowsSchema = z.array(DailyRecordSchema.pick({
+  day: true, workflowId: true, outcome: true, attempt: true, action: true, queuedAt: true, finishedAt: true,
+}).extend({
+  employee: DailyRecordSchema.shape.person.unwrap().shape.label,
+  identity: z.enum(["identified", "label unavailable", "unidentified", "restricted"]),
+  job: z.string().regex(/^\d{1,16}$/u).nullable(),
+  document: z.string().regex(/^\d{1,24}$/u).nullable(),
+})).max(DAILY_RECORDS_MAX_ROWS);
+
+export type DailyRecordsExportRow = z.infer<typeof DailyRecordsExportRowsSchema>[number];
+
+export const DailyRecordsWireSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  today: z.iso.date(),
+  month: CalendarMonthSchema,
+  coverage: z.strictObject({ firstDay: z.iso.date().nullable(), lastDay: z.iso.date().nullable() }),
+  workflows: z.array(z.strictObject({
+    workflowId: WorkflowIdSchema,
+    label: z.string().min(1),
+    days: z.array(z.strictObject({ day: z.iso.date(), records: PositiveIntSchema })).max(31),
+  })),
+  selection: DailyRecordsSelectionSchema,
+  selectionDigest: FingerprintSchema,
+  totals: z.strictObject({
+    records: z.number().int().nonnegative(),
+    distinctPeople: z.number().int().nonnegative(),
+    unidentified: z.number().int().nonnegative(),
+  }),
+  offset: z.number().int().nonnegative(),
+  nextOffset: z.number().int().nonnegative().nullable(),
+  rows: z.array(DailyRecordSchema).max(DAILY_RECORDS_PAGE_SIZE),
+});
+
+export type DailyRecordsSelection = z.infer<typeof DailyRecordsSelectionSchema>;
+export type DailyRecordsQuery = z.infer<typeof DailyRecordsQuerySchema>;
+export type DailyRecord = z.infer<typeof DailyRecordSchema>;
+export type DailyRecordsWire = z.infer<typeof DailyRecordsWireSchema>;

@@ -1,6 +1,10 @@
+import { ReadLaneReadError } from "../../../storage/sqlite/dashboard-read-protocol.js";
+import { DashboardSnapshotOvertakenError, SectionUnavailableError } from "../../../runs/commands/refusals.js";
 import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../../storage/sqlite/dashboard-read-host.js";
 import { buildSearchMetadataChunks, exportSearchMetadata, SearchMetadataFileSchema } from "../../../runs/exports/search-metadata-export.js";
 import { selectionDownload } from "../../../runs/exports/selection-download.js";
+import { dailyRecordsExportLaneRead, dailyRecordsLaneRead, dailyRecordsRefusalMessages } from "../../../runs/queries/daily-records.js";
+import { DailyRecordsExportRowsSchema, type DailyRecordsExportRequest } from "../../../../models/dashboard/daily-records.js";
 import { calendarLaneRead } from "../../../runs/queries/calendar.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -15,7 +19,7 @@ import { collectSearchDocumentChunks, type collectSearchDocument, type OperatorX
 import { createDashboardStreamHub, type DashboardStreamHubDeps } from "../../../transports/http/subscriptions/dashboard-stream.js";
 import type { ShellRouteDeps } from "../../../transports/http/routes/shell-types.js";
 import { composeGeneratedExports } from "./generated-exports.js";
-import { composeShellReads, registeredWorkflows, searchDescriptors, type ShellReadInput } from "./shell-reads.js";
+import { composeShellReads, dailyRecordsLabels, registeredWorkflows, searchDescriptors, type ShellReadInput } from "./shell-reads.js";
 import { serializeDashboardRows } from "../../../storage/sqlite/dashboard-read-slice.js";
 import type { AuthorityTableName } from "../../../../models/config/authority.js";
 
@@ -70,6 +74,12 @@ export const searchDocumentRead = defineLaneRead(import.meta.url, "search-xlsx-s
   },
 });
 
+function rethrowDailyRecordsLaneError(error: unknown): never {
+  if (error instanceof ReadLaneReadError && error.code === "DASHBOARD_SNAPSHOT_OVERTAKEN") throw new DashboardSnapshotOvertakenError();
+  if (error instanceof ReadLaneReadError && dailyRecordsRefusalMessages.includes(error.message)) throw new SectionUnavailableError(error.message);
+  throw error;
+}
+
 export function composeShellLaneReads(lanes: DashboardReadLanes, cursorSigningKey: Uint8Array) {
   const signingKey = FingerprintSchema.parse(Buffer.from(cursorSigningKey).toString("hex"));
   const read = async <Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, signal?: AbortSignal) => {
@@ -78,6 +88,14 @@ export function composeShellLaneReads(lanes: DashboardReadLanes, cursorSigningKe
   };
   return {
     searchPage: (query: z.output<typeof CrossDateSearchQuerySchema>, signal?: AbortSignal) => read(searchPageRead, { query, signingKey }, signal),
+    dailyRecords: {
+      read: (query: z.output<typeof dailyRecordsLaneRead.args>["query"], signal?: AbortSignal) =>
+        read(dailyRecordsLaneRead, { query, personKey: signingKey, labels: dailyRecordsLabels }, signal).catch(rethrowDailyRecordsLaneError),
+      async readExport(request: DailyRecordsExportRequest, signal?: AbortSignal) {
+        const body = await read(dailyRecordsExportLaneRead, { request, personKey: signingKey }, signal).catch(rethrowDailyRecordsLaneError);
+        return DailyRecordsExportRowsSchema.parse(JSON.parse(body));
+      },
+    },
     calendar: { read: (query: z.output<typeof calendarLaneRead.args>, signal?: AbortSignal) => read(calendarLaneRead, query, signal) },
     searchMetadataExports: { async export(input: unknown, signal?: AbortSignal) {
       const { selection, format } = SearchMetadataExportRequestSchema.parse(input);
