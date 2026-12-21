@@ -340,18 +340,20 @@ version conflict with no effects offers **Reload the session** and keeps edits d
 session read succeeds. For preparation commands that evaluate against current authority, Check
 can confirm a save whose audited `appliedVersion` is after the submitted revision and at or before
 the served revision. An explicit comparison or enqueue receipt for a save requires the submitted
-revision plus one. Enqueue also requires exact manifest and Queue readback.
+revision plus one. Enqueue also requires exact manifest and Queue readback. Each audited run ID
+and each valid manifest item must appear exactly once among that manifest's Queue rows.
 
 When a receipt names the served revision, the served session must satisfy the command's typed
 postcondition. For example, a correction must show the requested value for the specified row and
-field. If an eligible preparation receipt proves an effect at an earlier revision, Check can adopt
-the latest session with later edits intact. If the request is already a no-op in the submitted
-view and the served revision is unchanged, Check can settle from a matching successful receipt
-with no audited version changes when the typed readback matches. Once the served revision
-advances past the submitted revision, no-op recovery requires
-an audited `noOpVersion` between those revisions, inclusive. If the audit names the submitted
-revision, the submitted view must already satisfy the no-op request. Missing or incompatible
-evidence keeps the attempt locked.
+field. A save was evaluated at `appliedVersion - 1`. A recorded no-op was evaluated at
+`noOpVersion`. When that evaluation revision equals the submitted revision, the submitted view
+must support the recorded change or no-op. If an eligible preparation receipt proves an effect
+at an earlier revision, Check can adopt the latest session with later edits intact. If the served
+revision is unchanged, a no-op requires both the typed readback and unchanged durable records,
+including timestamps such as `correctedAt`. A matching successful receipt with no audited version
+changes can settle only in that unchanged-revision case. Once the served revision advances past
+the submitted revision, no-op recovery requires an audited `noOpVersion` between those revisions,
+inclusive. Missing or incompatible evidence keeps the attempt locked.
 
 If the active operator or dashboard authority has changed, Check explains that the result is
 still unknown and asks the operator to verify it through the original session or get help.

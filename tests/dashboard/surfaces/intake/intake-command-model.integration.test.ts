@@ -482,7 +482,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.equal(adopted.length, 0);
   });
 
-  it.each(["ack-lost", "not-applied"] as const)("exact enqueue recovery reads only recorded receipts after midnight: %s", async (firstDelivery) => {
+  it.each(["ack-lost", "not-applied", "duplicate-queue-run"] as const)("exact enqueue recovery reads only recorded receipts after midnight: %s", async (firstDelivery) => {
     const fixture = FIXTURE_INTAKE_MANIFEST;
     assert.ok(fixture.manifest && fixture.headerRowIndex !== null && fixture.headerFingerprint !== null);
     const before = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_VALIDATED, intakeSessionId: FIXTURE_INTAKE_MAPPING.intakeSessionId,
@@ -508,13 +508,14 @@ describe("mounted Intake shares retained executor attempts", () => {
         assert.ok(typeof init.body === "string");
         const command = IntakeCommandRequestSchema.parse(JSON.parse(init.body));
         sent.push(command);
-        throw new Error(firstDelivery === "ack-lost" ? "lost enqueue reply" : "delivery did not apply");
+        throw new Error(firstDelivery === "not-applied" ? "delivery did not apply" : "lost enqueue reply");
       } else if (url.includes("/commands/")) {
-        body = firstDelivery === "ack-lost" ? { state: "recorded", appliedVersion: before.expectedVersion + 1, request: sent[0], result: applied(sent[0], rows.map(row => row.runId)) } : { state: "unavailable" };
+        body = firstDelivery === "not-applied" ? { state: "unavailable" } : { state: "recorded", appliedVersion: before.expectedVersion + 1, request: sent[0], result: applied(sent[0], rows.map(row => row.runId)) };
       } else if (url.includes("/dashboard?")) {
         const day = new URL(url).searchParams.get("day");
         assert.ok(day); dayReads.push(day);
-        body = { ...FIXTURE_DAY_WIRE, day: serverLocalDay({ now: terminal.manifest.createdAt, zone: FIXTURE_BOOTSTRAP.serverClock.zone }), queueSurfaces: rows };
+        body = { ...FIXTURE_DAY_WIRE, day: serverLocalDay({ now: terminal.manifest.createdAt, zone: FIXTURE_BOOTSTRAP.serverClock.zone }),
+          queueSurfaces: rows.map((row, index) => firstDelivery === "duplicate-queue-run" && index === 1 ? { ...row, runId: rows[0].runId } : row) };
       } else body = terminal;
       return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     } });
@@ -527,8 +528,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.ok(model.recovery);
     await mount(client, capture, adopt, { requestKey: 1, unsubscribed: true, today: tomorrow.toISOString().slice(0, 10) });
     await act(async () => { model.recovery?.retry(); });
-    assert.equal(sent.length, 1);
-    assert.deepEqual(dayReads, firstDelivery === "ack-lost" ? [originalDay] : []);
+    assert.deepEqual([sent.length, dayReads], [1, firstDelivery === "not-applied" ? [] : [originalDay]]);
     assert.equal(adopted.length, firstDelivery === "ack-lost" ? 1 : 0);
     if (firstDelivery === "ack-lost") assert.equal(model.recovery, null);
     else { assert.ok(model.recovery); assert.equal(model.busy, true); }
