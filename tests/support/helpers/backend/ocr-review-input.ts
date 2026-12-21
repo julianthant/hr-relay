@@ -109,7 +109,9 @@ export async function startReview(context: Review) {
               rows: [{ id: "header", cells: check.fields.map(value => ({ value })) }, ...check.rows.map((cells, index) => ({ id: `row-${String(index)}`, cells: cells.map(value => ({ value })) }))] }] });
             return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, sheetId: "sheet", expectedVersion: workbooks.read(extra.libraryId).version };
           })];
-  const submission = coordinator === undefined ? request : EmergencyContactInputSchema.parse({ document: request.document, ...(options.fileName === undefined ? {} : { fileName: options.fileName }), readingId: request.readingId, roster: request.roster, reading: request.reading,
+  const submission = root.descriptor.id === "oath-upload" ? { document: request.document, fileName: "source.pdf", readingId: request.readingId,
+    roster: request.roster, reading: request.reading } : coordinator === undefined ? request : EmergencyContactInputSchema.parse({
+    document: request.document, ...(options.fileName === undefined ? {} : { fileName: options.fileName }), readingId: request.readingId, roster: request.roster, reading: request.reading,
     ...(options.extractWithOcr === undefined ? {} : { extractWithOcr: options.extractWithOcr }), onbaseFiling: options.onbaseFiling ?? "file" });
   const parentRun = canonical.start(root.descriptor, submission, { dryRun: options.dryRun ?? false,
     ...(workbookReferences === undefined ? {} : { workbookReferences }), ...options.startSteps });
@@ -118,7 +120,7 @@ export async function startReview(context: Review) {
 
 type Readings = Awaited<ReturnType<typeof uploadReview>>["readings"];
 
-export function reviewCommands({ database, clock }: Review, run: RunRecord, readings: Readings) {
+export function reviewCommands({ database, clock }: Pick<Review, "database" | "clock">, run: RunRecord, readings: Readings) {
   const command = (type: "correct-ocr-record" | "discard-ocr-record" | "restore-ocr-record", expectedRevision: number, recordIndex = 0) => {
     const review = database.authority.ocrReviews.latest(run.envelope.runId); assert.ok(review);
     const record = review.records[recordIndex], correctedRecord = readings[recordIndex]?.corrected; assert.ok(record && correctedRecord);

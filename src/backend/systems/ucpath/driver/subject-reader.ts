@@ -1,4 +1,6 @@
 import { UCPATH_PAYPATH_DISPLAYED_NAME } from "../../../../models/ui/ucpath-paypath.js";
+import { UCPATH_OATH_DISPLAYED_EID } from "../../../../models/ui/ucpath-oath-signature.js";
+import { UCPATH_OATH_RECIPES } from "./oath-ui-registry.js";
 import { UCPATH_HIRE_SUBJECT } from "../../../../models/ui/ucpath-hire.js";
 import { UCPATH_CONTACT_DISPLAYED_NAME } from "../../../../models/ui/ucpath-emergency-contact.js";
 import { UCPATH_PENDING_CONTACT_RECIPES } from "./ui-registry.js";
@@ -77,6 +79,14 @@ export function subjectReader(assertCurrent: () => void, page: Page, subjects: {
 }): UcpathStoreDriver["read"] {
   const { hire, paypath } = subjects;
   return async (id) => {
+    if (id === UCPATH_OATH_DISPLAYED_EID) {
+      assertCurrent();
+      const display = page.frameLocator(UCPATH_OATH_RECIPES.frame).locator(UCPATH_OATH_RECIPES.displayedEid);
+      if (await display.count() !== 1 || !await display.isVisible()) throw new Error("UCPath Oath Signature requires one displayed employee ID");
+      const eid = EidSchema.parse((await display.innerText()).trim());
+      assertCurrent();
+      return eid;
+    }
     if (id === UCPATH_HIRE_SUBJECT) return hire.readHireSubject();
     if (id === UCPATH_PAYPATH_DISPLAYED_NAME) return paypath.readPayPathSubject();
     if (id === UCPATH_CONTACT_DISPLAYED_NAME) {

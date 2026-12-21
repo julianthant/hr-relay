@@ -56,3 +56,17 @@ it("records write-free preview runs as real headless runs and leaves notificatio
   expect(separations.filter(row => row.write === undefined).every(row => row.run.envelope.dryRun === true)).toBe(true);
   expect(preview.runs.every(row => row.run.envelope.browserMode === "headless" && row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
 });
+
+it("plans an Oath Upload PDF preview without a ticket write or an approved signer", () => {
+  const modules = WORKFLOW_MODULES.filter(({ descriptor }) => descriptor.id === "oath-upload");
+  expect(modules).toHaveLength(1);
+  const preview = previewSeedPlan(demoPlan(planCopySeed({ ...seed, modules, inputFor: demoRunInput })));
+  expect(preview.runs.length).toBeGreaterThan(0);
+  expect(preview.readOnlyWorkflows).not.toContain("oath-upload");
+  for (const { run, write } of preview.runs) {
+    expect(run.envelope.dryRun).toBe(true);
+    expect(write).toBeUndefined();
+    expect(run.input.parsed.value).toMatchObject({ fileName: "Oaths.pdf", roster: null, reading: { kind: "subscription" } });
+    expect(run.input.parsed.value).not.toHaveProperty("approval");
+  }
+});

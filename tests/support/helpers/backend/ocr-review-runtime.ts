@@ -54,6 +54,7 @@ export type OcrFixtureStartSteps = Pick<Parameters<ReturnType<typeof canonicalCh
 
 type World = ReturnType<typeof createRunExecutorTestWorld<BoundProfileStorageFixture>>;
 export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" | "skip"; record?: boolean; release?: boolean; pageCount?: number;
+  inquiryReceipt?: import("../../../../src/backend/systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   retainedProducer?: boolean; coordinator?: boolean; fileName?: string; dryRun?: boolean; extractWithOcr?: boolean;
   parent?: WorkflowModule; ocr?: Pick<WorkflowModule, "descriptor"> & Partial<Pick<WorkflowModule, "stores">>; ocrPage?: WorkflowModule;
   startSteps?: OcrFixtureStartSteps;
@@ -217,7 +218,7 @@ export async function prepareReview(world: World, options: ReviewOptions) {
     : (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
   const writeSequencer = reviewSequencer(opened);
   const notes = options.operatorEvidence === true ? createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) : undefined;
-  const canonical = canonicalChildExecution({ ...harness.deps, emitter: { emit: event => {
+  const canonical = canonicalChildExecution({ ...harness.deps, ...(options.inquiryReceipt === undefined ? {} : { inquiryReceipt: options.inquiryReceipt }), emitter: { emit: event => {
     harness.deps.emitter.emit(event);
     options.onSpan?.(event);
   } }, artifacts, ...(writeSequencer === undefined ? {} : { writeSequencer }) }, database, path, { resolve,

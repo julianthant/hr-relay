@@ -1,7 +1,9 @@
+import { inquiryRows } from "./support/inquiry-leaves.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { gateResult, open, population, privateHr as ocrPrivateLeaves, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 import { contactInputLeaves, contactPlannedOutputLeaves, contactSetLeaves, contactProofLeaves } from "./support/contact-leaves.js";
+import { approvedOcrRecordLeaves, approvedOcrReferenceLeaves } from "./support/approved-ocr-leaves.js";
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
@@ -68,17 +70,9 @@ function ocrResultLeaves(scope: EvidenceValueScope): unknown[] {
   return [...ocrReviewCheckpointLeaves(scope, "review."), ...ocrPrivateLeaves(scope, "identities")];
 }
 
-function approvedOcrReferenceLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...ocrPrivateLeaves(scope, `${prefix}snapshotId`, `${prefix}sourceRunId`, `${prefix}digest`), ...open(scope, `${prefix}revision`)];
-}
 function approvedOcrSnapshotLeaves(scope: EvidenceValueScope): unknown[] {
   return [...ocrPrivateLeaves(scope, "snapshot.snapshotId", "snapshot.sourceRunId", "snapshot.reviewDigest", "snapshot.selectedRecordIds", "snapshot.records"),
     ...open(scope, "snapshot.revision", "snapshot.approvedBy", "snapshot.approvedAt")];
-}
-function approvedOcrRecordLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [...ocrPrivateLeaves(scope, `${prefix}recordId`, `${prefix}assertedEid`, `${prefix}fields.answers`, `${prefix}fields.blockingPaths`, `${prefix}fields.answersFingerprint`,
-    `${prefix}provenance.commandId`, `${prefix}provenance.createdAt`, `${prefix}provenance.pages`),
-    ...open(scope, `${prefix}discarded`, `${prefix}provenance.kind`)];
 }
 function i9ReferenceLeaves(scope: EvidenceValueScope): unknown[] {
   return ocrPrivateLeaves(scope, "referenceSources",
@@ -88,6 +82,7 @@ function i9ReferenceLeaves(scope: EvidenceValueScope): unknown[] {
 }
 
 export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
+  ...inquiryRows,
   ...approvedOcrRecordLeaves(taskOutput("ocr/read-approved-record"), "record."),
   ...approvedOcrSnapshotLeaves(taskOutput("ocr/read-approved-snapshot")),
   ...approvedOcrSnapshotLeaves(workflowResult("emergency-contact-read-document")),
@@ -110,6 +105,10 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
     ...open(workflowResult(id), "disposition", "step"), ...contactProofLeaves(workflowResult(id), "proof."),
   ]),
   ...["emergency-contact-member-contact-plan", "emergency-contact-member-reference-check"].flatMap(id => contactPlannedOutputLeaves(workflowResult(id))),
+  ...["oath-upload", "oath-upload-inquiry"].flatMap(id => [
+    ...ocrArtifactLeaves(workflowInput(id), "document."), ...ocrRosterLeaves(workflowInput(id), "roster."),
+    ...open(workflowInput(id), "reading.kind", "rosterChoice"), ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
+  ]),
   ...["emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
     ...ocrArtifactLeaves(workflowInput(id), "document."), ...ocrRosterLeaves(workflowInput(id), "roster."),
     ...open(workflowInput(id), "reading.kind", "onbaseFiling", "extractWithOcr", "rosterChoice"), ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
@@ -120,7 +119,7 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
   ...["emergency-contact", "emergency-contact-members"].flatMap(id => open(workflowResult(id), "state", "reason")),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-people"), "people"),
   ...open(taskOutput("workflow:i9-check-start/read-reference-conflicts"), "needsChoice"),
-  ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
+  ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "oath-upload", "oath-upload-inquiry", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
     ...open(gateResult(id, "worksheet-row-choice"), "decision"), ...ocrPrivateLeaves(gateResult(id, "worksheet-row-choice"), "referenceDigest", "rows"),
   ]),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-requests"), "people", "children"),

@@ -1,3 +1,4 @@
+import { inquiryHold } from "../../runs/start/preflight-scope.js";
 import { readRunCheckpoint, RunContinuationRefusedError, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { GateResultRecord } from "../../../models/workflow/gates.js";
@@ -346,6 +347,9 @@ export function prepareRunPlan(
   state: RunExecutionState,
   problems: string[],
 ) {
+  const { dryRun, parent } = context.envelope;
+  const hold = inquiryHold(context.descriptor, dryRun, context.deps.inquiryReceipt, parent !== undefined);
+  if (hold !== undefined) problems.push(hold);
   const p = planning(context, state, problems);
   for (const [index, node] of context.nodes.entries()) planNode(p, node, index);
   finishPlan(p);

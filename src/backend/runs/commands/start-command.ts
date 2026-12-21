@@ -11,7 +11,7 @@ import { fanOutQueuedRuns, type TargetReference, type VersionChange } from "../l
 import { assertOcrRecoverySnapshotCurrent } from "../lifecycle/ocr-review-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { reviewedRunSettingsCurrent } from "../settings/run-settings.js";
-import { workflowPreflightScope } from "../start/preflight-scope.js";
+import { assertInquiryStart, workflowPreflightScope } from "../start/preflight-scope.js";
 import { requiresOcrForStart, assertOcrStartReady } from "../start/ocr-readiness.js";
 import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
@@ -131,6 +131,7 @@ function readStartPlan(
 ) {
   const { descriptor, plan } = requirePlan(dependencies, repositories, request);
   confirmPlan(request, plan, now);
+  assertInquiryStart(descriptor, plan.dryRun, dependencies.inquiryReceipt);
   if (!reviewedRunSettingsCurrent(repositories, plan)) {
     reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
   }

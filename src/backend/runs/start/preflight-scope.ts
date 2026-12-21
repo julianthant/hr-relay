@@ -1,3 +1,4 @@
+import type { InquiryReceiptReader } from "../../systems/servicenow/driver-declaration.js";
 import { descriptorRuntimeNodes, workflowDelegatedDescriptor, workflowProjections, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { PreflightAdmissionScopeSchema, PreflightAdmissionRefusal, type PreflightAdmissionScope } from "../../../rules/preflight/preflight-admission.js";
 import { RuntimeCapabilitySchema, type RuntimeCapability } from "../../../models/preflight/preflight-contract.js";
@@ -40,5 +41,17 @@ function addRuntimeCapabilities(capabilities: Set<RuntimeCapability>, descriptor
     for (const node of descriptorRuntimeNodes(workflow)) {
       if (node.kind === "child-run") workflows.add(workflowDelegatedDescriptor(workflow, node.target.id));
     }
+  }
+}
+
+export function assertInquiryStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined): void {
+  const hold = inquiryHold(descriptor, dryRun, reader);
+  if (hold !== undefined) throw new PreflightAdmissionRefusal("blocked", hold);
+}
+
+export function inquiryHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined, delegated = false) {
+  const requirement = descriptor.capabilities?.requiresInquiryReceipt;
+  if (!dryRun && reader === undefined && (requirement === "always" || (requirement === "delegated" && delegated))) {
+    return "Oath Upload requires verified ServiceNow attachments. Use a dry run until saved PDF verification is available.";
   }
 }

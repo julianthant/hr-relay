@@ -361,6 +361,8 @@ describe("served start rows", () => {
     "emergency-contact": [["ocr-source-pages", "switch", null], ["read-emergency-contact", "switch", null], ["ocr-group-records", "switch", null],
       ["match-extracted-people", "switch", null], ["ocr-signer-lookups", "switch", null], ["review-extracted-records", "switch", null],
       ["read-existing-contacts", "switch", null], ["fill-emergency-contact", "switch", null], ["file-to-onbase", "switch", null]],
+    "oath-upload": [["read-document", "locked", "approval"], ["members", "locked", null], ["inquiry", "locked", "form-action"]],
+    "oath-signature": [["reference-check", "switch", null], ["crm-witness", "locked", null], ["employment", "locked", null], ["signature-save", "switch", null]],
     "ucpath-check": [["job-row", "locked", null], ["transaction", "locked", null], ["emergency-contacts", "locked", null]],
   };
 

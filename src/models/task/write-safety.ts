@@ -2,7 +2,7 @@ import { z } from "zod";
 import { NegativeSettlementPolicySchema, probeVerdictSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import type { JsonValue } from "../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
-import { TaskIdSchema } from "../../rules/identity/ids.js";
+import { TaskIdSchema, type Fingerprint } from "../../rules/identity/ids.js";
 
 type IsAny<Value> = 0 extends (1 & Value) ? true : false;
 export type CanonicalJsonSchema<Schema extends z.ZodType> =
@@ -74,7 +74,7 @@ export interface WriteSafety<
   Proof extends z.ZodType,
 > {
   readonly completion: CompletionCheck<Output, Proof>;
-  readonly matchesRetainedProof?: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
+  readonly matchesRetainedProof?: (input: z.output<Input>, proof: z.output<Proof>, heldBindingDigest?: Fingerprint) => boolean;
   readonly idempotency: Idempotency<Input>;
 }
 

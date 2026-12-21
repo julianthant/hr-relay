@@ -7,6 +7,8 @@
   "work-study": "served",
   "ocr": "hidden",
   "emergency-contact": "served",
+  "oath-signature": "served",
+  "oath-upload": "served",
   "onbase": "hidden",
   "i9-check-start": "served",
   "crm-doc-download": "hidden"

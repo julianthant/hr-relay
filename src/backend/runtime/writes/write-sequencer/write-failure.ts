@@ -14,7 +14,9 @@ export function requireMatchingProof(
 ): void {
   const matches = commitContract.writeSafety.matchesRetainedProof;
   if (matches === undefined) return;
-  if ((intent !== undefined && intent.taskId !== commitContract.id) || Reflect.apply(matches, undefined, [commitInput, proof]) !== true) {
+  const heldBindingDigest = intent === undefined || intent.status === "observed-present" ? undefined : intent.bindingProofDigest;
+  if ((intent !== undefined && intent.taskId !== commitContract.id)
+    || Reflect.apply(matches, undefined, [commitInput, proof, heldBindingDigest]) !== true) {
     throw new Error(`${commitContract.id} retained proof does not match the current request`);
   }
 }

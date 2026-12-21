@@ -129,7 +129,7 @@ src/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
-│              separations,ucpath-check,work-study}/
+│              oath-signature,oath-upload,separations,ucpath-check,work-study}/
 └── cli.ts
 ```
 
@@ -362,6 +362,14 @@ Its `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the ar
 reference reads live in `backend/workbooks/` and the `workbooks.library` provider; tasks accept
 lookup keys while the native run owner supplies the exact retained library and named version.
 
+`src/workflows/oath-signature/` authenticates direct or approved OCR signers, checks CRM witness
+history and independent UCPath employment, and records one exact Oath Signature date through a
+protected Person Profile Save. The signer input contract and delegated-input builder live in
+`src/models/workflows/oath-signature/input.ts`. Exact identity, dates and witness rules live in
+`src/rules/ucpath/oath-signature.ts`. The browser readers live in
+`src/backend/systems/{crm,ucpath}/driver/oath-operation.ts`; the UCPath profile and selector recipes
+live in the adjacent oath files.
+
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare
 Save transaction; the plan rule lives in `src/rules/work-study/plan.ts` and the duplicate and receipt verdict over
@@ -398,13 +406,16 @@ OCR Page and form-specific identity lookups to Person Lookup or I-9 Lookup. Only
 neither has a public start surface. Their retained proofs live at `ocr/steps/source-pages/step.ts`
 and `ocr-page/steps/read-page/step.ts` and enter `STEP_PROOF_MODULES` through their registrations.
 
-`src/workflows/ocr/steps/source-pages/source-pages-approved.ts` implements `buildApprovedOcrRecords`.
-The step re-exports the builder. It awaits one OCR child, retrieves the authenticated snapshot
+`src/workflow-kit/approved-ocr-records.ts` implements `buildApprovedOcrRecords`.
+It awaits one OCR child, retrieves the authenticated snapshot
 and delegates to members in order. Target, selection
 policy and member mapping belong to each consuming workflow. `src/workflows/emergency-contact/`
 uses it for the PDF operation; `src/workflows/emergency-contact-member/` authenticates the approved
 OCR record and native child lineage before contact acquisition, then owns one employee's contact
 plan and transaction. Both retain step proofs and schema-owned results.
+`src/workflows/oath-upload/` uses the same graph to send every approved record to Oath Signature.
+`src/backend/systems/servicenow/` prepares the inquiry only after signer verification.
+Live attachment and submission require independent saved attachment proof and remain disabled.
 The local `ocr.approved-snapshot` and `ocr.review` capabilities are issued by
 `worker/run-resources.ts`; they have no endpoint or configurable provider.
 
