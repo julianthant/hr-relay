@@ -51,9 +51,8 @@ async function closeReenrolment({ sessions, profileRuntime }: ProfileContext, ac
   profileRuntime.storage.assertCurrent(active.token);
 }
 
-async function drainSelection(ctx: ProfileContext, active: Selection, attempt: AccountDeletionAttempt) {
+function revokeSelection(ctx: ProfileContext, active: Selection, attempt: AccountDeletionAttempt) {
   const { sessions, profileRuntime, clock } = ctx;
-  await active.runtime.drainForLogout();
   const result = profileRuntime.storage.settlement.beginErasure(active.token, { at: clock.now().toISOString(), attempt });
   if (result.state !== "cancelling" || result.operationId !== attempt.operationId) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", {
     busyCounts: result.state === "signed-out" ? undefined : result.busyCounts,
@@ -73,14 +72,17 @@ export function eraseHandler(ctx: ProfileContext) {
     const deletion = DeleteProfileAccountRequestSchema.parse(await c.req.json());
     const active = checkErasure(ctx, c.req.raw);
     checkDeletion(active, deletion);
+    refuseDeletion(() => assertMaintenanceCustodyAvailable("account-deletion"));
+    refuseDeletion(() => machine.machine.assertProfileAccountDeletionArchiveClear(active.profileId, active.epoch));
     let attempt: AccountDeletionAttempt | undefined;
     sessions.transitioning = true;
     try {
-      refuseDeletion(() => assertMaintenanceCustodyAvailable("account-deletion"));
       await closeReenrolment(ctx, active);
+      await active.runtime.drainForLogout();
+      if (sessions.selection !== active) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       attempt = refuseDeletion(() => machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch));
       sessions.completedDraft = undefined;
-      await drainSelection(ctx, active, attempt);
+      revokeSelection(ctx, active, attempt);
       const operation = sessions.pending;
       if (operation === undefined) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
       await operation.runtime.detach();

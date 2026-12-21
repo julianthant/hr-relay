@@ -14,6 +14,7 @@ export const stoppedMaintenanceRestores = new WeakMap<InstallationLease, Offline
 type SignUpFields = Omit<SignUpOperation, "operationId" | "profileId" | "commandId" | "writeId" | "schemaVersion" | "kind" | "phase" | "onboarding" | "credentials">;
 
 export interface AdmissionMachine {
+  assertProfileAccountDeletionArchiveClear: InstallationLease["assertProfileAccountDeletionArchiveClear"];
   prepareProfileAccountDeletion: InstallationLease["prepareProfileAccountDeletion"];
   deleteProfileAccount: InstallationLease["deleteProfileAccount"];
   abortUnpublishedProfile(operation: SignUpOperation, head?: Parameters<InstallationLease["abortUnpublishedProfile"]>[1]): boolean;
@@ -40,6 +41,10 @@ export interface AdmissionMachine {
 export function createMachine(self: RuntimeAdmission): AdmissionMachine {
   const lease = () => installationLease(self);
   const machine: AdmissionMachine = {
+    assertProfileAccountDeletionArchiveClear: (profileId, epoch) => {
+      assertMachineRuntime(self);
+      lease().assertProfileAccountDeletionArchiveClear(profileId, epoch);
+    },
     prepareProfileAccountDeletion: (profileId, epoch) => {
       assertMachineRuntime(self);
       return lease().prepareProfileAccountDeletion(profileId, epoch);

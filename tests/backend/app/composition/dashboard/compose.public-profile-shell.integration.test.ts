@@ -13,6 +13,7 @@ import * as httpServer from "../../../../../src/backend/transports/http/http-ser
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../../src/backend/storage/source-closure.js";
 import * as profileStorage from "../../../../../src/backend/app/composition/profile-runtime.js";
 import * as storageCompose from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { AccountDeletionIntentSchema } from "../../../../../src/backend/storage/maintenance/account-deletion.js";
 import { openDashboardLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import * as debugEvents from "../../../../../src/backend/logs/debug-events.js";
 
@@ -378,6 +379,7 @@ it("rejects foreign browser captures and rotates the session on restart with an 
 
 it("drains two subscribed tabs before revocation and refuses subscription reconnects during and after logout", async () => {
   const f = await fixture(undefined, "shared"), drained = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const control = join(f.root, ".tracker", "control"), journal = join(control, "account-deletion.json");
   const composeProfile = (await vi.importActual<typeof profileStorage>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
   let context: ReturnType<ReturnType<typeof composeProfile>["storage"]["selectedContext"]> | undefined;
   let committedSettlements: number | undefined;
@@ -393,7 +395,14 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
           committedSettlements = reader.page({ after: 0, limit: 500 }).filter(({ payload }) =>
             payload.kind === "debug" && payload.event.category === "sse" && payload.event.phase === "settled").length;
         } finally { reader.close(); }
-        return profile.storage.settlement.beginErasure(token, request);
+        const intent = AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(journal, "utf8")));
+        assert.equal(intent.operationId, request.attempt?.operationId);
+        assert.equal(intent.profileId, profileBinding.profileId);
+        assert.equal(intent.confirmedEpoch, f.machine.readProfileRegistry().sessionGeneration);
+        const result = profile.storage.settlement.beginErasure(token, request);
+        assert.equal(result.state, "cancelling");
+        mkdirSync(join(control, "profile-control-upgrades", `${randomUUID()}.${profileBinding.profileId}.authority`), { recursive: true, mode: 0o700 });
+        return result;
       } },
     } };
   });
@@ -436,10 +445,10 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
       const reader = response.body?.getReader(); assert.ok(reader); readers.push(reader);
       assert.equal((await reader.read()).done, false);
     }
-    mkdirSync(join(f.root, ".tracker", "control", "profile-control-upgrades", `${randomUUID()}.${profileBinding.profileId}.authority`), { recursive: true, mode: 0o700 });
     logout = fetch(`${base}/api/v1/profile/delete-account`, { method: "POST", headers: { "x-relay-session": credential, origin: base, "content-type": "application/json" },
       body: JSON.stringify({ confirmed: true, expectedProfileId: profileBinding.profileId, expectedEpoch: epoch }) });
-    await drained.promise;
+    await Promise.race([drained.promise, logout.then(response => { throw new Error(`erase returned before the SSE drain barrier: ${response.status}`); })]);
+    assert.equal(existsSync(journal), false);
     assert.deepEqual(finalDiagnostics, [epoch, epoch]);
     assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch);
     const reconnect = await subscribe(); assert.equal(reconnect.status, 401);
@@ -448,6 +457,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
     const result = await logout;
     assert.equal(result.status, 409);
     assert.deepEqual(await result.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+    assert.equal(AccountDeletionIntentSchema.parse(JSON.parse(readFileSync(journal, "utf8"))).confirmedEpoch, epoch);
     const replay = await fetch(`${base}/api/v1/profile/delete-account`, { method: "POST", headers: { "x-relay-session": credential, origin: base, "content-type": "application/json" },
       body: JSON.stringify({ confirmed: true, expectedProfileId: profileBinding.profileId, expectedEpoch: epoch }) });
     assert.equal(replay.status, 409);

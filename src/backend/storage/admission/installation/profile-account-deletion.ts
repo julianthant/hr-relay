@@ -136,6 +136,14 @@ function deleteProfileAccount({ control, resolvedLocator: locator, assertHeld, m
   }); } finally { restore.release(); }
 }
 
+function assertProfileAccountDeletionArchiveClear({ control, resolvedLocator, assertHeld, assertCurrentLocator, readRegistry }: DeletionPorts,
+  profileId: string, confirmedEpoch: number): void {
+  assertHeld();
+  assertCurrentLocator();
+  assertConfirmation(readRegistry(false), profileId, confirmedEpoch);
+  assertAccountDeletionRetainedBackups(control, resolvedLocator, profileId);
+}
+
 function prepareProfileAccountDeletion({ control, resolvedLocator: locator, assertHeld, assertCurrentLocator, mutate, readRegistry }: DeletionPorts,
   profileId: string, confirmedEpoch: number): AccountDeletionAttempt {
   assertHeld();
@@ -144,6 +152,7 @@ function prepareProfileAccountDeletion({ control, resolvedLocator: locator, asse
     held.assertHeld();
     assertCurrentLocator();
     assertConfirmation(readRegistry(false), profileId, confirmedEpoch);
+    assertAccountDeletionRetainedBackups(control, locator, profileId);
     return startAccountDeletionIntent(join(control, "account-deletion.json"), { installationId: locator.installationId, profileId, confirmedEpoch },
       () => {
         held.assertHeld();
@@ -154,6 +163,7 @@ function prepareProfileAccountDeletion({ control, resolvedLocator: locator, asse
 
 export function createProfileAccountDeletion(ports: DeletionPorts) {
   return {
+    assertProfileAccountDeletionArchiveClear: assertProfileAccountDeletionArchiveClear.bind(null, ports),
     prepareProfileAccountDeletion: prepareProfileAccountDeletion.bind(null, ports),
     deleteProfileAccount: deleteProfileAccount.bind(null, ports),
   };

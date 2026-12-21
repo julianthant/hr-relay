@@ -174,7 +174,7 @@ function acquireCustody({ control, workspace, mode, lifetime, options }: LeaseIn
 export type LeaseCustody = ReturnType<typeof acquireCustody>;
 function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput, custody: LeaseCustody,
   { registryReads, registryPublication, readStartupRegistry, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
-    abortUnpublishedProfile, prepareProfileAccountDeletion, deleteProfileAccount, logout, publishRegistration }: ReturnType<typeof prepareLeaseMethods>): InstallationLease {
+    abortUnpublishedProfile, assertProfileAccountDeletionArchiveClear, prepareProfileAccountDeletion, deleteProfileAccount, logout, publishRegistration }: ReturnType<typeof prepareLeaseMethods>): InstallationLease {
   const { resolvedLocator: locator, publicLocator, assertHeld, retainSourceClosure } = custody;
   return Object.freeze({
     retainSourceClosure,
@@ -189,7 +189,7 @@ function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput,
     ...createFlatStartClean({ control, workspace, resolvedLocator: locator, assertHeld, readRegistry, assertStoppedMachineMaintenance, mutate,
       convertLogin: (lease, restore) => convertStoppedLogin({ control, workspace, locator }, () => assertLoginUpgradeCustody(control, { lease, restore })),
       locatorCurrent: () => equalLocator(readLocator(control, workspace), locator) }),
-    ...registryReads, prepareProfileAccountDeletion,
+    ...registryReads, assertProfileAccountDeletionArchiveClear, prepareProfileAccountDeletion,
     reclassifyIncompleteProfile(profile: RuntimeAdmission) { reclassifyDraft(profile, this); },
     resumeIncompleteProfileDraft(profileId: string, restore: OfflineMaintenanceOperation): boolean {
       return resumeIncompleteProfileDraft(profileId, () => assertStoppedMachineMaintenance(this, restore));
