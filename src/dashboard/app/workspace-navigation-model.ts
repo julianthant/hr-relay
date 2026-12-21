@@ -28,7 +28,7 @@ export function useWorkspaceLaunch({ route, setRoute }: WorkspaceNavigationInput
 }
 
 export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeHistory }: WorkspaceNavigationInput, { day, served }: WorkspaceDay) {
-  const { leaveSettings, onSettingsExitGuardChange } = useDashboardNavigation({ route, onPopstateRef, nativeHistory });
+  const { leaveSettings, onSettingsExitGuardChange, popstateRevision } = useDashboardNavigation({ route, onPopstateRef, nativeHistory });
   const openRunAt = useCallback((runId: string, partitionDay: string, section = "logs") => {
     leaveSettings(() => setRoute(current => {
       const next = routeForCrossDateSearchResult(current, { runId, partitionDay });
@@ -48,5 +48,5 @@ export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeH
     setRoute(current => ({ ...routeWithoutTakeovers(current), archiveBrowse: current.archiveBrowse, archiveBrowseInvalid: current.archiveBrowseInvalid,
       settingsFrom: current.settingsFrom, settings: section, settingsTarget }));
   }, [setRoute]);
-  return { leaveSettings, onSettingsExitGuardChange, openRunAt, selectRun, openQueueMember, openSettings };
+  return { leaveSettings, onSettingsExitGuardChange, popstateRevision, openRunAt, selectRun, openQueueMember, openSettings };
 }

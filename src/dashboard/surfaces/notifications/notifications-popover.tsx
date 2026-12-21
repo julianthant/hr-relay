@@ -1,5 +1,5 @@
 import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -7,6 +7,7 @@ import { useDashboardReadOnlyReason } from "../../state/client-context-model.js"
 import { useServedView } from "../../state/served-clock.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
 import { itemClearable, itemSweepable, notificationAge, notificationLead, type NotificationControl, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
+import type { NotificationOpenError } from "./notification-rail-model.js";
 import "./notifications-popover.css";
 
 type RowHandlers = Readonly<{ onOpen: (item: NotificationItem) => void; onControl: (id: string, control: NotificationControl) => void; onClear: (id: string) => void; canAct: (id: string) => boolean; canClear: (id: string) => boolean }>;
@@ -107,8 +108,8 @@ function rowAfterClear(move: FocusMove, scroll: HTMLDivElement | null): HTMLElem
 type NotificationsView = Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; show: NotificationsShow; onShow: (show: NotificationsShow) => void }>;
 type NotificationsActions = RowHandlers & Readonly<{ onReadAll: () => void; onClearAll: () => void }>;
 
-export function NotificationsPopover({ state, view: { open, onOpenChange, show, onShow }, actions: { onReadAll, onClearAll, onClear, ...handlers }, notice = "" }: Readonly<{
-  state: NotificationsState; view: NotificationsView; actions: NotificationsActions; notice?: string;
+export function NotificationsPopover({ state, view: { open, onOpenChange, show, onShow }, actions: { onReadAll, onClearAll, onClear, ...handlers }, notice = "", openError }: Readonly<{
+  state: NotificationsState; view: NotificationsView; actions: NotificationsActions; notice?: string; openError?: NotificationOpenError | undefined;
 }>) {
   const reason = useDashboardReadOnlyReason();
   const all = state.state === "ready" ? state.items : [];
@@ -116,8 +117,12 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
   const items = show === "unread" ? all.filter(item => !item.read) : all;
   const clearable = items.filter(item => itemSweepable(item) && handlers.canClear(item.id));
   const headRef = useRef<HTMLElement>(null), scrollRef = useRef<HTMLDivElement>(null);
+  const focusedRow = useRef<HTMLElement | null>(null);
   const [moveFocus, setMoveFocus] = useState<FocusMove>();
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (focusedRow.current !== null && !focusedRow.current.isConnected && document.activeElement === document.body) {
+      headRef.current?.focus();
+    }
     if (moveFocus === undefined || items.some(item => moveFocus.cleared.includes(item.id))) return;
     (rowAfterClear(moveFocus, scrollRef.current) ?? headRef.current)?.focus();
     setMoveFocus(undefined);
@@ -146,11 +151,14 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
           }} disabled={reason !== undefined || clearable.length === 0} />
         </span>
       </header>
-      <div ref={scrollRef} className="notice-popover-scroll">
+      <div ref={scrollRef} className="notice-popover-scroll" onFocusCapture={event => {
+        if (event.target instanceof HTMLElement) focusedRow.current = event.target;
+      }}>
         <NoticeList state={state} all={all} items={items} show={show} handlers={rowHandlers} />
       </div>
       {reason !== undefined && <p role="status" className="notice-status">{reason}</p>}
       {notice !== "" && <p role="status" className="notice-status">{notice}</p>}
+      <p role="status" className={openError === undefined ? "sr-only" : "notice-status"}>{openError !== undefined && <span key={openError.revision}>{openError.message}</span>}</p>
     </PopoverContent>
   </Popover>;
 }

@@ -142,11 +142,41 @@ it("marks a deleted run on its own item, opens nothing and leaves it unread", as
   h.refuseTarget();
   const item = h.value.state.state === "ready" ? h.value.state.items[0] : undefined; assert(item);
   assert.equal(item.gone, undefined);
-  await act(async () => { h.value.open(item, () => assert.fail("must not navigate"), () => assert.fail("must not open"), () => assert.fail("a deleted run is item state, not a refusal")); await new Promise(resolve => setTimeout(resolve, 0)); });
+  await act(async () => {
+    h.value.open(item, { navigate: () => assert.fail("must not navigate"), opened: () => assert.fail("must not open"),
+      refused: () => assert.fail("a deleted run is item state, not a refusal"), current: () => true, ignored: () => {} });
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
   assert(h.value.state.state === "ready");
   assert.deepEqual(h.value.state.items.map(entry => [entry.id, entry.gone, entry.read]), [[item.id, true, false]]);
   assert.equal(h.commands.length, 0);
 });
+
+it("revokes the provider navigation callback when the canonical target changes", async () => {
+  const h = await harness();
+  const pending: { current: () => boolean; complete: () => void }[] = [];
+  await act(async () => {
+    h.value.open(firstItem(h.value), {
+      navigate: (_target, complete, _refused, attempt) => {
+        pending.push({ current: attempt.current, complete });
+      },
+      opened: () => assert.fail("the obsolete notification must not open"),
+      refused: message => assert.fail(message),
+      current: () => true,
+      ignored: () => {},
+    });
+  });
+  assert.equal(pending.length, 1);
+  const [{ current, complete }] = pending;
+  assert.equal(current(), true);
+  h.setRows([row("gate-opened")]);
+  await h.render();
+  assert.equal(firstItem(h.value).id, id);
+  assert.equal(current(), false);
+  await act(async () => complete());
+  assert.deepEqual(h.commands, []);
+});
+
 it("checks the carried target of a published notice that has no source policy and says so when it is refused", async () => {
   const h = await harness(); const bare = row("run-failed", { title: "Run failed", context: { state: "unavailable" }, sourceEvent: { state: "unavailable" } });
   assert.equal(notificationPolicy(bare), undefined);
@@ -219,7 +249,7 @@ it("shows a first status that could not be read with the day's rows, controls of
   await act(async () => {
     assert.equal(await h.value.control(id, "read"), false);
     await h.value.readAll();
-    h.value.open(firstItem(h.value), () => { opened = true; }, () => {}, () => {});
+    h.value.open(firstItem(h.value), { navigate: () => { opened = true; }, opened: () => {}, refused: () => {}, current: () => true, ignored: () => {} });
     await tick();
   });
   assert.equal(h.commands.length, 0); assert.equal(opened, false); assert.deepEqual(h.requests, []);

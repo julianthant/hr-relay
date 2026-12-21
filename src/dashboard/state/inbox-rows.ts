@@ -2,6 +2,7 @@ import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js
 import type { NotificationWire } from "../../models/dashboard/notification-wire.js";
 import { ERROR_CATALOG, createErrorCatalogFailure, formatErrorCatalogFailure, shortFailureText } from "../../models/failures/error-catalog.js";
 import type { NotificationTarget } from "../../models/notifications/notification-target.js";
+import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { NotificationTriggerEvent } from "../../rules/notifications/notification-triggers.js";
 import { notificationAge, type NotificationItem, type NotificationsState } from "../surfaces/notifications/notifications-view-model.js";
 import { storageNoticeDetail } from "./storage-notice-text.js";
@@ -120,9 +121,13 @@ function notificationOrigin(row: ListedRow, urgent: boolean): Pick<NotificationI
   return row.link?.kind === "storage" ? { kind: "storage", priority: urgent, action: "" } : { kind: "run", priority: urgent, action: "Open log" };
 }
 
+export const noticeTargetKey = (row: ListedRow) =>
+  canonicalJsonStringify([row.actorId, row.kind, row.readOnlyHistory === true, row.link ?? null]);
+
 export function notificationItem(row: ListedRow, nowIso: string): NotificationItem {
   const tone = notificationPolicy(row)?.tone ?? SEVERITY_TONE[row.severity] ?? "info";
-  return { id: row.notificationId, title: row.title, tone, ...notificationOrigin(row, tone === "danger" || tone === "warning"), ...notificationContext(row),
+  return { id: row.notificationId, targetKey: noticeTargetKey(row), title: row.title, tone,
+    ...notificationOrigin(row, tone === "danger" || tone === "warning"), ...notificationContext(row),
     detail: notificationDetail(row) ?? "",
     ...(row.kind === "notification" && row.count > 1 ? { count: row.count } : {}),
     age: notificationAge(row.occurredAt, nowIso), at: row.occurredAt,
