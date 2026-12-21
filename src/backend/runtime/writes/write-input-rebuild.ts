@@ -83,7 +83,10 @@ export function rebuildCommitInput(
   { run, intent, arm = "recovery-probe" }: { run: RunRecord, intent: WriteIntentRecord, arm?: WriteResolutionArm }
 ): unknown {
   try {
-    const commitInput = rebuildCommitInputWithoutFence(repositories, descriptor, node, run);
+    if (intent.status === "attempting" && !sameContractAndBuild(descriptor, run)) {
+      throw new WriteCommitInputRebuildError("schema-failure", "attempting-write-descriptor-or-build-moved");
+    }
+    const commitInput = rebuildCommitInputWithoutFence(repositories, descriptor, node, { run, fencedAt: intent.status === "attempting" ? intent.fencedAt : undefined });
     const policy = node.commit.uses.writeSafety.idempotency;
     const deriveKey = (rule: typeof policy.key) =>
       IdempotencyKeySchema.parse(Reflect.apply(rule, undefined, [commitInput]));
@@ -114,12 +117,12 @@ function rebuildCommitInputWithoutFence(
   repositories: WriteBindingRepositories,
   descriptor: AnyWorkflowDescriptor,
   node: TransactionRuntimeNode,
-  run: RunRecord,
+  { run, fencedAt }: { run: RunRecord; fencedAt: string | undefined },
 ): unknown {
   const input = JsonValueSchema.parse(descriptor.canonicalInput.parse(run.input.parsed.value));
   const nodesById = new Map(descriptorRuntimeNodes(descriptor).map(candidate => [String(candidate.id), candidate]));
 
-  const context = { repositories, descriptor, node, run, nodesById, input };
+  const context = { repositories, descriptor, node, run, nodesById, input, fencedAt };
   const outputs: Record<string, JsonValue> = {};
   for (const dependency of node.dependsOn) {
     const value = dependencyOutput(context, String(dependency), false);
@@ -137,6 +140,7 @@ interface RebuildContext {
   run: RunRecord;
   nodesById: ReadonlyMap<string, RuntimeFlowNode>;
   input: JsonValue;
+  fencedAt: string | undefined;
 }
 
 function conditionHolds(context: RebuildContext, when: NodeCondition): boolean {
@@ -160,6 +164,7 @@ function dependencyOutput(context: RebuildContext, id: string, conditionSource: 
     if (orderOnlyOmission(descriptor.stepOmissions, run.envelope.stepOmissions, String(node.id), id)) return undefined;
     const checkpoint = readRunCheckpoint(repositories, run.envelope, id, true);
     if (checkpoint === undefined) throw new WriteCommitInputRebuildError("missing-evidence", `transaction-checkpoint:${id}`);
+    requirePreFenceEvidence(context, checkpoint.writtenAt);
     const loaded = loadCheckpoint(checkpoint, {
       descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint,
       implFingerprint: taskImplFingerprint(dependency.commit.uses), outputSchemaHash: deriveSchemaHash(TransactionOutcomeSchema, "output"),
@@ -181,7 +186,8 @@ function taskOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
     if (conditionSource && dependency.when !== undefined && !conditionHolds(context, dependency.when)) return undefined;
     throw new WriteCommitInputRebuildError("missing-evidence", `task-checkpoint:${id}`);
   }
-  if (!conditionSource) return JsonValueSchema.parse(checkpoint.output.value);
+  requirePreFenceEvidence(context, checkpoint.writtenAt);
+  if (!conditionSource && context.fencedAt === undefined) return JsonValueSchema.parse(checkpoint.output.value);
   const loaded = loadCheckpoint(checkpoint, {
     descriptorVersion: PositiveIntSchema.parse(descriptor.version), contractFingerprint: descriptor.contractFingerprint,
     implFingerprint: taskImplFingerprint(dependency.uses), outputSchemaHash: deriveSchemaHash(dependency.uses.output, "output"),
@@ -197,7 +203,8 @@ function gateOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
     ? readContinuationGate(repositories, run.envelope, id)
     : repositories.gateResults.get(`${run.envelope.runId}:${id}`);
   if (stored !== undefined) {
-    if (conditionSource && (stored.nodeId !== dependency.id || stored.result.schemaHash !== deriveSchemaHash(dependency.result, "output"))) {
+    requirePreFenceEvidence(context, stored.resolvedAt);
+    if ((conditionSource || context.fencedAt !== undefined) && (stored.nodeId !== dependency.id || stored.result.schemaHash !== deriveSchemaHash(dependency.result, "output"))) {
       throw new WriteCommitInputRebuildError("schema-failure", `condition-gate:${id}`);
     }
     return JsonValueSchema.parse(dependency.result.parse(stored.result.value));
@@ -206,4 +213,10 @@ function gateOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
   if (dependency.resolvedBy === "operator" && dependency.when !== undefined && originalGraph
     && !conditionHolds(context, dependency.when)) return undefined;
   throw new WriteCommitInputRebuildError("missing-evidence", `gate-result:${id}`);
+}
+
+function requirePreFenceEvidence(context: RebuildContext, writtenAt: string) {
+  if (context.fencedAt !== undefined && Date.parse(writtenAt) > Date.parse(context.fencedAt)) {
+    throw new WriteCommitInputRebuildError("missing-evidence", "dependency-postdates-original-fence");
+  }
 }

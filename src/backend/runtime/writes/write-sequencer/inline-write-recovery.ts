@@ -1,18 +1,21 @@
+import { runClaim } from "../../../../models/run/record.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
 import { IsoInstantSchema, type ActorId, type IsoInstant } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
-import { JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
+import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
 import { isFreshParkedWriteAbsence } from "../../../../rules/write-safety/parked-resolution.js";
-import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { deriveWriteBindingProofDigest, type WriteAttemptRecord, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
 import { currentBuildId } from "../../build-id.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { flushSettlementDiagnostics } from "../../execution/settlement-diagnostics.js";
 import { isFreshOccurrenceProof } from "../../gates/repeat-proof.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
-import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
+import { rebuildCommitInput } from "../write-resolution-binding.js";
+import { proofFromPresentProbe, type createTransactionProbe } from "./transaction-probe.js";
 import { authorityExceptionDetail, authorityReason, PostFenceWriteFailure } from "./write-failure.js";
 import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
@@ -58,8 +61,7 @@ async function settlePresent(
   let proofValue: JsonValue;
   let outputValue: JsonValue;
   try {
-    const proofRaw: unknown = Reflect.apply(completion.proofFromPresentProbe, undefined, [verdict]);
-    const proof = parseMatchingProof(input, proofRaw, intent);
+    const proof = proofFromPresentProbe(input, verdict, intent);
     const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
     proofValue = JsonValueSchema.parse(proof);
     outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
@@ -142,18 +144,73 @@ function parkUncertainRead(
   return settlement.parkAfterFence({ context, failure });
 }
 
-export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoveryServices, input: InlineRecoveryInput) {
+function requireReadOwner(repositories: RecoveryDeps["authority"]["authority"], { context }: InlineRecoveryInput) {
+  context.signal.throwIfAborted();
+  const run = repositories.runs.get(context.run.envelope.runId);
+  const held = run === undefined ? undefined : runClaim(run);
+  if (run?.lifecycle.state !== "running" || held?.workerId !== context.claim.workerId
+    || held.claimGeneration !== context.claim.claimGeneration) {
+    throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
+  }
+  if (run.cancelRequested === true) throw new Error("write-recovery-read-cancelled");
+  return run;
+}
+
+function bindAttemptingRead(
+  repositories: RecoveryDeps["authority"]["authority"], input: InlineRecoveryInput, run: WriteSequencerContext["run"],
+) {
+  const { context, commitContract, intent } = input;
+  const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
+  const binding = intent.bindingProof;
+  if (intent.taskId !== commitContract.id
+    || binding.afterPrepareSpanPath !== `${run.envelope.traceId}/${context.node.id}/prepare`
+    || binding.taskId !== intent.taskId || binding.runId !== intent.runId || binding.attempt !== intent.runAttempt
+    || !matchesOriginalAttempt(intent, attempt)) {
+    throw new Error("write-recovery-original-attempt-mismatch");
+  }
+  const retained = rebuildCommitInput(repositories, context.descriptor, context.node, { run, intent });
+  if (canonicalJsonStringify(retained) !== canonicalJsonStringify(input.commitInput)) {
+    throw new Error("write-recovery-original-input-mismatch");
+  }
+  return retained;
+}
+
+function matchesOriginalAttempt(intent: OwnIntent, attempt: WriteAttemptRecord | undefined) {
+  const { bindingProof, bindingProofDigest } = intent;
+  return attempt?.outcome.state === "attempting" && attempt.writeAttemptId === intent.currentAttemptId
+    && attempt.writeIntentId === intent.writeIntentId
+    && attempt.runId === intent.runId && attempt.runAttempt === intent.runAttempt && attempt.generation === intent.generation
+    && attempt.fencedAt === intent.fencedAt && attempt.leaseId === bindingProof.leaseId
+    && attempt.bindingProofDigest === bindingProofDigest
+    && deriveWriteBindingProofDigest(attempt.bindingProof) === bindingProofDigest
+    && deriveWriteBindingProofDigest(bindingProof) === bindingProofDigest;
+}
+
+async function readOriginalAttempt(
+  repositories: RecoveryDeps["authority"]["authority"], probe: RecoveryServices["probe"], input: InlineRecoveryInput,
+) {
   const { context, commitContract, commitInput, intent, recheckKeyDigest, absenceOperator } = input;
+  const recheck = intent.status === "parked" ? intent.recheck : undefined;
+  if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
+  const run = requireReadOwner(repositories, input);
+  const boundInput = intent.status === "attempting" ? bindAttemptingRead(repositories, input, run) : commitInput;
+  const verdict = await probe.runLiveProbe({ context, commitContract, commitInput: boundInput,
+    ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });
+  requireReadOwner(repositories, input);
+  return verdict;
+}
+
+export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoveryServices, input: InlineRecoveryInput) {
+  const { context, commitContract, intent, absenceOperator } = input;
   const { settlement } = services;
   const recheck = intent.status === "parked" ? intent.recheck : undefined;
   let verdict: RuntimeProbeVerdict;
   let probeCompletedAt: number;
   try {
-    if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
-    verdict = await services.probe.runLiveProbe({ context, commitContract, commitInput,
-      ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });
+    verdict = await readOriginalAttempt(deps.authority.authority, services.probe, input);
     probeCompletedAt = deps.clock.monotonicMs();
   } catch (error) {
+    rethrowIfOwnerLost(error);
     const failure = new PostFenceWriteFailure({
       writeIntentId: intent.writeIntentId,
       generation: intent.generation,

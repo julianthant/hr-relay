@@ -61,7 +61,15 @@ The completion union contains three kinds:
 
 A throwing, ambiguous, or unknown pre-write probe raises `WriteSafetyAuthorityError`. `run-walk-transaction.ts` passes that error to node failure settlement, which terminalizes the run as failed. It does not create a parked write or an intent for an unfenced transaction. Post-fence uncertainty instead uses the parked-write protocol below.
 
-A positive probe is not trusted without parsing. The sequencer parses both the declared proof and the full output reconstructed from it. An existing `committed` or `observed-present` intent also requires valid stored schema identities and proof before reuse.
+A positive probe must parse against the declared proof schema and reconstruct valid commit output.
+An existing `committed` or `observed-present` intent also requires valid stored schema identities
+and proof before reuse. A contract can declare `writeSafety.currentPresence` to require its
+registered idempotency reader on every reuse or when reusing prior-run evidence. The latter scope
+also checks `observed-present` intents, which have no original write run. The contract compares
+the typed retained and current proofs. The read can confirm current presence while the original
+proof and receipt remain the historical record. Emergency Contact compares employee and contact
+effect identity. I-9 compares the full proof. A missing, unreadable, ambiguous or conflicting
+result refuses reuse before downstream work.
 
 When a one-time key omits requested details, declare `writeSafety.matchesRetainedProof(input, proof)`
 and set `idempotency.repeat` to `"forbidden"`. The task must confirm that the parsed proof covers
@@ -295,7 +303,14 @@ matches a complete digit token, so an ordinary longer identifier containing the 
 
 Controller crash reconciliation parks unfinished `attempting` intents for operator action before ordinary queue admission. [Execution and sessions](execution-and-sessions.md) describes that scheduling boundary.
 
-Inline same-owner recovery accepts valid positive proof but parks negative uncertainty. Parked-write checks retain read evidence without granting retry or settlement; typed operator resolution controls the held generation.
+Inline recovery of an attempting intent requires a current running claim and the original node, attempt and
+binding proof. It rebuilds the checker input from retained run evidence, refuses dependency
+evidence dated after the fence, and compares the result with the bound input before reading.
+A changed key on the same unresolved node refuses before staging. A single positive matching
+result can settle the original attempt while the claim is still current. Negative or inconclusive
+reads park it. Once the write has parked, the typed operator path controls further checks and
+retry decisions. A disconnected or possibly landed write callback does not itself authorize a
+new session or another read.
 
 Worker Remove and Retry control a worker process and its browser custody. Neither command supplies
 resolution evidence for a write. The parked-write commands retain that authority.
