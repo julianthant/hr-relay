@@ -174,7 +174,8 @@ function acquireCustody({ control, workspace, mode, lifetime, options }: LeaseIn
 export type LeaseCustody = ReturnType<typeof acquireCustody>;
 function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput, custody: LeaseCustody,
   { registryReads, registryPublication, readStartupRegistry, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
-    abortUnpublishedProfile, assertProfileAccountDeletionArchiveClear, prepareProfileAccountDeletion, deleteProfileAccount, logout, publishRegistration }: ReturnType<typeof prepareLeaseMethods>): InstallationLease {
+    abortUnpublishedProfile, assertProfileAccountDeletionArchiveClear, prepareProfileAccountDeletion,
+    deleteProfileAccount, logout, publishRegistration }: ReturnType<typeof prepareLeaseMethods>): InstallationLease {
   const { resolvedLocator: locator, publicLocator, assertHeld, retainSourceClosure } = custody;
   return Object.freeze({
     retainSourceClosure,
@@ -245,7 +246,6 @@ export function assertStoppedMachineMaintenance(lease: InstallationLease, restor
   lease.lifetime.assertOfflineMaintenance(restore, workspace);
   if (!equalLocator(readLocator(join(workspace, CONTROL), workspace), lease.locator)) fail("profile-control-upgrade-locator-changed");
 }
-
 export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
   return openStoppedProfileControlUpgrade({ workspacePath, restore, lifetime, heldLease, readLocator,
     readMachineRegistry(control, locator, lease) {

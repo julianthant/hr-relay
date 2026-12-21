@@ -23,7 +23,7 @@ import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { activeCustodyCounts, createProfileRuntimeLogout, custodyHoldsReason, profileResourceCustodyHolds } from "./profile-runtime-logout.js";
 import { createProfileSessionPorts, type ProfileIdleFence } from "./profile-session.js";
 import { openSelectedAuthority, prepareSelectedContext, type OpenedSelectedAuthority, type ProfileStorageDependencies } from "./selected-context-preparation.js";
-import { drainProfileWork } from "./profile-runtime-drain.js";
+import { checkDrainCustody, drainForLogout, drainProfileWork } from "./profile-runtime-drain.js";
 import { captureSelectedProfileStorage, composeSelectedProfileStorage } from "./profile-runtime-storage.js";
 
 export { captureSelectedProfileStorage, composeSelectedProfileStorage };
@@ -148,6 +148,7 @@ type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["logo
   operationId?: string; busy?: ProfileBusyCounts | false; stopped?: Awaited<ReturnType<AuthorityDatabase["logout"]["settlePendingLogout"]>> };
 export type Owned = { commandActivities?: Set<ProfileCommandActivity>; logoutDrain?: LogoutDrain; logout?: LogoutClosure; supervision: Supervision; admission: RuntimeAdmission; credentials: CredentialStore; context?: Context; activity?: ReturnType<typeof composeProfileActivity>;
   inventory?: ReturnType<ProfileRuntimeDependencies["composeProfileClosureInventory"]>; preparation?: Preparation; contextOpening?: Promise<Context>; state: "open" | "closing" | "closed" };
+export type Resources = ReadonlyMap<string, { ordinary?: Owned; settlement?: Pick<Owned, "admission" | "credentials"> }>;
 
 type RuntimeInput = Readonly<{
   admission: RuntimeAdmission; hostFacts: HostConfigFacts; clock: Clock;
@@ -200,8 +201,8 @@ function profileOwners(dependencies: ProfileRuntimeDependencies, input: RuntimeI
     const selected = captureSelectedProfileStorage(machine);
     if (selected.profileId !== available.profileId || selected.epoch !== available.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
   });
-  const logout = createProfileRuntimeLogout({ machine, resources, clock: input.clock, initializeOwners, createActivity, captureSelectedProfileStorage,
-    getSession, assertCurrent });
+  const logout = createProfileRuntimeLogout({ machine, resources, clock: input.clock, initializeOwners, createActivity, getSession,
+    drainForLogout: drainForLogout.bind(null, { machine, resources, initializeOwners, captureSelectedProfileStorage, getSession, assertCurrent }), checkDrainCustody });
   return { machine, resources, initializeOwners, contextFor, selectedEntry, createContext, assertCurrent, logout };
 }
 

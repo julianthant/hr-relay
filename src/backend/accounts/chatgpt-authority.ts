@@ -134,7 +134,8 @@ export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Pr
       assertResourceClosure(ctx); assertCurrent();
       if (commit !== undefined) {
         commit();
-        ctx.rejectedSessionToken = undefined; ctx.planFailureToken = undefined;
+        ctx.rejectedSessionToken = undefined;
+        ctx.planFailureToken = undefined;
       }
       let remoteRevocation: ChatGptSignedOut["remoteRevocation"] = renewable ? "unconfirmed" : "not-needed";
       if (prepared?.kind === "prepared") {

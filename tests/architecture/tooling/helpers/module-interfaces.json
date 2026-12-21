@@ -2242,14 +2242,14 @@
         "src/backend/profiles/profile-runtime-logout.ts",
         "src/backend/profiles/profile-runtime-storage.ts"
       ],
-      "privateImporters": ["src/backend/profiles/profile-runtime.ts", "src/backend/profiles/profile-runtime-logout.ts"],
+      "privateImporters": ["src/backend/profiles/profile-runtime.ts"],
       "frozenImports": []
     },
     {
       "folder": "src/backend/profiles",
       "interfaces": ["src/backend/profiles/profile-runtime.ts"],
       "private": ["src/backend/profiles/logout-activity.ts"],
-      "privateImporters": ["src/backend/profiles/profile-runtime.ts", "src/backend/profiles/profile-runtime-logout.ts", "src/backend/profiles/profile-runtime-drain.ts"],
+      "privateImporters": ["src/backend/profiles/profile-runtime-logout.ts"],
       "frozenImports": []
     },
     {
