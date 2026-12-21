@@ -125,9 +125,9 @@ export function composeDashboardShutdown(input: ShutdownInput): DashboardRuntime
     port: server.port,
     notificationStatus: notificationObserver.status,
     noteWriter,
-    async drainForLogout(): Promise<void> {
-      await profile.runtime.logout.drainForLogout(profile.token);
-      await input.stopLogWriter();
+    async drainForLogout(commit?: () => void): Promise<void> {
+      await profile.runtime.logout.drainForLogout(profile.token, commit === undefined ? undefined : { close: input.stopLogWriter, commit });
+      if (commit === undefined) await input.stopLogWriter();
     },
     async detach(onStopFailure?: (failure: DashboardStopFailure) => void): Promise<void> {
       try { await detach(); }

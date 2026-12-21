@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
+import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import * as profiles from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
@@ -23,6 +24,7 @@ import { createBoundProfileFixture } from "../../../../support/helpers/admission
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 
 vi.mock("../../../../../src/backend/app/composition/profile-runtime.js", { spy: true });
+vi.mock("../../../../../src/backend/accounts/chatgpt-account-service.js", { spy: true });
 
 it("drains an owned claimed worker under its admitted epoch before confirmed erasure revokes it", async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-04T12:00:00.000Z"));
@@ -117,15 +119,26 @@ it("drains an owned claimed worker under its admitted epoch before confirmed era
   if (failures.length > 0) throw new AggregateError(failures, "logout worker proof or owned fixture closure failed");
 });
 
-it("refuses erasure with unresolved work before recording intent and safely reopens the same workspace", async () => {
+it.each(["busy command", "changed custody"] as const)("refuses erasure with %s before disconnect or intent and safely reopens the same workspace", async obstruction => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-04T12:00:00.000Z"));
   const actual = (await vi.importActual<typeof profiles>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
-  let busy = true;
+  let busy = obstruction === "busy command", revocations = 0, connected = true;
+  let selected: ReturnType<ReturnType<typeof actual>["storage"]["selectedContext"]> | undefined;
+  const createAccount = (await vi.importActual<typeof accounts>("../../../../../src/backend/accounts/chatgpt-account-service.js")).createChatGptAccountService;
+  using _account = vi.spyOn(accounts, "createChatGptAccountService").mockImplementation(input => ({
+    ...createAccount(input),
+    async signOut(beforeRevocation) {
+      await beforeRevocation?.();
+      revocations++; connected = false;
+      return { state: "signed-out", remoteRevocation: "confirmed" };
+    },
+  }));
   using _factory = vi.spyOn(profiles, "composeProfileRuntime").mockImplementation(input => {
     const runtime = actual(input);
     return { ...runtime, storage: { ...runtime.storage,
       async prepareSelectedContext(token) {
         const context = await runtime.storage.prepareSelectedContext(token);
+        selected = context;
         runtime.activity.registerCommandActivity(token, {
           hasUnquiescedWork: () => busy,
           requestCancellation() {},
@@ -143,18 +156,28 @@ it("refuses erasure with unresolved work before recording intent and safely reop
     const origin = `http://127.0.0.1:${app.port}`;
     const login = await fetch(origin + "/api/v1/profile/state");
     const active = PublicProfileStateSchema.parse(await login.json());
-    assert.equal(login.status, 200); assert.equal(active.state, "active");
+    assert.equal(login.status, 200, JSON.stringify(active)); assert.equal(active.state, "active");
     const credential = login.headers.get("x-relay-session"); assert.ok(credential);
     const registry = f.machine.readProfileRegistry();
     assert.equal(registry.activeProfileId, active.profileId);
+    const writer = activeLogWriter(f.path); assert.ok(writer); assert.ok(selected);
+    const close = writer.close.bind(writer);
+    if (obstruction === "changed custody") vi.spyOn(writer, "close").mockImplementationOnce(async () => {
+      await close();
+      assert.ok(selected);
+      selected.database.authority.notifications.create({ notificationId: randomUUID(), actorId: "local-operator", dedupeFingerprint: "e".repeat(64), trigger: "failed", channel: "ping",
+        status: "unread", snooze: { state: "not-snoozed" }, title: "Fixture notice", summary: "Changed after drain", links: [{ kind: "run", runId: randomUUID() }],
+        count: 1, lastSeenAt: clock.now().toISOString(), version: 1, createdAt: clock.now().toISOString(), updatedAt: clock.now().toISOString() });
+    });
     const response = await fetch(origin + "/api/v1/profile/delete-account", { method: "POST",
       headers: { origin, "content-type": "application/json", "x-relay-session": credential },
       body: JSON.stringify({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: registry.sessionGeneration }) });
     const denial = PublicProfileStateSchema.parse(await response.json());
     assert.equal(response.status, 409); assert.equal(denial.state, "refused"); assert.equal(denial.code, "PROFILE_LOGOUT_BLOCKED");
-    assert.equal(denial.busyCounts?.commands, 1);
+    if (obstruction === "busy command") assert.equal(denial.busyCounts?.commands, 1);
     assert.deepEqual(f.machine.readProfileRegistry(), registry);
-    assert.equal(existsSync(join(f.workspace, ".tracker", "control", "account-deletion.json")), false, "busy erasure must leave no durable request");
+    assert.deepEqual({ connected, revocations, intent: existsSync(join(f.workspace, ".tracker", "control", "account-deletion.json")) },
+      { connected: true, revocations: 0, intent: false });
 
     busy = false;
     await app.stop(); app = undefined;

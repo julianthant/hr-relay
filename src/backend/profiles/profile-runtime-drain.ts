@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto";
+import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { runClaim } from "../../models/run/record.js";
 import { lifecycleCommandId, stopPauseCommandId } from "../../rules/commands/lifecycle-command-id.js";
 import { requireLifecycleApplied } from "../runs/lifecycle/run-record-service.js";
 import { requireStoppedPool } from "../runtime/workers/worker-pool.js";
-import type { composeProfileActivity } from "./profile-runtime.js";
+import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
+import { RuntimeLifetimeLock } from "../storage/admission/lifetime-lock.js";
+import type { RuntimeAdmission } from "../storage/admission/admission.js";
+import { AuthorityWriterBusyError } from "../storage/sqlite/authority-errors.js";
+import { RuntimeCustodyUncertainError } from "../storage/maintenance/startup-person-stores.js";
+import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
+import { ProfileSessionRefusedError } from "./profile-errors.js";
+import type { Resources } from "./logout-activity.js";
+import type { createProfileSession } from "./profile-session.js";
+import type { Owned, captureSelectedProfileStorage, ProfileRuntimeLogout, composeProfileActivity } from "./profile-runtime.js";
 
 type ActivityInput = Parameters<typeof composeProfileActivity>[0];
 type Work = { failures: unknown[]; pending: Promise<void>[]; stopId: string };
@@ -77,4 +87,134 @@ export function drainProfileWork(input: ActivityInput, profileId: string, shutdo
     for (const result of results) if (result.status === "rejected") { const reason: unknown = result.reason; errors.push(reason); }
     if (errors.length) throw new AggregateError(errors, shutdown ? "profile-resource-shutdown-unproved" : "profile-resource-drain-unproved");
   });
+}
+
+
+type DrainDependencies = Readonly<{
+  machine: RuntimeAdmission;
+  resources: Resources;
+  initializeOwners: (profileId: string, expected: RuntimeAdmission) => Owned;
+  captureSelectedProfileStorage: typeof captureSelectedProfileStorage;
+  getSession: () => Pick<ReturnType<typeof createProfileSession>, "prepareCurrentStorage">;
+  assertCurrent: (token: string) => void;
+}>;
+type Boundary = Parameters<ProfileRuntimeLogout["drainForLogout"]>[1];
+type DrainProof = Extract<NonNullable<Owned["logoutDrain"]>, { state: "ready" }>;
+type DrainIdentity = Pick<DrainProof, "epoch" | "commandId">;
+
+class DrainBusyRefusal extends ProfileSessionRefusedError {
+  constructor(busyCounts: ProfileBusyCounts | undefined) {
+    super("PROFILE_LOGOUT_BLOCKED", { busyCounts });
+  }
+}
+
+function markBusy(entry: Owned, identity: DrainIdentity, disconnected: boolean): void {
+  entry.logoutDrain = { state: "busy", epoch: identity.epoch, commandId: identity.commandId, disconnected };
+  entry.state = "open";
+}
+
+function refuseBusy(entry: Owned, profileId: string, identity: DrainIdentity, disconnected: boolean): never {
+  const refusal = new DrainBusyRefusal(entry.activity!.busyCounts(profileId));
+  if (disconnected) markBusy(entry, identity, disconnected);
+  throw refusal;
+}
+
+function assertDrainIdentity(machine: RuntimeAdmission, entry: Owned, profileId: string, { epoch, commandId }: DrainIdentity) {
+  entry.admission.assertProfileRuntime();
+  const current = machine.readProfileRegistry();
+  if (current.sessionGeneration !== epoch || current.activeProfileId !== profileId) throw new Error("profile-logout-drain-owner-changed");
+  const heldAdmission = entry.context!.database.authority.runs.admission();
+  if (heldAdmission.state !== "draining" || heldAdmission.commandId !== commandId) throw new Error("profile-logout-admission-changed");
+}
+
+function captureDrain(machine: RuntimeAdmission, entry: Owned, profileId: string, identity: DrainIdentity & { disconnected?: boolean }): DrainProof {
+  assertDrainIdentity(machine, entry, profileId, identity);
+  if (entry.activity!.busyCounts(profileId) !== undefined) refuseBusy(entry, profileId, identity, identity.disconnected ?? false);
+  return { state: "ready", epoch: identity.epoch, commandId: identity.commandId, custody: entry.context!.database.custody.readProfileResourceCustody() };
+}
+
+export function checkDrainCustody(entry: Owned, profileId: string, proof: DrainProof, disconnected: boolean): void {
+  if (entry.activity!.busyCounts(profileId) !== undefined || canonicalJsonStringify(entry.context!.database.custody.readProfileResourceCustody()) !== canonicalJsonStringify(proof.custody)) {
+    refuseBusy(entry, profileId, proof, disconnected);
+  }
+  entry.admission.assertProfileRuntime();
+  const heldAdmission = entry.context!.database.authority.runs.admission();
+  if (heldAdmission.state !== "draining" || heldAdmission.commandId !== proof.commandId) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
+}
+
+async function disconnectDrained(machine: RuntimeAdmission, entry: Owned, profileId: string, input: { identity: DrainIdentity; boundary: Boundary }): Promise<void> {
+  const { identity, boundary } = input;
+  let proof: DrainProof | undefined;
+  await entry.context!.account.signOut(async () => {
+    proof = captureDrain(machine, entry, profileId, identity);
+    if (boundary !== undefined) await boundary.close();
+    assertDrainIdentity(machine, entry, profileId, identity);
+    checkDrainCustody(entry, profileId, proof, false);
+    entry.context!.database.logout.capturePendingLogoutSource();
+    boundary?.commit();
+  });
+  if (proof === undefined) throw new Error("profile-logout-disconnect-boundary-unproved");
+  await entry.context!.account.close();
+  entry.logoutDrain = proof;
+}
+
+export async function drainForLogout(state: DrainDependencies, token: string, boundary?: Boundary): Promise<void> {
+  const { machine, resources, getSession, captureSelectedProfileStorage, initializeOwners, assertCurrent } = state;
+  const available = getSession().prepareCurrentStorage(token);
+  if (available.state !== "available") throw new ProfileSessionRefusedError(available.code);
+  const selected = captureSelectedProfileStorage(machine);
+  const profileId = selected.profileId, held = resources.get(profileId)?.ordinary;
+  if (held === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+  const drain = held.logoutDrain;
+  if (drain !== undefined) {
+    if (drain.epoch !== selected.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    if (drain.state === "failed") throw drain.error;
+    if (drain.state === "pending") await drain.completion;
+    if (drain.state === "busy") await startDrain(state, initializeOwners(profileId, held.admission), profileId, { epoch: selected.epoch, boundary, retry: drain });
+    return;
+  }
+  assertCurrent(token);
+  await startDrain(state, initializeOwners(profileId, held.admission), profileId, { epoch: selected.epoch, boundary });
+}
+
+function startDrain(state: DrainDependencies, entry: Owned, profileId: string, input: { epoch: number; boundary: Boundary; retry?: Extract<NonNullable<Owned["logoutDrain"]>, { state: "busy" }> }): Promise<void> {
+  const { machine } = state, { epoch, boundary, retry } = input;
+  entry.state = "closing";
+  let admissionHeld = retry !== undefined;
+  const commandId = retry?.commandId ?? randomUUID();
+  const completion = (async () => {
+    if (retry !== undefined) await Promise.resolve();
+    if (retry === undefined) {
+      entry.context!.database.withAuthorityTransaction(repositories => {
+        const runtime = repositories.runtimeConfig.get();
+        if (runtime === undefined) throw new Error("application-runtime-unavailable");
+        repositories.runs.holdAdmission({ commandId, runtimeGeneration: runtime.generation, reason: "logout" });
+      });
+      admissionHeld = true;
+      entry.activity!.requestCancellation(profileId);
+      await entry.activity!.awaitCancellation();
+      const lifetime = machine.lifetime;
+      if (!(lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-logout-controller-required");
+      await lifetime.awaitOwnedChildrenClosed();
+    }
+    const identity = { epoch, commandId };
+    if (retry?.disconnected) {
+      entry.logoutDrain = captureDrain(machine, entry, profileId, { ...identity, disconnected: true });
+      return;
+    }
+    await disconnectDrained(machine, entry, profileId, { identity, boundary });
+  })().catch((error: unknown) => {
+    if (error instanceof DrainBusyRefusal) { markBusy(entry, { epoch, commandId }, retry?.disconnected ?? false); throw error; }
+    if (!admissionHeld && error instanceof AuthorityWriterBusyError) {
+      delete entry.logoutDrain; entry.state = "open";
+      throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
+    }
+    if (hasUnprovedSourceClosure(error)) { machine.retainSourceClosure(error); entry.admission.retainSourceClosure(error); }
+    const failure = error instanceof RuntimeCustodyUncertainError ? error : new RuntimeCustodyUncertainError([error]);
+    entry.logoutDrain = { state: "failed", epoch, error: failure };
+    if (error instanceof ProfileSessionRefusedError) throw error;
+    throw failure;
+  });
+  entry.logoutDrain = { state: "pending", epoch, completion };
+  return completion;
 }
