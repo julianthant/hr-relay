@@ -18,7 +18,7 @@ import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
 import { RunStartDialog, type RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
-import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
+import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { RunHistoryTargetSchema, type RunHistoryTarget } from "../../../../src/models/dashboard/run-history.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
@@ -225,9 +225,9 @@ async function pendingRehireStart(profileTarget?: RunHistoryTarget) {
     const plan = planFor(asked);
     const selectedRow = asked.workbookReferences?.[0]?.selectedRow;
     assert.deepEqual(selectedRow, { sheetId: "first", rowId: "row-1" });
-    return { ...plan, startPlanId: crypto.randomUUID(), planned: plan.planned.map(entry => ({ ...entry,
+    return StartPlanWireSchema.parse({ ...plan, startPlanId: crypto.randomUUID(), planned: plan.planned.map(entry => ({ ...entry,
       workbookReferences: entry.workbookReferences?.map(reference => ({ ...reference, selectedRow })),
-    })) };
+    })) });
   });
   const dispatch = Promise.withResolvers<CommandResult>();
   const retry = Promise.withResolvers<CommandResult>();

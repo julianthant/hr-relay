@@ -44,9 +44,9 @@ function recoveryFixture(scenario: Scenario) {
   const planned = StartPlanWireSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId: "onboarding" });
   const superseded = QueueSurfaceWireSchema.parse({ ...base, workflowId: planned.workflowId,
     runId: uuidOf(700), attempt: 1, status: "cancelled", rowRevision: 3, actions: [] });
-  const plan = { ...planned, planned: planned.planned.map(entry => ({ ...entry, supersedeTargets: [
+  const plan = StartPlanWireSchema.parse({ ...planned, planned: planned.planned.map(entry => ({ ...entry, supersedeTargets: [
     { runId: superseded.runId, traceId: superseded.traceId, version: 2, attempt: 1, claimGeneration: 0 },
-  ] })) };
+  ] })) });
   const command = StartCommandRequestSchema.parse({ commandId: h.APPLIED.commandId, requestedBy: plan.plannedBy,
     requestedAt: "2026-08-26T21:00:00.000Z", source: "run-start", family: "start", type: "start-run",
     target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
@@ -56,8 +56,8 @@ function recoveryFixture(scenario: Scenario) {
       origin: { kind: "start-plan", startPlanId: plan.startPlanId, actorId: plan.plannedBy } } });
   const retry = QueueSurfaceWireSchema.parse({ ...original, runId: uuidOf(703), attempt: 3 });
   const later = QueueSurfaceWireSchema.parse({ ...retry, runId: uuidOf(704), attempt: 4 });
-  const priorRow: QueueSurfaceWire = scenario === "Queue rename after supersession" ? { ...superseded, rowRevision: superseded.rowRevision + 1,
-    displayName: { state: "present", value: "Renamed after supersession" } } : superseded;
+  const priorRow: QueueSurfaceWire = scenario === "Queue rename after supersession" ? QueueSurfaceWireSchema.parse({ ...superseded, rowRevision: superseded.rowRevision + 1,
+    displayName: { state: "present", value: "Renamed after supersession" } }) : superseded;
   const candidateRows = scenario === "recovery from Rerun" ? [original, priorRow] : [later, retry, original, priorRow];
   const rows = candidateRows.flatMap<z.input<typeof QueueSurfaceWireSchema>>(row => {
     if ((scenario === "missing root" && row === original) || (scenario === "missing supersession" && row === superseded)) return [];
@@ -91,7 +91,7 @@ async function checkOriginalReceipt(scenario: Scenario) {
   const itemAttemptHistory = vi.fn(async (runId: string) => {
     const row = [f.original, f.superseded, f.retry].find(candidate => candidate.runId === runId);
     assert.ok(row);
-    const historyRow = scenario === "Queue rename after supersession" && row === f.superseded ? { ...row, rowRevision: row.rowRevision + 1 } : row;
+    const historyRow = scenario === "Queue rename after supersession" && row === f.superseded ? QueueSurfaceWireSchema.parse({ ...row, rowRevision: row.rowRevision + 1 }) : row;
     return attemptHistory(historyRow);
   });
   const runDetail = vi.fn(async (runId: string) => {

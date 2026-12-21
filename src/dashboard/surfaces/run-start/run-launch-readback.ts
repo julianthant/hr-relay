@@ -135,7 +135,7 @@ async function matchesSuccessors(client: DashboardClient, { roots, rows }: { roo
     if (rootIds.has(row.runId)) continue;
     const detail = await client.runDetail(row.runId, signal);
     signal.throwIfAborted();
-    if (!successorMatches(row, byRun.get(detail.header.retryOf ?? ""), detail)) return false;
+    if (!successorMatches(row, detail.header.retryOf === undefined ? undefined : byRun.get(detail.header.retryOf), detail)) return false;
   }
   return true;
 }
