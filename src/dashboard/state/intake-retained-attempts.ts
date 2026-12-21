@@ -3,8 +3,7 @@ import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js
 import { sameAuthority } from "../app/commands/command-attempt.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
-import type { useIntakeCommands } from "../surfaces/intake/intake-command-model.js";
-import { matchesIntakeView } from "../surfaces/intake/intake-receipt.js";
+import { matchesIntakeView, type useIntakeCommands } from "../surfaces/intake/intake-command-model.js";
 
 export type IntakeCommandView = ReturnType<typeof useIntakeCommands>["commandView"];
 export type IntakeConflict = {
