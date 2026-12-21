@@ -3,6 +3,8 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { type Eid } from "../../../../src/rules/identity/ids.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { createOperatorProjection, createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/operator.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
 import { healthyCrmDriver, healthyUcpathDriver, ManualScheduler, recordingLogger, recordingTimelineEmitter, sessionFactoryHarness, sessionManagerFor } from "../phase1f-executor-harness.js";
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
@@ -202,6 +204,20 @@ function injectFaults(f: Fixture, corruptAssertedSubject: boolean) {
   });
   return { setFault: (value: ExecutionFault | undefined) => { fault = value; },
     setRepositoryView: (value: typeof repositoryView) => { repositoryView = value; } };
+}
+
+export function operatorRunDetail(h: Fixture & Pick<World, "descriptor">, timeline = h.database.authority.timelineEvents) {
+  const reader = testRunService(h.database, h.clock);
+  const descriptors = { resolve: (id: string) => id === h.descriptor.id ? h.descriptor
+    : id === "i9-lookup" ? childWorkflowModuleOf("onboarding", id).descriptor : undefined };
+  const projection = createOperatorProjection({ database: h.database, timeline, stateRoot: h.stateRoot, clock: h.clock, reader,
+    appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(h.database.authority), descriptors });
+  projection.ingestFromTimeline();
+  return createOperatorRunDetail({ database: h.database, timeline, stateRoot: h.stateRoot, projection, runReader: reader,
+    canonical: { database: h.database, reader, descriptors }, trust: {
+      getFailure: id => h.database.authority.failures.get(id), countFailuresByFingerprint: () => 1,
+      ensureReceipt: () => assert.fail("failure projection requires no receipt"),
+    } });
 }
 
 export function createOnboardingRunWorld() {
