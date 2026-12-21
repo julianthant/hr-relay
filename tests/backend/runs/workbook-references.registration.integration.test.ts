@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
-import type { z } from "zod";
+import { z } from "zod";
 import { requireLifecycleApplied } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { buildRunWorkbookSection } from "../../../src/backend/runs/workbooks.js";
 import { authenticateRecheckGate } from "../../../src/backend/runtime/execution/recheck-evidence.js";
@@ -63,8 +63,14 @@ const descriptor = defineWorkflowDescriptor({
       result: WorksheetRowChoiceSchema,
       when: { kind: "equals", of: { from: "input", path: "rosterChoice" }, value: "required" },
     })
-    .build({ schema: WorksheetRowChoiceSchema, dependsOn: [WORKSHEET_ROW_CHOICE_GATE],
-      derive: ({ outputs }) => outputs[WORKSHEET_ROW_CHOICE_GATE] }),
+    .build({
+      schema: z.strictObject({ choice: WorksheetRowChoiceSchema.nullable() }),
+      dependsOn: [WORKSHEET_ROW_CHOICE_GATE],
+      derive: ({ input, outputs }) => ({
+        choice: input.rosterChoice === "required"
+          ? WorksheetRowChoiceSchema.parse(outputs[WORKSHEET_ROW_CHOICE_GATE]) : null,
+      }),
+    }),
 });
 
 const { openDatabases, profiles, createHarness, nextCommandId } = createCommandKernelTestWorld();
