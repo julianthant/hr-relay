@@ -186,10 +186,11 @@ An already resumed run stays queued if Relay starts again before a worker claims
 
 ### 3.1 Dispatch and fairness
 
-`AuthorityDatabase.#claimNextRun` in `src/backend/storage/sqlite/authority-database.ts` selects
-only queued runs in the worker's workflow. It orders them by interactive priority, then
-`created_at`, then `id`, and excludes future `not_before` values. The canonical claim path also
-excludes unsatisfied delegation dependencies and validates runtime settings inside the transaction.
+The canonical claim path in `src/backend/storage/sqlite/authority-repositories/run-claims.ts`
+selects queued runs routed to the worker's workflow. It orders them by interactive priority, then
+`created_at`, then `id`, and skips future `not_before` values, unsatisfied delegation dependencies,
+and [launch holds](write-safety.md#launch-availability). Runtime settings validation and claim
+acquisition run inside the authority transaction.
 
 A second active run for the same worker is refused as `worker-busy` through canonical authority;
 the lower-level repository arm throws. The loop awaits the claimed run before polling again.

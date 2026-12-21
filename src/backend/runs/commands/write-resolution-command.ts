@@ -3,6 +3,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { type WriteIntentRecord, WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { runTarget } from "../lifecycle/run-fan-out.js";
+import { launchRefusal } from "../start/launch-modes.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
@@ -40,7 +41,7 @@ function parkedRun(dependencies: CommandKernelDependencies, repositories: Author
       + `${String(request.target.expectedVersion)}; refresh before resolving the write`,
     );
   }
-  requireStoredRunWorkflow(dependencies, request, current);
+  const descriptor = requireStoredRunWorkflow(dependencies, request, current);
   if (current.lifecycle.state !== "parked-write") {
     reject(
       request,
@@ -59,7 +60,7 @@ function parkedRun(dependencies: CommandKernelDependencies, repositories: Author
       + "the resolution is stale",
     );
   }
-  return current;
+  return { current, descriptor };
 }
 
 function parkedIntent(repositories: AuthorityRepositories, request: WriteResolutionCommand) {
@@ -103,8 +104,11 @@ export function executeWriteResolution(
   request: WriteResolutionCommand,
   { now, auditId }: Pick<WriteResolutionContext, "now" | "auditId">,
 ): CommandApplication {
-  const current = parkedRun(dependencies, repositories, request);
+  const { current, descriptor } = parkedRun(dependencies, repositories, request);
   const intent = parkedIntent(repositories, request);
+  const { dryRun, parent } = current.envelope;
+  const refusal = launchRefusal(descriptor, dryRun, parent !== undefined, [current.input.parsed.value]);
+  if (refusal !== undefined) reject(request, "policy-refused", refusal);
   const context: WriteResolutionContext = Object.freeze({ command: request, run: current, intent, now, auditId });
   const raw = request.type === "resolve-write-absent"
     ? dependencies.writeResolution.resolveAbsent(repositories, context)

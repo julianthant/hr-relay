@@ -15,7 +15,7 @@ import {
   type CanonicalPauseRequestSchema, CanonicalRenewClaimRequestSchema, type CanonicalSuccessTerminalizeRequestSchema,
   CanonicalTransitionRequestSchema, CanonicalWriteResolutionTransitionRequestSchema,
 } from "../../storage/sqlite/run-store-contracts.js";
-import { delegatedCandidateEligible } from "./run-claim-admission.js";
+import { claimCandidateEligible } from "./run-claim-admission.js";
 import { journalRun, refused, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 import { terminalDependencyRefusal } from "./run-terminalization.js";
 import { claimSettlingCancellations } from "./queued-cancellation.js";
@@ -153,7 +153,7 @@ export class RunRecordService extends RunDelegation {
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
       const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
       const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit, claim: prepare => repositories.runs.claimEligible(claim, prepare,
-        run => delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor)) });
+        run => claimCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor)) });
       if (outcome.state === "refused") return outcome;
       if (outcome.state === "idle") return refused({ reason: "none-eligible" });
       if (outcome.state === "deferred") return refused({ reason: "none-eligible", notBefore: outcome.nextEligibleAt });
