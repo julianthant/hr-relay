@@ -100,7 +100,6 @@ function assertPredecessorRelease(control: string, machine: string, locator: Ins
   assertReleaseWorkspaceEligible(document, stoppedOperations(locator.stateRoot));
   observeLoginArchive({ control, ports: { fail, privateDirectory } }, locator.installationId);
   assertReleaseStores(control, locator, document, join(machine, "profile-pepper"));
-  proveProfileRootsUnused([locator.stateRoot, locator.artifactRoot]);
 }
 
 function assertStoppedRegistry(control: string, locator: InstallationLocator): void {
@@ -137,7 +136,9 @@ export function assertStoppedReleaseControl(workspace: string, lifetime: Runtime
     assertAccountDeletionPublicationClear(join(control, "account-deletion.json"));
     if (entries.some(name => pendingControl.has(name) || stagedControl.test(name))) fail("release-profile-control-interrupted");
     if (entries.some(name => /^stopped-store-.+\.lock$/u.test(name))) fail("release-stopped-store-witness-interrupted");
-    assertStoppedRegistry(control, readLocator(control, workspace));
+    const locator = readLocator(control, workspace);
+    assertStoppedRegistry(control, locator);
+    proveProfileRootsUnused([locator.stateRoot, locator.artifactRoot]);
   } catch (cause) {
     lifetime.retainSourceClosure(cause);
     throw Object.assign(new Error("Release storage preflight refused. Keep production stopped for recovery.", { cause }),
