@@ -487,7 +487,18 @@ owns the exact migration and backup rules.
 
 UCPath hire filing proofs bind the independently read transaction, legal identity, date and position. Pending proves a filing awaiting approval; it does not mean the person has been hired. Denied, Error and Pushed Back cannot complete the write. New hires may have no assigned EID; a pre-assignment ID is never filled into the master. The entire new-hire or concurrent-hire wizard is staged and captured before fencing, and Save and Submit is clicked once.
 
-Hire event keys retain the verified hire email, date and position across EID assignment or reviewed mode changes. Before master fills, a fresh complete read must prove the exact retained T-number and current filing status. New-hire receipt reuse also checks the independently read Tracker Profile ID against the verified I-9 profile.
+The hire key stays fixed across EID assignment, profile corrections and mode changes. It uses the
+lowercase email, effective date and position. A rerun cannot authorize another submission.
+The [hire contract](../../src/models/systems/ucpath/create-hire.ts) checks each saved receipt against
+the request, including during preview, recovery and checkpoint replay. Both wizard paths file a
+hire. An unrelated rehire action cannot prove a concurrent hire. A new hire requires the exact
+Tracker profile, even after an EID appears. A concurrent hire requires the reviewed EID and a
+blank Tracker link read from the saved detail. A missing field cannot establish a blank link.
+
+Before master fills, a fresh complete read must prove the exact retained T-number and current
+filing status. The saved detail does not independently identify the wizard template or reason.
+Keep live filing on hold pending verification of the mode evidence. Never reconstruct a missing
+receipt from the plan, staging screen or preview.
 
 Completion-proof descriptions preserve nullable scalar fields explicitly. Email syntax and refinements remain marked for server validation; the completion proof schema still decides acceptance.
 

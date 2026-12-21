@@ -3,7 +3,7 @@ import { OnboardingReadI9ProfilePlan } from "../../../../src/models/workflows/on
 import { OnboardingReadHirePlan } from "../../../../src/models/workflows/onboarding/read-hire-plan.js";
 import { UcpathStageHire } from "../../../../src/models/systems/ucpath/stage-hire.js";
 import { UcpathCreateHire } from "../../../../src/models/systems/ucpath/create-hire.js";
-import { UCPATH_HIRE_SUBJECT } from "../../../../src/models/ui/ucpath-hire.js";
+import { UCPATH_HIRE_SUBJECT, UcpathHireTargetSchema } from "../../../../src/models/ui/ucpath-hire.js";
 import { deterministicHireOperations } from "../../../../src/backend/systems/ucpath/driver/hire-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import assert from "node:assert/strict";
@@ -37,11 +37,11 @@ import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingLogger, recordingTimelineEmitter, sessionFactoryHarness } from "../phase1f-executor-harness.js";
 
 const Input = I9ProfileTargetSchema.safeExtend({ startDate: I9StageRemoteRecord.input.shape.startDate,
-  existingProfileId: I9RecordIdsSchema.shape.profileId.optional() });
+  hire: UcpathHireTargetSchema.optional(), existingProfileId: I9RecordIdsSchema.shape.profileId.optional() });
 const example = Input.parse({ ...I9_PROFILE_EXAMPLE, startDate: "09/11/2026" });
 const canonicalInput = defineCanonicalInput(Input, Input, [example]);
 function profileTarget(input: typeof example) {
-  const { startDate: _date, existingProfileId: _id, ...target } = input;
+  const { startDate: _date, existingProfileId: _id, hire: _hire, ...target } = input;
   return target;
 }
 const descriptorBase = {
@@ -104,6 +104,16 @@ const combinedDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "on
   }).build({ schema: UcpathCreateHire.output, dependsOn: ["hire-create"], derive: ({ outputs }) => outputs["hire-create"].output }),
 });
 
+const hireOnlyDescriptor = defineWorkflowDescriptor({
+  ...descriptorBase, id: "ucpath-hire-proof", code: "uhp",
+  flow: flow(Input).transaction("hire-create", {
+    dependsOn: [],
+    prepare: { uses: UcpathStageHire, bind: ({ input }) => UcpathHireTargetSchema.parse(input.hire) },
+    commit: { uses: UcpathCreateHire, bind: ({ input }) => UcpathHireTargetSchema.parse(input.hire) },
+    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000,
+  }).build({ schema: UcpathCreateHire.output, dependsOn: ["hire-create"], derive: ({ outputs }) => outputs["hire-create"].output }),
+});
+
 const remoteOnlyDescriptor = defineWorkflowDescriptor({
   ...descriptorBase, id: "i9-remote-write-proof", code: "irwp",
   flow: flow(Input).transaction("remote-create", {
@@ -116,6 +126,19 @@ const remoteOnlyDescriptor = defineWorkflowDescriptor({
   }).build({ schema: I9CreateRemoteRecord.output, dependsOn: ["remote-create"], derive: ({ outputs }) => outputs["remote-create"].output }),
 });
 
+function onboardingWriteDrivers(
+  options: Partial<Parameters<typeof createDeterministicI9Driver>[0]>,
+  hireOptions: Omit<Parameters<typeof deterministicHireOperations>[0], "now"> | undefined,
+) {
+  const driver = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: WRITE_FIXTURE_NOW, ...options });
+  const hire = deterministicHireOperations({ now: WRITE_FIXTURE_NOW, ...hireOptions });
+  const baseUcpath = createDeterministicUcpathPersonOrgDriver();
+  const ucpath = { ...baseUcpath, ...hire, read: async (id: Parameters<typeof baseUcpath.read>[0]) =>
+    id === UCPATH_HIRE_SUBJECT ? hire.readHireSubject() : baseUcpath.read(id) };
+  const sessions = sessionFactoryHarness({ i9: () => driver, ucpath: () => ucpath });
+  return { driver, hire, sessions };
+}
+
 export function createOnboardingWriteWorld() {
   const disposers: (() => Promise<void>)[] = [];
   async function harness(options: Partial<Parameters<typeof createDeterministicI9Driver>[0]> = {}, hireOptions?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">) {
@@ -124,17 +147,13 @@ export function createOnboardingWriteWorld() {
     const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, { clock });
     disposers.push(async () => { database.close(); await profile.close(); });
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-    const driver = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: WRITE_FIXTURE_NOW, ...options });
-    const hire = deterministicHireOperations({ now: WRITE_FIXTURE_NOW, ...hireOptions });
-    const baseUcpath = createDeterministicUcpathPersonOrgDriver();
-    const ucpath = { ...baseUcpath, ...hire, read: async (id: Parameters<typeof baseUcpath.read>[0]) =>
-      id === UCPATH_HIRE_SUBJECT ? hire.readHireSubject() : baseUcpath.read(id) };
-    const sessions = sessionFactoryHarness({ i9: () => driver, ucpath: () => ucpath });
+    const { driver, hire, sessions } = onboardingWriteDrivers(options, hireOptions);
     const scheduler = new ManualScheduler(clock), ids = sequentialIdFactory("c"), log = recordingLogger().log;
     const emitter = recordingTimelineEmitter(database, clock);
     const captures: string[] = [];
     async function run(dryRun = false, input = example, itemId: string = randomUUID()) {
-      const descriptor = input.existingProfileId !== undefined ? remoteOnlyDescriptor : hireOptions === undefined ? i9WriteDescriptor : combinedDescriptor;
+      const descriptor = input.hire !== undefined ? hireOnlyDescriptor
+        : input.existingProfileId !== undefined ? remoteOnlyDescriptor : hireOptions === undefined ? i9WriteDescriptor : combinedDescriptor;
       const runId = randomUUID(), now = clock.now().toISOString();
       const attempt = database.authority.runs.nextItemAttempt({ workflow: descriptor.id, itemId });
       const ports = testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex: 1 });
