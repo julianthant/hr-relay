@@ -10,7 +10,7 @@ export const SCT_STAGED_STATE = PageStateIdSchema.parse("ucpath.salary-cost-tran
 export const SCT_DISPLAYED_NAME = z.literal("ucpath.salary-cost-transfer.displayed-name").brand<"ObservationId">().parse("ucpath.salary-cost-transfer.displayed-name");
 const SctPhase = z.enum(["draft", "run", "validate", "submit"]);
 const SctId = z.string().regex(/^SCT\d+$/u);
-export const SctPayrollRow = z.strictObject({ rowId: z.string().regex(/^\d+$/u), positionNumber: z.string().regex(/^\d{8}$/u),
+export const SctPayrollRow = z.strictObject({ rowId: z.string().regex(/^member-[A-Za-z0-9_-]+$/u), positionNumber: z.string().regex(/^\d{8}$/u),
   payEndDate: SctUsDate, disabled: z.boolean(), selected: z.boolean() });
 export const SctPayrollSnapshot = z.strictObject({ request: SalaryCostTransferRequest, fromDate: SctUsDate, thruDate: SctUsDate,
   emplRecord: z.string().regex(/^\d+$/u), mode: z.literal("earns-end-date"), pagination: z.literal("complete"),

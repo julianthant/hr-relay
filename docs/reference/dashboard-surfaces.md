@@ -74,7 +74,7 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Salary Cost Transfer (dry run only), Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
+Separations, Onboarding, Work-Study, Salary Cost Transfer (preview held pending verified payroll member IDs), Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
 OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run

@@ -31,15 +31,15 @@ const summary = UcpathJobSummarySchema.parse({ ...UcpathReadJobSummary.example, 
 
 export function sctRemote({ sameDate = false } = {}) {
   const payEndDate = sameDate ? "09/26/2026" : "10/10/2026";
-  const payroll = { ...payrollExample, rows: [...payrollExample.rows, { ...payrollExample.rows[0], rowId: "9", payEndDate }] };
+  const payroll = { ...payrollExample, rows: [...payrollExample.rows, { ...payrollExample.rows[0], rowId: "member-retro", payEndDate }] };
   return {
     saved: new Set<Phase>(),
     payroll,
     employee: summary,
     draft: { draftId, status: "Initiated", displayedName },
     groups: [
-      { groupId: "A", members: [{ rowId: "9", date: payEndDate }], memberCount: 1 },
-      { groupId: "B", members: [{ rowId: "7", date: "09/26/2026" }], memberCount: 1 },
+      { groupId: "A", members: [{ rowId: "member-retro", date: payEndDate }], memberCount: 1 },
+      { groupId: "B", members: [{ rowId: "member-earned", date: "09/26/2026" }], memberCount: 1 },
     ],
     groupCount: 2,
     validation: {
@@ -61,7 +61,7 @@ function readGroups(remote: Remote, options: DriverOptions) {
   if (options.damage === "missing") groups.pop();
   if (options.damage === "missing-member") first.members.pop();
   if (options.damage === "extra") {
-    first.members.push({ rowId: "8", date: "10/10/2026" });
+    first.members.push({ rowId: "member-other", date: "10/10/2026" });
     first.memberCount += 1;
   }
   if (options.damage === "duplicate") first.members[0] = second.members[0];

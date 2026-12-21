@@ -7,7 +7,12 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { SCT_RECIPES as ui } from "./salary-cost-transfer-recipes.js";
 import { openSctPage, SCT_ACTION_MS, SCT_PROCESSING_MS, type SctPage } from "./salary-cost-transfer-page.js";
 
-function observePayrollGrid(nodes: Element[], selectors: typeof ui.payroll) {
+type SyntheticMemberAttribute = "data-synthetic-payroll-member";
+
+function observePayrollGrid(nodes: Element[], { selectors, memberAttribute }: {
+  selectors: typeof ui.payroll;
+  memberAttribute: SyntheticMemberAttribute | undefined;
+}) {
   const checkboxes = nodes.filter(node => node.matches(selectors.checks));
   const positions = nodes.filter(node => node.matches(selectors.positions));
   const dates = nodes.filter(node => node.matches(selectors.dates));
@@ -25,26 +30,39 @@ function observePayrollGrid(nodes: Element[], selectors: typeof ui.payroll) {
   if (control.getAttribute("alt") !== "Show next row (inactive button)") {
     throw new Error("SCT_SELECTION_INVALID: payroll grid Next does not prove a single page");
   }
-  const rowId = (node: Element) => node.id.slice(node.id.lastIndexOf("$") + 1);
-  const read = (cells: Element[]) => cells.map(node => [rowId(node), node.textContent?.trim()] as const);
+  const slot = (node: Element) => node.id.slice(node.id.lastIndexOf("$") + 1);
+  const read = (cells: Element[]) => cells.map(node => [slot(node), node.textContent?.trim()] as const);
   return {
     checkboxes: checkboxes.map(node => {
       if (!(node instanceof HTMLInputElement)) throw new Error("SCT_SELECTION_INVALID: payroll selection is not a checkbox");
-      return { rowId: rowId(node), selected: node.checked, disabled: node.disabled };
+      return { slot: slot(node), rowId: memberAttribute && node.getAttribute(memberAttribute), selected: node.checked, disabled: node.disabled };
     }),
     positions: read(positions),
     dates: read(dates),
   };
 }
-async function readPayrollRows(port: SctPage) {
+async function readPayrollRows(port: SctPage, memberAttribute: SyntheticMemberAttribute | undefined) {
   port.assertCurrent();
   const { next, positions: positionSelector, dates: dateSelector } = ui.payroll;
   const cellsAndNext = port.frame.locator(`${positionSelector}:visible, ${dateSelector}:visible, ${next}`);
-  const { checkboxes, positions, dates } = await ui.checks(port.frame).or(cellsAndNext).evaluateAll(observePayrollGrid, ui.payroll);
-  if (checkboxes.length !== positions.length || checkboxes.length !== dates.length || new Map(positions).size !== positions.length || new Map(dates).size !== dates.length) throw new Error("SCT_SELECTION_INVALID: repeated payroll cell identity");
-  const positionsById = new Map(positions), datesById = new Map(dates);
+  const { checkboxes, positions, dates } = await ui.checks(port.frame).or(cellsAndNext)
+    .evaluateAll(observePayrollGrid, { selectors: ui.payroll, memberAttribute });
+  const positionsBySlot = new Map(positions), datesBySlot = new Map(dates);
+  if (new Set(checkboxes.map(row => row.slot)).size !== checkboxes.length
+    || positionsBySlot.size !== checkboxes.length || datesBySlot.size !== checkboxes.length
+    || positionsBySlot.size !== positions.length || datesBySlot.size !== dates.length
+    || checkboxes.some(({ slot }) => !/^\d+$/u.test(slot) || !positionsBySlot.has(slot) || !datesBySlot.has(slot))) {
+    throw new Error("SCT_SELECTION_INVALID: payroll controls and cells do not join uniquely");
+  }
   port.assertCurrent();
-  return checkboxes.map(row => SctPayrollRow.parse({ ...row, positionNumber: positionsById.get(row.rowId), payEndDate: datesById.get(row.rowId) }));
+  if (!memberAttribute) throw new Error("SCT_SELECTION_INVALID: UCPath payroll member identity is unverified. Selection was held.");
+  if (new Set(checkboxes.map(row => row.rowId)).size !== checkboxes.length
+    || checkboxes.some(row => !SctPayrollRow.shape.rowId.safeParse(row.rowId).success)) {
+    throw new Error("SCT_SELECTION_INVALID: missing, invalid or duplicate payroll member key");
+  }
+  return checkboxes.map(({ slot, ...row }) => SctPayrollRow.parse({
+    ...row, positionNumber: positionsBySlot.get(slot), payEndDate: datesBySlot.get(slot),
+  })).sort((a, b) => a.rowId.localeCompare(b.rowId, "en"));
 }
 async function employmentRecord(port: SctPage, position: string) {
   await port.click(ui.recordLookup(port.frame), "ucpath.sct.record-lookup");
@@ -63,24 +81,28 @@ async function employmentRecord(port: SctPage, position: string) {
   await lookup.owner().waitFor({ state: "hidden", timeout: SCT_ACTION_MS });
   return record;
 }
-async function selectRows(port: SctPage, request: { positionNumber: string; fromDate: string; thruDate: string }) {
+async function selectRows(port: SctPage, request: { positionNumber: string; fromDate: string; thruDate: string }, memberAttribute: SyntheticMemberAttribute | undefined) {
   await port.click(ui.columns(port.frame), "ucpath.sct.show-columns");
   await port.settled();
-  let rows = await readPayrollRows(port);
+  let rows = await readPayrollRows(port, memberAttribute);
   const expected = selectSctPayroll(rows, request), census = payrollCensus(rows);
   if (rows.some(row => row.selected)) {
     await port.click(ui.clear(port.frame), "ucpath.sct.deselect-all");
     await port.settled();
-    rows = await readPayrollRows(port);
+    rows = await readPayrollRows(port, memberAttribute);
   }
-  if (payrollCensus(rows) !== census || rows.some(row => row.selected)) throw new Error("SCT_SELECTION_INVALID: default payroll selection was not cleared");
-  for (const row of expected) {
-    if (!rows.find(candidate => candidate.rowId === row.rowId)?.selected) {
-      await port.click(ui.checkbox(port.frame, row.rowId), "ucpath.sct.select-payroll");
-      await port.settled();
-      rows = await readPayrollRows(port);
+  if (payrollCensus(rows) !== census) throw new Error("SCT_SELECTION_INVALID: payroll membership changed after Deselect All");
+  if (rows.some(row => row.selected)) throw new Error("SCT_SELECTION_INVALID: default payroll selection was not cleared");
+  const selected = new Set<string>();
+  for (const { rowId } of expected) {
+    const checkbox = ui.checks(port.frame).and(port.frame.locator(`[${memberAttribute}="${rowId}"]`));
+    await port.click(checkbox, "ucpath.sct.select-payroll");
+    await port.settled();
+    rows = await readPayrollRows(port, memberAttribute);
+    selected.add(rowId);
+    if (payrollCensus(rows) !== census || rows.some(row => row.selected !== selected.has(row.rowId))) {
+      throw new Error("SCT_SELECTION_INVALID: payroll membership or selection changed during selection");
     }
-    if (payrollCensus(rows) !== census || rows.some(candidate => candidate.selected && candidate.positionNumber !== request.positionNumber)) throw new Error("SCT_SELECTION_INVALID: payroll changed during selection");
   }
   selectSctPayroll(rows, request, true);
   return census;
@@ -88,7 +110,7 @@ async function selectRows(port: SctPage, request: { positionNumber: string; from
 function payrollCensus(rows: readonly z.output<typeof SctPayrollRow>[]) {
   return canonicalJsonStringify(rows.map(({ selected: _selected, ...row }) => row));
 }
-export async function readSctPayroll(port: SctPage, input: z.output<typeof SalaryCostTransferRequest>, clock: Clock) {
+export async function readSctPayroll(port: SctPage, input: z.output<typeof SalaryCostTransferRequest>, clock: Clock, syntheticMemberAttribute?: SyntheticMemberAttribute) {
   const request = SalaryCostTransferRequest.parse(input), fromDate = sctUsDate(request.effectiveDate), today = clock.todayLocal(), thruDate = sctUsDate(today);
   if (request.effectiveDate > today) throw new Error("SCT_SELECTION_INVALID: effective date is after today");
   await openSctPage(port);
@@ -105,10 +127,10 @@ export async function readSctPayroll(port: SctPage, input: z.output<typeof Salar
   await port.settled();
   await ui.checks(port.frame).first().waitFor({ state: "visible", timeout: SCT_PROCESSING_MS });
   const selection = { positionNumber: request.positionNumber, fromDate, thruDate };
-  const census = await selectRows(port, selection);
+  const census = await selectRows(port, selection, syntheticMemberAttribute);
   await port.settled();
   await verifyFields(port, fields);
-  const rows = await readPayrollRows(port);
+  const rows = await readPayrollRows(port, syntheticMemberAttribute);
   if (payrollCensus(rows) !== census) throw new Error("SCT_SELECTION_INVALID: payroll changed after selection");
   selectSctPayroll(rows, selection, true);
   return SctPayrollSnapshot.parse({ request, fromDate, thruDate, emplRecord, mode: "earns-end-date", pagination: "complete", rows, observedAt: clock.now().toISOString() });

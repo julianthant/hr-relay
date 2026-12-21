@@ -256,7 +256,7 @@ function reopenedExecutor(database: AuthorityDatabase, clock: Parameters<typeof 
 
 const phases = ["draft", "run", "validate", "submit"] as const;
 
-it.each(["run", "validate", "submit"] as const)("authenticates prior receipts after SQLite reopen and recovers %s once", async lost => {
+it.each(["run", "validate", "submit"] as const)("authenticates prior receipts before recovering %s once", async lost => {
   const f = await fixture({ lost }, sctRemote({ sameDate: true }));
   const initial = await f.run();
   const parked = initial.intents.find(intent => intent.status === "parked");
@@ -284,8 +284,8 @@ it.each(["run", "validate", "submit"] as const)("authenticates prior receipts af
   assert.ok(submitted?.status === "committed");
   const { validation } = SctSubmissionProof.parse(submitted.completionProof.value);
   expect(validation.run.groups).toEqual([
-    { groupId: "A", rowIds: ["9"], dates: ["09/26/2026"] },
-    { groupId: "B", rowIds: ["7"], dates: ["09/26/2026"] },
+    { groupId: "A", rowIds: ["member-retro"], dates: ["09/26/2026"] },
+    { groupId: "B", rowIds: ["member-earned"], dates: ["09/26/2026"] },
   ]);
   expect(validation.comments).toBe("Retroactively charging Work Study for PPE 09/26/2026.");
 });
@@ -311,10 +311,7 @@ it.each(["run", "validate", "submit"] as const)("holds %s without a probe when a
   expect(f.events).toEqual(before);
 });
 
-it.each<DriverOptions>([
-  { damage: "missing" }, { damage: "missing-member" }, { damage: "extra" }, { damage: "stale" },
-  { damage: "duplicate" }, { damage: "counter" }, { emptyRecheck: true },
-])("keeps Submit parked after reopening with incomplete or inconsistent evidence %j", async options => {
+async function expectSubmitParkedAfterReopen(options: DriverOptions) {
   const f = await fixture({ lost: "submit" }, sctRemote({ sameDate: true }));
   const initial = await f.run();
   const parked = initial.intents.find(intent => intent.status === "parked");
@@ -330,6 +327,22 @@ it.each<DriverOptions>([
   expect(retained).toMatchObject({
     status: "parked", currentAttemptId: parked.currentAttemptId, generation: parked.generation, bindingProofDigest: parked.bindingProofDigest,
   });
+}
+
+it.each(["missing", "extra", "stale"] as const)("keeps Submit parked on a %s redistribution member", async damage => {
+  await expectSubmitParkedAfterReopen({ damage });
+});
+
+it.each([
+  { observation: "a missing member in a retained group", damage: "missing-member" },
+  { observation: "a duplicate redistribution member", damage: "duplicate" },
+  { observation: "an inconsistent redistribution member count", damage: "counter" },
+] as const)("keeps Submit parked after reopening with $observation", async ({ damage }) => {
+  await expectSubmitParkedAfterReopen({ damage });
+});
+
+it("keeps Submit parked after reopening with an empty recheck", async () => {
+  await expectSubmitParkedAfterReopen({ emptyRecheck: true });
 });
 
 it.each(["validate", "submit"] as const)("parks the UCPath service error during %s without a second click", async serviceError => {
@@ -379,10 +392,10 @@ it("reopens all four receipts with every payroll member and reconstructs the val
       expect(task.output.parse(output)).toEqual({ receipt });
     }
     expect(proof.validation.run.groups).toEqual([
-      { groupId: "A", rowIds: ["9"], dates: ["10/10/2026"] },
-      { groupId: "B", rowIds: ["7"], dates: ["09/26/2026"] },
+      { groupId: "A", rowIds: ["member-retro"], dates: ["10/10/2026"] },
+      { groupId: "B", rowIds: ["member-earned"], dates: ["09/26/2026"] },
     ]);
-    expect(proof.validation.run.draft.selection.selectedRows.map(row => row.rowId)).toEqual(["7", "9"]);
+    expect(proof.validation.run.draft.selection.selectedRows.map(row => row.rowId)).toEqual(["member-earned", "member-retro"]);
     expect(proof.validation.choices.map(choice => choice.groupId)).toEqual(["A", "B"]);
     expect(proof.approval).toBe("Pending");
   } finally { reopened.close(); }

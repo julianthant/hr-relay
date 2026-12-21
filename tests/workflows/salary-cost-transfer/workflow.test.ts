@@ -53,15 +53,15 @@ it("refuses regrouping of two independently observed rows that share a period", 
   const { validation } = submission;
   const { run } = validation;
   const { selection } = run.draft;
-  const next = { ...selection.selectedRows[0], rowId: "8" };
+  const next = { ...selection.selectedRows[0], rowId: "member-other" };
   selection.payroll.rows.push(next);
   selection.selectedRows.push(next);
   selection.selectionDigest = sctSelectionDigest(selection.payroll);
-  run.groups.push({ groupId: "B", rowIds: ["8"], dates: [next.payEndDate] });
+  run.groups.push({ groupId: "B", rowIds: ["member-other"], dates: [next.payEndDate] });
   validation.choices.push({ groupId: "B", label: "Apply Work-study" });
   const changed = SctSubmissionProof.parse(submission);
-  changed.validation.run.groups[0].rowIds = ["8"];
-  changed.validation.run.groups[1].rowIds = ["7"];
+  changed.validation.run.groups[0].rowIds = ["member-other"];
+  changed.validation.run.groups[1].rowIds = ["member-earned"];
   expect(() => assertSctProofTarget({ phase: "submit", validation }, SctSubmissionProof.parse(changed))).toThrow(/SCT_RECEIPT_MISMATCH/u);
 });
 

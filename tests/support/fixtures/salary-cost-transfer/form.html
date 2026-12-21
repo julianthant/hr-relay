@@ -15,15 +15,45 @@
 </section>
 <button onclick="document.body.dataset.saved = 'true'">Save</button>
 <script>
-for (const [index, position] of ["00012345","87654321","00012345","00012345"].entries()) {
+const members = [
+  ["member-earned", "00012345"], ["member-protected", "87654321"],
+  ["member-retro", "00012345"], ["member-disabled", "00012345"]
+];
+for (const [index, [key, position]] of members.entries()) {
   document.querySelector("tbody").insertAdjacentHTML("beforeend",
     '<tr id="ftrOPRID$' + index + '"><td id="UC_SCT_PRCS_DTL_POSITION_NBR$' + index + '">' + position + '</td>' +
     '<td id="UC_SCT_PRCS_DTL_PAY_END_DT$' + index + '">09/26/2026</td>' +
-    '<td><input type="checkbox" id="UC_SCT_PRCS_DTL_SELECTED$' + index + '" ' + (index === 1 ? 'checked' : index === 3 ? 'disabled' : '') + '></td></tr>');
+    '<td><input type="checkbox" data-synthetic-payroll-member="' + key + '" id="UC_SCT_PRCS_DTL_SELECTED$' + index + '" ' +
+    (index === 1 ? 'checked' : index === 3 ? 'disabled' : '') + '></td></tr>');
+}
+function checkbox(slot) {
+  return document.getElementById("UC_SCT_PRCS_DTL_SELECTED$" + slot);
+}
+function replaceMember(slot) {
+  const previous = checkbox(slot).closest("tr");
+  const replacement = previous.cloneNode(true);
+  replacement.querySelector("input").dataset.syntheticPayrollMember = "member-replacement";
+  previous.replaceWith(replacement);
+}
+function rotateRows() {
+  const body = document.querySelector("tbody");
+  body.append(body.rows[0]);
+  for (const [slot, row] of [...body.rows].entries()) {
+    for (const node of [row, ...row.querySelectorAll("[id]")]) {
+      node.id = node.id.replace(/\d+$/, slot);
+    }
+  }
 }
 function clearRows() {
+  document.body.dataset.cleared = "true";
   document.querySelectorAll('[type=checkbox]').forEach(node => node.checked = false);
   if (parent.document.body.dataset.changed) document.getElementById("UC_SCT_PRCS_DTL_POSITION_NBR$0").textContent = "76543210";
+  switch (parent.document.body.dataset.membership) {
+    case "reorder": rotateRows(); break;
+    case "replace-after-clear": replaceMember(0); break;
+    case "replace-protected": replaceMember(1); break;
+    case "drop-after-clear": checkbox(2).closest("tr").remove(); break;
+  }
 }
 function showPayroll() {
   const next = document.getElementById("OPRID$hdown$img$0");
@@ -32,9 +62,28 @@ function showPayroll() {
     case "hidden": next.hidden = true; break;
     case "unscoped": document.querySelector("section").append(next); break;
   }
+  switch (parent.document.body.dataset.membership) {
+    case "missing-key": delete checkbox(2).dataset.syntheticPayrollMember; break;
+    case "duplicate-key": checkbox(2).dataset.syntheticPayrollMember = "member-earned"; break;
+    case "suffix-key": checkbox(2).dataset.syntheticPayrollMember = "2"; break;
+    case "ambiguous-slot": checkbox(2).id = checkbox(0).id; break;
+    case "no-default": checkbox(1).checked = false; break;
+  }
   document.querySelector("section").hidden = false;
 }
-document.getElementById("UC_SCT_PRCS_DTL_SELECTED$2").addEventListener("change", () => {
+document.addEventListener("change", event => {
+  const key = event.target.dataset.syntheticPayrollMember;
+  if (!key) return;
+  document.body.dataset.clicked = [document.body.dataset.clicked, key].filter(Boolean).join(",");
+  if (key === "member-earned") {
+    switch (parent.document.body.dataset.membership) {
+      case "reorder": rotateRows(); break;
+      case "replace-after-click": replaceMember(2); break;
+      case "select-other": checkbox(2).checked = true; break;
+      case "select-protected": checkbox(3).checked = true; break;
+    }
+  }
+  if (key !== "member-retro") return;
   const table = document.querySelector("table");
   const refreshed = table.cloneNode(true);
   const next = refreshed.querySelector("img");

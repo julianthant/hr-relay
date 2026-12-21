@@ -114,8 +114,11 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
 Each Salary Cost Transfer receipt retains its earlier phases. The draft binds the employee,
-position and payroll selection. Redistribution records every group, its observed row IDs and
-its periods. Dates alone cannot establish membership. Validation binds each choice to a group.
+position and payroll selection. Synthetic reads supply stable payroll member IDs. The grid uses
+DOM suffixes to join controls and cells within one rendering. Redistribution records every
+group, its member IDs and its periods. Dates alone cannot establish membership. A live preview
+holds before changing the payroll selection until stable member IDs can be verified.
+Validation binds each choice to a group.
 Submission requires the same draft ID and pending approval. Each action uses
 `matchesRetainedProof` to compare the expected employee and the full target before reuse.
 A fresh payroll read may have a different observation time. The selected rows, employment

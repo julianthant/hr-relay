@@ -395,8 +395,10 @@ _No tasks registered._
 ### `workflow:salary-cost-transfer`
 
 `workflow:salary-cost-transfer/read-selection` compares the requested employee, date and position
-with Job Summary and the complete selected payroll grid. Dry run stops here. The UCPath write
-contracts are bound for synthetic verification. [Live saving remains blocked](write-safety.md#current-write-keys).
+with Job Summary and the complete selected payroll grid in synthetic runs. In UCPath, the
+payroll read holds before changing the selection until it can verify stable member IDs across
+refreshes. The write contracts are bound for synthetic verification.
+[Live saving remains blocked](write-safety.md#current-write-keys).
 
 ### `workflow:work-study`
 

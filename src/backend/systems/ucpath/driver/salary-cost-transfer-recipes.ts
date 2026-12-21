@@ -31,7 +31,6 @@ export const SCT_RECIPES = deepFreeze({
   payroll,
   clear: (frame: FrameLocator) => frame.getByRole("link", { name: "Deselect All", exact: true }),
   checks: (frame: FrameLocator) => frame.locator(`${payroll.checks}:visible`),
-  checkbox: (frame: FrameLocator, index: string) => frame.locator(`input[type="checkbox"][id="UC_SCT_PRCS_DTL_SELECTED$${index}"]`),
   busy: (frame: FrameLocator) => frame.locator("#processing:visible, #WAIT_win0:visible, .ps_box-processing:visible"),
   dialog: (frame: Frame) => frame.locator('[id="#ICOK"]:visible'),
   errors: (frame: FrameLocator) => frame.locator(".PSERROR:visible, #ALERTMSG:visible, .ps_alert-error:visible"),
