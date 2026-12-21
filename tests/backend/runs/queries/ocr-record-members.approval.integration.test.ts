@@ -196,8 +196,9 @@ for (const dryRun of [true, false]) {
     const manual = createdRevision.records.at(-1); assert.ok(manual?.provenance);
     assert.equal(manual.discarded, true);
     const correction = CommandRequestSchema.parse({ ...f.command("correct-ocr-record", 4),
-      payload: correctedOcrRecord(createdReview, manual.recordId, { "employee.name": employee.name,
-        "employee.employeeId": employee.emplId, "contact.name": "Released Contact", "contact.relationship": "Spouse", sourcePage: "3" }) });
+      payload: { ...correctedOcrRecord(createdReview, manual.recordId, { "employee.name": employee.name,
+        "employee.employeeId": employee.emplId, "contact.name": "Released Contact", "contact.relationship": "Spouse", sourcePage: "3" }),
+        contactAddress: { kind: "explicit", fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } } } });
     assert.equal(f.canonical.kernel.execute(correction).state, "applied");
     assert.equal(f.canonical.kernel.execute(CommandRequestSchema.parse({ ...f.command("restore-ocr-record", 5),
       payload: { recordId: manual.recordId } })).state, "applied");

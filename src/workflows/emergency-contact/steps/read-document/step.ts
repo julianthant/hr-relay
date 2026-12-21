@@ -1,5 +1,6 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { ocrRecordSourcePages } from "../../../../models/ocr/review-record.js";
+import type { OcrApprovedSnapshot } from "../../../../models/ocr/review.js";
 import { contactEffectIdentity } from "../../../../models/systems/ucpath/emergency-contacts.js";
 import { EmergencyContactMemberInputSchema } from "../../../../models/workflows/emergency-contact-member/input.js";
 import { EmergencyContactInputSchema, emergencyContactOcrInput } from "../../../../models/workflows/emergency-contact/input.js";
@@ -23,6 +24,11 @@ export const READ_DOCUMENT_STEP = Object.freeze({ key: "read-document", label: "
       source: { origin: "PDF upload", detail: "The PDF attached when this run starts.", chain: [] } }],
   }], branchLabels: [], starts: [{ nodeId: "read-document", each: "This PDF" }] } as const,
 });
+export function emergencyContactApprovalRefusal(records: readonly OcrApprovedSnapshot["records"][number][]): "CONTACT_APPROVED_FIELDS_INVALID" | undefined {
+  try { for (const record of records) contactEffect(approvedEmergencyContact(record)); }
+  catch { return "CONTACT_APPROVED_FIELDS_INVALID"; }
+  return undefined;
+}
 export function buildEmergencyContactRecords(author: WorkflowAuthor<typeof EmergencyContactInputSchema>) {
   const graph = buildApprovedOcrRecords(author, { ocrInput: (input, choice) => ({
       ...emergencyContactOcrInput(input), roster: chooseOcrRoster(input, choice) }),

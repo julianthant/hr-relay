@@ -1,4 +1,4 @@
-import { emergencyContactReadDocumentDefinition } from "./steps/read-document/step.js";
+import { emergencyContactApprovalRefusal, emergencyContactReadDocumentDefinition } from "./steps/read-document/step.js";
 import { emergencyContactMembersDefinition } from "./steps/members/step.js";
 import { EmergencyContactInputSchema, EmergencyContactCanonicalInput } from "../../models/workflows/emergency-contact/input.js";
 import { OCR_ROSTER_TYPE_ID, OCR_ROSTER_FIELDS } from "../../models/workflows/ocr/roster.js";
@@ -18,7 +18,7 @@ export const emergencyContactWorkflow = defineWorkflow({
   summary: "After PDF review, Relay saves approved primary contact changes in UCPath and optionally files source pages to OnBase. Dry runs preview changes without saving or filing.",
   requiredWorkbookFields: [...OCR_ROSTER_FIELDS], workbookReference: { id: OCR_ROSTER_TYPE_ID, keyFieldId: "eid", mode: "all", writableFields: [] }, workbookCheck: EMPLOYEE_REFERENCE_CHECK, input: EmergencyContactInputSchema, canonicalInput: EmergencyContactCanonicalInput,
   inputSubject: "document", surface: { shape: "operation" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
-  requiresOcrProvider: usesOcrProvider,
+  requiresOcrProvider: usesOcrProvider, approvedOcrRecordsRefusal: emergencyContactApprovalRefusal,
   capabilities: { review: false, editData: false, singleAcquisitionPerSystemPerClaim: true },
   surfaces: { uploadRun: { title: { segments: [{ kind: "literal", text: "Emergency Contact PDFs" }] },
     fields: [{ kind: "select", field: "onbaseFiling", label: "File to OnBase", required: true, options: [{ value: "file", label: "File" }, { value: "skip", label: "Do not file" }] },
