@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { previewWorkbookRows } from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
 import { effectiveLaunchModes } from "../../../../src/dashboard/surfaces/run-start/run-start-request-model.js";
 import { freshLaunchDraft } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
+import { readLaunchRecovery, readLaunchVerificationPlan, retainLaunchFinal } from "../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
+import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import type { JsonValue } from "../../../../src/rules/validation/canonical-json.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
@@ -180,4 +182,35 @@ it("recomputes conditional Onboarding availability after a saved-row mode edit",
     const preview = previewWorkbookRows(surface, rows, { mode });
     assert.equal(effectiveLaunchModes(conditional, { ...facts, preview }).state, expected);
   }
+});
+
+it("retains the exact live Rehire submission across remount when receipt evidence is unavailable", async () => {
+  const descriptor = DESCRIPTORS.find(entry => entry.id === "onboarding");
+  assert.ok(descriptor?.surfaces.inputRun);
+  const flow = { ...typed, workflowId: descriptor.id, label: descriptor.label, version: descriptor.version, launchModes: conditional,
+    inputRun: { state: "present" as const, surface: descriptor.surfaces.inputRun } };
+  const plan = { ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId: descriptor.id, dryRun: false };
+  const command = StartCommandRequestSchema.parse({ commandId: h.APPLIED.commandId, requestedBy: plan.plannedBy,
+    requestedAt: "2026-08-26T21:00:00.000Z", source: "run-start", family: "start", type: "start-run",
+    target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
+  retainLaunchFinal(window.sessionStorage, command, plan);
+  const planned = vi.fn(async (request: unknown) => planFor(request));
+  const executed = vi.fn(async () => h.APPLIED);
+  const applied = vi.fn();
+  let mount = 0;
+  const client = h.stubClient({ submitStartPlan: planned, executeCommand: executed, workbookList: async () => [],
+    workbookCatalog: async () => [], workbookTypes: async () => [], workbookCompatibility: async () => ({ workflows: [], libraries: [] }) });
+  const dialog = await h.openDialog(client,
+    { workflows: [flow], panelWorkflowId: flow.workflowId }, applied, child => createElement(Fragment, { key: mount }, child));
+  const original = document.querySelector('[role="dialog"]');
+  assert.ok(original);
+  mount += 1;
+  await dialog.rerender({});
+  assert.equal(original.isConnected, false);
+  assert.match(dialog.text(), /A previous submission needs readback/u);
+  assert.equal(dialog.disabled("Replay exact submission"), true);
+  await dialog.press("Replay exact submission");
+  assert.deepEqual(readLaunchRecovery(window.sessionStorage, plan.plannedBy), command);
+  assert.equal(readLaunchVerificationPlan(window.sessionStorage, plan.plannedBy)?.dryRun, false);
+  assert.deepEqual([planned.mock.calls, executed.mock.calls, applied.mock.calls], [[], [], []]);
 });
