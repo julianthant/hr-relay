@@ -6,6 +6,9 @@ import { afterEach, it } from "vitest";
 import { workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createStartPlanService, type StartPlanWire } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { readOcrReviewAuthority } from "../../../../src/backend/runs/lifecycle/ocr-review-authority.js";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { createRetryCommandResultQuery } from "../../../../src/backend/runs/queries/retry-command-result.js";
+import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { readRerunValues } from "../../../../src/backend/runs/start/rerun-values.js";
 import { inspectArtifactDeletionFile } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
@@ -16,9 +19,12 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { SearchPersonOrgInputSchema, SearchPersonOrgOutput } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { OcrCanonicalInputSchema } from "../../../../src/models/workflows/ocr/input.js";
 import { StandaloneOcrCanonicalValue, StandaloneOcrInput } from "../../../../src/models/workflows/standalone-ocr/input.js";
+import { RunCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { READING_ID, sourceFixture, submittedPage } from "../../../support/fixtures/ocr/source-pages.js";
+import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { prepareReview } from "../../../support/helpers/backend/ocr-review-runtime.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { healthyCrmDriver, sessionFactoryHarness } from "../../../support/helpers/executor-sessions.js";
@@ -58,7 +64,38 @@ function noRosterLookupFixture() {
   return { searches, sessions };
 }
 
-async function standaloneSource(rosterMode: "none" | "saved", outcome: "done" | "failed" | "cancelled") {
+function interruptBeforeDelegation({ canonical, database, clock, path, stores }: Awaited<ReturnType<typeof prepareReview>>, run: RunRecord) {
+  const { workflow, runId } = run.envelope;
+  const { workerId } = testAdmittedWorker(database, clock, { path, workflow, poolIndex: 1,
+    browserSystems: stores.stores.flatMap(store => store.kind === "browser" ? [store.namespace] : []) });
+  const claimed = requireLifecycleApplied(canonical.lifecycle.claimNext({
+    commandId: randomUUID(), workflow, workerId, runtimeConfig: selectRunRuntime(database.authority),
+  }));
+  assert.equal(claimed.envelope.runId, runId);
+  const endedAt = clock.now().toISOString();
+  return requireLifecycleApplied(database.authority.runs.transition({ runId, expectedVersion: claimed.version, now: endedAt,
+    claim: { workerId, claimGeneration: claimed.claimGeneration },
+    lifecycle: { state: "terminal", outcome: "interrupted", endedAt } }));
+}
+
+type StandaloneSourceOutcome = "done" | "failed" | "cancelled" | "interrupted";
+
+async function settleStandaloneSource(context: Awaited<ReturnType<typeof prepareReview>>, run: RunRecord,
+  outcome: StandaloneSourceOutcome) {
+  const { canonical, clock } = context;
+  if (outcome === "cancelled") {
+    assert.equal(canonical.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
+      requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: clock.now().toISOString(),
+      target: { runId: run.envelope.runId, expectedVersion: run.version } }).state, "applied");
+  }
+  if (outcome === "interrupted") return { run: interruptBeforeDelegation(context, run), outcomes: [] };
+  const signal = new AbortController().signal;
+  const first = await canonical.execute(run, signal);
+  return outcome === "failed" && first.run?.lifecycle.state !== "terminal" ? await canonical.execute(run, signal) : first;
+}
+
+async function standaloneSource(rosterMode: "none" | "saved", outcome: StandaloneSourceOutcome,
+  ids?: { readonly uuid: () => string }) {
   const parent = workflowModuleOf("standalone-ocr");
   const [page] = sourceFixture(1).inputs;
   const { record } = submittedPage(page, rosterMode === "none" ? originalOcrLabel : "Example, Alex");
@@ -67,7 +104,8 @@ async function standaloneSource(rosterMode: "none" | "saved", outcome: "done" | 
   const lookup = rosterMode === "none" && outcome === "done" ? noRosterLookupFixture() : undefined;
   const context = await prepareReview(world, { parent, ocrProviderAvailable, rosterSheets: "agreeing",
     ...(outcome === "failed" ? {} : { subscriptionAnswers: record.answers }),
-    ...(lookup === undefined ? {} : { sessions: lookup.sessions }) });
+    ...(lookup === undefined ? {} : { sessions: lookup.sessions }),
+    ...(ids === undefined ? {} : { ids }) });
   const { canonical, sources, artifacts, rendered, workbooks, roster } = context;
   assert.ok(roster);
   const upload = await sources.upload({ actorId: LOCAL_OPERATOR_ACTOR_ID, fileName: "sample.pdf",
@@ -80,15 +118,7 @@ async function standaloneSource(rosterMode: "none" | "saved", outcome: "done" | 
   const run = canonical.start(parent.descriptor, { document: upload.artifact, fileName: upload.fileName,
     readingId: READING_ID, formType: "emergency-contact", reading: { kind: "subscription" }, rosterMode }, { dryRun: false, workbookReferences });
   const { authority } = context.database;
-  if (outcome === "cancelled") {
-    assert.equal(canonical.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
-      requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: context.clock.now().toISOString(),
-      target: { runId: run.envelope.runId, expectedVersion: run.version } }).state, "applied");
-  }
-  const signal = new AbortController().signal;
-  const first = await canonical.execute(run, signal);
-  const { run: source, outcomes } = outcome === "failed" && first.run?.lifecycle.state !== "terminal"
-    ? await canonical.execute(run, signal) : first;
+  const { run: source, outcomes } = await settleStandaloneSource(context, run, outcome);
   assert.ok(source?.lifecycle.state === "terminal" && source.lifecycle.outcome === outcome, JSON.stringify({
     lifecycle: source?.lifecycle,
     outcomes: outcomes.map(outcome => outcome.state === "failed"
@@ -157,6 +187,68 @@ function rerunFixture(context: Awaited<ReturnType<typeof standaloneSource>>) {
     rerunSource: { ...target, intent: "rerun", selectedStepKeys: selection }, ...patch });
   return { authority, descriptor, target, read, selection, confirm, confirmation, plan, submission };
 }
+
+it("refuses native Retry of interrupted Standalone OCR before admitting work and requires continuation-backed Rerun", async () => {
+  let allocatedRunIds = 0;
+  const context = await standaloneSource("none", "interrupted", { uuid: () => {
+    allocatedRunIds += 1;
+    return randomUUID();
+  } });
+  const { canonical, clock, database, resolve, source, ocrCalls } = context;
+  const { authority, descriptor, target, read, selection } = rerunFixture(context);
+  const { runId, expectedVersion } = target;
+  assert.equal(source.envelope.parent, undefined);
+  const runtime = selectRunRuntime(authority);
+  assert.equal(runtime.configFingerprint, source.envelope.configFingerprint);
+  assert.equal(authority.runtimeConfig.matchesClaim(runtime), true);
+  const work = () => ({
+    attempts: authority.runs.listByItem({ workflow: descriptor.id, itemId: source.envelope.itemId }),
+    runs: [descriptor.id, "ocr", "ocr-page"].map(workflow => authority.runs.listByWorkflow(workflow)),
+    children: authority.runs.listChildren(runId),
+    timeline: authority.timelineEvents.page({ runId, after: 0, limit: 1000 }),
+    facts: authority.runStateFacts.list(runId),
+    writes: authority.writeIntents.listByRun(runId),
+    calls: ocrCalls(),
+    allocatedRunIds,
+  });
+  const before = work();
+  assert.deepEqual(before.attempts, [source]);
+  assert.deepEqual(before.runs, [[source], [], []]);
+  assert.deepEqual(before.children, []);
+  assert.deepEqual(before.writes, []);
+  assert.equal(before.calls, 0);
+  const check = createRetryCommandResultQuery(database, canonical.lifecycle, { resolve });
+  for (const from of ["dashboard", "run-detail"] as const) {
+    const request = RunCommandRequestSchema.parse({ commandId: randomUUID(), family: "run", type: "retry",
+      source: from, requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: clock.now().toISOString(), target });
+    const refused = canonical.kernel.execute(request);
+    assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
+    assert.match(refused.message, /Open Rerun to review unfinished steps/u);
+    assert.deepEqual(canonical.kernel.execute(request), refused);
+    const native = lifecycleCommandId("operator-retry", request.commandId);
+    assert.equal(authority.lifecycleJournal.getCommand(native), undefined);
+    assert.equal(authority.lifecycleJournal.findAuditByCommand(native), undefined);
+    assert.deepEqual(authority.commandAudits.findByCommand(request.commandId)?.versionChanges, []);
+    assert.deepEqual(check({ commandId: request.commandId, actor: request.requestedBy, target }), { state: "unavailable" });
+    const stale = { ...request, commandId: randomUUID(), target: { runId, expectedVersion: expectedVersion - 1 } };
+    assert.partialDeepStrictEqual(canonical.kernel.execute(stale), { state: "conflict", currentVersion: expectedVersion });
+    const legacy = { ...request, commandId: randomUUID(), type: "recover-run" };
+    assert.throws(() => canonical.kernel.execute(legacy), /Open Rerun/u);
+    assert.equal(authority.commands.get(legacy.commandId), undefined);
+  }
+  assert.deepEqual(work(), before);
+  assert.deepEqual(read(expectedVersion - 1), { state: "refused", code: "source-stale" });
+  const values = read();
+  assert.ok(values.state === "available" && values.snapshot.source.outcome === "interrupted");
+  assert.deepEqual(values.snapshot.steps.filter(step => step.state === "unfinished").map(step => step.key), selection);
+  const successor = canonical.start(descriptor, undefined, { dryRun: source.envelope.dryRun, selectedStepKeys: selection,
+    rerunSource: { ...target, intent: "rerun", selectedStepKeys: selection } });
+  assert.partialDeepStrictEqual(successor.envelope.sourceBound?.source, target);
+  assert.partialDeepStrictEqual(successor.envelope.continuation?.sources, [
+    { runId, version: expectedVersion, attempt: source.envelope.attempt },
+  ]);
+  assert.deepEqual(successor.input.parsed.value, source.input.parsed.value);
+});
 
 it.each(["saved", "none"] as const)("reruns completed Standalone OCR with the exact %s roster mode and no release authority", async (mode) => {
   const context = await completedSource(mode);

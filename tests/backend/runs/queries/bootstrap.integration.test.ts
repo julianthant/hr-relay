@@ -121,8 +121,7 @@ describe("bootstrap start-surface block", () => {
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };
       for (const descriptor of DESCRIPTORS) {
-        const start = served.get(String(descriptor.id));
-        expect(start, String(descriptor.id)).toEqual({
+        expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
           enqueue: descriptor.enqueue,
           version: descriptor.version,
@@ -163,12 +162,21 @@ describe("bootstrap start-surface block", () => {
             : { inputRun: descriptor.surfaces.inputRun }),
           ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === 'supported' } }),
         });
-        if (descriptor.id === "standalone-ocr") {
-          expect(start).toHaveProperty("uploadRun.pdfInput.fixed.rosterMode", "saved");
-        }
       }
       const doors = [...served.values()].map((start) => start?.inputRun !== undefined);
       expect(doors).toContain(true);
+    } finally {
+      await world.dispose();
+    }
+  });
+
+  it("serves the saved roster mode for Standalone OCR PDF starts", async () => {
+    const world = await makeWorld();
+    try {
+      const wire = FrontendBootstrapWireSchema.parse(await buildBootstrap(depsOf(world)));
+      const standalone = WorkflowBootstrapPrimitiveSchema.array().parse(wire.workflows)
+        .find((entry) => entry.id === "standalone-ocr");
+      expect(standalone?.start).toHaveProperty("uploadRun.pdfInput.fixed.rosterMode", "saved");
     } finally {
       await world.dispose();
     }

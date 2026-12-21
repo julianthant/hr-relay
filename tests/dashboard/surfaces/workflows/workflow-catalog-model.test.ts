@@ -45,12 +45,13 @@ describe("frontend workflow catalog", () => {
   });
 
   it("lists only the served workflows the sources policy declares and hides child workflows", () => {
-    expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual(["separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "i9-check-start"]);
-    expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "work-study"]);
+    expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual(["separations", "onboarding", "person-lookup", "work-study", "standalone-ocr", "emergency-contact", "i9-check-start"]);
+    expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "standalone-ocr", "work-study"]);
     expect(catalog.every(entry => entry.source === "served" && entry.served !== undefined)).toBe(true);
     expect(servedLaunchWorkflows(catalog).map(flow => flow.workflowId).sort()).toEqual(catalog.map(entry => entry.id).sort());
     expect(catalog.find(entry => entry.id === "onboarding")).toMatchObject({ launch: { state: "served" } });
     expect(catalog.find(entry => entry.id === "work-study")).toMatchObject({ launch: { state: "served" } });
+    expect(catalog.find(entry => entry.id === "standalone-ocr")).toMatchObject({ launch: { state: "served" } });
     expect(catalog.find(entry => entry.id === "i9-check-start")).toMatchObject({ launch: { state: "served" } });
     expect(catalog.find(entry => entry.id === "i9-lookup")).toBeUndefined();
     expect(catalog.find(entry => entry.id === "i9-check")).toBeUndefined();
@@ -79,6 +80,7 @@ describe("frontend workflow catalog", () => {
     expect(category("separations")).toBe("Separations");
     expect(category("onboarding")).toBe("Onboarding");
     expect(category("work-study")).toBe("Work-Study");
+    expect(category("standalone-ocr")).toBe("Documents");
     expect(category("emergency-contact")).toBe("Documents");
   });
 

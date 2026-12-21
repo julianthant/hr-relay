@@ -222,6 +222,8 @@ Native Retry keeps the reading ID. An eligible cancelled run or a failed run wit
 work can reuse authenticated committed readings without calling the provider for those pages.
 Relay refuses Retry for a failed run whose current pages all settled successfully without a record.
 The operator uses Rerun to review and confirm a new reading.
+For an interrupted Standalone OCR source, native Retry refuses. Rerun opens with unfinished
+steps selected and uses an authenticated continuation that keeps the original reading ID.
 
 The standalone Start contract requires a named saved roster version or an explicit no-roster mode.
 The dashboard PDF launcher offers both as a Roster choice and starts on the saved roster.
