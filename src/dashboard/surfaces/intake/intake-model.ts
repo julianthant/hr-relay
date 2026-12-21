@@ -111,7 +111,7 @@ function focusLost(): boolean {
 
 function settleFocus(holder: HTMLElement, trigger: Element | null): void {
   if (!holder.isConnected || (document.activeElement !== holder && !focusLost())) return;
-  if (holder.querySelector("[data-intake-problem]") !== null || holder.querySelector('[role="status"]')?.textContent) {
+  if (holder.querySelector("[data-intake-problem], [data-intake-progress]") !== null) {
     if (focusLost()) holder.focus();
     return;
   }

@@ -166,17 +166,19 @@ function RejectedRowsTable({ rejects, locked, pending, labelOf, onCorrect, onExc
 function ReviewHistory({ session, validation, labelOf }: Readonly<{ session: IntakeSessionWire; validation: Validated; labelOf: LabelOf }>) {
   return <>
     {session.corrections.length > 0 && (
-      <Well aria-label="Corrected cells" className="flex flex-col gap-[var(--ds-space-tight)]">
-        <SectionLabel>{INTAKE_REVIEW_COPY.corrections}</SectionLabel>
-        {session.corrections.map((correction) => (
-          <span
-            key={`${String(correction.sourceRow)}:${correction.field}`}
-            className={cn(dsText.body, "flex flex-wrap items-baseline gap-[var(--ds-space-snug)] text-[color:var(--ds-fg-secondary)]")}
-          >
-            {`row ${String(correction.sourceRow)} · ${correctionText(correction, labelOf(correction.field))}`}
-          </span>
-        ))}
-      </Well>
+      <section aria-label="Corrected cells">
+        <Well className="flex flex-col gap-[var(--ds-space-tight)]">
+          <SectionLabel>{INTAKE_REVIEW_COPY.corrections}</SectionLabel>
+          {session.corrections.map((correction) => (
+            <span
+              key={`${String(correction.sourceRow)}:${correction.field}`}
+              className={cn(dsText.body, "flex flex-wrap items-baseline gap-[var(--ds-space-snug)] text-[color:var(--ds-fg-secondary)]")}
+            >
+              {`row ${String(correction.sourceRow)} · ${correctionText(correction, labelOf(correction.field))}`}
+            </span>
+          ))}
+        </Well>
+      </section>
     )}
     {validation.excluded.length > 0 && (
       <Well aria-label="Excluded rows" className="flex flex-col gap-[var(--ds-space-tight)]">

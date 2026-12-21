@@ -132,7 +132,7 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
 }
 
 function SessionBody(props: StageProps) {
-  const { resource, session, busy, issue, problem, recovery, pending, reloading, reload } = props.wiring;
+  const { resource, session, busy, issue, problem, confirmation, recovery, pending, reloading, reload } = props.wiring;
   if (resource.state === "loading" && recovery === null && session === undefined && problem === null) {
     return <IntakeSkeleton />;
   }
@@ -147,6 +147,7 @@ function SessionBody(props: StageProps) {
       )}
       <IntakeCommandStatus
         problem={problem}
+        confirmation={confirmation}
         pending={pending}
         reloading={reloading || resource.state === "loading"}
         readFailed={resource.state === "failed"}

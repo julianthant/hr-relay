@@ -585,6 +585,9 @@ In `tests/backend/runs/queries/`, `explorer.delegation.test.ts` covers module ro
 `queue-summaries.integration.test.ts` owns the database fixtures and calls `queue-summary-calendar.ts` for Pacific day boundaries and daylight saving time.
 `tests/backend/runs/queries/intake-command-result.integration.test.ts` owns settled intake command readback. It shares the intake surface harness,
 `tests/support/helpers/backend/intake-service-surface.ts`, with `tests/backend/runs/commands/intake-service.integration.test.ts`.
+`tests/dashboard/client/index.intake-historical-confirmation.test.ts` mounts Intake through its
+dashboard client and command binding. It shares synthetic session and receipt fixtures with
+the `intake/historical/applied` and `intake/historical/accepted` gallery stories.
 
 | Behavior | Test owner |
 | --- | --- |

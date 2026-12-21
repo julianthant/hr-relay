@@ -4,11 +4,13 @@ import type { DashboardClient } from "../../../../../../src/dashboard/client/ind
 import type { IntakeResource } from "../../../../../../src/dashboard/state/intake-wiring-adapter.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { IntakeWorkspace } from "../../../../../../src/dashboard/surfaces/intake/intake.js";
+import type { IntakeConfirmation } from "../../../../../../src/dashboard/surfaces/intake/intake-command-receipt.js";
 import type { CommandProblem, IntakeTab } from "../../../../../../src/dashboard/surfaces/intake/intake-model.js";
 import type { ManifestStage } from "../../../../../../src/dashboard/surfaces/intake/intake-stage-model.js";
 import type { RerunStage } from "../../../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
 import type { IntakeSessionWire } from "../../../../../../src/models/intake/wire.js";
-import { CommandResultSchema, DashboardCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
+import { CommandResultSchema, DashboardCommandRequestSchema, IntakeCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
+import { historicalIntakeReceipt, historicalIntakeSessions, LATER_INTAKE_CORRECTION, UNCHANGED_INTAKE_CORRECTION } from "../../../../fixtures/dashboard/fixture-intake-historical-confirmation.js";
 import { RUN_DIALOG_ACTOR, intakeSession, never, runDialogClient } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { SceneBinding } from "./scene-binding.js";
@@ -148,7 +150,49 @@ const COMMAND_REFUSED = {
   "inspect-intake": rejected("inspect-intake"), "enqueue-intake-manifest": rejected("enqueue-intake-manifest"),
 } satisfies Record<IntakeCommand, Story>;
 
+function historicalClient(accepted: boolean) {
+  const { before, latest } = historicalIntakeSessions(accepted);
+  let sent: ReturnType<typeof IntakeCommandRequestSchema.parse> | undefined;
+  return served(before, {
+    intakeSession: async () => sent === undefined ? before : latest,
+    executeCommand: async request => {
+      if (sent !== undefined) throw new Error("The scene allows one Intake command");
+      sent = IntakeCommandRequestSchema.parse(request);
+      throw new Error("Synthetic lost reply");
+    },
+    intakeCommandResult: async (sessionId, commandId) => {
+      if (sent?.commandId !== commandId || sent.target.intakeSessionId !== sessionId) throw new Error("The scene checks the original command");
+      return historicalIntakeReceipt(sent, accepted);
+    },
+  });
+}
+
+function historicalConfirmation(title: string, accepted: boolean): Story {
+  return scene(title, () => historicalClient(accepted), VALIDATED.intakeSessionId, { then: async page => {
+    if (accepted) {
+      await page.getByRole("button", { name: /^Fix cell, row 3,/u }).click();
+      await page.getByRole("textbox", { name: "Corrected value" }).fill(UNCHANGED_INTAKE_CORRECTION);
+      await press(page, "Save and recheck");
+    } else {
+      await press(page, "Re-validate");
+    }
+    await tab(page, "Mapping");
+    await page.getByRole("button", { name: "Check what happened", exact: true }).and(page.locator(":enabled")).press("Enter");
+    await page.getByText(title, { exact: true }).waitFor();
+    await page.getByRole("tab", { name: /^Mapping/u, selected: true }).and(page.locator(":focus")).waitFor();
+    if (!await page.getByRole("button", { name: /^Start \d+ runs?$/u }).isDisabled()) throw new Error("Check enabled Start");
+    await tab(page, "Review");
+    await page.locator('[aria-label="Corrected cells"]').getByText(LATER_INTAKE_CORRECTION).waitFor();
+    await page.getByRole("button", { name: /^Fix cell, row /u }).first().and(page.locator(":enabled")).waitFor();
+  } });
+}
+
+const HISTORICAL = {
+  applied: historicalConfirmation("Earlier update confirmed", false),
+  accepted: historicalConfirmation("Earlier step accepted without a change", true),
+} satisfies Record<IntakeConfirmation, Story>;
+
 export const INTAKE_STORIES = defineSurface("intake", {
   resource: RESOURCE, session: SESSION, tab: TAB, manifest: MANIFEST,
-  rerun: RERUN, problem: PROBLEM, reload: RELOAD, pending: PENDING, refused: COMMAND_REFUSED
+  rerun: RERUN, problem: PROBLEM, reload: RELOAD, pending: PENDING, refused: COMMAND_REFUSED, historical: HISTORICAL,
 });

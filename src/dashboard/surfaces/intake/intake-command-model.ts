@@ -11,7 +11,7 @@ import type { CommandExecutor, CommandOutcome, RetainedCommandAttempt } from "..
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useDashboardCommandBinding } from "../../state/client-context-model.js";
 import { verifyIntakeCommand } from "./intake-command-effects.js";
-import { observeIntakeReceipt, observeIntakeSettlement, type IntakeReceipt } from "./intake-command-receipt.js";
+import { earlierIntakeConfirmation, observeIntakeReceipt, observeIntakeSettlement, type IntakeConfirmation, type IntakeReceipt } from "./intake-command-receipt.js";
 import { intakeCommandProblem, type CommandProblem } from "./intake-model.js";
 
 export { verifyIntakeCommand };
@@ -20,7 +20,6 @@ type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;
 export type IntakeCommand = IntakeCommandInput extends infer Request ? Request extends IntakeCommandInput ? Pick<Request, "type"> & (Request extends { payload: infer Payload } ? { readonly payload: Payload } : object) : never : never;
 interface IntakeAttemptEvidence { readonly before: IntakeSessionWire; readonly pendingKey: string; readonly zone: string }
 const intakeEvidence = new WeakMap<CommandExecutor, Map<string, IntakeAttemptEvidence>>();
-
 export function intakeFailureMessage(): string {
   return formatErrorCatalogFailure(createErrorCatalogFailure("TASK_UNHANDLED_FAILURE", {})).text;
 }
@@ -34,12 +33,12 @@ type CommandContext = Readonly<{
   adopt: (session: IntakeSessionWire, command?: IntakeRequest) => void;
   setPending: Dispatch<SetStateAction<string | null>>;
   setProblem: Dispatch<SetStateAction<CommandProblem | null>>;
+  setConfirmation: Dispatch<SetStateAction<IntakeConfirmation | null>>;
 }>;
-
 const unsentProblem = () => ({ kind: "not-sent" as const, message: intakeFailureMessage() });
 
 function publishOutcome(
-  { live, adopt, setProblem }: CommandContext,
+  { live, adopt, setProblem, setConfirmation }: CommandContext,
   request: IntakeRequest | undefined,
   outcome: CommandOutcome,
 ): void {
@@ -47,7 +46,9 @@ function publishOutcome(
   if (outcome.kind === "confirmed") {
     const { readback } = outcome;
     if (typeof readback !== "object" || readback === null || !("session" in readback)) throw new Error("Intake confirmation lacks session evidence");
-    adopt(IntakeSessionWireSchema.parse(readback.session), request);
+    const confirmation = earlierIntakeConfirmation(readback);
+    adopt(IntakeSessionWireSchema.parse(readback.session), confirmation === null ? request : undefined);
+    setConfirmation(confirmation);
     setProblem(null);
     return;
   }
@@ -64,7 +65,7 @@ function canPublishCheck({ setProblem }: CommandContext, outcome: CommandOutcome
 }
 
 function performIntake(ctx: CommandContext, request: IntakeRequest, basis: IntakeAttemptEvidence, recover: boolean): void {
-  const { live, inFlight, view, binding, setPending, setProblem } = ctx;
+  const { live, inFlight, view, binding, setPending, setProblem, setConfirmation } = ctx;
   const { client } = view;
   if (!live()) return;
   if (binding === undefined || binding.scope.client !== client) {
@@ -74,6 +75,7 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
   if (inFlight.current === view) return;
   inFlight.current = view;
   setPending(basis.pendingKey);
+  setConfirmation(null);
   if (!recover) setProblem(null);
   const { executor, scope } = binding;
   let receipt: IntakeReceipt | undefined;
@@ -103,7 +105,6 @@ function rememberBasis(executor: CommandExecutor, commandId: string, basis: Inta
   const evidence = intakeEvidence.get(executor) ?? new Map<string, IntakeAttemptEvidence>();
   intakeEvidence.set(executor, evidence.set(commandId, basis));
 }
-
 function issueIntake(ctx: CommandContext, session: IntakeSessionWire, command: IntakeCommand, pendingKey: string): void {
   const { live, inFlight, view, binding, setProblem } = ctx;
   if (!live() || inFlight.current === view || retainedIntake(view) !== undefined) return;
@@ -139,7 +140,6 @@ function retainedIntake({ client, executor, sessionId }: CommandView) {
   return executor?.retainedAttempts().find(attempt => "family" in attempt.request && attempt.request.family === "intake"
     && attempt.scope.client === client && attempt.request.target.intakeSessionId === sessionId && attemptUnresolved(attempt));
 }
-
 function settleObservedIntake(ctx: CommandContext, attempt: RetainedCommandAttempt | undefined, refresh: () => void): void {
   if (attempt?.outcome === undefined) return refresh();
   const { outcome, scope } = attempt;
@@ -154,6 +154,7 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   const binding = useDashboardCommandBinding();
   const [pending, setPending] = useState<string | null>(null);
   const [problem, setProblem] = useState<CommandProblem | null>(null);
+  const [confirmation, setConfirmation] = useState<IntakeConfirmation | null>(null);
   const scope = binding?.scope;
   const executor = binding?.executor;
   const view = useMemo(() => {
@@ -172,13 +173,14 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   }, []);
   const ctx = useMemo<CommandContext>(() => ({
     live: () => active.current && current.current === view,
-    inFlight, view, binding, adopt, setPending, setProblem,
+    inFlight, view, binding, adopt, setPending, setProblem, setConfirmation,
   }), [view, binding, adopt]);
   const acceptRetained = useEffectEvent((attempt: RetainedCommandAttempt | undefined) => settleObservedIntake(ctx, attempt, refresh));
   useEffect(() => {
     inFlight.current = undefined;
     setPending(null);
     setProblem(null);
+    setConfirmation(null);
     if (view.openedAttempt === undefined) return;
     inFlight.current = view;
     return observeIntakeSettlement(view.executor, view.openedAttempt, attempt => {
@@ -193,5 +195,5 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
     issueIntake(ctx, session, command, pendingKey);
   }, [ctx]);
   const recovery = retained === undefined ? null : { waiting: retained.state === "pending", retry: () => retryIntake(ctx, retained.request.commandId) };
-  return { issue, pending, problem, setProblem, recovery, busy, commandView: view };
+  return { issue, pending, problem, setProblem, confirmation, recovery, busy, commandView: view };
 }

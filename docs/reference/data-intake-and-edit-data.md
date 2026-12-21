@@ -337,8 +337,12 @@ stay disabled until the attempt settles. After a day request change, the workspa
 session and shows any refusal from the same authority.
 A failed read or a missing receipt leaves an unknown result unresolved. If a reply was lost and
 the session has since advanced, Check confirms the step only when the exact recorded receipt
-shows it applied at the next version, or applied as a no-op, and then loads the latest session
-with the later edits kept. A newer version alone never confirms the step. Any other receipt
+shows it applied at the next version or was accepted without a recorded change. The workspace
+shows **Earlier update confirmed** or **Earlier step accepted without a change** and uses the
+latest session, including later edits. The current stage selection stays in place. With no
+explicit selection, the stage follows the latest session. When Check disappears, focus moves to
+the selected stage tab if it is still in the command status area. Starting runs requires the
+usual explicit review and Start action. A newer version alone never confirms the step. Any other receipt
 leaves the result unknown and keeps submission disabled. After settlement,
 **Check what happened** can read the original receipt when no session read is in progress.
 If the active operator or dashboard authority has changed, Check explains that the result is
