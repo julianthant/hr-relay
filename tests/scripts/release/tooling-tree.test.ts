@@ -28,6 +28,15 @@ function proof(status = "", headTree = tree, index = "H tracked.ts") {
   });
 }
 
+function expectGitRoutingRefusal() {
+  const run = proof();
+  const refusal = /^Release tooling requires an unambiguous Git environment\. Remove Git environment overrides first\.$/u;
+  expect(() => verifyToolingTree(tree, checkout, run)).toThrow(refusal);
+  expect(() => cleanCheckoutTree(checkout, "production", run)).toThrow(refusal);
+  expect(() => gitInCheckout(checkout, ["rev-parse", "HEAD"], run)).toThrow(refusal);
+  expect(run).not.toHaveBeenCalled();
+}
+
 describe("release tooling tree", () => {
   it("accepts the approved clean tree without requiring the same commit", () => {
     const run = proof();
@@ -68,17 +77,14 @@ describe("release tooling tree", () => {
     expect(() => verifyToolingTree("", checkout, proof())).toThrow("Missing or invalid");
   });
 
-  it.each([
-    ["GIT_DIR", "private-value"],
-    ["GIT_RELAY_SYNTHETIC", ""],
-  ] as const)("rejects Git routing ambiguity from %s without exposing its value", (key, value) => {
-    vi.stubEnv(key, value);
-    const run = proof();
-    const refusal = /^Release tooling requires an unambiguous Git environment\. Remove Git environment overrides first\.$/u;
-    expect(() => verifyToolingTree(tree, checkout, run)).toThrow(refusal);
-    expect(() => cleanCheckoutTree(checkout, "production", run)).toThrow(refusal);
-    expect(() => gitInCheckout(checkout, ["rev-parse", "HEAD"], run)).toThrow(refusal);
-    expect(run).not.toHaveBeenCalled();
+  it("rejects Git routing ambiguity without exposing its value", () => {
+    vi.stubEnv("GIT_DIR", "private-value");
+    expectGitRoutingRefusal();
+  });
+
+  it("rejects an empty Git environment override before running Git", () => {
+    vi.stubEnv("GIT_RELAY_SYNTHETIC", "");
+    expectGitRoutingRefusal();
   });
 
   it("fails closed with a safe report when Git proof cannot be read", () => {
