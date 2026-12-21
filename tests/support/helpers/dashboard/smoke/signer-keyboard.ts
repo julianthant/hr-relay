@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Request as SentRequest } from "@playwright/test";
 import type { DashboardPage } from "./dashboard-page.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
@@ -130,16 +130,20 @@ async function dismissPlanningRetry(page: Page, dialog: Locator, retry: Locator)
   }
 }
 
+export function watchLaunches(page: Page) {
+  const launches: { commands: SentRequest[]; plans: SentRequest[] } = { commands: [], plans: [] };
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/commands") launches.commands.push(request);
+    if (path === "/api/v1/start-plans") launches.plans.push(request);
+  });
+  return launches;
+}
+
 export async function retryFromLogs({ dashboard, page, retry, source }: {
   dashboard: DashboardPage; page: Page; retry: Locator; source: { runId: string; expectedVersion: number };
 }) {
-  const commands: unknown[] = [];
-  const plans: unknown[] = [];
-  page.on("request", request => {
-    const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/commands") commands.push(request.postDataJSON());
-    if (path === "/api/v1/start-plans") plans.push(request.postDataJSON());
-  });
+  const { commands, plans } = watchLaunches(page);
   const dialog = page.getByRole("dialog", { name: "Rerun", exact: true });
   await dismissPlanningRetry(page, dialog, retry);
   expect(commands).toEqual([]);
@@ -158,8 +162,8 @@ export async function retryFromLogs({ dashboard, page, retry, source }: {
   await page.keyboard.press("Enter");
   const replacement = singleAppliedRunId(CommandResultSchema.parse(await (await reply).json()));
   await expect(dialog).toBeHidden();
-  expect(commands).toEqual([expect.objectContaining({ family: "start", type: "start-run" })]);
+  expect(commands.map((sent): unknown => sent.postDataJSON())).toEqual([expect.objectContaining({ family: "start", type: "start-run" })]);
   expect(plans).toHaveLength(2);
-  for (const plan of plans) expect(StartPlanRequestSchema.parse(plan).rerunSource).toMatchObject(source);
+  for (const plan of plans) expect(StartPlanRequestSchema.parse(plan.postDataJSON()).rerunSource).toMatchObject(source);
   return replacement;
 }

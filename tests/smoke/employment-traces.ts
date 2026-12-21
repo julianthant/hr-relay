@@ -11,7 +11,7 @@ import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscr
 import { createDashboardTransport } from "../../src/dashboard/client/transport.js";
 import type { SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import type { Page } from "@playwright/test";
-import { arrowTo, retryFromLogs, shapeSignerStream, tabTo, WITHHELD_PROFILE, WITHHELD_SIGNER } from "../support/helpers/dashboard/smoke/signer-keyboard.js";
+import { arrowTo, retryFromLogs, shapeSignerStream, tabTo, watchLaunches, WITHHELD_PROFILE, WITHHELD_SIGNER } from "../support/helpers/dashboard/smoke/signer-keyboard.js";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { SEEDED_PREFERENCE_WRITE, type PageFailures } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema } from "../../src/models/workflows/onboarding/read-write-plan.js";
@@ -226,11 +226,7 @@ export async function dismissStaleSignerRetry({ dashboard, page, seeded, failure
   const retry = page.getByRole("button", { name: "Retry step", exact: true, includeHidden: true });
   await tabTo(page, retry);
   const opener = await retry.evaluateHandle(node => node);
-  const launches: string[] = [];
-  page.on("request", sent => {
-    const path = new URL(sent.url()).pathname;
-    if (path === "/api/v1/commands" || path === "/api/v1/start-plans") launches.push(path);
-  });
+  const launches = watchLaunches(page);
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Rerun", exact: true });
   await expect(dialog).toBeFocused();
@@ -247,7 +243,7 @@ export async function dismissStaleSignerRetry({ dashboard, page, seeded, failure
   await expect(dialog).toBeHidden();
   await expect(dashboard.startRunButton).toBeFocused();
   await expect(retry).toBeDisabled();
-  expect(launches).toEqual([]);
+  expect(launches).toEqual({ commands: [], plans: [] });
   expect(seeded.scripted.writes()).toHaveLength(0);
   await opener.dispose();
 }
