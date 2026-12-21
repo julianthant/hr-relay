@@ -3,6 +3,7 @@ import { createProfileFixtureSet } from "../../../../support/helpers/admission-f
 import { Hono } from "hono";
 import assert from "node:assert/strict";
 import { composeDataQueries } from "../../../../../src/backend/app/composition/dashboard/data.js";
+import { composeRerunValuesQuery } from "../../../../../src/backend/app/composition/dashboard/rerun-values-query.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { registerDataRoutes } from "../../../../../src/backend/transports/http/routes/data.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
@@ -21,7 +22,7 @@ async function setup() {
   const deps = { stateRoot: w.stateRoot, timeline:w.timeline, projection: w.projection, authority: w.authority,
     descriptors: { resolve: () => undefined }, runReader: h.lifecycle,
     canonical: { reader: h.lifecycle, database: h.database, descriptors: { resolve: () => h.descriptor } } };
-  const data = composeDataQueries(deps); const app: DashboardApp = new Hono();
+  const data = composeDataQueries(deps, composeRerunValuesQuery(deps)); const app: DashboardApp = new Hono();
   registerDataRoutes(app, () => data);
   app.get("/api/v1/runs/:runId/:section", (c) => c.json({ generic: true }));
   return { h, run, data, deps, app, path: `/api/v1/runs/${run.envelope.runId}/rerun-values` };
@@ -59,7 +60,7 @@ describe("Rerun values HTTP and composition", () => {
   });
   it("requires the explicit canonical bundle, even when old read ports exist", async () => {
     const { deps, run } = await setup(); const { canonical: _canonical, ...contextOnly } = deps;
-    assert.throws(() => composeDataQueries(contextOnly).rerunValues({ runId: run.envelope.runId, expectedVersion: run.version }), /RERUN_VALUES_NOT_CONFIGURED/u);
+    assert.throws(() => composeRerunValuesQuery(contextOnly)({ runId: run.envelope.runId, expectedVersion: run.version }), /RERUN_VALUES_NOT_CONFIGURED/u);
   });
   it("serves canonical Context without spans and marks absent requeue evidence explicitly", async () => {
     const { data, run, deps } = await setup();
@@ -74,7 +75,6 @@ describe("Rerun values HTTP and composition", () => {
       { label: "requeues", valueRedacted: "not recorded" },
     ]);
   });
-  // The source ran its read step, then stopped at the approval: condition-skipped, or opened and never resolved.
   for (const [label, evidence, fact, badge] of [
     ["a condition-skipped approval finishes its row", { taskSpans: [{ attempt: 1, spanPath: "approval#1", name: "approval", outcome: "skipped", notRunReason: "condition-false" }], openGates: [] }, { state: "completed", reason: "condition-skipped" }, "completed"],
     ["an approval left open shows its row Cancelled", { taskSpans: [], openGates: [{ gate: "approval", openedAt: "2026-11-25T12:00:00.000Z" }] }, { state: "unfinished", reason: "incomplete-execution" }, "cancelled"],
@@ -82,9 +82,9 @@ describe("Rerun values HTTP and composition", () => {
     it(`served from the run fold, ${label}`, async () => {
       const { deps, run } = await setup();
       const gated = mappedReadDescriptor(undefined, { gate: true });
-      const data = composeDataQueries({ ...deps, canonical: { ...deps.canonical, descriptors: { resolve: () => gated } },
+      const read = composeRerunValuesQuery({ ...deps, canonical: { ...deps.canonical, descriptors: { resolve: () => gated } },
         projection: { runFold: () => ({ queued: { runId: run.envelope.runId }, attempt: run.envelope.attempt, ...evidence }) } as unknown as typeof deps.projection });
-      const result = data.rerunValues({ runId: run.envelope.runId, expectedVersion: run.version }); assert.ok(result.state === "available");
+      const result = read({ runId: run.envelope.runId, expectedVersion: run.version }); assert.ok(result.state === "available");
       assert.deepEqual(result.snapshot.steps[0]?.nodes.find(({ nodeId }) => nodeId === "approval"), { nodeId: "approval", ...fact });
       const row = { key: "read", label: "Read", kind: "locked", note: undefined, includedByDefault: true, members: [{ step: "read" }] } as unknown as StepRow;
       assert.equal(sourceBadge(row, { ...result.snapshot, source: { ...result.snapshot.source, outcome: "cancelled" } }), badge);

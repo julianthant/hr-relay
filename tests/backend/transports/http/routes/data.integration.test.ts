@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { composeDataQueries } from "../../../../../src/backend/app/composition/dashboard/data.js";
+import { composeRerunValuesQuery } from "../../../../../src/backend/app/composition/dashboard/rerun-values-query.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { registerDataRoutes } from "../../../../../src/backend/transports/http/routes/data.js";
 import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
@@ -33,7 +34,7 @@ describe("read-only Context Data projection", () => {
     } }));
     const deps = depsOf(current);
     const app: DashboardApp = new Hono();
-    const data = composeDataQueries(deps);
+    const data = composeDataQueries(deps, () => { throw new Error("unexpected Rerun values read"); });
     registerDataRoutes(app, () => data);
     app.onError((error, c) => {
       const { status, body } = failureStatus(error);
@@ -63,7 +64,8 @@ describe("read-only Context Data projection", () => {
 it("requires a complete rerun-values query while retaining the exact absent-source response", async () => {
   const current = await world();
   const app: DashboardApp = new Hono();
-  registerDataRoutes(app, () => composeDataQueries(depsOf(current)));
+  const deps = depsOf(current);
+  registerDataRoutes(app, () => composeDataQueries(deps, composeRerunValuesQuery(deps)));
   const path = "/api/v1/runs/00000000-0000-4000-8000-000000000001/rerun-values?expectedVersion=1";
   const valid = await app.request(path);
   assert.equal(valid.status, 404);

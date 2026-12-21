@@ -54,7 +54,7 @@ describe("run-detail section registration", () => {
     const current = await world();
     queuedEventOf(current, { seed: 1 });
     const deps = depsOf(current), runId = uuidOf(1);
-    const data = composeDataQueries(deps);
+    const data = composeDataQueries(deps, () => { throw new Error("unexpected Rerun values read"); });
     const serve = vi.spyOn(servedRunProjection, "serveRunProjection");
     try {
       for (const read of [() => buildRunSection(deps, runId, "logs"), () => buildRunSection(deps, runId, "receipt"),

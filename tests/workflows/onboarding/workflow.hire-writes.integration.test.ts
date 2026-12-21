@@ -12,7 +12,7 @@ import { ONBOARDING_WRITE_REVIEW_GATE } from "../../../src/models/workflows/onbo
 import { RerunSourceSchema } from "../../../src/models/run/rerun.js";
 import { previewRerunWarnings } from "../../../src/backend/runs/start/rerun.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
-import { composeDataQueries } from "../../../src/backend/app/composition/dashboard/data.js";
+import { composeRerunValuesQuery } from "../../../src/backend/app/composition/dashboard/rerun-values-query.js";
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
 import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
 import { readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
@@ -100,8 +100,8 @@ describe("public onboarding write execution", () => {
     assert.partialDeepStrictEqual(receipt.output.find(entry => entry.id === omittedMaster), { value: { value: "master-results" } });
 
     using logs = bindFixtureLogFiles(h.database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
-    const rerun = composeDataQueries(operatorRunDetail(h, { ...h.database.authority.timelineEvents, ...logs.reader }))
-      .rerunValues({ runId: run.envelope.runId, expectedVersion: run.version });
+    const readRerunValues = composeRerunValuesQuery(operatorRunDetail(h, { ...h.database.authority.timelineEvents, ...logs.reader }));
+    const rerun = readRerunValues({ runId: run.envelope.runId, expectedVersion: run.version });
     assert.ok(rerun.state === "available", JSON.stringify(rerun));
     assert.equal(rerun.snapshot.typed?.some(entry => entry.step === "crm-data"), false);
     assert.ok(rerun.snapshot.typed?.some(entry => entry.step === "i9-search" && entry.facts.i9Status === "Not found"));
@@ -322,7 +322,6 @@ describe("public onboarding write execution", () => {
     assert.deepEqual(master.workbook.sheets[0].rows[1].cells.slice(3).map(cell => cell.value), [person.emplId, "T009000001"]);
   });
 
-  // 10800002 carries the hire's own name; 10800001 is under another name.
   const droppedHits = ["10800002", "10800001"].map(emplId => ({ emplId: EidSchema.parse(emplId), name: emplId === "10800002" ? "Hire, Fixture" : "Other, Person" }));
   const allDropped = { hits: droppedHits, confirmed: [], dropped: droppedHits.map(hit => ({ ...hit, reason: "Last name does not match" })) };
 

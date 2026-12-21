@@ -13,7 +13,7 @@ import { isOrdinaryPersonLookupCanary } from "../../../models/config/test-data.j
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { buildRerunPlan, previewRerunWarnings, standaloneOcrStartReadingRefusal } from "../start/rerun.js";
+import { buildRerunPlan, previewRerunWarnings } from "../start/rerun.js";
 import { RerunRefusedError } from "../start/rerun-source.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema, type RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
 import { projectRerunPlanForOperator } from "../../../models/run/rerun.js";
@@ -23,7 +23,7 @@ import { applyStartStepSelection } from "../start/step-selection.js";
 import { TargetNotFoundError } from "./refusals.js";
 import { assertOcrStartReady, requiresOcrForStart } from "../start/ocr-readiness.js";
 import { startSelection, assertRetainedCanaryInputs } from "./start-plan-selection.js";
-import type { VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
+import { standaloneOcrStartReadingRefusal, type VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 
 export type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 
@@ -164,7 +164,7 @@ function bind(deps: StartPlanServiceDeps, repositories: AuthorityRepositories, {
   } else if (ingress.warningAcknowledgment !== undefined) {
     throw new Error("warning acknowledgment requires a Rerun source");
   }
-  const readingRefusal = standaloneOcrStartReadingRefusal(repositories, record);
+  const readingRefusal = standaloneOcrStartReadingRefusal(repositories, descriptor, record);
   if (readingRefusal !== undefined) throw new RerunRefusedError("invalid-value", readingRefusal);
   return record;
 }
