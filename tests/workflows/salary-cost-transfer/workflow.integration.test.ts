@@ -1,37 +1,45 @@
 import { SctSubmissionProof } from "../../../src/models/ui/ucpath-salary-cost-transfer.js";
-import { SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
+import { SaveSctDraft, SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createCommandKernel } from "../../../src/backend/runs/commands/command-kernel.js";
 import { createWriteResolutionExecutor } from "../../../src/backend/runtime/writes/write-recovery.js";
+import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
+import { taskStoreRegistry } from "../../../src/backend/app/registries/task-registry.js";
+import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
+import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import type { Clock } from "../../../src/rules/time/clock.js";
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../support/fixtures/intake-kernel-seams.js";
-import { testRunContinuation, testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { testRunContinuation, testRunLifecycle, testRunService, testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { unusedWorkerPool } from "../../support/helpers/backend/unused-worker-pool.js";
 import { AuthorityDatabase } from "../../support/helpers/synthetic-storage-admission.js";
+import { registerBoundFixtureWorker } from "../../support/helpers/synthetic-database-admission.js";
 import { afterEach, expect, it } from "vitest";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { salaryCostTransferWorkflow } from "../../../src/workflows/salary-cost-transfer/workflow.js";
-import { sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
+import { sctDriver, sctRemote, sctReopenedReadAt } from "../../support/fixtures/salary-cost-transfer/driver.js";
+import { canonicalChildExecution } from "../../support/helpers/backend/canonical-child-execution.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
-import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
+import { ManualScheduler, recordingLogger, sessionFactoryHarness, sessionManagerFor } from "../../support/helpers/phase1f-executor-harness.js";
 
 const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
 const { descriptor } = compileWorkflow(salaryCostTransferWorkflow);
-async function fixture(options?: Parameters<typeof sctDriver>[0]) {
-  const { driver, events } = sctDriver(options);
+const resolveDescriptor = (id: string) => id === descriptor.id ? descriptor : undefined;
+type DriverOptions = NonNullable<Parameters<typeof sctDriver>[0]>;
+async function fixture(options?: DriverOptions, remote = sctRemote()) {
+  const { driver, events } = sctDriver(options, remote);
   const h = await world.fixture(descriptor, sessionFactoryHarness({ ucpath: () => driver }));
   const run = async (dryRun = false) => {
     const settled = await h.execute(h.start(SCT_INPUT_EXAMPLE, [], dryRun));
     const id = settled.envelope.runId, db = h.database.authority;
     return { settled, failures: db.failures.listByRun(id).map(f => f.summary), intents: db.writeIntents.listByRun(id), result: db.runResults.get(id)?.result.value };
   };
-  return { h, run, events };
+  return { h, run, events, remote };
 }
 it("salary-cost-transfer/preview — selects payroll without probing or creating a draft", async () => {
   const f = await fixture();
@@ -94,11 +102,61 @@ it("cancels before acquiring the payroll session", async () => {
   expect(f.h.current(pending).lifecycle).toMatchObject({ state: "terminal", outcome: "cancelled" });
   expect(f.events).toEqual([]);
 });
+
+it("cancels after the confirmed draft and reuses it on a new run with the same target", async () => {
+  let beforeRunFence: (() => void) | undefined;
+  const f = await fixture({ onStage: phase => { if (phase === "run") beforeRunFence?.(); } });
+  const pending = f.h.start(SCT_INPUT_EXAMPLE, []);
+  const writes = f.h.database.authority.writeIntents;
+  const id = pending.envelope.runId;
+  beforeRunFence = () => {
+    const [draft] = writes.listByRun(id);
+    assert.ok(draft?.status === "committed" && draft.taskId === SaveSctDraft.id);
+    expect(writes.getPublication(draft.writeIntentId)).toBeDefined();
+    expect(f.h.cancel(pending).state).toBe("applied");
+  };
+  const cancelled = await f.h.execute(pending);
+  expect(cancelled.lifecycle).toMatchObject({ state: "terminal", outcome: "cancelled" });
+  expect(f.events).toEqual(["payroll", "probe-draft", "stage-draft", "commit-draft", "probe-draft", "probe-run", "stage-run"]);
+  expect(writes.countDryRunEvidenceByRun(id)).toEqual({ writeIntents: 1, writeAttempts: 1, confirmedOperations: 1 });
+  const [draft] = writes.listByRun(id);
+  assert.ok(draft?.status === "committed");
+  const publication = writes.getPublication(draft.writeIntentId);
+  const offset = f.events.length;
+
+  beforeRunFence = undefined;
+  const restarted = await f.run();
+  expect(restarted.settled.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+  expect(f.events.slice(offset)).toEqual(["payroll",
+    "probe-run", "stage-run", "commit-run", "probe-run",
+    "probe-validate", "stage-validate", "commit-validate", "probe-validate",
+    "probe-submit", "stage-submit", "commit-submit", "probe-submit"]);
+  expect(writes.countDryRunEvidenceByRun(restarted.settled.envelope.runId)).toEqual({
+    writeIntents: 3, writeAttempts: 3, confirmedOperations: 3,
+  });
+  expect(writes.get(draft.writeIntentId)).toEqual(draft);
+  expect(writes.getPublication(draft.writeIntentId)).toEqual(publication);
+});
+
+it("refuses to cancel a parked Submit and preserves its attempt", async () => {
+  const f = await fixture({ lost: "submit" });
+  const { settled, intents } = await f.run();
+  assert.ok(settled.lifecycle.state === "parked-write");
+  const before = [...f.events];
+  const writes = f.h.database.authority.writeIntents;
+  const id = settled.envelope.runId;
+  expect(f.h.cancel(settled)).toMatchObject({ state: "rejected", code: "invalid-state" });
+  expect(f.h.current(settled)).toEqual(settled);
+  expect(writes.listByRun(id)).toEqual(intents);
+  expect(writes.countDryRunEvidenceByRun(id)).toEqual({ writeIntents: 4, writeAttempts: 4, confirmedOperations: 3 });
+  expect(f.events).toEqual(before);
+});
+
 function resolveWrite(database: AuthorityDatabase, clock: Clock, parked: RunRecord, type: "recheck-write" | "resolve-write-absent") {
   assert.ok(parked.lifecycle.state === "parked-write");
   const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
   assert.ok(intent?.status === "parked");
-  const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
+  const descriptors = { resolve: resolveDescriptor };
   const ids = { uuid: randomUUID };
   const kernel = createCommandKernel({
     authority: database, lifecycle: testRunService(database, clock), clock, ids, appVersion: "0.1.0",
@@ -141,22 +199,95 @@ it("holds a lost Save after an empty recheck without admitting another action", 
   expect(f.events.at(-1)).toBe("probe-draft");
 });
 
-it.each(["run", "validate", "submit"] as const)("authenticates prior receipts before recovering %s once", async lost => {
-  const f = await fixture({ lost });
-  const { settled, intents } = await f.run();
-  const parked = intents.find(intent => intent.status === "parked");
+async function recheckAfterReopen(
+  f: Awaited<ReturnType<typeof fixture>>,
+  { settled, intents }: Awaited<ReturnType<typeof f.run>>,
+  options: DriverOptions = {},
+) {
+  const { database, clock, path } = f.h;
+  const { workerId } = testWorkerLifetime(database, descriptor.id, 1);
+  const id = settled.envelope.runId;
+  const before = [...f.events];
+  const { writeIntents, writeAttempts } = database.authority;
+  const original = intents.map(({ writeIntentId }) => ({
+    writeIntentId, attempts: writeAttempts.listByIntent(writeIntentId), publication: writeIntents.getPublication(writeIntentId),
+  }));
+  const reader = sctDriver({ ...options, reopened: true }, f.remote);
+  const sessions = await sessionManagerFor(sessionFactoryHarness({ ucpath: () => reader.driver }), clock);
+  f.h.closeDatabase();
+  const reopened = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "transfer-recheck" }, { clock });
+  try {
+    registerBoundFixtureWorker({ database: reopened, path, workerId, clock });
+    expect(reopened.authority.runs.get(id)).toEqual(settled);
+    expect(reopened.authority.writeIntents.listByRun(id)).toEqual(intents);
+    const restoredWrites = reopened.authority.writeIntents;
+    for (const item of original) expect(restoredWrites.getPublication(item.writeIntentId)).toEqual(item.publication);
+    expect(resolveWrite(reopened, clock, settled, "recheck-write").state).toBe("applied");
+    const { run } = await reopenedExecutor(reopened, clock, path, sessions).execute(settled, new AbortController().signal);
+    expect(f.events).toEqual(before);
+    for (const item of original) {
+      expect(reopened.authority.writeAttempts.listByIntent(item.writeIntentId)).toEqual(item.attempts);
+      if (item.publication !== undefined) expect(restoredWrites.getPublication(item.writeIntentId)).toEqual(item.publication);
+    }
+    assert.ok(settled.lifecycle.state === "parked-write");
+    return {
+      run, events: reader.events, intents: restoredWrites.listByRun(id),
+      counts: restoredWrites.countDryRunEvidenceByRun(id),
+      recheckedPublication: restoredWrites.getPublication(settled.lifecycle.writeIntentId),
+    };
+  } finally {
+    await sessions.closeAll("worker-stop");
+    reopened.close();
+  }
+}
+
+function reopenedExecutor(database: AuthorityDatabase, clock: Parameters<typeof sessionManagerFor>[1], path: string,
+  sessions: Awaited<ReturnType<typeof sessionManagerFor>>) {
+  const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
+  const lifecycle = testRunLifecycle(database, clock);
+  const deps = { lifecycle, descriptor, stores: taskStoreRegistry, authority: database, sessions, emitter, clock,
+    ids: { uuid: randomUUID }, scheduler: new ManualScheduler(clock), taskDeadlineMs: 60_000, log: recordingLogger().log };
+  const writeSequencer = createWriteSequencer({ ...deps, operator: "local-operator" });
+  return canonicalChildExecution({ ...deps, writeSequencer,
+    taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }),
+    providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID } },
+  }, database, path, resolveDescriptor);
+}
+
+const phases = ["draft", "run", "validate", "submit"] as const;
+
+it.each(["run", "validate", "submit"] as const)("authenticates prior receipts after SQLite reopen and recovers %s once", async lost => {
+  const f = await fixture({ lost }, sctRemote({ sameDate: true }));
+  const initial = await f.run();
+  const parked = initial.intents.find(intent => intent.status === "parked");
   assert.ok(parked);
-  const offset = f.events.length;
-  expect(resolveWrite(f.h.database, f.h.clock, settled, "recheck-write").state).toBe("applied");
-  const recovered = await f.h.execute(settled);
-  expect(recovered.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
-  expect(f.events[offset]).toBe("probe-" + lost);
+  const later = phases.slice(phases.indexOf(lost) + 1);
   expect(f.events.filter(event => event === "payroll")).toHaveLength(1);
-  expect(f.events.filter(event => event.startsWith("commit-"))).toEqual(["commit-draft", "commit-run", "commit-validate", "commit-submit"]);
-  const writes = f.h.database.authority.writeIntents;
-  for (const prior of intents.filter(intent => intent.status === "committed")) expect(writes.get(prior.writeIntentId)).toEqual(prior);
-  expect(writes.get(parked.writeIntentId)).toMatchObject({ status: "committed", currentAttemptId: parked.currentAttemptId,
-    generation: parked.generation, bindingProofDigest: parked.bindingProofDigest, resolution: { decision: "present" } });
+  expect(f.events.filter(event => event.startsWith("commit-"))).toEqual(
+    phases.slice(0, phases.indexOf(lost) + 1).map(phase => "commit-" + phase),
+  );
+  const recovered = await recheckAfterReopen(f, initial);
+  expect(recovered.run?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+  expect(recovered.events).toEqual(["probe-" + lost, ...later.flatMap(phase =>
+    ["probe-" + phase, "stage-" + phase, "commit-" + phase, "probe-" + phase])]);
+  expect(recovered.counts).toEqual({ writeIntents: 4, writeAttempts: 4, confirmedOperations: 4 });
+  expect(recovered.recheckedPublication?.ledger.proofSource).toBe("recovery-probe");
+  for (const prior of initial.intents.filter(intent => intent.status === "committed")) {
+    expect(recovered.intents.find(intent => intent.writeIntentId === prior.writeIntentId)).toEqual(prior);
+  }
+  expect(recovered.intents.find(intent => intent.writeIntentId === parked.writeIntentId)).toMatchObject({
+    status: "committed", currentAttemptId: parked.currentAttemptId, generation: parked.generation,
+    bindingProofDigest: parked.bindingProofDigest, resolution: { decision: "present" },
+    completionProof: { value: { observedAt: sctReopenedReadAt } },
+  });
+  const submitted = recovered.intents.find(intent => intent.taskId === SubmitSct.id);
+  assert.ok(submitted?.status === "committed");
+  const { validation } = SctSubmissionProof.parse(submitted.completionProof.value);
+  expect(validation.run.groups).toEqual([
+    { groupId: "A", rowIds: ["9"], dates: ["09/26/2026"] },
+    { groupId: "B", rowIds: ["7"], dates: ["09/26/2026"] },
+  ]);
+  expect(validation.comments).toBe("Retroactively charging Work Study for PPE 09/26/2026.");
 });
 
 it.each(["run", "validate", "submit"] as const)("holds %s without a probe when an earlier confirmation is missing", async lost => {
@@ -180,17 +311,23 @@ it.each(["run", "validate", "submit"] as const)("holds %s without a probe when a
   expect(f.events).toEqual(before);
 });
 
-it.each(["missing", "extra", "stale"] as const)("keeps Submit parked on a %s redistribution member", async damage => {
-  const f = await fixture({ lost: "submit", damage });
-  const { settled, intents } = await f.run();
-  const parked = intents.find(intent => intent.status === "parked");
+it.each<DriverOptions>([
+  { damage: "missing" }, { damage: "missing-member" }, { damage: "extra" }, { damage: "stale" },
+  { damage: "duplicate" }, { damage: "counter" }, { emptyRecheck: true },
+])("keeps Submit parked after reopening with incomplete or inconsistent evidence %j", async options => {
+  const f = await fixture({ lost: "submit" }, sctRemote({ sameDate: true }));
+  const initial = await f.run();
+  const parked = initial.intents.find(intent => intent.status === "parked");
   assert.ok(parked);
-  const offset = f.events.length;
-  expect(resolveWrite(f.h.database, f.h.clock, settled, "recheck-write").state).toBe("applied");
-  const held = await f.h.execute(settled);
-  expect(held.lifecycle).toMatchObject({ state: "parked-write", writeIntentId: parked.writeIntentId });
-  expect(f.events.slice(offset)).toEqual(["probe-submit"]);
-  expect(f.h.database.authority.writeIntents.get(parked.writeIntentId)).toMatchObject({
+  expect(f.events.filter(event => event.startsWith("commit-"))).toEqual(phases.map(phase => "commit-" + phase));
+  const held = await recheckAfterReopen(f, initial, options);
+  expect(held.run?.lifecycle).toMatchObject({ state: "parked-write", writeIntentId: parked.writeIntentId });
+  expect(held.events).toEqual(["probe-submit"]);
+  expect(held.counts).toEqual({ writeIntents: 4, writeAttempts: 4, confirmedOperations: 3 });
+  expect(held.recheckedPublication).toBeUndefined();
+  const retained = held.intents.find(intent => intent.writeIntentId === parked.writeIntentId);
+  assert.ok(retained?.status === "parked" && retained.recheck === undefined);
+  expect(retained).toMatchObject({
     status: "parked", currentAttemptId: parked.currentAttemptId, generation: parked.generation, bindingProofDigest: parked.bindingProofDigest,
   });
 });
