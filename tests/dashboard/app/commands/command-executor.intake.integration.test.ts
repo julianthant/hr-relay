@@ -180,14 +180,20 @@ async function lostValidationCheck(credible: boolean) {
       state: "rejected", commandId: request.commandId, code: "invalid-state", message: "Synthetic refusal",
     } };
     return { state: "recorded", request, appliedVersion: credible ? latest.expectedVersion : before.expectedVersion, result: applied(request) };
-  }, request => { sent.push(request); throw new Error("synthetic lost POST reply"); });
+  }, request => {
+    sent.push(request);
+    throw new Error("synthetic lost POST reply");
+  });
   let model!: ReturnType<typeof useIntakeCommands>;
   await mount(client, value => { model = value; }, session => { adopted.push(session); });
   await act(async () => model.issue(before, { type: "validate-intake" }, "validate"));
   const executor = capturedExecutor();
   assert.ok(executor);
   const retained = () => executor.retainedAttempts()[0];
-  const retry = () => act(async () => { assert.ok(model.recovery); model.recovery.retry(); });
+  const retry = () => act(async () => {
+    assert.ok(model.recovery);
+    model.recovery.retry();
+  });
   const sessionPath = `/api/v1/intake/${before.intakeSessionId}`;
   const receiptPath = `${sessionPath}/commands/${sent[0].commandId}`;
   assert.equal(retained().outcome?.kind, "uncertain");
