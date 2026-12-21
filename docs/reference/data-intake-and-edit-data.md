@@ -528,6 +528,39 @@ credentials, user identity and link queries never enter diagnostics. See Microso
 [file REST API](https://learn.microsoft.com/en-us/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest)
 and [sharing-link limitation](https://learn.microsoft.com/en-us/sharepoint/dev/spfx/shorter-share-link-format).
 
+Link import saves the downloaded grid, link and prepared mappings in one transaction. The first
+content revision after linking uses the shared file-picker header and field rules. Competing
+suggestions for the same field stay unmapped until reviewed. The sync status records the completed
+download. Existing worksheets with missing bindings stay readable. Setting up column mapping saves
+unmapped bindings for the selected worksheet through the normal version check and readback.
+The repair keeps the stored header and source rows and preserves existing mappings on other
+worksheets. Reload saved columns reconciles an unconfirmed setup, mapping edit or mapping copy
+by reading the saved workbook against the held save intent. If the read confirms the intent,
+Relay confirms the earlier save and keeps any later edits visible as unsaved.
+A newer content revision prevents the earlier save from applying at its original revision. At the
+same revision, Relay releases the draft only when a definitive response ended the save request and
+one read snapshot verifies the revision and an empty workbook operation queue. A lost or unreadable
+reply can leave admission in flight, so an empty queue at the same revision cannot resolve it.
+While proof is unavailable, Relay keeps the draft held. Back and the breadcrumb return to the
+library while the current dashboard session retains the draft and blocks conflicting workbook
+changes. Reload reads without settling or canceling queued operations.
+See the [Spreadsheets dashboard contract](dashboard-surfaces.md#spreadsheets).
+
+A mapping save with the same grid preserves existing cell ownership and records no cell edits
+for that worksheet. Relay refuses to clear or move an owned field or a captured key binding.
+After a refusal, the operator can discard the mapping draft and reload the saved revision.
+General and keyed Sync keep cleared bindings and explicit choices among duplicate headers
+by position when the download proves
+the stored source header row, column count and raw typed header values in order. A legacy worksheet
+with missing bindings keeps those bindings absent and retains the header position after the same
+proof. A failed positional proof stops Sync for review. Carrying owned cells forward still requires
+unique row keys and the evidence required by the workbook's Sync path. Identical typed headers
+at multiple column positions cannot prove the continuity of an owned column. Sync refuses in
+that case and preserves the saved workbook for review.
+When a download omits an owned output column and Sync can still prove the row keys and layout,
+Relay carries the original typed header cell and binding with the owned values. A later download
+can match that column by the original header type and value.
+
 Runs owns start snapshot retention, run-bound writer composition and Logs row resolution.
 
 `rules/spreadsheets/workbook-io.ts` owns library XLSX/CSV import/export, using browser-safe
@@ -549,3 +582,13 @@ for master mutation. Export creates an explicit value copy and never overwrites 
 The `ocr/read-approved-records` service task reads a run's exact native OCR delegation outcomes through the local `ocr.review` adapter. The shared lifecycle reader authenticates the running task and its exact many/terminal OCR dependency, ordered native outcomes and each current approved snapshot; missing, foreign, altered and stale selections refuse. Corrected selected records stay separate from the original review seed.
 
 The worker composes `xlsx-retention` at the source run's retained `paths.i9CheckTrackerPath`, including verified physical-path relocation. Its four-column publication journal retains the existing receipt and recovery protocol; a derived I-9 Check worksheet presents the nine retention columns and the latest observed row per person. Unowned or changed destination bytes refuse.
+
+### Legacy cleared bindings with unprovable ownership
+
+A cleared binding can leave ownership attached to a field without identifying its original
+physical column. Historical mapping-only saves can also leave operator ownership entries for
+unchanged cells. Those entries alone cannot distinguish an edit from a mapping change. When
+the original mapping cannot be proved, Relay preserves the current cells and refuses to
+reattach the field or Sync affected owned rows. A matching label or a plausible value is
+insufficient evidence. The operator can retain the saved spreadsheet for review and import a
+verified source as a separate spreadsheet with reviewed mappings.

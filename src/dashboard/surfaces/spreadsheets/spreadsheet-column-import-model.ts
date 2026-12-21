@@ -1,35 +1,12 @@
+import { spreadsheetHeaderRow } from '../../../rules/spreadsheets/column-mapping.js';
 import { columnName } from './spreadsheet-editor-model.js';
 import { cellText } from '../../../rules/spreadsheets/cell-text.js';
 import type { EditableSheet, EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
-import { fieldForSpreadsheetHeader, spreadsheetField } from '../../../models/fields/workbook-fields.js';
-import { spreadsheetEditorField, spreadsheetValueMatches, suggestSpreadsheetField } from './spreadsheet-fields-model.js';
+import { spreadsheetField } from '../../../models/fields/workbook-fields.js';
+import { spreadsheetEditorField, spreadsheetValueMatches } from './spreadsheet-fields-model.js';
 import { CustomRosterFieldIdSchema } from '../../../models/dashboard/workbooks.js';
 import { wholeCellEid } from '../../../models/fields/cell-coercion.js';
 
-export function spreadsheetHeaderRow(sheet: EditableSheet): number {
-  const row = sheet.headerRow ?? 1;
-  if (!Number.isSafeInteger(row) || row < 1 || row > sheet.rows.length) throw new Error('SPREADSHEET_HEADER_ROW_INVALID');
-  return row;
-}
-export function setSpreadsheetHeaderRow(sheet: EditableSheet, row: number): EditableSheet {
-  if (!Number.isSafeInteger(row) || row < 1 || row > sheet.rows.length) throw new Error('SPREADSHEET_HEADER_ROW_INVALID');
-  return { ...sheet, headerRow: row, sourceHeaderRow: sheet.sourceHeaderRow === undefined ? undefined : sheet.sourceHeaderRow + row - spreadsheetHeaderRow(sheet), columnBindings: Array.from({ length: sheet.width }, (_, column) => {
-    const header = cellText(sheet.rows[row - 1].cells[column]).trim();
-    const samples = sheet.rows.slice(row, row + 25).map(entry => cellText(entry.cells[column]));
-    const previous = sheet.columnBindings?.[column];
-    return { id: previous?.id ?? `${sheet.id}:column:${column}`, sourceColumn: previous ? previous.sourceColumn : column, sourceHeader: header, ...suggestSpreadsheetField(header, samples) };
-  }) };
-}
-export function prepareSpreadsheetColumns(document: EditableWorkbook): EditableWorkbook {
-  return { ...document, sheets: document.sheets.map(sheet => {
-    let header = 1, best = 0;
-    sheet.rows.slice(0, 50).forEach((row, index) => {
-      const fields = new Set(row.cells.flatMap(cell => { const field = fieldForSpreadsheetHeader(cellText(cell)); return field ? [field.id] : []; }));
-      if (fields.size > best) { best = fields.size; header = index + 1; }
-    });
-    return setSpreadsheetHeaderRow({ ...sheet, hidden: [], columnBindings: undefined }, header);
-  }) };
-}
 export function setSpreadsheetColumnField(sheet: EditableSheet, column: number, fieldId: string | null): EditableSheet {
   if (fieldId !== null && !CustomRosterFieldIdSchema.safeParse(fieldId).success) spreadsheetField(fieldId);
   if (!sheet.columnBindings || column < 0 || column >= sheet.width) throw new Error('SPREADSHEET_COLUMN_BINDING_UNAVAILABLE');
@@ -67,7 +44,6 @@ export function spreadsheetColumnValueIssues(document: EditableWorkbook): readon
       : [`${sheet.name}, ${row.sourceRow === undefined ? 'current row' : 'row'} ${row.sourceRow ?? spreadsheetHeaderRow(sheet) + index + 1}, column ${columnName(binding.sourceColumn ?? column)}: does not match ${field.label}.`]);
   }) ?? []);
 }
-/** Non-empty rows whose kept Employee ID is blank or unusable; a roster reads those IDs as missing. */
 export function spreadsheetRowsWithoutEid(document: EditableWorkbook): number {
   return document.sheets.reduce((total, sheet) => {
     const column = sheet.columnBindings?.findIndex((binding, index) => binding.fieldId === 'eid' && !sheet.hidden.includes(index)) ?? -1;
