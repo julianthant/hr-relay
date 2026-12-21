@@ -192,7 +192,7 @@
     "src/models/trust/dry-run-scenario-result.ts": 4,
     "src/models/trust/dry-run-scenario.ts": 13,
     "src/models/trust/evidence-obligations.ts": 2,
-    "src/models/trust/evidence.ts": 5,
+    "src/models/trust/evidence.ts": 4,
     "src/models/trust/failure.ts": 4,
     "src/models/trust/gate-decisions.ts": 1,
     "src/models/trust/scenario.ts": 3,

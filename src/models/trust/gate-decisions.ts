@@ -5,7 +5,8 @@ import { GateIdSchema, WorkflowIdSchema, NodeIdSchema } from "../../rules/identi
 import { EvidenceLeafPathSchema } from "./evidence-field.js";
 import { OcrApprovalReferenceSchema } from "../workflows/ocr/result.js";
 import { GateDecisionOutcomeSchema } from "./gate-decision-outcome.js";
-export { GateDecisionOutcomeSchema, type GateDecisionOutcome } from "./gate-decision-outcome.js";
+export { GateDecisionOutcomeSchema } from "./gate-decision-outcome.js";
+export type GateDecisionOutcome = z.infer<typeof GateDecisionOutcomeSchema>;
 
 export const SNAPSHOT_APPROVAL_DECISIONS = Object.freeze([
   Object.freeze({ workflowId: WorkflowIdSchema.parse("ocr"), gateId: GateIdSchema.parse("approve-records"), result: OcrApprovalReferenceSchema }),
