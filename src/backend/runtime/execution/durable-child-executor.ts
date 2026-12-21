@@ -49,7 +49,7 @@ export function assertCurrentSignerEvidence(parentWorkflow: string, evidence: De
     if (!isOnboardingI9LookupDelegation(parentWorkflow, evidence.edgeId, envelope.workflow)
       || lifecycle.state !== "terminal" || lifecycle.outcome !== "done") continue;
     const signer = I9SignerOutputSchema.safeParse(result.result.value);
-    if (!signer.success || signer.data.i9Status !== "unsigned") continue;
+    if (!signer.success || (signer.data.i9Status !== "signed" && signer.data.i9Status !== "unsigned")) continue;
     const target = executor?.resolveTarget?.(envelope.workflow);
     if (target?.id !== envelope.workflow || target.version !== envelope.descriptorVersion
       || target.contractFingerprint !== envelope.contractFingerprint) {

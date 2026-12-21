@@ -77,21 +77,22 @@ describe("I-9 employee search and summary", () => {
   });
 
   it.each([0, 1])("rejects an audit with %i rows before an additional row arrives", async initialRows => {
-    const waiting = Promise.withResolvers<void>();
-    const late = Promise.withResolvers<void>();
     let rows = initialRows;
-    const { driver } = driverFor({ signedRows: () => rows, onAuditWait: () => {
-      waiting.resolve();
-      return late.promise;
+    const samples: number[] = [];
+    const { driver } = driverFor({ signedRows: () => {
+      samples.push(rows);
+      if (samples.length === 1) queueMicrotask(() => { rows++; });
+      return rows;
     } });
-    const read = driver.readSection2Signer(input);
-    const settled = () => "settled";
-    assert.equal(await Promise.race([waiting.promise.then(() => "waiting"), read.then(settled, settled)]), "waiting");
-    rows++;
-    late.resolve();
-    const cause = initialRows === 0 ? "i9-audit-completion-unverified" : "i9-audit-conflicting-rows";
-    await assert.rejects(read, error => error instanceof I9LookupError && error.code === "I9_AUDIT_INCONCLUSIVE"
-      && error.cause instanceof Error && error.cause.message === cause);
+    await assert.rejects(driver.readSection2Signer(input), auditUnverified);
+    assert.deepEqual(samples, [initialRows]);
+    assert.equal(rows, initialRows + 1);
+  });
+
+  it("distinguishes conflicting rows already visible at the first count", async () => {
+    await assert.rejects(driverFor({ signedRows: 2 }).driver.readSection2Signer(input),
+      error => error instanceof I9LookupError && error.code === "I9_AUDIT_INCONCLUSIVE"
+        && error.cause instanceof Error && error.cause.message === "i9-audit-conflicting-rows");
   });
 
   it("makes no further page reads when navigation revokes session authority", async () => {

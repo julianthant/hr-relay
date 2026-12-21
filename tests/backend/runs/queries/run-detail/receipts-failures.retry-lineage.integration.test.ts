@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, it } from "vitest";
 import { buildRunSection } from "../../../../../src/backend/runs/queries/run-detail.js";
-import { previewRerunWarnings, RerunRefusedError } from "../../../../../src/backend/runs/start/rerun.js";
+import { isSupersededOnboardingLookupFailure, previewRerunWarnings, RerunRefusedError } from "../../../../../src/backend/runs/start/rerun.js";
 import { createI9Driver } from "../../../../../src/backend/systems/i9/driver/interpreter.js";
 import type { StartPlanRecord } from "../../../../../src/models/run/start-plan.js";
+import { FailureRecordSchema, type FailureRecord } from "../../../../../src/models/trust/failure.js";
 import { singleAppliedRunId } from "../../../../support/fixtures/operator-command-fixtures.js";
 import { createOnboardingRunWorld, operatorRunDetail } from "../../../../support/helpers/backend/onboarding-run-world.js";
 import { fakeI9Page, i9SearchRow } from "../../../../support/helpers/browser/fake-i9-page.js";
@@ -88,6 +89,29 @@ it.each([false, true])("refuses native Retry with the original parent version af
   assert.equal(result.code, "invalid-state");
   assert.deepEqual(commandAudits.findByCommand(command.commandId)?.result, result);
   assert.deepEqual(runs.listByWorkflow(h.descriptor.id), before);
+});
+
+it("requires the exact unwritten lookup failure before classifying a parent as superseded", async () => {
+  const { h, source } = await replaceFailure(true);
+  const { database } = h, { authority } = database;
+  assert.ok(source.lifecycle.state === "terminal" && source.lifecycle.outcome === "failed");
+  const { failureId } = source.lifecycle;
+  assert.ok(failureId);
+  const original = authority.failures.get(failureId);
+  assert.ok(original);
+  const superseded = (failure: FailureRecord) => database.withAuthorityReadSnapshot(() =>
+    isSupersededOnboardingLookupFailure({ ...authority, failures: { ...authority.failures, get: id => {
+      assert.equal(id, failureId);
+      return failure;
+    } } }, source));
+
+  assert.equal(superseded(original), true);
+  assert.equal(superseded(FailureRecordSchema.parse({ ...original, code: "UNEXPECTED_PAGE_STATE" })), false);
+  assert.equal(superseded(FailureRecordSchema.parse({ ...original, nodeId: "hire-plan" })), false);
+  assert.equal(superseded(FailureRecordSchema.parse({ ...original, taskId: "workflow:onboarding/read-hire-plan" })), false);
+  assert.equal(superseded(FailureRecordSchema.parse({ ...original, writeState: "unknown", action: { operation: "commit" } })), false);
+  assert.throws(() => superseded(FailureRecordSchema.parse({ ...original, attempt: original.attempt + 1 })),
+    /TRUST_EVIDENCE_IDENTITY_MISMATCH/u);
 });
 
 type Fixture = Awaited<ReturnType<typeof failedLookup>>;

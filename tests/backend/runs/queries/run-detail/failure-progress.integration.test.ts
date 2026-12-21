@@ -47,6 +47,19 @@ function assertUnverifiedSignerObservation(served: ReturnType<typeof availableFa
   } });
 }
 
+it("keeps the Onboarding parent failure when the delegated signer lookup group is missing", async () => {
+  const { database, authority, parentId, deps, canonical, parent } = await settledSignerFailure();
+  const groupCount = database.withAuthorityReadSnapshot(() => authority.dependencies.groups(parentId).length);
+  assert.equal(groupCount, 1);
+  const groups: typeof authority.dependencies.groups = (id, selection) =>
+    id === parentId && selection !== "retained" ? [] : authority.dependencies.groups(id, selection);
+  const served = availableFailure({ ...deps, canonical: { ...canonical, database: {
+    authority: { ...authority, dependencies: { ...authority.dependencies, groups } },
+    withAuthorityReadSnapshot: database.withAuthorityReadSnapshot.bind(database),
+  } } }, parentId);
+  assertUnverifiedSignerObservation(served, parent);
+});
+
 it.each([
   { evidence: "missing", refusal: "delegation-child-terminal-evidence-unavailable" },
   { evidence: "from the wrong attempt", refusal: "delegation-child-terminal-evidence-mismatch" },

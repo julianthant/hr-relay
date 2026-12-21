@@ -1,6 +1,7 @@
 import type { RunRecord } from "../../../models/run/record.js";
 import type { RerunPlanRefusalCode } from "../../../models/run/rerun.js";
 import { OnboardingReadI9Lookup } from "../../../models/workflows/onboarding/read-i9-lookup.js";
+import { onboardingI9LookupClassification } from "../../../workflows/onboarding/index.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { validateNativeLifecycleRequest } from "../../storage/sqlite/native-lifecycle-request.js";
 import { CanonicalCreateRunRequestSchema, CanonicalRetrySourceRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
@@ -14,10 +15,11 @@ export class RerunRefusedError extends Error {
 
 function isUnwrittenOnboardingLookupFailure(repositories: AuthorityRepositories, run: RunRecord): boolean {
   const { envelope: { parent, workflow, runId }, lifecycle } = run;
-  if (workflow !== "onboarding" || parent !== undefined || lifecycle.state !== "terminal" || lifecycle.outcome !== "failed"
+  if (!onboardingI9LookupClassification.matchesParentWorkflow(workflow)
+    || parent !== undefined || lifecycle.state !== "terminal" || lifecycle.outcome !== "failed"
     || lifecycle.failureId === undefined) return false;
   const failure = repositories.failures.get(lifecycle.failureId);
-  if (failure?.code !== "ONBOARDING_I9_LOOKUP_UNRESOLVED" || failure.nodeId !== "i9-lookup"
+  if (failure === undefined || !onboardingI9LookupClassification.matchesFailure(failure)
     || failure.taskId !== OnboardingReadI9Lookup.id || failure.writeState !== "not-attempted") return false;
   assertTrustEvidenceIdentity(run, failure, "Onboarding I-9 lookup failure");
   if (failure.failureId !== lifecycle.failureId) throw new Error("TRUST_EVIDENCE_IDENTITY_MISMATCH: Onboarding I-9 lookup failure ID");
