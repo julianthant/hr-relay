@@ -747,6 +747,8 @@ Successful enqueue closes the takeover to the dashboard; navigation alone is not
 The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
+A same-authority reset keeps the population refusal and Retry mounted. A successful passive read
+moves focus to Analytics results only when it removes the focused Retry.
 A passive refresh keeps the Runs refusal and Retry in place until the read settles. Activating
 Retry joins a refresh already in progress or starts a new retry, and replaces the refusal with the
 Runs loading region. Keyboard Retry moves focus to the visible Runs heading. A repeated refusal
@@ -767,7 +769,12 @@ coverage/performance sections, and snapshot-bound browse. The server filters and
 20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
 and appear in its drilldown. Screen readers announce each summary label once. The colored dots
 are decorative. Pending filter reads retain
-controls and settled rows, mark stale authority, and refuse row navigation/export until settlement.
+controls and settled rows, mark stale authority, and refuse row navigation and export until settlement.
+A same-authority reset keeps the last complete report and browse together, including the focused
+Runs or Logs control. The browser reads the current population before refreshing its browse.
+If a refresh fails, the retained pair remains visible with the read failure. Paging, opening Logs
+from stale rows, and exporting retained data remain blocked until settlement. An authority change
+clears the retained pair.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
 unavailable; production and test transactions remain separate from run counts.
@@ -787,11 +794,17 @@ Explorer mounts in Settings and reads the current registered definition through 
 
 In Explorer and Logs, Tab enters a pick table at the selected radio or the first option. Arrow keys move focus and selection together and wrap at either end. The text field remains a separate Tab stop.
 
-The served review spec renders options, steps, field disclosures and source details. Loading and unavailable definitions have their own states. After a refused refresh, a previously loaded definition can remain visible with an unavailable notice. The Explorer route is read-only.
+The served review spec renders options, steps, field disclosures and source details. Loading and
+unavailable definitions have their own states. A same-authority reset keeps the mounted definition
+and its local choices while revalidating it. A failed refresh leaves an unavailable notice beside
+the retained definition. Cross-workflow links from that definition require a current read. An
+authority change clears the retained definition. The Explorer route is read-only.
 A refused initial read announces the definition failure. Keyboard Retry moves focus to the named
 Workflow definition section while reading. The section accepts scripted focus and stays outside
 the Tab order. On repeat refusal, Retry takes focus if the same definition is still active and the
-section still holds focus. Recovery, a workflow change or moving focus ends the focus request.
+section still holds focus. During a passive refresh the refusal and Retry stay mounted until
+success. Success moves focus to Workflow definition only when it removes the focused Retry.
+Recovery, a workflow change or moving focus ends the focus request.
 
 ## Removed routes and specimen
 

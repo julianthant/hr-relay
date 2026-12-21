@@ -56,6 +56,7 @@ function RunsTable({ result, selection, onSelection, title, locked }: RunsTableP
 function RunsList({ result, selection, onSelection, title, locked }: RunsTableProps) {
   const searching = !!selection.query?.trim();
   const noun = result.total === 1 ? 'run' : 'runs';
+  const page = (offset: number) => { if (!locked) onSelection({ ...selection, page: selection.page + offset }); };
   return <>
     <p className="mb-3 mt-0 text-caption text-ui-muted" role="status">{result.totalMatches}{searching ? ` of ${result.total}` : ''} {selection.metric === 'timed' ? `completed ${noun} with recorded duration` : noun}</p>
     <div role="group" aria-label="Run filters" className="mb-3 flex min-w-0 items-center gap-3">
@@ -73,10 +74,8 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ui-stroke px-4 py-2 text-caption text-ui-muted">
         <span>{result.totalMatches ? `${result.start + 1}–${Math.min(result.totalMatches, result.start + ACTIVITY_RUN_PAGE_SIZE)} of ${result.totalMatches}` : '0 runs'}</span>
         <span className="flex gap-2">
-          <Button size="sm" variant="ghost" disabled={locked || selection.page === 0}
-            onClick={() => onSelection({ ...selection, page: selection.page - 1 })}>Previous</Button>
-          <Button size="sm" variant="ghost" disabled={locked || result.start + ACTIVITY_RUN_PAGE_SIZE >= result.totalMatches}
-            onClick={() => onSelection({ ...selection, page: selection.page + 1 })}>Next</Button>
+          <Button size="sm" variant="ghost" aria-disabled={locked || undefined} disabled={selection.page === 0} onClick={() => page(-1)}>Previous</Button>
+          <Button size="sm" variant="ghost" aria-disabled={locked || undefined} disabled={result.start + ACTIVITY_RUN_PAGE_SIZE >= result.totalMatches} onClick={() => page(1)}>Next</Button>
         </span>
       </div>
     </div>
@@ -92,7 +91,7 @@ function DrilldownBody({ result, missing, onRetry, retryAction, logs, ...list }:
   const { run } = result;
   if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice sentence="Run details are unavailable for this report." action={action} />;
   if (run?.steps !== undefined && run.timeline !== undefined) return <div className="mt-3 flex h-[calc(var(--ds-space-base)*72)] min-w-0 flex-col"><LogPanel key={run.id} title={run.subject}
-    steps={run.steps} timeline={run.timeline} regionRef={logs} /></div>;
+    steps={run.steps} timeline={run.timeline} regionRef={logs} header={{ exportsBlocked: list.locked }} /></div>;
   return <RunsList result={result} {...list} />;
 }
 

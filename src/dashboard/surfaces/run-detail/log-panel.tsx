@@ -54,6 +54,7 @@ export type LogPanelHeader = Readonly<{
   runActions?: ReactNode;
   rerun?: LogMenuRerun;
   records?: LogMenuRecords;
+  exportsBlocked?: boolean;
 }>;
 
 export type LogPanelBody = Readonly<{
@@ -81,14 +82,14 @@ type PanelHeadProps = Readonly<{
 const COPY_STATUS = { idle: "", copied: "Copied", failed: "Copy unavailable" } as const;
 
 function PanelHead({ title, header, searching, onSearching, tools }: PanelHeadProps) {
-  const { status, subtitle, toolbar, linkedRuns, onOpenLinkedRun, rerun, records } = header;
+  const { status, subtitle, toolbar, linkedRuns, onOpenLinkedRun, rerun, records, exportsBlocked } = header;
   return <LogHeader title={title} status={status} subtitle={subtitle} searching={searching} layoutKey={[title, status, subtitle, toolbar, linkedRuns, !!tools]}>
     {toolbar}{linkedRuns && <LinkedRunsButton entries={linkedRuns} onOpen={onOpenLinkedRun} />}
     {tools && <>
       <span role="status" className="text-caption text-ui-muted">{COPY_STATUS[tools.copyState]}</span>
       <LogSearch tools={tools} onOpenChange={onSearching} />
     </>}
-    <LogActionsMenu title={title} tools={tools} rerun={rerun} records={records} />
+    <LogActionsMenu title={title} tools={tools && exportsBlocked ? { ...tools, canCopy: false } : tools} rerun={rerun} records={records} />
   </LogHeader>;
 }
 

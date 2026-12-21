@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ComponentProps, type Ref, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type MouseEventHandler, type Ref, type RefObject } from "react";
 import { BarChart3 } from "lucide-react";
 import { Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
@@ -14,14 +14,16 @@ import { useCsvExport, type ActivitySummary, type ActivityViewState, type CsvExp
 const noRuns = (analytics: AnalyticsData) => analytics.running === 0 && analytics.workflows.every(row => finished(row) === 0);
 
 type ActivityPeriod = Readonly<{ range: ActivityDateRange; today: string; onRange: (range: ActivityDateRange) => void }>;
-type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData }>;
+type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData; owner?: object }>;
 
 type ReportBodyProps = Readonly<{
   data: ActivityViewState; range: ActivityDateRange; workflow: string; held: boolean; pending: boolean; blocked: boolean;
-  browsing?: ActivityBrowsing; onRetry?: () => void; retryAction?: Ref<HTMLButtonElement>;
+  browsing?: ActivityBrowsing; onRetry?: () => void; reading?: boolean;
 }>;
 
-function ReportPopulation({ data, range, workflow, held, browsing, onRetry, retryAction }: ReportBodyProps) {
+function ReportPopulation({ data, range, workflow, held, browsing, onRetry, retryAction }: Omit<ReportBodyProps, "onRetry"> & {
+  retryAction?: Ref<HTMLButtonElement>; onRetry?: MouseEventHandler<HTMLButtonElement>;
+}) {
   if (data.state === "loading") return <ActivitySkeleton />;
   if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry, ref: retryAction }} />
     : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
@@ -33,19 +35,29 @@ function ReportPopulation({ data, range, workflow, held, browsing, onRetry, retr
 function ReportBody({ toolbarFocused, ...props }: ReportBodyProps & { toolbarFocused: RefObject<boolean> }) {
   const { browsing, data, onRetry } = props;
   const scope = JSON.stringify([props.range, browsing?.selection]);
-  const focus = useReportRetryFocus(scope, data.state === "loaded", onRetry);
-  const { region } = focus;
+  const focus = useReportRetryFocus(scope, data.state === "loaded", onRetry, { owner: browsing?.owner, reading: props.reading });
+  const { action, identity, region } = focus;
+  const toolbarRecovery = useRef<typeof identity | undefined>(undefined);
+  const attachRetry = useCallback((node: HTMLButtonElement | null) => {
+    if (node !== null) toolbarRecovery.current = undefined;
+    return action(node);
+  }, [action]);
+  const retry: MouseEventHandler<HTMLButtonElement> = event => {
+    toolbarRecovery.current = identity;
+    focus.run(event);
+  };
   const hasRuns = data.state === "loaded" && browsing?.selection != null;
-  const attachResults = useCallback((node: HTMLElement | null) => {
-    region.current = node;
-    if (node === null) return;
-    const restore = toolbarFocused.current;
+  useLayoutEffect(() => {
+    const restore = toolbarFocused.current && toolbarRecovery.current === identity;
     toolbarFocused.current = false;
-    if (hasRuns && restore && document.activeElement === document.body) node.focus({ preventScroll: true });
-  }, [hasRuns, region, toolbarFocused]);
-  const population = <ReportPopulation {...props} retryAction={focus.action} onRetry={onRetry && focus.run} />;
-  return <section ref={attachResults} tabIndex={-1} aria-label="Analytics results" onBlur={focus.cancel}
-    className={`min-w-0 ${dsFocus}`} aria-busy={data.state === "loading" || props.pending || props.held || undefined}>
+    if (data.state === "loaded" || toolbarRecovery.current !== identity) toolbarRecovery.current = undefined;
+    if (hasRuns && restore && document.activeElement === document.body) {
+      region.current?.focus({ preventScroll: true });
+    }
+  });
+  const population = focus.joining ? <ActivitySkeleton /> : <ReportPopulation {...props} retryAction={attachRetry} onRetry={onRetry && retry} />;
+  return <section ref={region} tabIndex={-1} aria-label="Analytics results" onBlur={focus.cancel}
+    className={`min-w-0 ${dsFocus}`} aria-busy={focus.joining || data.state === "loading" || props.pending || props.held || undefined}>
     {browsing?.selection ? <ActivityDrilldown report={data.state === "loaded" ? data.report : undefined}
       selection={browsing.selection} onSelection={browsing.onSelection} browse={browsing.browse}
       pending={props.pending} blocked={props.blocked} onRetry={onRetry}>{population}</ActivityDrilldown> : population}
@@ -65,10 +77,11 @@ function ReportToolbar({ period: { range, today, onRange }, reading, loaded, hel
     </span>} />;
 }
 
-function ReportNotices({ error, notice }: Readonly<{ error?: string; notice?: string }>) {
+function ReportNotices({ error, notice, blocked, reading }: Readonly<{ error?: string; notice?: string; blocked: boolean; reading: boolean }>) {
+  const refused = blocked && !reading;
   return <>
     {error !== undefined && <p role="alert" className="m-0 text-body text-ui-danger">{error}</p>}
-    {notice && <p role="status" className="m-0 text-body text-ui-secondary">{notice}</p>}
+    {notice && <p role={refused ? "alert" : "status"} className="m-0 text-body text-ui-secondary">{refused ? "Couldn't load Analytics. " : ""}{notice}</p>}
   </>;
 }
 
@@ -81,6 +94,11 @@ function reportFacts(data: ActivityViewState, range: ActivityDateRange, chosen: 
 
 function browseTarget(loaded: ActivitySummary | undefined, browsing: ActivityBrowsing | undefined) {
   return loaded && browsing?.selection ? { report: loaded, selection: browsing.selection, onSelection: browsing.onSelection } : undefined;
+}
+
+function reportNotice(loaded: ActivitySummary | undefined, hasBrowseTarget: boolean, browse: ActivityDrilldownData | undefined, notice: string | undefined) {
+  if (hasBrowseTarget && browse?.state === "unavailable") return undefined;
+  return loaded ? notice : undefined;
 }
 
 export function ActivityView({ data, period, browsing, onExport, onRetry, notice, pending = false, reading = false, blocked = false }: {
@@ -103,13 +121,12 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
     };
   }, []);
   const browse = browsing?.browse;
-  const hideNotice = !!target && browse?.state === "unavailable";
   return <section aria-label="Analytics report" className="settings-reference-page settings-data-section ui-theme-scope text-ui-primary">
     {target && <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browse} />}
     {!target && <ReportToolbar toolbarFocus={browsing?.selection ? { row: temporaryToolbar, menu: workflowMenu } : undefined}
       period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}
       locked={pending || blocked || !onExport} csv={csv} />}
-    <ReportNotices error={csv.error} notice={loaded && !hideNotice ? notice : undefined} />
-    <ReportBody toolbarFocused={toolbarFocused} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing} onRetry={onRetry} />
+    <ReportNotices error={csv.error} notice={reportNotice(loaded, !!target, browse, notice)} blocked={blocked} reading={reading || pending} />
+    <ReportBody toolbarFocused={toolbarFocused} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} reading={reading} browsing={browsing} onRetry={onRetry} />
   </section>;
 }

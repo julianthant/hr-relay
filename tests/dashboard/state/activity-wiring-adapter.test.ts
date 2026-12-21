@@ -286,6 +286,7 @@ it.each(["browse refusal", "hidden run"] as const)("settles repeated Runs Retry 
         await act(async () => reportRead.reject(new Error("synthetic population retry refusal")));
         assert.equal(retry() === undefined, true);
       }
+      if (!hidden && focus !== "close") assert.ok(host.querySelector('[aria-label="Loading Analytics runs"][aria-busy="true"]'));
       await act(async () => {
         if (hidden) browseRead.resolve({ selection: selected, browse: browseResult(selected, browse) });
         else browseRead.reject(new Error("synthetic browse retry refusal"));

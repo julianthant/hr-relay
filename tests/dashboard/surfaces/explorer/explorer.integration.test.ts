@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { ViewNavigationContext } from "../../../../src/dashboard/app/navigation/view-route-model.js";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { dropKeptResults } from "../../../../src/dashboard/state/async-resource.js";
@@ -195,4 +195,78 @@ it.each([
     assert.equal(document.activeElement === (mode === "move focus" ? picker : outside), true);
     if (mode === "leave view") assert.equal(host.childElementCount, 0);
   }
+});
+
+it.each(["success", "repeated refusal", "moved focus", "retry during refresh"] as const)("keeps Explorer Retry mounted during an isolated reset: %s", async outcome => {
+  const initial = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
+  const refreshed = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
+  const reads = [initial, refreshed];
+  const workflowExplorer = vi.fn(() => reads.shift()!.promise);
+  const resetting = { workflowExplorer } as never;
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(WorkflowExplorer, { catalog, client: resetting }))));
+  await act(async () => initial.reject(new Error("synthetic initial failure")));
+  const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
+  const alert = host.querySelector('[role="alert"]');
+  const definition = host.querySelector('[aria-label="Workflow definition"]');
+  const picker = host.querySelector<HTMLElement>('[aria-label="Explorer workflow"]');
+  assert.ok(retry && alert && definition && picker);
+  retry.focus();
+  await act(async () => dropKeptResults(resetting));
+  assert.equal(reads.length, 0);
+  assert.equal(document.activeElement, retry);
+  assert.equal(host.querySelector('[role="alert"]'), alert);
+  if (outcome === "retry during refresh") {
+    await click(retry);
+    assert.equal(retry.isConnected, false);
+    assert.ok(host.querySelector('[aria-label="Loading workflow definition"]'));
+    assert.equal(document.activeElement, definition);
+    await act(async () => refreshed.reject(new Error("synthetic joined refusal")));
+    assert.equal(host.querySelectorAll('[role="alert"]').length, 1);
+    const returned = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
+    assert.ok(returned);
+    assert.equal(document.activeElement, returned);
+    assert.equal(workflowExplorer.mock.calls.length, 2);
+    return;
+  }
+  if (outcome === "repeated refusal") {
+    await act(async () => refreshed.reject(new Error("synthetic reset failure")));
+    assert.equal(document.activeElement, retry);
+    assert.equal(host.querySelector('[role="alert"]'), alert);
+  } else {
+    if (outcome === "moved focus") picker.focus();
+    await act(async () => refreshed.resolve(FIXTURE_EXPLORER_WIRE));
+    assert.ok(host.querySelector("#run-options"));
+    assert.equal(retry.isConnected, false);
+    assert.equal(document.activeElement, outcome === "success" ? definition : picker);
+  }
+});
+
+it.each(["success", "failure"] as const)("keeps Explorer run options and their choices through an isolated reset: %s", async outcome => {
+  const refresh = Promise.withResolvers<typeof FIXTURE_EXPLORER_WIRE>();
+  const reads = [Promise.resolve(FIXTURE_EXPLORER_WIRE), refresh.promise];
+  const resetting = { workflowExplorer: () => reads.shift()! } as never;
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(WorkflowExplorer, { catalog, client: resetting, startingWorkflow: "person-lookup" }))));
+  const selector = '[aria-labelledby="option-crmCheck"]';
+  const option = host.querySelector<HTMLElement>(selector);
+  assert.ok(option);
+  const choice = option.getAttribute("data-value") === "false" ? "true" : "false";
+  await choose(selector, choice);
+  option.focus();
+  await act(async () => dropKeptResults(resetting));
+  assert.equal(reads.length, 0);
+  assert.equal(host.querySelector(selector), option);
+  assert.equal(option.getAttribute("data-value"), choice);
+  assert.equal(document.activeElement, option);
+  await act(async () => {
+    if (outcome === "failure") refresh.reject(new Error("synthetic definition refresh failure"));
+    else refresh.resolve(FIXTURE_EXPLORER_WIRE);
+  });
+  assert.equal(host.querySelector(selector), option);
+  assert.equal(option.getAttribute("data-value"), choice);
+  assert.equal(document.activeElement, option);
+  if (outcome === "failure") assert.match(host.textContent ?? "", /Workflow definition unavailable/);
 });

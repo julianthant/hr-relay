@@ -4,7 +4,7 @@ import type { ExplorerReviewSpec } from "../../models/dashboard/explorer-review-
 import { createErrorCatalogFailure, formatErrorCatalogFailure, type ErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import type { ExplorerQueries } from "../client/queries/explorer-queries.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
-import { useSettingsRead } from "./settings-read-model.js";
+import { useSettingsRead, type SettingsRead } from "./settings-read-model.js";
 
 export type ExplorerWiringState =
   | Readonly<{ state: "idle" | "loading" }>
@@ -14,15 +14,20 @@ export type ExplorerWiringState =
 
 const unavailableExplorerClient = {};
 
-export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplorer"> | undefined, workflowId: string | undefined, version?: number): Readonly<{ state: ExplorerWiringState; retry: () => void; workflows: WorkflowExplorerWire["workflows"] | undefined }> {
+export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplorer"> | undefined, workflowId: string | undefined, version?: number): Readonly<{
+  state: ExplorerWiringState; retry: () => void; workflows: WorkflowExplorerWire["workflows"] | undefined; resource: SettingsRead<WorkflowExplorerWire>; reading: boolean;
+}> {
   const descriptorHash = useDashboardCommandBinding()?.authority.epoch.bootstrap.descriptorHash;
-  const resource = useSettingsRead<WorkflowExplorerWire>(client ?? unavailableExplorerClient, "explorer");
+  const resource = useSettingsRead<WorkflowExplorerWire>(client ?? unavailableExplorerClient, "explorer", { invalidation: "retain" });
   const result = useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot);
   const readScope = useRef<AbortController | undefined>(undefined);
   const read = useCallback((refresh: boolean) => {
     const signal = readScope.current?.signal;
     if (client === undefined || signal === undefined) return;
-    void resource.read(requestSignal => client.workflowExplorer(requestSignal, { descriptorHash, refresh }), "DASHBOARD_READ_FAILED", undefined, signal).catch(() => resource.snapshot());
+    const generation = resource.stale();
+    const fresh = refresh || resource.snapshot().state !== "loaded";
+    void resource.read(requestSignal => client.workflowExplorer(requestSignal, { descriptorHash, refresh: fresh || resource.stale() !== generation }),
+      "DASHBOARD_READ_FAILED", undefined, signal).catch(() => resource.snapshot());
   }, [client, descriptorHash, resource]);
   const retry = useCallback(() => read(true), [read]);
   const selected = workflowId !== undefined;
@@ -48,8 +53,9 @@ export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplore
     if (workflowId === undefined) return { state: "idle" };
     if (client === undefined) return { state: "unavailable", reason: "Registered workflow data is unavailable because the dashboard client is not connected." };
     const previous = projected.state === "ready" ? { previous: projected.spec } : undefined;
-    return result.state === "failed" && (result.value === undefined || previous !== undefined)
-      ? { state: "refused", failure: createErrorCatalogFailure("DASHBOARD_READ_FAILED", {}), evidence: result.error, ...previous } : projected;
+    const refusal = result.state === "failed" ? result : result.state === "loading" ? result.refusal : undefined;
+    return refusal !== undefined && (result.value === undefined || previous !== undefined)
+      ? { state: "refused", failure: createErrorCatalogFailure("DASHBOARD_READ_FAILED", {}), evidence: refusal.error, ...previous } : projected;
   })();
-  return { state, retry, workflows: result.value?.workflows };
+  return { state, retry, workflows: result.value?.workflows, resource, reading: result.state === "loading" };
 }
