@@ -259,11 +259,9 @@ it("standalone-ocr/roster-admission — requires the selected roster version and
 });
 
 it("standalone-ocr/blank-document — fails a blank document while retaining the original page reading", async () => {
-  const { canonical, database, input, parent } = await fixture(false);
-  const run = canonical.start(parent.descriptor, input, { dryRun: false });
-  const signal = new AbortController().signal;
+  const context = await fixture(false), { canonical, database: { authority }, input, parent } = context;
+  const run = canonical.start(parent.descriptor, input, { dryRun: false }), signal = new AbortController().signal;
   await canonical.execute(run, signal);
-  const { authority } = database;
   const child = hostedOcrRun(authority, run);
   assert.ok(child?.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed" && child.lifecycle.failureId);
   assert.equal(authority.failures.get(child.lifecycle.failureId)?.code, "OCR_NO_REVIEWABLE_RECORDS");
@@ -271,6 +269,11 @@ it("standalone-ocr/blank-document — fails a blank document while retaining the
   assert.ok(page?.lifecycle.state === "terminal" && page.lifecycle.outcome === "done");
   const { run: settled } = await canonical.execute(run, signal);
   assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "failed");
+  const original = retryWork(context);
+  assert.equal(servedRetry(operatorDetail(context), settled), undefined);
+  const refused = canonical.kernel.execute(retryCommand(context, settled));
+  assert.ok(refused.state === "rejected" && refused.code === "invalid-state" && /Rerun/u.test(refused.message), JSON.stringify(refused));
+  assert.deepEqual(retryWork(context), original);
 });
 
 async function executeCompletedRetry({ canonical, database: { authority }, ocrCalls }: Standalone, retry: RunRecord, signal: AbortSignal) {
@@ -423,11 +426,9 @@ it.each(["before presentation", "after presentation"] as const)("refuses public 
 it("retries the public Standalone OCR run when the successful page was blank and the failed page contains a record", async () => {
   const { context, signal, failed, child, blank, failedPage, original } = await failedBlankSibling();
   const { canonical, database: { authority }, parent, ocrCalls } = context;
-  const detail = operatorDetail(context);
-  assert.equal(servedRetry(detail, failedPage), undefined);
-  assert.equal(servedRetry(detail, child), undefined);
-  const before = retryWork(context);
+  const detail = operatorDetail(context), before = retryWork(context);
   for (const privateRun of [failedPage, child]) {
+    assert.equal(servedRetry(detail, privateRun), undefined);
     const refused = canonical.kernel.execute(retryCommand(context, privateRun));
     assert.ok(refused.state === "rejected" && refused.code === "RUN_CONTINUATION_REFUSED", JSON.stringify(refused));
   }
@@ -435,8 +436,9 @@ it("retries the public Standalone OCR run when the successful page was blank and
   const action = servedRetry(detail, failed);
   assert.ok(action?.command === "retry");
   assert.equal(action.expectedVersion, failed.version);
-  const command = canonical.kernel.execute(retryCommand(context, failed, action.expectedVersion));
+  const request = retryCommand(context, failed, action.expectedVersion), command = canonical.kernel.execute(request);
   assert.equal(command.state, "applied", JSON.stringify(command));
+  assert.deepEqual(canonical.kernel.execute(request), { ...command, state: "already-applied" });
   const retry = authority.runs.listByWorkflow(parent.descriptor.id).find(attempt => attempt.envelope.retryOf === failed.envelope.runId);
   assert.ok(retry);
   assert.deepEqual(retry.input, failed.input);

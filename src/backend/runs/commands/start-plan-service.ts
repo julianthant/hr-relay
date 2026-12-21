@@ -23,7 +23,7 @@ import { applyStartStepSelection } from "../start/step-selection.js";
 import { TargetNotFoundError } from "./refusals.js";
 import { assertOcrStartReady, requiresOcrForStart } from "../start/ocr-readiness.js";
 import { startSelection, assertRetainedCanaryInputs } from "./start-plan-selection.js";
-import { standaloneOcrStartReadingRefusal, type VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
+import { standaloneOcrStartPdfRefusal, standaloneOcrStartReadingRefusal, type VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 
 export type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 
@@ -175,6 +175,10 @@ function store(deps: StartPlanServiceDeps, draft: Draft, prepared?: Pick<StartPl
       throw new RerunRefusedError("schema-mismatch", "Runtime settings changed during Start checks. Plan again.");
     const plan = bind(deps, repositories, draft);
     assertOcrStartReady(repositories, draft.descriptor, plan, deps.ocrProviderAvailable);
+    const pdfRefusal = standaloneOcrStartPdfRefusal(repositories, draft.descriptor, plan, {
+      actor: plan.plannedBy, verify: deps.verifyOcrRerunPdf,
+    });
+    if (pdfRefusal !== undefined) throw new RerunRefusedError("invalid-value", pdfRefusal);
     const stored = repositories.startPlans.create(plan);
     if (stored.state !== "inserted") {
       throw new Error(`start plan ${plan.startPlanId} collided with an existing plan; refusing to reuse it`);

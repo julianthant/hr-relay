@@ -211,10 +211,17 @@ The retained value must still parse through the current review schema. Workflow 
 release keep their separate current-build and freshness checks.
 
 **Standalone OCR** uses the PDF launcher for Oath, Emergency Contact and I-9. Each attached PDF
-starts one public run and one private OCR child. Relay fixes the child to review-only. Open Records
-on the public run to correct current records and compare the original pages. A PDF with zero
-reviewable records fails. When some pages fail, successful records and failed-page retry evidence
-remain available. Cancelling the owner cascades to its active OCR work.
+starts one public run and one private OCR child. Relay fixes the child to review-only, with no
+approval action, approved snapshot or downstream release. Open Records on the public run to correct
+current records and compare the original pages. A PDF with zero reviewable records fails. When
+some pages fail and records are available, Retry of an eligible failed page rebuilds Records from
+the replacement while retaining successful page outcomes. Cancelling the owner cascades to its
+active OCR work.
+
+Native Retry keeps the reading ID. An eligible cancelled run or a failed run with unfinished page
+work can reuse authenticated committed readings without calling the provider for those pages.
+Relay refuses Retry for a failed run whose current pages all settled successfully without a record.
+The operator uses Rerun to review and confirm a new reading.
 
 The standalone Start contract requires a named saved roster version or an explicit no-roster mode.
 The generic dashboard PDF launcher currently offers the saved roster path. Direct form choices

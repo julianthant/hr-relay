@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, it } from "vitest";
 import { workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createOcrSourceService } from "../../../../src/backend/runs/commands/ocr-source-service.js";
 import { createStartPlanService, type StartPlanWire } from "../../../../src/backend/runs/commands/start-plan-service.js";
-import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { createContentAddressedArtifactWriter, inspectArtifactDeletionFile } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createServerVerifiedArtifactReader } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
+import type { ArtifactRef } from "../../../../src/models/artifacts/artifacts.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { StandaloneOcrCanonicalValue } from "../../../../src/models/workflows/standalone-ocr/input.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { ArtifactIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { READING_ID } from "../../../support/fixtures/ocr/source-pages.js";
 import { STANDALONE_START_PDF, standaloneRosterWorkbook } from "../../../support/fixtures/ocr/standalone-start.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
@@ -31,10 +34,16 @@ async function plannerFixture() {
   const resolve = (id: string) => id === descriptor.id ? descriptor : undefined;
   const workbooks = createWorkbookLibraryService({ repository: authority.workbooks, clock, sync: unexpectedWorkbookSync });
   const ocrProviderAvailable = () => true;
-  const canonical = canonicalChildExecution(harness.deps, database, path, { resolve, options: { workbooks, ocrProviderAvailable } });
+  const verifyOcrRerunPdf = (ref: ArtifactRef) => { inspectArtifactDeletionFile(admission, ref); };
+  const canonical = canonicalChildExecution(harness.deps, database, path, { resolve, options: { workbooks, ocrProviderAvailable, verifyOcrRerunPdf } });
+  const plannedIds: string[] = [];
   const service = createStartPlanService({
-    authority: database, authorityRead: database, descriptors: { resolve }, workbooks, ocrProviderAvailable,
-    clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: LOCAL_OPERATOR_ACTOR_ID,
+    authority: database, authorityRead: database, descriptors: { resolve }, workbooks, ocrProviderAvailable, verifyOcrRerunPdf,
+    clock, ids: { uuid: () => {
+      const id = randomUUID();
+      plannedIds.push(id);
+      return id;
+    } }, planTtlMs: 600_000, plannedBy: LOCAL_OPERATOR_ACTOR_ID,
     configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId,
   });
   const artifacts = createContentAddressedArtifactWriter({ admission });
@@ -48,8 +57,8 @@ async function plannerFixture() {
     mediaType: "application/pdf", bytes: new TextEncoder().encode(STANDALONE_START_PDF) });
   const input = { document: upload.artifact, fileName: upload.fileName, readingId: READING_ID,
     formType: "oath", reading: { kind: "subscription" } };
-  const plan = (rosterMode?: "saved" | "none", workbookReferences?: readonly unknown[]) => service.plan({
-    workflowId: descriptor.id, submissions: [{ ...input, ...(rosterMode === undefined ? {} : { rosterMode }) }],
+  const plan = (rosterMode?: "saved" | "none", workbookReferences?: readonly unknown[], document: ArtifactRef = upload.artifact) => service.plan({
+    workflowId: descriptor.id, submissions: [{ ...input, document, ...(rosterMode === undefined ? {} : { rosterMode }) }],
     dryRun: false, selectedStepKeys: descriptor.timeline.map(step => step.key),
     ...(workbookReferences === undefined ? {} : { workbookReferences }),
   });
@@ -65,7 +74,8 @@ async function plannerFixture() {
     requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: clock.now().toISOString(),
     target: { runId: run.envelope.runId, expectedVersion: run.version },
   });
-  return { authority, descriptor, plan, confirm, confirmation, kernel: canonical.kernel, runCommand, workbooks, upload };
+  const file = join(admission.artifactRoot, `${upload.artifact.sha256}.artifact`);
+  return { authority, descriptor, plan, plannedIds, confirm, confirmation, kernel: canonical.kernel, runCommand, workbooks, upload, file };
 }
 
 function assertRefused(reviewed: StartPlanWire, code: StartPlanWire["refused"][number]["code"], message?: string) {
@@ -95,6 +105,61 @@ it("plans and confirms explicit no roster against an empty library", async () =>
   assert.deepEqual(run.input.workbookReferences ?? [], []);
   assert.deepEqual(authority.workbooks.catalog(), []);
   assert.equal(authority.workbooks.lastUsed(descriptor.id), undefined);
+});
+
+it.each(["unknown", "mismatched"] as const)("refuses Start planning for a PDF reference with %s upload identity", async kind => {
+  const { authority, descriptor, plan, plannedIds, upload } = await plannerFixture();
+  const document = kind === "unknown" ? { ...upload.artifact, id: ArtifactIdSchema.parse(randomUUID()) }
+    : { ...upload.artifact, bytes: upload.artifact.bytes + 1 };
+  assert.throws(() => plan("none", undefined, document), { code: "invalid-value", message: /uploaded PDF could not be verified/u });
+  assert.equal(plannedIds.length, 1);
+  assert.deepEqual(plannedIds.map(id => authority.startPlans.get(id)), [undefined]);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
+});
+
+it.each(["missing", "changed"] as const)("refuses Start confirmation when the PDF bytes are %s after planning", async kind => {
+  const { authority, descriptor, plan, confirmation, kernel, upload, file } = await plannerFixture();
+  const reviewed = plan("none");
+  assert.deepEqual(reviewed.refused, []);
+  assert.equal(reviewed.planned.length, 1);
+  const stored = authority.startPlans.get(reviewed.startPlanId);
+  assert.ok(stored);
+  const timeline = authority.timelineEvents.highWaterMark();
+
+  if (kind === "missing") unlinkSync(file);
+  else {
+    const changed = Buffer.from(STANDALONE_START_PDF.replace("Synthetic", "synthetic"));
+    assert.equal(changed.byteLength, upload.artifact.bytes);
+    writeFileSync(file, JSON.stringify({ ref: upload.artifact, payloadBase64: changed.toString("base64") }));
+  }
+  const refused = await kernel.executeStart(confirmation(reviewed));
+  assert.ok(refused.state === "rejected" && refused.code === "replan-required");
+  assert.match(refused.message, /uploaded PDF could not be verified/u);
+  assert.deepEqual(authority.startPlans.get(reviewed.startPlanId), stored);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
+  assert.deepEqual(authority.runSessions.list(), []);
+  assert.equal(authority.timelineEvents.highWaterMark(), timeline);
+  assert.equal(authority.workbooks.lastUsed(descriptor.id), undefined);
+});
+
+it("requires the upload owner for Start and replays the accepted command after the PDF is removed", async () => {
+  const { authority, descriptor, plan, confirmation, kernel, file } = await plannerFixture();
+  const reviewed = plan("none");
+  const foreign = await kernel.executeStart({ ...confirmation(reviewed), requestedBy: "other-actor" });
+  assert.ok(foreign.state === "rejected" && foreign.code === "replan-required");
+  assert.match(foreign.message, /uploaded PDF could not be verified/u);
+  assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
+
+  const request = confirmation(reviewed);
+  const first = await kernel.executeStart(request);
+  assert.equal(first.state, "applied");
+  const runId = singleAppliedRunId(first);
+  unlinkSync(file);
+  const replay = await kernel.executeStart(structuredClone(request));
+  assert.equal(replay.state, "already-applied");
+  assert.equal(singleAppliedRunId(replay), runId);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id).map(run => run.envelope.runId), [runId]);
 });
 
 it("refuses an omitted roster mode, an absent saved selection and a named source missing from the library", async () => {

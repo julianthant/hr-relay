@@ -286,6 +286,10 @@ Successful, replaced, paused, approved and uncertain-write children have no retr
 refresh holds the parent until all accepted replacements settle, then resumes the same run to
 rebuild its review.
 
+Run detail also withholds Retry for a failed Standalone OCR run whose pages all settled successfully
+without a reviewable record. The command path enforces the same refusal. [Data intake](data-intake-and-edit-data.md#44-durable-extracted-records)
+describes when the original reading can be reused.
+
 The command envelope carries `commandId`, `requestedAt`, `requestedBy`, `source`, and optional
 `reason`. The request adds its exact `family`, `type`, target, and payload. Run targets use
 `runId` and `expectedVersion`; pool targets use `workflowId` and a nonnegative `expectedVersion`
@@ -745,13 +749,20 @@ Interrupted Rerun submits the source run ID, revision and step selection with no
 workbook picks. Planning and Start authenticate the retained input, manual values and workbook
 references against that run. These plans describe one subject.
 
+Ordinary Standalone OCR Start checks workflow readiness and OCR provider availability. Before
+storing the plan and again before consuming it, the backend verifies that each planned PDF belongs
+to the local operator, exactly matches its retained upload reference and has verified bytes in the
+current profile. A failed check refuses planning or requires a fresh plan at confirmation, before
+any run is queued. Confirmation also requires the plan's operator.
+
 Standalone OCR planning and confirmation require a fresh reading ID for the PDF and form on
-Start and Rerun, including Rerun from failed or cancelled sources. Retained runs and deletion
+Start and Rerun, including source-bound Rerun from failed or cancelled runs. Retained runs and deletion
 records for both Standalone OCR and its private reader count as prior use. An authenticated
 interrupted continuation keeps its reading identity. Exact replay returns the accepted command's
-result. Native Retry keeps the original reading identity.
+result without rechecking the attachment. Native Retry keeps the original reading identity.
 
 Completed Standalone OCR Rerun binds one fresh review attempt to the source run ID and revision.
+The completed public run requires Rerun for a new reading.
 The values response serves the original PDF reference, form and roster mode in `sourceInput`, with
 roster values cleared. Each saved roster worksheet appears in source order in `spreadsheets` with
 `typeId`, `libraryId`, `sheetId` and numeric content `version`. Use that version as the selection's
