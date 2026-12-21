@@ -48,7 +48,7 @@ describe("flat CI plan", () => {
   it("runs the selector's integration shards with their files on fast pushes only", () => {
     const shards = [["tests/a.integration.test.ts", "tests/b.integration.test.ts"], ["tests/c.integration.test.ts"]];
     const affected = { core: false, shardCount: 2, shards };
-    const fast = context("fast", { base: "development", head: "task/ci/push", event: "push", landing: true,
+    let fast = context("fast", { base: "development", head: "task/ci/push", event: "push", landing: true,
       filters: { ...filters, shared: "false" }, affected });
     const plan = createCiPlan(fast);
     expect(plan.ubuntu.include).toEqual(shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: 2, files })));
@@ -60,6 +60,9 @@ describe("flat CI plan", () => {
     expect(() => createCiPlan({ ...fast, event: "pull_request", draft: true })).toThrow();
     expect(() => createCiPlan({ ...fast, affected: { ...affected, shards: [[]] } })).toThrow();
     expect(() => createCiPlan({ ...fast, affected: { ...affected, shards: [["src/a.ts"]] } })).toThrow();
+    fast = { ...fast, affected: { ...affected, shardCount: 3, shards: [...shards, ["tests/d.integration.test.ts"]] } };
+    expect(createCiPlan(fast).testJobs).toBe(3);
+    expect(() => createCiPlan({ ...fast, landing: false })).toThrow("Affected shard count");
   });
 
   it.each([{ landing: false, units: 5, width: 3, cap: 2 }, { landing: true, units: 2, width: 2, cap: 6 }])(

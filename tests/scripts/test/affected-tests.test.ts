@@ -317,12 +317,12 @@ describe("affected integration tests", () => {
     write("src/large.ts", "export const value = 2;");
     expect(createAffectedTestsPlanner(root)(head, commit())).toEqual({ core: true, shardCount: 1, shards: [], pastCap: [name("b")], excluded: [] });
     const expected = [["a"], ["b"], ["c"]].map(group => group.map(name));
-    expect(createAffectedTestsPlanner(root)(base, head, 1)).toEqual({
+    const coder = {
       core: true, shardCount: 2, shards: [[name("a"), name("c")]], pastCap: [name("b")], excluded: [],
-    });
-    expect(createAffectedTestsPlanner(root)(base, head, 2)).toEqual({
-      core: true, shardCount: 2, shards: [[name("a"), name("c")]], pastCap: [name("b")], excluded: [],
-    });
+    };
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual(coder);
+    expect(createAffectedTestsPlanner(root)(base, head, 1)).toEqual(coder);
+    expect(createAffectedTestsPlanner(root)(base, head, 2)).toEqual(coder);
     expect(createAffectedTestsPlanner(root)(base, head, 6).shards).toEqual(expected);
     expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({ core: false, shardCount: 3, shards: expected, ...nothingOmitted });
   });
