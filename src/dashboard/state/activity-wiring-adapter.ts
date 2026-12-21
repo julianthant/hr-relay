@@ -52,7 +52,7 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
   const settled = enabled && settledReport?.owner === owner ? settledReport : undefined;
   const nextSettled = enabled && base.state === "loaded" && settled?.selection !== base.value ? { owner, selection: base.value } : settled;
   if (nextSettled !== settledReport) setSettledReport(nextSettled);
-  const held = base.state === "failed" ? undefined : settled?.selection;
+  const refusal = base.state === "failed" ? base : base.state === "loading" ? base.refusal : undefined;
   useEffect(() => {
     if (activeClient === undefined) return;
     const kept = keptActivityRanges.get(activeClient, owner, rangeKey)?.value;
@@ -69,7 +69,7 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
     });
     return () => controller.abort();
   }, [activeClient, request, resource, revision, version, owner, rangeKey, attempt, reset]);
-  return { request, resource, base, selection, owner, rangeKey, reset, held };
+  return { request, resource, base, selection, owner, rangeKey, reset, refusal, held: refusal === undefined ? settled?.selection : undefined };
 }
 type ActivityRange = ReturnType<typeof useActivityRange>;
 
@@ -164,9 +164,8 @@ function useActivityExport(range: ActivityRange, blocked: boolean) {
   }, [client, request, resource, selection]);
 }
 function activityData(range: ActivityRange, projected: ReturnType<typeof projectActivityPopulation> | undefined, summary: boolean): ActivityViewState {
-  const { base, request: { client, enabled } } = range;
+  const { refusal, request: { client, enabled } } = range;
   if (!enabled || client === undefined) return { state: "unavailable", reason: ERROR_CATALOG.DASHBOARD_READ_FAILED.text };
-  const refusal = base.state === "failed" ? base : base.state === "loading" ? base.refusal : undefined;
   if (projected === undefined && refusal !== undefined) return { state: "unavailable", reason: activityFailureText(refusal.error) };
   return projected === undefined ? { state: "loading" } : {
     state: "loaded", report: projected, ...(summary && refusal !== undefined ? { populationRefusal: activityFailureText(refusal.error) } : {}) };
