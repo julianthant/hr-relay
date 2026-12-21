@@ -587,7 +587,7 @@ In `tests/backend/runs/queries/`, `explorer.delegation.test.ts` covers module ro
 `tests/support/helpers/backend/intake-service-surface.ts`, with `tests/backend/runs/commands/intake-service.integration.test.ts`.
 `tests/dashboard/client/index.intake-historical-confirmation.test.ts` mounts Intake through its
 dashboard client and command binding. It shares synthetic session and receipt fixtures with
-the `intake/historical/applied` and `intake/historical/accepted` gallery stories.
+the Intake historical confirmation gallery stories, including validation cleared by a later correction.
 
 | Behavior | Test owner |
 | --- | --- |

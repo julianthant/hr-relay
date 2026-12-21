@@ -1,7 +1,7 @@
-import { Play } from "lucide-react";
+import { CheckCircle2, Play } from "lucide-react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { Banner, Button, CountBadge, Disclosure, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
-import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { dsFocus, dsIcon, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, shortHash } from "../shared/status/format.js";
 import {
@@ -18,12 +18,15 @@ const CONFIRMATION_TITLE = {
 
 type Recovery = Readonly<{ busy: boolean; waiting: boolean; onCheck: (() => void) | undefined; onReload: () => void }>;
 
+function isAwaitingResult(problem: CommandProblem | null): boolean {
+  return problem?.kind === "lost-reply" || problem?.kind === "unverified";
+}
+
 function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem | null; recovery: Recovery }>) {
   if (recovery.waiting) {
     return <div><Button size="sm" variant="secondary" disabled>{INTAKE_STATUS_COPY.check}</Button></div>;
   }
-  const awaitingResult = problem?.kind === "lost-reply" || problem?.kind === "unverified";
-  const shown: CommandProblem | null = recovery.onCheck !== undefined && !awaitingResult
+  const shown: CommandProblem | null = recovery.onCheck !== undefined && !isAwaitingResult(problem)
     ? { kind: "unverified", message: "" } : problem;
   if (shown === null) return null;
   const view = intakeProblemView(shown);
@@ -46,15 +49,22 @@ function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem
   );
 }
 
-function HistoricalConfirmation({ confirmation }: Readonly<{ confirmation: IntakeConfirmation | null }>) {
-  if (confirmation === null) return null;
+function HistoricalConfirmation({ confirmation }: Readonly<{ confirmation: IntakeConfirmation }>) {
   return (
     <div ref={node => {
-      if (node?.parentElement === document.activeElement) holdStatusFocus(node)?.();
-    }}>
-      <Banner tone="success" title={CONFIRMATION_TITLE[confirmation]}>
-        The latest session includes the changes made since that step.
-      </Banner>
+      if (node?.closest("[data-intake-status]") === document.activeElement) holdStatusFocus(node)?.();
+    }} className={cn(
+      dsRadius.md,
+      "flex items-start gap-[var(--ds-space-base)] border p-[var(--ds-space-cozy)]",
+      "border-[color:var(--ds-success-border)] bg-[var(--ds-success-bg)]",
+    )}>
+      <CheckCircle2 aria-hidden className={cn(dsIcon.lg, "mt-px shrink-0 text-[color:var(--ds-success-fg)]")} />
+      <div className="flex min-w-0 flex-1 flex-col gap-[var(--ds-space-tight)]">
+        <div className={cn(dsText.ui, "font-semibold text-[color:var(--ds-fg)]")}>{CONFIRMATION_TITLE[confirmation]}</div>
+        <div className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
+          The latest session includes the changes made since that step.
+        </div>
+      </div>
     </div>
   );
 }
@@ -64,7 +74,7 @@ export function IntakeCommandStatus({ problem, confirmation, pending, reloading,
   confirmation: IntakeConfirmation | null;
   onCheck: (() => void) | undefined; onReload: () => void;
 }>) {
-  const waiting = checkPending && (pending === null || (problem?.kind !== "lost-reply" && problem?.kind !== "unverified"));
+  const waiting = checkPending && (pending === null || !isAwaitingResult(problem));
   const statusPending = pending ?? (checkPending ? "check" : null);
   const announcement = intakeStatusAnnouncement(statusPending, readFailed, reloading);
   return (
@@ -77,9 +87,10 @@ export function IntakeCommandStatus({ problem, confirmation, pending, reloading,
         announcement === undefined && problem === null && confirmation === null && onCheck === undefined && "sr-only",
       )}
     >
-      <span role="status" className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>
+      <div role="status" className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>
         {announcement !== undefined && <span data-intake-progress="" key={announcement} ref={holdStatusFocus}>{announcement}</span>}
-      </span>
+        {announcement === undefined && confirmation !== null && <HistoricalConfirmation confirmation={confirmation} />}
+      </div>
       {readFailed && (
         <div>
           <Button size="sm" variant="secondary" disabled={pending !== null} onClick={onReload}>
@@ -88,7 +99,6 @@ export function IntakeCommandStatus({ problem, confirmation, pending, reloading,
         </div>
       )}
       <ProblemBanner problem={problem} recovery={{ busy: statusPending !== null || reloading, waiting, onCheck, onReload }} />
-      <HistoricalConfirmation confirmation={confirmation} />
     </div>
   );
 }

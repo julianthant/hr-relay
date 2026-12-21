@@ -16,6 +16,7 @@ import {
 } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
+import type { IntakeRequest } from "./intake-command-model.js";
 import { intakeTab, type IntakeTab } from "./intake-model.js";
 import { rejectionReviewEligibility } from "./intake-review-model.js";
 import { ManifestStageView } from "./manifest.js";
@@ -180,15 +181,20 @@ function IntakeSessionWorkspace({
 }) {
   const client = useDashboardClient();
   const [reviewedRejectionKey, setReviewedRejectionKey] = useState<string | undefined>(undefined);
-  const applied = useCallback((command: { type: string }) => {
-    if (command.type === "validate-intake") setTab("review");
-    if (command.type === "enqueue-intake-manifest") setTab("manifest");
+  const [selectedTab, setSelectedTab] = useState<IntakeTab | undefined>(undefined);
+  const [directStage, setDirectStage] = useState<{ tab: IntakeTab; version: number } | undefined>(undefined);
+  const applied = useCallback((command: IntakeRequest) => {
+    const version = command.target.expectedVersion + 1;
+    if (command.type === "validate-intake") setDirectStage({ tab: "review", version });
+    if (command.type === "enqueue-intake-manifest") setDirectStage({ tab: "manifest", version });
   }, []);
   const wiring = useIntakeWiringAdapter(client, sessionId, applied);
   const { resource, session, issue, pending, busy } = wiring;
   const [confirmedReview, setConfirmedReview] = useState<string | undefined>(undefined);
-  const [tab, setTab] = useState<IntakeTab | undefined>(undefined);
   const [dryRun, setDryRun] = useState(false);
+  const tab = wiring.confirmation === null && directStage !== undefined && directStage.version === session?.expectedVersion
+    ? directStage.tab
+    : selectedTab;
   const rejectionReview = session === undefined ? undefined : rejectionReviewEligibility(session, reviewedRejectionKey);
   const review = { reviewed: rejectionReview?.kind === "required" && rejectionReview.reviewed, setKey: setReviewedRejectionKey };
 
@@ -206,7 +212,10 @@ function IntakeSessionWorkspace({
         }
       />
       <PanelBody className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)] overflow-y-auto p-[var(--ds-space-loose)]">
-        <SessionBody wiring={wiring} tab={tab} setTab={setTab} review={review} onEnqueued={onEnqueued} />
+        <SessionBody wiring={wiring} tab={tab} setTab={next => {
+          setSelectedTab(next);
+          setDirectStage(undefined);
+        }} review={review} onEnqueued={onEnqueued} />
       </PanelBody>
       {resource.state === "loading" && <IntakeOutcomeSkeleton />}
       {session !== undefined && rejectionReview !== undefined && (

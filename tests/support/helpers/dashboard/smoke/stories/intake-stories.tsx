@@ -10,7 +10,7 @@ import type { ManifestStage } from "../../../../../../src/dashboard/surfaces/int
 import type { RerunStage } from "../../../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
 import type { IntakeSessionWire } from "../../../../../../src/models/intake/wire.js";
 import { CommandResultSchema, DashboardCommandRequestSchema, IntakeCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
-import { historicalIntakeReceipt, historicalIntakeSessions, LATER_INTAKE_CORRECTION, UNCHANGED_INTAKE_CORRECTION } from "../../../../fixtures/dashboard/fixture-intake-historical-confirmation.js";
+import { historicalIntakeReceipt, historicalIntakeSessions, historicalValidationSessions, LATER_INTAKE_CORRECTION, UNCHANGED_INTAKE_CORRECTION } from "../../../../fixtures/dashboard/fixture-intake-historical-confirmation.js";
 import { RUN_DIALOG_ACTOR, intakeSession, never, runDialogClient } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { SceneBinding } from "./scene-binding.js";
@@ -193,7 +193,45 @@ const HISTORICAL = {
   accepted: historicalConfirmation("Earlier step accepted without a change", true),
 } satisfies Record<IntakeConfirmation, Story>;
 
+function clearedValidationClient() {
+  const { initial, validated, corrected } = historicalValidationSessions();
+  let current = initial;
+  let lost: ReturnType<typeof IntakeCommandRequestSchema.parse> | undefined;
+  return served(initial, {
+    intakeSession: async () => current,
+    executeCommand: async request => {
+      const sent = IntakeCommandRequestSchema.parse(request);
+      if (sent.type !== "validate-intake" || lost !== undefined) throw new Error("The scene allows two validation commands");
+      if (current === initial) {
+        current = validated;
+        return historicalIntakeReceipt(sent, false).result;
+      }
+      lost = sent;
+      throw new Error("Synthetic lost reply");
+    },
+    intakeCommandResult: async (sessionId, commandId) => {
+      if (lost?.commandId !== commandId || lost.target.intakeSessionId !== sessionId) throw new Error("The scene checks the original command");
+      current = corrected;
+      return historicalIntakeReceipt(lost, false);
+    },
+  });
+}
+
+const CLEARED_VALIDATION = scene("Earlier validation confirmed after a later correction", clearedValidationClient, VALIDATED.intakeSessionId, {
+  then: async page => {
+    await press(page, "Validate");
+    await page.getByRole("tab", { name: /^Review/u, selected: true }).waitFor();
+    await press(page, "Re-validate");
+    await page.getByRole("button", { name: "Check what happened", exact: true }).and(page.locator(":enabled")).press("Enter");
+    await page.locator("[data-intake-status]").getByRole("status").getByText("Earlier update confirmed", { exact: true }).waitFor();
+    await page.getByRole("tab", { name: /^Mapping/u, selected: true }).and(page.locator(":focus-visible")).waitFor();
+    await page.getByRole("button", { name: "Validate", exact: true }).and(page.locator(":enabled")).waitFor();
+    if (!await page.getByRole("button", { name: "Start runs", exact: true }).isDisabled()) throw new Error("Check enabled Start");
+  },
+});
+
 export const INTAKE_STORIES = defineSurface("intake", {
   resource: RESOURCE, session: SESSION, tab: TAB, manifest: MANIFEST,
-  rerun: RERUN, problem: PROBLEM, reload: RELOAD, pending: PENDING, refused: COMMAND_REFUSED, historical: HISTORICAL,
+  rerun: RERUN, problem: PROBLEM, reload: RELOAD, pending: PENDING, refused: COMMAND_REFUSED,
+  historical: { ...HISTORICAL, "cleared-validation": CLEARED_VALIDATION },
 });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import {
-  historicalIntakeReceipt, historicalIntakeSessions, LATER_INTAKE_CORRECTION, UNCHANGED_INTAKE_CORRECTION,
+  historicalIntakeReceipt, historicalIntakeSessions, historicalValidationSessions, LATER_INTAKE_CORRECTION, UNCHANGED_INTAKE_CORRECTION,
 } from "../../support/fixtures/dashboard/fixture-intake-historical-confirmation.js";
 import { flush, mountIntakeWorkspace, unmountIntakeWorkspace } from "../../support/helpers/dashboard/intake-workspace.js";
 
@@ -20,6 +20,12 @@ function stage(h: Workspace, label: string): HTMLElement {
 
 function selectStage(tab: HTMLElement) {
   return flush(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
+}
+
+function statusRegion(h: Workspace): HTMLElement {
+  const status = h.host.querySelector<HTMLElement>('[data-intake-status] > [role="status"]');
+  assert.ok(status);
+  return status;
 }
 
 async function sendOriginal(h: Workspace, accepted: boolean) {
@@ -42,6 +48,14 @@ function verifyOriginalRequest(request: unknown, accepted: boolean) {
     assert.equal(original.payload.correctedValue, UNCHANGED_INTAKE_CORRECTION);
   }
   return original;
+}
+
+function assertUnverifiedCheck(h: Workspace) {
+  assert.equal(h.button(CHECK).disabled, false);
+  assert.equal(h.button("Re-validate").disabled, true);
+  assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
+  assert.doesNotMatch(h.host.textContent ?? "", /Earlier update confirmed|Earlier step accepted/u);
+  assert.doesNotMatch(h.host.textContent ?? "", /Reload the session/u);
 }
 
 it.each([
@@ -81,19 +95,18 @@ it.each([
     if (open === 2) current = latest;
     assert.equal(h.button("Re-validate").disabled, true);
     await flush(() => h.button(CHECK).click());
-    assert.equal(h.button(CHECK).disabled, false);
-    assert.equal(h.button("Re-validate").disabled, true);
-    assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
-    assert.doesNotMatch(h.host.textContent ?? "", /Earlier update confirmed|Earlier step accepted/u);
-    assert.doesNotMatch(h.host.textContent ?? "", /Reload the session/u);
+    assertUnverifiedCheck(h);
   }
   if (accepted) assert.deepEqual(h.readUrls.slice(-2), [receiptUrl, sessionUrl]);
 
   let mapping = stage(h, "Mapping");
   await selectStage(mapping);
+  let liveRegion = statusRegion(h);
   const check = h.button(CHECK);
   check.focus();
   await flush(() => check.click());
+  assert.equal(statusRegion(h), liveRegion);
+  assert.equal(liveRegion.textContent, "Waiting for Relay to answer…");
   await flush(() => {
     h.button(CHECK).click();
     h.button("Re-validate").click();
@@ -102,6 +115,8 @@ it.each([
   if (accepted) {
     await h.render(false);
     await h.render();
+    liveRegion = statusRegion(h);
+    assert.equal(liveRegion.textContent, "Waiting for Relay to answer…");
     assert.equal(h.button(CHECK).disabled, true);
     assert.equal(h.button("Re-validate").disabled, true);
     mapping = stage(h, "Mapping");
@@ -120,7 +135,8 @@ it.each([
   const announcements = [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])')]
     .filter(element => element.textContent?.includes(title));
   assert.equal(announcements.length, 1);
-  assert.ok(announcements[0]?.matches('[data-intake-status] [role="status"]'));
+  assert.equal(announcements[0], liveRegion);
+  assert.equal(statusRegion(h), liveRegion);
   assert.equal(h.host.textContent?.includes(CHECK), false);
   assert.equal(mapping.getAttribute("aria-selected"), "true");
   assert.equal(document.activeElement, expectedFocus);
@@ -130,6 +146,8 @@ it.each([
   const review = stage(h, "Review");
   await selectStage(review);
   assert.equal(review.getAttribute("aria-selected"), "true");
+  assert.equal(statusRegion(h), liveRegion);
+  assert.ok(liveRegion.textContent?.includes(title));
   const panelId = review.getAttribute("aria-controls");
   assert.ok(panelId);
   const panel = document.getElementById(panelId);
@@ -145,4 +163,50 @@ it.each([
   assert.equal(h.calls.length, 1);
   assert.equal(h.enqueued, 0);
   assert.deepEqual(checked, Array.from({ length: failedChecks + 1 }, () => receiptUrl));
+});
+
+it("selects and focuses Mapping when a later correction clears validation after an automatic Review", async () => {
+  const { initial, validated, corrected } = historicalValidationSessions();
+  let current = initial;
+  let lost: ReturnType<typeof IntakeCommandRequestSchema.parse> | undefined;
+  const h = await mountIntakeWorkspace(initial, {
+    post: async (request, count) => {
+      const sent = verifyOriginalRequest(request, false);
+      if (count === 1) {
+        assert.equal(sent.target.expectedVersion, initial.expectedVersion);
+        current = validated;
+        return Response.json(historicalIntakeReceipt(sent, false).result);
+      }
+      assert.equal(count, 2);
+      assert.equal(sent.target.expectedVersion, validated.expectedVersion);
+      lost = sent;
+      throw new Error("Synthetic lost reply");
+    },
+    read: async (_count, url) => {
+      if (!url.includes("/commands/")) return Response.json(current);
+      assert.ok(lost);
+      assert.ok(url.endsWith(`/commands/${lost.commandId}`));
+      return Response.json(historicalIntakeReceipt(lost, false));
+    },
+  });
+  const mapping = stage(h, "Mapping");
+  const review = stage(h, "Review");
+  assert.equal(mapping.getAttribute("aria-selected"), "true");
+  await flush(() => h.button("Validate").click());
+  assert.equal(review.getAttribute("aria-selected"), "true");
+  await flush(() => h.button("Re-validate").click());
+  assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(review.getAttribute("aria-selected"), "true");
+  current = corrected;
+  const check = h.button(CHECK);
+  check.focus();
+  await flush(() => check.click());
+  assert.equal(mapping.getAttribute("aria-selected"), "true");
+  assert.equal(document.activeElement, mapping);
+  assert.match(statusRegion(h).textContent ?? "", /Earlier update confirmed/u);
+  assert.equal(h.button("Validate").disabled, false);
+  assert.equal(h.button("Start runs").disabled, true);
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.enqueued, 0);
+  assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 1);
 });

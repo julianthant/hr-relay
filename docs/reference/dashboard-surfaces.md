@@ -726,10 +726,11 @@ Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `
 The enqueue payload carries explicit `dryRun` and optional `reviewBinding`. Failed/refused/uncertain
 commands retain their distinct state and draft. Check follows the
 [Intake receipt contract](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out).
-Historical confirmation announces **Earlier update confirmed** for a verified save or
-**Earlier step accepted without a change** for an accepted no-op in the Intake status region.
+The mounted Intake status region announces **Earlier update confirmed** for a verified save or
+**Earlier step accepted without a change** for an accepted no-op when Check settles.
 The workspace keeps the operator's stage selection. With no explicit selection, the stage follows
-the latest session. When the pressed command control is disabled or removed, focus moves to the
+the latest session, including returning to Mapping when a later correction clears validation.
+When the pressed command control is disabled or removed, focus moves to the
 status region above the stage tabs. On success, focus returns to the control if it is usable or
 moves to the selected stage tab if the control disappeared, as it does after historical confirmation.
 Focus stays where the operator moved it. Starting runs still requires explicit review and the

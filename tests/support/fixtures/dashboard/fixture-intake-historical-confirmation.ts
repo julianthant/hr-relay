@@ -25,8 +25,23 @@ export function historicalIntakeSessions(accepted: boolean) {
   return { before, latest };
 }
 
+export function historicalValidationSessions() {
+  const { before, latest } = historicalIntakeSessions(false);
+  const validation = before.validation;
+  if (validation.state !== "validated") throw new Error("Historical Intake requires a validated fixture");
+  return {
+    initial: IntakeSessionWireSchema.parse({
+      ...before, expectedVersion: before.expectedVersion - 1, state: "mapping", validation: { state: "none" }, reviewBinding: undefined,
+    }),
+    validated: IntakeSessionWireSchema.parse({
+      ...before, validation: { ...validation, validatedAt: before.updatedAt, readAt: before.updatedAt },
+    }),
+    corrected: IntakeSessionWireSchema.parse({ ...latest, state: "mapping", validation: { state: "none" }, reviewBinding: undefined }),
+  };
+}
+
 export function historicalIntakeReceipt(request: z.input<typeof IntakeCommandRequestSchema>, accepted: boolean) {
-  return IntakeCommandResultWireSchema.parse({
+  const receipt = IntakeCommandResultWireSchema.parse({
     state: "recorded",
     request,
     ...(accepted ? { appliedVersion: null, noOpVersion: request.target.expectedVersion + 2 }
@@ -37,4 +52,6 @@ export function historicalIntakeReceipt(request: z.input<typeof IntakeCommandReq
       affectedTargets: [{ family: "intake", intakeSessionId: request.target.intakeSessionId }],
     },
   });
+  if (receipt.state !== "recorded") throw new Error("Historical Intake requires a recorded receipt");
+  return receipt;
 }
