@@ -79,7 +79,7 @@ async function prepare() {
   return { latest, posts: () => posts, holdRefresh: (held: Promise<Response>) => { refresh = held; } };
 }
 
-it.each(["failed", "stale"] as const)("keeps verified newer edits visible with a %s refresh while dispatch remains locked", async state => {
+it.each(["failed", "stale", "newer"] as const)("keeps dispatch locked during a %s refresh and opens the stage only for a matching read", async state => {
   const fixture = await prepare();
   const held = Promise.withResolvers<Response>();
   fixture.holdRefresh(held.promise);
@@ -91,12 +91,21 @@ it.each(["failed", "stale"] as const)("keeps verified newer edits visible with a
   assert.equal(model.busy, true);
   assert.equal(model.canDraftCorrection, false);
   await act(async () => model.issue(fixture.latest, { type: "validate-intake" }, "held"));
-  assert.equal(model.resource.state === "loaded" && model.resource.stale, state === "stale");
-  if (state === "stale") await act(async () => held.resolve(Response.json(fixture.latest)));
-  else await act(async () => model.reload());
-  assert.equal(model.busy, false);
-  assert.deepEqual(model.session, fixture.latest);
+  assert.equal(model.resource.state === "loaded" && model.resource.stale, state !== "failed");
   assert.deepEqual(applied, []);
+  const latest = state === "newer" ? IntakeSessionWireSchema.parse({ ...fixture.latest,
+    expectedVersion: fixture.latest.expectedVersion + 1, state: "mapping", validation: { state: "none" },
+    corrections: fixture.latest.corrections.map(row => ({ ...row, correctedValue: "10998801" })),
+  }) : fixture.latest;
+  if (state === "failed") await act(async () => model.reload());
+  else await act(async () => held.resolve(Response.json(latest)));
+  assert.equal(model.busy, false);
+  assert.deepEqual(model.session, latest);
+  const expected = state === "newer" ? [] : ["validate-intake"];
+  assert.deepEqual(applied, expected);
+  fixture.holdRefresh(Promise.resolve(Response.json(latest)));
+  await act(async () => model.reload());
+  assert.deepEqual(applied, expected);
   assert.equal(fixture.posts(), 1);
 });
 

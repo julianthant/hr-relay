@@ -264,7 +264,7 @@ it.each(["actor", "epoch"] as const)("drops the exact session when the %s change
   assert.equal(h.calls.length, 0);
 });
 
-async function reopenAfterLostValidation(latest: IntakeSessionWire, appliedVersion: number, checkSnapshot = latest) {
+async function reopenAfterLostValidation(latest: IntakeSessionWire, appliedVersion: number, checkSnapshot = latest, reopenFails = false) {
   const before = FIXTURE_INTAKE_VALIDATED;
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
   const receipt = Promise.withResolvers<Response>();
@@ -272,8 +272,8 @@ async function reopenAfterLostValidation(latest: IntakeSessionWire, appliedVersi
     post: async () => { throw new Error("Synthetic lost validation reply"); },
     read: async (count, url) => {
       if (url !== sessionUrl) return receipt.promise;
-      if (count === 1) return Response.json(before);
-      return Response.json(count === 2 ? latest : checkSnapshot);
+      if (count === 2 && reopenFails) throw new Error("Synthetic reopen read failure");
+      return Response.json(count === 1 ? before : count === 4 ? checkSnapshot : latest);
     },
   });
   await flush(() => h.button("Re-validate").click());
@@ -309,7 +309,6 @@ it("keeps Mapping and its focus when Check confirms validation before a newer co
   await flush(() => validate.click());
   assert.ok(document.activeElement === mapping);
   await h.finishCheck();
-
   assert.equal(mapping.getAttribute("aria-selected"), "true");
   assert.ok(document.activeElement === mapping);
   assert.equal(h.button("Validate").disabled, false);
@@ -318,26 +317,29 @@ it("keeps Mapping and its focus when Check confirms validation before a newer co
   assert.equal(h.calls.length, 1);
 });
 
-it("opens Review when an advanced validation receipt settles at the displayed revision", async () => {
+it.each([false, true])("opens Review when an advanced validation receipt settles at the displayed revision (failed reopen: %s)", async failed => {
   const before = FIXTURE_INTAKE_VALIDATED;
   assert.ok(before.validation.state === "validated");
   const validatedAt = "2026-08-03T17:11:00.000Z";
   const latest = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 2,
     updatedAt: validatedAt, validation: { ...before.validation, validatedAt, readAt: validatedAt } });
-  const h = await reopenAfterLostValidation(latest, latest.expectedVersion);
+  const h = await reopenAfterLostValidation(latest, latest.expectedVersion, latest, failed);
   const mapping = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="false"]');
-  assert.ok(mapping);
-  assert.match(mapping.textContent ?? "", /^Mapping/u);
-  await flush(() => mapping.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
-  assert.equal(mapping.getAttribute("aria-selected"), "true");
+  assert.match(mapping?.textContent ?? "", /^Mapping/u);
+  await flush(() => mapping?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
+  assert.equal(mapping?.getAttribute("aria-selected"), "true");
   await flush(() => h.button("Check what happened").click());
   await h.finishCheck();
-
-  assert.equal(mapping.getAttribute("aria-selected"), "false");
+  if (failed) {
+    assert.equal(mapping?.getAttribute("aria-selected"), "true");
+    assert.equal(h.button("Re-validate").disabled, true);
+    await flush(() => h.button("Retry reading the session").click());
+  }
+  assert.equal(mapping?.getAttribute("aria-selected"), "false");
   assert.match(h.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "", /^Review/u);
   assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened/u);
-  assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
+  assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, ...Array<string>(failed ? 2 : 1).fill(h.sessionUrl)]);
   assert.equal(h.calls.length, 1);
 });
 
@@ -366,7 +368,6 @@ it("returns focus to Mapping when Check reads an older validation snapshot after
   await flush(() => check.click());
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl]);
   await h.finishCheck();
-
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
   assert.equal(sourceState(), "mapping");
