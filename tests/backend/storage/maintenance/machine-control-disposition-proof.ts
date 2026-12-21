@@ -28,7 +28,8 @@ export function assertControlUpgradeArchive({ f, receiptId, maintenance, retaine
   const directory = join(f.workspace, ".tracker", "control", "profile-control-upgrades"), id = z.uuid().parse(receiptId);
   for (const row of f.beforeTuple) {
     const backup = join(directory, `${id}.${row.role}.before.json`);
-    assert.deepEqual(readFileSync(backup), row.bytes); assert.equal(statSync(backup).mode & 0o7777, 0o600);
+    assert.deepEqual(readFileSync(backup), row.bytes);
+    assert.equal(statSync(backup).mode & 0o7777, 0o600);
   }
   const receipt = z.looseObject({ schemaVersion: z.literal(3), phase: z.literal("publishing"), operationId: z.literal(id), installationId: z.literal(installationId),
     retained: z.array(z.looseObject({ name: z.string() })), backups: z.array(ArchivedAuthoritySchema), credentials: z.array(z.strictObject({ profileId: z.uuid(),
@@ -72,7 +73,8 @@ function assertArchivedAuthority(f: Fixture, maintenance: RuntimeAdmission,
   assert.equal(createHash("sha256").update(manifestBytes).digest("hex"), archived.verifiedBackup.manifestSha256);
   assert.equal(createHash("sha256").update(sqlBytes).digest("hex"), manifest.sha256);
   assert.equal(sqlBytes.length, manifest.byteSize);
-  assert.equal(manifest.installationId, installationId); assert.equal(manifest.profileId, f.profileId);
+  assert.equal(manifest.installationId, installationId);
+  assert.equal(manifest.profileId, f.profileId);
   assert.equal(manifest.sourceDatabaseIdentity, AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: { installationId, profileId: f.profileId } }));
   assert.equal(manifest.authorityContentFingerprint, f.sourceInspection.authorityContentFingerprint);
   assert.equal(manifest.authorityGeneration, f.sourceInspection.authorityGeneration);

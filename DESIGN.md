@@ -583,6 +583,12 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added, and Discard drops it. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
 - Spreadsheets tags and pins: + on the draft page and on every list row opens one tag menu: search the library's tags, check to add, type to create. A list row shows a pin where Download was, filled when pinned; Download lives in ⋯.
 - Spreadsheets mapping: a Columns side panel sits beside the grid. Its top control lists the worksheets with "matched of total" and a search; a fully matched worksheet shows no note. Below it every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
+- A saved worksheet with missing bindings keeps its preview and worksheet picker. The Columns
+  panel explains that it needs setup and offers Set up column mapping when writes are available.
+  Field pickers return after save readback confirms setup.
+  Back and the breadcrumb keep an unconfirmed save or mapping copy pending while returning to the
+  library. Reopening in the same dashboard session restores the held draft. Reload saved columns
+  checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
 - Analytics: Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
 - The bell opens Notifications in its own popover and leaves the workflow rail in place. Storage

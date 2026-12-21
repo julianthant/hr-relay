@@ -59,7 +59,9 @@ async function interruptedWorkspacePublication() {
     expect(existsSync(intentPath)).toBe(false);
     return { workspace, registry, row, stateRoot: machine.stateRoot, intentPath };
   } finally {
-    await runtime.logout.close(); machine.release(); await lifetime.close();
+    await runtime.logout.close();
+    machine.release();
+    await lifetime.close();
   }
 }
 
@@ -76,7 +78,11 @@ it("settles a published blank workspace during cold startup before settings admi
     expect(machine.readProfileRegistry()).toEqual(fixture.registry);
     expect(existsSync(fixture.intentPath)).toBe(false);
     expect(runtime.storage.session.openInstallationPerson({ at: NOW })).toMatchObject({ state: "active", profileId: fixture.row.profileId });
-  } finally { await runtime.logout.close(); machine.release(); await lifetime.close(); }
+  } finally {
+    await runtime.logout.close();
+    machine.release();
+    await lifetime.close();
+  }
 });
 
 it("preserves a published workspace operation when its protected credential file is missing at cold startup", async () => {

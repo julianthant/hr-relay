@@ -243,7 +243,10 @@ it("keeps the workspace open when closing a re-enrolment for erasure cannot prov
   const synthetic = syntheticOnboardingDuo();
   const started = await boot({ ...synthetic,
     browserState() { return { state: "closed", generation }; },
-    async recoverBrowser() { uncertain = false; generation += 1; },
+    async recoverBrowser() {
+      uncertain = false;
+      generation += 1;
+    },
     async closeBrowser(...args) { return uncertain ? { state: "uncertain" } : synthetic.closeBrowser(...args); },
   });
   try {

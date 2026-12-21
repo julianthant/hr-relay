@@ -263,7 +263,7 @@ it("restores a retained lost reply in the remounted intake workspace and checks 
         commandId: sent.commandId,
         affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }],
       };
-      return Response.json({ state: "recorded", request: sent, result });
+      return Response.json({ state: "recorded", appliedVersion: latest.expectedVersion, request: sent, result });
     },
   });
   await flush(() => h.button("Re-validate").click());

@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
-import { AccountDeletionSchema, assertAccountDeletionRetainedBackups, AccountDeletionRefusedError, captureAccountDeletion, publishAccountDeletion, resumeAccountDeletion } from "../../maintenance/account-deletion.js";
+import { AccountDeletionSchema, assertAccountDeletionRetainedBackups, AccountDeletionRefusedError, captureAccountDeletion,
+  publishAccountDeletion, resumeAccountDeletion } from "../../maintenance/account-deletion.js";
 import { assertCanonicalProfileBinding } from "../../sqlite/profile-local-databases.js";
 import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { lstatMaybe } from "../process-root.js";
@@ -113,7 +114,10 @@ function deleteProfileAccount({ control, resolvedLocator: locator, assertHeld, m
   assertMaintenanceCustodyAvailable("account-deletion");
   const restore = owner.beginOfflineMaintenance();
   try { mutate(held => {
-    const guard = () => { held.assertHeld(); owner.assertStopped(restore); };
+    const guard = () => {
+      held.assertHeld();
+      owner.assertStopped(restore);
+    };
     guard();
     const journal = join(control, "account-deletion.json");
     assertAccountDeletionPublicationClear(journal);
@@ -141,7 +145,10 @@ function prepareProfileAccountDeletion({ control, resolvedLocator: locator, asse
     assertCurrentLocator();
     assertConfirmation(readRegistry(false), profileId, confirmedEpoch);
     return startAccountDeletionIntent(join(control, "account-deletion.json"), { installationId: locator.installationId, profileId, confirmedEpoch },
-      () => { held.assertHeld(); assertCurrentLocator(); });
+      () => {
+        held.assertHeld();
+        assertCurrentLocator();
+      });
   });
 }
 

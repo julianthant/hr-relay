@@ -31,7 +31,8 @@ function predecessorSourceGuard({ workspace, lifetime, restore, plan }: Predeces
   const pepper = join(machine, "profile-pepper"), ancestry = new Map<string, DirectoryIdentity>();
   const seal = canonicalJsonStringify(controlUpgradeFile(pepper, 32));
   const assertSource = () => {
-    assertRestoreHeld(workspace, restore); lifetime.assertOfflineMaintenance(restore, workspace);
+    assertRestoreHeld(workspace, restore);
+    lifetime.assertOfflineMaintenance(restore, workspace);
     assertLocatorRootOwnership(workspace, locator, { control, mismatch: "profile-restore-control-changed" });
     if (fixedLayoutUnfinished(readFixedLayoutIntent(workspace)?.phase ?? "absent")) fail("profile-restore-operation-busy");
     if (!isPredecessorRestoreFormat(locator) || lstatMaybe(join(machine, "authority-seal-key"))
@@ -43,7 +44,8 @@ function predecessorSourceGuard({ workspace, lifetime, restore, plan }: Predeces
     if (conflicts.some(name => lstatMaybe(join(control, name)))) fail("profile-login-upgrade-conflicting-journals");
   };
   const initial = () => {
-    plan.assertCurrent(); assertSource();
+    plan.assertCurrent();
+    assertSource();
     if (!equalLocator(readLocator(control, workspace), locator)) fail("profile-restore-control-changed");
     if (readdirSync(machine).some(name => BROWSER_ROOTS_STAGE.test(name))) fail("profile-restore-operation-busy");
     return stoppedSource(control, locator);
@@ -58,7 +60,10 @@ export function openPredecessorRestore(claim: PredecessorRestoreClaim, initializ
   restore.assertAvailable();
   initialize();
   assertSource();
-  const assertHeld = () => { custody.assertHeld(); assertSource(); };
+  const assertHeld = () => {
+    custody.assertHeld();
+    assertSource();
+  };
   const assertBeforeJournal = () => {
     assertHeld();
     if (lstatMaybe(join(control, "journal.json"))
@@ -66,7 +71,10 @@ export function openPredecessorRestore(claim: PredecessorRestoreClaim, initializ
   };
   const profileIds = Object.freeze(source.document.profiles.filter(row => row.lifecycle === "ready" && row.credentialState === "saved").map(row => row.profileId));
   const methods = createAuthorityRestore({ control, workspace, resolvedLocator: locator, assertHeld, assertBeforeJournal,
-    assertRestoreHeld(operation) { custody.assertOfflineMaintenance(operation); custody.assertLocalRestoreHeld(operation); },
+    assertRestoreHeld(operation) {
+      custody.assertOfflineMaintenance(operation);
+      custody.assertLocalRestoreHeld(operation);
+    },
     mutate: callback => custody.mutate(callback, { before() {}, after() {} }),
     recoveryId: undefined, recovers: () => false,
     readRegistry: () => fail("profile-restore-current-registry-required"),

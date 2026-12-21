@@ -50,7 +50,8 @@ async function recoverV1BrowserJournal(boundary: "preparing" | "browser" | "regi
     await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } },
       { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe: probe }));
     fault.mockRestore(); syncBuiltinESMExports(); assert.equal(fired, true);
-    stopped.release(); stopped = undefined;
+    stopped.release();
+    stopped = undefined;
     const captured = read(intent), current = BrowserRootsSchema.parse(captured.browsers);
     assert.equal(current.roots.length, 0);
     const { nextHandle: _nextHandle, ...prior } = current;
@@ -81,10 +82,12 @@ async function recoverV1BrowserJournal(boundary: "preparing" | "browser" | "regi
     assert.equal(await stopped.stopped.upgradeBrowserRoots(probe, systemClock), "upgraded");
     assert.equal(BrowserRootsSchema.parse(read(browsers)).schemaVersion, 3);
     assert.deepEqual(read(marker), { schemaVersion: 10 });
-    stopped.release(); stopped = undefined;
+    stopped.release();
+    stopped = undefined;
     stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
     assert.deepEqual(read(marker), { schemaVersion: 11 });
-    stopped.release(); stopped = undefined;
+    stopped.release();
+    stopped = undefined;
     const currentMachine = RuntimeAdmission.issue.acquireMachine(workspace, "exclusive", lifetime);
     try { assert.deepEqual(currentMachine.readProfileRegistry().profiles, []); assert.equal(BrowserRootsSchema.parse(read(browsers)).schemaVersion, 3); }
     finally { currentMachine.release(); }

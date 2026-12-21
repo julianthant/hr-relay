@@ -75,21 +75,27 @@ async function buildUnderLauncher(checkout: string, server: Server): Promise<voi
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error(buildFailed);
   const { outdir, entry } = backendBundle(checkout);
-  const child = fork(join(checkout, "scripts", "build", "backend.ts"), ["bound"],
-    { cwd: checkout, execArgv: ["--import", "tsx"], stdio: ["ignore", "inherit", "inherit", "ipc"] });
+  const child = fork(join(checkout, "scripts", "build", "backend.ts"), ["bound"], { cwd: checkout, execArgv: ["--import", "tsx"], stdio: ["ignore", "inherit", "inherit", "ipc"] });
   let generation: string | undefined;
   let replies = 0;
   let cause: unknown;
-  child.on("message", (message: unknown) => { replies++; generation = builtGeneration(message); });
-  child.on("error", (error: Error) => { cause ??= error; });
-  const completed = new Promise<boolean>(resolve => {
-    child.once("close", (code, signal) => { resolve(code === 0 && signal === null); });
+  child.on("message", (message: unknown) => {
+    replies++;
+    generation = builtGeneration(message);
   });
+  child.on("error", (error: Error) => { cause ??= error; });
+  const completed = new Promise<boolean>(resolve => { child.once("close", (code, signal) => { resolve(code === 0 && signal === null); }); });
   try {
     child.send({ type: "relay-build-bound", lockPort: address.port, outdir }, server, error => {
-      if (error !== null) { cause = error; child.kill(); }
+      if (error !== null) {
+        cause = error;
+        child.kill();
+      }
     });
-  } catch (error) { cause = error; child.kill(); }
+  } catch (error) {
+    cause = error;
+    child.kill();
+  }
   if (!await completed || cause !== undefined || replies !== 1 || generation === undefined
     || publishedGeneration(outdir) !== join(outdir, generation)
     || lstatSync(entry(generation), { throwIfNoEntry: false })?.isFile() !== true) throw new Error(buildFailed, { cause });
@@ -100,9 +106,7 @@ async function prepareCheckout({ lock, checkout, launcherLock }: Control, target
   lock.assertHeld();
   cleanCheckout(checkout);
   git(checkout, "fetch", "origin", "refs/heads/main:refs/remotes/origin/main", `refs/tags/${tag}:refs/tags/${tag}`);
-  if (git(checkout, "rev-parse", "--verify", "refs/remotes/origin/main") !== commit) {
-    throw new Error("Fetched origin/main differs from the approved release commit.");
-  }
+  if (git(checkout, "rev-parse", "--verify", "refs/remotes/origin/main") !== commit) throw new Error("Fetched origin/main differs from the approved release commit.");
   if (git(checkout, "rev-parse", `refs/tags/${tag}^{commit}`) !== commit) throw new Error("The fetched tag does not match the verified release commit.");
   cleanCheckout(checkout);
   git(checkout, "switch", "--detach", `refs/tags/${tag}`);
@@ -123,9 +127,7 @@ async function hold(control: Control, claimLauncher?: (deadline: number) => Prom
   let backupDeadline: number | undefined;
   while (control.lock === undefined) {
     const now = systemClock.monotonicMs();
-    if (backupDeadline !== undefined && now >= backupDeadline) {
-      throw new Error("Shutdown backup is unfinished. Keep production stopped for recovery.");
-    }
+    if (backupDeadline !== undefined && now >= backupDeadline) throw new Error("Shutdown backup is unfinished. Keep production stopped for recovery.");
     if (hasPendingShutdownBackup(workspace)) {
       backupDeadline ??= now + SHUTDOWN_BACKUP_WAIT_MS;
       await sleep(pollMs);
@@ -168,8 +170,7 @@ async function recoverDeployment(control: Control, target: PublishedReleaseTarge
   report(`${publication} The production checkout remains at ${target.tag}. The dashboard is stopped.`);
 }
 
-async function deployAndRestartDashboard(control: Control, target: PublishedReleaseTarget,
-  checkLookupSubject: CheckSubject, verifyTooling: (tree: string) => void) {
+async function deployAndRestartDashboard(control: Control, target: PublishedReleaseTarget, checkLookupSubject: CheckSubject, verifyTooling: (tree: string) => void) {
   const { report } = control;
   const startup = releaseLaunch(report);
   startup.watchInterrupts();
@@ -290,8 +291,7 @@ export function productionRelease(report: (message: string) => void) {
   const control: Control = { checkout: undefined, lock: undefined, report };
   return {
     stopIdleDashboard: () => stopIdleDashboard(control),
-    deployAndRestartDashboard: (target: PublishedReleaseTarget, check: CheckSubject, verifyTooling: (tree: string) => void) =>
-      deployAndRestartDashboard(control, target, check, verifyTooling),
+    deployAndRestartDashboard: (target: PublishedReleaseTarget, check: CheckSubject, verifyTooling: (tree: string) => void) => deployAndRestartDashboard(control, target, check, verifyTooling),
     close: async () => {
       try { await close(control); }
       finally { await closeLauncher(control); }

@@ -202,8 +202,14 @@ export function releaseLaunch(report: (message: string) => void) {
   };
   return {
     signal: abort.signal,
-    watchInterrupts: () => { process.on("SIGINT", interrupt); process.on("SIGTERM", interrupt); },
-    unwatchInterrupts: () => { process.off("SIGINT", interrupt); process.off("SIGTERM", interrupt); },
+    watchInterrupts: () => {
+      process.on("SIGINT", interrupt);
+      process.on("SIGTERM", interrupt);
+    },
+    unwatchInterrupts: () => {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", interrupt);
+    },
     stop: () => stop(launch),
     session: () => launch.session,
     assertListener: (checkout: string, pid: string) => assertListener(launch, checkout, pid),

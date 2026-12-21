@@ -40,8 +40,14 @@ export interface AdmissionMachine {
 export function createMachine(self: RuntimeAdmission): AdmissionMachine {
   const lease = () => installationLease(self);
   const machine: AdmissionMachine = {
-    prepareProfileAccountDeletion: (profileId, epoch) => { assertMachineRuntime(self); return lease().prepareProfileAccountDeletion(profileId, epoch); },
-    deleteProfileAccount: (profileId, epoch, attempt) => { assertMachineRuntime(self); lease().deleteProfileAccount(profileId, epoch, attempt); },
+    prepareProfileAccountDeletion: (profileId, epoch) => {
+      assertMachineRuntime(self);
+      return lease().prepareProfileAccountDeletion(profileId, epoch);
+    },
+    deleteProfileAccount: (profileId, epoch, attempt) => {
+      assertMachineRuntime(self);
+      lease().deleteProfileAccount(profileId, epoch, attempt);
+    },
     abortUnpublishedProfile: (operation, head) => { assertMachineRuntime(self); return lease().abortUnpublishedProfile(operation, head); },
     firstDuoOperation: accountId => firstDuoOperation(self, accountId),
     readProfileOperations: () => { assertInstallationScope(self); return lease().readProfileOperations(); },

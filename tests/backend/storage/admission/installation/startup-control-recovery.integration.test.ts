@@ -42,7 +42,10 @@ async function interruptedErasure() {
   let interrupted = false;
   const spy = vi.spyOn(nativeFs, "fsyncSync").mockImplementation(fd => {
     const opened = nativeFs.fstatSync(fd);
-    if (!interrupted && opened.dev === expected.dev && opened.ino === expected.ino && existsSync(journal)) { interrupted = true; throw failure; }
+    if (!interrupted && opened.dev === expected.dev && opened.ino === expected.ino && existsSync(journal)) {
+      interrupted = true;
+      throw failure;
+    }
     sync(fd);
   });
   syncBuiltinESMExports();
@@ -55,7 +58,9 @@ async function interruptedErasure() {
     root: join(machine.stateRoot, "profiles", active.profileId), machineRoot: join(machine.stateRoot, "machine"),
     hasKey: () => FakeKeyringEntry.snapshot().some(([account]) => account === key),
     async restart() {
-      await runtime.logout.close(); machine.release(); await lifetime.close();
+      await runtime.logout.close();
+      machine.release();
+      await lifetime.close();
       lifetime = await RuntimeLifetimeLock.acquire(0);
       machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
       return machine;

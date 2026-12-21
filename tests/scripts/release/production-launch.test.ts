@@ -118,7 +118,10 @@ it.each(["before backend", "disconnect", "wrong generation", "receipt write fail
     const channel = Object.assign(new EventEmitter(), {
       connected: true,
       stderr: { write: vi.fn(() => true) },
-      send: vi.fn((_message: unknown, written: (error: Error | null) => void) => { written(null); return true; }),
+      send: vi.fn((_message: unknown, written: (error: Error | null) => void) => {
+        written(null);
+        return true;
+      }),
     });
     const drain = vi.fn();
     channel.on("SIGTERM", drain);
@@ -128,7 +131,10 @@ it.each(["before backend", "disconnect", "wrong generation", "receipt write fail
     expect(channel.send).toHaveBeenCalledExactlyOnceWith({ type: "relay-release-generation", generation }, expect.any(Function));
     expect(drain).not.toHaveBeenCalled();
     if (state === "receipt write failure") {
-      channel.send.mockImplementationOnce((_message, written) => { written(new Error("Synthetic channel failure")); return false; });
+      channel.send.mockImplementationOnce((_message, written) => {
+        written(new Error("Synthetic channel failure"));
+        return false;
+      });
     }
     if (state !== "disconnect" && state !== "before backend") {
       channel.emit("message", { type: "relay-release-smoke-complete", generation: state === "wrong generation" ? "d".repeat(64) : generation });

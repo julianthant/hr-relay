@@ -5,7 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { backendBundle } from "../../../scripts/dev/relay-start.js";
-import { activeProductionWorkspace as active, captureCheckoutLauncher, installCheckout, mockProductionLaunch, productionFetch, productionProofCommands, releaseRepository, syntheticProductionQuit } from "../../support/fixtures/release/production.js";
+import { activeProductionWorkspace as active, captureCheckoutLauncher, installCheckout, mockProductionLaunch,
+  productionFetch, productionProofCommands, releaseRepository, syntheticProductionQuit } from "../../support/fixtures/release/production.js";
 import { syntheticBoundBuild, syntheticLauncherLock } from "../../support/fixtures/release/launcher-build.js";
 import * as sessions from "../../../scripts/release/production-session.js";
 import { productionRelease } from "../../../scripts/release/production.js";
@@ -20,8 +21,7 @@ vi.mock("../../../src/backend/storage/maintenance/shutdown-backup-launch.js", ()
 vi.mock("../../../src/backend/storage/admission/release-control.js", () => ({ assertStoppedReleaseControl: vi.fn() }));
 vi.mock("playwright", () => ({ chromium: { launch: vi.fn() } }));
 vi.mock("node:child_process", async importOriginal => ({
-  ...await importOriginal<typeof import("node:child_process")>(),
-  execFileSync: vi.fn(), fork: vi.fn(), spawn: vi.fn(), spawnSync: vi.fn(),
+  ...await importOriginal<typeof import("node:child_process")>(), execFileSync: vi.fn(), fork: vi.fn(), spawn: vi.fn(), spawnSync: vi.fn(),
 }));
 vi.mock("node:os", async importOriginal => ({
   ...await importOriginal<typeof import("node:os")>(), homedir: vi.fn(), userInfo: () => ({ homedir: homedir() }),
@@ -35,9 +35,11 @@ vi.mock("../../../src/backend/storage/admission/lifetime-lock.js", async importO
 const privateDiagnostic = "private\ndiagnostic", temporaries: string[] = [];
 beforeEach(() => Object.keys(process.env).filter(key => key.startsWith("GIT_")).forEach(key => vi.stubEnv(key, undefined)));
 afterEach(() => {
-  pending.mockReset(); pause.mockReset();
+  pending.mockReset();
+  pause.mockReset();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals(); vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   for (const home of temporaries.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 function temporaryHome() {
@@ -45,7 +47,8 @@ function temporaryHome() {
   temporaries.push(home);
   return home;
 }
-function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject, competingListener = false, failedBuilds = [], generation = "a".repeat(64), listener, publishedTree, initialHead, verifyTooling = () => {} }: {
+function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject, competingListener = false,
+  failedBuilds = [], generation = "a".repeat(64), listener, publishedTree, initialHead, verifyTooling = () => {} }: {
   publishedTree?: string; initialHead?: string; verifyTooling?: (tree: string) => void; postSmokeLookup?: () => Promise<void>;
   listener?: { home: string; command: string }; generation?: string;
   checkLookupSubject?: Parameters<ReturnType<typeof productionRelease>["deployAndRestartDashboard"]>[1];
@@ -57,8 +60,7 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   const report = vi.fn<(message: string) => void>();
   const operations: string[] = [];
   const { github, git, before, attempted, head } = releaseRepository(checkout, previous, operations, {
-    report, ...(publishedTree === undefined ? {} : { publishedTree }), ...(initialHead === undefined ? {} : { initialHead }),
-  });
+    report, ...(publishedTree === undefined ? {} : { publishedTree }), ...(initialHead === undefined ? {} : { initialHead }) });
   vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
   if (postSmokeLookup === undefined) installCheckout(checkout, "failed: workspace\n", 1);
   else installCheckout(checkout, `passed ${sessions.workspaceProof(active)}\n`);
@@ -68,9 +70,9 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   vi.mocked(homedir).mockReturnValue(home);
   vi.mocked(applicationDataWorkspace).mockReturnValue(workspace);
   const { child, kill } = mockProductionLaunch(checkout, operations, {
-    competingListener, generation, target: { ...attempted, tree: publishedTree ?? "1".repeat(40) },
-  });
-  const buildChild = () => { const child = new ChildProcess(); return child.on("exit", (code, signal) => { child.emit("close", code, signal); }); };
+    competingListener, generation, target: { ...attempted, tree: publishedTree ?? "1".repeat(40) } });
+  const buildChild = () => { const child = new ChildProcess();
+    return child.on("exit", (code, signal) => { child.emit("close", code, signal); }); };
   vi.mocked(fork).mockImplementation(syntheticBoundBuild(buildChild, checkout, operations, () => failedBuilds.includes("launcher") ? 1 : 0));
   vi.mocked(execFileSync).mockImplementation((program, args = []) => {
     const command = args.join(" ");
@@ -85,15 +87,12 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   });
   const publish = vi.fn(() => github.publish());
   return {
-    attempted, before, operations, report, checkout, kill, workspace, publish, dashboardFetch,
-    release: async () => {
+    attempted, before, operations, report, checkout, kill, workspace, publish, dashboardFetch, release: async () => {
       const production = productionRelease(report);
       try {
         await runRelease(false, {
-          printPlan: () => {},
-          verifyPromotion: () => verifyTooling(github.verifyPromotion()),
-          stopIdleDashboard: () => production.stopIdleDashboard(),
-          publish, syncStaging: () => github.syncStaging(),
+          printPlan: () => {}, verifyPromotion: () => verifyTooling(github.verifyPromotion()),
+          stopIdleDashboard: () => production.stopIdleDashboard(), publish, syncStaging: () => github.syncStaging(),
           deployAndRestartDashboard: () => production.deployAndRestartDashboard(github.target(), checkLookupSubject ?? (async () => ({ exitCode: 0, output: "" })), verifyTooling),
         });
       } finally { await production.close(); }
@@ -337,7 +336,8 @@ it.each(["missing backup", "lost applied reply"])("blocks running and stopped re
 it("publishes and completes lookup for a verified stopped dashboard without issuing a quit", async () => {
   const lookup = vi.fn(async () => { operations.push("lookup complete"); });
   const { attempted, release, operations, report, publish, dashboardFetch } = failedRelease(true, { postSmokeLookup: lookup });
-  dashboardFetch.mockImplementation((url, init) => { operations.push(url); return productionFetch(url, init); });
+  dashboardFetch.mockImplementation((url, init) => { operations.push(url);
+    return productionFetch(url, init); });
   await release();
   expect(publish).toHaveBeenCalledOnce();
   expect(pending.mock.invocationCallOrder.at(-1)).toBeLessThan(publish.mock.invocationCallOrder[0]);

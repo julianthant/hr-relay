@@ -187,7 +187,9 @@ function OpenSectionBody({ page, editor, entry, requestExit }: { page: SettingsP
   </>;
 }
 
-export function SettingsBody({ page, editor, resolution, isDataSection, requestExit }: { page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; requestExit: SettingsExitGuard }) {
+export function SettingsBody({ page, editor, resolution, isDataSection, requestExit }: {
+  page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; requestExit: SettingsExitGuard;
+}) {
   const activeId = resolution.state === "open" ? resolution.entry.id : undefined;
   return <>
     {editor.editor.state === "failed" && !isDataSection && activeId !== "spreadsheets" && (
