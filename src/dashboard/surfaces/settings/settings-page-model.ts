@@ -4,7 +4,8 @@ import { DashboardAccessContext } from "../../state/client-context-model.js";
 import type { useEditableSettings } from "./editor/settings-editor-model.js";
 import type { SettingsSearchResult } from "./navigation/settings-search-model.js";
 import { useSettingsSearchArrival } from "./navigation/settings-search-target-model.js";
-import { DUO_SECURITY_TARGET } from "./preflight/preflight-remedy-model.js";
+import { UNIVERSITY_CREDENTIAL_LABELS } from "./editor/ui-settings-records-labels.js";
+import { DUO_SECURITY_TARGET, runCheckForTarget } from "./preflight/preflight-remedy-model.js";
 import type { SettingsNavigation } from "./settings.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
@@ -149,8 +150,10 @@ export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { a
     element.addEventListener("scroll", remember, { passive: true });
     return () => { element.removeEventListener("scroll", remember); };
   }, [content, activeId, searchTarget, searchVisit]);
+  const ssoTarget = hold && activeId === "account" && runCheckForTarget(requestedTarget) === "secrets.ucpath-sso" ? requestedTarget : undefined;
+  const label = ssoTarget === undefined ? selected?.label : UNIVERSITY_CREDENTIAL_LABELS[ssoTarget.slice("protected.".length)];
   useSettingsSearchArrival(content, {
-    target, visit: searchVisit, section: activeId, label: selected?.label, hold,
+    target: ssoTarget ?? target, visit: searchVisit, section: activeId, label, hold,
     duoReturnFocus: target === DUO_SECURITY_TARGET ? duoReturnFocus : undefined,
   });
   useEffect(() => { if (backToRun && requestedTarget === undefined) content.current?.focus(); }, [content, backToRun, requestedTarget]);

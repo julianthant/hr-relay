@@ -224,6 +224,33 @@ it.each(["protected.ucpathUserId", "protected.ucpathPassword", "security.duo"])(
   }
 });
 
+it.each([
+  { name: "ucpathUserId", moved: true }, { name: "ucpathPassword", moved: true }, { name: "ucpathPassword", moved: false },
+])("lands a delayed Account $name only when focus has stayed put (moved = $moved)", async ({ name, moved }) => {
+  const story = settingsStoryServer({ credentials: "empty" });
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof story.client.editableSettings>>>();
+  const restore = arrivalLayout();
+  try {
+    const dom = await mountSettingsPage({ ...story.client, editableSettings: () => pending.promise }, "credentials", {
+      searchTarget: `protected.${name}`, backToRun: true,
+      accountPage: { values: {}, details: async () => { throw new Error("unexpected profile edit"); } },
+    });
+    const search = dom.querySelector<HTMLInputElement>('[aria-label="Search settings"]');
+    assert.ok(search);
+    if (moved) {
+      search.focus();
+      assert.equal(document.activeElement, search);
+    }
+    await act(async () => pending.resolve(await story.client.editableSettings()));
+    const control = () => dom.querySelector(`[data-settings-path="protected.${name}"] button`);
+    await vi.waitFor(() => assert.ok(control()));
+    await frame();
+    assert.equal(document.activeElement === (moved ? search : control()), true);
+  } finally {
+    restore();
+  }
+});
+
 it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo after a failed read with %s fields", async credentials => {
   const story = settingsStoryServer({ credentials });
   const retry = Promise.withResolvers<Response>();

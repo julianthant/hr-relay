@@ -449,7 +449,7 @@ panel and the notification and Settings rows already read. Rows still being read
 `change`, so a slow row does not hold the panel. Malformed envelopes and HTTP stream failures stop
 with visible error, except a retryable 503 such as `STORAGE_SNAPSHOT_CHANGED`, which reconnects like network loss;
 `GET /api/v1/dashboard` makes three attempts in total on the same refusal: the first and up to two retries, 250 ms apart.
-`GET /api/v1/preflight`, `GET /api/v1/workbooks/**`, and the Start run checks' `GET /api/v1/settings/editable` and
+`GET /api/v1/preflight`, `GET /api/v1/workbooks/**`, and the Start run checks' `GET /api/v1/settings/editable?view=launch` and
 `GET /api/v1/bootstrap` make the same three attempts after a read deadline, a network failure (including a body cut off in delivery) or a retryable
 503; a reported failure names its cause (`read-deadline`, `network-failed`, `response-json-invalid`). A preflight 200
 outside the readiness contract reports `response-contract-invalid`, `readiness-code-missing` or `readiness-report-missing`.
@@ -458,7 +458,8 @@ In the read-only sample dashboard, a registered workflow or dashboard readiness 
 reporting a failed installation check or a transport error. Sample bootstrap omits its optional
 preflight report because no installation checks were observed. Installed bootstrap retains its observed
 report. Start and Rerun read readiness before requesting preparation or an OCR connection check,
-including when a previous check offered retry. Missing readiness with deferred preparation holds
+including when a previous check offered retry. The workspace-bound Settings launch view serves
+runtime status and protected-setting presence only. Account editing reads its own document. Missing readiness with deferred preparation holds
 the OCR connection check until preparation starts. Both commands require a confirmed installed
 environment, even when the readiness read returns an installed report. The typed sample response
 displays its reason. An unknown workflow still fails the read.

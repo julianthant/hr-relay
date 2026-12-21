@@ -1,3 +1,7 @@
+import { Hono } from "hono";
+import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
+import { registerSettingsRoutes } from "../../../../src/backend/transports/http/routes/settings.js";
+import { LaunchSettingsWireSchema } from "../../../../src/models/dashboard/settings-editor.js";
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -61,4 +65,40 @@ describe("complete Settings catalog projection", () => {
     assert.deepEqual(absent.sections.flatMap(section => section.leaves).filter(leaf => leaf.path.startsWith("annualDates.")).map(leaf => leaf.path), ["annualDates.FY2027.jobEndDate"]);
     assert.equal(absent.sections.flatMap(section => section.leaves).find(leaf => leaf.path.startsWith("annualDates."))?.validity, "unset");
   });
+});
+
+it("serves only presence and runtime status from the launch Settings view", async () => {
+  const { deps } = fixture();
+  const entry = { valueId: "a1111111-1111-4111-8111-111111111111", updatedAt: "2026-09-13T12:00:00.000Z" };
+  const record = { ...initialProtectedStoreRecord(), entries: {
+    ucpathUserId: { ...entry, value: "synthetic-launch-user" },
+    ucpathPassword: { ...entry, valueId: "a2222222-2222-4222-8222-222222222222", value: "synthetic-launch-password" },
+  } };
+  const facts = { ...deps.protectedSettings.read(), readback: { revision: 2, entries: {
+    ucpathUserId: { ...entry, present: true as const },
+    ucpathPassword: { ...entry, valueId: record.entries.ucpathPassword.valueId, present: true as const },
+    sharepointOnboardingRosterUrl: { present: false as const },
+  } } };
+  let valueReads = 0;
+  const app: DashboardApp = new Hono();
+  registerSettingsRoutes(app, { settingsEditor: { ...deps,
+    protectedSettings: { read: () => { valueReads += 1; return { ...facts, record }; } },
+    readProtectedPresence: () => [
+      { name: "ucpathUserId", present: true },
+      { name: "ucpathPassword", present: true },
+      { name: "sharepointOnboardingRosterUrl", present: false },
+    ],
+  } });
+  const response = await app.request("/api/v1/settings/editable?view=launch");
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.equal(/synthetic-launch|valueId|updatedAt/u.test(body), false);
+  assert.equal(valueReads, 0);
+  const launch = LaunchSettingsWireSchema.parse(JSON.parse(body));
+  assert.equal(launch.runtimeStatus.state, "current");
+  assert.deepEqual(launch.protectedSettings, { state: "available", entries: [
+    { name: "ucpathUserId", present: true },
+    { name: "ucpathPassword", present: true },
+    { name: "sharepointOnboardingRosterUrl", present: false },
+  ] });
 });

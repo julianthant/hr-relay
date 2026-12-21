@@ -27,18 +27,20 @@ function setupRow(row: RunCheckRow, missing: keyof typeof MISSING_DESCRIPTION): 
 
 export async function resolveRunAccess(
   state: RunChecksState,
-  client: Pick<SettingsQueries, "editableSettings">,
+  client: Pick<SettingsQueries, "launchSettings">,
   signal: AbortSignal,
 ): Promise<RunChecksState> {
   if (state.state !== "ready") return state;
   if (!state.rows.some(row => row.check === SSO && row.verdict === "fail")) return state;
-  const settings = await readWithDeadline(abort => client.editableSettings({ signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", undefined, signal);
+  const settings = await readWithDeadline(abort => client.launchSettings({ signal: abort }), "PREFLIGHT_SETTINGS_UNAVAILABLE", undefined, signal);
   if (settings.runtimeStatus.state !== "current" || settings.protectedSettings.state !== "available") {
     return { state: "unavailable", message: "Relay couldn’t verify UCSD sign-in settings. Check again." };
   }
-  const { ucpathUserId, ucpathPassword } = settings.protectedSettings.readback.entries;
-  if (ucpathUserId.present && ucpathPassword.present) return state;
-  const field = ucpathUserId.present ? "password" : "username";
+  const entries = settings.protectedSettings.entries;
+  const usernamePresent = entries.some(entry => entry.name === "ucpathUserId" && entry.present);
+  const passwordPresent = entries.some(entry => entry.name === "ucpathPassword" && entry.present);
+  if (usernamePresent && passwordPresent) return state;
+  const field = usernamePresent ? "password" : "username";
   return { state: "ready", rows: state.rows.map(row =>
     row.verdict === "fail" && row.check === SSO ? setupRow(row, field) : row) };
 }

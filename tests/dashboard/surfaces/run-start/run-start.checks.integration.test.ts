@@ -6,7 +6,7 @@ import { createDashboardClient } from "../../../../src/dashboard/client/index.js
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-start.js";
-import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
+import { FIXTURE_EDITABLE_SETTINGS, FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { healthyDashboardPreflightReport } from "../../../support/fixtures/preflight-seams.js";
 import { PreflightRerunCommandRequestSchema } from "../../../../src/models/preflight/preflight-contract.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
@@ -87,7 +87,7 @@ describe("the Run dialog's Checks section", () => {
     await h.cleanup();
     const down = await h.openDialog(h.stubClient({
       readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }),
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
       rerunPreflight: async request => {
         const command = PreflightRerunCommandRequestSchema.parse(request);
@@ -138,7 +138,7 @@ describe("the Run dialog's Checks section", () => {
     let reruns = 0;
     const client = h.stubClient({
       readPreflight: async () => evidence,
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
       rerunPreflight: async request => {
         evidence = ++reruns === 1 ? blocked : h.READY;
@@ -267,7 +267,7 @@ describe("asking for a re-check", () => {
     let reruns = 0;
     const client = h.stubClient({
       readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }),
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
       rerunPreflight: async () => { reruns += 1; return rerun(); },
     });
@@ -295,7 +295,7 @@ describe("asking for a re-check", () => {
     const client = h.stubClient({
       readPreflight: async selection => selection !== undefined && prepared.has(selection.workflowId) ? ready
         : { state: "unavailable", code: "PREFLIGHT_EVIDENCE_MISSING", reason: "This workflow has no readiness report yet." },
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_START_PICKER_BOOTSTRAP.workflows),
       rerunPreflight: async request => {
         const command = PreflightRerunCommandRequestSchema.parse(request);
@@ -352,7 +352,7 @@ describe("asking for a re-check", () => {
     let reruns = 0;
     const dialog = await reachChecksWith(h.stubClient({
       readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_READ_FAILED", reason: "Protected settings presence could not be verified." }),
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
       rerunPreflight: async () => { reruns += 1; throw new Error("Readiness report could not be read"); },
     }));
@@ -381,7 +381,7 @@ describe("a refused re-check through the real client", () => {
         return Response.json({ state: "recorded" });
       }
       if (path === "/api/v1/preflight") return Response.json({ state: "unavailable", code: "PREFLIGHT_EVIDENCE_MISSING", reason: "Not checked yet." });
-      if (path === "/api/v1/settings/editable") return Response.json(FIXTURE_EDITABLE_SETTINGS);
+      if (path === "/api/v1/settings/editable") return Response.json(FIXTURE_LAUNCH_SETTINGS);
       if (path === "/api/v1/bootstrap") return Response.json(FIXTURE_BOOTSTRAP);
       if (path === "/api/v1/preflight/rerun") {
         if (typeof rerunBody === "string") return new Response(rerunBody, { status: rerunStatus, headers: { "content-type": "application/json" } });
@@ -391,7 +391,7 @@ describe("a refused re-check through the real client", () => {
       throw new Error(`unexpected request ${path}`);
     } });
     await real.readProfileSession();
-    const client = h.stubClient({ readPreflight: real.readPreflight.bind(real), editableSettings: real.editableSettings.bind(real),
+    const client = h.stubClient({ readPreflight: real.readPreflight.bind(real), launchSettings: real.launchSettings.bind(real),
       preflightScopes: real.preflightScopes?.bind(real), rerunPreflight: real.rerunPreflight.bind(real) });
     return { reports, client };
   }

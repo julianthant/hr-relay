@@ -8,7 +8,7 @@ import { derivePersistedSettingsFingerprint, isRetiredSettingsPath, SettingsRunt
 import type { StoredConfig } from "../../../models/config/snapshot.js";
 import type { SettingsOverride } from "../../../models/config/schema.js";
 import { ProtectedSettingsNameSchema } from "../../../models/config/protected-settings.js";
-import { EditableSettingsWireSchema, type EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
+import { EditableSettingsWireSchema, LaunchSettingsWireSchema, type EditableSettingsWire, type LaunchSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import { EditableSettingsSectionIdSchema, settingsControlFor, settingsSectionFor } from "../../../models/dashboard/settings-catalog.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { ProtectedSettingsRuntimeSnapshot, SettingsRuntimeSnapshot } from "../../runtime/settings/settings-runtime.js";
@@ -55,6 +55,7 @@ export type ProtectedSettingsEditorFacts = Omit<ProtectedSettingsRuntimeSnapshot
 export interface SettingsEditorQueryDeps {
   readonly settings: { read(): SettingsRuntimeSnapshot & { readonly activeConfig?: StoredConfig; readonly activePreferences?: PersonPreferences } };
   readonly protectedSettings: { read(): ProtectedSettingsEditorFacts };
+  readonly readProtectedPresence?: () => readonly { name: (typeof ProtectedSettingsNameSchema.options)[number]; present: boolean }[];
   readonly environment: NodeJS.ProcessEnv;
   readonly clock: Clock;
   readonly resolve?: (settings: SettingsOverride) => ResolvedConfig;
@@ -85,6 +86,20 @@ function editorSnapshot(deps: SettingsEditorQueryDeps) {
   const activeValues = { ...activeConfig, preferences: activePreferences };
   if (sha256Hex(canonicalJsonStringify(activeConfig)) !== active.configFingerprint || sha256Hex(canonicalJsonStringify(resolved.config)) !== resolved.fingerprint) throw new Error("settings-editor-config-mismatch");
   return { record, runtimeStatus, active, activeConfig, effectiveValues, activeValues, defaults };
+}
+
+export function buildLaunchSettings(deps: SettingsEditorQueryDeps): LaunchSettingsWire {
+  const { runtimeStatus } = editorSnapshot(deps);
+  let protectedSettings: LaunchSettingsWire["protectedSettings"] = { state: "unknown" };
+  if (runtimeStatus.state === "current") {
+    try {
+      const entries = deps.readProtectedPresence?.();
+      if (entries !== undefined) protectedSettings = { state: "available", entries: [...entries] };
+    } catch {
+      protectedSettings = { state: "unknown" };
+    }
+  }
+  return LaunchSettingsWireSchema.parse({ runtimeStatus, protectedSettings });
 }
 
 export function buildSettingsEditor(deps: SettingsEditorQueryDeps): EditableSettingsWire {

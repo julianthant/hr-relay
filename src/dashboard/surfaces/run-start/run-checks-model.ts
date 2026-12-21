@@ -47,7 +47,7 @@ export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true):
 export const runChecksBlocked = (state: RunChecksState): boolean =>
   state.state !== "ready" || state.rows.some(row => row.verdict === "fail");
 
-type RunChecksClient = PreflightQueries & Pick<SettingsQueries, "editableSettings"> & Pick<ChatGptAccountQueries, "checkChatGptAccount">;
+type RunChecksClient = PreflightQueries & Pick<SettingsQueries, "launchSettings"> & Pick<ChatGptAccountQueries, "checkChatGptAccount">;
 type Selection = Parameters<PreflightQueries["readPreflight"]>[0];
 
 interface RunChecksScope {
@@ -78,18 +78,19 @@ async function prepareAndReread(input: ReadInput, selection: Selection, failure:
   const { client, workflowId, actorId } = input;
   if (actorId === undefined) return scopeUnavailable();
   failure.message = ERROR_CATALOG.PREFLIGHT_SCOPE_UNAVAILABLE.text;
-  const [settings, workflows] = await readWithDeadline(() => Promise.all([client.editableSettings({ retry: true }), client.preflightScopes()]),
+  const [settings, workflows] = await readWithDeadline(() => Promise.all([client.launchSettings({ retry: true }), client.preflightScopes()]),
     "PREFLIGHT_SCOPE_UNAVAILABLE", BOUNDED_READ_BUDGET_MS);
   if (signal.aborted || !input.writable.current) return;
   const workflow = workflows.find(candidate => candidate.id === workflowId);
   if (workflow === undefined) return scopeUnavailable();
   if (settings.runtimeStatus.state !== "current") return { state: "unavailable", reason: ERROR_CATALOG.PREFLIGHT_SETTINGS_RESTART_REQUIRED.text };
+  const { configFingerprint } = settings.runtimeStatus.identity;
   input.asked.add(workflowId);
   failure.message = ERROR_CATALOG.PREFLIGHT_RERUN_UNAVAILABLE.text;
   await readWithDeadline(() => client.rerunPreflight({
     commandId: crypto.randomUUID(), requestedAt: systemClock.now().toISOString(), requestedBy: actorId,
     source: "run-start", type: "rerun-preflight", target: {
-      expectedConfigFingerprint: settings.activeConfigFingerprint,
+      expectedConfigFingerprint: configFingerprint,
       expectedDescriptorFingerprint: workflow.descriptorFingerprint, selection,
     },
   }), "PREFLIGHT_RERUN_UNAVAILABLE", PREFLIGHT_RERUN_DEADLINE_MS);

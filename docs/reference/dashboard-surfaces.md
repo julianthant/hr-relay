@@ -652,7 +652,9 @@ warnings, each with its title and a one-line description; when nothing needs att
 to start. The stage shows no fingerprint or checked time. A failed check with a known remedy has a
 Fix button named for the remedy that opens its Settings section; a warning has no button, and a
 failed check with no remedy shows Failed alone. Opening a Fix does not repair anything. Start stays
-off until every check was read and none failed.
+off until every check was read and none failed. An Account remedy follows the requested control
+if it loads later and the operator has left focus alone. Returning from Account reads readiness
+again and requires an explicit Start, with the current step selection and Rerun source retained.
 
 Test OCR and Clear run history have no dashboard control. Storage repairs itself at startup before
 ordinary runtime admission; Settings rendering performs no repair or backup, and automatic backup

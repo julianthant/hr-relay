@@ -9,7 +9,7 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import { createNativePathPicker } from "../../../transports/http/native-path-picker.js";
 import type { SettingsRouteDeps } from "../../../transports/http/routes/settings-types.js";
 import { resolveConfigWithProvenance, ResolvedConfigSchema } from "../../config/resolve.js";
-import { buildSettingsEditor, type ProtectedSettingsEditorFacts } from "../../../runs/queries/settings-editor.js";
+import { buildLaunchSettings, buildSettingsEditor, type ProtectedSettingsEditorFacts, type SettingsEditorQueryDeps } from "../../../runs/queries/settings-editor.js";
 import { SettingsFileRecordSchema, SettingsRuntimeIdentitySchema } from "../../../../models/config/settings.js";
 import { StoredConfigSchema } from "../../../../models/config/snapshot.js";
 import { PersonPreferencesSchema } from "../../../../models/config/person-preferences.js";
@@ -56,6 +56,7 @@ export function composeProfileSettings(input: Parameters<typeof createSettingsRu
 type SettingsInput = Parameters<typeof createSettingsRuntimeReader>[0] & {
   database: Pick<AuthorityDatabase, "withAuthorityReadSnapshot" | "authority">;
   environment: Readonly<Record<string, string | undefined>>; credentials: ReturnType<typeof createCredentialStore>;
+  readProtectedPresence?: SettingsEditorQueryDeps["readProtectedPresence"];
   readProtectedSettings?: () => Promise<ProtectedSettingsEditorFacts>;
   assertCurrent?: () => void;
   resolveSettings?: Parameters<typeof createSettingsApplicationExecutor>[0];
@@ -92,9 +93,21 @@ function editorRead(input: SettingsInput, routes: SettingsRouteDeps, lanes: NonN
   const readProtected = input.readProtectedSettings ?? (() => routes.settingsEditor.protectedSettings.read());
   const withReadProof = input.withReadProof ?? (<T>(read: () => T) => Promise.resolve().then(read));
   const assertBrowserRoots = (roots: readonly string[]) => { for (const root of roots) input.assertBrowserRoot?.(root); };
-  const editable = async (): Promise<EditableSettingsWire> => {
+  const readStorePart = async () => {
     await withReadProof(() => input.assertCurrent?.());
     const { body } = await lanes.read(settingsStorePartRead, { hostFacts, ...(input.runtimeStoragePair === undefined ? {} : { runtimeStoragePair: input.runtimeStoragePair }) });
+    return body;
+  };
+  const projectStorePart = (body: string) => {
+    const { record, active, activeConfig, activePreferences, resolutions } = SettingsStorePartSchema.parse(JSON.parse(body));
+    const browserRoots = [resolutions.record.config.paths.browserProfileRoot, resolutions.defaults.config.paths.browserProfileRoot];
+    assertBrowserRoots(browserRoots);
+    return { browserRoots, deps: { ...routes.settingsEditor, resolutions,
+      settings: { read: () => ({ record, runtimeStatus: settingsRuntimeStatusOf(record, active, resolutions.record.fingerprint), activeConfig, activePreferences }) },
+    } };
+  };
+  const editable = async (): Promise<EditableSettingsWire> => {
+    const body = await readStorePart();
     await withReadProof(() => input.assertCurrent?.());
     const protectedFacts = await readProtectedFacts(readProtected);
     return withReadProof(() => {
@@ -104,20 +117,23 @@ function editorRead(input: SettingsInput, routes: SettingsRouteDeps, lanes: NonN
         assertBrowserRoots(last.browserRoots);
         return last.document;
       }
-      const { record, active, activeConfig, activePreferences, resolutions } = SettingsStorePartSchema.parse(JSON.parse(body));
-      const browserRoots = [resolutions.record.config.paths.browserProfileRoot, resolutions.defaults.config.paths.browserProfileRoot];
-      assertBrowserRoots(browserRoots);
-      const document = (input.buildEditor ?? buildSettingsEditor)({ ...routes.settingsEditor, resolutions,
-        settings: { read: () => ({ record, runtimeStatus: settingsRuntimeStatusOf(record, active, resolutions.record.fingerprint), activeConfig, activePreferences }) },
-        protectedSettings: { read: () => {
-          if (protectedFacts.state === "unreadable") throw protectedFacts.error;
-          return protectedFacts.facts;
-        } } });
+      const { browserRoots, deps } = projectStorePart(body);
+      const document = (input.buildEditor ?? buildSettingsEditor)({ ...deps, protectedSettings: { read: () => {
+        if (protectedFacts.state === "unreadable") throw protectedFacts.error;
+        return protectedFacts.facts;
+      } } });
       last = { key, browserRoots, document };
       return document;
     });
   };
-  return editable;
+  const launchSettings = async () => {
+    const body = await readStorePart();
+    return withReadProof(() => {
+      input.assertCurrent?.();
+      return buildLaunchSettings(projectStorePart(body).deps);
+    });
+  };
+  return { editable, launchSettings };
 }
 
 export function composeSettings(input: SettingsInput) {
@@ -147,6 +163,7 @@ export function composeSettings(input: SettingsInput) {
       }) },
       protectedSettings: createProtectedSettingsRuntimeReader({ read: () => { input.assertCurrent?.(); const result = input.credentials.read(); input.assertCurrent?.(); return result; } }), environment: input.environment, clock,
       resolve: resolveSettings,
+      ...(input.readProtectedPresence === undefined ? {} : { readProtectedPresence: input.readProtectedPresence }),
     },
   };
   const lanes = input.readLanes;
@@ -154,6 +171,6 @@ export function composeSettings(input: SettingsInput) {
     const editable = () => buildSettingsEditor(routes.settingsEditor);
     return { routes, editable, onChange, executor };
   }
-  const editable = editorRead(input, routes, lanes);
-  return { routes: { ...routes, settingsLane: { editable } }, editable, onChange, executor };
+  const settingsLane = editorRead(input, routes, lanes);
+  return { routes: { ...routes, settingsLane }, editable: settingsLane.editable, onChange, executor };
 }

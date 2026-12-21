@@ -27,7 +27,7 @@ import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js"
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
 import { RUN_DIALOG_READY } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-start.js";
-import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
+import { FIXTURE_EDITABLE_SETTINGS, FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { createPreflightHarness } from "../../../support/fixtures/preflight-seams.js";
 import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
 import workflowSources from "../../../../config/dashboard-workflow-sources.json" with { type: "json" };
@@ -81,7 +81,7 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
   const app: DashboardApp = new Hono();
   app.use("*", async (c, next) => { c.set("requestActorId", ActorIdSchema.parse("local-operator")); await next(); });
   app.get("/api/v1/bootstrap", () => Response.json(FIXTURE_START_PICKER_BOOTSTRAP));
-  app.get("/api/v1/settings/editable", () => Response.json(FIXTURE_EDITABLE_SETTINGS));
+  app.get("/api/v1/settings/editable", () => Response.json(FIXTURE_LAUNCH_SETTINGS));
   registerSettingsPreflightRoutes(app, { preflight: service });
   const requests: string[] = [];
   const reports: unknown[] = [];
@@ -299,7 +299,7 @@ it("reads sample readiness instead of sending an earlier retry", async () => {
   let sample = false;
   const client: DashboardClient = { ...h.client,
     readPreflight: async selection => sample ? { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON } : h.client.readPreflight(selection),
-    editableSettings: async () => { throw new Error("Synthetic unavailable settings"); },
+    launchSettings: async () => { throw new Error("Synthetic unavailable settings"); },
   };
   await mount(client, "emergency-contact");
   const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
@@ -433,12 +433,12 @@ it.each([false, true])("enables OCR Start only when the connected account's fres
 
 it("does not execute a late check after the dialog has closed during settings acquisition", async () => {
   const h = checksHarness("emergency-contact", { failingCheck: false });
-  const settings = Promise.withResolvers<typeof FIXTURE_EDITABLE_SETTINGS>();
-  await mount({ ...h.client, editableSettings: () => settings.promise }, "emergency-contact");
+  const settings = Promise.withResolvers<typeof FIXTURE_LAUNCH_SETTINGS>();
+  await mount({ ...h.client, launchSettings: () => settings.promise }, "emergency-contact");
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
   await act(async () => { root?.unmount(); });
   root = undefined;
-  settings.resolve(FIXTURE_EDITABLE_SETTINGS);
+  settings.resolve(FIXTURE_LAUNCH_SETTINGS);
   await settle();
   assert.deepEqual(h.observations, []);
   assert.equal(h.requests.filter(request => request === "POST /api/v1/preflight/rerun").length, 0);
