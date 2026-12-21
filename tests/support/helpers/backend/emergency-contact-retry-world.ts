@@ -164,7 +164,8 @@ function present({ templates }: RetryWorld, f: OcrFixture, live: ReturnType<type
   const snapshot = async () => {
     const checkpoint = await capture({ ...f, live, mintedIds: mintedIds() }); templates.set(checkpoint.workspace, checkpoint); return checkpoint;
   };
-  return { ...f, snapshot, raw: f.canonical, canonical: { ...f.canonical, step }, facts, persistence: live.persistence, control: live.control, hooks: live.hooks, approvedReader: live.approvedReader, current, runCommand: command, children, filing: live.filing, sessionOpens: live.sessions.opens };
+  return { ...f, snapshot, raw: f.canonical, canonical: { ...f.canonical, step }, facts, persistence: live.persistence, control: live.control, hooks: live.hooks,
+    approvedReader: live.approvedReader, current, runCommand: command, children, filing: live.filing, sessionOpens: live.sessions.opens };
 }
 
 async function capture(built: Awaited<ReturnType<typeof build>>): Promise<MemberStageTemplate> {

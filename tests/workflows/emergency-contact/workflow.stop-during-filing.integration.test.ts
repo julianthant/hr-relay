@@ -69,7 +69,10 @@ it("an unavailable OnBase open fails before any page exists, then onOpen runs in
   assert.equal(f.filing.failedOpens(), 0);
   assert.equal(f.filing.pages.length, 0);
   let opened = false, shaped = 0;
-  f.filing.next.page = { get queue() { shaped += 1; return 0; } };
+  f.filing.next.page = { get queue() {
+    shaped += 1;
+    return 0;
+  } };
   f.filing.next.onOpen = () => {
     opened = true;
     assert.equal(people(f).filing.lifecycle.state, "running");
