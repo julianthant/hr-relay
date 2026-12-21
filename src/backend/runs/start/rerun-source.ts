@@ -1,7 +1,6 @@
 import type { RunRecord } from "../../../models/run/record.js";
 import type { RerunPlanRefusalCode } from "../../../models/run/rerun.js";
-import { OnboardingReadI9Lookup } from "../../../models/workflows/onboarding/read-i9-lookup.js";
-import { onboardingI9LookupClassification } from "../../../workflows/onboarding/index.js";
+import { onboardingI9LookupClassification, OnboardingReadI9Lookup } from "../../../models/workflows/onboarding/read-i9-lookup.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { validateNativeLifecycleRequest } from "../../storage/sqlite/native-lifecycle-request.js";
 import { CanonicalCreateRunRequestSchema, CanonicalRetrySourceRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
