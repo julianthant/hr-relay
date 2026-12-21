@@ -10,7 +10,7 @@ import { launchWorkbookReferences } from "./run-start-references.js";
 import { previewRunInput, type RunInputPreview } from "./run-start-input-preview.js";
 import { startRequestFingerprint, workflowById, type StartPriority } from "./run-start-model.js";
 import { previewPdfRun, type usePdfRunInput } from "./run-start-pdfs.js";
-import { rerunSubmission, rerunTypedSourceInput } from "./run-start-rerun-model.js";
+import { rerunSubmission, rerunTypedSourceInput, retainedRerunDryRun } from "./run-start-rerun-model.js";
 import type { useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import type { OpenStepRow, stepEntries } from "./run-steps-model.js";
@@ -113,8 +113,8 @@ type PlanRequestFacts = {
 type PlanValues = { submission: unknown; copiedFrom: readonly CopiedFrom[] } | null;
 type CopiedFrom = Readonly<{ nodeId: string; fieldPath: string; targetFieldPath: string; targetStepKey?: string }>;
 
-function planBase({ workflowId, dryRun, draft: { browserMode }, captureBrowserScreenshots, priority, selectedStepKeys }: PlanRequestFacts) {
-  return { workflowId, dryRun, browserMode, captureBrowserScreenshots, priority, selectedStepKeys };
+function planBase({ workflowId, dryRun, snapshot, draft: { browserMode }, captureBrowserScreenshots, priority, selectedStepKeys }: PlanRequestFacts) {
+  return { workflowId, dryRun: retainedRerunDryRun(snapshot) ?? dryRun, browserMode, captureBrowserScreenshots, priority, selectedStepKeys };
 }
 
 function rerunBase({ source }: RerunValuesSnapshot, { selectedStepKeys, acknowledgment }: PlanRequestFacts, copied: Readonly<{ copiedFrom?: readonly CopiedFrom[] }>) {

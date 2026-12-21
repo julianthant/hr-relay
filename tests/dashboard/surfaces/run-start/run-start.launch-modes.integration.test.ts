@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, Fragment } from "react";
+import { act, createElement, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
@@ -11,19 +12,33 @@ import { freshLaunchDraft } from "../../../../src/dashboard/surfaces/run-start/r
 import { readLaunchRecovery, readLaunchVerificationPlan, retainLaunchFinal } from "../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
 import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import type { JsonValue } from "../../../../src/rules/validation/canonical-json.js";
-import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import { CommandBindingContext, DashboardAccessContext, useDashboardCommandBinding } from "../../../../src/dashboard/state/client-context-model.js";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
+import { RunStartDialog, type RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
+import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
-import { RunHistoryTargetSchema } from "../../../../src/models/dashboard/run-history.js";
+import { RunHistoryTargetSchema, type RunHistoryTarget } from "../../../../src/models/dashboard/run-history.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { runDialogReferenceReads } from "../../../support/fixtures/dashboard/run-dialog-reference-fixtures.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
+import { dialogControls } from "../../../support/helpers/dashboard/run-start-dialog-controls.js";
+import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
 import { typed, snapshot, settleAll, planFor } from "./run-start.dialog-plan.js";
 
 const h = createRunStartDialogHarness();
-afterEach(h.cleanup);
+let remountRoot: Root | undefined;
+afterEach(async () => {
+  try {
+    await act(async () => remountRoot?.unmount());
+  } finally {
+    remountRoot = undefined;
+    await h.cleanup();
+  }
+});
 
 const previewOnly = { ...typed, launchModes: { state: "preview-only" as const, supportsDryRun: true as const,
   reason: "Saved transaction cannot be verified.", stopPoint: "Dry run stops before Save." } };
@@ -223,8 +238,11 @@ it("reports only external preflight while the original Rehire Start stays locked
     startCommandResult: checked }), { workflows: [workflow], panelWorkflowId: id }, applied);
   await settleAll();
   await h.chooseReference("Roster", "First");
+  const newHire = document.querySelector<HTMLInputElement>('input[type="radio"][value="new-hire"]');
   const rehire = document.querySelector<HTMLInputElement>('input[type="radio"][value="rehire"]');
-  assert.ok(rehire);
+  assert.ok(newHire && rehire);
+  assert.deepEqual([newHire.checked, rehire.checked], [true, false]);
+  assert.equal(newHire.matches(":disabled") || rehire.matches(":disabled"), false);
   await act(async () => rehire.click());
   await dialog.press("Next");
   await settleAll();
@@ -272,6 +290,29 @@ it("reports only external preflight while the original Rehire Start stays locked
   assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length, checked.mock.calls.length, applied.mock.calls.length], [1, 1, 1, 0]);
 });
 
+function ProfileSession({ profileTarget, children }: { profileTarget: RunHistoryTarget | undefined; children: ReactNode }) {
+  const binding = useDashboardCommandBinding();
+  assert.ok(binding);
+  const value = profileTarget === undefined ? binding : { ...binding, authority: { ...binding.authority, profileTarget } };
+  return createElement(CommandBindingContext.Provider, { value }, children);
+}
+
+function retainedDialogMount(client: DashboardClient, flow: RunStartWorkflow, onApplied: () => void) {
+  const catalog = buildWorkflowCatalog([flow], { [flow.workflowId]: "served" });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  remountRoot = root;
+  return async (key: number, profileTarget: RunHistoryTarget | undefined) => {
+    const dialog = createElement(RunStartDialog, { key, open: true, onOpenChange: () => undefined,
+      catalog, panelWorkflowId: flow.workflowId, actorId: h.ACTOR_ID, onApplied });
+    const boundDialog = createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID,
+      children: createElement(ProfileSession, { profileTarget, children: dialog }) });
+    await act(async () => root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client, children: boundDialog }) })));
+    for (let wait = 0; wait < 6; wait += 1) await h.settle();
+  };
+}
+
 async function remountRetainedLive(kind: "Rehire" | "Rehire from another session" | "held live") {
   const descriptor = DESCRIPTORS.find(entry => entry.id === "onboarding");
   assert.ok(descriptor?.surfaces.inputRun);
@@ -283,45 +324,67 @@ async function remountRetainedLive(kind: "Rehire" | "Rehire from another session
     requestedAt: "2026-08-26T21:00:00.000Z", source: "run-start", family: "start", type: "start-run",
     target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
   const session = RunHistoryTargetSchema.parse({ profileId: "40000000-0000-4000-8000-000000000024", epoch: 1 });
-  retainLaunchFinal(window.sessionStorage, command, plan, kind === "Rehire from another session" ? { session } : undefined);
+  retainLaunchFinal(window.sessionStorage, command, plan, kind === "held live" ? undefined : { session });
   const planned = vi.fn(async (request: unknown) => planFor(request));
   const executed = vi.fn(async () => h.APPLIED);
   const applied = vi.fn();
-  const checked = vi.fn(async () => ({ state: "unavailable" as const }));
-  let mount = 0;
-  const client = h.stubClient({ submitStartPlan: planned, executeCommand: executed, startCommandResult: checked, workbookList: async () => [],
+  const checked = vi.fn(async (..._args: Parameters<DashboardClient["startCommandResult"]>) => ({ state: "unavailable" as const }));
+  const readProjectedRun = vi.fn(async () => { throw new Error("Unexpected run readback"); });
+  const client = h.stubClient({ submitStartPlan: planned, executeCommand: executed, startCommandResult: checked,
+    itemAttemptHistory: readProjectedRun, dashboardDay: readProjectedRun, runDetail: readProjectedRun, workbookList: async () => [],
     workbookCatalog: async () => [], workbookTypes: async () => [], workbookCompatibility: async () => ({ workflows: [], libraries: [] }) });
-  const dialog = await h.openDialog(client,
-    { workflows: [flow], panelWorkflowId: flow.workflowId }, applied, child => createElement(Fragment, { key: mount }, child));
+  const render = retainedDialogMount(client, flow, applied);
+  const originalSession = kind === "held live" ? undefined : session;
+  const profileTarget = kind === "Rehire from another session" ? { ...session, epoch: session.epoch + 1 } : originalSession;
+  await render(0, originalSession);
+  const dialog = dialogControls(async () => render(1, profileTarget));
   const original = document.querySelector('[role="dialog"]');
   assert.ok(original);
-  mount += 1;
+  if (kind !== "held live") assert.equal(dialog.disabled("Check result"), false);
   await dialog.rerender({});
   assert.equal(original.isConnected, false);
   assert.match(dialog.text(), /A previous submission needs readback/u);
   assert.deepEqual(checked.mock.calls, []);
-  return { dialog, checked, assertLocked: () => {
+  return { dialog, checked, command, session, assertLocked: () => {
     assert.deepEqual(readLaunchRecovery(window.sessionStorage, plan.plannedBy), command);
     assert.equal(readLaunchVerificationPlan(window.sessionStorage, plan.plannedBy)?.dryRun, false);
-    assert.deepEqual([planned.mock.calls, executed.mock.calls, applied.mock.calls], [[], [], []]);
+    assert.deepEqual([planned.mock.calls, executed.mock.calls, applied.mock.calls, readProjectedRun.mock.calls], [[], [], [], []]);
   } };
 }
 
-async function checkRetainedRehire(kind: "Rehire" | "Rehire from another session") {
-  const { dialog, checked, assertLocked } = await remountRetainedLive(kind);
+it("retains the exact live Rehire submission across remount when receipt evidence is unavailable", async () => {
+  const { dialog, checked, command, session, assertLocked } = await remountRetainedLive("Rehire");
   assert.equal(h.buttons().some(button => h.buttonName(button) === "Replay exact submission"), false);
   assert.equal(dialog.disabled("Check result"), false);
   await dialog.press("Check result");
-  assert.equal(checked.mock.calls.length, kind === "Rehire" ? 1 : 0);
+  assert.equal(checked.mock.calls.length, 1);
+  const [checkedCommand, dryRun, signal, checkedSession] = checked.mock.calls[0];
+  assert.deepEqual([checkedCommand, dryRun, checkedSession], [command, false, session]);
+  assert.ok(signal instanceof AbortSignal);
   assert.match(dialog.text(), /Rehire start could not be confirmed and stays locked/u);
+  assert.equal(dialog.disabled("Next"), true);
+  assert.equal(dialog.disabled("2 Start"), true);
+  assert.equal(await dialog.enter({ on: document.body }), false);
   assertLocked();
-}
+});
 
-it("retains the exact live Rehire submission across remount when receipt evidence is unavailable",
-  () => checkRetainedRehire("Rehire"));
-
-it("retains the exact Rehire from another session submission across remount when receipt evidence is unavailable",
-  () => checkRetainedRehire("Rehire from another session"));
+it("retains the exact Rehire from another session submission across remount when receipt evidence is unavailable", async () => {
+  const { dialog, checked, assertLocked } = await remountRetainedLive("Rehire from another session");
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Replay exact submission"), false);
+  assert.equal(dialog.disabled("Check result"), true);
+  const check = h.buttons().find(button => h.buttonName(button) === "Check result");
+  assert.match(check?.parentElement?.querySelector('[role="status"]')?.textContent ?? "",
+    /different profile session.*original session.*review the Queue.*Starting again is locked/u);
+  assert.equal(dialog.disabled("Next"), true);
+  assert.equal(dialog.disabled("2 Start"), true);
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  await dialog.press("Check result");
+  await dialog.press("Next");
+  assert.equal(dialog.stage(), "Input");
+  assert.equal(checked.mock.calls.length, 0);
+  assert.doesNotMatch(dialog.text(), /Rehire start could not be confirmed and stays locked/u);
+  assertLocked();
+});
 
 it("keeps a held generic live submission locked across remount", async () => {
   const { dialog, checked, assertLocked } = await remountRetainedLive("held live");

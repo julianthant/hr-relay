@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it } from "vitest";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { prefillRerun } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { readLaunchRecovery } from "../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
@@ -150,6 +151,60 @@ describe("what a rerun keeps of its source", () => {
     await dialog.press("Next");
     assert.doesNotMatch(dialog.text(), /Dry run/u);
     assert.equal(dialog.disabled("Start dry run"), false);
+  });
+
+  it.each([{ input: "retained", replacement: undefined }, { input: "replaced", replacement: "10000001" }])(
+    "locks a dry source in conditional live Rerun with $input input through warning and submission", async ({ replacement }) => {
+      assert.ok(typed.inputRun.state === "present");
+      const inputRun: RunStartWorkflow["inputRun"] = replacement === undefined ? typed.inputRun : {
+        state: "present", surface: { placeholder: typed.inputRun.surface.placeholder, supportsDryRun: true,
+          parser: { split: { kind: "whole-text" }, rules: [{ when: { kind: "pattern", pattern: "eid" }, emit: "emplId" }],
+            constants: [
+              { field: "mode", value: { kind: "text", text: "search" } },
+              { field: "crmCheck", value: { kind: "boolean", value: true } },
+              { field: "keepNonHdh", value: { kind: "boolean", value: false } },
+              { field: "includeCrmDates", value: { kind: "boolean", value: true } },
+            ] },
+        },
+      };
+      const workflow: RunStartWorkflow = { ...typed, inputRun, launchModes: { state: "preview-only", supportsDryRun: true,
+        liveInputMode: "search", reason: "Live mode requires Search.", stopPoint: "Dry run stops before Save." } };
+      const source = replacement === undefined ? dry : RerunValuesSnapshotSchema.parse({ ...dry, source: { ...dry.source, outcome: "failed" } });
+      const { dialog, plans, commands } = await openOneClick({}, { source, workflow, warns: true });
+      await settleLong();
+      if (replacement !== undefined) {
+        await dialog.rerender({ rerun: { source: RUN_DIALOG_RERUN_SOURCE, inputText: replacement } });
+        await settleLong();
+      }
+      if (dialog.stage() === "Steps") await dialog.press("Next");
+      await settleAll();
+      const toggle = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')]
+        .find(node => node.closest("label")?.textContent?.includes("Dry run"));
+      assert.ok(toggle?.checked);
+      assert.equal(toggle.disabled, true);
+      await act(async () => toggle.click());
+      assert.equal(toggle.checked, true);
+      assert.equal(h.buttons().some(button => h.buttonName(button) === "Start live run"), false);
+      await dialog.press("Start dry run");
+      await settleLong();
+      assert.ok(document.querySelector('[aria-label="Repeat transaction warning"]'));
+      assert.deepEqual([plans.length, commands.length], [0, 0]);
+      await dialog.press("Start dry run again");
+      await settleLong();
+      assert.deepEqual(plans.map(plan => [plan.dryRun, plan.warningAcknowledgment, plan.rerunSource?.runId]), [[true, h.HASH, dry.source.runId]]);
+      assert.deepEqual(plans[0]?.submissions, [{ mode: "search", emplId: replacement ?? h.TYPED,
+        crmCheck: true, keepNonHdh: false, includeCrmDates: true }]);
+      assert.equal(commands.length, 1);
+    });
+
+  it("keeps the source mode when prefilling a dry or interrupted Rerun request", () => {
+    const options = { selectedValueIndexes: [], selectedStepKeys: [], dryRun: false,
+      browserMode: "headless", captureBrowserScreenshots: true } as const;
+    assert.equal(prefillRerun(dry, options).dryRun, true);
+    const interrupted = RerunValuesSnapshotSchema.parse({ ...finished,
+      source: { ...finished.source, outcome: "interrupted" }, retainedSteps: [] });
+    assert.equal(prefillRerun(interrupted, { ...options, dryRun: true }).dryRun, false);
+    assert.equal(prefillRerun(finished, { ...options, dryRun: true }).dryRun, true);
   });
 
   const pdf = servedIn(RUN_DIALOG_PDF_CATALOG);

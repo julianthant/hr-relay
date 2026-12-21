@@ -1,16 +1,15 @@
-import type { z } from "zod";
 import { ITEM_ATTEMPT_HISTORY_MAX_LIMIT, type ItemAttemptHistoryRun } from "../../../models/dashboard/item-attempt-history.js";
 import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import { TERMINAL_QUEUE_STATUSES } from "../../../models/dashboard/queue-fields.js";
+import type { RunHistoryTarget } from "../../../models/dashboard/run-history.js";
 import { startCommandFingerprint, StartCommandResultWireSchema } from "../../../models/dashboard/start-command-result.js";
-import type { CommandResult, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
+import type { CommandResult } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { DashboardClient } from "../../client/index.js";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
-import { readLaunchRecovery, readLaunchVerificationPlan, type LaunchVerificationPlan } from "./run-launch-recovery.js";
+import { readLaunchRecovery, readLaunchVerificationPlan, type LaunchFinalCommand as StartCommand, type LaunchVerificationPlan } from "./run-launch-recovery.js";
 
 type ReadbackClient = Pick<DashboardClient, "dashboardDay" | "itemAttemptHistory">;
-type StartCommand = z.infer<typeof StartCommandRequestSchema>;
 type LiveRun = Extract<ItemAttemptHistoryRun, { disposition: "live" }>;
 type Mismatch = Readonly<{ state: "mismatch"; evidence: unknown }>;
 type ReplyTargets = Extract<CommandResult, { affectedTargets: unknown }>["affectedTargets"];
@@ -23,7 +22,6 @@ type RunReadback = Readonly<{ command: StartCommand; plan: LaunchVerificationPla
 function mismatch(evidence: unknown): Mismatch {
   return { state: "mismatch", evidence };
 }
-
 function startTargetMatches(command: StartCommand, targets: ReplyTargets): boolean {
   const starts = targets.filter(target => target.family === "start");
   const target = starts[0];
@@ -75,7 +73,6 @@ function originMatches(row: QueueSurfaceWire, command: StartCommand): boolean {
   return row.session.state === "present" && row.session.origin?.kind === "start-plan" && row.session.origin.startPlanId === command.target.startPlanId
     && row.session.origin.actorId === command.requestedBy;
 }
-
 function supersededRowMatches(row: QueueSurfaceWire, prior: SupersedeTarget, confirmedRevision: number | undefined): boolean {
   const transitionRevision = prior.version + 1;
   return row.traceId === prior.traceId && row.attempt === prior.attempt && row.status === "cancelled"
@@ -164,7 +161,6 @@ async function readLaunchTargets(client: ReadbackClient, command: StartCommand, 
   const snapshots = await Promise.all([...days].map(day => signal === undefined ? client.dashboardDay(day) : client.dashboardDay(day, signal)));
   return queueReadback({ command, plan, runs, liveRuns, snapshots, authenticated }, reply);
 }
-
 async function checkRehireStart(client: DashboardClient, command: StartCommand,
   plan: LaunchVerificationPlan, signal: AbortSignal): Promise<RecoveredStart | undefined> {
   if (plan.dryRun || !planMatchesCommand(plan, command)) return undefined;
@@ -175,7 +171,10 @@ async function checkRehireStart(client: DashboardClient, command: StartCommand,
   const checked = await readLaunchTargets(client, command, receipt.result, { plan, signal, authenticated: true });
   return checked.state === "matched" && await matchesSuccessors(client, checked, command, signal) ? checked.opening : undefined;
 }
-
+export function rehireSessionMatches(plan: LaunchVerificationPlan, current: RunHistoryTarget | undefined): boolean {
+  const retained = plan.rehire?.session;
+  return retained?.profileId === current?.profileId && retained?.epoch === current?.epoch;
+}
 export async function checkRetainedRehire(command: StartCommand, client: DashboardClient, owner: () => DashboardCommandBinding | undefined,
   signal: AbortSignal): Promise<RecoveredStart | undefined> {
   signal.throwIfAborted();
@@ -190,11 +189,12 @@ async function readBoundRehire(command: StartCommand, client: DashboardClient,
   const current = () => canonicalJsonStringify(readLaunchRecovery(storage, command.requestedBy)) === canonicalJsonStringify(command);
   if (!current()) return undefined;
   const plan = readLaunchVerificationPlan(storage, command.requestedBy);
-  if (plan === undefined || canonicalJsonStringify(plan.rehire?.session ?? null) !==
-    canonicalJsonStringify(binding.authority.profileTarget ?? null)) return undefined;
+  if (plan === undefined || !rehireSessionMatches(plan, binding.authority.profileTarget)) return undefined;
   const opening = await checkRehireStart(client, command, plan, signal);
   signal.throwIfAborted();
-  if (owner()?.scope !== binding.scope || !binding.executor.isCurrentAuthority(binding.scope) || !current()
+  const latest = owner();
+  if (latest === undefined || latest.scope !== binding.scope || !rehireSessionMatches(plan, latest.authority.profileTarget)
+    || !binding.executor.isCurrentAuthority(binding.scope) || !current()
     || canonicalJsonStringify(readLaunchVerificationPlan(storage, command.requestedBy) ?? null) !== canonicalJsonStringify(plan)) return undefined;
   return opening;
 }

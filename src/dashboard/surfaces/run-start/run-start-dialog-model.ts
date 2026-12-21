@@ -7,6 +7,7 @@ import { runStartDerived } from "./run-start-launch-view.js";
 import { useRunStartLifecycle } from "./run-start-lifecycle-model.js";
 import { pdfRunRequiresOcr } from "./run-start-pdfs.js";
 import { effectiveLaunchModes, useRunStartInputPreview } from "./run-start-request-model.js";
+import { retainedRerunDryRun } from "./run-start-rerun-model.js";
 import { rowOpenFold, type OpenStepRow, type StepRow } from "./run-steps-model.js";
 
 const offersOcrReadings = ({ form }: Pick<StepRow, "form">): boolean => form?.fields.some(field =>
@@ -138,7 +139,8 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const currentMode = useRef<{ modes: Lifecycle["launchModes"]; planId: string | undefined } | undefined>(undefined);
   const rawLifecycle = useRunStartLifecycle(options, autoStart, currentMode);
   const preview = useRunStartInputPreview(rawLifecycle, rerun?.source);
-  const lifecycle = { ...rawLifecycle, launchModes: effectiveLaunchModes(rawLifecycle.launchModes, { ...rawLifecycle, preview }) };
+  const lifecycle = { ...rawLifecycle, dryRun: retainedRerunDryRun(rawLifecycle.snapshot) ?? rawLifecycle.dryRun,
+    launchModes: effectiveLaunchModes(rawLifecycle.launchModes, { ...rawLifecycle, preview }) };
   currentMode.current = { modes: lifecycle.launchModes, planId: lifecycle.plan?.startPlanId };
   const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const typedOcr = openRowDrafts.some(offersOcrReadings);

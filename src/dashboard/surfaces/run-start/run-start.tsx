@@ -8,6 +8,8 @@ import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, Em
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import "./launch-presentation.css";
+import { rehireSessionMatches } from "./run-launch-readback.js";
+import { readLaunchVerificationPlan } from "./run-launch-recovery.js";
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
@@ -67,6 +69,26 @@ function dialogDescription({ isRerun, workflow }: Lifecycle, rerun: RunStartDial
   return workflow ? workflow.label : "Choose a workflow to begin";
 }
 
+function checkStartBlockedReason({ checkOnly, recovery, commandBinding }: Lifecycle): string | undefined {
+  if (!checkOnly || recovery === null) return undefined;
+  const planUnavailable = "The saved Rehire plan is unavailable. Review the Queue to reconcile the original submission. Starting again is locked.";
+  try {
+    const plan = readLaunchVerificationPlan(window.sessionStorage, recovery.requestedBy);
+    if (plan === undefined) return planUnavailable;
+    if (!rehireSessionMatches(plan, commandBinding?.authority.profileTarget)) {
+      return "This Rehire submission belongs to a different profile session. Check from the original session or review the Queue. Starting again is locked.";
+    }
+  } catch {
+    return planUnavailable;
+  }
+}
+
+function checkStartAction({ lifecycle, checks }: DialogState, blockedReason: string | undefined): (() => void) | null {
+  const { authority, send } = lifecycle;
+  if (blockedReason !== undefined || checks.readOnlyReason !== undefined || authority().state !== "ok") return null;
+  return () => send({ type: "check-start", authority: authority() });
+}
+
 function UnavailableWorkflow({ reason, onClose }: { reason: string; onClose: () => void }) {
   return <><DialogBody><EmptyState title="Workflow unavailable" description={reason} /></DialogBody><DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter></>;
 }
@@ -93,6 +115,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
   const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, closeAndReset, update, setCustomizeSteps, send, authority } = lifecycle;
   const selectedLaunch = catalog.find(entry => entry.id === workflowId)?.launch;
   const launchRefusal = selectedLaunch?.state === 'unavailable' ? selectedLaunch.reason : undefined;
+  const checkBlockedReason = checkStartBlockedReason(lifecycle);
   return (
     <Dialog open={drawn} onOpenChange={closeAndReset}>
       <DialogContent
@@ -113,7 +136,8 @@ export function RunStartDialog(props: RunStartDialogProps) {
               actions={{
                 update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),
                 replay: checks.readOnlyReason === undefined && lifecycle.replayAllowed ? () => send({ type: "replay", authority: authority() }) : null,
-                checkStart: checks.readOnlyReason === undefined && authority().state === "ok" ? () => send({ type: "check-start", authority: authority() }) : null,
+                checkStart: checkStartAction(state, checkBlockedReason),
+                checkBlockedReason,
               }}
             />
           </div>
