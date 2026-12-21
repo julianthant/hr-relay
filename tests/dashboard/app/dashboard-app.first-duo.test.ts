@@ -47,7 +47,8 @@ it.each(["cancel", "commit", "cancel-back"])("keeps the launch workspace mounted
     if (back) {
       const account = await vi.waitFor(() => {
         const link = app.host.querySelector<HTMLAnchorElement>('nav[aria-label="Settings sections"] a[href="?settings=account"]');
-        assert.ok(link); return link;
+        assert.ok(link);
+        return link;
       });
       await act(async () => account.click());
     }
@@ -59,7 +60,10 @@ it.each(["cancel", "commit", "cancel-back"])("keeps the launch workspace mounted
     assert.equal(workspace.isConnected, true);
     if (back) {
       const popped = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
-      await act(async () => { window.history.back(); await popped; });
+      await act(async () => {
+        window.history.back();
+        await popped;
+      });
       await vi.waitFor(() => assert.equal(new URLSearchParams(location.search).get("settings"), "account"));
     }
     await click(outcome === "commit" ? "Use this key" : "Cancel setup");
@@ -118,7 +122,6 @@ it.each(["open", "refused", "lost"])("opens the first Duo browser explicitly and
     await app.stop();
   }
 });
-
 it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds first Duo setup to the served operation through %s", async outcome => {
   const app = await mount("saved", outcome);
   try {
@@ -146,7 +149,6 @@ it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds firs
     await app.stop();
   }
 });
-
 it.each([
   ["commit", "malformed-readback", "Use this key", "Duo setup"],
   ["cancel", "interrupted-malformed-readback", "Cancel setup", "Cancellation"],
@@ -174,7 +176,6 @@ it.each([
     await app.stop();
   }
 });
-
 it.each(["commit", "cancel", "move"])("restores Duo focus only after the inert workspace opens on %s", async outcome => {
   const app = await mount("saved", "delayed-" + outcome);
   const input = document.createElement("input");
@@ -200,7 +201,6 @@ it.each(["commit", "cancel", "move"])("restores Duo focus only after the inert w
     await app.stop();
   }
 });
-
 function linkedDuoLayout() {
   const rect = new DOMRect(0, 0, 10, 10);
   const getClientRects = Object.getOwnPropertyDescriptors(Element.prototype).getClientRects?.value;

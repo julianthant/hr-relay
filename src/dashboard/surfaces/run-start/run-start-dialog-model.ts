@@ -102,7 +102,10 @@ function useRunCheckNavigation(checks: Checks, props: RunStartDialogProps, lifec
     const missing = firstRunSetup(checks.state);
     if (missing !== undefined) fixCheck(missing);
   });
-  return fixCheck;
+  const releaseReviewFocus = () => {
+    if (visit.current !== null) visit.current.returning = false;
+  };
+  return { fixCheck, releaseReviewFocus };
 }
 
 export type RunStartDialogProps = {
@@ -156,7 +159,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const { duoNotSetUp, duoKeys } = props.settingsFix ?? {};
   const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp, duoKeys,
     prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
-  const fixCheck = useRunCheckNavigation(checks, props, lifecycle);
+  const { fixCheck, releaseReviewFocus } = useRunCheckNavigation(checks, props, lifecycle);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
   const preview = useRunStartInputPreview(lifecycle, rerun?.source);
   const { submissions } = preview;
@@ -165,7 +168,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const derived = runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef });
   const allowed = open && !hidden && checks.eligible;
   const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
-  useKeepFocusInDialog(lifecycle.drawn);
+  useKeepFocusInDialog(lifecycle.drawn, releaseReviewFocus);
   const continuing = useOneClickStart(allowed, oneClickReady, submitRef, lifecycle);
   const explicit = useRef(false);
   const submit = hidden || !derived.dialogView.primary.enabled ? null : () => {

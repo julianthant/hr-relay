@@ -49,7 +49,7 @@ it("opens the username from keyboard review once and preserves input after cance
   assert.equal(window.sessionStorage.length, 0);
 });
 
-it.each([false, true])("keeps keyboard landing after delayed Account return (focus moved %s)", async moved => {
+it.each(["untouched", "input", "close"] as const)("keeps keyboard landing after delayed Account return (%s)", async landing => {
   const open = vi.fn();
   const planned = vi.fn(async () => { throw new Error("Unexpected plan"); });
   const executed = vi.fn(async () => { throw new Error("Unexpected command"); });
@@ -72,16 +72,24 @@ it.each([false, true])("keeps keyboard landing after delayed Account return (foc
   assert.equal(readPreflight.mock.calls.length, 2);
   assert.match(dialog.text(), /Checking/u);
   const option = h.buttons().find(button => h.buttonName(button) === "1 Input");
+  const close = document.querySelector<HTMLButtonElement>(".launch-dialog .ds-dialog-close");
   assert.ok(option);
-  if (moved) {
+  assert.ok(close);
+  assert.equal(document.activeElement, close);
+  if (landing !== "untouched") {
     option.focus();
-    assert.equal(document.activeElement === option, true);
+    assert.equal(document.activeElement, option);
+  }
+  if (landing === "close") {
+    close.focus();
+    assert.equal(document.activeElement, close);
   }
   await act(async () => pending.resolve(report));
   await settleAll();
   const fix = document.querySelector('[data-run-check-fix="browser.duo-key"]');
   assert.ok(fix);
-  assert.equal(document.activeElement === (moved ? option : fix), true);
+  const expectedFocus = { untouched: fix, input: option, close };
+  assert.equal(document.activeElement === expectedFocus[landing], true, "focus after readiness");
   assert.equal(dialog.disabled("Start run"), true);
   assert.deepEqual([planned.mock.calls, executed.mock.calls, h.closed], [[], [], []]);
   await dialog.press("1 Input");
