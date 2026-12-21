@@ -3,6 +3,7 @@ import type { Locator, Page } from "playwright";
 import { z } from "zod";
 import { OnbaseImportError, OnbaseImportVerdictSchema, OnbaseKeywordsSchema, OnbasePreparedSchema, OnbaseTargetSchema,
   ONBASE_DISPLAYED_EID, ONBASE_DOCUMENT_NAME, ONBASE_DOCUMENT_TYPE, ONBASE_IMPORT_BUTTON, ONBASE_IMPORT_STAGED, onbaseImportKey, type OnbaseTarget } from "../../../../models/systems/onbase/import-document.js";
+import { OnbaseLookupInput, OnbaseLookupReason, type OnbaseLookupResultValue } from "../../../../models/systems/onbase/read-documents.js";
 import type { OnbaseDriver } from "../../../../models/ui/onbase.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -105,7 +106,7 @@ async function stageImport(controls: Controls, target: OnbaseTarget, source: { b
   return values;
 }
 
-async function searchSaved({ page, run, open, selection }: Controls, target: OnbaseTarget) {
+async function searchSaved({ page, run, open, selection }: Controls, target: Pick<OnbaseTarget, "ucpathId">) {
   await open("retrieval");
   const form = ui.form(page), viewer = ui.viewer(page);
   await run(() => ui.retrievalTypes(form).selectOption({ label: ONBASE_DOCUMENT_TYPE }, { timeout: CONTROL_MS }));
@@ -128,7 +129,7 @@ async function searchSaved({ page, run, open, selection }: Controls, target: Onb
   return { viewer, filters };
 }
 
-async function matchesPdf({ page, run, requireApp }: Controls, row: Locator, target: OnbaseTarget) {
+async function matchesPdf({ page, run, requireApp }: Controls, row: Locator, target: Pick<OnbaseTarget, "pageSha256">) {
   const href = await run(() => ui.download(row).getAttribute("href"));
   if (href === null) throw new OnbaseImportError("saved-pdf-link-missing");
   const base = requireApp(), url = new URL(href, base);
@@ -150,40 +151,62 @@ async function unchangedResults({ run }: Controls, viewer: ReturnType<typeof ui.
   return true;
 }
 
-function savedDocument(fields: string[], headers: string[], cells: string[], target: OnbaseTarget) {
+function savedDocument(fields: string[], headers: string[], cells: string[], target: Pick<OnbaseTarget, "ucpathId">) {
   const [documentId, documentType, ucpathId, documentName] = fields.map(field => cells[headers.indexOf(field)]);
   if (ucpathId !== target.ucpathId || documentType !== ONBASE_DOCUMENT_TYPE || documentName !== ONBASE_DOCUMENT_NAME || !/^[1-9]\d*$/u.test(documentId ?? "")) throw new OnbaseImportError("retrieval-subject-mismatch");
   return { documentId, documentType, ucpathId, documentName };
 }
 
-function savedImportReader(controls: Controls, clock: Clock): OnbaseDriver["readSavedImport"] {
+async function searchDocuments(controls: Controls, target: Pick<OnbaseTarget, "ucpathId">) {
   const { run } = controls;
+  const incomplete = (reason: z.output<typeof OnbaseLookupReason>) => ({ state: "unknown" as const, reason });
+  const { viewer, filters } = await searchSaved(controls, target);
+  const status = (await run(() => ui.resultCount(viewer).innerText())).trim();
+  const total = /^(\d+) documents? found\.?$/iu.exec(status);
+  if (total === null || !Number.isSafeInteger(Number(total[1]))) return incomplete("retrieval-completeness-unproved");
+  const rows = ui.resultRows(viewer);
+  const count = await run(() => rows.count());
+  if (count !== Number(total[1])) return incomplete("retrieval-incomplete");
+  const headers = (await run(() => ui.resultHeaders(viewer).allTextContents())).map(value => value.trim());
+  const fields = ["Document ID", "Document Type", "UCPath ID", "Document Name"];
+  if (fields.some(field => headers.filter(header => header === field).length !== 1)) return incomplete("retrieval-columns-unproved");
+  const documents = [];
+  const census: string[][] = [], documentIds = new Set<string>();
+  for (let index = 0; index < count; index++) {
+    const row = rows.nth(index), cells = (await run(() => ui.resultCells(row).allTextContents())).map(value => value.trim());
+    census.push(cells);
+    const { documentId, documentType, ucpathId, documentName } = savedDocument(fields, headers, cells, target);
+    if (documentId === undefined || documentIds.has(documentId)) return incomplete("retrieval-document-id-duplicated");
+    documentIds.add(documentId);
+    documents.push({ documentId, documentType, documentName, ucpathId });
+  }
+  const unchanged = async () => {
+    await filters();
+    return unchangedResults(controls, viewer, rows, { count, status, headers, census });
+  };
+  if (!await unchanged()) return incomplete("retrieval-changed");
+  return { state: "complete" as const, documents, rows, unchanged };
+}
+
+async function readDocuments(controls: Controls, target: Pick<OnbaseTarget, "ucpathId"> & Partial<Pick<OnbaseTarget, "pageSha256">>) {
+  const search = await searchDocuments(controls, target);
+  if (search.state === "unknown") return search;
+  if (target.pageSha256 === undefined) return { state: "complete" as const, proofs: search.documents };
+  const proofs = [];
+  for (const [index, document] of search.documents.entries()) {
+    if (await matchesPdf(controls, search.rows.nth(index), { pageSha256: target.pageSha256 })) proofs.push(document);
+  }
+  if (!await search.unchanged()) return { state: "unknown" as const, reason: "retrieval-changed" as const };
+  return { state: "complete" as const, proofs };
+}
+
+function savedImportReader(controls: Controls, clock: Clock): OnbaseDriver["readSavedImport"] {
   return async input => {
     const target = OnbaseTargetSchema.parse(input);
-    const unknown = (reason: string) => OnbaseImportVerdictSchema.parse({ state: "unknown", reason, observedAt: clock.now().toISOString() });
     const queryDigest = sha256Hex(canonicalJsonStringify({ type: ONBASE_DOCUMENT_TYPE, name: ONBASE_DOCUMENT_NAME, ucpathId: target.ucpathId, pageSha256: target.pageSha256 }));
-    const { viewer, filters } = await searchSaved(controls, target);
-    const status = (await run(() => ui.resultCount(viewer).innerText())).trim();
-    const total = /^(\d+) documents? found\.?$/iu.exec(status);
-    if (total === null || !Number.isSafeInteger(Number(total[1]))) return unknown("retrieval-completeness-unproved");
-    const rows = ui.resultRows(viewer);
-    const count = await run(() => rows.count());
-    if (count !== Number(total[1])) return unknown("retrieval-incomplete");
-    const headers = (await run(() => ui.resultHeaders(viewer).allTextContents())).map(value => value.trim());
-    const fields = ["Document ID", "Document Type", "UCPath ID", "Document Name"];
-    if (fields.some(field => headers.filter(header => header === field).length !== 1)) return unknown("retrieval-columns-unproved");
-    const proofs = [];
-    const census: string[][] = [], documentIds = new Set<string>();
-    for (let index = 0; index < count; index++) {
-      const row = rows.nth(index), cells = (await run(() => ui.resultCells(row).allTextContents())).map(value => value.trim());
-      census.push(cells);
-      const { documentId, documentType, ucpathId, documentName } = savedDocument(fields, headers, cells, target);
-      if (documentId === undefined || documentIds.has(documentId)) return unknown("retrieval-document-id-duplicated");
-      documentIds.add(documentId);
-      if (await matchesPdf(controls, row, target)) proofs.push({ documentId, documentType, documentName, ucpathId, pageSha256: target.pageSha256, source: "retrieval-pdf-read-back" });
-    }
-    await filters();
-    if (!await unchangedResults(controls, viewer, rows, { count, status, headers, census })) return unknown("retrieval-changed");
+    const result = await readDocuments(controls, target);
+    if (result.state === "unknown") return OnbaseImportVerdictSchema.parse({ ...result, observedAt: clock.now().toISOString() });
+    const proofs = result.proofs.map(proof => ({ ...proof, pageSha256: target.pageSha256, source: "retrieval-pdf-read-back" }));
     const observedAt = clock.now().toISOString();
     if (proofs.length > 1) return OnbaseImportVerdictSchema.parse({ state: "ambiguous", matches: proofs.length, observedAt, queryDigest,
       evidence: proofs.map(() => `observation:${randomUUID()}`) });
@@ -192,6 +215,25 @@ function savedImportReader(controls: Controls, clock: Clock): OnbaseDriver["read
     return OnbaseImportVerdictSchema.parse({ state: "absent", evidence: { idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", onbaseImportKey(target)),
       source: "onbase.retrieval.saved-document", sourceState: "onbase.retrieval.complete", observedAt, queryDigest, evidenceRef: `observation:${randomUUID()}` } });
   };
+}
+
+async function lookupDocuments(controls: Controls, input: Parameters<OnbaseDriver["lookupDocuments"]>[0]): Promise<OnbaseLookupResultValue> {
+  const target = OnbaseLookupInput.parse(input);
+  try {
+    const result = await readDocuments(controls, { ucpathId: target.emplId, ...target.pageSha256 === undefined ? {} : { pageSha256: target.pageSha256 } });
+    if (result.state === "unknown") return result;
+    const matches = result.proofs.length;
+    if (matches === 0) return { state: "absent" };
+    return { state: target.pageSha256 !== undefined && matches > 1 ? "ambiguous" : "present", matches };
+  } catch (error) {
+    controls.current();
+    if (error instanceof OnbaseImportError) {
+      const reason = OnbaseLookupReason.safeParse(error.reason);
+      return { state: "unknown", reason: reason.success ? reason.data : "retrieval-unavailable" };
+    }
+    if (error instanceof Error && error.name === "TimeoutError") return { state: "unknown", reason: "retrieval-unavailable" };
+    throw error;
+  }
 }
 
 export function createOnbaseDriver(assertCurrent: () => void, page: Page, clock: Clock): OnbaseDriver {
@@ -232,6 +274,7 @@ export function createOnbaseDriver(assertCurrent: () => void, page: Page, clock:
       return { elementId: ONBASE_IMPORT_BUTTON, effect: "external-commit", performed: true };
     },
     readSavedImport: savedImportReader(controls, clock),
+    lookupDocuments: input => lookupDocuments(controls, input),
   };
   return Object.freeze(driver);
 }

@@ -128,7 +128,7 @@ src/
 │          storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
-│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
+│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
 │              separations,ucpath-check,work-study}/
 └── cli.ts
 ```
@@ -374,6 +374,14 @@ owns the PayPath read, staging, Save driver surface and refusals; the four Save 
 Its task implementations live in `tasks/read-source-page.ts`, `stage-import.ts`, `match-import.ts`, `upload-import.ts` and `verify-import.ts`, matching each contract's task ID for implementation fingerprints.
 The corresponding contract files live under `src/models/systems/onbase/` with those same task names;
 `import-document.ts` owns their shared import schemas, policy, examples and saved-document validation.
+
+`src/workflows/onbase-lookup/` registers a standalone operator read workflow with a retained lookup step proof for Emergency Contact documents.
+It accepts one employee ID per run, including mapped worksheet intake via the canonical Employee ID
+field. Run can attach an optional mapped roster worksheet for the employee ID reference check.
+A programmatic start can supply a SHA-256 for exact-page comparison. The workflow uses
+`onbase/read-documents` and shares retrieval validation with the existing import probe.
+The Assistant starts the same read workflow and reads the typed state from the authenticated
+run settlement through `read_run`.
 
 `src/workflows/person-lookup/` and `src/workflows/separations/` each contain `workflow.ts`,
 `task-registry.ts`, `index.ts`, and `tasks/`. The workflow definition is browser-safe. The index declares

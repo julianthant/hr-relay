@@ -1,0 +1,42 @@
+import { CANONICAL_FIELDS } from "../../models/fields/registry.js";
+import { defineIntakeProjection } from "../../models/intake/projection.js";
+import { OnbaseLookupDocuments } from "../../models/systems/onbase/read-documents.js";
+import { OnbaseLookupInput, onbaseLookupCanonicalInput, onbaseLookupInputSurface } from "../../models/workflows/onbase-lookup/input.js";
+import { defineReferenceCheck } from "../../workflow-kit/reference-check.js";
+import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js";
+import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
+import { onbaseLookupStep } from "./steps/lookup/step.js";
+
+export const onbaseLookupWorkflow = defineWorkflow({
+  id: "onbase-lookup",
+  version: 1,
+  code: "ol",
+  label: "OnBase Document Lookup",
+  summary: "Checks for Emergency Contact documents using an employee ID or mapped roster. Optionally compares an exact PDF page digest.",
+  icon: "Search",
+  category: "search",
+  requiredWorkbookFields: [],
+  referenceCheck: defineReferenceCheck({ key: "eid", input: { eid: "emplId" }, outputs: {} }),
+  input: OnbaseLookupInput,
+  canonicalInput: onbaseLookupCanonicalInput,
+  inputSubject: "eid",
+  intake: defineIntakeProjection(OnbaseLookupInput, { emplId: CANONICAL_FIELDS.eid }),
+  surface: { shape: "single" },
+  enqueue: "reject-active",
+  actions: { enabled: ["cancel", "delete"] },
+  role: defineWorkflowRole({ kind: "composition" }),
+  scenarios: OnbaseLookupDocuments.scenarios,
+  identity: { matchKey: input => `${input.emplId}:${input.pageSha256 ?? "presence"}` },
+  presentation: { title: input => input.emplId },
+  capabilities: { review: false, editData: false },
+  details: [],
+  verdicts: [],
+  outcomeProjection: { fieldPath: "state", cases: [
+    { value: "present", label: "Present", tone: "success" },
+    { value: "absent", label: "Confirmed absent", tone: "neutral" },
+    { value: "ambiguous", label: "Ambiguous exact matches", tone: "warning" },
+    { value: "unknown", label: "Unavailable or incomplete", tone: "warning" },
+  ] },
+  surfaces: { inputRun: onbaseLookupInputSurface },
+  steps: onbaseLookupStep.build,
+});

@@ -153,10 +153,11 @@ have their own outcomes.
 
 ### `onbase`
 
-**Kind:** browser store · **Browser system:** `onbase` · **Driver declaration:** `semantic-ready` · **Tasks:** 5 (3 read · 1 prepare · 1 commit)
+**Kind:** browser store · **Browser system:** `onbase` · **Driver declaration:** `semantic-ready` · **Tasks:** 6 (4 read · 1 prepare · 1 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
+| `onbase/read-documents` | Look up Emergency Contact documents | read | read | `onbase` (read) | — | `emplId`, `pageSha256` | `state`, `matches`, `reason` | 0 (re-read every run) | bound |
 | `onbase/read-source-page` | Read this person's PDF page | read | read | `onbase` (read) | `content-addressed` | `ucpathId`, `document`, `sourcePage`, `fallback` | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | 0 (re-read every run) | bound |
 | `onbase/stage-import` | Prepare Emergency Contact import | prepare | stage | `onbase` (transaction) | — | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | `stagedPageState`, `observedEid`, `pageSha256`, `keywords` | — | bound |
 | `onbase/upload-import` | Import Emergency Contact once | commit | upload | `onbase` (transaction) | — | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | `savedDocument` | — | bound |
@@ -347,6 +348,12 @@ _No tasks registered._
 
 _No tasks registered._
 
+### `workflow:onbase-lookup`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 0 (0 read · 0 prepare · 0 commit)
+
+_No tasks registered._
+
 ### `workflow:onboarding`
 
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 5 (5 read · 0 prepare · 0 commit)
@@ -417,7 +424,7 @@ Each registry imports implementations from its adjacent `tasks/` folder.
 | `crm` | Onboarding record and date reads, hire-data reads, identity verification, document search, and verified PDF downloads. |
 | `kuali` | Separation action search and document read; finalization probe, field staging, Save, and saved-field verification. The driver commits only through the registered Save control. Saving field values does not advance the document workflow. |
 | `new-kronos` | Employee search and separation timecard reads. The timecard contract includes subject, requested range, and grid observations; downstream separation rules classify the dates. |
-| `onbase` | Source-page extraction, exclusive browser staging and Import, and saved-PDF probe and verification. |
+| `onbase` | Presence and exact-page lookup, source-page extraction, exclusive browser staging and Import, and saved-PDF probe and verification. |
 | `i9` | Profile search and record reads, protected profile Save and remote-record creation, and saved-effect verification. |
 | `servicenow`, `old-kronos`, `sharepoint` | Browser store declarations without tasks or runtime system bindings. |
 | `extraction` | Spreadsheet extraction and PDF page rendering to content-addressed artifacts. |

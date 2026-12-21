@@ -8,6 +8,7 @@
   "ocr": "hidden",
   "emergency-contact": "served",
   "onbase": "hidden",
+  "onbase-lookup": "served",
   "i9-check-start": "served",
   "crm-doc-download": "hidden"
 }

@@ -1,0 +1,34 @@
+import { z } from "zod";
+import { CANONICAL_FIELDS } from "../../fields/registry.js";
+import { FingerprintSchema, taskId } from "../../../rules/identity/ids.js";
+import { defineTaskContract } from "../../task/task-contract.js";
+import { ONBASE_IMPORT_ERROR_CODES } from "./import-document.js";
+
+export const OnbaseLookupInput = z.strictObject({
+  emplId: CANONICAL_FIELDS.eid.schema,
+  pageSha256: FingerprintSchema.optional(),
+});
+export const OnbaseLookupReason = z.enum([
+  "retrieval-completeness-unproved", "retrieval-incomplete", "retrieval-columns-unproved",
+  "retrieval-document-id-duplicated", "retrieval-changed", "retrieval-subject-mismatch",
+  "retrieval-keywords-not-cleared", "retrieval-filter-mismatch", "selection-read-back-mismatch",
+  "saved-pdf-link-missing", "saved-pdf-link-foreign", "saved-pdf-unreadable",
+  "application-unproved", "retrieval-unavailable",
+]);
+export const OnbaseLookupResult = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("present"), matches: z.number().int().positive() }),
+  z.strictObject({ state: z.literal("absent") }),
+  z.strictObject({ state: z.literal("ambiguous"), matches: z.number().int().min(2) }),
+  z.strictObject({ state: z.literal("unknown"), reason: OnbaseLookupReason }),
+]);
+export type OnbaseLookupInputValue = z.output<typeof OnbaseLookupInput>;
+export type OnbaseLookupResultValue = z.output<typeof OnbaseLookupResult>;
+
+export const OnbaseLookupDocuments = defineTaskContract({
+  id: taskId("onbase/read-documents"), title: "Look up Emergency Contact documents", effect: "read",
+  input: OnbaseLookupInput, output: OnbaseLookupResult,
+  errorCodes: ONBASE_IMPORT_ERROR_CODES,
+  subject: { kind: "none", reason: "Retrieval filters and every document row must match the exact employee and document keywords." },
+  freshness: { defaultMaxAgeMs: 0, defaultOverride: "forbidden" }, provenance: { default: "live" },
+  scenarios: ["onbase-lookup/presence"], example: { state: "present", matches: 1 },
+});

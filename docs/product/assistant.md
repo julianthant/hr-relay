@@ -44,6 +44,7 @@ The example uses sample data from `npm run dashboard -- --seeded`.
 | Workflow | Through the Assistant |
 | --- | --- |
 | Person Lookup | Starts an eligible read session. A chat rerun must pass the retained run's eligibility checks. |
+| OnBase Document Lookup | Starts a read-only Emergency Contact document check by employee ID. Open the run or use its reference with `read_run` to read the typed lookup result. |
 | Check in UCPath | Starts an eligible read session. It has no launcher entry on the dashboard. |
 | Separations | Prepares a supported dry run. A chat rerun must pass the retained run's eligibility checks. |
 | Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. |
@@ -51,3 +52,8 @@ The example uses sample data from `npm run dashboard -- --seeded`.
 
 The [generated workflow facts](../../src/backend/assistant/plugins/workflows/facts.json) give the
 live `describe_workflow` tool its input, start, step and rerun information.
+
+For OnBase Document Lookup, `read_run` returns `onbaseLookup` when the selected run has a verified
+result. The state is `present`, `absent`, `ambiguous` or `unknown`. The result includes a match count
+for `present` and `ambiguous`, or a fixed reason for `unknown`. The tool keeps employee details,
+document contents and page hashes local.

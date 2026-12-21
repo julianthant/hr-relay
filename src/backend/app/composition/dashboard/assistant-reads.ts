@@ -20,6 +20,9 @@ import { searchPartitionDay } from '../../../../models/dashboard/search-calendar
 import { EidSchema } from '../../../../rules/identity/ids.js';
 import { AssistantToolRefusal } from '../../../assistant/plugins/plugin.js';
 import { hasProtectedSubject, protectedSubjectDisplay } from '../../../runs/start/protected-input.js';
+import { OnbaseLookupResult } from '../../../../models/systems/onbase/read-documents.js';
+import { deriveSchemaHash, schemaBoundValueSchema } from '../../../../models/validation/schema-bound-value.js';
+import { onbaseLookupWorkflow } from '../../../../workflows/onbase-lookup/workflow.js';
 import { readUcpathCheckResult } from '../../../assistant/ucpath-check-evidence.js';
 
 export function liveAssistantRun(runs: Pick<RunRecordService, 'read'>, runId: string): RunRecord | undefined {
@@ -31,6 +34,23 @@ export function versionedAssistantRun(runs: Pick<RunRecordService, 'read'>, runI
   const run = liveAssistantRun(runs, runId);
   if (run?.version !== version) throw new AssistantToolRefusal('ASSISTANT_READ_STALE');
   return run;
+}
+
+const onbaseLookupResultHash = deriveSchemaHash(OnbaseLookupResult, 'output');
+const OnbaseLookupProof = schemaBoundValueSchema(OnbaseLookupResult, onbaseLookupResultHash);
+
+function readOnbaseLookupResult({ runResults }: Pick<AuthorityDatabase['authority'], 'runResults'>, run: RunRecord) {
+  const { envelope, lifecycle, completion } = run;
+  const unavailable = () => new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
+  if (envelope.workflow !== onbaseLookupWorkflow.id || envelope.descriptorVersion !== onbaseLookupWorkflow.version
+    || envelope.dryRun || envelope.parent !== undefined || hasProtectedSubject(run.input.parsed.protectedBindings)) throw unavailable();
+  if (lifecycle.state !== 'terminal' || lifecycle.outcome !== 'done') return null;
+  const settled = runResults.getSettlement(envelope.runId, run.version)?.result;
+  if (settled === undefined || completion?.kind !== 'done' || completion.resultDigest !== settled.resultDigest
+    || settled.resultSchemaHash !== onbaseLookupResultHash) throw unavailable();
+  const parsed = OnbaseLookupProof.safeParse(settled.result);
+  if (!parsed.success) throw unavailable();
+  return parsed.data.value;
 }
 
 function lookupEid(row: RunRecord): string | undefined {
@@ -99,6 +119,8 @@ export function createAssistantPluginDeps(options: Readonly<{
     runDetail: runId => current(() => buildRunDetail(options.runDetail, runId)),
     ucpathCheckResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
       readUcpathCheckResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), ucpathCheckWorkflow))),
+    onbaseLookupResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
+      readOnbaseLookupResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion)))),
     notifications: actor => current(() => options.notifications().snapshot(actor)),
     workbooks: () => { const library = options.workbooks();
       return { catalog: () => current(() => library.catalog()), read: libraryId => current(() => library.read(libraryId)), types: () => current(() => library.types()) }; },

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CrossDateSearchPage, CrossDateSearchQueryInput, CrossDateSearchResult } from "../../../models/dashboard/search.js";
 import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
+import type { OnbaseLookupResultValue } from "../../../models/systems/onbase/read-documents.js";
 import type { UcpathCheckResult } from "../../../models/workflows/ucpath-check/input.js";
 import type { NotificationWire } from "../../../models/dashboard/notification-wire.js";
 import type { WorkbookLibraryService } from "../../workbooks/workbook-library-service.js";
@@ -21,18 +22,16 @@ import { undoPlugin, type AssistantUndoHistory } from "./undo/index.js";
 import { navigationPlugin } from "./navigation/index.js";
 import { watcherPlugin } from "./watcher/index.js";
 
-/** Existing read owners; every getter is read at call time so later composition stays current. */
 export interface AssistantPluginDeps {
   search(query: CrossDateSearchQueryInput): CrossDateSearchPage;
   runDetail(runId: string): RunDetailWire;
   ucpathCheckResult(runId: string, expectedVersion: number): z.output<typeof UcpathCheckResult> | null;
+  onbaseLookupResult?(runId: string, expectedVersion: number): OnbaseLookupResultValue | null;
   runReferenceLabel(runId: string, expectedVersion: number): string;
   navigationPerson?(runId: string, expectedVersion?: number): Extract<AssistantDataTarget, { kind: "person" }>;
   findLookupRuns(eid: string): readonly Readonly<{ runId: string; version: number; day: string; status: CrossDateSearchResult["state"]; label: string }>[];
   notifications(actorId: string): readonly NotificationWire[];
-  /** The Spreadsheets library owner; every read and change goes through it. */
   workbooks(): Pick<WorkbookLibraryService, "catalog" | "read" | "types">;
-  /** An accepted attachment of the chat, with authenticated bytes. */
   attachment(conversationId: string, id: string): (AssistantAttachmentRecord & Readonly<{ bytes: Uint8Array }>) | undefined;
   settings(): unknown;
   readonly edits?: AssistantEditOwner;
