@@ -30,17 +30,19 @@ export function contactSetFingerprint(set: UcpathContactSet): z.infer<typeof Fin
 }
 
 const RELATIONSHIP_LABELS: Readonly<Record<string, z.infer<typeof UcpathContactRelationshipSchema>>> = {
-  mother: "Parent", father: "Parent", mom: "Parent", dad: "Parent",
-  brother: "Sibling", sister: "Sibling", grandmother: "Grand Parent", grandfather: "Grand Parent",
-  grandparent: "Grand Parent", relative: "Other Relative", aunt: "Other Relative", uncle: "Other Relative",
-  cousin: "Other Relative", partner: "Domestic Partner Adult", husband: "Spouse", wife: "Spouse",
-  son: "Child", daughter: "Child",
+  mother: "Parent", father: "Parent", mom: "Parent", dad: "Parent", mum: "Parent", ma: "Parent", papa: "Parent", pa: "Parent",
+  brother: "Sibling", sister: "Sibling", bro: "Sibling", sis: "Sibling",
+  grandmother: "Grand Parent", grandfather: "Grand Parent", grandma: "Grand Parent", grandpa: "Grand Parent", grandparent: "Grand Parent",
+  grandson: "Grandchild", granddaughter: "Grandchild", son: "Child", daughter: "Child",
+  relative: "Other Relative", aunt: "Other Relative", uncle: "Other Relative", cousin: "Other Relative",
+  partner: "Domestic Partner Adult", "domestic partner": "Domestic Partner Adult", husband: "Spouse", wife: "Spouse",
+  doctor: "Medical Provider",
 };
 
 export function contactEffect(input: UcpathEmergencyContactInput): UcpathContactEffect {
   const contact = UcpathEmergencyContactInputSchema.shape.contact.parse(input.contact);
   if (contact.address.kind === "unspecified") refuse("address-choice-unresolved");
-  const key = contact.relationship.trim().toLowerCase();
+  const key = contact.relationship.trim().replace(/\s+/gu, " ").toLowerCase();
   const label = UcpathContactRelationshipSchema.options.find(value => value.toLowerCase() === key)
     ?? (Object.hasOwn(RELATIONSHIP_LABELS, key) ? RELATIONSHIP_LABELS[key] : undefined);
   if (label === undefined) refuse("relationship-unmapped");

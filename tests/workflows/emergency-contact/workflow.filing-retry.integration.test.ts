@@ -7,6 +7,7 @@ import { createReceiptService } from "../../../src/backend/runs/trust/receipt-se
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { readRunPreviewResult, type RunResultRecord } from "../../../src/models/run/result.js";
 import { EmergencyContactMemberResultSchema, EmergencyContactResultSchema } from "../../../src/models/workflows/emergency-contact/result.js";
+import { EmergencyContactMemberInputSchema } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
 import { emergencyContactMemberModule, emergencyContactModule } from "../../support/helpers/registered-workflows.js";
@@ -110,8 +111,15 @@ describe("registered all-settled filing", () => {
     assert.equal(f.canonical.kernel.execute(f.runCommand("pause", other)).state, "applied");
     const failed = await f.raw.execute(f.parentRun, signal());
     assert.equal(failed.outcomes.at(-1)?.state, "failed");
-    const { filing } = people(f);
+    const { filing, filings } = people(f);
+    assert.equal(filings.length, 1);
     assert.equal(filing.lifecycle.state === "terminal" && filing.lifecycle.outcome, "failed");
+    assert.match(f.database.authority.failures.listByRun(filing.envelope.runId)[0]?.summary ?? "", /fixture-onbase-unavailable/u);
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(filing.envelope.runId), []);
+    assert.equal(f.filing.failedOpens(), 1);
+    assert.equal(f.filing.imports(), 0);
+    assert.deepEqual(saves(f), [1], "the contact has already been saved when the filing fails");
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(first.envelope.runId).map(intent => intent.status), ["committed"]);
     assert.equal(served(f, filing), false, "a newly failed filing cannot be retried");
     assert.equal((await f.raw.step(f.parentRun, signal())).outcome.state, "done");
     const member = f.current(first.envelope.runId);
@@ -124,6 +132,9 @@ describe("registered all-settled filing", () => {
     const save = EmergencyContactMemberResultSchema.parse(memberResult.result.value);
     assert.ok(save.disposition === "committed");
     assert.equal(save.proof.contacts.observation, "persisted");
+    const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value);
+    assert.deepEqual(filing.input.parsed.value, { ucpathId: input.record.assertedEid, referenceName: f.facts[0]?.employeeName,
+      document: input.document, sourcePage: input.sourcePage });
     assert.equal(assertCites(f, memberResult, "onbase-filing", { run: filing, lifecycle: "failed" }).manifest.join, "all-settled");
 
     assert.equal(f.canonical.kernel.execute(f.runCommand("resume", f.current(other.envelope.runId))).state, "applied");
@@ -138,20 +149,32 @@ describe("registered all-settled filing", () => {
     const runIds = [member.envelope.runId, root.envelope.runId];
     const receipts = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle,
       descriptors: [emergencyContactMemberModule.descriptor, emergencyContactModule.descriptor] });
+    const receipt = receipts.ensureReceipt(member.envelope.runId);
+    assert.equal(receipt.result, "partial");
+    assert.equal(receipt.verification.find(row => row.obligation === "node.contact-preview")?.verdict, "verified");
+    assert.equal(receipt.verification.find(row => row.obligation === "node.onbase-filing")?.verdict, "unknown");
     const snapshot = () => canonicalJsonStringify(runIds.map(id => [
       f.current(id), f.database.authority.runResults.getInitialSettlement(id), receipts.ensureReceipt(id),
     ]));
-    const before = snapshot(), imports = f.filing.imports();
+    const before = snapshot();
+    assert.equal(f.filing.imports(), 1, "only the other member has filed");
+    assert.deepEqual(saves(f), [1, 1]);
     assert.equal(served(f, filing), true);
     const command = f.runCommand("retry", f.current(filing.envelope.runId));
     assert.equal(f.canonical.kernel.execute(command).state, "applied");
     assert.equal(f.canonical.kernel.execute(command).state, "already-applied");
     const successor = await f.raw.step(f.parentRun, signal());
     assert.equal(successor.run.envelope.retryOf, filing.envelope.runId);
+    assert.deepEqual(successor.run.input.parsed, filing.input.parsed);
     assert.equal(successor.outcome.state, "done");
+    assert.equal(people(f).filings.length, 2);
     assert.equal(served(f, f.current(successor.run.envelope.runId)), false);
     assert.equal(snapshot(), before);
-    assert.equal(f.filing.imports(), imports + 1);
+    const intents = f.database.authority.writeIntents.listByRun(successor.run.envelope.runId);
+    assert.deepEqual(intents.map(intent => intent.status), ["committed"]);
+    assert.deepEqual(intents.flatMap(intent => f.database.authority.writeAttempts.listByIntent(intent.writeIntentId).map(attempt => attempt.outcome.state)), ["committed"]);
+    assert.equal(f.filing.failedOpens(), 1);
+    assert.equal(f.filing.imports(), 2);
     assert.deepEqual(saves(f), [1, 1]);
   });
 

@@ -252,7 +252,9 @@ altered records and later drafts refuse. Snapshot records keep the operator's se
 The shared graph builder lives in `src/workflows/ocr/steps/source-pages/source-pages-approved.ts`.
 The Emergency Contact consumer
 maps only approved contact fields, requests Primary, and keeps blank address fields null. It does
-not copy the employee's address or infer a country. Conflicting desired primary effects for one EID
+not copy the employee's address or infer a country. A reviewed relationship maps to its UCPath option
+through the exact option label or the fixed alias table in `src/rules/ucpath/emergency-contact.ts`.
+Any other value refuses as `relationship-unmapped` for manual correction and never becomes Other. Conflicting desired primary effects for one EID
 refuse before member admission. Equal effects retain every selected record and share the permanent
 desired-effect key.
 

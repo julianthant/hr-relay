@@ -6,7 +6,6 @@ import { ONBASE_EXAMPLE_INPUT, OnbaseInputSchema } from "../../../../src/models/
 import type { Clock } from "../../../../src/rules/time/clock.js";
 import { fakeOnbasePage } from "../browser/fake-onbase-page.js";
 
-/** A real multi-page PDF and fake OnBase pages for Emergency Contact members that file a page to OnBase. */
 export async function onbaseFilingFixture(pageCount = 2) {
   const pdf = await PDFDocument.create({ updateMetadata: false });
   for (let page = 0; page < pageCount; page++) pdf.addPage([100 + page, 200]);
@@ -14,13 +13,18 @@ export async function onbaseFilingFixture(pageCount = 2) {
   const document = OnbaseInputSchema.shape.document.parse({ ...ONBASE_EXAMPLE_INPUT.document,
     sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length });
   const pages: ReturnType<typeof fakeOnbasePage>[] = [];
-  /** What the next OnBase session open meets: `unavailable` opens fail before any page exists, then `page` shapes the fake page; `onOpen` runs inside the running filing, before any page action. */
   const next: { unavailable: number; page: NonNullable<Parameters<typeof fakeOnbasePage>[0]>; onOpen?: () => void } = { unavailable: 0, page: {} };
+  let failedOpens = 0;
   return { bytes, document, pages, next,
+    failedOpens: () => failedOpens,
     imports: () => pages.flatMap(page => page.actions).filter(action => action === "click:Import").length,
     saved: () => pages.flatMap(page => page.saved),
     session: (clock: () => Clock) => () => {
-      if (next.unavailable > 0) { next.unavailable -= 1; throw new Error("fixture-onbase-unavailable"); }
+      if (next.unavailable > 0) {
+        next.unavailable -= 1;
+        failedOpens += 1;
+        throw new Error("fixture-onbase-unavailable");
+      }
       next.onOpen?.();
       const page = fakeOnbasePage(next.page);
       pages.push(page);
