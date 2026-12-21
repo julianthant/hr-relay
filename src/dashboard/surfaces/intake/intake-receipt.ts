@@ -1,4 +1,6 @@
 import { IntakeCommandResultWireSchema, type IntakeCommandResultWire } from "../../../models/dashboard/workbooks.js";
+import { headerFingerprint } from "../../../models/intake/mapping.js";
+import { resolveInspectSelection } from "../../../models/intake/parse.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { CommandRequest, CommandResult, DashboardCommandRequest } from "../../../rules/commands/commands.js";
@@ -67,6 +69,46 @@ export function retainedIntake(view: IntakeAttemptView) {
 export function openIntakeAttempt(view: IntakeAttemptView) {
   const attempt = retainedIntake(view);
   return Object.freeze({ ...view, openedAttempt: attempt?.state === "pending" ? attempt.request.commandId : undefined });
+}
+
+export const openSession = (session: IntakeSessionWire) => session.state === "mapping" || session.state === "validated";
+
+function settledLayout(session: IntakeSessionWire): boolean {
+  return session.headerRowIndex !== null && session.headerFingerprint === headerFingerprint(session.columns)
+    && session.sheets.includes(session.sheet);
+}
+
+function selectionIsAvailable(request: Extract<IntakeRequest, { type: "inspect-intake" }>, session: IntakeSessionWire): boolean {
+  const { sheet } = resolveInspectSelection(session, request.payload);
+  const { comparisonManifestId } = request.payload;
+  return session.sheets.includes(sheet) && (comparisonManifestId === undefined || comparisonManifestId !== session.reservedManifestId);
+}
+
+export function snapshotAdmits(request: IntakeRequest, session: IntakeSessionWire): boolean {
+  if (request.type === "inspect-intake") {
+    return selectionIsAvailable(request, session);
+  }
+  if (!settledLayout(session)) return false;
+  const declares = (field: string) => session.targets.some(target => target.targetFieldId === field);
+  switch (request.type) {
+    case "confirm-intake-mapping": return declares(request.payload.targetFieldId) && session.headerFingerprint === request.payload.headerFingerprint
+      && session.columns.some(column => column.sourceColumnId === request.payload.sourceColumnId);
+    case "correct-intake-row": return request.payload.sourceRow <= session.rowCount && declares(request.payload.field)
+      && session.bindings.some(binding => binding.targetFieldId === request.payload.field);
+    case "exclude-intake-row": return request.payload.sourceRow <= session.rowCount
+      && session.exclusions.every(row => row.sourceRow !== request.payload.sourceRow || row.reason === request.payload.reason);
+    case "validate-intake":
+    case "enqueue-intake-manifest": return true;
+  }
+}
+
+export function evaluatedRevision({ appliedVersion, noOpVersion }: IntakeReceipt): number | undefined {
+  return appliedVersion === null ? noOpVersion : appliedVersion - 1;
+}
+
+export function retainedSnapshotHolds(receipt: IntakeReceipt, request: IntakeRequest, before: IntakeSessionWire): boolean {
+  return evaluatedRevision(receipt) !== before.expectedVersion || request.type === "enqueue-intake-manifest"
+    || openSession(before) && snapshotAdmits(request, before);
 }
 
 async function matchingIntakeReceipt(client: DashboardClient, request: IntakeRequest, sent: DashboardCommandRequest = request): Promise<IntakeReceipt | undefined> {

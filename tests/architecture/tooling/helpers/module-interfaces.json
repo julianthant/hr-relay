@@ -2166,7 +2166,7 @@
         "src/dashboard/surfaces/intake/intake-client.ts"
       ],
       "private": [
-        "src/dashboard/surfaces/intake/intake-command-receipt.ts"
+        "src/dashboard/surfaces/intake/intake-receipt.ts"
       ],
       "privateImporters": [
         "src/dashboard/surfaces/intake/intake-command-effects.ts",

@@ -321,6 +321,66 @@ async function checkAdvancedCorrection(mode: AdvanceMode) {
 it.each(advanceModes)("settles a v2 correction applied at v4 after a second view saves v3: %s", checkAdvancedCorrection);
 it.each(invalidCorrectionLayouts)("holds a v2 correction with an exact v4 receipt and %s", checkAdvancedCorrection);
 
+it.each([
+  { condition: "no bound field", changes: { bindings: [] } },
+  { condition: "a row beyond the layout", changes: { rowCount: correction.payload.sourceRow - 1 } },
+  { condition: "an existing correction without a binding", changes: { bindings: [], corrections: [
+    { ...correction.payload, correctedAt: FIXTURE_INTAKE_MAPPING.updatedAt },
+  ] } },
+])("refuses historical correction evidence when the evaluated snapshot has $condition", async ({ changes }) => {
+  const before = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_MAPPING, expectedVersion: 2, ...changes });
+  const latest = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_MAPPING, expectedVersion: 4,
+    corrections: [{ ...correction.payload, correctedAt: before.updatedAt }] });
+  const request = intakeRequest(before, correction);
+  const version = before.corrections.length === 0 ? { appliedVersion: 3 } : { appliedVersion: null, noOpVersion: 2 };
+  const receipt = IntakeCommandResultWireSchema.parse({ state: "recorded", request, result: applied(request), ...version });
+  assert.ok(receipt.state === "recorded");
+  const result = await verifyIntakeCommand(clientFor(() => latest), { before, zone: FIXTURE_ZONE, receipt }, request, receipt.result);
+  assert.deepEqual(result, { state: "mismatch", evidence: { session: latest, reply: receipt.result } });
+});
+
+it.each(["removed after evaluation", "added after submission"] as const)(
+  "accepts an audited correction when its binding was %s", async timing => {
+    const authority = await createIntakeAuthority();
+    authorities.push(authority);
+    const uploaded = (await authority.upload()).session;
+    const bound = await bind(authority, uploaded, "emplId", 0);
+    const before = timing === "removed after evaluation" ? bound : uploaded;
+    const sent: IntakeRequest[] = [];
+    const adopted: IntakeSessionWire[] = [];
+    let reply: unknown;
+    const client = clientFor(async url => (await authority.app.request(url)).json(), async request => {
+      sent.push(request);
+      reply = await (await authority.post(request)).json();
+      throw new Error("lost response");
+    });
+    let model!: ReturnType<typeof useIntakeCommands>;
+    await mount(client, value => { model = value; }, session => { adopted.push(session); }, { sessionId: before.intakeSessionId });
+    await act(async () => model.issue(before, correction, "correct"));
+    assert.ok(model.recovery);
+    assert.equal(sent.length, 1);
+    const [original] = sent;
+    assert.deepEqual(original, { ...intakeRequest(before, correction), commandId: original.commandId,
+      requestedAt: original.requestedAt, source: "dashboard" });
+    const appliedReply = CommandResultSchema.parse(reply);
+    assert.equal(appliedReply.state, "applied");
+    const saved = await authority.intake.read(before.intakeSessionId);
+    assert.equal(saved.expectedVersion, bound.expectedVersion + 1);
+    assert.equal(saved.corrections[0]?.correctedValue, correction.payload.correctedValue);
+    const latest = timing === "removed after evaluation"
+      ? await send(authority, saved, "inspect-intake", { headerRowIndex: 1 }) : saved;
+    assert.equal(before.bindings.some(binding => binding.targetFieldId === correction.payload.field), timing === "removed after evaluation");
+    assert.equal(latest.bindings.some(binding => binding.targetFieldId === correction.payload.field), timing === "added after submission");
+    const receipt = await receiptAt(authority, `/api/v1/intake/${before.intakeSessionId}/commands/${original.commandId}`);
+    assert.deepEqual(receipt.request, { ...original, requestedAt: receipt.request.requestedAt });
+    assert.deepEqual(receipt.result, appliedReply);
+    assert.equal(receipt.appliedVersion, saved.expectedVersion);
+    await act(async () => model.recovery?.retry());
+    assertAdvancedReceiptOutcome(true, latest, receipt);
+    assert.deepEqual([sent.length, model.recovery, model.busy, adopted], [1, null, false, [latest]]);
+  },
+);
+
 it.each(["absent mapping column", "out-of-range exclusion"] as const)("refuses a served-revision receipt with an %s", async mode => {
   const before = FIXTURE_INTAKE_MAPPING;
   const binding = before.bindings[0];
@@ -356,9 +416,37 @@ it("requires the next applied revision for explicit comparison and enqueue recei
     assert.equal((await verifyIntakeCommand(client, { before, zone: FIXTURE_ZONE, receipt }, comparison, receipt.result)).state, expected);
   }
   const enqueue = intakeRequest(before, { type: "enqueue-intake-manifest", payload: { dryRun: true } });
-  const queued = { ...record, request: enqueue, result: applied(enqueue) };
+  const queued = { ...record, request: enqueue, result: applied(enqueue, [randomUUID()]) };
   assert.equal(IntakeCommandResultWireSchema.safeParse(queued).success, false);
   assert.equal(IntakeCommandResultWireSchema.safeParse({ ...queued, appliedVersion: before.expectedVersion + 1 }).success, true);
+});
+
+it.each(["applied", "already-applied"] as const)("requires exact affected targets for %s Intake receipts", state => {
+  const before = FIXTURE_INTAKE_MAPPING;
+  const prepare = intakeRequest(before, correction);
+  const enqueue = intakeRequest(before, { type: "enqueue-intake-manifest", payload: { dryRun: true } });
+  const intake = { family: "intake", intakeSessionId: before.intakeSessionId };
+  const foreignIntake = { ...intake, intakeSessionId: randomUUID() };
+  const run = { family: "run", runId: randomUUID() };
+  const secondRun = { family: "run", runId: randomUUID() };
+  const foreignEffect = { family: "application", runtimeGeneration: 1 };
+  const cases = [
+    { name: "exact preparation target", request: prepare, targets: [intake], valid: true },
+    { name: "preparation with an extra run", request: prepare, targets: [intake, run], valid: false },
+    { name: "preparation for another Intake", request: prepare, targets: [foreignIntake], valid: false },
+    { name: "enqueue with unique runs", request: enqueue, targets: [run, intake, secondRun], valid: true },
+    { name: "enqueue without runs", request: enqueue, targets: [intake], valid: false },
+    { name: "enqueue without Intake", request: enqueue, targets: [run], valid: false },
+    { name: "enqueue with duplicate runs", request: enqueue, targets: [intake, run, secondRun, run], valid: false },
+    { name: "enqueue with duplicate Intake", request: enqueue, targets: [intake, run, intake], valid: false },
+    { name: "enqueue for another Intake", request: enqueue, targets: [foreignIntake, run], valid: false },
+    { name: "enqueue with a foreign effect", request: enqueue, targets: [intake, run, foreignEffect], valid: false },
+  ];
+  for (const { name, request, targets, valid } of cases) {
+    const result = CommandResultSchema.parse({ state, commandId: request.commandId, affectedTargets: targets });
+    const receipt = { state: "recorded", request, result, appliedVersion: before.expectedVersion + 1 };
+    assert.equal(IntakeCommandResultWireSchema.safeParse(receipt).success, valid, name);
+  }
 });
 
 it.each(["earlier advance from a no-op", "audited no-op with changed timestamp", "unaudited no-op with changed timestamp"] as const)(

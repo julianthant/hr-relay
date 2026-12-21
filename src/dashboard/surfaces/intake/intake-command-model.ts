@@ -14,7 +14,7 @@ import { verifyIntakeCommand } from "./intake-command-effects.js";
 import {
   earlierIntakeConfirmation, intakeBasis, keepIntakeConfirmation, observeIntakeReceipt, observeIntakeSettlement, openIntakeAttempt,
   rememberIntakeBasis, retainedIntake, takeIntakeConfirmation, type IntakeAttemptEvidence, type IntakeAttemptView, type IntakeConfirmation, type IntakeReceipt,
-} from "./intake-command-receipt.js";
+} from "./intake-receipt.js";
 import { intakeCommandProblem, type CommandProblem } from "./intake-model.js";
 
 export { verifyIntakeCommand };

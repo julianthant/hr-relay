@@ -94,6 +94,45 @@ describe("Intake keeps keyboard focus on a useful place", () => {
     assert.equal(sent.length, 1);
   });
 
+  it("offers safe guidance after repeated unavailable receipt checks and distinguishes a recorded refusal", async () => {
+    const sent: IntakeRequest[] = [];
+    const reads: string[] = [];
+    let receiptAvailable = false;
+    const host = await mountWorkspace(clientFor(url => {
+      if (!url.includes("/commands/")) return FIXTURE_INTAKE_MAPPING;
+      reads.push(url);
+      return receiptAvailable
+        ? { state: "recorded", appliedVersion: null, request: sent[0], result: refusal(sent[0]) }
+        : { state: "unavailable" };
+    }, command => {
+      sent.push(command);
+      throw new Error("synthetic lost reply");
+    }));
+    const validate = buttonIn(host, "Validate");
+    await press(validate);
+    const holder = statusOf(host);
+    const receiptUrl = `http://intake.test/api/v1/intake/${FIXTURE_INTAKE_MAPPING.intakeSessionId}/commands/${sent[0].commandId}`;
+    for (const count of [1, 2]) {
+      await press(buttonIn(holder, "Check what happened"));
+      assert.match(holder.textContent ?? "", /Check from the original dashboard session/u);
+      assert.match(holder.textContent ?? "", /Checking never repeats the step/u);
+      assert.match(holder.textContent ?? "", /keep the step on hold and ask for help verifying it/u);
+      assert.doesNotMatch(holder.textContent ?? "", /Nothing was saved|Relay refused this step/u);
+      assert.equal(validate.disabled, true);
+      assert.equal(buttonIn(holder, "Check what happened").disabled, false);
+      assert.equal(sent.length, 1);
+      assert.deepEqual(reads, Array.from({ length: count }, () => receiptUrl));
+    }
+    receiptAvailable = true;
+    await press(buttonIn(holder, "Check what happened"));
+    assert.match(holder.textContent ?? "", /Relay refused this step/u);
+    assert.match(holder.textContent ?? "", /Nothing was saved/u);
+    assert.doesNotMatch(holder.textContent ?? "", /Check what happened|ask for help verifying it/u);
+    assert.equal(validate.disabled, false);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(reads, [receiptUrl, receiptUrl, receiptUrl]);
+  });
+
   it("holds focus on the status while Validate waits, then returns it once the answer is confirmed", async () => {
     let session = FIXTURE_INTAKE_MAPPING;
     let release!: () => void;

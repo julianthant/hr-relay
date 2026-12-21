@@ -336,10 +336,14 @@ or receipt check is in flight. Editing, submission and **Check what happened**
 stay disabled until the attempt settles. After a day request change, the workspace rereads the
 session and shows any refusal from the same authority.
 
-An exact receipt for a version conflict with no effects offers the same **Reload the session**
-recovery as an original conflict reply. Editing and submission stay disabled until that session
-read succeeds. After the in-flight attempt settles, **Check what happened** can read the original
-receipt when no session read is in progress.
+After the in-flight attempt settles, **Check what happened** can read the original receipt when
+no session read is in progress.
+A failed read or a missing receipt leaves an unknown result unresolved and keeps editing and
+submission locked. The banner directs the operator to Check from the original dashboard session
+and to keep the step on hold and ask for help verifying it if the result stays unknown. A recorded
+refusal for the exact command resolves the hold and reports that nothing was saved. An exact
+receipt for a version conflict with no effects offers **Reload the session** and keeps edits
+disabled until the session read succeeds.
 
 For preparation commands that evaluate against current authority, Check can confirm a save whose
 audited `appliedVersion` is after the submitted revision and at or before the served revision.
@@ -357,9 +361,17 @@ that row and a declared, bound field. Validation must show a validated session w
 
 A save was evaluated at `appliedVersion - 1`. A recorded no-op was evaluated at
 `noOpVersion`. When that evaluation revision equals the submitted revision, the submitted view
-must support the recorded change or no-op. If an eligible preparation receipt proves a save or
-accepted no-op at an earlier revision, Check adopts the latest session with later edits and current
-validation intact.
+must support admission and the recorded change or no-op. Check uses the retained layout, target,
+binding, and row facts for that revision as applicable to the command. If the audit identifies a
+different evaluation revision, Check uses the exact receipt and the applicable served readback.
+
+When an eligible preparation receipt proves an earlier save or accepted no-op, Check shows
+**Earlier update confirmed** or **Earlier step accepted without a change** and keeps the latest
+session, including later edits and current validation. The operator's stage selection stays in place.
+With no explicit selection, the stage follows the current session. If Check settles while the
+workspace is closed, reopening the same session under the same dashboard scope shows the
+confirmation once the current session loads, provided the command is still the latest attempt for
+that session.
 
 If the served revision is unchanged, a no-op requires typed readback and unchanged durable records,
 including timestamps such as `correctedAt`. A matching successful receipt with no audited version

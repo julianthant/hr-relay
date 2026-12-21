@@ -42,7 +42,7 @@ export function intakeStatusAnnouncement(pending: string | null, readFailed: boo
   return reloading ? INTAKE_STATUS_COPY.reloading : undefined;
 }
 
-const CHECK_BODY = "It may or may not have been saved. Check what happened before doing anything else. Checking never repeats the step.";
+const CHECK_BODY = "It may or may not have been saved. Check from the original dashboard session. Checking never repeats the step. If the result stays unknown, keep the step on hold and ask for help verifying it.";
 
 const PROBLEM_TEXT = {
   rejected: ["Relay refused this step", "Nothing was saved. Open Details to read Relay’s reason."],
