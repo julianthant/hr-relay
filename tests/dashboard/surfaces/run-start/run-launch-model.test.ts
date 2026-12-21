@@ -22,7 +22,10 @@ const SOURCE = sourceOf(RAW);
 describe('rerun close focus', () => {
   async function assertCloseFocus(condition: 'available' | 'disabled' | 'removed' | 'unfocusable', doorPresent: boolean, landing: 'opener' | 'door' | 'main') {
     let controller: ReturnType<typeof useRunLaunch> | undefined;
-    function Probe() { controller = useRunLaunch(false, 'main'); return null; }
+    function Probe() {
+      controller = useRunLaunch(false, 'main');
+      return null;
+    }
     const host = document.createElement('div');
     const main = document.createElement('main');
     main.id = 'main';
