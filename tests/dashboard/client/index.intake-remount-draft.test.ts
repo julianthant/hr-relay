@@ -148,7 +148,8 @@ it("keeps editing and preparation locked below a recovered conflict version afte
   await h.render();
   assert.equal(draft.isConnected, false);
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
-  assert.equal(h.host.querySelector('[role="tablist"]'), null);
+  assert.ok(h.host.querySelector('[role="tablist"]'));
+  assert.equal(h.button("Re-validate").disabled, true);
   assert.ok(!h.host.textContent?.includes("Check what happened"));
 
   served = current;
@@ -169,4 +170,69 @@ it("keeps editing and preparation locked below a recovered conflict version afte
   }
   assert.deepEqual(h.readUrls, [sessionUrl, `${sessionUrl}/commands/${sent.commandId}`, ...Array<string>(4).fill(sessionUrl)]);
   assert.equal(h.calls.length, 1);
+});
+
+it.each([false, true])("keeps saved validation and matching overlays across reopens (settled closed: %s)", async settleClosed => {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  assert.equal(before.validation.state, "validated");
+  const validatedAt = "2026-08-03T17:10:00.000Z";
+  const saved = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 1,
+    updatedAt: validatedAt, validation: { ...before.validation, validatedAt, readAt: validatedAt } });
+  const overlay = { ...saved, rowCount: saved.rowCount + 1 };
+  const dispatch = Promise.withResolvers<void>();
+  let served = before;
+  const h = await mountIntakeWorkspace(before, {
+    post: async body => {
+      const { commandId } = IntakeCommandRequestSchema.parse(body);
+      await dispatch.promise;
+      served = saved;
+      return Response.json({ state: "applied", commandId,
+        affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] });
+    },
+    read: async () => Response.json(served),
+  });
+  await flush(() => h.button("Re-validate").click());
+  if (settleClosed) await h.render(false);
+  await flush(() => dispatch.resolve());
+  const versionTime = formatTime(validatedAt);
+  if (!settleClosed) assert.ok(h.host.textContent?.includes(`validated ${versionTime}`));
+  for (const kept of [saved, overlay]) {
+    served = before;
+    await h.render(false);
+    await h.render();
+    assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
+    assert.ok(h.host.textContent?.includes(`${kept.rowCount} rows read`));
+    assert.ok(h.host.textContent?.includes(`validated ${versionTime}`));
+    const validate = h.button("Re-validate");
+    assert.equal(validate.disabled, true);
+    await flush(() => validate.click());
+    served = overlay;
+    await flush(() => h.button("Retry reading the session").click());
+    assert.equal(h.button("Re-validate").disabled, false);
+    assert.ok(h.host.textContent?.includes(`${overlay.rowCount} rows read`));
+  }
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.readUrls, Array<string>(6).fill(`http://intake.test/api/v1/intake/${before.intakeSessionId}`));
+});
+
+it.each(["actor", "epoch"] as const)("drops the exact session when the %s changes during a read", async changed => {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  const replacement = Promise.withResolvers<Response>();
+  const nowIso = "2026-08-03T17:00:00.000Z";
+  const h = await mountIntakeWorkspace(before, {
+    nowIso,
+    read: async count => count === 1 ? Response.json(before) : replacement.promise,
+  });
+  const original = h.button("Re-validate");
+  assert.equal(original.disabled, false);
+  await h.render(true, 0, {
+    actorId: changed === "actor" ? "other-operator" : "local-operator",
+    nowIso: changed === "epoch" ? "2026-08-03T17:01:00.000Z" : nowIso,
+  });
+  assert.equal(h.host.querySelector('[role="tablist"]'), null);
+  assert.equal(original.isConnected, false);
+  await flush(() => replacement.reject(new Error("Synthetic replacement read failure")));
+  assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
+  assert.equal(h.host.querySelector('[role="tablist"]'), null);
+  assert.equal(h.calls.length, 0);
 });

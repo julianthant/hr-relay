@@ -1,38 +1,36 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../models/intake/wire.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { sameAuthority, sameScope } from "../app/commands/command-attempt.js";
+import { sameAuthority } from "../app/commands/command-attempt.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardClient } from "../client/index.js";
-import { intakeCheckScope, intakeFailureMessage, useIntakeCommands, type IntakeRequest } from "../surfaces/intake/intake-command-model.js";
+import { intakeFailureMessage, useIntakeCommands, type IntakeRequest } from "../surfaces/intake/intake-command-model.js";
 import { observeResource } from "./async-resource.js";
 export type IntakeResource =
   | { readonly state: "loading" }
   | { readonly state: "loaded"; readonly session: IntakeSessionWire; readonly stale: boolean }
   | { readonly state: "failed"; readonly message: string; readonly cause: unknown; readonly retained?: IntakeSessionWire };
 type IntakeCommandView = ReturnType<typeof useIntakeCommands>["commandView"];
-interface IntakeOwner { readonly client: DashboardClient; readonly sessionId: string; readonly commandView: IntakeCommandView; readonly generation: number }
-
+type IntakeOwner = Readonly<{ commandView: IntakeCommandView; generation: number }>;
 type IntakeSnapshot = { owner?: IntakeOwner | undefined; resource: IntakeResource; checked?: IntakeSessionWire | undefined };
-type ReadDisagreement = { view: IntakeCommandView; session: IntakeSessionWire };
+type RetainedReads = { view: IntakeCommandView; sessions: Map<string, IntakeSessionWire> };
 type IntakeConflict = { outcome: Extract<CommandOutcome, { kind: "conflict" }>; version: number | undefined };
-const disagreements = new WeakMap<object, Map<string, ReadDisagreement>>();
+const retainedReads = new WeakMap<DashboardClient, RetainedReads>();
 const reloadedConflicts = new WeakSet<CommandOutcome>();
 function displayedSession(resource: IntakeResource): IntakeSessionWire | undefined {
   if (resource.state === "failed") return resource.retained;
   return resource.state === "loaded" ? resource.session : undefined;
 }
 function refreshing(snapshot: IntakeSnapshot, owner: IntakeOwner): IntakeResource {
-  const session = snapshot.owner?.client === owner.client && snapshot.owner.sessionId === owner.sessionId
+  const previous = snapshot.owner?.commandView;
+  const view = owner.commandView;
+  const session = previous?.sessionId === view.sessionId && sameReadAuthority(previous, view)
     ? displayedSession(snapshot.resource) : undefined;
   return session === undefined ? { state: "loading" } : { state: "loaded", session, stale: true };
 }
 function failedResource(cause: unknown, retained?: IntakeSessionWire, message = intakeFailureMessage()): IntakeResource {
   return { state: "failed", message, cause, ...(retained === undefined ? {} : { retained }) };
-}
-function newestSession(session: IntakeSessionWire, other: IntakeSessionWire | undefined): IntakeSessionWire {
-  return other !== undefined && other.expectedVersion > session.expectedVersion ? other : session;
 }
 function durableFacts(session: IntakeSessionWire): unknown {
   const { workflow, artifact, sourceName = null, workbookSource = null, state, sheet, headerRowIndex, bindings, constants,
@@ -47,39 +45,43 @@ function disagrees(session: IntakeSessionWire, verified: IntakeSessionWire): boo
   return verified.expectedVersion === session.expectedVersion && verified.intakeSessionId === session.intakeSessionId
     && canonicalJsonStringify(durableFacts(verified)) !== canonicalJsonStringify(durableFacts(session));
 }
-function disagreementFor(view: IntakeCommandView) {
-  const { scope, client, sessionId, executor } = view;
-  if (scope?.client !== client || executor === undefined) return undefined;
-  const entries = disagreements.get(scope.dayRequest) ?? new Map<string, ReadDisagreement>();
-  const held = entries.get(sessionId);
-  return { entries, key: scope.dayRequest, held: held !== undefined && held.view.executor === executor
-    && sameScope(held.view.scope, scope) ? held.session : undefined };
+function preferReadback(session: IntakeSessionWire, fetched: IntakeSessionWire | undefined): IntakeSessionWire {
+  return fetched !== undefined && fetched.expectedVersion >= session.expectedVersion && !disagrees(session, fetched) ? fetched : session;
 }
-function reconcileRead(view: IntakeCommandView, session: IntakeSessionWire, verified: IntakeSessionWire | undefined, fresh: boolean): IntakeResource {
-  const record = disagreementFor(view);
-  const held = record?.held;
-  const blocked = held !== undefined && (!fresh || session.expectedVersion < held.expectedVersion || disagrees(session, held))
-    ? held : verified !== undefined && disagrees(session, verified) ? verified : undefined;
-  if (blocked === undefined) {
-    if (record !== undefined && held !== undefined) record.entries.delete(view.sessionId);
-    return { state: "loaded", session: newestSession(session, verified), stale: false };
-  }
-  if (record !== undefined) {
-    record.entries.set(view.sessionId, { view, session: blocked });
-    disagreements.set(record.key, record.entries);
-  }
-  const message = "Intake reads disagree at the same session version. Retry reading the session before editing.";
-  return failedResource(new Error(message), blocked, message);
+function sameReadAuthority(previous: IntakeCommandView, view: IntakeCommandView): boolean {
+  return previous === view || (view.scope?.client === view.client && previous.executor === view.executor
+    && sameAuthority(previous.scope, view.scope));
 }
-function retainedCheck({ client, sessionId, scope, executor }: IntakeCommandView): IntakeSessionWire | undefined {
-  if (scope?.client !== client || executor === undefined) return undefined;
-  let verified: IntakeSessionWire | undefined;
-  for (const { request, outcome } of executor.retainedAttempts()) {
-    if (request.family !== "intake" || request.target.intakeSessionId !== sessionId || outcome?.kind !== "confirmed"
-      || !sameScope(intakeCheckScope(executor, request.commandId), scope)) continue;
-    const { readback } = outcome;
-    if (typeof readback !== "object" || readback === null || !("session" in readback)) throw new Error("Intake Check lacks session evidence");
-    verified = newestSession(IntakeSessionWireSchema.parse(readback.session), verified);
+function retainedRead(view: IntakeCommandView): IntakeSessionWire | undefined {
+  const retained = retainedReads.get(view.client);
+  return retained !== undefined && sameReadAuthority(retained.view, view) ? retained.sessions.get(view.sessionId) : undefined;
+}
+function rememberRead(view: IntakeCommandView, session: IntakeSessionWire): void {
+  if (view.scope?.client !== view.client || view.executor === undefined) return;
+  const retained = retainedReads.get(view.client);
+  const sessions = retained !== undefined && sameReadAuthority(retained.view, view) ? retained.sessions : new Map<string, IntakeSessionWire>();
+  sessions.set(view.sessionId, session);
+  retainedReads.set(view.client, { view, sessions });
+}
+function reconcileRead(session: IntakeSessionWire, verified: IntakeSessionWire | undefined, conflictVersion = 0): IntakeResource {
+  const minimum = Math.max(verified?.expectedVersion ?? 0, conflictVersion);
+  if (verified !== undefined && disagrees(session, verified)) {
+    const message = "Intake reads disagree at the same session version. Retry reading the session before editing.";
+    return failedResource(new Error(message), verified, message);
+  }
+  if (session.expectedVersion < minimum) {
+    const retained = verified !== undefined && verified.expectedVersion >= session.expectedVersion ? verified : session;
+    return failedResource(new Error(`Intake reload returned version ${session.expectedVersion}, below recorded version ${minimum}`), retained);
+  }
+  return { state: "loaded", session, stale: false };
+}
+function retainedSession({ client, sessionId, scope, executor }: IntakeCommandView, fetched: IntakeSessionWire | undefined): IntakeSessionWire | undefined {
+  if (scope?.client !== client || executor === undefined) return fetched;
+  let verified = fetched;
+  for (const { request, outcome, scope: originalScope } of executor.retainedAttempts()) {
+    if (request.family !== "intake" || request.target.intakeSessionId !== sessionId || !sameAuthority(originalScope, scope)) continue;
+    if (outcome?.kind !== "confirmed" && (outcome?.kind !== "conflict" || commandAttemptView(outcome).view !== "superseded")) continue;
+    verified = preferReadback(readbackSession(outcome, sessionId), verified);
   }
   return verified;
 }
@@ -94,34 +96,30 @@ function retainedConflicts({ client, sessionId, scope, executor }: IntakeCommand
       ? [{ outcome, version: view.currentVersion }] : [];
   });
 }
-function conflictVersion({ outcome, version }: IntakeConflict, sessionId: string): number {
-  if (version !== undefined) return version;
-  const { readback } = outcome;
+function readbackSession({ readback }: Extract<CommandOutcome, { kind: "confirmed" | "conflict" }>, sessionId: string): IntakeSessionWire {
   if (typeof readback !== "object" || readback === null || !("session" in readback)) {
-    throw new Error("Superseded Intake save lacks session evidence");
+    throw new Error("Intake command lacks session evidence");
   }
   const session = IntakeSessionWireSchema.parse(readback.session);
-  if (session.intakeSessionId !== sessionId) throw new Error("Superseded Intake save returned a different session");
-  return session.expectedVersion;
+  if (session.intakeSessionId !== sessionId) throw new Error("Intake command returned a different session");
+  return session;
 }
-function reloadMismatch(session: IntakeSessionWire, owner: IntakeOwner, conflicts: readonly IntakeConflict[]): Error | undefined {
-  if (session.intakeSessionId !== owner.sessionId) return new Error("Intake reload returned a different session");
+function readResource(view: IntakeCommandView, session: IntakeSessionWire, conflicts: readonly IntakeConflict[], fetched: IntakeSessionWire | undefined): IntakeResource {
+  if (session.intakeSessionId !== view.sessionId) return failedResource(new Error("Intake reload returned a different session"), fetched);
   try {
-    const minimum = conflicts.reduce((version, conflict) => Math.max(version, conflictVersion(conflict, owner.sessionId)), 0);
-    if (session.expectedVersion < minimum) {
-      return new Error(`Intake reload returned version ${session.expectedVersion}, below recorded version ${minimum}`);
-    }
+    const verified = retainedSession(view, fetched);
+    const minimum = conflicts.reduce((version, conflict) => Math.max(version, conflict.version ?? 0), 0);
+    return reconcileRead(session, verified, minimum);
   } catch (cause) {
-    return new Error("Could not verify the recorded Intake version", { cause });
+    return failedResource(new Error("Could not verify the recorded Intake version", { cause }), fetched);
   }
-  return undefined;
 }
 function settleRead(current: IntakeSnapshot, owner: IntakeOwner, session: IntakeSessionWire, clearConflict: () => void): IntakeSnapshot {
-  const conflicts = retainedConflicts(owner.commandView);
-  const mismatch = reloadMismatch(session, owner, conflicts);
-  if (mismatch !== undefined) return { ...current, resource: failedResource(mismatch, displayedSession(current.resource)) };
-  const verified = retainedCheck(owner.commandView);
-  const resource = reconcileRead(owner.commandView, session, current.checked === undefined ? verified : newestSession(current.checked, verified), true);
+  const { commandView } = owner;
+  const conflicts = retainedConflicts(commandView);
+  const resource = readResource(commandView, session, conflicts, retainedRead(commandView) ?? displayedSession(current.resource));
+  const retained = displayedSession(resource);
+  if (retained !== undefined) rememberRead(commandView, retained);
   if (resource.state === "loaded" && conflicts.some(({ outcome }) => !reloadedConflicts.has(outcome))) {
     for (const { outcome } of conflicts) reloadedConflicts.add(outcome);
     clearConflict();
@@ -130,9 +128,9 @@ function settleRead(current: IntakeSnapshot, owner: IntakeOwner, session: Intake
 }
 function correctionDraft(snapshot: IntakeSnapshot, view: IntakeCommandView, resource: IntakeResource, commandLocked: boolean) {
   const served = displayedSession(resource);
-  const checked = snapshot.owner?.commandView === view && served === undefined && disagreementFor(view)?.held === undefined
-    ? snapshot.checked : undefined;
-  return { session: served ?? checked, draftOnly: checked !== undefined, canDraftCorrection: !commandLocked && checked !== undefined };
+  const checked = snapshot.owner?.commandView === view && served === undefined ? snapshot.checked : undefined;
+  const retained = resource.state === "failed" ? retainedRead(view) : undefined;
+  return { session: served ?? checked ?? retained, draftOnly: checked !== undefined, canDraftCorrection: !commandLocked && checked !== undefined };
 }
 export function useIntakeWiringAdapter(client: DashboardClient, sessionId: string, onApplied: (command: IntakeRequest) => void) {
   const [snapshot, renderSnapshot] = useState<IntakeSnapshot>({ resource: { state: "loading" } });
@@ -143,9 +141,8 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
   }, []);
   const [generation, setGeneration] = useState(0);
   const stopRead = useRef<(() => void) | undefined>(undefined);
-  const adopt = useCallback((session: IntakeSessionWire, command?: IntakeRequest, keepRead = false) => {
-    if (!keepRead) stopRead.current?.();
-    setSnapshot(adoptRead(latest.current, session, keepRead));
+  const adopt = useCallback((session: IntakeSessionWire, command?: IntakeRequest) => {
+    setSnapshot(adoptRead(latest.current, session));
     if (command !== undefined) onApplied(command);
   }, [onApplied, setSnapshot]);
   const refresh = useCallback(() => {
@@ -158,16 +155,16 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     setProblem(current => current === problem && current?.kind === "conflict" ? null : current);
     refresh();
   }, [problem, refresh, setProblem]);
-  const owner = useMemo(() => ({ client, sessionId, commandView, generation }), [client, sessionId, commandView, generation]);
+  const owner = useMemo(() => ({ commandView, generation }), [commandView, generation]);
   const resource = snapshot.owner === owner ? snapshot.resource : refreshing(snapshot, owner);
   const acceptRead = useEffectEvent((request: IntakeOwner, session: IntakeSessionWire) => {
     if (request !== owner || latest.current.owner !== owner) return;
-    setSnapshot(settleRead(latest.current, owner, session, () => {
-      setProblem(current => current === problem && current?.kind === "conflict" && !current.applied ? null : current);
-    }));
+    const clearConflict = () => setProblem(current => current === problem && current?.kind === "conflict" && !current.applied ? null : current);
+    setSnapshot(settleRead(latest.current, owner, session, clearConflict));
   });
-
   useEffect(() => {
+    const held = retainedReads.get(client);
+    if (held !== undefined && !sameReadAuthority(held.view, owner.commandView)) retainedReads.delete(client);
     const current = latest.current;
     setSnapshot({ owner, resource: refreshing(current, owner),
       checked: current.owner?.commandView === owner.commandView ? current.checked : undefined });
@@ -178,21 +175,25 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     stopRead.current = stop;
     return stop;
   }, [client, sessionId, owner, setSnapshot]);
-
   const commandLocked = commands.busy || problem?.kind === "conflict" || retainedConflicts(commandView).some(({ outcome }) => !reloadedConflicts.has(outcome));
   const busy = commandLocked || resource.state !== "loaded" || resource.stale;
   const issue: typeof commands.issue = (session, command, pendingKey) => {
-    if (!busy && resource.session === session) commands.issue(session, command, pendingKey);
+    if (!busy && latest.current === snapshot && resource.session === session) commands.issue(session, command, pendingKey);
   };
   return { ...commands, ...correctionDraft(snapshot, commandView, resource, commandLocked), issue, resource, reload, reloading: resource.state === "loaded" && resource.stale, busy };
 }
-
-function adoptRead(current: IntakeSnapshot, session: IntakeSessionWire, keepRead: boolean): IntakeSnapshot {
-  if (keepRead) {
-    const { resource } = current;
-    if (current.owner === undefined || resource.state !== "loaded" || resource.stale) return { ...current, checked: session };
-    return { ...current, resource: reconcileRead(current.owner.commandView, resource.session, session, false) };
+function adoptRead(current: IntakeSnapshot, session: IntakeSessionWire): IntakeSnapshot {
+  const view = current.owner?.commandView;
+  if (view === undefined || session.intakeSessionId !== view.sessionId) throw new Error("Intake command returned a different session");
+  const { resource } = current;
+  const fetched = retainedRead(view) ?? displayedSession(resource);
+  const verified = preferReadback(session, fetched);
+  rememberRead(view, verified);
+  if (resource.state === "loaded") {
+    const next = resource.stale ? { ...resource, session: verified }
+      : reconcileRead(fetched?.expectedVersion === session.expectedVersion ? fetched : verified, verified);
+    return { owner: current.owner, resource: next };
   }
-  return { owner: current.owner, resource: { state: "loaded",
-    session: newestSession(session, displayedSession(current.resource)), stale: false } };
+  if (resource.state === "failed" && resource.retained !== undefined) return { ...current, resource: { ...resource, retained: verified } };
+  return { ...current, checked: verified };
 }

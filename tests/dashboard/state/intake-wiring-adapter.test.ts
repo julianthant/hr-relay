@@ -294,34 +294,33 @@ async function reopenDuringCheck(checkOnNewDay = false) {
   return { client, command, checked, reopened, reads, posts, expectedReads,
     finishCheck: check.resolve, finishReopen: reopen.resolve, failReopen: reopen.reject };
 }
-it.each([false, true])("waits for the newer reopen after Check settles first (new day before Check: %s)", async checkOnNewDay => {
-  const { command, checked, reopened, reads, posts, expectedReads, finishCheck, finishReopen } = await reopenDuringCheck(checkOnNewDay);
-  await act(async () => finishCheck(json(checked)));
-  assert.equal(model.recovery, null);
-  assert.equal(model.busy, true);
-  await act(async () => model.issue(model.session ?? checked, command, "held"));
-  await act(async () => finishReopen(json(reopened)));
-  assert.equal(model.busy, false);
-  assert.deepEqual(session().corrections, reopened.corrections);
-  assert.equal(session().expectedVersion, reopened.expectedVersion);
-  assert.deepEqual(reads, expectedReads);
-  assert.equal(posts.length, 1);
-  assert.deepEqual(applied, []);
-});
-
-it("keeps the newer reopen when it settles before Check", async () => {
-  const { command, checked, reopened, reads, posts, expectedReads, finishCheck, finishReopen } = await reopenDuringCheck();
-  await act(async () => finishReopen(json(reopened)));
-  assert.equal(model.busy, true);
-  await issue(command);
-  await act(async () => finishCheck(json(checked)));
-  assert.equal(model.busy, false);
-  assert.deepEqual(session().corrections, reopened.corrections);
-  assert.equal(session().expectedVersion, reopened.expectedVersion);
-  assert.deepEqual(reads, expectedReads);
-  assert.equal(posts.length, 1);
-  assert.deepEqual(applied, []);
-});
+it.each([[false, true], [true, true], [false, false]] as const)(
+  "retains the newer reopen through another close (new day: %s, Check first: %s)",
+  async (checkOnNewDay, checkFirst) => {
+    const { client, command, checked, reopened, reads, posts, expectedReads, finishCheck, finishReopen } = await reopenDuringCheck(checkOnNewDay);
+    const settleCheck = () => act(async () => finishCheck(json(checked)));
+    const settleReopen = () => act(async () => finishReopen(json(reopened)));
+    await (checkFirst ? settleCheck() : settleReopen());
+    assert.equal(model.recovery === null, checkFirst);
+    assert.equal(model.busy, true);
+    await act(async () => model.issue(model.session ?? checked, command, "held"));
+    await (checkFirst ? settleReopen() : settleCheck());
+    assert.equal(model.recovery, null);
+    assert.equal(model.busy, false);
+    assert.deepEqual(session().corrections, reopened.corrections);
+    assert.equal(session().expectedVersion, reopened.expectedVersion);
+    const day = Number(checkOnNewDay);
+    await mount(client, undefined, day);
+    await mount(client, reopened.intakeSessionId, day);
+    assert.equal(model.resource.state, "failed");
+    assert.equal(model.busy, true);
+    assert.deepEqual(model.session, reopened);
+    await act(async () => model.issue(model.session ?? checked, command, "held"));
+    assert.deepEqual(reads, [...expectedReads, expectedReads.at(-1)]);
+    assert.equal(posts.length, 1);
+    assert.deepEqual(applied, []);
+  },
+);
 
 it.each([
   ["failed", true],
