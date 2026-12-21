@@ -14,6 +14,7 @@ import type { RuntimeScope } from "../../../src/models/workflow/graph.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { ApprovedOcrRecordInputSchema } from "../../../src/models/workflows/ocr/approved-record.js";
 import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
+import { StableRecordIdSchema } from "../../../src/rules/identity/ids.js";
 
 const descriptor = compileWorkflow(emergencyContactWorkflow).descriptor;
 const members = descriptorRuntimeNodes(descriptor).find(node => node.id === "members");
@@ -22,7 +23,7 @@ const first = EMERGENCY_CONTACT_MEMBER_EXAMPLE.record;
 const reviewed = (recordIds: readonly string[], pageOf = (index: number) => index + 2) => ({ ...ReadOcrReviewSeed.example, records: recordIds.map((recordId, index) => ({ recordId, sourcePage: pageOf(index),
   extractionId: "c".repeat(64), subjectName: null, assertedEid: null, identitySource: "document" as const, rosterMatch: null,
   lookup: { state: "unavailable" as const, reason: "missing-identity" as const }, issues: ["identity-unverified" as const] })) });
-const recordIds = [1, 2, 3].map(index => `${"b".repeat(64)}#emergency-contact#${String(index)}`);
+const recordIds = [1, 2, 3].map(index => StableRecordIdSchema.parse(`${"b".repeat(64)}#emergency-contact#${String(index)}`));
 function scope(different = false, pageOf?: (index: number) => number, onbaseFiling: "file" | "skip" = "file"): RuntimeScope {
   const second = { ...first, recordId: `${"b".repeat(64)}#emergency-contact#2`, fields: { ...first.fields,
     answers: first.fields.answers.map(answer => different && answer.path === "contact.name" && answer.state === "read"
