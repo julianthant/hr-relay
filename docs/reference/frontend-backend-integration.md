@@ -248,9 +248,10 @@ back unpaused at or after its recorded version.
 Read-only `GET /api/v1/run-commands/:commandId/retry-result?runId=<id>&expectedVersion=<version>`
 uses the current actor and active profile session credential to check a retained Standalone OCR
 Retry attempt. The no-store response contains `state: "recorded"`, `commandId`, the source `target`
-and `successorRunId` when the journal, audit and exact source revision prove the successor. The
-source is the live top-level run at its terminal revision with any outcome Retry accepts, such as
-failed, cancelled or interrupted, and never done. Missing or mismatched evidence returns
+and `successorRunId` when a single authority snapshot proves the command, audit, and native
+`operator-retry` lifecycle settlement agree. The lifecycle request names the original command and
+the exact revision of the live top-level failed or cancelled source. The settlement names the
+same-session successor created at revision 1. Missing or mismatched evidence returns
 `{ state: "unavailable" }`, and a command ID that names a bulk parent does too. Corrupt stored
 records fail the request instead. The caller holds the attempt in memory for the current session.
 
