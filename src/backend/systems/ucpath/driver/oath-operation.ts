@@ -31,7 +31,7 @@ function guardOathSave(button: Element, expected: OathSaveExpected) {
   if (!view) throw new Error("commit control has no active window");
   const control = button instanceof HTMLButtonElement || button instanceof HTMLInputElement ? button : undefined;
   const form = control?.form, nativeSubmit = form != null && control?.type === "submit";
-  const snapshot = (): OathSaveVerdict => {
+  const snapshot = (submitForm?: HTMLFormElement | null): OathSaveVerdict => {
     const value = (selector: string) => {
       const [node, ...duplicates] = Array.from(doc.querySelectorAll(selector));
       if (duplicates.length !== 0 || !(node instanceof HTMLElement) || node.hidden) return;
@@ -44,22 +44,22 @@ function guardOathSave(button: Element, expected: OathSaveExpected) {
     if ((eid && eid !== expected.emplId) || (name && name !== expected.displayedName)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
     if (!eid || !name || doc.querySelectorAll(expected.datesSelector).length !== 1) return { dispatch: "refused", refusal: "OATH_PROFILE_UNREADABLE" };
     if (forms.length > 1 || !forms.every(input => input instanceof HTMLInputElement && input.value === expected.emplId)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
-    const rawDate = value(expected.dateSelector), match = rawDate?.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u);
-    const observedDate = match ? `${match[3]}-${match[1]?.padStart(2, "0")}-${match[2]?.padStart(2, "0")}` : rawDate;
-    return observedDate === expected.signatureDate ? { dispatch: "pending" } : { dispatch: "refused", observedDate, refusal: "OATH_PROFILE_UNREADABLE" };
+    const posted = submitForm ? Array.from(submitForm.elements).filter(field => field.getAttribute("name") === "date" && !field.matches(":disabled")) : [];
+    const dates = [value(expected.dateSelector), ...posted.map(field => field instanceof HTMLInputElement ? field.value : undefined)];
+    const observedDate = dates.map(raw => raw?.replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u, (_date, month: string, day: string, year: string) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`) ?? "").find(date => date !== expected.signatureDate);
+    return observedDate === undefined && posted.length <= 1 ? { dispatch: "pending" } : { dispatch: "refused", observedDate, refusal: "OATH_PROFILE_UNREADABLE" };
   };
   let state = snapshot(), clickReady = false;
   const verdict = Promise.withResolvers<OathSaveVerdict>();
   const eligible = (event: Event) => event instanceof SubmitEvent
     ? clickReady && !event.defaultPrevented && event.target === form && event.submitter === button && control?.form === form : !clickReady;
-  const completesSave = (event: Event) => event.eventPhase === Event.BUBBLING_PHASE
-    && (event.type === "submit" || (clickReady && !nativeSubmit));
+  const completesSave = (event: Event) => event.eventPhase === Event.BUBBLING_PHASE && (event.type === "submit" || (clickReady && !nativeSubmit));
   const inspect = (event: Event) => {
     if (event.type !== "submit" && !event.composedPath().includes(button)) return;
     let accept = false;
     try {
       if (state.dispatch !== "pending" || !event.isTrusted || !eligible(event)) return;
-      state = snapshot();
+      state = snapshot(event.type === "submit" ? form : undefined);
       accept = state.dispatch === "pending";
       if (accept && event.type === "click" && event.eventPhase === Event.BUBBLING_PHASE) clickReady = true;
       if (accept && completesSave(event)) state = { dispatch: "accepted" };

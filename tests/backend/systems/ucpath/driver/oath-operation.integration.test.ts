@@ -220,4 +220,38 @@ describe("UCPath Oath Signature source-backed page operations", () => {
       expect(f.state.saves).toBe(0);
     } finally { await f.browser.close(); }
   });
+  it.each([
+    { label: "a mismatched", dates: ["11/02/2026"], code: "OATH_DATE_CONFLICT" },
+    { label: "an empty", dates: [""], code: "OATH_PROFILE_UNREADABLE" },
+    { label: "a duplicate", dates: ["11/01/2026", "11/01/2026"], code: "OATH_PROFILE_UNREADABLE" },
+  ])("refuses $label posted date with the approved date still displayed", async ({ dates, code }) => {
+    const f = await browserFixture();
+    try {
+      const prepared = await f.driver.stageOathSignature(OATH_TARGET);
+      const frame = f.page.frameLocator("#ptifrmtgtframe");
+      const posted = frame.locator('input[name="date"]');
+      await posted.evaluate((input, [date, duplicate]) => {
+        if (!(input instanceof HTMLInputElement) || !input.form || date === undefined) throw new Error("missing fixture date field");
+        input.form.addEventListener("submit", () => {
+          input.value = date;
+          if (duplicate === undefined) return;
+          const extra = input.ownerDocument.createElement("input");
+          extra.type = input.type;
+          extra.name = input.name;
+          extra.value = duplicate;
+          input.after(extra);
+        }, { once: true });
+      }, dates);
+
+      const [result] = await Promise.allSettled([f.driver.saveOathSignature(OATH_TARGET, capability())]);
+      expect(f.state.postedSaves).toEqual([]);
+      expect(f.state.saves).toBe(0);
+      expect(result).toMatchObject({ status: "rejected", reason: { name: "OathRefusalError", code } });
+      expect(await posted.evaluateAll(inputs => inputs.map(input => input.getAttribute("value")))).toEqual(dates);
+      expect(await frame.locator('span[id="EFFDT$0"]').textContent()).toBe("11/01/2026");
+      expect(await frame.locator('[id="JPM_PROFILE_EMPLID$1$"]').textContent()).toBe(OATH_TARGET.emplId);
+      expect(await frame.locator('input[name="emplId"]').inputValue()).toBe(OATH_TARGET.emplId);
+      expect(await frame.locator("#PERSON_NAME_NAME_DISPLAY").textContent()).toBe(prepared.displayedName);
+    } finally { await f.browser.close(); }
+  });
 });
