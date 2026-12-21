@@ -144,7 +144,7 @@ export function retryHireSigner(code: "I9_AUDIT_INCONCLUSIVE" | "I9_SEARCH_INCOM
       writeState: "not-attempted", display: { observation: reason }, retry: { command: "retry", expectedVersion: rowRevision },
     } } });
     await dashboard.openRun(runId);
-    const message = dashboard.runPanel.getByText(reason, { exact: true });
+    const message = dashboard.runPanel.getByText(`${reason} No changes were made by this step.`, { exact: true });
     const retry = dashboard.runPanel.getByRole("button", { name: "Retry step", exact: true });
     await expect(message).toBeVisible();
     await expect(retry).toBeEnabled();

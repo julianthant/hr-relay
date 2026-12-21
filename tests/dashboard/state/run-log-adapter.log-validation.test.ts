@@ -253,6 +253,11 @@ describe("readRunLogs", () => {
     }, { header: detailHeader }, [...STEPS, step(nodeId)]), { artifactUrl: () => "unused" }).steps);
 
     assert.ok(text().includes(reason));
+    assert.ok(text().includes("No changes were made by this step."));
+    const committed = text({ writeState: "committed" });
+    assert.ok(committed.includes(fallback));
+    assert.ok(committed.includes("The change was saved but not confirmed."));
+    assert.ok(!committed.includes("No changes were made"));
     for (const historical of [
       text({ display: undefined, summary: reason }),
       text({ display: { ...display, observation: `${reason} Untrusted record text.` } }),

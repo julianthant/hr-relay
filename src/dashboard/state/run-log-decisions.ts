@@ -46,13 +46,13 @@ function failureObservation(failure: FailureDetailWire, detail: RunDetailWire): 
 function failureDecision(failure: FailureDetailWire, detail: RunDetailWire, title: string): LogDecision {
   const noScreenshot = failureScreenshotReason(failure);
   const observation = failureObservation(failure, detail);
-  const served = failure.decision === undefined || observation === undefined || failure.code !== "ONBOARDING_I9_LOOKUP_UNRESOLVED"
-    ? failure.decision : { ...failure.decision, context: observation };
+  const writeNote = failure.code === "ONBOARDING_I9_LOOKUP_UNRESOLVED" && failure.writeState === "not-attempted"
+    ? "No changes were made by this step." : writeStateNote(failure.writeState);
   return { title, state: failure.writeState === "unknown" && failure.code !== "RUN_READ_BACK_FAILED" ? "unconfirmed" : "failed",
     message: observation ?? operatorFailureSentence(failure.code), ...failureCardFacts(failure.display),
-    ...(failure.writeState === "not-attempted" ? { footer: writeStateNote(failure.writeState) } : { caution: writeStateNote(failure.writeState) }),
+    ...(failure.writeState === "not-attempted" ? { footer: writeNote } : { caution: writeNote }),
     ...(noScreenshot === undefined ? {} : { unavailableCapture: noScreenshot }),
-    ...(served === undefined ? {} : { served }) };
+    ...(failure.decision === undefined ? {} : { served: failure.decision }) };
 }
 
 function failureStep(failure: FailureDetailWire, detail: RunDetailWire): PlacedStep {
