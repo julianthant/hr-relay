@@ -117,7 +117,7 @@ async function interruptAfterLookup(h: Fixture, root: RunRecord) {
   return interrupted.run;
 }
 
-function recoverParent(h: Fixture, source: RunRecord) {
+function recoverParent(h: Fixture, source: RunRecord): RunRecord {
   const { database, clock } = h;
   const recovered = recordHistoricalRecover({ database, clock, lifecycle: h.rawExecution.lifecycle }, h.descriptor, {
     commandId: randomUUID(), family: "run", type: "recover-run", source: "dashboard", requestedBy: "local-operator",
@@ -127,7 +127,8 @@ function recoverParent(h: Fixture, source: RunRecord) {
   const target = recovered.affectedTargets[0];
   assert.ok(target?.family === "run" && target.runId !== source.envelope.runId);
   const next = database.authority.runs.get(target.runId);
-  assert.ok(next?.envelope.continuation?.checkpoints.some(row => row.nodeId === "i9-lookup" && row.runId === source.envelope.runId));
+  assert.ok(next);
+  assert.ok(next.envelope.continuation?.checkpoints.some(row => row.nodeId === "i9-lookup" && row.runId === source.envelope.runId));
   return next;
 }
 
