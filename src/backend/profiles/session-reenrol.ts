@@ -127,13 +127,21 @@ export async function cancelDuoReenrol(ctx: SessionContext, token: string, opera
   return { state: "active", token, epoch: session.epoch, profileId: session.profileId };
 }
 
-export async function closeDuoReenrol(ctx: SessionContext, profileId: string): Promise<void> {
+export async function closeDuoReenrol(ctx: SessionContext, profileId: string, expectedEpoch?: number): Promise<void> {
+  const assertRegisteredSelection = () => {
+    const registry = ctx.registry.read();
+    if (!registry.profiles.some(row => row.profileId === profileId)
+      || (expectedEpoch !== undefined && (registry.activeProfileId !== profileId || registry.sessionGeneration !== expectedEpoch))) {
+      throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    }
+  };
   const operation = withProfileLock(ctx.machineRoot, () => {
-    if (!ctx.registry.read().profiles.some(row => row.profileId === profileId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    assertRegisteredSelection();
     return reenrolmentFor(ctx, profileId);
   });
   if (operation === undefined) return;
   const authorize = () => {
+    if (expectedEpoch !== undefined) assertRegisteredSelection();
     const current = registeredReenrol(ctx, operation.operationId);
     if (current.profileId !== profileId) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     return current;

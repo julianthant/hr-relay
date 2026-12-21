@@ -41,7 +41,7 @@ function checkDeletion(target: Selection, deletion: z.infer<typeof DeleteProfile
 }
 
 async function closeReenrolment({ sessions, profileRuntime }: ProfileContext, active: Selection) {
-  await profileRuntime.storage.session.closeDuoReenrol(active.profileId).catch((error: unknown) => {
+  await profileRuntime.storage.session.closeDuoReenrol(active.profileId, active.epoch).catch((error: unknown) => {
     if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_DUO_REENROL_BUSY") {
       throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: profileRuntime.logout.busyCounts(active.profileId) });
     }
