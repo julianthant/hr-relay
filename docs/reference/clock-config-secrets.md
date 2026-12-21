@@ -1285,11 +1285,13 @@ selection before acquiring its transition lock, with no intervening await. A mis
 draining work, detaching or erasing data. The command stops work and awaits native settlement.
 The route checks for retained upgrade archives before closing any open Duo re-enrolment.
 It rechecks the session and drains work. The Assistant disconnect proves its resource closure,
-then holds credential custody while stopping the log writer and rechecking native custody, session owner,
-confirmed epoch, protected registry and retained upgrade archives. A refusal before intent
-publication leaves the Assistant connection and session epoch intact. The existing
-`account-deletion.json` intent binds the installation, operation, person and confirmed epoch before
-Assistant revocation. The workspace epoch advances after successful disconnect and account closure.
+then holds credential custody while stopping the log writer and preparing any provider revocation,
+including discovery. It then rechecks native custody, session owner, confirmed epoch, protected
+registry and retained upgrade archives. A refusal before intent publication leaves the Assistant
+connection and session epoch intact. The existing `account-deletion.json` intent binds the
+installation, operation, person and confirmed epoch. Relay publishes it and starts revocation or
+local credential clearing without yielding. The workspace epoch advances after successful
+disconnect and account closure.
 The same checks and intent publication run when no Assistant session exists. Only that live attempt can replace the
 intent with a full erasure plan after native settlement at the next epoch. The plan captures exact
 file and directory membership, native key metadata and prior and next registry and browser
