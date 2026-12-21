@@ -188,7 +188,7 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   const issue = useCallback((session: IntakeSessionWire, command: IntakeCommand, pendingKey: string) => issueIntake(ctx, session, command, pendingKey), [ctx]);
   const recovery = retained === undefined ? null : { waiting: retained.state === "pending", retry: () => retryIntake(ctx, retained.request.commandId) };
   const clearConfirmation = useCallback(() => setPublication(undefined), []);
-  useEffect(() => { if (problem !== null) clearConfirmation(); }, [problem, clearConfirmation]);
+  if (problem !== null && publication !== undefined) setPublication(undefined);
   const publishConfirmation = useCallback(() => {
     if (!active.current || current.current !== view) return;
     const next = takeIntakeConfirmation(view);
