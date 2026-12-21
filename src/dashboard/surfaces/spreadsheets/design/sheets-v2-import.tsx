@@ -13,13 +13,13 @@ import './sheets-v2.css';
 const Option = ({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note: string }) =>
   <span className="flex items-start gap-2.5"><Icon aria-hidden className={`${dsIcon.lg} mt-0.5 shrink-0`} /><span className="grid"><span>{title}</span><Grey>{note}</Grey></span></span>;
 
-export function ImportMenu({ onFile, onSharePoint }: { onFile: (file: File) => void; onSharePoint: () => void }) {
+export function ImportMenu({ onFile, onSharePoint, canEdit }: { canEdit: () => boolean; onFile: (file: File) => void; onSharePoint: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   return <>
     <input ref={input} hidden type="file" accept=".xlsx,.csv" aria-label="Spreadsheet file" onChange={event => { const picked = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (picked) onFile(picked); }} />
     <DropdownMenu><DropdownMenuTrigger render={<V2Button icon={<Plus aria-hidden className={dsIcon.md} />} iconAfter={<ChevronDown aria-hidden className={`${dsIcon.md} text-ui-muted`} />}>Import</V2Button>} />
       <DropdownMenuContent align="end" className="w-[260px]">
-        <DropdownMenuItem onSelect={() => input.current?.click()}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { if (canEdit()) input.current?.click(); }}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
         <DropdownMenuItem onSelect={onSharePoint}><Option icon={Link2} title="SharePoint link" note="Stays in sync" /></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -46,16 +46,32 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
   </div>;
 }
 
-export function SharePointImport({ onClose, onAdd }: { onClose: () => void; onAdd: (request: { url: string; name: string }) => Promise<boolean> }) {
+export function SharePointImport({ onClose, onAdd }: {
+  onClose: () => void;
+  onAdd: (request: { url: string; name: string }, current: () => boolean) => Promise<boolean>;
+}) {
   const [link, setLink] = useState('');
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent size="sm" className="sv2-dialog" title="Add a SharePoint link">
-    <DialogBody><div className="grid gap-3">
+  const active = useRef<HTMLDivElement>(null);
+  const close = () => {
+    active.current = null;
+    onClose();
+  };
+  const add = async () => {
+    const current = () => active.current !== null;
+    setWorking(true);
+    const added = await onAdd({ url: link.trim(), name: name.trim() }, current);
+    if (!current()) return;
+    if (added) close();
+    else setWorking(false);
+  };
+  return <Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" className="sv2-dialog" title="Add a SharePoint link">
+    <DialogBody><div ref={active} className="grid gap-3">
       <FormField label="Workbook link"><Input aria-label="Workbook link" placeholder="https://…sharepoint.com/…" value={link} onChange={event => setLink(event.target.value)} /></FormField>
       <FormField label="Name"><Input aria-label="Name" value={name} onChange={event => setName(event.target.value)} /></FormField>
     </div></DialogBody>
-    <DialogFooter><V2Button onClick={onClose}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
-      onClick={() => { setWorking(true); void onAdd({ url: link.trim(), name: name.trim() }).then(added => { if (added) onClose(); else setWorking(false); }); }}>Add</V2Button></DialogFooter>
+    <DialogFooter><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
+      onClick={() => void add()}>Add</V2Button></DialogFooter>
   </DialogContent></Dialog>;
 }
