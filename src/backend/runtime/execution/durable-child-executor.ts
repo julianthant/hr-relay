@@ -10,6 +10,7 @@ import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-
 import { assertDelegationReplayMatches, type DelegationPlan } from "../../../models/workflow/delegation.js";
 import { DelegationManifestRefSchema, type AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { OcrPageOutcomeSchema } from "../../../models/workflows/ocr/page-accounting.js";
+import { isOcrSignerLookupDelegation } from "../../../models/workflows/ocr/lookup.js";
 import { I9_LOOKUP_WORKFLOW_ID, isOnboardingI9LookupDelegation } from "../../../models/workflows/i9-lookup/input.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { CommandIdSchema, DelegationManifestIdSchema, RunIdSchema } from "../../../rules/identity/ids.js";
@@ -43,7 +44,7 @@ export interface DelegationAuthority {
 }
 
 function isSignerLookupEdge(parentWorkflow: string, edgeId: string): boolean {
-  return (parentWorkflow === "ocr" && edgeId === "ocr-signers")
+  return isOcrSignerLookupDelegation(parentWorkflow, edgeId)
     || isOnboardingI9LookupDelegation(parentWorkflow, edgeId, I9_LOOKUP_WORKFLOW_ID);
 }
 
