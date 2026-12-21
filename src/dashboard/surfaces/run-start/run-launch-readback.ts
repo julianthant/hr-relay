@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { ITEM_ATTEMPT_HISTORY_MAX_LIMIT, type ItemAttemptHistoryRun } from "../../../models/dashboard/item-attempt-history.js";
 import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
+import { TERMINAL_QUEUE_STATUSES } from "../../../models/dashboard/queue-fields.js";
 import { startCommandFingerprint, StartCommandResultWireSchema } from "../../../models/dashboard/start-command-result.js";
 import type { CommandResult, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -15,6 +16,7 @@ type Mismatch = Readonly<{ state: "mismatch"; evidence: unknown }>;
 type ReplyTargets = Extract<CommandResult, { affectedTargets: unknown }>["affectedTargets"];
 type SupersedeTarget = NonNullable<LaunchVerificationPlan["planned"][number]["supersedeTargets"]>[number];
 type DaySnapshot = Awaited<ReturnType<ReadbackClient["dashboardDay"]>>;
+type HistoryPage = Awaited<ReturnType<ReadbackClient["itemAttemptHistory"]>>;
 export type RecoveredStart = Readonly<{ runId: string; partitionDay: string; count: number }>;
 type RunReadback = Readonly<{ command: StartCommand; plan: LaunchVerificationPlan | undefined; runs: readonly string[]; liveRuns: ReadonlyMap<string, LiveRun>; snapshots: readonly DaySnapshot[] }>;
 
@@ -35,8 +37,6 @@ function planMatchesCommand(plan: LaunchVerificationPlan | undefined, command: S
     && plan.plannedBy === command.requestedBy && plan.expectedVersion === command.target.expectedVersion
     && canonicalJsonStringify(plan.fingerprints) === canonicalJsonStringify(command.payload);
 }
-
-type HistoryPage = Awaited<ReturnType<ReadbackClient["itemAttemptHistory"]>>;
 
 function historySelected(history: HistoryPage, runId: string, command: StartCommand, offset: number) {
   if (history.state !== "available" || history.selected.state !== "present" || history.selected.runId !== runId
@@ -92,32 +92,62 @@ function runRowMatches(runId: string, readback: RunReadback, rootIds: ReadonlySe
   const row = snapshots.find(snapshot => snapshot.day.valueOf() === entry?.partitionDay.valueOf())?.queueSurfaces.find(candidate => candidate.runId === runId);
   if (row === undefined || entry === undefined || row.workflowId !== command.target.workflowId || row.itemId !== entry.itemId
     || row.attempt !== entry.attempt || row.rowRevision.valueOf() < entry.rowRevision.valueOf()) return false;
-  if (originMatches(row, command)) return createdRowMatches(row, readback, rootIds);
-  return supersededRowMatches(row, superseded.find(target => target.runId === runId));
+  const prior = superseded.find(target => target.runId === runId);
+  return prior === undefined ? originMatches(row, command) && createdRowMatches(row, readback, rootIds) : supersededRowMatches(row, prior);
 }
 
-function queueReadback(readback: RunReadback, reply: CommandResult) {
+function rootsMatch(roots: readonly QueueSurfaceWire[], rootIds: ReadonlySet<string>, { runs, plan }: RunReadback): boolean {
+  return roots.length > 0 && rootIds.size === roots.length && !roots.some(row => !runs.includes(row.runId))
+    && (plan === undefined || roots.length === plan.planned.length);
+}
+function queueReadback(readback: RunReadback, reply: CommandResult, authenticated: boolean) {
   const { command, plan, runs, liveRuns, snapshots } = readback;
   const rows = snapshots.flatMap(snapshot => snapshot.queueSurfaces);
   const evidence = { reply, snapshots, liveRuns: [...liveRuns.values()] };
-  const roots = rows.filter(row => originMatches(row, command) && row.parent === null);
-  const rootIds = new Set(roots.map(row => row.runId));
-  if (roots.length === 0 || roots.some(row => !runs.includes(row.runId)) || (plan !== undefined && roots.length !== plan.planned.length)) return mismatch(evidence);
   const superseded = plan?.planned.flatMap(entry => entry.supersedeTargets ?? []) ?? [];
+  const members = rows.filter(row => originMatches(row, command) && row.parent === null);
+  const roots = authenticated ? members.filter(row => runs.includes(row.runId) && !superseded.some(target => target.runId === row.runId)) : members;
+  const rootIds = new Set(roots.map(row => row.runId));
+  if (!rootsMatch(roots, rootIds, readback)) return mismatch(evidence);
+  if (authenticated && runs.length !== roots.length + superseded.length) return mismatch(evidence);
   if (!runs.every(runId => runRowMatches(runId, readback, rootIds, superseded)) || superseded.some(target => !runs.includes(target.runId))) return mismatch(evidence);
   const root = roots[0];
   const partitionDay = root === undefined ? undefined : liveRuns.get(root.runId)?.partitionDay;
   if (root === undefined || partitionDay === undefined) return mismatch(evidence);
   return { state: "matched" as const, evidence: { ...evidence, createdRuns: roots.map(row => row.runId) },
-    opening: { runId: root.runId, partitionDay, count: roots.length } };
+    opening: { runId: root.runId, partitionDay, count: roots.length }, roots, rows };
+}
+
+function successorMatches(row: QueueSurfaceWire, previous: QueueSurfaceWire | undefined, detail: Awaited<ReturnType<DashboardClient["runDetail"]>>): boolean {
+  const { header } = detail;
+  return row.parent === null && detail.runId === row.runId && header.runId === row.runId && header.parentRunId === undefined
+    && header.workflowId === row.workflowId && header.attempt === row.attempt && header.traceId === row.traceId && detail.rowRevision >= row.rowRevision
+    && previous !== undefined && previous.attempt < row.attempt && previous.itemId === row.itemId
+    && previous.workflowId === row.workflowId && previous.dryRun === row.dryRun && TERMINAL_QUEUE_STATUSES.has(previous.status);
+}
+async function matchesSuccessors(client: DashboardClient, { roots, rows }: { roots: readonly QueueSurfaceWire[]; rows: readonly QueueSurfaceWire[] },
+  command: StartCommand, signal: AbortSignal) {
+  const session = roots[0]?.session;
+  if (session?.state !== "present") return false;
+  const members = rows.filter(row => originMatches(row, command) || (row.session.state === "present" && row.session.sessionId === session.sessionId));
+  const byRun = new Map(members.map(row => [row.runId, row]));
+  if (byRun.size !== members.length || members.some(row => !originMatches(row, command)
+    || row.session.state !== "present" || row.session.sessionId !== session.sessionId)) return false;
+  const rootIds = new Set(roots.map(row => row.runId));
+  for (const row of members) {
+    if (rootIds.has(row.runId)) continue;
+    const detail = await client.runDetail(row.runId, signal);
+    signal.throwIfAborted();
+    if (!successorMatches(row, byRun.get(detail.header.retryOf ?? ""), detail)) return false;
+  }
+  return true;
 }
 
 export function verifyRunLaunchReadback(client: ReadbackClient, command: StartCommand, reply: CommandResult, plan?: LaunchVerificationPlan) {
   return readLaunchTargets(client, command, reply, { plan });
 }
-
 async function readLaunchTargets(client: ReadbackClient, command: StartCommand, reply: CommandResult,
-  { plan, signal }: { plan: LaunchVerificationPlan | undefined; signal?: AbortSignal }) {
+  { plan, signal, authenticated = false }: { plan: LaunchVerificationPlan | undefined; signal?: AbortSignal; authenticated?: boolean }) {
   if (reply.state !== "applied" && reply.state !== "already-applied") return mismatch(reply);
   const targets = reply.affectedTargets;
   if (!startTargetMatches(command, targets)) return mismatch(reply);
@@ -132,18 +162,18 @@ async function readLaunchTargets(client: ReadbackClient, command: StartCommand, 
   }
   const days = new Set([...liveRuns.values()].map(entry => entry.partitionDay));
   const snapshots = await Promise.all([...days].map(day => signal === undefined ? client.dashboardDay(day) : client.dashboardDay(day, signal)));
-  return queueReadback({ command, plan, runs, liveRuns, snapshots }, reply);
+  return queueReadback({ command, plan, runs, liveRuns, snapshots }, reply, authenticated);
 }
 
-async function checkRehireStart(client: ReadbackClient & Pick<DashboardClient, "startCommandResult">, command: StartCommand,
+async function checkRehireStart(client: DashboardClient, command: StartCommand,
   plan: LaunchVerificationPlan, signal: AbortSignal): Promise<RecoveredStart | undefined> {
   if (plan.dryRun || !planMatchesCommand(plan, command)) return undefined;
   const receipt = StartCommandResultWireSchema.parse(await client.startCommandResult(command, plan.dryRun, signal, plan.rehire?.session));
   signal.throwIfAborted();
   if (receipt.state !== "recorded" || receipt.commandFingerprint !== startCommandFingerprint(command)
     || receipt.dryRun !== plan.dryRun || receipt.result.commandId !== command.commandId) return undefined;
-  const checked = await readLaunchTargets(client, command, receipt.result, { plan, signal });
-  return checked.state === "matched" ? checked.opening : undefined;
+  const checked = await readLaunchTargets(client, command, receipt.result, { plan, signal, authenticated: true });
+  return checked.state === "matched" && await matchesSuccessors(client, checked, command, signal) ? checked.opening : undefined;
 }
 
 export async function checkRetainedRehire(command: StartCommand, client: DashboardClient, owner: () => DashboardCommandBinding | undefined,
@@ -154,7 +184,6 @@ export async function checkRetainedRehire(command: StartCommand, client: Dashboa
     || binding.scope.readOnlyReason !== undefined || !binding.executor.isCurrentAuthority(binding.scope)) return undefined;
   return readBoundRehire(command, client, { binding, owner }, signal);
 }
-
 async function readBoundRehire(command: StartCommand, client: DashboardClient,
   { binding, owner }: { binding: DashboardCommandBinding; owner: () => DashboardCommandBinding | undefined }, signal: AbortSignal) {
   const storage = window.sessionStorage;
