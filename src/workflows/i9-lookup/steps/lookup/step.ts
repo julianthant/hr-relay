@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { I9ReadSection2Signer, I9SignerOutputSchema, manualI9Signer } from "../../../../models/systems/i9/read-section2-signer.js";
 import type { I9LookupWorkflowInputSchema } from "../../../../models/workflows/i9-lookup/input.js";
 import { ReadI9LookupResult } from "../../../../models/workflows/i9-lookup/read-result.js";
@@ -137,7 +138,7 @@ const lookup = entries.task("lookup", ReadI9LookupResult, { replay: "always-reru
 
 export function buildStep(author: WorkflowAuthor<typeof I9LookupWorkflowInputSchema>) {
   const { task, result } = author;
-  const source = task(signer, [], ({ input: { firstName, lastName, ssn } }) => {
+  const source = task(signer, [], ({ input: { firstName, lastName, ssn } }): z.input<typeof I9ReadSection2Signer.input> => {
     const signerReadVersion = 2;
     return { firstName, lastName, ...(ssn === undefined ? {} : { ssn }), signerReadVersion };
   });
