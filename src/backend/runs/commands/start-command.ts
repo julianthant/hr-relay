@@ -13,7 +13,7 @@ import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuati
 import { reviewedRunSettingsCurrent } from "../settings/run-settings.js";
 import { workflowPreflightScope } from "../start/preflight-scope.js";
 import { requiresOcrForStart, assertOcrStartReady } from "../start/ocr-readiness.js";
-import { buildRerunPlan, isCompletedStandaloneOcr, RerunRefusedError, StandaloneOcrRerunRefusedError } from "../start/rerun.js";
+import { buildRerunPlan, isCompletedStandaloneOcr, RerunRefusedError, standaloneOcrStartReadingRefusal, StandaloneOcrRerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
@@ -135,6 +135,8 @@ function readStartPlan(
     reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
   }
   reviewRerun(dependencies, repositories, request, { descriptor, plan });
+  const readingRefusal = standaloneOcrStartReadingRefusal(repositories, plan);
+  if (readingRefusal !== undefined) reject(request, "replan-required", readingRefusal);
   if (descriptor.enqueue === "supersede-active" || plan.rerun?.source.gateCorrection !== undefined) {
     for (const entry of plan.planned) {
       const current = startSupersedeTargets(repositories.runs.listByItem({ workflow: plan.workflowId, itemId: entry.itemId }));

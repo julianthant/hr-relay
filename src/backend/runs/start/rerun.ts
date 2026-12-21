@@ -23,7 +23,7 @@ import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelega
 import { assertCompletedStandaloneOcrPlan, isCompletedStandaloneOcr, type VerifyOcrRerunPdf } from "./standalone-ocr-rerun.js";
 
 export { RerunRefusedError } from "./rerun-source.js";
-export { isCompletedStandaloneOcr, StandaloneOcrRerunRefusedError } from "./standalone-ocr-rerun.js";
+export { isCompletedStandaloneOcr, standaloneOcrStartReadingRefusal, StandaloneOcrRerunRefusedError } from "./standalone-ocr-rerun.js";
 
 function field(value: unknown, path: string): JsonValue {
   let current: unknown = value;

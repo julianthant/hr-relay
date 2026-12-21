@@ -215,6 +215,26 @@ it("refuses the original reading identity without persisting a Rerun plan", asyn
   assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [context.source]);
 });
 
+it("refuses ordinary Start for a completed reading and accepts a fresh reading of the same PDF and form", async () => {
+  const context = await completedSource("none");
+  const { authority, descriptor, plan, confirm, submission } = rerunFixture(context);
+  const generation = context.database.getMeta().authorityGeneration;
+  assert.throws(() => plan({ rerunSource: undefined, submissions: [{ ...submission, readingId: READING_ID }] }),
+    { code: "invalid-value", message: /reading ID was already used/u });
+  assert.equal(context.database.getMeta().authorityGeneration, generation);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [context.source]);
+
+  const otherForm = plan({ rerunSource: undefined, submissions: [{ ...submission, readingId: READING_ID, formType: "oath" }] });
+  assert.deepEqual(otherForm.refused, []);
+  assert.equal(otherForm.planned.length, 1);
+  const reviewed = plan({ rerunSource: undefined });
+  assert.deepEqual(reviewed.refused, []);
+  const fresh = authority.runs.get(singleAppliedRunId(confirm(reviewed)));
+  assert.ok(fresh);
+  assert.notEqual(fresh.envelope.itemId, context.source.envelope.itemId);
+  assert.equal(StandaloneOcrCanonicalValue.parse(fresh.input.parsed.value).readingId, submission.readingId);
+});
+
 it("refuses a reading identity used by another Rerun at planning and confirmation and replays the accepted command", async () => {
   const context = await completedSource("saved");
   const { canonical, source, ocrCalls } = context;

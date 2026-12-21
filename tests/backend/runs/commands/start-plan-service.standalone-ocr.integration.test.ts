@@ -8,6 +8,7 @@ import { createContentAddressedArtifactWriter } from "../../../../src/backend/st
 import { createServerVerifiedArtifactReader } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
+import type { RunRecord } from "../../../../src/models/run/record.js";
 import { StandaloneOcrCanonicalValue } from "../../../../src/models/workflows/standalone-ocr/input.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { READING_ID } from "../../../support/fixtures/ocr/source-pages.js";
@@ -52,13 +53,19 @@ async function plannerFixture() {
     dryRun: false, selectedStepKeys: descriptor.timeline.map(step => step.key),
     ...(workbookReferences === undefined ? {} : { workbookReferences }),
   });
-  const confirm = (reviewed: StartPlanWire) => canonical.kernel.execute({
+  const confirmation = (reviewed: StartPlanWire) => ({
     commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
     requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: clock.now().toISOString(),
     target: { workflowId: reviewed.workflowId, startPlanId: reviewed.startPlanId, expectedVersion: reviewed.expectedVersion },
     payload: reviewed.fingerprints,
   });
-  return { authority, descriptor, plan, confirm, workbooks, upload };
+  const confirm = (reviewed: StartPlanWire) => canonical.kernel.execute(confirmation(reviewed));
+  const runCommand = (type: "cancel" | "retry" | "delete", run: RunRecord) => canonical.kernel.execute({
+    commandId: randomUUID(), family: "run", type, source: "dashboard",
+    requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: clock.now().toISOString(),
+    target: { runId: run.envelope.runId, expectedVersion: run.version },
+  });
+  return { authority, descriptor, plan, confirm, confirmation, kernel: canonical.kernel, runCommand, workbooks, upload };
 }
 
 function assertRefused(reviewed: StartPlanWire, code: StartPlanWire["refused"][number]["code"], message?: string) {
@@ -135,4 +142,56 @@ it("requires the saved roster revision at planning and confirmation", async () =
   assert.equal(input.rosterMode, "saved");
   assert.ok(input.roster);
   assert.deepEqual(authority.workbooks.lastUsed(descriptor.id)?.sources, [{ libraryId: roster.libraryId, sheetId: "people" }]);
+});
+
+it("admits one competing Start while preserving replay and native Retry of the reading", async () => {
+  const { authority, descriptor, plan, confirm, confirmation, kernel, runCommand } = await plannerFixture();
+  const reviewed = plan("none");
+  const competing = plan("none");
+  assert.equal(reviewed.planned.length, 1);
+  assert.equal(competing.planned.length, 1);
+  const request = confirmation(reviewed);
+  const runId = singleAppliedRunId(kernel.execute(request));
+  const refused = confirm(competing);
+  assert.ok(refused.state === "rejected" && refused.code === "replan-required");
+  assert.match(refused.message, /reading ID was already used/u);
+  assert.equal(authority.startPlans.get(competing.startPlanId)?.consumedBy, undefined);
+  const replay = kernel.execute(structuredClone(request));
+  assert.equal(replay.state, "already-applied");
+  assert.equal(singleAppliedRunId(replay), runId);
+  const run = authority.runs.get(runId);
+  assert.ok(run);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [run]);
+
+  assert.equal(runCommand("cancel", run).state, "applied");
+  const cancelled = authority.runs.get(runId);
+  assert.ok(cancelled);
+  assert.equal(runCommand("retry", cancelled).state, "applied");
+  const retry = authority.runs.listByWorkflow(descriptor.id).find(candidate => candidate.envelope.retryOf === runId);
+  assert.ok(retry);
+  assert.equal(retry.envelope.itemId, run.envelope.itemId);
+  assert.equal(retry.envelope.attempt, run.envelope.attempt + 1);
+  assert.deepEqual(retry.input.parsed, run.input.parsed);
+});
+
+it("refuses fresh and previously reviewed Starts for a deleted reading", async () => {
+  const { authority, descriptor, plan, confirm, runCommand } = await plannerFixture();
+  const reviewed = plan("none");
+  const competing = plan("none");
+  const runId = singleAppliedRunId(confirm(reviewed));
+  const run = authority.runs.get(runId);
+  assert.ok(run);
+  assert.equal(runCommand("cancel", run).state, "applied");
+  const cancelled = authority.runs.get(runId);
+  assert.ok(cancelled);
+  assert.equal(runCommand("delete", cancelled).state, "applied");
+  assert.equal(authority.deletedRuns.get(runId)?.itemId, run.envelope.itemId);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
+
+  assert.throws(() => plan("none"), { code: "invalid-value", message: /reading ID was already used/u });
+  const refused = confirm(competing);
+  assert.ok(refused.state === "rejected" && refused.code === "replan-required");
+  assert.match(refused.message, /reading ID was already used/u);
+  assert.equal(authority.startPlans.get(competing.startPlanId)?.consumedBy, undefined);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
 });

@@ -87,12 +87,20 @@ function originalInput({ readingId: _readingId, roster, ...input }: CanonicalInp
   return { ...input, roster: roster === null ? null : { ...roster, readAt: null } };
 }
 
-function readingUsed(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, input: CanonicalInput) {
-  const matchKey = workflowPlanning(descriptor).matchKey(input);
-  const items = [descriptor.id, "ocr"].map(workflow => ({ workflow, itemId: deriveItemId(workflow, matchKey) }));
+function readingUsed(repositories: AuthorityRepositories, matchKey: string) {
+  const items = ["standalone-ocr", "ocr"].map(workflow => ({ workflow, itemId: deriveItemId(workflow, matchKey) }));
   return items.some(item => repositories.runs.listByItem(item).length > 0)
     || repositories.deletedRuns.list().some(deleted => items.some(item =>
       item.workflow === deleted.workflow && item.itemId === deleted.itemId));
+}
+
+const USED_READING = "This reading ID was already used for this PDF and form.";
+
+export function standaloneOcrStartReadingRefusal(repositories: AuthorityRepositories, plan: StartPlanRecord): string | undefined {
+  if (plan.workflowId === "standalone-ocr" && plan.rerun === undefined
+    && plan.planned.some(({ matchKey }) => readingUsed(repositories, matchKey))) {
+    return `${USED_READING} Reopen Start to start a fresh reading.`;
+  }
 }
 
 export function assertCompletedStandaloneOcrPlan(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor,
@@ -102,7 +110,7 @@ export function assertCompletedStandaloneOcrPlan(repositories: AuthorityReposito
   if (!next.success || dryRun !== run.envelope.dryRun || (entry.input.protectedBindings?.length ?? 0) > 0
     || !same(originalInput(next.data), originalInput(input))
     || !same(entry.workbookReferences ?? [], run.input.workbookReferences ?? [])) return unavailable();
-  if (next.data.readingId === input.readingId || readingUsed(repositories, descriptor, next.data)) {
-    throw new StandaloneOcrRerunRefusedError("This reading ID was already used for this PDF and form. Reopen Rerun to start a fresh reading.");
+  if (next.data.readingId === input.readingId || readingUsed(repositories, workflowPlanning(descriptor).matchKey(next.data))) {
+    throw new StandaloneOcrRerunRefusedError(`${USED_READING} Reopen Rerun to start a fresh reading.`);
   }
 }
