@@ -160,7 +160,8 @@ it.each(["busy command", "changed custody", "custody changed during Assistant di
     async signOut(prepareBoundary) {
       const commit = await prepareBoundary?.();
       commit?.();
-      revocations++; connected = false;
+      revocations++;
+      connected = false;
       return { state: "signed-out", remoteRevocation: "confirmed" };
     },
   }));
@@ -187,11 +188,15 @@ it.each(["busy command", "changed custody", "custody changed during Assistant di
     const origin = `http://127.0.0.1:${app.port}`;
     const login = await fetch(origin + "/api/v1/profile/state");
     const active = PublicProfileStateSchema.parse(await login.json());
-    assert.equal(login.status, 200, JSON.stringify(active)); assert.equal(active.state, "active");
-    const credential = login.headers.get("x-relay-session"); assert.ok(credential);
+    assert.equal(login.status, 200, JSON.stringify(active));
+    assert.equal(active.state, "active");
+    const credential = login.headers.get("x-relay-session");
+    assert.ok(credential);
     const registry = f.machine.readProfileRegistry();
     assert.equal(registry.activeProfileId, active.profileId);
-    const writer = activeLogWriter(f.path); assert.ok(writer); assert.ok(selected);
+    const writer = activeLogWriter(f.path);
+    assert.ok(writer);
+    assert.ok(selected);
     const close = writer.close.bind(writer);
     const advanceCustody = () => {
       assert.ok(selected);
@@ -232,18 +237,23 @@ it.each(["busy command", "changed custody", "custody changed during Assistant di
       assert.deepEqual(repository.read(), original);
     }
     const denial = PublicProfileStateSchema.parse(await response.json());
-    assert.equal(response.status, 409); assert.equal(denial.state, "refused"); assert.equal(denial.code, "PROFILE_LOGOUT_BLOCKED");
+    assert.equal(response.status, 409);
+    assert.equal(denial.state, "refused");
+    assert.equal(denial.code, "PROFILE_LOGOUT_BLOCKED");
     if (obstruction === "busy command") assert.equal(denial.busyCounts?.commands, 1);
     assert.deepEqual(f.machine.readProfileRegistry(), registry);
     assert.deepEqual({ connected, revocations, intent: intent() },
       { connected: true, revocations: 0, intent: false });
 
     busy = false;
-    await app.stop(); app = undefined;
+    await app.stop();
+    app = undefined;
     app = await start(acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime));
     const reopened = await fetch(`http://127.0.0.1:${app.port}/api/v1/profile/state`);
     const state = PublicProfileStateSchema.parse(await reopened.json());
-    assert.equal(reopened.status, 200); assert.equal(state.state, "active"); assert.equal(state.profileId, active.profileId);
+    assert.equal(reopened.status, 200);
+    assert.equal(state.state, "active");
+    assert.equal(state.profileId, active.profileId);
   } finally {
     busy = false;
     try { await app?.stop(); } finally { await f.close(); }

@@ -56,7 +56,8 @@ async function installation(sharedMachine = true, onboardingDuo?: ReturnType<typ
     },
     async start() {
       app = await composeDashboardApplication({ admission: machine, lifetimeLock: f.lifetime, repoRoot: f.workspace, isolation: rebuildRuntimeIsolation,
-        backendPortOverride: port, frontendPortOverride: 0, clock, ...(onboardingDuo && { onboardingDuo }), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners, shutdownBackup: async () => {},
+        backendPortOverride: port, frontendPortOverride: 0, clock, ...(onboardingDuo && { onboardingDuo }), env: {},
+        preflightRunnerFactory: healthyRuntimePreflightRunners, shutdownBackup: async () => {},
         workerProcess: { spawn() { throw new Error("opening must not spawn a worker"); } } });
       port = app.port;
     },

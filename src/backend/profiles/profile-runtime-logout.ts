@@ -15,11 +15,10 @@ import { buildVersion, RuntimeCustodyUncertainError } from "../storage/maintenan
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
-import type { captureSelectedProfileStorage, Owned } from "./profile-runtime.js";
+import type { Owned, ProfileRuntimeLogout, Resources } from "./profile-runtime.js";
 import type { createProfileSession } from "./profile-session.js";
 
-import { drainForLogout, checkDrainCustody } from "./profile-runtime-drain.js";
-import { closeStorage, createLogoutActivity, type Resources } from "./logout-activity.js";
+import { closeStorage, createLogoutActivity } from "./logout-activity.js";
 
 type ProfileRuntimeLogoutDependencies = Readonly<{
   machine: RuntimeAdmission;
@@ -27,9 +26,9 @@ type ProfileRuntimeLogoutDependencies = Readonly<{
   clock: Clock;
   initializeOwners: (profileId: string, expected: RuntimeAdmission) => Owned;
   createActivity: (entry: Owned, context: NonNullable<Owned["context"]>) => NonNullable<Owned["activity"]>;
-  captureSelectedProfileStorage: typeof captureSelectedProfileStorage;
-  getSession: () => Pick<ReturnType<typeof createProfileSession>, "prepareCurrentStorage" | "closeOnboarding" | "close">;
-  assertCurrent: (token: string) => void;
+  getSession: () => Pick<ReturnType<typeof createProfileSession>, "closeOnboarding" | "close">;
+  drainForLogout: (token: string, boundary?: Parameters<ProfileRuntimeLogout["drainForLogout"]>[1]) => Promise<void>;
+  checkDrainCustody: (entry: Owned, profileId: string, proof: Extract<NonNullable<Owned["logoutDrain"]>, { state: "ready" }>, disconnected: boolean) => void;
 }>;
 
 function logDrainRefusal(stateRoot: string, reason: () => string, clock: Clock): void {
@@ -263,7 +262,7 @@ function prepareLogout(state: ClosureState, profileId: string, admission: Runtim
     || machine.readProfileRegistry().sessionGeneration !== drain.epoch) {
     throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: busyCounts(state, profileId) });
   }
-  checkDrainCustody(entry, profileId, drain, true);
+  state.checkDrainCustody(entry, profileId, drain, true);
   const source = entry.context.database.logout.capturePendingLogoutSource();
   entry.logout = { epoch: drain.epoch, source, custody: drain.custody };
   return { source, intentFailed(error: unknown): never {
@@ -286,7 +285,7 @@ export function createProfileRuntimeLogout(dependencies: ProfileRuntimeLogoutDep
     close: close.bind(null, state),
     busyCounts: counts,
     logoutHeld: (profileId: string): boolean => resources.get(profileId)?.ordinary?.logoutDrain?.state === "busy",
-    drainForLogout: drainForLogout.bind(null, state),
+    drainForLogout: state.drainForLogout,
     prepareLogout: prepareLogout.bind(null, state),
     activity: createLogoutActivity(resources, coldLogouts, counts),
     closeStorage: closeStorage.bind(null, resources),

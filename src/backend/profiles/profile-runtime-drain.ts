@@ -12,9 +12,8 @@ import { AuthorityWriterBusyError } from "../storage/sqlite/authority-errors.js"
 import { RuntimeCustodyUncertainError } from "../storage/maintenance/startup-person-stores.js";
 import { hasUnprovedSourceClosure } from "../storage/source-closure.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
-import type { Resources } from "./logout-activity.js";
 import type { createProfileSession } from "./profile-session.js";
-import type { Owned, captureSelectedProfileStorage, ProfileRuntimeLogout, composeProfileActivity } from "./profile-runtime.js";
+import type { Owned, Resources, captureSelectedProfileStorage, ProfileRuntimeLogout, composeProfileActivity } from "./profile-runtime.js";
 
 type ActivityInput = Parameters<typeof composeProfileActivity>[0];
 type Work = { failures: unknown[]; pending: Promise<void>[]; stopId: string };
@@ -207,7 +206,10 @@ function startDrain(state: DrainDependencies, entry: Owned, profileId: string, i
     }
     await disconnectDrained(machine, entry, profileId, { identity, boundary });
   })().catch((error: unknown) => {
-    if (error instanceof DrainBusyRefusal) { markBusy(entry, { epoch, commandId }, retry?.disconnected ?? false); throw error; }
+    if (error instanceof DrainBusyRefusal) {
+      markBusy(entry, { epoch, commandId }, retry?.disconnected ?? false);
+      throw error;
+    }
     if (!admissionHeld && error instanceof AuthorityWriterBusyError) {
       delete entry.logoutDrain; entry.state = "open";
       throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
