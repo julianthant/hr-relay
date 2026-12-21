@@ -14,9 +14,7 @@ type Applied = Extract<CommandResult, { state: "applied" | "already-applied" }>;
 type Manifest = NonNullable<IntakeSessionWire["manifest"]>;
 type EffectInput = Readonly<{ request: IntakeRequest; before: IntakeSessionWire; next: IntakeSessionWire; reply: Applied; zone: string; changed: boolean }>;
 
-function same(left: unknown, right: unknown): boolean {
-  return canonicalJsonStringify(left) === canonicalJsonStringify(right);
-}
+const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
 
 function keeps(before: IntakeSessionWire, next: IntakeSessionWire, ...fields: readonly (keyof IntakeSessionWire)[]): boolean {
   return fields.every(field => before[field] === next[field]
@@ -25,6 +23,7 @@ function keeps(before: IntakeSessionWire, next: IntakeSessionWire, ...fields: re
 
 const layoutKept = (before: IntakeSessionWire, next: IntakeSessionWire) => keeps(before, next, "sheet", "headerRowIndex");
 const reviewCleared = (next: IntakeSessionWire) => next.state === "mapping" && next.validation.state === "none";
+const isAppliedReply = (reply: CommandResult): reply is Applied => reply.state === "applied" || reply.state === "already-applied";
 
 function commandChanged(request: IntakeRequest, before: IntakeSessionWire): boolean {
   switch (request.type) {
@@ -187,7 +186,8 @@ async function earlierReceiptMatches(client: DashboardClient, input: EffectInput
 
 type VerifyBasis = Readonly<{ before: IntakeSessionWire; zone: string; receipt?: IntakeReceipt | undefined }>;
 export async function verifyIntakeCommand(client: DashboardClient, { before, zone, receipt }: VerifyBasis, request: IntakeRequest, reply: CommandResult): Promise<CommandReadbackVerification> {
-  if (reply.state !== "applied" && reply.state !== "already-applied") return { state: "mismatch", evidence: reply };
+  if (!isAppliedReply(reply) || (request.type === "enqueue-intake-manifest"
+    && (request.payload.reviewBinding === undefined || request.payload.reviewBinding !== before.reviewBinding))) return { state: "mismatch", evidence: reply };
   const next = IntakeSessionWireSchema.parse(await client.intakeSession(request.target.intakeSessionId));
   const evidence = { session: next, reply };
   if (!identityHolds(request, before, next, reply) || !snapshotBindingsResolve(next)) return { state: "mismatch", evidence };
