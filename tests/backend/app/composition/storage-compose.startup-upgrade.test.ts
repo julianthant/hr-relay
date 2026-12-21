@@ -23,13 +23,23 @@ vi.mock("../../../../src/backend/storage/maintenance/upgrade.js", { spy: true })
 
 it.each([false, true])("checks every registered ready person before any upgrade (invalid peer: %s)", async invalidPeer => {
   const workspace = mkdtempSync(join(tmpdir(), "startup-upgrade-orchestration-")), lifetime = await RuntimeLifetimeLock.acquire(0);
-  mkdirSync(join(workspace, ".tracker", "control"), { recursive: true }); writeFileSync(join(workspace, ".tracker", "control", "installation.json"), "mock control");
+  mkdirSync(join(workspace, ".tracker", "control"), { recursive: true });
+  writeFileSync(join(workspace, ".tracker", "control", "installation.json"), "mock control");
   const first = randomUUID(), second = randomUUID(), pending = randomUUID(), events: string[] = [];
   let upgraded = false;
   const browserGate = Promise.withResolvers<void>(), browserEntered = Promise.withResolvers<void>();
   let browserUpgradeCompleted = false;
-  const browserUpgrade = vi.fn(async () => { browserUpgradeCompleted = false; browserEntered.resolve(); await browserGate.promise; browserUpgradeCompleted = true; return "current"; });
-  const release = vi.fn(() => { assert.equal(browserUpgradeCompleted, true); events.push("release"); });
+  const browserUpgrade = vi.fn(async () => {
+    browserUpgradeCompleted = false;
+    browserEntered.resolve();
+    await browserGate.promise;
+    browserUpgradeCompleted = true;
+    return "current";
+  });
+  const release = vi.fn(() => {
+    assert.equal(browserUpgradeCompleted, true);
+    events.push("release");
+  });
   const owner = { stopped: { upgradeBrowserRoots: browserUpgrade }, machine: { requiresFlatStoreMigration: () => false, readStartupProfileIds: () => [first, second] }, release };
   // @ts-expect-error This pure orchestration test replaces the native admission boundary.
   const acquire = vi.spyOn(RuntimeAdmission.issue, "convertStoppedMachineControl").mockResolvedValue(owner);
@@ -43,7 +53,8 @@ it.each([false, true])("checks every registered ready person before any upgrade 
   });
   const upgrade = vi.spyOn(upgrades, "upgradeProfileAtStartup").mockImplementation(async (_browser, _machine, id) => {
     assert.equal(browserUpgradeCompleted, true);
-    events.push(`upgrade:${id}`); assert.equal(id, first);
+    events.push(`upgrade:${id}`);
+    assert.equal(id, first);
     assert.deepEqual(events.slice(0, 3), [`inspect:${first}`, `inspect:${second}`, "release"]);
     upgraded = true;
     return { state: "upgraded", fromSchemaVersion: 8, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" };
@@ -51,24 +62,38 @@ it.each([false, true])("checks every registered ready person before any upgrade 
   const witness = vi.mocked(inspectStartupStore).mockClear();
   const pendingUpgrade = upgradeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
   try {
-    await Promise.race([browserEntered.promise, pendingUpgrade.then(() => { throw new Error("startup returned before browser maintenance"); })]);
+    await Promise.race([browserEntered.promise, pendingUpgrade.then(() => {
+      throw new Error("startup returned before browser maintenance");
+    })]);
     assert.deepEqual(acquire.mock.calls, [[workspace, lifetime, { convertPredecessor: true, repairAtStartup: undefined }]]);
-    assert.equal(browserUpgrade.mock.calls.length, 1); assert.deepEqual(events, []);
-    assert.equal(browserUpgradeCompleted, false); assert.equal(upgrade.mock.calls.length, 0);
+    assert.equal(browserUpgrade.mock.calls.length, 1);
+    assert.deepEqual(events, []);
+    assert.equal(browserUpgradeCompleted, false);
+    assert.equal(upgrade.mock.calls.length, 0);
     browserGate.resolve();
     if (invalidPeer) {
       await pendingUpgrade;
-      assert.equal(upgrade.mock.calls.length, 1); assert.equal(release.mock.calls.length, 3);
+      assert.equal(upgrade.mock.calls.length, 1);
+      assert.equal(release.mock.calls.length, 3);
     } else {
       await pendingUpgrade;
-      assert.equal(upgrade.mock.calls.length, 1); assert.equal(release.mock.calls.length, 3);
+      assert.equal(upgrade.mock.calls.length, 1);
+      assert.equal(release.mock.calls.length, 3);
       const before = upgrade.mock.calls.length;
       await upgradeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
       assert.equal(upgrade.mock.calls.length, before);
     }
     assert.deepEqual(witness.mock.calls.map(([, id]) => id), invalidPeer ? [first] : [first, second, second]);
     assert.equal(browserUpgrade.mock.calls.length, acquire.mock.calls.length);
-  } finally { browserGate.resolve(); await Promise.allSettled([pendingUpgrade]); upgrade.mockRestore(); inspect.mockRestore(); acquire.mockRestore(); await lifetime.close(); rmSync(workspace, { recursive: true }); }
+  } finally {
+    browserGate.resolve();
+    await Promise.allSettled([pendingUpgrade]);
+    upgrade.mockRestore();
+    inspect.mockRestore();
+    acquire.mockRestore();
+    await lifetime.close();
+    rmSync(workspace, { recursive: true });
+  }
 });
 
 
@@ -79,7 +104,13 @@ it("refuses a fabricated logout conversion before any publication", () => {
 
 function sqliteFailure(): Error {
   const database = new DatabaseSync(":memory:");
-  try { database.exec("SELECT * FROM private_canary"); } catch (error) { if (error instanceof Error) return error; } finally { database.close(); }
+  try {
+    database.exec("SELECT * FROM private_canary");
+  } catch (error) {
+    if (error instanceof Error) return error;
+  } finally {
+    database.close();
+  }
   throw new Error("sqlite-failure-expected");
 }
 
@@ -87,7 +118,8 @@ it.each(["profile-startup-inspection", "profile-startup-upgrade", "profile-start
   for (const [failure, cause] of [[sqliteFailure(), { message: "Error", code: "ERR_SQLITE_ERROR", reason: "sqlite-errcode-1" }],
     [new Error("Private Canary 123-45-6789"), { message: "Error", code: "INTERNAL_FAILURE", reason: "cause-unavailable" }]] as const) {
     const workspace = mkdtempSync(join(tmpdir(), "startup-upgrade-refusal-log-")), lifetime = await RuntimeLifetimeLock.acquire(0), id = randomUUID();
-    mkdirSync(join(workspace, ".tracker", "control"), { recursive: true }); writeFileSync(join(workspace, ".tracker", "control", "installation.json"), "mock control");
+    mkdirSync(join(workspace, ".tracker", "control"), { recursive: true });
+    writeFileSync(join(workspace, ".tracker", "control", "installation.json"), "mock control");
     let inspections = 0;
     const owner = { stopped: { upgradeBrowserRoots: async () => "current" }, machine: { requiresFlatStoreMigration: () => false, readStartupProfileIds: () => [id] }, release: () => undefined };
     // @ts-expect-error This pure orchestration test replaces the native admission boundary.
@@ -112,6 +144,12 @@ it.each(["profile-startup-inspection", "profile-startup-upgrade", "profile-start
         { area, ...cause },
       ]);
       assert.doesNotMatch(JSON.stringify(log.records), /canary|123-45-6789/iu);
-    } finally { upgrade.mockRestore(); inspect.mockRestore(); acquire.mockRestore(); await lifetime.close(); rmSync(workspace, { recursive: true }); }
+    } finally {
+      upgrade.mockRestore();
+      inspect.mockRestore();
+      acquire.mockRestore();
+      await lifetime.close();
+      rmSync(workspace, { recursive: true });
+    }
   }
 });
