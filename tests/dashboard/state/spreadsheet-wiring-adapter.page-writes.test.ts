@@ -64,15 +64,30 @@ describe('spreadsheet page writes', () => {
     assert.deepEqual(await importWorkbook(adapter, otherImportId, second, []), { state: 'added', name: 'B.xlsx', rowsWithoutEid: 0 });
     assert.deepEqual(client.workbookImport.mock.calls, [[{ importId, workbook: first, tags: [] }], [{ importId: otherImportId, workbook: second, tags: [] }]]);
   });
-  it('refuses "Use for all" on a 4xx, leaves a lost reply uncertain, and does not trust a copy whose draft changed meanwhile', async () => {
+  it('releases a definitively rejected copy and requires exact readback for a later copy', async () => {
     const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
+    const worksheet = book().sheets[0].id;
     client.workbookCopyMapping.mockRejectedValueOnce(new DashboardClientError({ kind: 'http', status: 409, code: 'WORKBOOK_VERSION_CONFLICT', message: 'Conflict' }));
-    assert.equal((await adapter.copyMapping('saved', 'sheet')).state, 'refused');
-    client.workbookCopyMapping.mockRejectedValueOnce(new Error('lost'));
-    assert.equal((await adapter.copyMapping('saved', 'sheet')).state, 'uncertain');
-    client.workbookCopyMapping.mockImplementationOnce(async () => { adapter.change('saved', adapter.draft('saved')!.document, true); return saved(4); });
-    assert.deepEqual(await adapter.copyMapping('saved', 'sheet'), { state: 'uncertain', message: 'The columns changed while they were copied. Open the spreadsheet again.' });
-    assert.equal((await adapter.copyMapping('saved', 'sheet')).state, 'refused', 'the changed draft waits for its save');
+    assert.equal((await adapter.copyMapping('saved', worksheet)).state, 'refused');
+    assert.equal(adapter.draft('saved')?.phase, 'saved');
+    assert.deepEqual(client.workbookOpen.mock.calls, [['saved']]);
+    client.workbookCopyMapping.mockImplementationOnce(async () => {
+      adapter.change('saved', { ...book(), name: 'Later.xlsx' }, true);
+      return saved(4);
+    });
+    client.workbookOpen.mockResolvedValueOnce(saved(4, { ...book(), name: 'Different.xlsx' }));
+    assert.equal((await adapter.copyMapping('saved', worksheet)).state, 'uncertain');
+    const held = adapter.draft('saved');
+    assert.equal(held?.phase, 'unconfirmed');
+    assert.equal(held.document.name, 'Later.xlsx');
+    assert.equal((await adapter.copyMapping('saved', worksheet)).state, 'refused');
+    client.workbookOpen.mockResolvedValueOnce(saved(4));
+    assert.equal((await adapter.save('saved', held.document)).state, 'uncertain');
+    assert.equal(adapter.draft('saved')?.phase, 'edited');
+    assert.equal(adapter.draft('saved')?.document, held.document);
+    assert.equal(adapter.draft('saved')?.opened?.version, 4);
+    assert.deepEqual(client.workbookCopyMapping.mock.calls, [['saved', 3, worksheet], ['saved', 3, worksheet]]);
+    assert.deepEqual(client.workbookSave.mock.calls, []);
   });
   it('confirms column setup after a lost save reply and reopens the repaired worksheet', async () => {
     const { client, adapter } = setup();
@@ -346,12 +361,27 @@ it('blocks a queued worksheet copy when spreadsheet access becomes read-only', a
   client.workbookCopyMapping.mockReturnValueOnce(pending.promise);
   let writable = true;
   const canEdit = () => writable;
-  const first = copyMapping(adapter, 'saved', 'sheet', canEdit);
+  const worksheet = book().sheets[0].id;
+  const first = copyMapping(adapter, 'saved', worksheet, canEdit);
   await vi.waitFor(() => assert.equal(client.workbookCopyMapping.mock.calls.length, 1));
-  const queued = copyMapping(adapter, 'saved', 'sheet', canEdit);
+  const queued = copyMapping(adapter, 'saved', worksheet, canEdit);
   writable = false;
+  client.workbookOpen.mockResolvedValueOnce(saved(4));
   pending.resolve(saved(4));
   assert.equal((await first).state, 'confirmed');
   assert.equal((await queued).state, 'refused');
   assert.equal(client.workbookCopyMapping.mock.calls.length, 1);
+});
+
+it('blocks a repeated copy queued against the same rendered draft after the first copy confirms', async () => {
+  const { client, adapter } = setup();
+  await adapter.open('saved');
+  client.workbookOpen.mockResolvedValueOnce(saved(4));
+  client.workbookCopyMapping.mockResolvedValueOnce(saved(4)).mockResolvedValueOnce(saved(5));
+  const worksheet = book().sheets[0].id;
+  const first = copyMapping(adapter, 'saved', worksheet, () => true);
+  const duplicate = copyMapping(adapter, 'saved', worksheet, () => true);
+  assert.equal((await first).state, 'confirmed');
+  assert.equal((await duplicate).state, 'refused');
+  assert.deepEqual(client.workbookCopyMapping.mock.calls, [['saved', 3, worksheet]]);
 });

@@ -1,4 +1,5 @@
 import { FailureNotice, PageHeading, SearchInput } from '../../../ds/ui.js';
+import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
 import { mappingSetup, useOpenSheetActions, useSheetCatalog, useSheetImport, useSheetToasts } from './sheets-v2-library-model.js';
 import { useLibraryActions } from './sheets-v2-library-actions.js';
@@ -11,11 +12,11 @@ import { useSheetView } from './sheets-v2-focus-model.js';
 import { useSheetFilter } from './sheets-v2-filter-model.js';
 import '../spreadsheet-library.css';
 
-function columnSavePresentation(saveUnconfirmed: boolean, readOnly: boolean, onReload: () => void) {
-  if (!saveUnconfirmed) return { readOnly, notice: null };
+function columnSavePresentation(phase: SpreadsheetDraft['phase'] | undefined, readOnly: boolean, onReload: () => void) {
+  if (phase !== 'unconfirmed') return { readOnly, notice: phase === 'edited' ? <FailureNotice className="mb-3" sentence="There are unsaved column changes." /> : null };
   return {
     readOnly: true,
-    notice: <div data-column-save><FailureNotice className="mb-3" sentence="The column save is unconfirmed. Back keeps it pending. Reload checks whether the saved version can safely replace local edits." action={readOnly ? undefined : {
+    notice: <div data-column-save><FailureNotice className="mb-3" sentence="The column save is unconfirmed. Back keeps it pending. Reload checks the saved version and keeps later edits." action={readOnly ? undefined : {
       label: 'Reload saved columns', onClick: onReload,
     }} /></div>,
   };
@@ -33,7 +34,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const setup = mappingSetup(wiring, repair);
   const bank = tagFilter.groups.tags;
   const readOnly = access.notice !== undefined;
-  const columnSave = columnSavePresentation(draft?.phase === 'unconfirmed', readOnly, () => {
+  const columnSave = columnSavePresentation(draft?.phase, readOnly, () => {
     focus.hold();
     reloadMapping();
   });

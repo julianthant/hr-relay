@@ -1,11 +1,13 @@
 import { ERROR_CATALOG } from '../../models/failures/error-catalog.js';
 import type { SavedWorkbook } from '../../models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
+import { copyColumnMapping } from '../../rules/spreadsheets/column-mapping.js';
 import { DashboardClientError } from '../client/errors.js';
 import { WorkbookSaveRequestError } from '../client/queries/workbook-library-queries.js';
 import { spreadsheetSaveMatches, type SpreadsheetSaveResult } from '../surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { refreshCatalog } from './spreadsheet-catalog.js';
-import { isDraftRefusal, type SpreadsheetDraft } from './spreadsheet-draft.js';
+import { hasLaterEdits, isDraftRefusal, type SpreadsheetDraft } from './spreadsheet-draft.js';
+import type { LibraryChangeResult } from './spreadsheet-changes.js';
 import { listFiles } from './spreadsheet-files.js';
 import { draftKey, errorMessage, moveDraft, publishLibrary, refusedRequest, showDraft, stepDraft, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
@@ -26,8 +28,11 @@ const definitiveSaveRefusals = new Set([
 ]);
 
 async function writeDraft({ client }: SpreadsheetLibrary, intent: SaveIntent): Promise<WriteOutcome> {
+  const { libraryId, expectedVersion, worksheetId, draft } = intent;
   try {
-    const opened = intent.libraryId ? await client.workbookSave(intent.libraryId, intent.expectedVersion, intent.draft) : await client.workbookCreate(intent.draft);
+    if (!libraryId) return { kind: 'written', opened: await client.workbookCreate(draft) };
+    const opened = worksheetId === undefined ? await client.workbookSave(libraryId, expectedVersion, draft)
+      : await client.workbookCopyMapping(libraryId, expectedVersion, worksheetId);
     return { kind: 'written', opened };
   } catch (error) { return { kind: 'failed', error }; }
 }
@@ -47,6 +52,10 @@ function saveFailure(intent: SaveIntent, authority: object, error: unknown): Spr
 function savingDraft(library: SpreadsheetLibrary, key: string, intent: SaveIntent) {
   const current = library.drafts.get(key);
   return current?.phase === 'saving' && current.intent === intent ? current : undefined;
+}
+
+function canRefreshCatalog(library: SpreadsheetLibrary): boolean {
+  return library.catalogRead !== undefined || !library.snapshot.catalogLoading;
 }
 
 async function readBackSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, { libraryId, authority }: { libraryId: string; authority: object }): Promise<SpreadsheetSaveResult> {
@@ -69,13 +78,13 @@ async function readBackSave(library: SpreadsheetLibrary, key: string, intent: Sa
     moveDraft(library, key, { type: 'readback-mismatch' });
     return { state: 'uncertain', reason: 'The library readback does not match the saved draft.' };
   }
-  const confirmed = stepDraft(library, key, { type: 'confirmed', opened, refreshes: library.catalogRead !== undefined || !library.snapshot.catalogLoading });
+  const confirmed = stepDraft(library, key, { type: 'confirmed', opened, refreshes: canRefreshCatalog(library) });
   library.aliases.set(libraryId, key);
   showDraft(library, key, confirmed);
   return confirmed.phase === 'edited' ? { state: 'uncertain', reason: 'The original save was confirmed. The current draft still has unsaved changes.' } : saveReceipt(opened);
 }
 
-export type ReconcileSaveResult = { state: 'confirmed' | 'reloaded'; version: number } | { state: 'uncertain'; reason: string };
+export type ReconcileSaveResult = { state: 'confirmed' | 'reloaded' | 'draft-retained'; version: number } | { state: 'uncertain'; reason: string };
 
 async function readSaveReload(library: SpreadsheetLibrary, previous: SavedWorkbook, intent: SaveIntent, authority: object) {
   const { libraryId } = previous;
@@ -104,9 +113,17 @@ export async function reconcileSave(library: SpreadsheetLibrary, id: string, can
   const { opened, safe } = read;
   if (!safe) return { state: 'uncertain', reason: 'The earlier column save is still unconfirmed. Reload the saved columns again to check it.' };
   const state = confirmsSave(draft.intent, libraryId, opened) ? 'confirmed' : 'reloaded';
-  showDraft(library, key, stepDraft(library, key, { type: 'reconciled', opened }));
-  if (library.catalogRead !== undefined || !library.snapshot.catalogLoading) await refreshCatalog(library);
-  return { state, version: opened.version };
+  if (state === 'reloaded' && hasLaterEdits(draft)) {
+    return { state: 'uncertain', reason: 'The library version does not match the earlier save. Your later column changes are still pending.' };
+  }
+  const reconciled = stepDraft(library, key, { type: 'reconciled', opened });
+  showDraft(library, key, reconciled);
+  if (canRefreshCatalog(library)) await refreshCatalog(library);
+  return { state: reconciled.dirty ? 'draft-retained' : state, version: opened.version };
+}
+
+function saveLibraryId(intent: SaveIntent, written: WriteOutcome | undefined): string | undefined {
+  return intent.libraryId ?? (written?.kind === 'written' ? written.opened.libraryId : undefined);
 }
 
 async function executeSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, recovering: boolean): Promise<SpreadsheetSaveResult> {
@@ -125,7 +142,7 @@ async function executeSave(library: SpreadsheetLibrary, key: string, intent: Sav
       return refusal;
     }
   }
-  const libraryId = written?.kind === 'written' ? written.opened.libraryId : intent.libraryId;
+  const libraryId = saveLibraryId(intent, written);
   if (!libraryId) {
     await listFiles(library);
     if (!savingDraft(library, key, intent)) return { state: 'uncertain', reason: changedIntent };
@@ -152,11 +169,11 @@ async function settleSave(library: SpreadsheetLibrary, key: string, saving: Prom
   }
 }
 
-export async function saveFile(library: SpreadsheetLibrary, id: string, document: EditableWorkbook): Promise<SpreadsheetSaveResult> {
+export async function saveFile(library: SpreadsheetLibrary, id: string, document: EditableWorkbook, worksheetId?: string): Promise<SpreadsheetSaveResult> {
   const key = draftKey(library, id), draft = library.drafts.get(key);
   if (!draft) return { state: 'refused', reason: 'Open a workbook before saving.' };
   const started = Promise.withResolvers<SpreadsheetSaveResult>();
-  const next = moveDraft(library, key, { type: 'save-started', document, saving: started.promise, readReady: library.readReady,
+  const next = moveDraft(library, key, { type: 'save-started', document, worksheetId, saving: started.promise, readReady: library.readReady,
     libraryPending: library.libraryIntents.has(draft.opened?.libraryId ?? id) });
   if (isDraftRefusal(next)) return { state: 'refused', reason: next.refusal === 'library-pending' ? 'Check the pending library change before saving this spreadsheet.' : ERROR_CATALOG.DASHBOARD_READ_FAILED.text };
   if (next?.phase !== 'saving' && next?.phase !== 'settling') throw new Error('SPREADSHEET_DRAFT_UNAVAILABLE');
@@ -164,4 +181,15 @@ export async function saveFile(library: SpreadsheetLibrary, id: string, document
   started.resolve(executeSave(library, key, next.intent, draft.phase === 'unconfirmed'));
   publishLibrary(library);
   return settleSave(library, key, next.saving);
+}
+
+export async function copyMapping(library: SpreadsheetLibrary, id: string, worksheetId: string): Promise<LibraryChangeResult> {
+  const draft = library.drafts.get(draftKey(library, id));
+  if (draft?.phase !== 'saved') return { state: 'refused', message: 'Wait for the column changes to save.' };
+  if (!draft.document.sheets.some(sheet => sheet.id === worksheetId && sheet.columnBindings)) {
+    return { state: 'refused', message: ERROR_CATALOG.WORKBOOK_INVALID.text };
+  }
+  const result = await saveFile(library, id, copyColumnMapping(draft.document, worksheetId), worksheetId);
+  return result.state === 'confirmed' ? { state: 'confirmed' }
+    : { state: result.state === 'uncertain' ? 'uncertain' : 'refused', message: result.reason };
 }

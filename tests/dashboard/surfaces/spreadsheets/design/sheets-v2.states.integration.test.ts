@@ -13,7 +13,7 @@ import { disposeHttpRouteHarness, harness } from '../../../../support/helpers/ba
 
 const wiring = vi.hoisted(() => ({ live: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>,
   catalog: [] as unknown[], loading: false, error: undefined as string | undefined, pending: [] as string[],
-  draft: undefined as { document: EditableWorkbook; opened?: { workbook: EditableWorkbook } } | undefined,
+  draft: undefined as { document: EditableWorkbook; opened?: { workbook: EditableWorkbook }; phase?: 'saved' } | undefined,
   compatibility: undefined as unknown, read: (): Promise<EditableWorkbook> => new Promise<never>(() => {}) }));
 const LINK = 'https://relay-audit-fixture-six-1.sharepoint.com/sites/hr/roster.xlsx';
 const make = (libraryId: string, name: string, options: { pinned?: boolean; linked?: boolean } = {}) => WorkbookLibraryEntrySchema.parse({ libraryId, version: 2, name, updatedAt: '2026-11-02T00:00:00Z', rowCount: 1,
@@ -560,7 +560,8 @@ it.each([{ catalogRefreshing: true }, { catalogError: 'down' }])('copies an inst
   wiring.adapter.copyMapping = vi.fn(async () => ({ state: 'confirmed' }));
   const sheet = (id: string) => ({ id, name: id, width: 1, hidden: [], headerRow: 1, rows: [{ id: `${id}-h`, cells: [{ value: 'Email' }] }],
     columnBindings: [{ id: `${id}-email`, sourceColumn: 0, sourceHeader: 'Email', fieldId: 'email', basis: 'manual' as const }] });
-  wiring.draft = { document: { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [sheet('a'), sheet('b')] } };
+  wiring.draft = { phase: 'saved', document: { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [sheet('a'), sheet('b')] } };
+  wiring.adapter.draft = vi.fn(() => wiring.draft);
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   await click(button('Use for all 2 worksheets'));

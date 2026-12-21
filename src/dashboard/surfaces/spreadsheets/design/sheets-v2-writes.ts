@@ -63,7 +63,9 @@ export function editMapping(
 ): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
   if (!canEdit()) return Promise.resolve({ latest: true });
   const draft = adapter.draft(id);
-  if (draft?.phase === 'unconfirmed') return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'The earlier column save is still unconfirmed.' } });
+  if (draft?.phase === 'unconfirmed' || draft?.intent?.worksheetId !== undefined) {
+    return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Wait for the pending column change.' } });
+  }
   const writes = writesOf(adapter), current = draft?.document;
   const sheet = current?.sheets.find(candidate => candidate.id === worksheet);
   if (!current || !sheet) return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Open the worksheet before mapping its columns.' } });
@@ -83,7 +85,7 @@ export function editMapping(
       if (!canEdit() || !latest || !draftHasUnsavedWork(latest)) break;
       result = await adapter.save(id, latest.document);
       const after = adapter.draft(id);
-      if (result.state !== 'uncertain' || after?.phase !== 'edited') break;
+      if (latest.phase === 'unconfirmed' || result.state !== 'uncertain' || after?.phase !== 'edited') break;
     }
     return { result, latest: mine === writes.edits };
   });
@@ -91,7 +93,12 @@ export function editMapping(
   return turn;
 }
 
-export async function closeDraft(adapter: Adapter, id: string, discard: boolean, { current = () => true, retainUnconfirmed = false } = {}): Promise<boolean> {
+export async function closeDraft(
+  adapter: Adapter,
+  id: string,
+  discard: boolean,
+  { current = () => true, retainUnconfirmed = false }: { current?: () => boolean; retainUnconfirmed?: boolean } = {},
+): Promise<boolean> {
   if (!retainUnconfirmed || adapter.draft(id)?.phase !== 'unconfirmed') await writesOf(adapter).queue;
   if (!current()) return false;
   const draft = adapter.draft(id);
@@ -109,7 +116,9 @@ export function reloadSavedMapping(adapter: Adapter, id: string, canEdit: () => 
 }
 
 export function copyMapping(adapter: Adapter, id: string, worksheet: string, canEdit: () => boolean): Promise<LibraryChangeResult> {
-  const writes = writesOf(adapter), turn = writes.queue.then(() => canEdit() ? adapter.copyMapping(id, worksheet) : changesUnavailable);
+  const writes = writesOf(adapter), draft = adapter.draft(id);
+  const turn = writes.queue.then(() => canEdit() && draft?.phase === 'saved' && adapter.draft(id) === draft
+    ? adapter.copyMapping(id, worksheet) : changesUnavailable);
   writes.queue = turn;
   return turn;
 }

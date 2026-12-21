@@ -340,11 +340,14 @@ The workbook catalogue serves rename, pin, tags, source and type changes, Sync, 
 Catalogue actions check both the catalogue and content revisions. The immutable action record
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 
-Mapping Save checks the expected content version. For an unconfirmed Save, Reload saved columns
+Mapping Save and Use for all worksheets check the expected content version and share a held intent.
+For an unconfirmed write, Reload saved columns
 reads the workbook and checks its library ID and creation timestamp. The expected next version
 with an exact pending-content match confirms the save. A version above the original expected
-version prevents the earlier save from applying there and lets later edits use the reopened
-version. Relay accepts the read only while the draft, write access, and read authority still apply.
+version prevents the earlier save from applying there. Exact confirmation of an earlier write
+retains subsequent draft edits as unsaved against the confirmed version. If the newly read
+content differs from the earlier write and later edits are pending, Relay keeps the draft held.
+Relay accepts the read only while the draft, write access, and read authority still apply.
 
 At the original version, Reload requires the Save's HTTP 500 `WORKBOOK_STORAGE_FAILED` response
 under the current read authority. It then uses `GET /api/v1/workbooks/:libraryId?saveState=1`,

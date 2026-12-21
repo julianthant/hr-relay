@@ -70,9 +70,13 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   }
 }
 
-export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, readOnly = false, repair, readOnlyReason, mappingUnavailable, draft }: {
+function copyControl(document: EditableWorkbook, worksheetId: string, onCopy: (worksheet: string) => void, draft: SpreadsheetDraft | undefined) {
+  return { count: sameHeaderWorksheets(document, worksheetId).length, busy: draft !== undefined && draft.phase !== 'saved', onCopy: () => onCopy(worksheetId) };
+}
+
+export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair, readOnlyReason, mappingUnavailable, draft }: {
   document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void;
-  copying?: boolean; readOnly?: boolean; repair?: { missing: ReadonlySet<string>; onRepair: (worksheet: string) => void }; readOnlyReason?: string;
+  readOnly?: boolean; repair?: { missing: ReadonlySet<string>; onRepair: (worksheet: string) => void }; readOnlyReason?: string;
   mappingUnavailable?: { reason: string; catalogReadFailed?: boolean }; draft?: SpreadsheetDraft;
 }) {
   const [tab, setTab] = useState(document.sheets[0].id);
@@ -92,14 +96,15 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false,
     return { original, competing };
   }, [worksheet]);
   const mapping = mappingOf(worksheet, fields);
-  const needsRepair = !readOnly && repair?.missing.has(worksheet.id);
+  const canMap = !readOnly && intent?.worksheetId === undefined;
+  const needsRepair = canMap && repair?.missing.has(worksheet.id);
   const catalogReadFailed = mappingUnavailable?.catalogReadFailed;
   const notice = readOnlyReason ? { reason: readOnlyReason } : needsRepair && !catalogReadFailed
     ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
   return <MappingGrid saved={draft !== undefined} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
-    onMap={readOnly ? undefined : patch => onMap(worksheet.id, patch)}
-    copy={readOnly || catalogReadFailed ? undefined : { count: sameHeaderWorksheets(document, worksheet.id).length, busy: copying, onCopy: () => onCopy(worksheet.id) }}
+    onMap={canMap ? patch => onMap(worksheet.id, patch) : undefined}
+    copy={readOnly || catalogReadFailed ? undefined : copyControl(document, worksheet.id, onCopy, draft)}
     worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, item === worksheet ? mapping : mappingOf(item, fields)) })), current: worksheet.name,
       onSelect: name => setTab(document.sheets.find(item => item.name === name)!.id) }} />;
 }

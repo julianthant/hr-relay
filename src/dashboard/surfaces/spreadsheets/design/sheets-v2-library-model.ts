@@ -154,7 +154,6 @@ function mappingUnavailable({ catalogReadFailed, catalogLoading, catalogRefreshi
 export function useOpenSheetActions(adapter: Adapter, openId: string | null, { setOpenId, access: { canEdit } }: SheetNavigation, toasts: SheetToasts) {
   const { added, failed } = toasts;
   const { back, resetBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
-  const [copying, setCopying] = useState(false);
   const selected = useRef(openId);
   selected.current = openId;
   const onMap = (worksheet: string, patch: Record<string, string | null> | null) => {
@@ -169,11 +168,9 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
   };
   const onCopy = (worksheet: string) => {
     if (!canEdit() || !openId) return;
-    setCopying(true);
     void copyMapping(adapter, openId, worksheet, canEdit).then(result => {
-      setCopying(false);
       if (result.state === 'confirmed') added('Columns copied');
-      else failed("Couldn't copy the columns", result.message);
+      else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed("Couldn't copy the columns", result.message);
     });
   };
   const reloadMapping = () => {
@@ -184,11 +181,12 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
     void reloadSavedMapping(adapter, openId, current).then(result => {
       if (!result || !current()) return;
       if (result.state === 'uncertain') failed('Column save unconfirmed', result.reason, receipt);
+      else if (result.state === 'draft-retained') failed('Earlier column save confirmed', 'Your later column changes are still unsaved.', receipt);
       else if (result.state === 'confirmed') added('Column save confirmed', undefined, receipt);
       else added(`Opened library version ${result.version}`, 'The earlier save remains unconfirmed.', receipt);
     });
   };
-  return { back, mapping: { copying, onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null), reloadMapping };
+  return { back, mapping: { onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null), reloadMapping };
 }
 
 export function mappingSetup(wiring: Wiring, onRepair: (worksheet: string) => void) {

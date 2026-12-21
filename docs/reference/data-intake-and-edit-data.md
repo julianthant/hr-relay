@@ -478,8 +478,9 @@ suggestions for the same field stay unmapped until reviewed. The sync status rec
 download. Existing worksheets with missing bindings stay readable. Setting up column mapping saves
 unmapped bindings for the selected worksheet through the normal version check and readback.
 The repair keeps the stored header and source rows and preserves existing mappings on other
-worksheets. Reload saved columns reconciles an unconfirmed setup by reading the saved workbook
-against the held save intent. If the read confirms the intent, Relay reports the save as confirmed.
+worksheets. Reload saved columns reconciles an unconfirmed setup, mapping edit or mapping copy
+by reading the saved workbook against the held save intent. If the read confirms the intent,
+Relay confirms the earlier save and keeps any later edits visible as unsaved.
 A newer content revision prevents the earlier save from applying at its original revision. At the
 same revision, Relay releases the draft only when a definitive response ended the save request and
 one read snapshot verifies the revision and an empty workbook operation queue. A lost or unreadable

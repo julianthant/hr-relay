@@ -429,7 +429,7 @@ declare its delegation edge to resolve a child.
 `sheets-v2-library-model.ts` handles SharePoint link submission, and `sheets-v2-writes.ts` holds local
 import requests for replay. The spreadsheet wiring adapter sends both through the typed client to
 `POST /api/v1/workbooks/import`. For saved worksheets, `sheets-v2-writes.ts` queues column setup and
-mapping edits, and `spreadsheet-save.ts` owns versioned saves and readback reconciliation.
+mapping edits and copies, and `spreadsheet-save.ts` owns their versioned writes and readback reconciliation.
 
 In `src/dashboard/surfaces/spreadsheets/design/`, `sheets-v2-access-model.ts` admits library edits
 using dashboard access, `sheets-v2-library-actions.ts` sends pin, tag and menu changes only while the

@@ -70,10 +70,10 @@ export function workbook(libraryId: string, value: string) {
   return { name: libraryId, libraryId, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: "People",
     width: 2, hidden: [], rows: [{ id: "header", cells: [{ value: "Code" }, { value: "Status" }] }, { id: "row", cells: [{ value }, { value: null }] }],
     columnBindings: [
-      { id: "code", sourceColumn: 0, sourceHeader: "Code", fieldId: "roster.code", basis: "header" as const },
-      { id: "status", sourceColumn: 1, sourceHeader: "Status", fieldId: "roster.status", basis: "header" as const },
+      { id: "code", sourceColumn: 0, sourceHeader: "Code", fieldId: "roster.code", basis: "header" },
+      { id: "status", sourceColumn: 1, sourceHeader: "Status", fieldId: "roster.status", basis: "header" },
     ],
-  }, { id: "second", name: "Other", width: 1, hidden: [], rows: [{ id: "header", cells: [{ value: "Other" }] }] }] };
+  }, { id: "second", name: "Other", width: 1, hidden: [], rows: [{ id: "header", cells: [{ value: "Other" }] }] }] } satisfies EditableWorkbookWire;
 }
 
 export function seedSpreadsheet(database: DatabaseSync, libraryId: string, selected: number) {
@@ -100,7 +100,7 @@ export function seedSettledOmission(database: DatabaseSync, libraryId: string) {
   const original = workbook(libraryId, "synthetic-key"), [sheet] = original.sheets;
   const { columnBindings, ...download } = sheet;
   if (!columnBindings) throw new Error("Expected fixture bindings");
-  const output = { id: "result", sourceColumn: 1, sourceHeader: "123", fieldId: "roster.result", basis: "header" as const };
+  const output = { id: "result", sourceColumn: 1, sourceHeader: "123", fieldId: "roster.result", basis: "header" } satisfies typeof columnBindings[number];
   const baseline = { ...original, sheets: [{ ...sheet, width: 3,
     columnBindings: [columnBindings[0], output, { ...columnBindings[1], sourceColumn: 2 }],
     rows: [{ id: "header", cells: [{ value: "Code" }, { value: 123, numFmt: "0000" }, { value: "Status" }] },
@@ -138,13 +138,15 @@ function storeSettledOmission(database: DatabaseSync, fixture: {
   const { libraryId, baseline, settled, ownership, events, witness } = fixture;
   const version = events.length + 1;
   const record = { libraryId, version, createdAt: originalAt, savedAt: originalAt, workbook: settled };
+  const creation = { ...record, version: 1, workbook: baseline };
   database.prepare("INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json,ownership_json) VALUES (?,?,?,?,?,?)")
     .run(libraryId, version, originalAt, originalAt, payloadJson(database, record), JSON.stringify(ownership));
   database.prepare("INSERT INTO workbook_creations(id,payload_json) VALUES (?,?)")
-    .run(libraryId, payloadJson(database, { ...record, version: 1, workbook: baseline }));
+    .run(libraryId, payloadJson(database, creation));
   const snapshotId = JSON.stringify([libraryId, "selected"]);
+  const snapshot = { id: snapshotId, libraryId, workbook: settled };
   database.prepare("INSERT INTO workbook_library_snapshots(id,workbook_id,payload_json) VALUES (?,?,?)")
-    .run(snapshotId, libraryId, payloadJson(database, { id: snapshotId, libraryId, workbook: settled }));
+    .run(snapshotId, libraryId, payloadJson(database, snapshot));
   database.prepare("INSERT INTO workbook_library_state(id,payload_json) VALUES (?,?)").run(libraryId, JSON.stringify({
     libraryId, revision: version, selectedVersionId: "selected", removed: false, pinned: false, tags: [], origin: { kind: "local" },
     versions: [{ id: "selected", snapshotId, name: "Selected", version, savedAt: originalAt, source: "operator" }],

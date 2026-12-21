@@ -650,14 +650,15 @@ Origin-wide browser preferences are never read or adopted.
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.
-If the setup save remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
+If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
 library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
 With write access, Reload saved columns checks whether Relay can confirm the earlier save or
 safely reopen the saved version. After a lost reply, the original revision keeps the draft held
-even when the operation queue is empty. A newer revision can release the draft. If the read fails
-or the proof is incomplete, Relay keeps the draft held and leaves Reload available. Reload only
-reads the library.
+even when the operation queue is empty. A newer revision can release a draft with no later edits.
+When a read confirms the earlier write, later edits stay visible with an unsaved notice.
+If the read fails or the proof is incomplete, Relay keeps the draft held and leaves Reload available.
+Use for all worksheets stays unavailable while the write is held. Reload only reads the library.
 When a save becomes unconfirmed or access becomes read-only, a keyboard-focused field picker
 that disappears hands focus to Reload saved columns if enabled, or to the worksheet cells.
 The handoff preserves scroll and leaves focus alone after the operator moves to another control
