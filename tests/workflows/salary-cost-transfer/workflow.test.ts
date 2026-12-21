@@ -21,6 +21,9 @@ it("parses each dashboard triple once and keeps leading zeroes", () => {
 it.each(["10000001 02/29/2025 00012345", "20000001 09/13/2026 00012345", "10000001 09/13/2026 12345", "10000001 09/13/2026 00012345 extra"])("rejects malformed transfer %s", emplId => {
   expect(SalaryCostTransferInput.safeParse({ emplId }).success).toBe(false);
 });
+it("describes the payroll selection hold in the compiled workflow summary", () => {
+  expect(descriptor.summary).toBe("Dry Run checks Job Summary and observes UCPath payroll candidates for one position from the effective date through today. Payroll selection is held until Relay can verify stable payroll member IDs. Saving is blocked until Relay can independently verify the employee and draft.");
+});
 it("exposes Dry Run and four distinct nonrepeatable actions with independent verification", () => {
   expect(workflowDryRunSupport(descriptor).state).toBe("supported");
   const actions = descriptorRuntimeNodes(descriptor).filter(node => node.kind === "transaction");

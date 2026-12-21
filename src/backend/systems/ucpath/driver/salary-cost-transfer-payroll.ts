@@ -31,11 +31,15 @@ function observePayrollGrid(nodes: Element[], { selectors, memberAttribute }: {
     throw new Error("SCT_SELECTION_INVALID: payroll grid Next does not prove a single page");
   }
   const slot = (node: Element) => node.id.slice(node.id.lastIndexOf("$") + 1);
-  const read = (cells: Element[]) => cells.map(node => [slot(node), node.textContent?.trim()] as const);
+  const rowIndex = (node: Element) => {
+    const row = node.closest("tr");
+    return row instanceof HTMLTableRowElement && row.closest("table") === table ? row.rowIndex : -1;
+  };
+  const read = (cells: Element[]) => cells.map(node => [slot(node), { rowIndex: rowIndex(node), text: node.textContent?.trim() }] as const);
   return {
     checkboxes: checkboxes.map(node => {
       if (!(node instanceof HTMLInputElement)) throw new Error("SCT_SELECTION_INVALID: payroll selection is not a checkbox");
-      return { slot: slot(node), rowId: memberAttribute && node.getAttribute(memberAttribute), selected: node.checked, disabled: node.disabled };
+      return { slot: slot(node), rowIndex: rowIndex(node), rowId: memberAttribute && node.getAttribute(memberAttribute), selected: node.checked, disabled: node.disabled };
     }),
     positions: read(positions),
     dates: read(dates),
@@ -54,14 +58,19 @@ async function readPayrollRows(port: SctPage, memberAttribute: SyntheticMemberAt
     || checkboxes.some(({ slot }) => !/^\d+$/u.test(slot) || !positionsBySlot.has(slot) || !datesBySlot.has(slot))) {
     throw new Error("SCT_SELECTION_INVALID: payroll controls and cells do not join uniquely");
   }
+  if (new Set(checkboxes.map(row => row.rowIndex)).size !== checkboxes.length
+    || checkboxes.some(({ slot, rowIndex }) => rowIndex < 0
+      || positionsBySlot.get(slot)?.rowIndex !== rowIndex || datesBySlot.get(slot)?.rowIndex !== rowIndex)) {
+    throw new Error("SCT_SELECTION_INVALID: payroll controls and cells do not share one physical row per member");
+  }
   port.assertCurrent();
   if (!memberAttribute) throw new Error("SCT_SELECTION_INVALID: UCPath payroll member identity is unverified. Selection was held.");
   if (new Set(checkboxes.map(row => row.rowId)).size !== checkboxes.length
     || checkboxes.some(row => !SctPayrollRow.shape.rowId.safeParse(row.rowId).success)) {
     throw new Error("SCT_SELECTION_INVALID: missing, invalid or duplicate payroll member key");
   }
-  return checkboxes.map(({ slot, ...row }) => SctPayrollRow.parse({
-    ...row, positionNumber: positionsBySlot.get(slot), payEndDate: datesBySlot.get(slot),
+  return checkboxes.map(({ slot, rowIndex: _rowIndex, ...row }) => SctPayrollRow.parse({
+    ...row, positionNumber: positionsBySlot.get(slot)?.text, payEndDate: datesBySlot.get(slot)?.text,
   })).sort((a, b) => a.rowId.localeCompare(b.rowId, "en"));
 }
 async function employmentRecord(port: SctPage, position: string) {

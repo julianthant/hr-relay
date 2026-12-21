@@ -107,6 +107,21 @@ it.each([
   });
 });
 
+it.each(["crossed-position", "crossed-date"])("holds payroll selection before clear or clicks for %s IDs", async membership => {
+  await withPayrollPage(async page => {
+    await page.evaluate(value => { document.body.dataset.membership = value; }, membership);
+    await expect(readSyntheticPayroll(page)).rejects.toThrow(/SCT_SELECTION_INVALID: payroll controls and cells do not share one physical row/u);
+    const frame = page.frameLocator("#main_target_win0");
+    expect(await frame.locator("input[type=checkbox]:checked").evaluateAll(inputs => inputs.map(input => input.id))).toEqual([
+      "UC_SCT_PRCS_DTL_SELECTED$1",
+    ]);
+    const body = frame.locator("body");
+    expect(await body.getAttribute("data-cleared")).toBeNull();
+    expect(await body.getAttribute("data-clicked")).toBeNull();
+    expect(await body.getAttribute("data-saved")).toBeNull();
+  });
+});
+
 it.each(["default", "no-default"])("holds the real driver before selection with %s payroll selections", async membership => {
   await withPayrollPage(async page => {
     await page.evaluate(value => { document.body.dataset.membership = value; }, membership);

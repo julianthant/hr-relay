@@ -29,6 +29,11 @@ for (const [index, [key, position]] of members.entries()) {
 function checkbox(slot) {
   return document.getElementById("UC_SCT_PRCS_DTL_SELECTED$" + slot);
 }
+function crossCellIds(field) {
+  const first = document.getElementById("UC_SCT_PRCS_DTL_" + field + "$0");
+  const second = document.getElementById("UC_SCT_PRCS_DTL_" + field + "$1");
+  [first.id, second.id] = [second.id, first.id];
+}
 function replaceMember(slot) {
   const previous = checkbox(slot).closest("tr");
   const replacement = previous.cloneNode(true);
@@ -67,6 +72,8 @@ function showPayroll() {
     case "duplicate-key": checkbox(2).dataset.syntheticPayrollMember = "member-earned"; break;
     case "suffix-key": checkbox(2).dataset.syntheticPayrollMember = "2"; break;
     case "ambiguous-slot": checkbox(2).id = checkbox(0).id; break;
+    case "crossed-position": crossCellIds("POSITION_NBR"); break;
+    case "crossed-date": crossCellIds("PAY_END_DT"); break;
     case "no-default": checkbox(1).checked = false; break;
   }
   document.querySelector("section").hidden = false;

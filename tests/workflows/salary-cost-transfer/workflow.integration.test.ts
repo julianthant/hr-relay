@@ -1,5 +1,5 @@
-import { SctSubmissionProof } from "../../../src/models/ui/ucpath-salary-cost-transfer.js";
-import { SaveSctDraft, SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
+import { SctRunProof, SctSubmissionProof } from "../../../src/models/ui/ucpath-salary-cost-transfer.js";
+import { CreateSctRedistribution, SaveSctDraft, SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -255,6 +255,64 @@ function reopenedExecutor(database: AuthorityDatabase, clock: Parameters<typeof 
 }
 
 const phases = ["draft", "run", "validate", "submit"] as const;
+
+function groupBothPayrollMembers() {
+  const remote = sctRemote();
+  const [first, second] = remote.groups;
+  first.members.push(...second.members);
+  first.memberCount += second.memberCount;
+  remote.groups.pop();
+  remote.groupCount = remote.groups.length;
+  remote.validation.choices.pop();
+  return remote;
+}
+
+function swapObservedPeriods(remote: ReturnType<typeof sctRemote>) {
+  const [{ members }] = remote.groups;
+  const [retro, earned] = members;
+  assert.notEqual(retro.date, earned.date);
+  [retro.date, earned.date] = [earned.date, retro.date];
+}
+
+it.each(["initial", "reopened"] as const)("keeps Run parked on a same-group member-period swap in the %s observation", async observation => {
+  const remote = groupBothPayrollMembers();
+  if (observation === "initial") swapObservedPeriods(remote);
+  const f = await fixture(observation === "reopened" ? { lost: "run" } : undefined, remote);
+  const initial = await f.run();
+  const { settled, intents } = initial;
+  const draft = intents.find(intent => intent.taskId === SaveSctDraft.id);
+  const parked = intents.find(intent => intent.taskId === CreateSctRedistribution.id);
+  assert.ok(draft?.status === "committed" && parked?.status === "parked");
+  expect(settled.lifecycle).toMatchObject({ state: "parked-write", writeIntentId: parked.writeIntentId });
+  expect(f.events.filter(event => event.startsWith("commit-"))).toEqual(["commit-draft", "commit-run"]);
+  const writes = f.h.database.authority.writeIntents;
+  const counts = { writeIntents: 2, writeAttempts: 2, confirmedOperations: 1 };
+  expect(writes.countDryRunEvidenceByRun(settled.envelope.runId)).toEqual(counts);
+  expect(writes.getPublication(parked.writeIntentId)).toBeUndefined();
+
+  if (observation === "reopened") swapObservedPeriods(remote);
+  const [{ groupId, members }] = remote.groups;
+  const aggregate = {
+    phase: "run",
+    draft: SaveSctDraft.writeSafety.completion.proofSchema.parse(draft.completionProof.value),
+    groups: [{ groupId, rowIds: members.map(member => member.rowId), dates: members.map(member => member.date) }],
+    observedAt: sctReopenedReadAt,
+  };
+  expect(SctRunProof.parse(aggregate)).toEqual(aggregate);
+  if (observation === "initial") return;
+
+  const held = await recheckAfterReopen(f, initial);
+  expect(held.run?.lifecycle).toMatchObject({ state: "parked-write", writeIntentId: parked.writeIntentId });
+  expect(held.events).toEqual(["probe-run"]);
+  expect(held.counts).toEqual(counts);
+  expect(held.recheckedPublication).toBeUndefined();
+  expect(held.intents.find(intent => intent.writeIntentId === draft.writeIntentId)).toEqual(draft);
+  const retained = held.intents.find(intent => intent.writeIntentId === parked.writeIntentId);
+  assert.ok(retained?.status === "parked" && retained.recheck === undefined);
+  expect(retained).toMatchObject({
+    currentAttemptId: parked.currentAttemptId, generation: parked.generation, bindingProofDigest: parked.bindingProofDigest,
+  });
+});
 
 it.each(["run", "validate", "submit"] as const)("authenticates prior receipts before recovering %s once", async lost => {
   const f = await fixture({ lost }, sctRemote({ sameDate: true }));

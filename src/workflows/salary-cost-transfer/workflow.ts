@@ -14,7 +14,7 @@ const parser = InputParserSpecSchema.parse({
 
 export const salaryCostTransferWorkflow = defineWorkflow({
   id: "salary-cost-transfer", version: 1, code: "sc", label: "Salary Cost Transfer", icon: "ClipboardCheck", category: "operations",
-  summary: "Select eligible UCPath payroll rows for one position from the effective date through today. Use Dry Run. Saving is blocked until Relay can independently verify the employee and draft.",
+  summary: "Dry Run checks Job Summary and observes UCPath payroll candidates for one position from the effective date through today. Payroll selection is held until Relay can verify stable payroll member IDs. Saving is blocked until Relay can independently verify the employee and draft.",
   requiredWorkbookFields: [], input: SalaryCostTransferInput, canonicalInput: SalaryCostTransferCanonicalInput, inputSubject: "eid",
   surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
   surfaces: { inputRun: { placeholder: "Employee ID MM/DD/YYYY Position Number, separated by commas", parser, typedInput: {

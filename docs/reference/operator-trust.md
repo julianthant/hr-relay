@@ -297,8 +297,9 @@ digest, step, and instant. An omitted transaction has no invented transaction ch
 
 Reuse rows preserve source, age, and freshness limit. A replay does not become a fresh observation.
 A retry keeps its own receipt and `retryOf` relation; Relay has no automatic field-level receipt
-comparison. `projectReceiptForOperator` serves the parsed composition-5 receipt without another
-value transform.
+comparison. Run Detail applies the declared evidence transforms when serving a Salary Cost Transfer
+receipt. It serves payroll collection paths and counts, withholds comments and pay dates, and uses
+catalog text for failure warnings. Verification reads the complete retained receipt.
 
 ## 2.5 Explain and operator exports
 
