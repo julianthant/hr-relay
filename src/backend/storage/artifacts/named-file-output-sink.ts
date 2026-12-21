@@ -42,6 +42,7 @@ async function matchesArtifact(path: string, artifact: ArtifactRef): Promise<boo
 type NamedOptions = Readonly<{
   artifacts: ContentAddressedArtifactWriter;
   documentsDirectory(row: ArtifactOutboxStorageRecord): string;
+  scopeToRun?(row: ArtifactOutboxStorageRecord): boolean;
   fault?: (point: NamedFilePublicationPoint) => void | Promise<void>;
 }>;
 
@@ -84,10 +85,13 @@ async function destination(options: NamedOptions, row: ArtifactOutboxStorageReco
   if (!isAbsolute(directory) || resolve(directory) !== directory) throw new Error("named-file-output-directory-invalid");
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const canonical = await realpath(directory);
+  const runScope = options.scopeToRun?.(row) === true ? row.sourceRunId : undefined;
+  const publishDirectory = runScope === undefined ? canonical : join(canonical, runScope);
   const name = "fileName" in output ? output.fileName : "collection";
   const files = "files" in output ? output.files : [{ relativePath: output.fileName, artifact: output.artifact }];
-  return { output, directory: canonical, lockPath: join(canonical, `.${name}.relay-output.lock`),
-    files: files.map(file => ({ ...file, path: join(canonical, file.relativePath) })) };
+  const lockName = runScope === undefined ? name : `run-${runScope}`;
+  return { output, directory: canonical, lockPath: join(canonical, `.${lockName}.relay-output.lock`),
+    files: files.map(file => ({ ...file, path: join(publishDirectory, file.relativePath) })) };
 }
 
 type Destination = Awaited<ReturnType<typeof destination>>;

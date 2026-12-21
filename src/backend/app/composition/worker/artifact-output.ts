@@ -43,7 +43,8 @@ export function composeWorkerArtifactProjector(input: Readonly<{
     withAuthorityTransaction: work => database.withAuthorityTransaction(work),
     lockDir: join(admission.stateRoot, "scratch", "artifact-sinks"),
     sinks: {
-      "documents-file": createNamedFileOutputSink({ artifacts: input.artifacts, documentsDirectory: row => outputPath(row, "onboardingDocsDir") }),
+      "documents-file": createNamedFileOutputSink({ artifacts: input.artifacts, documentsDirectory: row => outputPath(row, "onboardingDocsDir"),
+        scopeToRun: row => database.authority.runs.get(row.sourceRunId)?.envelope.workflow === "crm-doc-download" }),
       "xlsx-retention": {
         sinkId: "xlsx-retention",
         writerLockPath: async row => (await loadXlsxSink()).writerLockPath(row),

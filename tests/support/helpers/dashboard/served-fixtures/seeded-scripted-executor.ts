@@ -5,6 +5,7 @@ import { OcrApprovedSnapshotSchema, ocrReviewDigest, ocrSnapshotDigest } from ".
 import { OcrApprovalReferenceSchema } from "../../../../../src/models/workflows/ocr/result.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { CrmDocumentArchivesSchema } from "../../../../../src/models/workflows/crm-doc-download/documents.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import type { TestClock } from "../../../../../src/rules/time/clock.js";
@@ -53,6 +54,7 @@ export interface ScriptedExecutor {
   ocrRosterReference(): ScriptedReference;
 
   documentsDirectory(): string;
+  crmArchives(runId: string): z.output<typeof CrmDocumentArchivesSchema>;
   close(): Promise<void>;
 }
 
@@ -226,6 +228,7 @@ export function createScriptedExecutor(deps: ExecutorDeps): ScriptedExecutor {
     ...ocrCommands(deps),
     submission: async (script, subject) => script.prepare === undefined ? script.submission(subject) : script.prepare(world, subject),
     documentsDirectory: () => documentsDirectory,
+    crmArchives: runId => CrmDocumentArchivesSchema.parse(database.authority.runResults.get(runId)?.result.value),
     writes: () => Object.freeze([...recorded]),
     close: async () => {
       const held = driven;

@@ -97,16 +97,20 @@ const CRM_DOC_FILE_NAME = "Signed Offer Letter.pdf";
 export const CRM_DOC_DOWNLOAD_SCRIPT: ScriptedWorkflow = {
   module: catalogModule("crm-doc-download"),
   submission: eid => ({ people: eid }),
-  subjectOf: input => {
-    const [person] = CrmDocDownloadCanonicalInput.parse(input).people;
-    if (person?.kind !== "eid") throw new Error("the scripted CRM Document Download run was not started by employee ID");
-    return person.value;
-  },
+  subjectOf: input => CrmDocDownloadCanonicalInput.parse(input).people.map(person =>
+    EidSchema.parse(person.kind === "eid" ? person.value : /^eid(\d{8})@example\.test$/u.exec(person.value)?.[1])).join(","),
   drivers(world) {
-    const crmFor = (eid: string) => createDeterministicCrmOnboardingDriver({
-      record: { state: "absent", queriedEid: EidSchema.parse(eid), reason: "unused by this workflow" }, dates: ReadOnboardingDatesOutputSchema.parse({ emplId: EidSchema.parse(eid), state: "no-confident-record", employmentDate: null, oathDate: null, reason: "" }),
-      documents: [{ identity: { recordId: "ONB-1", eid: EidSchema.parse(eid), workEmail: crmDocEmail(eid), personalEmail: null }, totalDocuments: 1,
-        documents: [{ index: 0, fileName: CRM_DOC_FILE_NAME, bytes: new TextEncoder().encode(`%PDF-1.7 synthetic ${eid}`) }] }] });
+    const crmFor = (subject: string) => {
+      const [eid, ...otherIds] = subject.split(",").map(value => EidSchema.parse(value));
+      return createDeterministicCrmOnboardingDriver({
+        record: { state: "absent", queriedEid: EidSchema.parse(eid), reason: "unused by this workflow" },
+        dates: ReadOnboardingDatesOutputSchema.parse({ emplId: EidSchema.parse(eid), state: "no-confident-record", employmentDate: null, oathDate: null, reason: "" }),
+        documents: [eid, ...otherIds].map(personId => ({
+          identity: { recordId: `ONB-${personId}`, eid: personId, workEmail: crmDocEmail(personId), personalEmail: null }, totalDocuments: 1,
+          documents: [{ index: 0, fileName: CRM_DOC_FILE_NAME, bytes: new TextEncoder().encode(`%PDF-1.7 synthetic ${personId}`) }],
+        })),
+      });
+    };
     return { crm: () => {
       const crm = crmFor(world.run().subject);
       return { ...crm,

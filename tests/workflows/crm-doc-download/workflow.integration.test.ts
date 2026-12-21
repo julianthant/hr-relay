@@ -262,7 +262,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       assert.equal(f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, "worksheet-archives"), undefined);
       assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`), undefined);
       assert.deepEqual(f.db.authority.artifactOutbox.listPending(), []);
-      assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, "July 6", "July 6.zip")), false);
+      assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, runId)), false);
       assert.equal(downloads, mode === "manual-package" ? 2 : 0);
       if (mode === "manual-reference") {
         assert.equal(f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, "workbook-reference"), undefined);
@@ -366,7 +366,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         `${capturedDigests[1]}/Sheet 1/Sheet 1.zip`, `${capturedDigests[0]}/Sheet 1/Sheet 1.zip`,
       ]);
       for (const [index, sheet] of output.worksheets.entries()) {
-        const archiveBytes = readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, sheet.relativePath));
+        const archiveBytes = readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, sheet.relativePath));
         assert.equal(archiveBytes.byteLength, sheet.artifact.bytes);
         const zip = await JSZip.loadAsync(archiveBytes);
         const folder = index === 0 ? "Fixture, Other EID" : "Fixture, Second EID";
@@ -463,7 +463,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         const retained = f.db.authority.runResults.get(runId);
         if (retained !== undefined) assert.equal(ReadCrmWorksheetArchives.output.safeParse(retained.result.value).success, false);
         assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`), undefined);
-        assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, "July 6", "July 6.zip")), false);
+        assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, runId)), false);
         if (mode === "missing") { assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0); }
         if (mode === "download-failed" || mode === "retry-download") assert.equal(failures[0]?.code, "CRM_DOCUMENT_DOWNLOAD_FAILED");
         if (mode === "cancelled") { assert.equal(downloads, 1); assert.equal(result.state, "abandoned"); if (result.state === "abandoned") assert.equal(result.reason, "fixture cancellation"); }
@@ -485,7 +485,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       assert.deepEqual(sheet.people.map(person => ({ identity: person.identity, folderName: person.folderName, documentCount: person.documentCount })),
         CRM_DOCUMENT_RECORDS_FIXTURE.records.map((person, index) => ({ identity: person.identity,
           folderName: `Fixture, ${index === 0 ? "Legal" : "Second"} EID`, documentCount: 1 })));
-      const archiveBytes = readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, sheet.relativePath));
+      const archiveBytes = readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, sheet.relativePath));
       assert.equal(archiveBytes.byteLength, sheet.artifact.bytes);
       const zip = await JSZip.loadAsync(archiveBytes);
       const names = ["Fixture, Legal EID/Signed Offer Letter.pdf", "Fixture, Second EID/Signed Offer Letter.pdf"];
@@ -496,7 +496,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         assert.deepEqual(bytes, Buffer.from(`%PDF-1.7 worksheet person ${String(index + 1)}`));
       }
       const otherWorksheet = mode === "split-blank" ? "July 6" : "August 2";
-      assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, otherWorksheet, `${otherWorksheet}.zip`)), false);
+      assert.equal(existsSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, otherWorksheet, `${otherWorksheet}.zip`)), false);
       for (const nodeId of ["document-records", "workbook-reference", "document-rows", "document-pdfs", "worksheet-archives"]) {
         const checkpoint = f.db.authority.runCheckpoints.latest(descriptor.id, entry.itemId, nodeId); assert.ok(checkpoint);
         assert.equal(checkpoint.runId, runId); assert.ok(checkpoint.provenance.length > 0);
@@ -536,7 +536,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       assert.ok(terminal);
       const output = ReadCrmWorksheetArchives.output.parse(terminal.result.value);
       assert.deepEqual([output.worksheetCount, output.personCount, output.documentCount], [1, 2, 2]);
-      const archive = await JSZip.loadAsync(readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, "July 6", "July 6.zip")));
+      const archive = await JSZip.loadAsync(readFileSync(join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip")));
       assert.deepEqual(Object.keys(archive.files), ["Fixture, Legal EID/Signed Offer Letter.pdf", "Fixture, Second EID/Signed Offer Letter.pdf"]);
       for (const [index, name] of Object.keys(archive.files).entries()) {
         const document = archive.file(name);
