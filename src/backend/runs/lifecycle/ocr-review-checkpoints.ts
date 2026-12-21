@@ -1,10 +1,11 @@
 import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import type { rebuildOcrReviewRecords, OcrReviewRevision } from "../../../models/ocr/review.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { delegationEvidenceOutput } from "../../../models/run/result.js";
+import { delegationEvidenceOutput, type DelegationTerminalEvidence } from "../../../models/run/result.js";
 import { I9SignerOutputSchema } from "../../../models/systems/i9/read-section2-signer.js";
 import { checkpointLookupKey, checkpointRecordKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { childRunOutcomeSchema } from "../../../models/workflow/graph.js";
+import { I9_LOOKUP_WORKFLOW_ID } from "../../../models/workflows/i9-lookup/input.js";
 import { OcrPageReadingSchema } from "../../../models/workflows/ocr/page-accounting.js";
 import { OcrInputSchema } from "../../../models/workflows/ocr/input.js";
 import { WorksheetRowChoiceSchema } from "../../../models/processing/workbooks/reference-choice.js";
@@ -16,6 +17,7 @@ import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { chooseOcrRoster } from "../../../rules/spreadsheets/ocr-roster.js";
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { authenticateWorkbookReferenceExecution } from "../workbooks.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -23,13 +25,26 @@ import { readDelegationEvidence } from "../../storage/sqlite/delegation-authorit
 
 function same(left: unknown, right: unknown): boolean { return canonicalJsonStringify(left) === canonicalJsonStringify(right); }
 
+export function signerEvidenceMatchesCurrentDescriptor(evidence: DelegationTerminalEvidence,
+  resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
+  return evidence.children.every(({ run: { envelope, lifecycle }, result }) => {
+    if (envelope.workflow !== I9_LOOKUP_WORKFLOW_ID
+      || lifecycle.state !== "terminal" || lifecycle.outcome !== "done") return true;
+    const signer = I9SignerOutputSchema.safeParse(result.result.value);
+    if (!signer.success || (signer.data.i9Status !== "signed" && signer.data.i9Status !== "unsigned")) return true;
+    const target = resolve(envelope.workflow);
+    return target?.id === envelope.workflow && target.version === envelope.descriptorVersion
+      && target.contractFingerprint === envelope.contractFingerprint;
+  });
+}
+
 export function assertOcrReviewChildrenCurrent(repositories: AuthorityRepositories, runId: string, seed: OcrReviewRevision["seed"],
-  lookupNodes: readonly ("lookup-identities" | "lookup-signers")[]): void {
+  lookupNodes: readonly ("lookup-identities" | "lookup-signers")[]) {
   if (seed.review.sourceRunId !== undefined && seed.review.sourceRunId !== runId
     || repositories.runs.listChildren(runId).some(child => child.lifecycle.state !== "terminal")) throw new OcrReviewRefusedError();
   const pages = readDelegationEvidence(repositories, runId, "read-pages");
-  const identities = lookupNodes.flatMap<OcrReviewRevision["seed"]["identities"][number]["outcome"]>(nodeId => {
-    const evidence = readDelegationEvidence(repositories, runId, nodeId);
+  const lookups = lookupNodes.map(nodeId => ({ nodeId, evidence: readDelegationEvidence(repositories, runId, nodeId) }));
+  const identities = lookups.flatMap<OcrReviewRevision["seed"]["identities"][number]["outcome"]>(({ nodeId, evidence }) => {
     return nodeId === "lookup-identities"
       ? childRunOutcomeSchema(PersonLookupResultSchema).array().parse(delegationEvidenceOutput(evidence, PersonLookupResultSchema))
       : childRunOutcomeSchema(I9SignerOutputSchema).array().parse(delegationEvidenceOutput(evidence, I9SignerOutputSchema));
@@ -44,6 +59,7 @@ export function assertOcrReviewChildrenCurrent(repositories: AuthorityRepositori
     if (stored === undefined || stored.binding !== "source-bound"
       || !same({ ...outcome.output, binding: "source-bound" }, stored)) throw new OcrReviewRefusedError();
   }
+  return lookups.find(({ nodeId }) => nodeId === "lookup-signers")?.evidence;
 }
 
 export function readOcrReviewCheckpointSeed(repositories: AuthorityRepositories, ocrRun: RunRecord, checkpointValue: unknown): OcrReviewSeed {

@@ -427,8 +427,11 @@ count do not establish that the audit finished for that record. A transaction-fr
 an admitted subject is still needed to establish that signal. Confirming a signer or an unsigned
 current record remains on hold until then.
 
-A search that finds only records awaiting Section 1 or Section 2 reports
-`I9_SEARCH_INCOMPLETE_RECORD`. Historical records, restricted access and empty searches retain
+Within one exact-name employee profile, the signer lookup opens the first row with a nonblank
+Next Action other than Complete Section 1 or Complete Section 2. A search that finds only records
+explicitly awaiting Section 1 or Section 2 reports `I9_SEARCH_INCOMPLETE_RECORD`. If no row is
+eligible and any action is blank, the lookup reports `I9_LOOKUP_FAILED` before opening a summary.
+Historical records, restricted access and empty searches retain
 their existing outcomes. Onboarding serves the reason from the authenticated failed lookup and
 offers retry on the parent. OCR serves the failed child on its record row and offers retry on that
 child while eligible.

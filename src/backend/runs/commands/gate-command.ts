@@ -8,8 +8,10 @@ import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { checkGatePark, settleGate } from "../../../rules/runs/gate-settlement.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { type AnyWorkflowDescriptor, descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
+import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { assertOcrReviewChildrenCurrent, assertOcrSelectionCurrent, readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.js";
+import { signerEvidenceMatchesCurrentDescriptor } from "../lifecycle/ocr-review-checkpoints.js";
 import { runTarget, type TargetReference } from "../lifecycle/run-fan-out.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
@@ -102,7 +104,11 @@ function approveReview(dependencies: CommandKernelDependencies, repositories: Au
   if (review === undefined || review.revision.revision !== approval.expectedRevision || review.digest !== approval.reviewDigest) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
   const lookupNodes = (["lookup-identities", "lookup-signers"] as const).filter(nodeId =>
     descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run" && node.id === nodeId));
-  assertOcrReviewChildrenCurrent(repositories, request.target.runId, review.revision.seed, lookupNodes);
+  const signerEvidence = assertOcrReviewChildrenCurrent(repositories, request.target.runId, review.revision.seed, lookupNodes);
+  const resolver = dependencies.readableDescriptors ?? dependencies.descriptors;
+  if (signerEvidence !== undefined && !signerEvidenceMatchesCurrentDescriptor(signerEvidence, id => resolver.resolve(id))) {
+    throw new OcrReviewRefusedError();
+  }
   const parsed = OcrApprovedSnapshotSchema.safeParse({ snapshotId: request.commandId, sourceRunId: request.target.runId,
     revision: review.revision.revision, reviewDigest: review.digest, selectedRecordIds: approval.selectedRecordIds,
     records: approval.selectedRecordIds.map(id => review.revision.records.find(record => record.recordId === id)),
