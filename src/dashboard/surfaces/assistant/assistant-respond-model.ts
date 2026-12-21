@@ -100,11 +100,11 @@ function settleAnswer(ctx: ControllerContext, { requestId, binding }: Outstandin
 }
 
 async function sendTurn(ctx: ControllerContext, request: Outstanding, { prompt: message, staged, approvalMode = 'ask' }: SentTurn): Promise<void> {
-  const { client, history, conversationId, binding: { subjectRef } } = ctx;
+  const { client, history, conversationId, binding: { subjectRef, screen } } = ctx;
   const { requestId, messageId } = request;
   const envelope = await client.assistantRespond({
     conversationId, expectedRevision: history?.revision() ?? 1, messageId, approvalMode, message,
-    ...(subjectRef === undefined ? {} : { subjectRef }), ...(staged?.length ? { attachments: [...staged] } : {}),
+    ...(subjectRef === undefined ? {} : { subjectRef }), ...(screen === undefined ? {} : { screen }), ...(staged?.length ? { attachments: [...staged] } : {}),
   }, request.abort.signal);
   const { receipt } = envelope;
   if (receipt !== undefined) history?.receipt(receipt);

@@ -11,11 +11,11 @@ import { CodeLoading } from '../../lib/code-loading.js';
 import { preloadable } from '../../lib/preloadable.js';
 import { PanelBoundary } from '../shared/panel-boundary.js';
 import { useAssistantHistory } from '../assistant/assistant-history-model.js';
-import type { AssistantDataTarget } from '../../../models/dashboard/assistant.js';
+import type { AssistantDataTarget, AssistantScreen } from '../../../models/dashboard/assistant.js';
 
 const EMPTY_CHAT = { id: 'empty-chat', title: 'New chat', minutes: 0, group: 'Today' } as const;
 export type HubShellProps = {
-  authority?: unknown; subjectRef?: string; onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: (target: AssistantDataTarget) => void;
+  authority?: unknown; subjectRef?: string; screen?: AssistantScreen; onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: (target: AssistantDataTarget) => void;
   settingsOpen: boolean; chatsPort?: HubChatsPort; commands?: DashboardCommandBinding;
 };
 

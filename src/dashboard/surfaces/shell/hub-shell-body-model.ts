@@ -139,7 +139,7 @@ export function useShellAssistant(shell: HubShellProps, history: ShellHistory, r
   const [, conversationId] = focus;
   const { preference } = history;
   const served = useAssistantController(useDashboardClient(), shell.authority, {
-    subjectRef: shell.subjectRef, shellMounted: false, chatId: conversationId, commands: shell.commands,
+    subjectRef: shell.subjectRef, screen: shell.screen, shellMounted: false, chatId: conversationId, commands: shell.commands,
     history: history.store, preferenceChanged: history.preferenceChanged, readModels, toast, onNavigation,
   });
   const { models, chooseModel } = served;

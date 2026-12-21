@@ -1,3 +1,4 @@
+import type { AssistantScreen } from "../../models/dashboard/assistant.js";
 import { useMemo, type MouseEvent, type ReactNode } from "react";
 import { dsLayer } from "../ds/theme/tokens.js";
 import { SessionRailControls } from "../surfaces/sessions/session-rail-controls.js";
@@ -52,12 +53,23 @@ export function WorkspaceNavigationRail({ workspace }: { workspace: Workspace })
     searchData={workspace.search} onSearch={searchActions.onSearch} onSearchAction={searchActions.onSearchAction} />;
 }
 
-export function WorkspaceAssistant({ workspace }: { workspace: Workspace }) {
+function screenOf(workspace: Workspace, checksVisible: boolean): AssistantScreen | undefined {
+  const { takeover, route, dayView, rows, launch } = workspace;
+  if (takeover === "settings") return route.settings === "spreadsheets" ? "spreadsheets" : undefined;
+  if (takeover === "activity") return "analytics";
+  if (takeover === "explore") return "explorer";
+  if (takeover !== "none") return undefined;
+  if (launch.controller.open) return checksVisible ? "run-checks" : undefined;
+  if (route.run !== undefined && rows.logRow !== undefined && dayView.valid) return route.section === "review" ? undefined : "run-logs";
+  return dayView.valid && route.run === undefined ? "queue" : undefined;
+}
+
+export function WorkspaceAssistant({ workspace, checksVisible }: { workspace: Workspace; checksVisible: boolean }) {
   const { rows: { selectedRow, activeWorkflowId }, catalog, commandScope, navigation, takeover, route } = workspace;
   const subjectRef = selectedRow === undefined || !servesWorkflowRuns(storedRunWorkflowSource(selectedRow, catalog.composition.sources)) ? undefined
     : `run_${selectedRow.runId}_${selectedRow.rowRevision}`;
   return <PanelBoundary resetKey={`${activeWorkflowId}:${workspace.assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
-    <HubShell subjectRef={subjectRef} commands={commandScope.binding} authority={commandScope.epoch} onOpenSettings={navigation.openSettings}
+    <HubShell subjectRef={subjectRef} screen={screenOf(workspace, checksVisible)} commands={commandScope.binding} authority={commandScope.epoch} onOpenSettings={navigation.openSettings}
       onOpenTarget={workspace.openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} />
   </PanelBoundary>;
 }

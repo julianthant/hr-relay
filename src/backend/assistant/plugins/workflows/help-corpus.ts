@@ -1,0 +1,81 @@
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+
+type Topic = Readonly<{ title: string; source: string; terms: string; detail: string }>;
+
+export const helpTopics: readonly Topic[] = [
+  { title: "Find a workflow", source: "Dashboard → Workflow rail",
+    terms: "workflow launcher catalog choose select find workflow",
+    detail: "Choose a workflow from the dashboard rail to see its queue and launch controls. Explorer shows workflow definitions and review options." },
+  { title: "Search across dates", source: "Dashboard → Search",
+    terms: "global search across days dates find run filter",
+    detail: "Open Search in the dashboard header to find retained runs across dates. Search defaults to the / shortcut." },
+  { title: "Queue", source: "Dashboard → Queue",
+    terms: "queued pending running pause resume cancel delegated rows date filter",
+    detail: "Choose a workflow and date, then inspect its Queue. Select a row to open its Logs. Row actions depend on the run's current state." },
+  { title: "Run logs", source: "Queue → Run → Logs",
+    terms: "timeline log logs steps evidence receipt debug screenshot",
+    detail: "Select the run and open Logs to see its timeline, step details and any retained evidence. Missing evidence cannot establish the outcome of a write." },
+  { title: "Start or rerun", source: "Dashboard → Run or Queue → Rerun",
+    terms: "start run rerun retry launch preview upload input",
+    detail: "Use the selected workflow's Run control for fresh input or an eligible Queue row's Rerun action. The dialog shows the available input, preview and checks." },
+  { title: "Run checks", source: "Run dialog → Checks",
+    terms: "preflight checks checking check again fix ready start failed warning",
+    detail: "Open Checks in the run dialog. If results are unavailable, choose Check again. A named Fix opens the relevant Settings section. Start requires checks to be read with no failing check." },
+  { title: "Unknown write", source: "Queue → Run → Logs → Decision",
+    terms: "unknown write unknown submit parked save not saved transaction check again",
+    detail: "If a write is parked, open its decision in Logs and use the served choices. Saved requires verification and sometimes a transaction number. An unknown submit must never be retried automatically." },
+  { title: "Dry run", source: "Run dialog → Dry run",
+    terms: "dry run preview simulate mock commit submit finalization",
+    detail: "A dry run reads live systems and previews applicable forms without UCPath submission or Kuali finalization. Local run evidence can persist. Confirm that the served workflow supports dry run." },
+  { title: "OCR Records", source: "Run detail → Records",
+    terms: "ocr scanned pdf records split grouping review identity release",
+    detail: "Open Records on the OCR run to review grouped pages and resolved identities before release. OCR itself writes nothing to HR systems." },
+  { title: "Notifications", source: "Dashboard → Workspace rail → Notifications bell",
+    terms: "notification notifications inbox unread bell",
+    detail: "Open the bell in the workspace rail to see available notifications and open any linked run." },
+  { title: "Sessions", source: "Dashboard → Sessions",
+    terms: "session sessions worker active stop",
+    detail: "Use Sessions to inspect the served day's sessions. A started Assistant session supplies its own Stop control and links to Queue and Logs." },
+  { title: "Keyboard shortcuts", source: "Settings → Keyboard",
+    terms: "keyboard shortcut shortcuts hotkey keybind open assistant command j change",
+    detail: "Edit Open assistant in Keyboard. Its default is Command-J when free. The Assistant launcher tooltip shows the assigned shortcut." },
+  { title: "ChatGPT and model settings", source: "Settings → General → ChatGPT account",
+    terms: "settings general chatgpt account openai api key provider model effort assistant model",
+    detail: "See ChatGPT account in General for sign-in and the available provider choice. Use the Assistant composer's picker for model and effort." },
+  { title: "Action approval", source: "Assistant composer → Approval",
+    terms: "full access ask before every action approval permissions consent yes proposal stop",
+    detail: "The composer shows the approval mode. Proposals requiring confirmation wait for the operator's typed yes. Full access can start a supported dry run only when the active profile permits it." },
+  { title: "Credentials", source: "Settings → Account",
+    terms: "credentials protected values account settings sign in duo",
+    detail: "Use Account for protected fields. The Assistant cannot provide protected values." },
+  { title: "Settings search", source: "Settings → Search",
+    terms: "settings search preference field setting find",
+    detail: "Search in Settings to go to a field or disclosure. Use the Settings rail to choose the page." },
+  { title: "Spreadsheets library", source: "Dashboard → Spreadsheets",
+    terms: "spreadsheet spreadsheets workbook worksheet mapping library import download",
+    detail: "Open Spreadsheets to see the typed workbook library and its available setup and import controls." },
+  { title: "Explorer", source: "Dashboard → Explorer",
+    terms: "explorer workflow definition review spec options",
+    detail: "Open Explorer and choose a workflow to see its served definition and review spec." },
+  { title: "Analytics", source: "Dashboard → Analytics",
+    terms: "analytics activity report population",
+    detail: "Open Analytics to see its activity report and browse the available population." },
+  { title: "Stale Assistant context", source: "Dashboard → Assistant",
+    terms: "ASSISTANT_CONTEXT_STALE out of date stale reload",
+    detail: ERROR_CATALOG.ASSISTANT_CONTEXT_STALE.text },
+  { title: "ChatGPT usage limit", source: "Settings → General → ChatGPT account",
+    terms: "ASSISTANT_USAGE_LIMIT chatgpt usage limit messages used up quota",
+    detail: ERROR_CATALOG.ASSISTANT_USAGE_LIMIT.text },
+  { title: "Unavailable run details", source: "Queue → Run → Logs",
+    terms: "ASSISTANT_READ_UNAVAILABLE details unavailable",
+    detail: ERROR_CATALOG.ASSISTANT_READ_UNAVAILABLE.text },
+];
+
+export function readinessErrorHelp(query: string): Topic | undefined {
+  const topic = query.trim().toLowerCase();
+  const found = Object.entries(ERROR_CATALOG).find(([code, entry]) =>
+    code.startsWith("PREFLIGHT_") && entry.parameters.safeParse({}).success
+    && (code.toLowerCase() === topic || entry.text.toLowerCase() === topic));
+  if (found === undefined) return undefined;
+  return { title: found[1].text, source: "Relay → Readiness checks", terms: "", detail: found[1].text };
+}

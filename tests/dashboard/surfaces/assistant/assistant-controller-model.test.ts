@@ -61,6 +61,7 @@ it('reconciles a lost queue receipt by message ID and reopens the queued draft w
     async assistantRespond() { throw new Error('unexpected immediate send'); },
     assistantChangeTurn: async operation => {
       if (operation.operation !== 'enqueue') assert.fail('unexpected queue operation');
+      assert.equal(operation.request.screen, 'run-checks');
       sends++;
       server.repository.changeQueue(operation, server.now(), preference);
       throw new TypeError('lost mutation response');
@@ -69,7 +70,7 @@ it('reconciles a lost queue receipt by message ID and reopens the queued draft w
   const load = async () => {
     const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
     const id = history.chats.selectedId?.(); assert.ok(id);
-    return createAssistantController(client, { authority: 'selected' }, { conversationId: id, read: () => history.read(id), retain: state => history.retain(id, state),
+    return createAssistantController(client, { authority: 'selected', screen: 'run-checks' }, { conversationId: id, read: () => history.read(id), retain: state => history.retain(id, state),
       revision: () => history.revision(id), receipt: receipt => history.receipt(receipt), local: text => history.local(id, text), refresh: () => history.refresh(id),
       outcome: messageId => history.outcome(id, messageId), observe: history.observe, unsaved: () => history.unsaved() });
   };
@@ -280,7 +281,6 @@ it('a same-id Retry answered by a delivery receipt restores the started session 
   let starts = 0, stored = false;
   const client = { ...resultClient({ async assistantRespond(): Promise<ScriptedReply> { throw new Error('replaced below'); } }), async assistantRespond(input: AssistantM1Request): Promise<AssistantM1RespondEnvelope> {
     ids.push(input.messageId);
-    // The server starts once per accepted message id; the resend replays the stored turn as a delivery receipt.
     if (!stored) { stored = true; starts++; throw new Error('connection dropped after the session started'); }
     const answered = scriptedEnvelope(input, { state: 'answered', parts: [session] });
     assert.ok(answered.kind === 'result' && answered.result.state === 'answered' && answered.receipt !== undefined);
@@ -289,7 +289,6 @@ it('a same-id Retry answered by a delivery receipt restores the started session 
   let kept: AssistantState | undefined, reads = 0;
   const c = createAssistantController(client, { authority: 'a' }, { conversationId: crypto.randomUUID(), read: () => kept && { ...kept, sessions: [sessionView(3, true)] },
     retain: state => { kept = state; }, revision: () => 1, receipt() {}, async local() {}, async refresh() {}, unsaved() {},
-    // The first read-back fails; after the resend the stored reply carries the session.
     async outcome(): Promise<AssistantMessage | undefined> { reads++; if (reads === 1) throw new Error('history offline'); return { id: 'stored', role: 'assistant', text: '', parts: AssistantReplyPartsSchema.parse([session]) }; } });
   sendControl(c, 'start a lookup for Avery');
   await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'failed'));
@@ -335,7 +334,6 @@ it('stores a setup reply before publishing it, so the first automatic rename of 
       conversationId: chat.id, read: () => store.read(chat.id), retain: state => { store.retain(chat.id, state); }, revision: () => store.revision(chat.id),
       receipt: receipt => { store.receipt(receipt); }, local: text => store.local(chat.id, text), outcome: id => store.outcome(chat.id, id),
       refresh: () => store.refresh(chat.id), unsaved: () => { store.unsaved(); } });
-    // The panel renames as soon as the first reply is published; do the same here.
     let rename: Promise<void> | undefined;
     c.subscribe(() => { if (rename === undefined && c.snapshot().messages.some(message => message.role === 'assistant')) rename = store.chats.rename(chat.id, ASSISTANT_MODEL_COMMAND); });
     c.action({ type: 'edit', value: ASSISTANT_MODEL_COMMAND }); c.action({ type: 'send' });
@@ -344,4 +342,22 @@ it('stores a setup reply before publishing it, so the first automatic rename of 
     assert.equal(store.chats.read().find(row => row.id === chat.id)?.title, ASSISTANT_MODEL_COMMAND);
     assert.equal(store.notice(), '');
   } finally { server.close(); }
+});
+
+it('captures the current screen on each direct send', async () => {
+  const requests: AssistantM1Request[] = [];
+  const c = createAssistantController(resultClient({ async assistantRespond(request) {
+    requests.push(request);
+    return { state: 'answered', text: 'Help' };
+  } }), { authority: 'a', screen: 'run-checks' });
+  c.action({ type: 'edit', value: 'Check again' }); c.action({ type: 'send' });
+  await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'idle'));
+  c.bind({ authority: 'a', screen: 'run-logs' });
+  c.action({ type: 'edit', value: 'Check again' }); c.action({ type: 'send' });
+  await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'idle'));
+  c.bind({ authority: 'a' });
+  c.action({ type: 'edit', value: 'Check again' }); c.action({ type: 'send' });
+  await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'idle'));
+  assert.deepEqual(requests.map(request => request.screen), ['run-checks', 'run-logs', undefined]);
+  c.retire();
 });

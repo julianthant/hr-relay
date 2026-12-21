@@ -159,12 +159,12 @@ function useModelCatalog(client: AssistantQueries, readModels: boolean, accountA
 function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["snapshot"]>, writable: boolean): boolean {
   return writable && state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
 }
-type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "preferenceChanged" | "toast" | "onNavigation"> & {
+type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "screen" | "preferenceChanged" | "toast" | "onNavigation"> & {
   shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean;
 }>;
 
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
-  const { subjectRef, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
+  const { subjectRef, screen, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
   const access = useAccountAccess();
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
@@ -172,8 +172,8 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const authorityKey = useMemo(() => ({
     authority, account: accountBinding, shellMounted, scope: commands?.scope, executor: commands?.executor, feedback: commands?.feedback,
   }), [authority, accountBinding, shellMounted, commands?.scope, commands?.executor, commands?.feedback]);
-  const binding = useMemo<Binding>(() => ({ authority: authorityKey, subjectRef, commands, preferenceChanged, toast, onNavigation }),
-    [authorityKey, subjectRef, commands, preferenceChanged, toast, onNavigation]);
+  const binding = useMemo<Binding>(() => ({ authority: authorityKey, subjectRef, screen, commands, preferenceChanged, toast, onNavigation }),
+    [authorityKey, subjectRef, screen, commands, preferenceChanged, toast, onNavigation]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   useControllerBinding(controller, controllers, binding, accountPort);
   useControllerLifecycle(controller, controllers, liveHistory, writable);

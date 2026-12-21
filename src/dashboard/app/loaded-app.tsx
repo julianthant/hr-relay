@@ -1,3 +1,4 @@
+import { useState } from "react";
 import "../surfaces/shell/hub-shell.css";
 import "../ds/theme/hub-theme.css";
 import "../surfaces/run-detail/logs/log-presentation.css";
@@ -18,6 +19,7 @@ import { useWorkspace, type Workspace } from "./workspace-model.js";
 import { WorkspaceAssistant, WorkspaceNavigationRail, WorkspaceSkipLinks } from "./workspace-shell.js";
 
 function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
+  const [checksVisible, setChecksVisible] = useState(false);
   const Host = workspace.catalog.harness?.Host;
   return (
     <div
@@ -30,9 +32,9 @@ function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: Wor
         <WorkspaceNavigationRail workspace={workspace} />
         <WorkspaceMain workspace={workspace} input={input} />
       </div>
-      <WorkspaceAssistant workspace={workspace} />
+      <WorkspaceAssistant workspace={workspace} checksVisible={checksVisible} />
       {Host && <Host />}
-      <WorkspaceDialogs workspace={workspace} />
+      <WorkspaceDialogs workspace={workspace} onChecksVisible={setChecksVisible} />
     </div>
   );
 }

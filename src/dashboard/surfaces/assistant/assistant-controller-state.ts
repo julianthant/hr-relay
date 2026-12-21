@@ -3,7 +3,7 @@ import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
 import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
 import type {
-  AssistantDataTarget, AssistantM1ConversationWire, AssistantModelPreferenceView, AssistantReceipt, AssistantSessionView,
+  AssistantScreen, AssistantDataTarget, AssistantM1ConversationWire, AssistantModelPreferenceView, AssistantReceipt, AssistantSessionView,
 } from '../../../models/dashboard/assistant.js';
 import { assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState } from './assistant-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
@@ -13,6 +13,7 @@ import type { useToasts } from "../../ds/primitives/toast-model.js";
 export type Binding = Readonly<{
   authority: unknown;
   subjectRef?: string;
+  screen?: AssistantScreen;
   commands?: Pick<DashboardCommandBinding, 'executor' | 'scope' | 'feedback'>;
   toast?: ReturnType<typeof useToasts>["toast"];
   preferenceChanged?: (view: AssistantModelPreferenceView, saved: boolean) => void;
@@ -182,7 +183,7 @@ export async function refreshProgress(ctx: ControllerContext, signal: AbortSigna
 function sameBinding(next: Binding, binding: Binding): boolean {
   const { commands } = next;
   const held = binding.commands;
-  return next.authority === binding.authority && next.subjectRef === binding.subjectRef && commands?.scope === held?.scope
+  return next.authority === binding.authority && next.subjectRef === binding.subjectRef && next.screen === binding.screen && commands?.scope === held?.scope
     && commands?.executor === held?.executor && commands?.feedback === held?.feedback && next.toast === binding.toast
     && next.preferenceChanged === binding.preferenceChanged && next.onNavigation === binding.onNavigation;
 }

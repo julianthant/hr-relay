@@ -2,8 +2,8 @@
 
 What the dashboard's assistant panel can do and what it needs from me before it acts.
 
-The Assistant answers questions about runs, people, notifications and spreadsheets, and can propose
-work. It is a tool-calling agent over the same ChatGPT account that reads scanned forms. It reads
+The Assistant answers questions about the dashboard, runs, people, notifications and spreadsheets,
+and can propose work. It is a tool-calling agent over the same ChatGPT account that reads scanned forms. It reads
 through the same query owners the dashboard uses.
 
 ![The Assistant panel open over the dashboard with the everyday seed scenario. A saved chat first answers who on the Work Study roster is pending review, with a link to the workbook. It then proposes a Separations dry run for one made-up person, says it stops before the commit and waits for my yes. The message box shows the permission mode, Ask before every action, and the model.](../images/screen-assistant.png)
@@ -22,6 +22,17 @@ The example uses sample data from `npm run dashboard -- --seeded`.
 5. When I type yes, Relay claims one command per row and sends each through the normal start
    planner.
 6. A read-only session can start directly and shows a Stop control.
+
+## Dashboard help
+
+I can ask where to find a setting, what a button or error means, or which workflow handles a task.
+The Assistant uses help shipped with this build and the current served workflow facts. Its answer
+names the relevant dashboard location or help section. If several topics fit or it needs more
+detail, it asks which screen, workflow or error I mean. The current visible Run Checks, Logs,
+Queue, Spreadsheets, Explorer or Analytics surface can resolve a close match. Only a fixed screen
+identifier travels with the send; Settings hides the Assistant except in Spreadsheets. Queued turns
+retain the identifier in their existing request metadata. The identifier is advisory help context,
+with no effect on run identity, permissions or actions. Readiness error help uses public catalog text.
 
 ## The limits
 

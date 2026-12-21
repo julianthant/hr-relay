@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { Check } from "lucide-react";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
@@ -70,12 +71,21 @@ function UnavailableWorkflow({ reason, onClose }: { reason: string; onClose: () 
   return <><DialogBody><EmptyState title="Workflow unavailable" description={reason} /></DialogBody><DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter></>;
 }
 
+function useChecksVisibility(onChecksVisible: RunStartDialogProps["onChecksVisible"], state: { drawn: boolean; hidden: boolean; launchRefusal?: string; showChecks: boolean }) {
+  const visible = state.drawn && !state.hidden && !state.launchRefusal && state.showChecks;
+  useLayoutEffect(() => {
+    onChecksVisible?.(visible);
+    return () => onChecksVisible?.(false);
+  }, [visible, onChecksVisible]);
+}
+
 export function RunStartDialog(props: RunStartDialogProps) {
   const { catalog, hidden = false, onCloseAutoFocus, rerun } = props;
   const { lifecycle, checks, fixCheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
   const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps, send, authority } = lifecycle;
   const selectedLaunch = catalog.find(entry => entry.id === workflowId)?.launch;
   const launchRefusal = selectedLaunch?.state === 'unavailable' ? selectedLaunch.reason : undefined;
+  useChecksVisibility(props.onChecksVisible, { drawn, hidden, launchRefusal, showChecks: dialogView.showChecks });
   return (
     <Dialog open={drawn} onOpenChange={closeAndReset}>
       <DialogContent

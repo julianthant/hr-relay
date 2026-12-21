@@ -1,0 +1,74 @@
+import type { AssistantScreen } from "../../../../models/dashboard/assistant.js";
+import { z } from "zod";
+import { operatorValueSpans } from "../../references.js";
+import { workflowWords } from "../../workflow-selection.js";
+import { AssistantWorkflowFactSchema, type AssistantWorkflowFact } from "./facts.js";
+import { helpTopics, readinessErrorHelp } from "./help-corpus.js";
+
+const Match = z.strictObject({
+  title: z.string(),
+  source: z.string(),
+  detail: z.string(),
+  workflowId: z.string().nullable(),
+  start: AssistantWorkflowFactSchema.shape.start.nullable(),
+});
+export const HelpSearchResult = z.strictObject({
+  status: z.enum(["found", "ambiguous", "missing"]),
+  matches: z.array(Match).max(3),
+  question: z.string().nullable(),
+});
+
+type HelpMatch = z.infer<typeof Match>;
+const ignore = new Set("a an and are can could do does for how i in is it me my of on or the this to want what where which with would you".split(" "));
+const aliases: Readonly<Record<string, string>> = {
+  "person-lookup": "look up a person person search",
+  "ucpath-check": "check ucpath",
+  "emergency-contact": "ec",
+  "work-study": "work study",
+  "onboarding": "hiring hire",
+};
+export const WORKFLOW_HELP_SOURCE = "Assistant → What it can do per workflow";
+const words = (text: string) => workflowWords(text).split(" ").filter(word => word !== "" && !ignore.has(word));
+
+function workflowEntry(fact: AssistantWorkflowFact) {
+  const { id, label, category, summary, steps, start } = fact;
+  return {
+    match: { title: label, source: WORKFLOW_HELP_SOURCE, detail: summary ?? label, workflowId: id, start },
+    terms: `${id} ${category} ${aliases[id] ?? ""}`,
+    context: steps.map(step => `${step.label} ${step.description ?? ""}`).join(" "),
+  };
+}
+
+function rank(query: readonly string[], entry: { match: HelpMatch; terms: string; context: string }) {
+  const title = new Set(words(entry.match.title));
+  const terms = new Set(words(entry.terms));
+  const detailWords = words(`${entry.match.detail} ${entry.context}`);
+  const detail = new Set(detailWords);
+  const weights = query.map(word => title.has(word) ? 4 : terms.has(word) ? 3 : detail.has(word) ? 1 : 0);
+  if (weights.filter(weight => weight > 0).length < Math.ceil(query.length * 0.6)) return 0;
+  const phrase = ` ${query.join(" ")} `;
+  const exact = [[...title], words(entry.terms), detailWords].some(tokens => ` ${tokens.join(" ")} `.includes(phrase));
+  return weights.reduce((total, weight) => total + weight, 0) + (exact && query.length > 1 ? 4 : 0);
+}
+
+export function searchHelp(value: string, facts: readonly AssistantWorkflowFact[], screen?: AssistantScreen): z.infer<typeof HelpSearchResult> {
+  const errorHelp = readinessErrorHelp(operatorValueSpans(value).join(" "));
+  if (errorHelp !== undefined) return { status: "found", matches: [{ title: errorHelp.title, source: errorHelp.source, detail: errorHelp.detail, workflowId: null, start: null }], question: null };
+  const query = [...new Set(words(operatorValueSpans(value).join(" ")))];
+  const entries = [...facts.map(workflowEntry), ...helpTopics.map(({ terms, ...topic }) => ({
+    match: { ...topic, workflowId: null, start: null }, terms, context: "",
+  }))];
+  const ranked = query.length === 0 ? [] : entries.map(entry => ({ match: entry.match, score: rank(query, entry) }))
+    .filter(entry => entry.score >= Math.max(2, query.length))
+    .sort((a, b) => b.score - a.score);
+  const best = ranked[0];
+  if (best === undefined) return { status: "missing", matches: [], question: "Which screen, workflow, or error label do you mean?" };
+  const nearby = ranked.filter(entry => best.score - entry.score <= 1).map(entry => entry.match);
+  const prefixes: Record<AssistantScreen, string> = { "run-checks": "Run dialog → Checks", "run-logs": "Queue → Run → Logs",
+    queue: "Dashboard → Queue", spreadsheets: "Dashboard → Spreadsheets", explorer: "Dashboard → Explorer", analytics: "Dashboard → Analytics" };
+  const scoped = screen === undefined ? [] : nearby.filter(entry => entry.source.startsWith(prefixes[screen]));
+  const matches = (scoped.length === 1 ? scoped : nearby).slice(0, 3);
+  if (matches.length === 1) return { status: "found", matches, question: null };
+  const options = matches.map(entry => entry.title);
+  return { status: "ambiguous", matches, question: `Do you mean ${options.join(" or ")}?` };
+}

@@ -549,6 +549,15 @@ Chat titles, drafts and settled replies use the profile-scoped history service. 
 
 The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
 
+Dashboard help uses the existing `describe_workflow` read tool. A served workflow ID returns exact
+facts. An argument beginning with `help: ` searches the operator help compiled into this build and
+the admitted facts for served workflows. Matches name a dashboard location or help heading.
+An ambiguous or missing match supplies a follow-up question. The search reads only compiled
+operator topics, public readiness error messages and served workflow facts. A closed optional screen
+identifier from the visible surface travels with each send, including queued requests. The help tool
+uses it to disambiguate close matches. Navigation, sessions and proposals use their separate
+action checks.
+
 The operator writes free text. When a served Queue run is selected, the assistant receives it as an opaque run reference and can read it with the read tools. Answers show real names and IDs in place of references; the model never receives them.
 
 ## Settings

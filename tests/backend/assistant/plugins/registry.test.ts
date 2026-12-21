@@ -18,12 +18,14 @@ it("offers every plugin's tools in one strict namespace with unique names", () =
   assert.deepEqual(registry.tools.map(tool => tool.name), ["describe_workflow", "find_runs", "read_run", "read_run_logs", "find_people", "list_notifications", "read_spreadsheets", "inspect_attachment", "read_settings", "navigate", "list_today_activity", "report_failure_patterns"]);
   assert.deepEqual(registry.namespace.tools.map(tool => tool.name), registry.tools.map(tool => tool.name));
   for (const tool of registry.tools) assert.ok(tool.description.length > 40, tool.name);
+  const help = registry.tools.find(tool => tool.name === "describe_workflow"); assert.ok(help);
+  assert.equal(help.parameters.safeParse({ workflow: "help: Check again" }).success, true);
+  assert.equal(help.parameters.safeParse({ workflow: "help: Check again", screen: "run-checks" }).success, false);
   const [first] = plugins(); assert.ok(first);
   assert.throws(() => assistantToolRegistry([first, first]), /assistant-tool-registry-invalid/u);
 });
 
 it("fits the full served tool set (23 tools) exactly at the cap", () => {
-  // Construction reads no owner; the declarations alone are registered.
   const proposals = createAssistantTypedProposals({} as Parameters<typeof createAssistantTypedProposals>[0]);
   const declared = [...plugins(true), proposals.plugin, sessionsPlugin(), assistantChainPlugin()];
   const registry = assistantToolRegistry(declared);
@@ -31,7 +33,6 @@ it("fits the full served tool set (23 tools) exactly at the cap", () => {
   assert.equal(registry.tools.find(tool => tool.name === "change_run_watch")?.kind, "change");
   assert.deepEqual(registry.tools.filter(tool => ["list_today_edits", "undo_edit"].includes(tool.name)).map(tool => tool.name), ["list_today_edits", "undo_edit"]);
   assert.deepEqual(registry.namespace.tools.find(tool => tool.name === "list_today_edits")?.parameters.required, []);
-  // Strict function schemas refuse `oneOf` (discriminated unions); unions must emit `anyOf`.
   for (const tool of registry.namespace.tools) {
     assert.doesNotMatch(JSON.stringify(tool.parameters), /"oneOf"/u, tool.name);
     assert.equal(Object.hasOwn(tool.parameters, "$schema"), false, tool.name);

@@ -46,6 +46,19 @@ describe("the Run dialog's Checks section", () => {
     assert.deepEqual(reads, [{ workflowId: h.WORKFLOW_ID }]);
   });
 
+  it("reports Checks context only while the actual stage is visible", async () => {
+    const { client } = served(h.readiness([PASSING]));
+    const dialog = await h.openDialog(client);
+    const changes: boolean[] = [];
+    const onChecksVisible = (visible: boolean) => changes.push(visible);
+    await dialog.rerender({ onChecksVisible });
+    assert.equal(changes.at(-1), false);
+    await reachChecks(dialog);
+    assert.equal(changes.at(-1), true);
+    await dialog.rerender({ onChecksVisible, hidden: true });
+    assert.equal(changes.at(-1), false);
+  });
+
   it("lists only the checks that are not ready, problems first, in readable words and no check ids", async () => {
     const { client } = served(h.readiness([PASSING, WARNING, FIXABLE]));
     const dialog = await h.openDialog(client);

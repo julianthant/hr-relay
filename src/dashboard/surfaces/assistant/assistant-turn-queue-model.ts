@@ -62,14 +62,14 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
 function createEnqueue(ctx: ControllerContext, pending: Set<string>, change: Change, servedRevision: () => number | undefined) {
   let unresolved: Enqueue | undefined;
   return async (message: string, approvalMode: ApprovalMode, attachments: string[]): Promise<void> => {
-    const { history, conversationId, binding: { subjectRef }, state: { turnQueue } } = ctx;
+    const { history, conversationId, binding: { subjectRef, screen }, state: { turnQueue } } = ctx;
     if (turnQueue === undefined || history === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
     const previous = unresolved?.request;
     const repeated = previous !== undefined && JSON.stringify([previous.message, previous.approvalMode, previous.subjectRef, previous.attachments ?? []])
       === JSON.stringify([message, approvalMode, subjectRef, attachments]) ? unresolved : undefined;
     const submitted: Enqueue = repeated ?? { operation: 'enqueue', expectedQueueRevision: turnQueue.revision, request: {
       conversationId, expectedRevision: servedRevision() ?? history.revision(), messageId: crypto.randomUUID(), message, approvalMode,
-      ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
+      ...(subjectRef === undefined ? {} : { subjectRef }), ...(screen === undefined ? {} : { screen }), ...(attachments.length === 0 ? {} : { attachments }),
     } };
     const { messageId } = submitted.request;
     const clear = () => {
