@@ -248,9 +248,10 @@ back unpaused at or after its recorded version.
 Read-only `GET /api/v1/run-commands/:commandId/retry-result?runId=<id>&expectedVersion=<version>`
 uses the current actor and active profile session credential to check a retained Standalone OCR
 Retry attempt. The no-store response contains `state: "recorded"`, `commandId`, the source `target`
-and `successorRunId` when the journal, audit and exact source revision prove the successor. The
-source is the live top-level run at its terminal revision with any outcome Retry accepts, such as
-failed, cancelled or interrupted, and never done. Missing or mismatched evidence returns
+and `successorRunId` when a single authority snapshot proves the command, audit, and native
+`operator-retry` lifecycle settlement agree. The lifecycle request names the original command and
+the exact revision of the live top-level failed or cancelled source. The settlement names the
+same-session successor created at revision 1. Missing or mismatched evidence returns
 `{ state: "unavailable" }`, and a command ID that names a bulk parent does too. Corrupt stored
 records fail the request instead. The caller holds the attempt in memory for the current session.
 
@@ -359,8 +360,8 @@ The workbook catalogue serves rename, pin, tags, source and type changes, Sync, 
 Catalogue actions check both the catalogue and content revisions. The immutable action record
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 Runs with a workbook source bind its library ID, worksheet ID and content revision at planning.
-Start confirmation and live row choices check that revision. Bootstrap reports Standalone OCR
-workbook readiness when the local library is empty and there is no saved source selection.
+Start confirmation and live row choices check that revision. With an empty library, bootstrap
+reports Standalone OCR workbook sources as unavailable and offers the `import-workbook` fix.
 An explicit Standalone OCR no-roster entry plans and confirms with zero workbook references.
 Named-roster entries require the captured selection and revalidate it at confirmation. Old run
 reference envelopes keep their original bytes for historical evidence.

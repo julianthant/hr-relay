@@ -31,14 +31,20 @@ async function boot(world: Awaited<ReturnType<typeof makeWorld>>) {
   return { standalone, workflows: wire.workflows };
 }
 
-it("serves Standalone OCR ready for explicit no roster with an empty library", async () => {
+it("reports Standalone OCR workbook sources unavailable with an empty library and keeps the saved roster default", async () => {
   const world = await makeWorld();
   try {
     assert.deepEqual(world.database.authority.workbooks.catalog(), []);
     const { standalone, workflows } = await boot(world);
     assert.deepEqual(standalone.availability, { state: "available" });
     assert.equal(standalone.role.kind, "composition");
-    assert.deepEqual(standalone.start.readiness, { scope: "workbook-sources", state: "ready" });
+    assert.deepEqual(standalone.start.readiness, {
+      scope: "workbook-sources",
+      state: "unavailable",
+      reasonCode: "WORKBOOK_LIBRARY_EMPTY",
+      reason: "Import a Library spreadsheet before choosing a source.",
+      fixAction: { kind: "import-workbook", workflowId: standalone.id },
+    });
     const pdfInput = standalone.start.uploadRun?.pdfInput;
     assert.ok(pdfInput && "fixed" in pdfInput);
     assert.equal(pdfInput.fixed.rosterMode, "saved");

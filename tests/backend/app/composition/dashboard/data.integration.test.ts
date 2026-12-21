@@ -22,7 +22,8 @@ async function setup() {
   const deps = { stateRoot: w.stateRoot, timeline:w.timeline, projection: w.projection, authority: w.authority,
     descriptors: { resolve: () => undefined }, runReader: h.lifecycle,
     canonical: { reader: h.lifecycle, database: h.database, descriptors: { resolve: () => h.descriptor } } };
-  const data = composeDataQueries(deps, composeRerunValuesQuery(deps)); const app: DashboardApp = new Hono();
+  const data = composeDataQueries(deps, composeRerunValuesQuery(deps));
+  const app: DashboardApp = new Hono();
   registerDataRoutes(app, () => data);
   app.get("/api/v1/runs/:runId/:section", (c) => c.json({ generic: true }));
   return { h, run, data, deps, app, path: `/api/v1/runs/${run.envelope.runId}/rerun-values` };
@@ -109,7 +110,8 @@ describe("Rerun values HTTP and composition", () => {
   });
   for (const [label, evidence, fact, badge] of approvalCases) {
     it(`served from the run fold, ${label}`, async () => {
-      const result = readWithApprovalEvidence(await setup(), evidence); assert.ok(result.state === "available");
+      const result = readWithApprovalEvidence(await setup(), evidence);
+      assert.ok(result.state === "available");
       assert.deepEqual(result.snapshot.steps[0]?.nodes.find(({ nodeId }) => nodeId === "approval"), { nodeId: "approval", ...fact });
       const row = { key: "read", label: "Read", kind: "locked", note: undefined, includedByDefault: true, members: [{ step: "read" }] } as unknown as StepRow;
       assert.equal(sourceBadge(row, { ...result.snapshot, source: { ...result.snapshot.source, outcome: "cancelled" } }), badge);
