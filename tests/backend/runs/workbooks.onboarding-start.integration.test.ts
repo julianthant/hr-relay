@@ -84,6 +84,32 @@ function readReceipt(database: Awaited<ReturnType<typeof fixture>>["database"], 
   return createStartCommandResultQuery(database)(lookup);
 }
 
+function assertSuccessorAuditRequired(database: Awaited<ReturnType<typeof fixture>>["database"],
+  command: ReturnType<typeof StartCommandRequestSchema.parse>, successor: { commandId: string; runId: string }) {
+  const { authority } = database;
+  const audit = authority.commandAudits.findByCommand(successor.commandId);
+  assert.ok(audit);
+  const isSuccessor = ({ target }: typeof audit.versionChanges[number]) => target.family === "run" && target.runId === successor.runId;
+  assert.deepEqual(audit.versionChanges.filter(isSuccessor), [
+    { target: { family: "run", runId: successor.runId }, before: 0, after: 1 },
+  ]);
+  const missingRevision = audit.versionChanges.filter(change => !isSuccessor(change));
+  const wrongRevision = audit.versionChanges.map(change => isSuccessor(change) ? { ...change, after: 2 } : change);
+  const position = database.changes.capturedChangeKey();
+  try {
+    for (const replacement of [{ ...audit, versionChanges: missingRevision }, { ...audit, versionChanges: wrongRevision }, undefined]) {
+      Object.defineProperty(database, "authority", { value: { ...authority,
+        commandAudits: { ...authority.commandAudits, findByCommand: id =>
+          id === successor.commandId ? replacement : authority.commandAudits.findByCommand(id) },
+      } satisfies typeof authority });
+      assert.deepEqual(readReceipt(database, command), { state: "unavailable" });
+      assert.deepEqual(database.changes.capturedChangeKey(), position);
+    }
+  } finally {
+    Object.defineProperty(database, "authority", { value: authority });
+  }
+}
+
 describe("selected saved Onboarding row start authority", () => {
   it("reconciles a lost live Rehire reply while the generic live launch is held", async () => {
     const installed = readableWorkflowDescriptor("onboarding");
@@ -127,6 +153,7 @@ describe("selected saved Onboarding row start authority", () => {
     assert.deepEqual(readReceipt(f.database, command),
       { state: "recorded", commandFingerprint: startCommandFingerprint(command), dryRun: false, result });
     assert.deepEqual(f.database.changes.capturedChangeKey(), position);
+    assertSuccessorAuditRequired(f.database, command, { commandId: retry.commandId, runId: retryId });
   });
 
   it("reconciles a Start after genuine supersession and requires the replacement Start's exact transition", async () => {
@@ -378,6 +405,7 @@ it("reconciles the original Start after a historically supported Recover journal
     assert.deepEqual(readReceipt(h.database, command),
       { state: "recorded", commandFingerprint: startCommandFingerprint(command), dryRun: false, result });
     assert.deepEqual(h.database.changes.capturedChangeKey(), position);
+    assertSuccessorAuditRequired(h.database, command, { commandId: recovery.commandId, runId: recoveredId });
   } finally {
     await h.dispose();
   }
