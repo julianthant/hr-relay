@@ -38,6 +38,10 @@ type ReleaseRegistry = Readonly<{
 type ReleaseOperation = Readonly<{ kind: string; phase?: string }>;
 type ReleaseSource = ReturnType<typeof stoppedPublicationSource> | ReturnType<typeof readProfilePublicationSource>;
 
+export function assertRetainedControlUpgradeExcludesProfile(control: string, installationId: string, profileId: string): void {
+  observeLoginArchive({ control, ports: { fail, privateDirectory } }, installationId, profileId);
+}
+
 export function assertReleaseWorkspaceEligible(registry: ReleaseRegistry, operations: readonly ReleaseOperation[]): void {
   const { profiles, activeProfileId, revision, sessionGeneration } = registry;
   if (profiles.length > 1) throw new Error("Person Lookup workspace ownership is ambiguous.");

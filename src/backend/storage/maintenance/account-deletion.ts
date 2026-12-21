@@ -87,7 +87,7 @@ function paths(location: Location, profileId: string) {
     operation: join(machine, "credential-operations", `${profileId}.json`),
     duo: join(machine, "duo-credentials", `${profileId}.json`) };
 }
-export function assertAccountDeletionRetainedBackups(control: string, location: Location, profileId: string): void {
+export function assertAccountDeletionRetainedBrowserBackups(control: string, location: Location, profileId: string): void {
   const members = (directory: string) => {
     const info = lstatSync(directory, { bigint: true, throwIfNoEntry: false });
     if (info === undefined) return [];
@@ -95,8 +95,6 @@ export function assertAccountDeletionRetainedBackups(control: string, location: 
       throw new Error("account-deletion-retained-installation-backup");
     return readdirSync(directory);
   };
-  if (members(join(control, "profile-control-upgrades")).some(name => name.includes(profileId)))
-    throw new Error("account-deletion-retained-installation-backup");
   const directory = join(control, "browser-root-upgrades");
   for (const name of members(directory)) {
     if (!name.endsWith(".before.json") || !z.uuid().safeParse(name.slice(0, -".before.json".length)).success)
@@ -184,11 +182,13 @@ function readDeletionPlan(journal: string, stopped: boolean | "login"): Deletion
   if (result.success) return result.data;
   throw new Error("account-deletion-plan-invalid");
 }
+type DeletionResume = Readonly<{ registry: DeletionRegistry; assertBackupsClear(profileId: string): void; stoppedForward?: boolean | "login" }>;
 export function resumeAccountDeletion(location: Location, journal: string, assertHeld: () => void,
-  { registry, stoppedForward = false }: Readonly<{ registry: DeletionRegistry; stoppedForward?: boolean | "login" }>): void {
+  { registry, assertBackupsClear, stoppedForward = false }: DeletionResume): void {
   assertHeld();
   assertMaintenanceCustodyAvailable("account-deletion");
   let plan = readDeletionPlan(journal, stoppedForward);
+  assertBackupsClear(plan.profileId);
   const files = paths(location, plan.profileId), profileRoot = `profiles/${plan.profileId}`;
   const entries = deletionEntries(location, plan, profileRoot);
   const credentials = [[files.duo, plan.duoFile], [files.head, plan.headFile]] as const;
@@ -201,7 +201,6 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
     checkCredentials(plan, files.operation, credentials, entries.length);
     checkMembership(location, plan, entries);
   };
-  assertAccountDeletionRetainedBackups(dirname(journal), location, plan.profileId);
   current();
   proveProfileRootsUnused(plan.roots.map(root => join(location.stateRoot, root.path)));
   fsyncPath(journal);

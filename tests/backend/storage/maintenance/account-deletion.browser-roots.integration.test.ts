@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
@@ -16,6 +16,7 @@ import { admitCommandBrowser, commandProfileDirectory, createBrowserRoots } from
 import { AccountDeletionSchema } from "../../../../src/backend/storage/maintenance/account-deletion.js";
 import { fixedLayoutEntries } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
+import { archiveBytes, completedControlUpgradeGroup } from "../../../support/fixtures/storage/completed-control-upgrade-archive.js";
 import { syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
@@ -129,5 +130,36 @@ it("refuses deletion after migration retains a shared browser-root archive, befo
     assert.deepEqual(fixedLayoutEntries(f.root), root); assert.deepEqual(fixedLayoutEntries(f.otherRoot), other);
     assert.deepEqual(keyWitnesses(), keys); assert.deepEqual(readFileSync(archive), bytes); assert.deepEqual(readFileSync(f.browserPath), live);
     assert.equal(existsSync(f.journal), false); assert.equal(f.machine.readProfileRegistry().profiles.length, 2);
+  } finally { await f.close(); }
+});
+
+it.each(["member", "unrelated", "unprovable"] as const)("checks a %s historical registry-only archive before Erase", async kind => {
+  const f = await fixture();
+  try {
+    const directory = join(dirname(f.journal), "profile-control-upgrades");
+    mkdirSync(directory, { mode: 0o700 });
+    const registryProfileId = kind === "member" ? f.target.profileId : f.other.profileId;
+    const { prefix } = completedControlUpgradeGroup(directory, f.machine.locator.installationId, 5, { registryProfileId });
+    if (kind === "unprovable") writeFileSync(`${prefix}.registry.before.json`, "{}");
+    const archive = archiveBytes(directory), other = fixedLayoutEntries(f.otherRoot);
+    assert.ok(Object.keys(archive).every(name => !name.includes(f.target.profileId)));
+    const snapshot = () => ({
+      files: [f.root, join(f.stateRoot, "machine")].map(fixedLayoutEntries),
+      registry: f.machine.readProfileRegistry(),
+      keys: FakeKeyringEntry.snapshot(),
+    });
+    const before = snapshot();
+    const erase = () => f.machine.machine.deleteProfileAccount(f.target.profileId, before.registry.sessionGeneration);
+    if (kind === "unrelated") {
+      erase();
+      assert.equal(existsSync(f.root), false);
+      assert.deepEqual(f.machine.readProfileRegistry().profiles.map(row => row.profileId), [f.other.profileId]);
+    } else {
+      assert.throws(erase, /account-deletion-retained-installation-backup/u);
+      assert.deepEqual(snapshot(), before);
+    }
+    assert.deepEqual(fixedLayoutEntries(f.otherRoot), other);
+    assert.deepEqual(archiveBytes(directory), archive);
+    assert.deepEqual([f.journal, f.journal + ".publication.stage", f.journal + ".account-deletion.tmp"].map(path => existsSync(path)), [false, false, false]);
   } finally { await f.close(); }
 });

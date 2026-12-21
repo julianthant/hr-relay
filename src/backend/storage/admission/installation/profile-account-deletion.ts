@@ -3,11 +3,12 @@ import { z } from "zod";
 import type { ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
-import { AccountDeletionSchema, assertAccountDeletionRetainedBackups, AccountDeletionRefusedError, captureAccountDeletion,
+import { AccountDeletionSchema, assertAccountDeletionRetainedBrowserBackups, AccountDeletionRefusedError, captureAccountDeletion,
   publishAccountDeletion, resumeAccountDeletion } from "../../maintenance/account-deletion.js";
 import { assertCanonicalProfileBinding } from "../../sqlite/profile-local-databases.js";
 import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { lstatMaybe } from "../process-root.js";
+import { assertRetainedControlUpgradeExcludesProfile } from "../release-control.js";
 import { atomicJson, fail } from "./control-files.js";
 import type { InstallationMutation } from "./installation-types.js";
 import type { InstallationLocator } from "./locator-records.js";
@@ -18,6 +19,12 @@ import { AccountDeletionIntentSchema, AccountDeletionIntentUnresolvedError, asse
   retireAccountDeletionPublicationStage, startAccountDeletionIntent, type AccountDeletionAttempt } from "./account-deletion-intent.js";
 
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
+
+function assertAccountDeletionRetainedBackups(control: string, locator: InstallationLocator, profileId: string): void {
+  try { assertRetainedControlUpgradeExcludesProfile(control, locator.installationId, profileId); }
+  catch (cause) { throw new Error("account-deletion-retained-installation-backup", { cause }); }
+  assertAccountDeletionRetainedBrowserBackups(control, locator, profileId);
+}
 
 function assertConfirmation(document: ProfileRegistryDocument, profileId: string, epoch: number): void {
   if (document.activeProfileId !== profileId || document.sessionGeneration !== epoch
@@ -41,6 +48,7 @@ function validateAbandonedPublication(control: string, locator: InstallationLoca
     const intent = AccountDeletionIntentSchema.parse(value);
     if (intent.installationId !== locator.installationId) fail("account-deletion-intent-changed");
     assertConfirmation(document, intent.profileId, intent.confirmedEpoch);
+    assertAccountDeletionRetainedBackups(control, locator, intent.profileId);
     return;
   }
   const intent = readAccountDeletionIntent(journal), plan = AccountDeletionSchema.parse(value);
@@ -71,6 +79,7 @@ export function finishAccountDeletion(control: string, locator: InstallationLoca
     assertAccountDeletionIntentResolved(journal);
     resumeAccountDeletion(locator, journal, assertHeld, {
       stoppedForward,
+      assertBackupsClear: profileId => assertAccountDeletionRetainedBackups(control, locator, profileId),
       registry: {
         validate(prior, next) {
           const source = read(control, locator);
@@ -123,7 +132,7 @@ function deleteProfileAccount({ control, resolvedLocator: locator, assertHeld, m
     assertAccountDeletionPublicationClear(journal);
     if (attempt !== undefined) assertAccountDeletionAttempt(journal, attempt, { installationId: locator.installationId, profileId, epoch });
     else if (lstatMaybe(journal)) fail("account-deletion-pending");
-    const document = readRegistry();
+    const document = readRegistry(false);
     const plan = capturePlan(control, locator, document, { profileId, epoch, ...(attempt && { operationId: attempt.operationId }) });
     guard();
     if (attempt === undefined) publishAccountDeletion(journal, plan);
