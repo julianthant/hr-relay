@@ -105,7 +105,7 @@ For a new operator workflow:
    presentation; retain a specialized proof schema through `StepProofSpec<Input, Result>` when
    the proof takes different inputs. Reference typed build results directly, never search the
    parent graph by group key or entry id. Declare proof result dependencies in the step module.
-3. Add one line to `src/workflows/registry.ts`: put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order. Use `ASSISTANT_ONLY_WORKFLOWS` for Assistant-only entries and `CHILD_ONLY_WORKFLOWS` for workflows admitted through delegation. `src/backend/app/registries/workflow-registry.ts` composes each entry
+3. Add one line to `src/workflows/registry.ts`: put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order. Use `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` for Assistant-only entries and `CHILD_ONLY_WORKFLOWS` for workflows admitted through delegation. `src/backend/app/registries/workflow-registry.ts` composes each entry
    against the task-store inventory; a store or contract that does not bind fails at startup.
 4. Add the workflow's failure codes to `src/models/failures/error-catalog.ts`.
 5. Record copied source provenance, acceptance evidence and unfinished checks in the brief's
@@ -383,8 +383,9 @@ do not substitute a fixture or another subject.
   valid upstream arm or refuse explicitly; do not supply a plausible default.
 - [Select the CLI profile](running-locally.md#cli-profile) before inspecting a copy.
 - Task failures use their declared `errorCodes`; `npm run cli -- explain run <traceId|runId>` reads run evidence.
-- `npm run cli -- storage` inspects storage health. In a staging, development or branch checkout,
-  `npm run dashboard` starts the local dashboard. Diagnostics do not prove a transaction completed.
+- `npm run cli -- storage doctor` inspects storage health. In a staging, development or branch
+  checkout, `npm run dashboard` starts the local dashboard. Diagnostics do not prove a transaction
+  completed.
 - Use the dashboard Assistant for operator run questions. Selector and page-state failures belong
   to the system driver. Use the repository's playwright-cli procedure within the authorized scope
   and snapshot before choosing locators.
@@ -429,10 +430,10 @@ the requested behavior. The linked pages own the contracts.
 | Records | The Records dialog reviews OCR records. Other workflows show their results through `details`, `operatorFields` and output workbooks. |
 | Exports | Save results through `workbooks/read-result` into the [Spreadsheets library](../decisions/spreadsheets-workflow-output.md); the operator downloads from there. Document ZIPs use `artifactProjections`. |
 | Privacy | Classify every new output leaf in `src/models/trust/evidence-classification.ts` or its workflow file. An unclassified leaf refuses. |
-| Assistant | It lists workflows whose source is `served` or `assistant-only`, using facts generated from the definition. A workflow that declares `workbookReference` can be described in chat but starts from the dashboard. |
+| Assistant | It lists workflows whose source is `served` or `assistant-only`, using facts generated from the definition. Use the dashboard for workflows with required workbooks. Emergency Contact also supports a PDF start proposal with a saved roster (§15). |
 | Tests | Cover each arm above with fictional data (§10). |
 
-Two reference limits shape spreadsheet requests:
+Reference limits shape spreadsheet requests:
 
 - The library captures all data rows of a selected worksheet at its selected revision in
   `src/backend/workbooks/reference-capture.ts`. Both OCR and Emergency Contact declare
@@ -450,14 +451,16 @@ Two reference limits shape spreadsheet requests:
 
 `src/workflows/registry.ts` decides who may start a workflow, and
 [`dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json) decides whether it is
-offered. The parser refuses `served` for an Assistant-only workflow and `assistant-only` for a public
-one. Keep a workflow `hidden` until its wiring and acceptance are complete, and keep an existing
-workflow's visibility unless the ticket changes it.
+offered. Dashboard startup requires `surfaces.inputRun.assistantOnly: true` for source
+`assistant-only` and refuses that flag for source `served`. Check in UCPath uses the flag for read
+sessions. The generic proposal tool refuses Assistant-only descriptors. Keep a workflow `hidden`
+until its wiring and acceptance are complete, and keep an existing workflow's visibility unless
+the ticket changes it.
 [Source policy](../reference/frontend-backend-integration.md#static-workflow-source-policy).
 
 After a definition, its label or its visibility changes, regenerate the Assistant facts with
-`scripts/build/generate-assistant-knowledge.ts`. Startup refuses stale facts. A label that shares words
-with another workflow can make the Assistant ask which one was meant; check
+`scripts/build/generate-assistant-knowledge.ts`. The Assistant refuses stale facts. A label that
+shares words with another workflow can make the Assistant ask which one was meant. Check
 `src/backend/assistant/workflow-selection.ts`.
 
 ## 14 · Example: job status roster
@@ -484,7 +487,7 @@ unresolved rows and every row that shares an ID in the reconciliation list.
 | Need | Registered owner |
 | --- | --- |
 | A list of IDs in one run | The whole-text parser pattern in CRM Document Download |
-| Roster rows matching the submitted IDs | `workbookReference` keyed by `eid`, with `writableFields: []`, and `workbooks/read-reference` |
+| Roster rows matching the submitted IDs | `workbookReference` in `keys` mode with `keyFieldId: "eid"`, `requiredWorkbookFields: ["eid", "fullName"]`, `writableFields: []`, and `workbooks/read-reference` |
 | Every job for the person | `ucpath/read-job-summary` |
 | The results workbook | `workbooks/read-result` |
 
@@ -505,11 +508,18 @@ acceptable proof if historic status is required. A new read capability may be ne
 
 **What to write.** Two definitions and their folds:
 
-1. `job-status` (parent, `PUBLIC_WORKFLOWS`) takes the IDs and an `asOf` date. It reads the roster rows,
-   delegates one child per ID with `join: "all-settled"` and `onChildFailed: "allow-partial"`, folds the
-   outcomes into table rows, and saves the workbook with `dryRun: "stop-before-publish"`.
+1. `job-status` (parent, `PUBLIC_WORKFLOWS`) takes the IDs and an `asOf` date. Return the IDs from
+   `referenceKeys` and bind the same keys and reference type to `workbooks/read-reference`.
+   Delegate one child per ID with `await: "terminal"`, `join: "all-settled"` and
+   `onChildFailed: "allow-partial"`. Fold the settled outcomes into table rows and save the workbook
+   with `dryRun: "stop-before-publish"`.
 2. `job-status-person` (child, `CHILD_ONLY_WORKFLOWS`) reads Job Summary by ID and folds one entry per
    employee record.
+
+Follow §3 for both registrations, store bindings and step proofs. Declare the parent's delegation
+edge and timeline rows. Classify the new fold outputs and register each declared scenario with its
+synthetic test in the [scenario manifest](../../src/workflow-kit/validation/scenario-manifest.ts).
+See the [workflow checks](../reference/guards-and-tests.md#9-change-checklists).
 
 An explicit empty Job Summary result is the task failure `employee-not-found`. A failed child gives
 its parent only a failure ID, so the fold reports `Not read`. Report `No record in Job Summary` only
@@ -547,12 +557,19 @@ rows and stops before saving the workbook. An ordinary run saves one new workboo
 field, the keyed `patch-reference` operation and a rule for people with several jobs. Relay fills only
 empty cells and its own unchanged fills.
 
-**Launch surfaces.** The parent stays `hidden` until it is accepted. Once `served`, the Assistant can
-describe it, but the required roster means it starts from the dashboard. A required date control that
-the entry text does not supply has the same effect. For a chat-startable variant, take the IDs and
-date from the entry text and make the roster unnecessary. To offer optional reference comparisons
-in this proposed variant, declare `workbookCheck: EMPLOYEE_REFERENCE_CHECK` on the parent, as
-Emergency Contact does. When an operator picks worksheets at dashboard Start, the start planner
+**Launch surfaces.** Keep the parent `hidden` until acceptance. With source `served`, the Assistant
+could describe the workflow. The required roster keeps starts in Run.
+For a future chat variant, parse the IDs and required date as one text entry and make the
+workbook optional.
+Workbook publication makes ordinary starts subject to
+[Assistant duplicate review](../../src/backend/assistant/proposal-guard.ts). It supports one scalar
+Employee ID, email or document identity. Add a batch subject, such as a stable key for the sorted,
+unique IDs and date, derived consistently from proposed inputs and retained runs. Preserve duplicate
+review before proposing and when applying the confirmed start. Keep ordinary starts in Run until
+that capability exists.
+
+For optional dashboard reference comparisons, declare `workbookCheck: EMPLOYEE_REFERENCE_CHECK`
+on the parent, as Emergency Contact does. When the operator picks worksheets in Run, the planner
 captures their selected revisions in the parent's `input.workbookReferences`. Bind one scalar
 `emplId` and the date to each child. Declare this check on `job-status-person`, using
 `job-summary` as the ID of its Job Summary task.
@@ -574,8 +591,8 @@ review pause the child at its own operator gate, including in a dry run. For the
 comparison, `reference-field-review-job-summary` records `{ decision: "continue" }` when
 the operator selects Continue anyway. Cancel run cancels that child.
 
-Use `await: "terminal"` with the parent's `join: "all-settled"` and bind the fold and publication
-to those settled outcomes. A child awaiting review has yet to settle. Account for a cancelled or failed child as `Not read`
+Bind the fold and publication to the settled outcomes. A child awaiting review has yet to settle.
+Account for a cancelled or failed child as `Not read`
 and mark the report partial. A completed child result alone does not prove that a worksheet was
 picked, that matching rows existed or that every mapped value agreed. The gate decision is review
 evidence in the child run. Any comparison or review status included in the workbook needs an
@@ -586,9 +603,12 @@ This wiring and its acceptance remain part of the proposed design. The child has
 
 - the child's fold: one job, two jobs with different statuses, status not shown, and unknown historic status;
 - the parent's fold: a failed child, a missing roster row, several roster rows and a lost ID;
-- the workflow integration test: a changed roster revision refuses, a dry run saves nothing, and an
-  ordinary run saves one workbook;
+- the workflow integration test: a stale worksheet selection refuses at Start, a dry run publishes
+  no workbook, and an ordinary run saves one workbook;
 - registration, source policy and Assistant facts for the parent, and no start surface for the child.
+
+For the proposed chat variant, also cover duplicate batches with IDs in a different order and
+duplicates that appear after proposal review.
 
 These tests do not show that UCPath renders these pages today. A live run is a separate operator decision.
 
@@ -607,6 +627,22 @@ This suppresses duplicate filing delegates even when the records are adjacent or
 other records. If first-page filing is acceptable, the following example describes the implementation, with live
 acceptance pending. If the operator requires all approved source pages, all-page filing is a missing
 capability.
+
+**Launch and approval.** Emergency Contact is `served` and has a Run upload surface. Its member,
+OCR and OnBase workflows run only by delegation. The Assistant checks the exact current attachment
+batch and excludes PDFs over the page limit. It proposes starts once the operator chooses Emergency
+Contact and whether to file to OnBase. It reuses the workflow's last-used roster selection. Every selected sheet must still
+exist in a local, non-removed library workbook, with Employee ID and full name each mapped once.
+The planner captures each sheet at the current workbook revision. With no compatible saved
+selection, the operator chooses one in Run. A change in the selected sources or their revisions
+after review requires a fresh proposal.
+[Roster admission](../../src/backend/app/composition/dashboard/assistant.ts),
+[PDF proposals](../../src/backend/assistant/proposal-tools.ts).
+
+Typed yes confirms the start. The operator still releases the reviewed records in Logs.
+Reuse the roster-choice gate and child reference checks. Keep the current registrations and step
+proofs. Extend the affected scenarios with fictional PDFs and roster rows for first-page selection,
+duplicate filing suppression, a missing or changed roster, preview and each effect's recovery.
 
 | Action | Evidence required |
 | --- | --- |
@@ -647,7 +683,9 @@ roster output and historical-status verification are also unimplemented.
   workflow facts describe the definition. Preserve identity, provenance, uncertainty and evidence
   classification when presenting run facts. Generic per-record display and Assistant support for
   arbitrary workflow records need implemented contracts before use.
-- Starting a workflow with a required spreadsheet from the Assistant.
+- Generic Assistant starts and reruns that accept a required spreadsheet selection. Emergency
+  Contact's PDF proposal uses its saved roster (§15).
+- Assistant duplicate review for a batch of employee IDs (§14).
 - A run that takes every row of a saved roster as its subjects.
 - A reusable worksheet row-choice gate for a new workflow.
 

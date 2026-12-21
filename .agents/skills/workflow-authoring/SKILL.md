@@ -84,7 +84,7 @@ Set one visibility and keep the registry list and `config/dashboard-workflow-sou
 | Audience | Registry list | Source value |
 | --- | --- | --- |
 | Run picker and Assistant | `PUBLIC_WORKFLOWS` | `served` |
-| Assistant only | `ASSISTANT_ONLY_WORKFLOWS` | `assistant-only` |
+| Assistant only | `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` | `assistant-only` |
 | Child of a parent | `CHILD_ONLY_WORKFLOWS` | `hidden`, or no entry |
 | Built, not offered | `PUBLIC_WORKFLOWS` | `hidden` |
 
