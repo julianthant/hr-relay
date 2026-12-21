@@ -123,15 +123,31 @@ export const WorkbookImportRequestSchema = z.strictObject({ workbook: EditableWo
 export const WorkbookImportResultSchema = z.strictObject({ workbook: SavedWorkbookWireSchema });
 export const WorkbookSaveRequestSchema = z.strictObject({ expectedVersion: z.number().int().positive(), workbook: EditableWorkbookWireSchema });
 export const WorkbookCopyMappingRequestSchema = z.strictObject({ expectedVersion: z.number().int().positive(), worksheetId: WorkbookIdSchema });
-function intakeResultVersionHolds(request: z.infer<typeof IntakeCommandRequestSchema>, result: z.infer<typeof CommandResultSchema>, appliedVersion: number | null): boolean {
-  if (result.state !== "applied" && result.state !== "already-applied") return appliedVersion === null;
-  if (request.type === "enqueue-intake-manifest") return appliedVersion === request.target.expectedVersion + 1;
-  return request.type !== "validate-intake" || appliedVersion !== null;
+const RecordedIntakeResultSchema = z.strictObject({
+  state: z.literal("recorded"), request: IntakeCommandRequestSchema, result: CommandResultSchema,
+  appliedVersion: z.number().int().positive().nullable(), noOpVersion: z.number().int().positive().optional(),
+});
+
+function intakeConflictVersionHolds(request: z.infer<typeof IntakeCommandRequestSchema>, currentVersion: number): boolean {
+  return currentVersion > 0 && currentVersion !== request.target.expectedVersion
+    && (request.type === "enqueue-intake-manifest" || request.type === "inspect-intake" && request.payload.comparisonManifestId !== undefined);
+}
+
+function intakeResultVersionHolds({ request, result, appliedVersion, noOpVersion }: z.infer<typeof RecordedIntakeResultSchema>): boolean {
+  if (result.state !== "applied" && result.state !== "already-applied") {
+    if (appliedVersion !== null || noOpVersion !== undefined) return false;
+    if (result.state !== "conflict") return true;
+    return intakeConflictVersionHolds(request, result.currentVersion);
+  }
+  if (request.type === "enqueue-intake-manifest") return noOpVersion === undefined && appliedVersion === request.target.expectedVersion + 1;
+  if (request.type === "validate-intake") return noOpVersion === undefined && appliedVersion !== null;
+  return noOpVersion === undefined || appliedVersion === null && result.affectedTargets.length === 1
+    && (request.type !== "inspect-intake" || request.payload.comparisonManifestId === undefined || noOpVersion === request.target.expectedVersion);
 }
 export const IntakeCommandResultWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unavailable") }),
-  z.strictObject({ state: z.literal("recorded"), request: IntakeCommandRequestSchema, result: CommandResultSchema, appliedVersion: z.number().int().positive().nullable() }).superRefine((record, context) => {
-    if (!intakeResultVersionHolds(record.request, record.result, record.appliedVersion)) {
+  RecordedIntakeResultSchema.superRefine((record, context) => {
+    if (!intakeResultVersionHolds(record)) {
       context.addIssue({ code: "custom", path: ["appliedVersion"], message: "intake command result version mismatch" });
     }
     if (record.request.commandId !== record.result.commandId || record.request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID

@@ -178,8 +178,9 @@ function historicalConfirmation(title: string, accepted: boolean): Story {
     }
     await tab(page, "Mapping");
     await page.getByRole("button", { name: "Check what happened", exact: true }).and(page.locator(":enabled")).press("Enter");
-    await page.getByText(title, { exact: true }).waitFor();
-    await page.getByRole("tab", { name: /^Mapping/u, selected: true }).and(page.locator(":focus")).waitFor();
+    await page.locator("[data-intake-status]").getByRole("status").getByText(title, { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Check what happened", exact: true }).waitFor({ state: "detached" });
+    await page.getByRole("tab", { name: /^Mapping/u, selected: true }).and(page.locator(":focus-visible")).waitFor();
     if (!await page.getByRole("button", { name: /^Start \d+ runs?$/u }).isDisabled()) throw new Error("Check enabled Start");
     await tab(page, "Review");
     await page.locator('[aria-label="Corrected cells"]').getByText(LATER_INTAKE_CORRECTION).waitFor();

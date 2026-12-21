@@ -58,29 +58,54 @@ function foreignResult(audit: CommandAuditRecord) {
   return { ...audit, result: { ...audit.result, commandId: randomUUID() } };
 }
 
-it.each(["intake", "worker-browser"] as const)("refuses the %s receipt whose audit request names another actor", async family => {
+async function withRejectedCommand(
+  command: Pick<z.input<typeof CommandRequestSchema>, "family" | "type" | "target">,
+  check: (fixture: Pick<CommandAuditRecord, "request" | "result"> & { db: AuthorityDatabase; changeActor: () => void }) => void,
+) {
   const f = await foundationFixture();
   try {
-    const commandId = randomUUID(), intakeSessionId = randomUUID(), now = f.clock.now().toISOString();
-    const request = CommandRequestSchema.parse({ commandId, family, requestedAt: now, requestedBy: "local-operator", source: "dashboard",
-      ...(family === "intake"
-        ? { type: "validate-intake", target: { intakeSessionId, expectedVersion: 1 } }
-        : { type: "retry-worker", target: { workerId: "person-lookup-1", lifetimeId: null, expectedVersion: 1, workflowId: "person-lookup" } }),
+    const commandId = randomUUID(), now = f.clock.now().toISOString();
+    const request = CommandRequestSchema.parse({
+      ...command, commandId, requestedAt: now, requestedBy: "local-operator", source: "dashboard",
     });
     f.db.authority.commands.insert(request);
-    const result = { state: "rejected", commandId, code: "invalid-state", message: "Fixture refusal" };
+    const result: CommandAuditRecord["result"] = { state: "rejected", commandId: request.commandId, code: "invalid-state", message: "Fixture refusal" };
     f.db.authority.commandAudits.insert({ auditId: randomUUID(), request, result, completedAt: now, versionChanges: [], affectedDependencyIds: [] });
-    const intake = createIntakeCommandResultQuery(f.db);
-    const worker = createWorkerCommandResultQuery(f.db, { resolve: id => id === "person-lookup" ? true : undefined });
-    const read = () => family === "intake" ? intake(intakeSessionId, commandId) : worker(commandId);
-    assert.deepEqual(read(), family === "intake" ? { state: "recorded", request, result, appliedVersion: null } : { state: "recorded", request, result });
-
-    changeStoredAudit(f.db, f.path, commandId, audit => ({ ...audit, request: { ...audit.request, requestedBy: "other-actor" } }));
-    const owner = family === "intake" ? "intake" : "worker";
-    assert.throws(read, { message: `${owner}-command-result-request-mismatch` });
+    const changeActor = () => changeStoredAudit(f.db, f.path, commandId, audit => ({
+      ...audit, request: { ...audit.request, requestedBy: "other-actor" },
+    }));
+    check({ db: f.db, request, result, changeActor });
   } finally {
     await f.dispose();
   }
+}
+
+it("refuses the intake receipt whose audit request names another actor", async () => {
+  const intakeSessionId = randomUUID();
+  await withRejectedCommand({
+    family: "intake", type: "validate-intake", target: { intakeSessionId, expectedVersion: 1 },
+  }, ({ db, request, result, changeActor }) => {
+    const intake = createIntakeCommandResultQuery(db);
+    const read = () => intake(intakeSessionId, request.commandId);
+    assert.deepEqual(read(), { state: "recorded", request, result, appliedVersion: null });
+
+    changeActor();
+    assert.throws(read, { message: "intake-command-result-request-mismatch" });
+  });
+});
+
+it("refuses the worker-browser receipt whose audit request names another actor", async () => {
+  await withRejectedCommand({
+    family: "worker-browser", type: "retry-worker",
+    target: { workerId: "person-lookup-1", lifetimeId: null, expectedVersion: 1, workflowId: "person-lookup" },
+  }, ({ db, request, result, changeActor }) => {
+    const worker = createWorkerCommandResultQuery(db, { resolve: id => id === "person-lookup" ? true : undefined });
+    const read = () => worker(request.commandId);
+    assert.deepEqual(read(), { state: "recorded", request, result });
+
+    changeActor();
+    assert.throws(read, { message: "worker-command-result-request-mismatch" });
+  });
 });
 
 it("refuses delegation start authority whose stored audit result names another command", async () => {

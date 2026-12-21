@@ -45,7 +45,7 @@ export function executeIntake(
   }
 
   const target = intakeTarget(sessionId);
-  const noOp = (): CommandApplication => applied(request, [target], []);
+  const noOp = (): CommandApplication => applied(request, [target], [{ target, before: current.version, after: current.version }]);
   const applyUpdate = (next: unknown): CommandApplication => {
     const updated = repositories.intakeSessions.update(next);
     return applied(request, [target], [{ target, before: current.version, after: updated.version }]);

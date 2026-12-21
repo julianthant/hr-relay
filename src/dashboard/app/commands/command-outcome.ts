@@ -135,7 +135,7 @@ export type AttemptEvent =
   | { readonly type: "create" }
   | { readonly type: "dispatch"; readonly origin: "execute" | "replay" }
   | { readonly type: "check"; readonly retained: CommandAttemptView }
-  | { readonly type: "reply"; readonly via: "dispatch" | "check"; readonly outcome: CommandOutcome; readonly scopeCurrent: boolean }
+  | { readonly type: "reply"; readonly via: "dispatch" | "check"; readonly family?: RetainedCommandRequest["family"]; readonly outcome: CommandOutcome; readonly scopeCurrent: boolean }
   | { readonly type: "resolve"; readonly retained: CommandAttemptView; readonly outcome: CommandOutcome };
 export type AttemptSettlement = { readonly phase: "settled"; readonly outcome: CommandOutcome; readonly release: "all" | "settled-children" | "none" };
 export type AttemptMove = { readonly phase: "absent" | "pending"; readonly release: "none" } | AttemptSettlement;
@@ -159,10 +159,12 @@ function unknownAttemptRefusal(phase: AttemptPhase, retained: CommandAttemptView
   return phase === "pending" || retained.view !== "unknown" ? { refused: "locked" } : undefined;
 }
 
-function replySettlement({ via, outcome, scopeCurrent }: Extract<AttemptEvent, { type: "reply" }>): AttemptSettlement {
+function replySettlement({ via, family, outcome, scopeCurrent }: Extract<AttemptEvent, { type: "reply" }>): AttemptSettlement {
   if (via === "dispatch") return { phase: "settled", outcome, release: "settled-children" };
   if (!scopeCurrent) return { phase: "settled", outcome: uncertainOutcome(outcome.commandId, "scope-replaced"), release: "none" };
-  if (outcome.kind === "confirmed" || (outcome.kind === "refused" && outcomeEffect(outcome) === "none")) return { phase: "settled", outcome, release: "all" };
+  const intakeConflict = family === "intake" && outcome.kind === "conflict" && outcome.reply !== undefined
+    && "state" in outcome.reply && outcome.reply.state === "conflict";
+  if (outcome.kind === "confirmed" || intakeConflict || (outcome.kind === "refused" && outcomeEffect(outcome) === "none")) return { phase: "settled", outcome, release: "all" };
   return { phase: "settled", outcome: uncertainOutcome(outcome.commandId, outcome, outcome.reply), release: "none" };
 }
 

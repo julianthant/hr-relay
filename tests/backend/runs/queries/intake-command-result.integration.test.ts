@@ -31,6 +31,22 @@ it("keeps an admitted request UNKNOWN without a recorded audit and withholds ano
   } finally { await f.dispose(); }
 });
 
+it("rejects a comparison conflict audit that records an effect on another target", async () => {
+  const f = await foundationFixture();
+  try {
+    const requestedAt = f.clock.now().toISOString();
+    const request = IntakeCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt, requestedBy: "local-operator",
+      source: "dashboard", family: "intake", type: "inspect-intake", target: { intakeSessionId: randomUUID(), expectedVersion: 1 },
+      payload: { comparisonManifestId: randomUUID() } });
+    f.db.authority.commands.insert(request);
+    f.db.authority.commandAudits.insert({ auditId: randomUUID(), request, completedAt: requestedAt, affectedDependencyIds: [],
+      result: { state: "conflict", commandId: request.commandId, currentVersion: 2, message: "Fixture version conflict" },
+      versionChanges: [{ target: { family: "run", runId: UUID_1 }, before: 1, after: 2 }] });
+    const query = createIntakeCommandResultQuery(f.db);
+    assert.throws(() => query(request.target.intakeSessionId, request.commandId), /intake-command-result-version-mismatch/u);
+  } finally { await f.dispose(); }
+});
+
 describe("intake command readback", () => {
   it("reads only the actual recorded intake request and result for its exact session without effects", async () => {
     const h = await surface(), id = (await uploadRoster(h.intake)).session.intakeSessionId;
@@ -42,7 +58,8 @@ describe("intake command readback", () => {
     assert.deepEqual(readback.result, outcome);
     const audit = h.database.authority.commandAudits.findByCommand(outcome.commandId);
     assert.ok(audit);
-    assert.equal(readback.appliedVersion, audit.versionChanges[0]?.after ?? null);
+    const change = audit.versionChanges[0];
+    assert.equal(readback.appliedVersion, change === undefined || change.before === change.after ? null : change.after);
     assert.deepEqual(readback.request, h.database.authority.commands.get(outcome.commandId));
     assert.deepEqual(query(commandId(), outcome.commandId), { state: "unavailable" });
     assert.deepEqual(query(id, commandId()), { state: "unavailable" });
@@ -63,7 +80,8 @@ describe("intake command readback", () => {
     const generation = h.database.getMeta().authorityGeneration;
     const query = createIntakeCommandResultQuery(h.database);
     assert.deepEqual(query(id, applied.commandId), { state: "recorded", request: h.database.authority.commands.get(applied.commandId), result: applied, appliedVersion: before.expectedVersion + 1 });
-    assert.deepEqual(query(id, noOp.commandId), { state: "recorded", request: h.database.authority.commands.get(noOp.commandId), result: noOp, appliedVersion: null });
+    assert.deepEqual(query(id, noOp.commandId), { state: "recorded", request: h.database.authority.commands.get(noOp.commandId), result: noOp,
+      appliedVersion: null, noOpVersion: before.expectedVersion + 1 });
     assert.equal((await h.intake.read(id)).expectedVersion, before.expectedVersion + 2);
     assert.equal(h.database.getMeta().authorityGeneration, generation);
   });

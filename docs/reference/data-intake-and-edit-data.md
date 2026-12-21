@@ -328,29 +328,33 @@ The six intake commands target `{intakeSessionId, expectedVersion}`. `src/rules/
 | `validate-intake` | Runs validation and retains `validatedAt` and `readAt`, not a stored copy of rows or dispositions. |
 | `enqueue-intake-manifest` | Rechecks the reviewed plan, writes its manifest, and queues its valid rows. |
 
-The intake workspace keeps each reply distinct. A rejection, a confirmation request and a conflict come from Relay with the command's own id and save nothing. A conflict offers **Reload the session** to read the current version. When the original reply confirms a save and the session readback finds a newer version, the workspace reports that the step was saved and offers the same reload. After a conflict or superseded save, editing and submission stay disabled until a successful session read. If the read fails, the workspace keeps any previously read session and correction draft visible. **Retry reading the session** requests a fresh read, including when the first read fails. Both controls only read the session. A command the dashboard refused to send also saves nothing. A lost reply, or a reply whose id or effect does not match the command, may or may not have saved. **Check what happened** reads Relay's recorded result for that exact command and never sends it again. **Details** holds Relay's reason, the reason code and the latest session version. When the pressed control is disabled or removed, focus moves to the status region above the stage tabs. On success, focus returns to the control when it is usable again or moves to the selected stage tab when the control is gone. Focus stays where the operator moved it. A session created before plans were reserved cannot start runs, and its Manifest tab asks the operator to upload the file again.
+The intake workspace keeps each reply distinct. A rejection, a confirmation request and a conflict come from Relay with the command's own id and save nothing. A conflict offers **Reload the session** to read the current version. When the original reply confirms a save and the session readback finds a newer version, the workspace reports that the step was saved and offers the same reload. After a conflict or superseded save, editing and submission stay disabled until a successful session read. If the read fails, the workspace keeps any previously read session and correction draft visible. **Retry reading the session** requests a fresh read, including when the first read fails. Both controls only read the session. A command the dashboard refused to send also saves nothing. A lost reply, or a reply whose id or effect does not match the command, may or may not have saved. **Check what happened** reads Relay's recorded result for that exact command and never sends it again. **Details** holds Relay's reason, the reason code and the latest session version. A session created before plans were reserved cannot start runs, and its Manifest tab asks the operator to upload the file again.
 
 Issuing a command shows and announces **Waiting for Relay to answer…** until its result arrives.
 The same waiting status appears when reopening the workspace or refreshing its day while a command
 or receipt check is in flight. Editing, submission and **Check what happened**
 stay disabled until the attempt settles. After a day request change, the workspace rereads the
 session and shows any refusal from the same authority.
-A failed read or a missing receipt leaves an unknown result unresolved. If a reply was lost and
-the session has since advanced, Check confirms the step only when the exact recorded receipt
-shows it applied at the next version or was accepted without a recorded change. The workspace
-shows **Earlier update confirmed** or **Earlier step accepted without a change** and uses the
-latest session, including later edits. The current stage selection stays in place. With no
-explicit selection, the stage follows the latest session. When Check disappears, focus moves to
-the selected stage tab if it is still in the command status area. Starting runs requires the
-usual explicit review and Start action. A newer version alone never confirms the step. Any other receipt
-leaves the result unknown and keeps submission disabled. After settlement,
-**Check what happened** can read the original receipt when no session read is in progress.
+An exact receipt for a version conflict with no effects offers the same **Reload the session**
+recovery as an original conflict reply. For preparation commands that evaluate against current
+authority, Check accepts an exact receipt whose audited applied version follows the submitted
+version and is at or before the served session version. An explicit comparison or enqueue receipt for a save
+requires the submitted version plus one. A successful no-op requires an audited evaluation
+version, which can be newer than the view that submitted the correction. For either confirmation,
+Check adopts the latest session with later edits intact. A failed read, missing or incompatible
+evidence, or a newer session version alone leaves the attempt unknown and keeps editing and
+submission disabled. After settlement, **Check what happened** can read the original receipt when
+no session read is in progress.
 If the active operator or dashboard authority has changed, Check explains that the result is
 still unknown and asks the operator to verify it through the original session or get help.
 
 Mapping changes clear validation. Content-identical mapping, correction, and exclusion actions can be no-ops. Preparation commands use current authority rather than applying a general expected-version CAS. Selecting a comparison explicitly checks its observed version. Enqueue always checks `expectedVersion`.
 
-The exact Intake command result query exposes `appliedVersion` from its matching command audit's Intake version change. A recorded result with no version change carries `null`. The query never derives this revision from the current session.
+The exact Intake command result query exposes `appliedVersion` from the matching audit's
+Intake version advance. When a command accepts a no-op, its audit records the same Intake version
+before and after evaluation. The receipt exposes this revision as `noOpVersion` and carries
+`appliedVersion: null`. An audit without that entry provides no no-op proof. The query reads both
+versions from the audit inside the authority snapshot.
 
 Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
 

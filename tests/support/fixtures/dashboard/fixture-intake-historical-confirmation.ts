@@ -29,7 +29,8 @@ export function historicalIntakeReceipt(request: z.input<typeof IntakeCommandReq
   return IntakeCommandResultWireSchema.parse({
     state: "recorded",
     request,
-    appliedVersion: accepted ? null : request.target.expectedVersion + 1,
+    ...(accepted ? { appliedVersion: null, noOpVersion: request.target.expectedVersion + 2 }
+      : { appliedVersion: request.target.expectedVersion + 2 }),
     result: {
       commandId: request.commandId,
       state: "applied",

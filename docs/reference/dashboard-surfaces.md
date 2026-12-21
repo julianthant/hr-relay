@@ -724,7 +724,16 @@ The outcome band states run blockers once.
 Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
 `validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
 The enqueue payload carries explicit `dryRun` and optional `reviewBinding`. Failed/refused/uncertain
-commands retain their distinct state and draft. Check reads the original request and its recorded result without sending the command again. A matching receipt shows **Earlier update confirmed** for an earlier applied update or **Earlier step accepted without a change** for a no-op. Both use the latest session and keep the selected stage. If the operator has left focus in the command status area when Check disappears, it moves to the selected stage tab. Starting runs remains a separate action. Missing or incompatible evidence keeps the attempt uncertain. A missing session reports its service error.
+commands retain their distinct state and draft. Check follows the
+[Intake receipt contract](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out).
+Historical confirmation announces **Earlier update confirmed** for a verified save or
+**Earlier step accepted without a change** for an accepted no-op in the Intake status region.
+The workspace keeps the operator's stage selection. With no explicit selection, the stage follows
+the latest session. When the pressed command control is disabled or removed, focus moves to the
+status region above the stage tabs. On success, focus returns to the control if it is usable or
+moves to the selected stage tab if the control disappeared, as it does after historical confirmation.
+Focus stays where the operator moved it. Starting runs still requires explicit review and the
+Start action. A missing session reports its service error.
 Successful enqueue closes the takeover to the dashboard; navigation alone is not enqueue evidence.
 
 ## Analytics

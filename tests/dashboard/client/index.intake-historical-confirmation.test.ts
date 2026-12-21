@@ -64,21 +64,30 @@ it.each([
       assert.ok(sent);
       if (checked.length === 1) return Response.json({ state: "unavailable" });
       if (checked.length === 2) return Response.json(historicalIntakeReceipt({ ...sent, source: "cli" }, accepted));
+      if (accepted && checked.length === 3) {
+        return Response.json({ ...historicalIntakeReceipt(sent, accepted), noOpVersion: undefined });
+      }
       return new Promise(resolve => { releaseReceipt = resolve; });
     },
   });
   await sendOriginal(h, accepted);
   const original = verifyOriginalRequest(h.calls[0], accepted);
-  for (let open = 0; open < 2; open++) {
+  const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
+  const receiptUrl = `${sessionUrl}/commands/${original.commandId}`;
+  const failedChecks = accepted ? 3 : 2;
+  for (let open = 0; open < failedChecks; open++) {
     await h.render(false);
     await h.render();
+    if (open === 2) current = latest;
     assert.equal(h.button("Re-validate").disabled, true);
     await flush(() => h.button(CHECK).click());
     assert.equal(h.button(CHECK).disabled, false);
     assert.equal(h.button("Re-validate").disabled, true);
     assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
     assert.doesNotMatch(h.host.textContent ?? "", /Earlier update confirmed|Earlier step accepted/u);
+    assert.doesNotMatch(h.host.textContent ?? "", /Reload the session/u);
   }
+  if (accepted) assert.deepEqual(h.readUrls.slice(-2), [receiptUrl, sessionUrl]);
 
   let mapping = stage(h, "Mapping");
   await selectStage(mapping);
@@ -102,13 +111,16 @@ it.each([
     close.focus();
     expectedFocus = close;
   }
-  assert.equal(checked.length, 3);
+  assert.equal(checked.length, failedChecks + 1);
   assert.ok(releaseReceipt);
   const release = releaseReceipt;
   current = latest;
   await flush(() => release(Response.json(historicalIntakeReceipt(original, accepted))));
 
-  assert.match(h.host.querySelector('[data-intake-status] [role="status"]:not(:empty)')?.textContent ?? "", new RegExp(title, "u"));
+  const announcements = [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live]:not([aria-live="off"])')]
+    .filter(element => element.textContent?.includes(title));
+  assert.equal(announcements.length, 1);
+  assert.ok(announcements[0]?.matches('[data-intake-status] [role="status"]'));
   assert.equal(h.host.textContent?.includes(CHECK), false);
   assert.equal(mapping.getAttribute("aria-selected"), "true");
   assert.equal(document.activeElement, expectedFocus);
@@ -132,6 +144,5 @@ it.each([
   assert.equal(h.button("Fix cell").disabled, false);
   assert.equal(h.calls.length, 1);
   assert.equal(h.enqueued, 0);
-  const receiptUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}/commands/${original.commandId}`;
-  assert.deepEqual(checked, [receiptUrl, receiptUrl, receiptUrl]);
+  assert.deepEqual(checked, Array.from({ length: failedChecks + 1 }, () => receiptUrl));
 });

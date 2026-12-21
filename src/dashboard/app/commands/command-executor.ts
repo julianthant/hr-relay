@@ -99,7 +99,7 @@ export class CommandExecutor {
     enter(attempt, opened);
     const release = this.reservations.settling([key]);
     const outcome = staleWorkerRefusal(request, await this.observe(request, options));
-    const settled = attemptTransition(attempt.state, { type: "reply", via: "check", outcome, scopeCurrent: sameScope(this.currentScope(), options.scope) });
+    const settled = attemptTransition(attempt.state, { type: "reply", via: "check", outcome, family: request.family, scopeCurrent: sameScope(this.currentScope(), options.scope) });
     enter(attempt, settled);
     release(settled);
     return this.publish(settled.outcome, options);
