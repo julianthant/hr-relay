@@ -143,9 +143,14 @@ it.each(proofModes)("checks a lost identical correction from a stale view with %
   const staleView = await authority.intake.read(firstView.intakeSessionId);
   assert.deepEqual(firstView, staleView);
   assert.deepEqual(staleView.corrections, []);
-  const latest = await send(authority, firstView, correction.type, correction.payload);
-  assert.equal(latest.expectedVersion, staleView.expectedVersion + 1);
-  assert.equal(latest.corrections[0]?.correctedValue, correction.payload.correctedValue);
+  const corrected = await send(authority, firstView, correction.type, correction.payload);
+  assert.equal(corrected.expectedVersion, staleView.expectedVersion + 1);
+  assert.equal(corrected.corrections[0]?.correctedValue, correction.payload.correctedValue);
+  authority.clock.advanceWall(1_000);
+  const latest = await bind(authority, corrected, "effectiveDate", 1);
+  assert.equal(latest.expectedVersion, corrected.expectedVersion + 1);
+  assert.equal(latest.corrections[0]?.correctedAt, corrected.updatedAt);
+  assert.notEqual(latest.updatedAt, corrected.updatedAt);
   assert.ok(latest.reservedManifestId);
   const existingAudit = ["existing exact no-op", "contradicted existing no-op"].includes(mode);
   const submitted = existingAudit ? latest : staleView;
@@ -205,7 +210,8 @@ it.each(proofModes)("checks a lost identical correction from a stale view with %
 const advanceModes = ["lost", "delayed", "later edit", "ahead", "at submitted", "missing", "saved and no-op", "fractional", "contradicted current save"] as const;
 const invalidCorrectionLayouts = ["missing correction binding", "dangling correction column", "wrong correction canonical field",
   "out-of-range correction row", "unsettled correction layout", "wrong header fingerprint"] as const;
-type AdvanceMode = (typeof advanceModes)[number] | (typeof invalidCorrectionLayouts)[number];
+const contradictoryTimestamps = ["prior correction timestamp", "prior session update timestamp"] as const;
+type AdvanceMode = (typeof advanceModes)[number] | (typeof invalidCorrectionLayouts)[number] | (typeof contradictoryTimestamps)[number];
 
 function advancedReceipt(mode: AdvanceMode, receipt: Receipt) {
   switch (mode) {
@@ -226,8 +232,10 @@ function assertAdvancedReceiptOutcome(confirmed: boolean, latest: IntakeSessionW
   }
 }
 
-function contradictedCorrection(mode: AdvanceMode, saved: IntakeSessionWire): IntakeSessionWire {
+function contradictedCorrection(mode: AdvanceMode, saved: IntakeSessionWire, prior: IntakeSessionWire): IntakeSessionWire {
   switch (mode) {
+    case "prior correction timestamp": return { ...saved, corrections: saved.corrections.map(row => ({ ...row, correctedAt: prior.updatedAt })) };
+    case "prior session update timestamp": return { ...saved, updatedAt: prior.updatedAt };
     case "contradicted current save": return { ...saved, corrections: [] };
     case "missing correction binding": return { ...saved, bindings: saved.bindings.filter(binding => binding.targetFieldId !== correction.payload.field) };
     case "dangling correction column": {
@@ -260,6 +268,7 @@ async function checkAdvancedCorrection(mode: AdvanceMode) {
   const mapped = await bind(authority, firstView, "effectiveDate", 1);
   assert.equal(mapped.expectedVersion, 3);
   assert.deepEqual(mapped.corrections, []);
+  authority.clock.advanceWall(1_000);
   const sent: IntakeRequest[] = [];
   const reads: string[] = [];
   const replyHeld = Promise.withResolvers<void>();
@@ -297,13 +306,18 @@ async function checkAdvancedCorrection(mode: AdvanceMode) {
   const receipt = await receiptAt(authority, receiptUrl);
   assert.deepEqual(receipt.request, { ...sent[0], requestedAt: receipt.request.requestedAt });
   assert.deepEqual([receipt.appliedVersion, receipt.noOpVersion], [4, undefined]);
-  assert.deepEqual(authority.database.authority.commandAudits.findByCommand(sent[0].commandId)?.versionChanges, [
+  const audit = authority.database.authority.commandAudits.findByCommand(sent[0].commandId);
+  assert.ok(audit);
+  assert.deepEqual(audit.versionChanges, [
     { target: { family: "intake", intakeSessionId: staleView.intakeSessionId }, before: 3, after: 4 },
   ]);
   const saved = await authority.intake.read(staleView.intakeSessionId);
   assert.deepEqual(saved.bindings, mapped.bindings);
   assert.equal(saved.expectedVersion, 4);
   assert.equal(saved.corrections[0]?.correctedValue, correction.payload.correctedValue);
+  assert.equal(saved.corrections[0]?.correctedAt, saved.updatedAt);
+  assert.equal(saved.updatedAt, audit.completedAt);
+  assert.notEqual(saved.updatedAt, mapped.updatedAt);
   if (mode === "delayed") {
     assert.deepEqual(reads, []);
     assert.equal(model.busy, true);
@@ -319,7 +333,7 @@ async function checkAdvancedCorrection(mode: AdvanceMode) {
   const latest = mode === "later edit"
     ? await send(authority, saved, correction.type, { ...correction.payload, correctedValue: "10998801" }) : saved;
   assert.equal(latest.expectedVersion, mode === "later edit" ? 5 : 4);
-  const served = contradictedCorrection(mode, latest);
+  const served = contradictedCorrection(mode, latest, mapped);
   if (served !== latest) servedOverride = served;
   const generation = authority.database.getMeta().authorityGeneration;
   await act(async () => model.recovery?.retry());
@@ -329,11 +343,13 @@ async function checkAdvancedCorrection(mode: AdvanceMode) {
   assert.deepEqual([model.recovery === null, model.busy, adopted], [confirmed, !confirmed, confirmed ? [latest] : []]);
   assert.deepEqual(reads, mode === "saved and no-op" || mode === "fractional" ? [receiptUrl] : [receiptUrl, sessionUrl]);
   assert.equal(sent.length, 1);
+  assert.deepEqual(await receiptAt(authority, receiptUrl), receipt);
   assert.equal(authority.database.getMeta().authorityGeneration, generation);
 }
 
 it.each(advanceModes)("settles a v2 correction applied at v4 after a second view saves v3: %s", checkAdvancedCorrection);
 it.each(invalidCorrectionLayouts)("holds a v2 correction with an exact v4 receipt and %s", checkAdvancedCorrection);
+it.each(contradictoryTimestamps)("holds an interrupted v2 correction with an exact v4 receipt and %s", checkAdvancedCorrection);
 
 it.each([
   { condition: "no bound field", changes: { bindings: [] } },

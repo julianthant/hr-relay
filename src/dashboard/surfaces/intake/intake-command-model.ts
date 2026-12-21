@@ -145,7 +145,7 @@ function settleObservedIntake(ctx: CommandContext, attempt: RetainedCommandAttem
   if (attempt?.outcome === undefined) return refresh();
   const { outcome, scope } = attempt;
   const checkScope = outcome.kind === "confirmed" ? ctx.view.openedCheckScope : undefined;
-  if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome, checkScope !== undefined);
+  if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome, true);
   if (sameAuthority(ctx.view.scope, scope) && outcome.kind !== "confirmed") {
     ctx.setProblem(intakeCommandProblem(outcome));
   }
