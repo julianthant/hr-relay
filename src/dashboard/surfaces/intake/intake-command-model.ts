@@ -25,7 +25,7 @@ export const intakeFailureMessage = () => formatErrorCatalogFailure(createErrorC
 
 type CommandView = Readonly<{ client: DashboardClient; sessionId: string; scope: DashboardCommandBinding["scope"] | undefined;
   executor: CommandExecutor | undefined; openedCheckScope?: DashboardCommandBinding["scope"] | undefined }>;
-type AdoptSession = (session: IntakeSessionWire, command?: IntakeRequest, keepRead?: boolean) => void;
+type AdoptSession = (session: IntakeSessionWire, command?: IntakeRequest) => void;
 type CommandContext = Readonly<{
   live: () => boolean;
   inFlight: RefObject<object | undefined>;
@@ -37,16 +37,16 @@ type CommandContext = Readonly<{
 }>;
 const unsentProblem = () => ({ kind: "not-sent" as const, message: intakeFailureMessage() });
 function publishOutcome(
-  { live, adopt, setProblem }: CommandContext,
-  request: IntakeRequest | undefined,
-  outcome: CommandOutcome,
-  keepRead = false,
+  { live, adopt, setProblem }: CommandContext, request: IntakeRequest | undefined,
+  outcome: CommandOutcome, receipt?: IntakeReceipt,
 ): void {
   if (!live()) return;
   if (outcome.kind === "confirmed") {
     const { readback } = outcome;
     if (typeof readback !== "object" || readback === null || !("session" in readback)) throw new Error("Intake confirmation lacks session evidence");
-    adopt(IntakeSessionWireSchema.parse(readback.session), request, keepRead);
+    const session = IntakeSessionWireSchema.parse(readback.session);
+    const settledVersion = receipt?.appliedVersion ?? receipt?.noOpVersion;
+    adopt(session, settledVersion !== undefined && settledVersion < session.expectedVersion ? undefined : request);
     setProblem(null);
     return;
   }
@@ -86,7 +86,7 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
       if (!live()) return;
       if (recover && !canPublishCheck(ctx, outcome)) return;
       binding.feedback(outcome);
-      publishOutcome(ctx, request, outcome, recover);
+      publishOutcome(ctx, request, outcome, receipt);
     },
   };
   const observe = observeIntakeReceipt(client, request, found => { receipt = found; });
@@ -144,7 +144,7 @@ function settleObservedIntake(ctx: CommandContext, attempt: RetainedCommandAttem
   if (attempt?.outcome === undefined) return refresh();
   const { outcome, scope } = attempt;
   const checkScope = outcome.kind === "confirmed" ? ctx.view.openedCheckScope : undefined;
-  if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome, true);
+  if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome);
   if (sameAuthority(ctx.view.scope, scope) && outcome.kind !== "confirmed") {
     ctx.setProblem(intakeCommandProblem(outcome));
   }

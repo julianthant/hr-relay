@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { formatTime } from "../../../src/dashboard/lib/date-format.js";
-import { IntakeSessionWireSchema } from "../../../src/models/intake/wire.js";
+import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../src/models/intake/wire.js";
 import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { FIXTURE_INTAKE_MANIFEST, FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { flush, mountIntakeWorkspace, unmountIntakeWorkspace } from "../../support/helpers/dashboard/intake-workspace.js";
@@ -74,7 +74,7 @@ it("keeps confirmed validation and a new draft when the reopened workspace read 
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
   const refused = draftState();
   assertReadLocked(findButton);
-  assert.equal(loading(), null);
+  assert.ok(loading() === null);
   assert.ok(!h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
 
   await flush(() => h.button("Retry reading the session").click());
@@ -229,10 +229,86 @@ it.each(["actor", "epoch"] as const)("drops the exact session when the %s change
     actorId: changed === "actor" ? "other-operator" : "local-operator",
     nowIso: changed === "epoch" ? "2026-08-03T17:01:00.000Z" : nowIso,
   });
-  assert.equal(h.host.querySelector('[role="tablist"]'), null);
+  assert.ok(h.host.querySelector('[role="tablist"]') === null);
   assert.equal(original.isConnected, false);
   await flush(() => replacement.reject(new Error("Synthetic replacement read failure")));
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
-  assert.equal(h.host.querySelector('[role="tablist"]'), null);
+  assert.ok(h.host.querySelector('[role="tablist"]') === null);
   assert.equal(h.calls.length, 0);
+});
+
+async function reopenAfterLostValidation(latest: IntakeSessionWire, appliedVersion: number) {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
+  const receipt = Promise.withResolvers<Response>();
+  const h = await mountIntakeWorkspace(before, {
+    post: async () => { throw new Error("Synthetic lost validation reply"); },
+    read: async (count, url) => {
+      if (url === sessionUrl) return Response.json(count === 1 ? before : latest);
+      return receipt.promise;
+    },
+  });
+  await flush(() => h.button("Re-validate").click());
+  const request = IntakeCommandRequestSchema.parse(h.calls[0]);
+  assert.equal(request.type, "validate-intake");
+  assert.equal(request.target.expectedVersion, before.expectedVersion);
+  await h.render(false);
+  await h.render();
+  const receiptUrl = `${sessionUrl}/commands/${request.commandId}`;
+  const finishCheck = () => flush(() => receipt.resolve(Response.json({
+    state: "recorded", request, appliedVersion,
+    result: { state: "applied", commandId: request.commandId, affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] },
+  })));
+  return { ...h, sessionUrl, receiptUrl, finishCheck };
+}
+
+it("keeps Mapping and its focus when Check confirms validation before a newer correction", async () => {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  const correctedAt = "2026-08-03T17:11:00.000Z";
+  const latest = IntakeSessionWireSchema.parse({ ...before, state: "mapping", validation: { state: "none" },
+    expectedVersion: before.expectedVersion + 2, updatedAt: correctedAt,
+    corrections: [{ sourceRow: 2, field: "emplId", correctedValue: "10456712", correctedAt }] });
+  const h = await reopenAfterLostValidation(latest, before.expectedVersion + 1);
+  const mapping = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+  assert.ok(mapping);
+  assert.match(mapping.textContent ?? "", /^Mapping/u);
+  mapping.focus();
+  const check = h.button("Check what happened");
+  assert.equal(check.disabled, false);
+  await flush(() => check.click());
+  const validate = h.button("Validate");
+  assert.equal(validate.disabled, true);
+  await flush(() => validate.click());
+  assert.ok(document.activeElement === mapping);
+  await h.finishCheck();
+
+  assert.equal(mapping.getAttribute("aria-selected"), "true");
+  assert.ok(document.activeElement === mapping);
+  assert.equal(h.button("Validate").disabled, false);
+  assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Re-validate/u);
+  assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
+  assert.equal(h.calls.length, 1);
+});
+
+it("opens Review when an advanced validation receipt settles at the displayed revision", async () => {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  assert.ok(before.validation.state === "validated");
+  const validatedAt = "2026-08-03T17:11:00.000Z";
+  const latest = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 2,
+    updatedAt: validatedAt, validation: { ...before.validation, validatedAt, readAt: validatedAt } });
+  const h = await reopenAfterLostValidation(latest, latest.expectedVersion);
+  const mapping = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="false"]');
+  assert.ok(mapping);
+  assert.match(mapping.textContent ?? "", /^Mapping/u);
+  await flush(() => mapping.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
+  assert.equal(mapping.getAttribute("aria-selected"), "true");
+  await flush(() => h.button("Check what happened").click());
+  await h.finishCheck();
+
+  assert.equal(mapping.getAttribute("aria-selected"), "false");
+  assert.match(h.host.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "", /^Review/u);
+  assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.doesNotMatch(h.host.textContent ?? "", /Check what happened/u);
+  assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
+  assert.equal(h.calls.length, 1);
 });
