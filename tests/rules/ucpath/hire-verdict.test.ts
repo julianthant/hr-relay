@@ -24,7 +24,8 @@ describe("UCPath hire proof", () => {
     assert.equal(ucpathHireVerdict(query, scan([row, { ...row, transactionId: "T009000002" }])).state, "ambiguous");
     const rehire = UcpathHireQuerySchema.parse({ ...query, mode: "rehire", emplId: "10800000" });
     assert.equal(ucpathHireVerdict(rehire, scan([{ ...row, profileId: null, emplId: "10800001" }])).state, "unknown");
-    assert.equal(ucpathHireVerdict(rehire, scan([{ ...row, profileId: null, emplId: "10800000" }])).state, "present");
+    const unresolved = ucpathHireVerdict(rehire, scan([{ ...row, profileId: null, emplId: "10800000" }]));
+    assert.deepEqual(unresolved, { state: "unknown", reason: "concurrent-hire-mode-unverified", observedAt: "2026-09-01T18:00:00.000Z" });
   });
   it("refuses foreign-query absence and a different Tracker profile link", () => {
     assert.equal(ucpathHireVerdict(query, { ...scan([]), queryDigest: ucpathHireSearchDigest({ firstName: "Different", lastName: "Person" }) }).state, "unknown");
@@ -48,7 +49,7 @@ describe("UCPath hire proof", () => {
       assert.equal(matches(request, assigned), false);
     }
     assert.equal(matches(target, assigned), true);
-    assert.equal(matches(concurrent, existing), true);
+    assert.equal(matches(concurrent, existing), false);
     assert.equal(matches(target, existing), false);
     assert.equal(matches(concurrent, { ...existing, emplId: null }), false);
     assert.equal(matches(concurrent, { ...existing, emplId: EidSchema.parse("10800001") }), false);

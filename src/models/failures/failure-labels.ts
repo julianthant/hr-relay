@@ -1,16 +1,11 @@
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "./error-catalog.js";
 
-/**
- * Workbook storage faults a workflow's spreadsheet save can raise. The operator cannot act on them in a review spec, so the
- * Explorer leaves them to its unlisted-failure line instead of repeating them under every spreadsheet step.
- */
 const UNLISTED_STORAGE_FAILURES: ReadonlySet<ErrorCatalogCode> = new Set<ErrorCatalogCode>([
   "WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE", "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE",
   "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT",
   "WORKBOOK_PROVIDER_UNAVAILABLE",
 ]);
 
-/** A few words naming what happened, shown as a failure outcome's label; the catalog sentence describes it. */
 const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   ADDRESS_CHOICE_UNRESOLVED: "Contact address not chosen",
   AMBIGUOUS_ACTION_LIST_MATCH: "Several Action List matches",
@@ -83,6 +78,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   ONBOARDING_I9_LOOKUP_UNRESOLVED: "I-9 lookup unresolved",
   ONBOARDING_MATCH_INVALID: "Duplicate search inconsistent",
   ONBOARDING_NAME_UNRESOLVED: "Name parts unclear",
+  ONBOARDING_REHIRE_REQUIRED: "Rehire mode required",
   ONBOARDING_WRITE_REVIEW_REFUSED: "Hire evidence incomplete",
   PAGE_OUT_OF_RANGE: "Page out of range",
   PAYPATH_ALERT_SHOWN: "PayPath alert",
@@ -133,6 +129,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   TIMECARD_RANGE_NOT_APPLIED: "Date range not applied",
   TIMECARD_UNREADABLE: "Timecard unreadable",
   TOO_MANY_PAGES: "PDF too long",
+  UCPATH_CONCURRENT_HIRE_UNVERIFIED: "Concurrent hire on hold",
   UCPATH_HIRE_REFUSED: "Hire not verified",
   UCPATH_UNAVAILABLE: "UCPath unreachable",
   UNEXPECTED_CONTACT_PAGE: "Unexpected page",
@@ -147,13 +144,11 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   UNREADABLE_PDF: "PDF unreadable",
 };
 
-/** Whether a failure code is left to the Explorer's unlisted-failure line. */
 export function isUnlistedStorageFailure(code: string): boolean {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   return registered.success && UNLISTED_STORAGE_FAILURES.has(registered.data);
 }
 
-/** The short label of a failure outcome, or `undefined` when its code has none. */
 export function operatorFailureLabel(code: string): string | undefined {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   return registered.success ? FAILURE_LABELS[registered.data] : undefined;

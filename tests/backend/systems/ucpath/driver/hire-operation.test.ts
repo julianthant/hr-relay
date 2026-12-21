@@ -46,13 +46,17 @@ describe("UCPath hire browser operations on a fake page", () => {
     assert.ok(h.actions.includes("fill:Select Template"));
     assert.equal(h.actions.includes("click:save"), false);
   });
-  it("uses an independently resolved existing EID without editing legal identity or linking an I-9", async () => {
+  it("stages an independently resolved existing EID without identity edits or an I-9 link, and refuses submission", async () => {
     const h = fixture({ rehire: true, saved: { emplId: EidSchema.parse("10800000"), profileId: null } });
-    await h.driver.stageHire({ ...target, mode: "rehire", emplId: EidSchema.parse("10800000"), profileId: null }, h.capture);
+    const staged = await h.driver.stageHire({ ...target, mode: "rehire", emplId: EidSchema.parse("10800000"), profileId: null }, h.capture);
+    assert.equal(staged.observedName, target.expectedName);
+    assert.equal(h.fields.get("Empl ID"), "10800000");
     assert.equal(h.fields.get("Select Template"), "UC_CONC_HIRE");
     assert.equal(h.actions.includes("fill:Legal First Name"), false);
     assert.equal(h.actions.includes("fill:Tracker Profile ID"), false);
-    assert.equal((await h.driver.submitHire(capability())).emplId, "10800000");
+    await assert.rejects(h.driver.submitHire(capability()), /concurrent-hire-mode-unverified/u);
+    await assert.rejects(h.driver.submitHire(capability()), /concurrent-hire-mode-unverified/u);
+    assert.equal(h.actions.filter(action => action === "click:save").length, 0);
   });
   it("refuses a named confirmation for a different existing-person ID before save", async () => {
     const h = fixture({ rehire: true });

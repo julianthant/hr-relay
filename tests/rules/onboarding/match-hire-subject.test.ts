@@ -19,11 +19,10 @@ describe("onboarding duplicate identity", () => {
     assert.deepEqual(matchHireSubject({ ...base, mode: "rehire", match }), { state: "review-required", candidates: [person] });
   });
 
-  it("settles a name, DOB and SSN search's one exact confirmed hit as that person in either mode", () => {
+  it("requires explicit Rehire for a name, DOB and SSN search with one exact confirmed hit", () => {
     const match = { hits: [person], confirmed: [person], dropped: [] };
-    for (const mode of ["new-hire", "rehire"] as const) {
-      assert.deepEqual(matchHireSubject({ ...base, mode, ssnSearched: true, match }), { state: "existing-person", person, matchedBy: "name-dob-ssn" });
-    }
+    assert.throws(() => matchHireSubject({ ...base, ssnSearched: true, match }), /Start again in Rehire mode/u);
+    assert.deepEqual(matchHireSubject({ ...base, mode: "rehire", ssnSearched: true, match }), { state: "existing-person", person, matchedBy: "name-dob-ssn" });
     for (const weaker of [
       { hits: [person, other], confirmed: [person], dropped: [{ ...other, reason: "Last name does not match" }] },
       { hits: [person], confirmed: [], dropped: [{ ...person, reason: "Person Org name does not match" }] },

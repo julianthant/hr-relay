@@ -104,7 +104,7 @@ const combinedDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "on
   }).build({ schema: UcpathCreateHire.output, dependsOn: ["hire-create"], derive: ({ outputs }) => outputs["hire-create"].output }),
 });
 
-const hireOnlyDescriptor = defineWorkflowDescriptor({
+export const hireOnlyDescriptor = defineWorkflowDescriptor({
   ...descriptorBase, id: "ucpath-hire-proof", code: "uhp",
   flow: flow(Input).transaction("hire-create", {
     dependsOn: [],

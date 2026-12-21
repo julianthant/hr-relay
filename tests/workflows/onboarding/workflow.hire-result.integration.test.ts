@@ -1,6 +1,13 @@
+import * as workflow from "../../../src/workflow-kit/workflow.js";
+import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
+import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-import { afterEach, it } from "vitest";
-import { createOnboardingWriteWorld } from "../../support/helpers/backend/onboarding-write-world.js";
+import { afterAll, afterEach, it, vi } from "vitest";
+import { createOnboardingWriteWorld, hireOnlyDescriptor } from "../../support/helpers/backend/onboarding-write-world.js";
+import { validateCompletedTransactionContinuations } from "../../../src/backend/runs/start/transaction-continuation.js";
+import { TransactionOutcomeSchema } from "../../../src/rules/write-safety/write-safety-primitives.js";
+import { deriveWriteAuthorityReason } from "../../../src/rules/write-safety/write-authority-reason.js";
 import { UcpathCreateHire } from "../../../src/models/systems/ucpath/create-hire.js";
 import { WorkbookBatchResultSchema } from "../../../src/models/processing/workbooks/read-result.js";
 import { I9CreateRemoteRecord } from "../../../src/models/systems/i9/create-remote-record.js";
@@ -42,9 +49,13 @@ it("keeps Master needs review when one row in the result batch was refused", () 
   assert.equal(result.state, "master-review-required");
   assert.equal(descriptor.outcomeProjection?.cases.find(({ value }) => value === result.state)?.label, "Master needs review");
   assert.deepEqual(result.rosterAccess, rosterAccess);
+  for (const change of [{ action: "REH" }, { transactionId: "T009000002" }, { profileId: "900003" }]) {
+    const altered = { ...scope, outputs: { ...scope.outputs, "hire-receipt": { ...UCPATH_HIRE_PROOF_EXAMPLE, ...change } } };
+    assert.throws(() => terminal.derive(altered), /hire-result-receipt-mismatch/u);
+  }
 });
 
-it("uses the same terminal schema and independently read existing-person receipt in the public workflow and retained proof", () => {
+it("uses the same terminal schema and refuses unproven concurrent hire receipts in both workflow definitions", () => {
   const proof = registration.proofs.find(({ definition }) => definition.id === "onboarding-hire-writes");
   assert.ok(proof);
   const proofDefinition: AnyWorkflowDefinition = proof.definition;
@@ -67,21 +78,48 @@ it("uses the same terminal schema and independently read existing-person receipt
       "concurrent-master-results": rosterAccess,
     },
   };
-  const expected = {
-    state: "filed", plan, subject, i9: { state: "not-required" },
-    hireWrite: { state: "verified", disposition: "already-present", receipt }, rosterAccess,
-  };
-  assert.deepEqual(terminal.parseResult(terminal.derive(scope)), expected);
-  assert.deepEqual(harness.parseResult(harness.derive(scope)), expected);
-  for (const change of [{ action: "REH" }, { transactionId: "T009000002" }, { profileId: "900003" }, { emplId: null }]) {
-    const altered = { ...scope, outputs: { ...scope.outputs, "concurrent-hire-receipt": { ...receipt, ...change } } };
-    assert.throws(() => terminal.derive(altered), /hire-result-receipt-mismatch/u);
-  }
+  assert.throws(() => terminal.derive(scope), /hire-result-receipt-mismatch/u);
+  assert.throws(() => harness.derive(scope), /hire-result-receipt-mismatch/u);
 });
 
 const { harness: hireHarness, cleanup } = createOnboardingWriteWorld();
 afterEach(cleanup);
 const hire = UcpathCreateHire.input.parse({ ...writePlan.hire, comments: writePlan.comments, profileId: UCPATH_HIRE_PROOF_EXAMPLE.profileId });
+
+it("admits matching continuation evidence and refuses equally retained historical REH evidence without mutation", async () => {
+  const h = await hireHarness({}, {});
+  const run = await h.run(false, { ...h.example, hire });
+  assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+  const { workflow, itemId, runId, attempt } = run.envelope;
+  const repositories = h.database.authority;
+  const { runCheckpoints, writeIntents } = repositories;
+  const [point] = runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt);
+  const [intent] = writeIntents.listByRun(runId);
+  assert.equal(point?.nodeId, "hire-create");
+  assert.ok(point && intent?.status === "committed");
+  const outcome = TransactionOutcomeSchema.parse(point.output.value);
+  assert.ok(outcome.disposition === "committed");
+  const receipt = UcpathHireProofSchema.parse({ ...UcpathHireProofSchema.parse(outcome.proof.value), action: "REH" });
+  const proof = { ...outcome.proof, value: receipt };
+  const output = { ...outcome.output, value: { receipt } };
+  const historicalPoint = { ...point, output: { ...point.output, value: { ...outcome, proof, output } } };
+  const historicalIntent = { ...intent, completionProof: proof };
+  const historical = {
+    ...repositories,
+    runCheckpoints: { ...runCheckpoints, listByRunAttempt: () => [historicalPoint], get: () => historicalPoint },
+    writeIntents: { ...writeIntents, listByRun: () => [historicalIntent], listByBusinessKey: () => [historicalIntent],
+      findByPermanentKey: () => historicalIntent },
+  };
+  const events = h.hire.events.slice();
+  const attempts = repositories.writeAttempts.listByIntent(intent.writeIntentId);
+  assert.deepEqual(validateCompletedTransactionContinuations(repositories, hireOnlyDescriptor, run), new Set(["hire-create"]));
+  assert.throws(() => validateCompletedTransactionContinuations(historical, hireOnlyDescriptor, run), /retained proof does not match the current request/u);
+  assert.deepEqual(runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt), [point]);
+  assert.deepEqual(writeIntents.listByRun(runId), [intent]);
+  assert.deepEqual(repositories.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  assert.deepEqual(repositories.runs.get(runId), run);
+  assert.deepEqual(h.hire.events, events);
+});
 
 it("refuses changed hire requests in preview, admission and checkpoint replay without moving the original receipt", async () => {
   const h = await hireHarness({}, {});
@@ -153,4 +191,83 @@ it("preserves a parked hire and its attempt when a different profile requests th
   assert.deepEqual(writeIntents.get(original.writeIntentId), original);
   assert.deepEqual(writeAttempts.listByIntent(original.writeIntentId), attempts);
   assert.deepEqual(h.hire.events, events);
+});
+
+const runWorld = createOnboardingRunWorld();
+afterAll(runWorld.close);
+afterEach(runWorld.cleanup);
+afterEach(() => vi.restoreAllMocks());
+
+it("holds the exact already-attempted concurrent hire UNKNOWN without a probe when its recheck prerequisites are unproved", async () => {
+  const person = { emplId: EidSchema.parse("10800000"), name: "Hire, Fixture" };
+  const personMatch = { hits: [person], confirmed: [person], dropped: [] };
+  const h = await runWorld.executionFixture(false, { match: "unique", mode: "rehire", personMatch, ssn: "123-45-6789" });
+  const root = h.start(), before = h.library.read(h.id), signal = new AbortController().signal;
+  const readNodes = workflow.descriptorRuntimeNodes;
+  const nodes = readNodes(h.descriptor);
+  const historical = nodes.map(node => node.kind === "transaction" && node.id === "concurrent-hire-create"
+    ? { ...node, prepare: { ...node.prepare, bind: (scope: Parameters<typeof node.prepare.bind>[0]) => ({ ...UcpathCreateHire.input.parse(node.commit.bind(scope)), previewOnly: true }) } }
+    : node);
+  const submit = vi.spyOn(h.hire, "submitHire");
+  const simulatedPreviousPreparation = vi.spyOn(workflow, "descriptorRuntimeNodes").mockImplementation(value => value === h.descriptor ? historical : readNodes(value));
+  let run;
+  try { ({ run } = await h.rawExecution.execute(root, signal)); }
+  finally { simulatedPreviousPreparation.mockRestore(); }
+  assert.ok(run?.lifecycle.state === "parked-write");
+  const { gateResults, runCheckpoints, writeIntents, writeAttempts } = h.database.authority;
+  assert.deepEqual(gateResults.listByRun(root.envelope.runId).filter(row => String(row.gateId) === "hire-review"), []);
+  const checkpoints = runCheckpoints.listByItem(h.descriptor.id, root.envelope.itemId).filter(row => row.runId === root.envelope.runId);
+  assert.deepEqual(checkpoints.find(row => row.nodeId === "hire-subject")?.output.value, { state: "existing-person", person, matchedBy: "name-dob-ssn" });
+  const plan = OnboardingReadWritePlan.output.parse(checkpoints.find(row => row.nodeId === "write-plan")?.output.value);
+  assert.equal(plan.hire.mode, "rehire"); assert.equal(plan.hire.emplId, person.emplId);
+  const intents = writeIntents.listByRun(root.envelope.runId);
+  assert.equal(intents.length, 1);
+  const [intent] = intents;
+  assert.ok(intent?.status === "parked");
+  assert.equal(intent.taskId, "ucpath/create-hire");
+  assert.equal(intent.writeIntentId, run.lifecycle.writeIntentId);
+  assert.equal(intent.generation, run.lifecycle.intentGeneration);
+  assert.equal(intent.parkedCode, "unknown");
+  assert.equal(intent.authorityReason.code, "post-click-verifier-unknown");
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0]?.outcome.state, "parked");
+  assert.equal(h.hire.events.at(-1), "probe:hire");
+  const originalReceipt = { transactionId: "T009000001", approvalStatus: "Pending", action: "HIR", emplId: person.emplId, profileId: null,
+    displayedName: person.name, effectiveDate: plan.hire.employee.effectiveDate, positionNumber: plan.hire.employee.positionNumber,
+    email: plan.hire.employee.email, dob: plan.hire.employee.dob, detailVerified: true };
+  assert.deepEqual(h.hire.rows, [originalReceipt]);
+  const callback: unknown = await submit.mock.results[0]?.value;
+  assert.deepEqual(callback, UcpathHireProofSchema.parse({ ...originalReceipt, kind: "ucpath-hire", source: "ss-smart-hr-detail-read" }));
+  assert.deepEqual(h.repository.runOperations(root.envelope.runId), []);
+  assert.deepEqual(h.library.read(h.id), before);
+  const hireEvents = h.hire.events.slice();
+  const recheck =h.rawExecution.kernel.execute(CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(),
+    requestedBy: "local-operator", source: "dashboard", family: "run", type: "recheck-write", target: {
+      runId: run.envelope.runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
+      writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest,
+    }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } }));
+  assert.equal(recheck.state, "applied");
+  const queued = h.database.authority.runs.get(root.envelope.runId); assert.ok(queued);
+  const outcome = await h.rawExecution.execute(queued, signal);
+  assert.ok(outcome.run?.lifecycle.state === "parked-write");
+  const retained = writeIntents.get(intent.writeIntentId);
+  assert.ok(retained?.status === "parked");
+  assert.equal(retained.parkedCode, "unknown");
+  assert.deepEqual(retained.authorityReason, deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-prerequisite-unproved"));
+  assert.deepEqual(h.hire.events, hireEvents);
+  assert.equal(retained.generation, intent.generation);
+  assert.equal(retained.currentAttemptId, intent.currentAttemptId);
+  assert.equal(retained.bindingProofDigest, intent.bindingProofDigest);
+  assert.deepEqual(retained.bindingProof, intent.bindingProof);
+  assert.equal(retained.idempotencyKeyDigest, intent.idempotencyKeyDigest);
+  assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  assert.deepEqual(h.hire.rows, [originalReceipt]);
+  assert.equal(submit.mock.calls.length, 1);
+  assert.deepEqual(await submit.mock.results[0]?.value, callback);
+  assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
+  assert.deepEqual(h.i9.events, []);
+  assert.equal(runCheckpoints.listByItem(h.descriptor.id, root.envelope.itemId).some(row => ["concurrent-hire-create", "concurrent-hire-receipt", "concurrent-master-results"].includes(row.nodeId)), false);
+  assert.deepEqual(h.repository.runOperations(root.envelope.runId), []);
+  assert.deepEqual(h.library.read(h.id), before);
 });

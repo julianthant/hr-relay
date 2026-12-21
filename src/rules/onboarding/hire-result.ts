@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { hireProofForTarget } from "../ucpath/hire-verdict.js";
+import { matchesFiledHire } from "../ucpath/hire-verdict.js";
 import { UcpathHireProofSchema } from "../../models/ui/ucpath-hire.js";
 import { I9RemoteProofSchema } from "../../models/ui/i9-creation.js";
 import type { OnboardingWritePlanSchema } from "../../models/workflows/onboarding/read-write-plan.js";
@@ -30,8 +30,7 @@ function verifiedHireWrite(outputs: HireResultOutputs, writePlan: z.output<typeo
     const saved = UcpathHireProofSchema.parse(filed.output.receipt);
     const current = UcpathHireProofSchema.parse(proof);
     const target = { ...writePlan.hire, profileId: existing ? null : outputs["i9-remote-create"].output.receipt.profileId };
-    if (saved.transactionId !== current.transactionId || saved.emplId !== null && saved.emplId !== current.emplId
-      || hireProofForTarget(target, saved) === undefined || hireProofForTarget(target, current) === undefined) {
+    if (!matchesFiledHire(target, saved, current)) {
       throw new Error("hire-result-receipt-mismatch");
     }
   }
