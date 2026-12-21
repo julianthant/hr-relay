@@ -478,7 +478,6 @@ roster validator. Candidate projection, operator resolution and execution authen
 same registration. Resolution checks the retained source digest, workbook type and current
 revision before recording an operator selection. Historical choices retain their recorded evidence.
 
-
 A save replaces the current spreadsheet. Its content revision guards edits, reads and workbook
 writes. The creation record independently proves workflow publication replay. Clone copies the
 current content to a new entry. Retired naming actions retain their original requests in the local
