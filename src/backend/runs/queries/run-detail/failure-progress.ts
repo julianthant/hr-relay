@@ -12,7 +12,7 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
-import { ONBOARDING_I9_LOOKUP_EDGE_ID } from "../../../../models/workflows/i9-lookup/input.js";
+import { onboardingI9LookupClassification } from "../../../../workflows/onboarding/index.js";
 import { I9ReadSection2Signer } from "../../../../models/systems/i9/read-section2-signer.js";
 import { isAuthorityInspectionIntegrityFailure } from "../../../storage/sqlite/authority-errors.js";
 import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
@@ -97,8 +97,8 @@ function timelineProgress(records: readonly TimelineEventRecord[], failure: Fail
 }
 
 function delegatedI9Observation({ canonical }: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord) {
-  if (canonical === undefined || failure.workflowId !== "onboarding" || failure.nodeId !== "i9-lookup"
-    || failure.code !== "ONBOARDING_I9_LOOKUP_UNRESOLVED") return undefined;
+  if (canonical === undefined || !onboardingI9LookupClassification.matchesParentWorkflow(failure.workflowId)
+    || !onboardingI9LookupClassification.matchesFailure(failure)) return undefined;
   return canonical.database.withAuthorityReadSnapshot(() => {
     const authority = canonical.database.authority;
     if (authority.runs.get(run.envelope.runId) === undefined) return undefined;
@@ -109,11 +109,11 @@ function delegatedI9Observation({ canonical }: RunDetailQueryDeps, run: RunRecor
       if (!isDelegatedTerminalProofRefusal(error)) throw error;
       return unverifiedI9Observation;
     }
-    const lookup = groups.find(({ group }) =>
-      group.invocation.nodeId === "i9-lookup-child" && group.invocation.edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID);
-    if (lookup === undefined) return undefined;
+    const lookup = groups.find(({ group }) => onboardingI9LookupClassification.matchesInvocation(group.invocation));
+    if (lookup === undefined) return unverifiedI9Observation;
     const child = lookup.group.children[0]?.terminal?.run;
-    if (lookup.group.children.length !== 1 || child?.envelope.workflow !== "i9-lookup"
+    if (lookup.group.children.length !== 1 || child === undefined
+      || !onboardingI9LookupClassification.matchesChildWorkflow(child.envelope.workflow)
       || child.lifecycle.state !== "terminal" || child.lifecycle.outcome !== "failed") return unverifiedI9Observation;
     return i9FailureObservation(child, child.lifecycle.failureId, authority.failures, failure);
   });
