@@ -50,11 +50,21 @@ describe("I-9 employee search and summary", () => {
     ]) await assert.rejects(driverFor({ rows }).driver.readSection2Signer(input), error => error instanceof I9LookupError && error.code === "I9_LOOKUP_AMBIGUOUS");
   });
 
-  it("reads a blank next action from the summary and refuses a missing I-9 ID", async () => {
-    const { driver, actions } = driverFor({ rows: [i9SearchRow({ nextAction: "" })] });
-    await assert.rejects(driver.readSection2Signer(input), auditUnverified);
-    assert.ok(actions.includes("goto:https://wwwe.i9complete.com/form-I9/summary/900001/900002"));
-    await assert.rejects(driverFor({ rows: [i9SearchRow({ nextAction: "", i9Id: "" })] }).driver.readSection2Signer(input), I9LookupError);
+  it("skips a blank next action before selecting the Purge record for the same profile", async () => {
+    const { driver, actions } = driverFor({
+      rows: [i9SearchRow({ nextAction: " \t ", i9Id: "900004" }), i9SearchRow()],
+      summaryRoute: "https://wwwe.i9complete.com/form-I9-historical/900001/900002/0",
+    });
+    assert.deepEqual(await driver.readSection2Signer(input), { i9Status: "historical", signerName: "", ...record });
+    assert.deepEqual(actions.filter(action => action.startsWith("goto:")), [
+      "goto:https://wwwe.i9complete.com", "goto:https://wwwe.i9complete.com/form-I9/summary/900001/900002",
+    ]);
+  });
+
+  it("refuses an eligible row with a missing I-9 ID", async () => {
+    const { driver, actions } = driverFor({ rows: [i9SearchRow({ i9Id: "" }), i9SearchRow({ i9Id: "900004" })] });
+    await assert.rejects(driver.readSection2Signer(input), { code: "I9_LOOKUP_FAILED" });
+    assert.equal(actions.some(action => action.includes("/summary/")), false);
   });
 
   it("fails malformed rows, missing audit and mismatched summary routes", async () => {

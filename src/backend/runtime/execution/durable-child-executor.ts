@@ -10,7 +10,6 @@ import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-
 import { assertDelegationReplayMatches, type DelegationPlan } from "../../../models/workflow/delegation.js";
 import { DelegationManifestRefSchema, type AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { OcrPageOutcomeSchema } from "../../../models/workflows/ocr/page-accounting.js";
-import { I9SignerOutputSchema } from "../../../models/systems/i9/read-section2-signer.js";
 import { I9_LOOKUP_WORKFLOW_ID, isOnboardingI9LookupDelegation } from "../../../models/workflows/i9-lookup/input.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { CommandIdSchema, DelegationManifestIdSchema, RunIdSchema } from "../../../rules/identity/ids.js";
@@ -20,6 +19,7 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import type { ChildRunBatchContext, ChildRunContext, ChildRunExecutor } from "./run-execution-contract.js";
 import { descriptorRuntimeNodes, workflowProjections, workflowTerminalResultExecution, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { planCanonicalDelegation } from "../../runs/lifecycle/delegation-planning.js";
+import { signerEvidenceMatchesCurrentDescriptor } from "../../runs/lifecycle/ocr-review-checkpoints.js";
 import { resolveInstances } from "../../runs/start/plan.js";
 
 export const DelegationPendingSchema = z.strictObject({
@@ -49,18 +49,9 @@ function isSignerLookupEdge(parentWorkflow: string, edgeId: string): boolean {
 
 export function assertCurrentSignerEvidence(parentWorkflow: string, evidence: DelegationTerminalEvidence,
   executor: Pick<ChildRunExecutor, "resolveTarget"> | undefined) {
-  if (!isSignerLookupEdge(parentWorkflow, evidence.edgeId)) return;
-  for (const { run, result } of evidence.children) {
-    const { envelope, lifecycle } = run;
-    if (envelope.workflow !== I9_LOOKUP_WORKFLOW_ID
-      || lifecycle.state !== "terminal" || lifecycle.outcome !== "done") continue;
-    const signer = I9SignerOutputSchema.safeParse(result.result.value);
-    if (!signer.success || (signer.data.i9Status !== "signed" && signer.data.i9Status !== "unsigned")) continue;
-    const target = executor?.resolveTarget?.(envelope.workflow);
-    if (target?.id !== envelope.workflow || target.version !== envelope.descriptorVersion
-      || target.contractFingerprint !== envelope.contractFingerprint) {
-      throw new RunContinuationRefusedError(`${parentWorkflow}-i9-lookup-signer-revision-changed`);
-    }
+  if (isSignerLookupEdge(parentWorkflow, evidence.edgeId)
+    && !signerEvidenceMatchesCurrentDescriptor(evidence, workflowId => executor?.resolveTarget?.(workflowId))) {
+    throw new RunContinuationRefusedError(`${parentWorkflow}-i9-lookup-signer-revision-changed`);
   }
 }
 

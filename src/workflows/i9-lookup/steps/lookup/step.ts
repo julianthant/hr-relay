@@ -21,7 +21,7 @@ const lookupManual: StepManualDeclaration = {
 export const I9_LOOKUP_STEP = Object.freeze({
   ...defineWorkflowStep({ key: "lookup", label: "Look up Section 2 signer" }),
   manual: lookupManual,
-  description: "Search I-9 Complete by name and read the electronic Section 2 audit signer.",
+  description: "Search I-9 Complete by name. A Section 2 result for a current record requires proof that the audit finished for the selected profile ID and I-9 record ID. Relay cannot yet verify audit completion, so a visible audit with unverified completion stops the lookup as I-9 audit inconclusive.",
   system: "i9",
   operatorFields: [
     {
@@ -77,7 +77,7 @@ export const I9_LOOKUP_STEP = Object.freeze({
           {
             id: "read-section-two",
             kind: "read",
-            text: "Read the Section 2 signing event from the record audit history when a matching record is available.",
+            text: "Require proof that the audit finished for this exact record before using a Signed Section 2 event.",
             nodeIds: ["lookup-source"]
           },
           { id: "report-signer-status", kind: "check", text: "Return the signer and I-9 status from the verified lookup outcome.", nodeIds: ["lookup"] }
@@ -88,11 +88,11 @@ export const I9_LOOKUP_STEP = Object.freeze({
             operatorField: "Authorized official signer",
             source: {
               origin: "I-9 Complete",
-              detail: "The official named on the Signed Section 2 audit event; blank when there is no signed Section 2.",
+              detail: "The official named on the verified Signed Section 2 event in the completed audit for this record.",
               read: { stepKey: "lookup", page: "I-9 Record Summary Information", field: "Authorized official signer" },
               chain: [
                 { label: "Employee search", detail: "Confirm one exact displayed name and profile before reading its I-9 summary." },
-                { label: "Section 2 audit", detail: "Read the signer name from the Signed Section 2 audit row when present." },
+                { label: "Section 2 audit", detail: "Require a completed audit for the selected profile ID and I-9 record ID before reading the signer name." },
                 { label: "Lookup result", detail: "Carry the verified signer into the workflow result." }
               ]
             }
@@ -112,7 +112,7 @@ export const I9_LOOKUP_STEP = Object.freeze({
               read: { stepKey: "lookup", page: "I-9 lookup result", field: "I-9 status" },
               chain: [
                 { label: "Employee search", detail: "Classify no results or restricted access from the employee search." },
-                { label: "Record summary", detail: "For a matching record, classify historical routing or the Section 2 audit event." },
+                { label: "Record summary", detail: "Recognize the historical route. For a current record, require a completed audit for that exact record to establish the Section 2 status." },
                 { label: "Lookup result", detail: "Carry the verified status into the workflow result." }
               ]
             }
@@ -123,8 +123,8 @@ export const I9_LOOKUP_STEP = Object.freeze({
     branchLabels: [],
     decisions: [{ id: "signer-status", label: "Section 2 result", reads: { nodeId: "lookup", fieldPath: "i9Status" },
       nodeIds: ["lookup-source", "lookup"], initial: "signed", outcomes: [
-        { value: "signed", then: "Returns the official named on the Signed Section 2 audit event and finishes." },
-        { value: "unsigned", then: "Returns Unsigned without a signer and finishes; no Section 2 signature was found." },
+        { value: "signed", then: "Requires a completed audit for the exact record that identifies the official who signed Section 2. Returns the signer and finishes." },
+        { value: "unsigned", then: "Requires a completed audit for the exact record that establishes Section 2 is unsigned. Returns Unsigned without a signer and finishes." },
         { value: "historical", then: "Returns Historical without a signer and finishes; the record uses the historical route." },
         { value: "not-found", then: "Returns Not found without a signer and finishes; no matching employee record was found." },
         { value: "unable-to-access", then: "Returns Unable to access without a signer and finishes; the search reports restricted access." },

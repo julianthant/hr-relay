@@ -5,8 +5,10 @@ import { createDeterministicI9Driver } from "../../../../../src/backend/systems/
 import { readSection2SignerTask } from "../../../../../src/backend/systems/i9/tasks/read-section2-signer.js";
 import { createTaskProvenanceCollector } from "../../../../../src/backend/runs/provenance/task-provenance.js";
 import { redactObservedDataPoints } from "../../../../../src/backend/logs/observed-data.js";
-import { I9ReadSection2Signer, type I9SignerOutput } from "../../../../../src/models/systems/i9/read-section2-signer.js";
+import { I9LookupError, I9ReadSection2Signer, type I9SignerOutput } from "../../../../../src/models/systems/i9/read-section2-signer.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
+import { TaskError } from "../../../../../src/workflow-kit/errors.js";
+import { taskFailer } from "../../../../../src/workflow-kit/task.js";
 import { compileWorkflow } from "../../../../../src/workflow-kit/workflow-definition.js";
 import { i9LookupWorkflow } from "../../../../../src/workflows/i9-lookup/workflow.js";
 import { fakeI9Page, i9SearchRow } from "../../../../support/helpers/browser/fake-i9-page.js";
@@ -61,6 +63,28 @@ describe("I-9 signer task", () => {
       } }), new RegExp(code));
       assert.deepEqual(points, []);
     }
+  });
+
+  it.each([
+    { scenario: "blank-only", rows: [i9SearchRow({ nextAction: "" })] },
+    { scenario: "blank and incomplete", rows: [i9SearchRow({ nextAction: "" }), i9SearchRow({ nextAction: "Complete Section 1", i9Id: "" })] },
+  ])("stops a $scenario search before summary navigation or signer evidence", async ({ rows }) => {
+    const { page, actions } = fakeI9Page({ rows });
+    const points: unknown[] = [];
+    let screenshots = 0;
+    await assert.rejects(readSection2SignerTask.impl.run({ input, ctx: {
+      driver: createI9Driver(() => undefined, page), signal: new AbortController().signal, log,
+      fail: taskFailer(I9ReadSection2Signer),
+      recordData: point => { points.push(point); }, captureScreenshot: async () => { screenshots++; },
+    } }), (error: unknown) => error instanceof TaskError && error.code === "I9_LOOKUP_FAILED"
+      && error.cause instanceof I9LookupError && error.cause.cause instanceof Error
+      && error.cause.cause.message === "i9-search-no-eligible-next-action");
+    assert.deepEqual(points, []);
+    assert.equal(screenshots, 0);
+    assert.deepEqual(actions, [
+      "goto:https://wwwe.i9complete.com", "click:options", "wait:dialog:visible", "click:clear",
+      "wait:rows:hidden", "wait:empty:hidden", "click:search", "wait:settled:visible",
+    ]);
   });
 
   it.each(["lease revoked", "task cancelled"] as const)("discards late audit evidence when %s", async reason => {
