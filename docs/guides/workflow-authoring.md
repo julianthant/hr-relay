@@ -424,7 +424,7 @@ the requested behavior. The linked pages own the contracts.
 | Preview | A transaction declares `stop-after-prepare`. A task that saves a workbook declares `dryRun: "stop-before-publish"`. A standalone graph with only reads offers no dry run. |
 | Approval | Add a gate when a person must choose or authorize. The gate shows the evidence it binds, and a later task checks the answer against that evidence. |
 | Write identity | One natural key per external effect, with a probe and an independent saved-effect verifier. Two different effects never share a key. [Write safety](../reference/write-safety.md#write-contracts). |
-| Reference rows | `referenceCheck` compares picked worksheets with what the run finds. A batch child receives the parent's picks and compares again. Only the OnBase filing child reuses a parent's accepted review. |
+| Reference rows | `referenceCheck` compares mapped scalar fields for one resolved key. A batch parent declares `workbookCheck` to capture optional picks and delegates one child per person to a workflow declaring a matching `referenceCheck`. The runtime inherits picks by matching check ID, except for Person Lookup children. Each receiving child compares its own fields. Only the OnBase filing child reuses an applicable parent's accepted review. |
 | Timeline | `rows` groups steps, including a child's steps, under one label. Once a row names a child workflow, the rows must show every node of that child exactly once. |
 | Records | The Records dialog reviews OCR records. Other workflows show their results through `details`, `operatorFields` and output workbooks. |
 | Exports | Save results through `workbooks/read-result` into the [Spreadsheets library](../decisions/spreadsheets-workflow-output.md); the operator downloads from there. Document ZIPs use `artifactProjections`. |
@@ -550,11 +550,37 @@ empty cells and its own unchanged fills.
 **Launch surfaces.** The parent stays `hidden` until it is accepted. Once `served`, the Assistant can
 describe it, but the required roster means it starts from the dashboard. A required date control that
 the entry text does not supply has the same effect. For a chat-startable variant, take the IDs and
-date from the entry text and make the roster unnecessary. An optional `referenceCheck` compares
-mapped values when a worksheet is picked. Without a pick, it skips the comparison. Differences
-that need review pause the run at an operator gate, including in a dry run. The comparison supplies
-review evidence. To include roster columns in the result, read and bind them explicitly. The child
-has no start surface.
+date from the entry text and make the roster unnecessary. To offer optional reference comparisons
+in this proposed variant, declare `workbookCheck: EMPLOYEE_REFERENCE_CHECK` on the parent, as
+Emergency Contact does. When an operator picks worksheets at dashboard Start, the start planner
+captures their selected revisions in the parent's `input.workbookReferences`. Bind one scalar
+`emplId` and the date to each child. Declare this check on `job-status-person`, using
+`job-summary` as the ID of its Job Summary task.
+
+```ts
+referenceCheck: defineReferenceCheck({
+  key: "eid",
+  input: { eid: "emplId" },
+  outputs: { "job-summary": { eid: "emplId", fullName: "displayedName" } },
+}),
+```
+
+Both declarations use the `reference-check` selection ID and the `eid` key. Delegation carries
+the parent's captured picks into each child's `input.workbookReferences` by matching that
+selection ID. The generated comparison finds one key from mapped scalar values, so adding a
+check to the parent's list of IDs gives no per-ID comparison. The child compares its own Job Summary name and ID
+against the selected sheets. Without a pick, it skips the comparison. Differences that need
+review pause the child at its own operator gate, including in a dry run. For the Job Summary
+comparison, `reference-field-review-job-summary` records `{ decision: "continue" }` when
+the operator selects Continue anyway. Cancel run cancels that child.
+
+Use `await: "terminal"` with the parent's `join: "all-settled"` and bind the fold and publication
+to those settled outcomes. A child awaiting review has yet to settle. Account for a cancelled or failed child as `Not read`
+and mark the report partial. A completed child result alone does not prove that a worksheet was
+picked, that matching rows existed or that every mapped value agreed. The gate decision is review
+evidence in the child run. Any comparison or review status included in the workbook needs an
+explicit typed result contribution; roster columns likewise need explicit reads and binds.
+This wiring and its acceptance remain part of the proposed design. The child has no start surface.
 
 **Tests.** Use invented IDs and names, and mirror the source paths under `tests/`:
 
@@ -572,7 +598,15 @@ For “Review these contact PDFs, update UCPath and file each approved page to O
 existing [Emergency Contact](../../src/workflows/emergency-contact/workflow.ts),
 [member](../../src/workflows/emergency-contact-member/workflow.ts) and
 [OnBase](../../src/workflows/onbase/workflow.ts) definitions. Apply the checklist in §13 to the
-approval and two effects. This example describes the implementation, with live acceptance pending.
+approval and two effects. Ask "Is filing only the first source page of each approved record
+acceptable, or do you need every approved source page?" The
+[record-to-member binding](../../src/workflows/emergency-contact/steps/read-document/step.ts)
+takes the first page returned by `ocrRecordSourcePages`. If any earlier approved record in the same
+batch has the same Employee ID and first source page, it passes a null page to the later member.
+This suppresses duplicate filing delegates even when the records are adjacent or separated by
+other records. If first-page filing is acceptable, the following example describes the implementation, with live
+acceptance pending. If the operator requires all approved source pages, all-page filing is a missing
+capability.
 
 | Action | Evidence required |
 | --- | --- |
@@ -580,7 +614,7 @@ approval and two effects. This example describes the implementation, with live a
 | Identify and plan | Authenticate member lineage, match the displayed Employee ID and name, read the complete saved contact set and plan the ordered primary changes. Refuse unresolved or conflicting values. |
 | Prepare UCPath Save | Probe for the exact effect, stage and read back the approved plan against the original contact set. Dry run stops before Save. |
 | Confirm UCPath Save | The independent `ucpath/verify-emergency-contact-plan` read proves the exact effect in the complete persisted contact set, including primary flags and planned demotion. An exact already-present effect can settle through the probe. |
-| Prepare OnBase Import | When filing is selected, delegate the approved person's exact source page after the contact transaction settles (preview in dry run). Probe for that page and verify the employee, document type, keywords and single-page upload queue. |
+| Prepare OnBase Import | When filing is selected and the member has a non-null source page, delegate the approved person's first source page after the contact transaction settles (preview in dry run). Probe for that page and verify the employee, document type, keywords and single-page upload queue. |
 | Confirm OnBase Import | `onbase/verify-import` requires a complete fresh retrieval census, matching employee/document metadata and downloaded PDF digest. See [OnBase import](../reference/write-safety.md#onbase-emergency-contact-import). |
 
 The UCPath key binds the employee and contact effect. The OnBase key binds the employee,
