@@ -209,8 +209,10 @@ it("settles both authorized children when a searchable approved identity is miss
   const accounting = i9CheckPersonAccounting(input);
   expect(accounting).toMatchObject({ state: "partial", personCount: 2, verifiedCount: 2, refusedCount: 0,
     rosterVersions: [{ libraryId: "action-history", sheetId: "history", version: 8 }] });
-  expect(accounting.people[0]).toEqual({ state: "verified", eid: "10000001", sources: prepared.people[0].sources, result: outcomes[0].output });
-  expect(accounting.people[1]).toEqual({ state: "verified", eid: "10000002", sources: prepared.people[1].sources, result: outcomes[1].output });
+  expect(accounting.people[0]).toEqual({ state: "verified", eid: "10000001", sources: prepared.people[0].sources,
+    runId: outcomes[0].runId, result: outcomes[0].output });
+  expect(accounting.people[1]).toEqual({ state: "verified", eid: "10000002", sources: prepared.people[1].sources,
+    runId: outcomes[1].runId, result: outcomes[1].output });
   expect(accounting.heldPages).toEqual(prepared.heldPages);
   expect(() => I9CheckAccountingSchema.parse({ ...accounting, heldPages: accounting.heldPages.map(page => ({ state: page.state, source: page.source })) })).toThrow();
   expect(() => i9CheckBatchRows(input)).toThrow("i9-check-person-checks-incomplete");
@@ -235,7 +237,7 @@ it("checks the approved name and hire date against UCPath when the captured rost
   const accounting = i9CheckPersonAccounting(partial);
   const { output } = outcomes[1];
   expect(output.row).toMatchObject({ foundInUcpath: "Yes", separationDate: "", action: "" });
-  expect(accounting.people[1]).toEqual({ state: "verified", eid: person.eid, sources: person.sources, result: output });
+  expect(accounting.people[1]).toEqual({ state: "verified", eid: person.eid, sources: person.sources, runId: outcomes[1].runId, result: output });
   expect(accounting).toMatchObject({ state: "partial", verifiedCount: 2,
     rosterVersions: [{ libraryId: "action-history", sheetId: "history", version: 8 }] });
   expect(accounting.heldPages).toEqual(f.people.people.flatMap(person =>
@@ -336,7 +338,7 @@ it("refuses a completed lookup for a different employee and retains the verified
     ...i9CheckPersonAccounting(input), state: "partial", verifiedCount: 1, refusedCount: 1,
     people: [
       { state: "refused", eid: prepared.people[0].eid, sources: prepared.people[0].sources, outcome: "identity-conflict", runId: first.runId },
-      { state: "verified", eid: prepared.people[1].eid, sources: prepared.people[1].sources, result: second.output },
+      { state: "verified", eid: prepared.people[1].eid, sources: prepared.people[1].sources, runId: second.runId, result: second.output },
     ],
   });
   expect(() => i9CheckBatchRows(partial)).toThrow("i9-check-person-checks-incomplete");
@@ -352,7 +354,8 @@ it.each([
   expect(accounting).toMatchObject({ state: "partial", personCount: 2, verifiedCount: 1, refusedCount: 1 });
   expect(accounting.people[0]).toEqual({ state: "refused", eid: input.prepared.people[0].eid, sources: input.prepared.people[0].sources,
     outcome: refusal.state, runId: first.runId });
-  expect(accounting.people[1]).toEqual({ state: "verified", eid: input.prepared.people[1].eid, sources: input.prepared.people[1].sources, result: second.output });
+  expect(accounting.people[1]).toEqual({ state: "verified", eid: input.prepared.people[1].eid, sources: input.prepared.people[1].sources,
+    runId: second.runId, result: second.output });
   expect(accounting.people[1]).toEqual(complete.people[1]);
   expect(() => i9CheckBatchRows(partial)).toThrow("i9-check-person-checks-incomplete");
 });
@@ -372,9 +375,12 @@ it("refuses an ambiguous completed lookup without retaining a retention result",
 it("accounts for a complete batch after a retried person check and refuses foreign or miscounted accounting", () => {
   const { input, first, second } = settledPair(), complete = i9CheckPersonAccounting(input);
   expect(complete).toMatchObject({ state: "complete", personCount: 2, verifiedCount: 2, refusedCount: 0 });
-  expect(complete.people.map(person => person.state)).toEqual(["verified", "verified"]);
-  const retried = ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, runId: "00000000-0000-4000-8000-000000000903" }, second] });
-  expect(i9CheckPersonAccounting(retried)).toEqual(complete);
+  expect(complete.people.map(person => [person.state, person.runId])).toEqual([["verified", first.runId], ["verified", second.runId]]);
+  const retryRunId = "00000000-0000-4000-8000-000000000903";
+  const retried = ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, runId: retryRunId }, second] });
+  expect(i9CheckPersonAccounting(retried)).toEqual({
+    ...complete, people: [{ ...complete.people[0], runId: retryRunId }, complete.people[1]],
+  });
   expect(i9CheckBatchRows(retried).tracker.rows).toHaveLength(2);
   expect(() => i9CheckPersonAccounting({ ...input, outcomes: [second, second] })).toThrow("i9-check-child-result-mismatch");
   expect(() => I9CheckAccountingSchema.parse({ ...complete, people: [complete.people[0], complete.people[0]] })).toThrow();

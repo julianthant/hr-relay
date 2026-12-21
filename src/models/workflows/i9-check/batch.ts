@@ -92,7 +92,7 @@ export const I9_CHECK_BATCH_TASK_POLICY = {
 
 export const I9CheckReferenceSourcesSchema = WorkbookReferenceReadSchema.shape.sources.min(2).optional();
 
-const accountedPerson = { eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1) };
+const accountedPerson = { eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1), runId: RunIdSchema };
 const matchesVerifiedIdentity = ({ eid, result }: { eid: z.output<typeof EidSchema>; result: z.output<typeof ReadRetentionRow.output> }) =>
   result.identity.status === "found" && result.identity.eid === eid;
 const verifiedIdentityMessage = "A verified person requires an exact UCPath identity match";
@@ -107,6 +107,8 @@ export const I9CheckBatchRowsSchema = z.strictObject({
   && new Set(value.tracker.rows.map(row => row.recordId)).size === value.personCount
   && value.tracker.rows.every((row, index) => canonicalJsonStringify(row) === canonicalJsonStringify(value.people[index].result.row)),
 "Every approved person requires one matching result row")
+  .refine(({ people }) => uniqueSources(people.flatMap(person => person.sources)),
+    "Each published source page must appear exactly once")
   .refine(({ reference, referenceSources, people, personCount }) => {
     const references = [reference, ...(referenceSources?.map(source => source.reference) ?? [])];
     const matchedKeys = new Set(references.flatMap(source => source.snapshot.rows.filter(row => row.matches.length > 0).map(row => row.key)));
@@ -130,7 +132,7 @@ export const I9CheckStartResultSchema = I9CheckBatchRowsSchema.safeExtend({ work
 const I9CheckPersonAccountSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("verified"), ...accountedPerson, result: ReadRetentionRow.output })
     .refine(matchesVerifiedIdentity, verifiedIdentityMessage),
-  z.strictObject({ state: z.literal("refused"), ...accountedPerson, outcome: z.enum(["failed", "cancelled", "blocked", "ambiguous", "not-found", "identity-conflict"]), runId: RunIdSchema }),
+  z.strictObject({ state: z.literal("refused"), ...accountedPerson, outcome: z.enum(["failed", "cancelled", "blocked", "ambiguous", "not-found", "identity-conflict"]) }),
 ]);
 export const I9CheckAccountingSchema = z.strictObject({
   batchKey: FingerprintSchema, state: z.enum(["complete", "partial"]), personCount: z.number().int().nonnegative(),
@@ -148,5 +150,6 @@ export const I9CheckAccountingSchema = z.strictObject({
 export const I9_CHECK_ACCOUNTING_EXAMPLE = I9CheckAccountingSchema.parse({ batchKey: "a".repeat(64), state: "complete",
   personCount: 1, verifiedCount: 1, refusedCount: 0, heldPages: [],
   rosterVersions: [{ libraryId: "reference-library", sheetId: "history", version: 1 }],
-  people: [{ state: "verified", eid: I9_CHECK_PERSON_EXAMPLE.eid, sources: I9_CHECK_PERSON_EXAMPLE.sources, result: verifiedResultExample }],
+  people: [{ state: "verified", eid: I9_CHECK_PERSON_EXAMPLE.eid, sources: I9_CHECK_PERSON_EXAMPLE.sources,
+    runId: "00000000-0000-4000-8000-000000000005", result: verifiedResultExample }],
 });

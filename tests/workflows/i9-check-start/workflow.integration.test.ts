@@ -480,6 +480,14 @@ describe("an I-9 batch held on a failed UCPath lookup", () => {
       assertUnpublished();
       const { run: settled } = await f.canonical.execute(f.run, signal);
       expect(settled?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+      const retained = authority.runCheckpoints.listByItem(workflow, itemId, runId).find(row => row.nodeId === "read-accounting");
+      assert.ok(retained);
+      expect(retained.assertion).toBeUndefined();
+      expect(retained.contractFingerprint).toBe(f.root.descriptor.contractFingerprint);
+      const accounting = I9CheckAccountingSchema.parse(retained.output.value);
+      expect(accounting.people.map(person => [person.state, person.runId])).toEqual([
+        ["verified", completedId], ["verified", replacement[0].envelope.runId],
+      ]);
       const output = I9CheckStartResultSchema.parse(authority.runResults.get(runId)?.result.value);
       expect(output.tracker.rows.map(row => row.ucpathEmplId)).toEqual(["10000001", "10000002"]);
       expect(authority.workbooks.list().filter(workbook => workbook.libraryId.startsWith("workflow:"))
@@ -491,6 +499,7 @@ describe("an I-9 batch held on a failed UCPath lookup", () => {
       expect(searches).toEqual([completedName, failedName, failedName]);
     }
     expect(authority.runs.get(completedId)).toEqual(complete);
+    expect(authority.runs.get(failed.envelope.runId)).toEqual(failed);
     expect(readEvidence()).toEqual(evidence);
     expect(receiptService.ensureReceipt(completedId)).toEqual(receipt);
   });
@@ -535,7 +544,7 @@ describe("a partial I-9 batch", () => {
     if (missingRosterRow) {
       const extractionId: unknown = expect.any(String);
       expect(unnamed).toMatchObject({ state: "unresolved-identity", source: {
-        pageKind: null, section: null, disposition: "record", child: { state: "done", extractionId },
+        pageKind: "i9-section1", section: "i9-section1", disposition: "record", child: { state: "done", extractionId },
       } });
     }
     const sources = [...accounting.people.filter(person => !missingRosterRow || person.eid !== "10000002")
@@ -581,6 +590,7 @@ function assertMissingRosterLookups(f: Awaited<ReturnType<ReturnType<typeof crea
   for (const [index, child] of people.entries()) {
     const person = accounting.people[index];
     assert.ok(person?.state === "verified");
+    expect(person.runId).toBe(child.envelope.runId);
     expect(person.result).toMatchObject({ identity: { status: "found", eid: person.eid }, row: { ucpathEmplId: person.eid, foundInUcpath: "Yes" } });
     expect(authority.runResults.get(child.envelope.runId)?.result.value).toEqual(person.result);
   }

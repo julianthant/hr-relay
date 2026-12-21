@@ -94,7 +94,7 @@ export function i9CheckPersonAccounting({ batchKey, prepared, outcomes }: z.outp
     if (identity.eid !== person.eid) {
       return { state: "refused" as const, eid: person.eid, sources: person.sources, outcome: "identity-conflict" as const, runId: outcome.runId };
     }
-    return { state: "verified" as const, eid: person.eid, sources: person.sources, result: outcome.output };
+    return { state: "verified" as const, eid: person.eid, sources: person.sources, runId: outcome.runId, result: outcome.output };
   });
   const verifiedCount = people.filter(person => person.state === "verified").length;
   const roster = prepared.referenceSources?.map(source => source.reference) ?? (prepared.reference === undefined ? [] : [prepared.reference]);
