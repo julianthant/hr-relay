@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
@@ -9,8 +9,8 @@ import { projectStartRows, projectStartSteps, startRowWire } from "../../../../s
 import { previewWorkbookRows } from "../../../../src/dashboard/surfaces/run-start/run-workbook-rows-model.js";
 import { effectiveLaunchModes } from "../../../../src/dashboard/surfaces/run-start/run-start-request-model.js";
 import { freshLaunchDraft } from "../../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
-import { readLaunchRecovery, readLaunchVerificationPlan, retainLaunchFinal } from "../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
-import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { dismissLaunchRecovery, readLaunchRecovery, readLaunchVerificationPlan, retainLaunchFinal } from "../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
+import { CommandResultSchema, StartCommandRequestSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import type { JsonValue } from "../../../../src/rules/validation/canonical-json.js";
 import { CommandBindingContext, DashboardAccessContext, useDashboardCommandBinding } from "../../../../src/dashboard/state/client-context-model.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
@@ -208,7 +208,7 @@ it("recomputes conditional Onboarding availability after a saved-row mode edit",
   }
 });
 
-it("reports only external preflight while the original Rehire Start stays locked", async () => {
+async function pendingRehireStart(profileTarget?: RunHistoryTarget) {
   const descriptor = DESCRIPTORS.find(entry => entry.id === "onboarding");
   assert.ok(descriptor?.surfaces.inputRun && descriptor.workbookReference);
   const { id, label, version, requiredWorkbookFields, workbookReference } = descriptor;
@@ -225,19 +225,25 @@ it("reports only external preflight while the original Rehire Start stays locked
     const plan = planFor(asked);
     const selectedRow = asked.workbookReferences?.[0]?.selectedRow;
     assert.deepEqual(selectedRow, { sheetId: "first", rowId: "row-1" });
-    return { ...plan, planned: plan.planned.map(entry => ({ ...entry,
+    return { ...plan, startPlanId: crypto.randomUUID(), planned: plan.planned.map(entry => ({ ...entry,
       workbookReferences: entry.workbookReferences?.map(reference => ({ ...reference, selectedRow })),
     })) };
   });
-  const dispatch = Promise.withResolvers<never>();
-  const executed = vi.fn((_request: unknown) => dispatch.promise);
+  const dispatch = Promise.withResolvers<CommandResult>();
+  const retry = Promise.withResolvers<CommandResult>();
+  const executed = vi.fn((_request: unknown) => retry.promise).mockImplementationOnce(() => dispatch.promise);
   const receipt = Promise.withResolvers<{ state: "unavailable" }>();
   const checked = vi.fn((_command: unknown, _dryRun: boolean) => receipt.promise);
   const applied = vi.fn();
-  const dialog = await h.openDialog(h.stubClient({ ...workbook, submitStartPlan: planned, executeCommand: executed,
-    startCommandResult: checked }), { workflows: [workflow], panelWorkflowId: id }, applied);
+  const client = Object.assign(h.stubClient({ ...workbook, submitStartPlan: planned, startCommandResult: checked }), { executeCommand: executed });
+  const render = retainedDialogMount(client, workflow, applied);
+  const closed = vi.fn();
+  await render(0, profileTarget, { onOpenChange: closed });
+  const dialog = dialogControls(extra => render(0, profileTarget, { onOpenChange: closed, ...extra }));
+  await h.chooseReference("Roster");
   await settleAll();
-  await h.chooseReference("Roster", "First");
+  assert.ok(h.buttons().some(button => h.buttonName(button) === "Roster worksheets, First"));
+  assert.deepEqual(closed.mock.calls, []);
   const newHire = document.querySelector<HTMLInputElement>('input[type="radio"][value="new-hire"]');
   const rehire = document.querySelector<HTMLInputElement>('input[type="radio"][value="rehire"]');
   assert.ok(newHire && rehire);
@@ -251,15 +257,22 @@ it("reports only external preflight while the original Rehire Start stays locked
   assert.match(dialog.text(), /Ready to start/u);
   assert.deepEqual([planned.mock.calls, executed.mock.calls, checked.mock.calls], [[], [], []]);
   await dialog.press("Start live run");
+  assert.equal(planned.mock.calls.length, 1);
   const retained = readLaunchRecovery(window.sessionStorage, h.ACTOR_ID);
   assert.ok(retained);
   assert.deepEqual(executed.mock.calls, [[retained]]);
   const verification = readLaunchVerificationPlan(window.sessionStorage, h.ACTOR_ID);
   assert.equal(verification?.dryRun, false);
-  assert.deepEqual(verification?.rehire, {});
+  assert.deepEqual(verification?.rehire, profileTarget === undefined ? {} : { session: profileTarget });
   assert.deepEqual(checked.mock.calls, []);
   assert.equal(dialog.disabled("Start live run"), true);
   assertExternalPreflight();
+  assert.deepEqual(closed.mock.calls, []);
+  return { dialog, retained, dispatch, retry, receipt, checked, planned, executed, applied, closed, render };
+}
+
+it("reports only external preflight while the original Rehire Start stays locked", async () => {
+  const { dialog, retained, dispatch, receipt, checked, planned, executed, applied } = await pendingRehireStart();
   await act(async () => dispatch.reject(new Error("Start reply lost")));
   assert.deepEqual(checked.mock.calls, []);
   assert.equal(dialog.disabled("Start live run"), true);
@@ -290,6 +303,97 @@ it("reports only external preflight while the original Rehire Start stays locked
   assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length, checked.mock.calls.length, applied.mock.calls.length], [1, 1, 1, 0]);
 });
 
+it.each(["before reopen", "after reopen"] as const)("releases a closed Rehire Start refused %s", async order => {
+  const { dialog, retained, dispatch, retry, checked, planned, executed, applied, closed } = await pendingRehireStart();
+  await closePendingRehire(dialog, closed);
+  if (order === "after reopen") {
+    await dialog.rerender({ open: true });
+    assert.match(dialog.text(), /A previous submission needs readback/u);
+    assert.equal(dialog.disabled("Next"), true);
+  }
+  await act(async () => dispatch.resolve(rehireRefusal(retained.commandId)));
+  assert.equal(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), null);
+  assert.equal(readLaunchVerificationPlan(window.sessionStorage, h.ACTOR_ID), undefined);
+  if (order === "before reopen") {
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    await dialog.rerender({ open: true });
+  }
+  assert.equal(dialog.stage(), "Input");
+  assert.doesNotMatch(dialog.text(), /A previous submission needs readback/u);
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Check result"), false);
+  assert.deepEqual(closed.mock.calls, [[false]]);
+  assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length, checked.mock.calls.length, applied.mock.calls.length], [1, 1, 0, 0]);
+  const rehire = document.querySelector<HTMLInputElement>('input[type="radio"][value="rehire"]');
+  assert.ok(rehire);
+  if (!rehire.checked) await act(async () => rehire.click());
+  assert.equal(dialog.disabled("Next"), false);
+  await dialog.press("Next");
+  await settleAll();
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(dialog.disabled("Start live run"), false);
+  assert.equal(planned.mock.calls.length, 1);
+  assert.deepEqual(executed.mock.calls, [[retained]]);
+  await dialog.press("Start live run");
+  const retried = readLaunchRecovery(window.sessionStorage, h.ACTOR_ID);
+  assert.ok(retried);
+  assert.notEqual(retried.commandId, retained.commandId);
+  assert.notEqual(retried.target.startPlanId, retained.target.startPlanId);
+  assert.deepEqual(planned.mock.calls[1], planned.mock.calls[0]);
+  assert.deepEqual(executed.mock.calls, [[retained], [retried]]);
+  assert.equal(readLaunchVerificationPlan(window.sessionStorage, h.ACTOR_ID)?.startPlanId, retried.target.startPlanId);
+  assert.equal(dialog.disabled("Start live run"), true);
+  await act(async () => retry.reject(new Error("Retry reply lost")));
+  assert.deepEqual(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), retried);
+  assert.deepEqual(closed.mock.calls, [[false]]);
+  assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length, checked.mock.calls.length, applied.mock.calls.length], [2, 2, 0, 0]);
+});
+
+it.each(["unknown outcome", "different command reply", "displaced session"] as const)("keeps the closed Rehire Start locked after a %s", async outcome => {
+  const session = RunHistoryTargetSchema.parse({ profileId: "40000000-0000-4000-8000-000000000024", epoch: 1 });
+  const { dialog, retained, dispatch, checked, planned, executed, applied, closed, render } = await pendingRehireStart(session);
+  await closePendingRehire(dialog, closed);
+  const currentSession = outcome === "displaced session" ? { ...session, epoch: session.epoch + 1 } : session;
+  await render(0, currentSession, { onOpenChange: closed });
+  if (outcome === "unknown outcome") await act(async () => dispatch.reject(new Error("Start reply lost")));
+  else await act(async () => dispatch.resolve(rehireRefusal(outcome === "different command reply" ? h.CONFLICT.commandId : retained.commandId)));
+  assert.match(dialog.text(), /A previous submission needs readback/u);
+  assert.equal(dialog.disabled("Check result"), outcome === "displaced session");
+  assert.equal(dialog.disabled("Next"), true);
+  assert.deepEqual(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), retained);
+  assert.deepEqual(readLaunchVerificationPlan(window.sessionStorage, h.ACTOR_ID)?.rehire, { session });
+  assert.deepEqual(closed.mock.calls, [[false]]);
+  assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length, checked.mock.calls.length, applied.mock.calls.length], [1, 1, 0, 0]);
+});
+
+it("preserves a replacement saved submission when the closed Rehire Start is refused", async () => {
+  const { dialog, retained, dispatch, checked, planned, executed, applied, closed } = await pendingRehireStart();
+  await closePendingRehire(dialog, closed);
+  await dialog.rerender({ open: true });
+  const verification = readLaunchVerificationPlan(window.sessionStorage, h.ACTOR_ID);
+  assert.ok(verification);
+  const replacement = StartCommandRequestSchema.parse({ ...retained, commandId: "3a000000-0000-4000-8000-000000000003" });
+  dismissLaunchRecovery(window.sessionStorage, retained);
+  retainLaunchFinal(window.sessionStorage, replacement, verification, verification.rehire);
+  await act(async () => dispatch.resolve(rehireRefusal(retained.commandId)));
+  assert.deepEqual(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), replacement);
+  assert.deepEqual(readLaunchVerificationPlan(window.sessionStorage, h.ACTOR_ID), verification);
+  assert.equal(dialog.disabled("Next"), true);
+  assert.deepEqual(closed.mock.calls, [[false]]);
+  assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length, checked.mock.calls.length, applied.mock.calls.length], [1, 1, 0, 0]);
+});
+
+async function closePendingRehire(dialog: ReturnType<typeof dialogControls>, closed: ReturnType<typeof vi.fn>) {
+  assert.deepEqual(closed.mock.calls, []);
+  await dialog.press("Close");
+  assert.deepEqual(closed.mock.calls, [[false]]);
+  await dialog.rerender({ open: false });
+  assert.equal(document.querySelector('[role="dialog"]'), null);
+}
+
+function rehireRefusal(commandId: string) {
+  return CommandResultSchema.parse({ state: "rejected", commandId, code: "RUN_START_PLAN_EXPIRED", message: "Expired." });
+}
+
 function ProfileSession({ profileTarget, children }: { profileTarget: RunHistoryTarget | undefined; children: ReactNode }) {
   const binding = useDashboardCommandBinding();
   assert.ok(binding);
@@ -303,9 +407,9 @@ function retainedDialogMount(client: DashboardClient, flow: RunStartWorkflow, on
   document.body.append(host);
   const root = createRoot(host);
   remountRoot = root;
-  return async (key: number, profileTarget: RunHistoryTarget | undefined) => {
+  return async (key: number, profileTarget: RunHistoryTarget | undefined, extra: Partial<ComponentProps<typeof RunStartDialog>> = {}) => {
     const dialog = createElement(RunStartDialog, { key, open: true, onOpenChange: () => undefined,
-      catalog, panelWorkflowId: flow.workflowId, actorId: h.ACTOR_ID, onApplied });
+      catalog, panelWorkflowId: flow.workflowId, actorId: h.ACTOR_ID, onApplied, ...extra });
     const boundDialog = createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID,
       children: createElement(ProfileSession, { profileTarget, children: dialog }) });
     await act(async () => root.render(createElement(ToastProvider, { children: createElement(DashboardClientProvider, { client, children: boundDialog }) })));

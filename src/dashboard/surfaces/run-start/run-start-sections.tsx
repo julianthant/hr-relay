@@ -88,11 +88,11 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
 }
 
 function RepeatWarning({ view, stepLabel }: { view: RunDialogView; stepLabel: (key: string) => string }) {
-  const { warning, stepsView: { snapshot } } = view;
+  const { warning, dryRun, stepsView: { snapshot } } = view;
   if (warning === null) return null;
   return <section aria-label="Repeat transaction warning" className="launch-section">
     <Banner tone="warning" title="These transactions were already submitted">
-      Running them again may create duplicates.
+      {dryRun ? "This dry run previews transactions without submitting them." : "Running them again may create duplicates."}
     </Banner>
     <RunList label="Already submitted">{warning.rerun.warnings.map((entry) => {
       const step = snapshot?.steps.find((candidate) => candidate.nodes.some((node) => node.nodeId === entry.nodeId));

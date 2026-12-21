@@ -2,14 +2,14 @@ import type { RerunLoad, RunDialogEvent, RunDialogState, RunDialogStep, RunStart
 import { continueRefusal } from "./run-dialog-refusals.js";
 import { planSettled, settledFailure, startChecked, submitSettled, submitThrew, warningsSettled } from "./run-dialog-settle.js";
 import { bindingChanged, checkStartTransition, replayTransition, retainedTransition, startTransition } from "./run-dialog-start.js";
-import { IDLE, catalogText, cleared, closeState, sendingExists, step, withoutAnswer } from "./run-dialog-state.js";
+import { IDLE, catalogText, cleared, closeState, closingSubmissions, sendingExists, step, withoutAnswer } from "./run-dialog-state.js";
 import { rerunsInOneClick } from "./run-start-rerun-model.js";
 
 type NavigationEvent = Extract<RunDialogEvent, { type: "open" | "source-loaded" | "source-failed" | "retry-source" | "attend" | "pick-workflow" | "draft-changed" | "close" | "go-to" | "continue" }>;
 type RequestEvent = Exclude<RunDialogEvent, NavigationEvent>;
 
 function openDialog(state: RunDialogState, event: Extract<RunDialogEvent, { type: "open" }>): RunDialogStep {
-  const base = { ...cleared(state, ["shown", "problem", "unattended"]), activity: IDLE, detached: [], recovery: event.recovery };
+  const base = { ...cleared(state, ["shown", "problem", "unattended"]), activity: IDLE, detached: closingSubmissions(state), recovery: event.recovery };
   if (event.rerun === undefined) return step({ ...base, stage: "Input", source: { kind: "start" } });
   const request = state.nextRequest;
   return step({ ...base, nextRequest: request + 1, ...(event.unattended === true ? { stage: "Start", unattended: "waiting" } : { stage: "Steps" }),

@@ -7,7 +7,7 @@ import { heldFingerprint, recoveryFacts, sendingExists, visibleRunDialog } from 
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchRestore from "./run-launch-draft-restore.js";
 import { dismissLaunchRecovery } from "./run-launch-recovery.js";
-import { checkRetainedRehire } from "./run-launch-readback.js";
+import { checkRetainedRehire, rehireSessionMatches } from "./run-launch-readback.js";
 import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lifecycle-draft.js";
 import { workflowById } from "./run-start-model.js";
 import { openRunStartDialog, retainRunStart, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
@@ -38,13 +38,12 @@ function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource
 function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs,
   facts: { warningFacts: WarningFacts; currentMode: RefObject<EffectiveMode | undefined> }): Omit<RunDialogEffects, "autoStart"> {
   const { launchService, toast, commandBindingRef } = form;
-  const { onOpenChange } = options;
   return {
     loadSource: async source => {
       const response = await launchService.openRerun({ runId: source.runId, expectedVersion: source.expectedVersion });
       if (response.state === "refused" && response.code === "sample-run") {
         toast(sampleRunRefusalToast());
-        onOpenChange(false);
+        options.onOpenChange(false);
       }
       if (response.state === "refused") throw new Error(`Rerun unavailable: ${response.code}`);
       return response.snapshot;
@@ -64,7 +63,12 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       const current = facts.currentMode.current;
       const effective = command.target.workflowId === form.workflowId && current !== undefined && current.planId === command.target.startPlanId ? current.modes : undefined;
       if (!retainedModeAllowed(form.workflows, command.target.workflowId, verification?.dryRun, effective)) return Promise.reject(new Error("RUN_LAUNCH_MODE_UNAVAILABLE"));
-      return launchService.submit(command, binding, verification);
+      return launchService.submit(command, binding, verification).then(outcome => {
+        const latest = commandBindingRef.current;
+        if (verification?.rehire !== undefined && (latest?.scope !== binding.scope || !binding.executor.isCurrentAuthority(binding.scope)
+          || !rehireSessionMatches(verification, latest.authority.profileTarget))) throw new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE");
+        return outcome;
+      });
     },
     dismissRecovery: command => dismissLaunchRecovery(window.sessionStorage, command),
     checkStart: (command, signal) => checkRetainedRehire(command, form.client, () => commandBindingRef.current, signal),
@@ -77,7 +81,7 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
     },
     feedback: outcome => commandBindingRef.current?.feedback(outcome),
     applied: (applied, count, _workerStartup, runId) => options.onApplied?.(applied, count, runId),
-    closeDialog: () => onOpenChange(false),
+    closeDialog: () => options.onOpenChange(false),
     refusalToast: () => toast(runStartRefusalToast(formatErrorCatalogFailure(createErrorCatalogFailure("RUN_START_READINESS_UNAVAILABLE", {})).text)),
   };
 }
@@ -88,7 +92,6 @@ function sourceFacts(view: DialogView) {
   const ready = load?.state === "ready" ? load : undefined;
   return { snapshot: ready?.snapshot ?? null, sourceError: load?.state === "failed" ? load.message : null, acknowledgment: ready?.acknowledgment };
 }
-
 function lifecycleView(machine: Machine["state"], requestFingerprint: string, requestProblem: string | null) {
   const fingerprint = heldFingerprint(machine, requestFingerprint);
   const view = visibleRunDialog(machine, fingerprint);
@@ -98,7 +101,6 @@ function lifecycleView(machine: Machine["state"], requestFingerprint: string, re
     sending: sendingExists(view),
   };
 }
-
 function useDraftKeptNotice(open: boolean, refs: Refs): void {
   const { live, setDraftKept } = refs;
   useEffect(() => {
@@ -109,7 +111,6 @@ function useDraftKeptNotice(open: boolean, refs: Refs): void {
     return () => window.clearTimeout(timer);
   }, [open, live, setDraftKept]);
 }
-
 function useWorkflowSelection(form: Draft, { send, sending }: Pick<LifecycleMachine, "send" | "sending">, { setDraftKept }: Refs, catalog: RunStartLifecycleOptions["catalog"]) {
   const { workflows, update, setCurrentStage, setCustomizeSteps, setWorkflowId, pdfInput: { reset }, commandBinding, selectedWorkflowRef, lastOpenedWorkflow } = form;
   const today = commandBinding?.authority.today;
@@ -132,7 +133,6 @@ function useWorkflowSelection(form: Draft, { send, sending }: Pick<LifecycleMach
   }, [catalog, selectWorkflow, send, sending, selectedWorkflowRef, lastOpenedWorkflow, setDraftKept]);
   return { selectWorkflow, pickWorkflow };
 }
-
 function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: Machine["send"], refs: Refs) {
   const { workflows, workflowId, commandBinding, draftRef } = form;
   const { onOpenChange, rerunSource } = options;
@@ -146,7 +146,6 @@ function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: 
     onOpenChange(next);
   }, [onOpenChange, send, rerunSource, workflows, workflowId, today, draftRef, live]);
 }
-
 function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: Refs, callbacks: { submitRef: RefObject<(() => void) | null>; currentMode: RefObject<EffectiveMode | undefined> }) {
   const [requestProblem, setRequestProblem] = useState<string | null>(null);
   const { state: machine, send, cancelCheck } = useRunDialogMachine({

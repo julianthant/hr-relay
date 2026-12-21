@@ -50,7 +50,7 @@ export type LaunchActivity =
       readonly acknowledgmentAtDispatch?: string }
   | { readonly kind: "checking-start"; readonly request: number; readonly for: string }
   | { readonly kind: "submitting"; readonly request: number; readonly for: string; readonly command: LaunchFinalCommand;
-      readonly expiryRequest?: StartPlanRequest; readonly plannedCount?: number }
+      readonly expiryRequest?: StartPlanRequest; readonly plannedCount?: number; readonly settlementOnly?: true }
   | { readonly kind: "replanning"; readonly request: number; readonly for: string; readonly planRequest: StartPlanRequest };
 
 export type DetachedRequest = Exclude<LaunchActivity, { kind: "idle" }>;
@@ -112,7 +112,7 @@ export type RunDialogEffect =
   | { kind: "request-plan"; request: number; planRequest: StartPlanRequest }
   | { kind: "retain-and-submit"; request: number; command: LaunchFinalCommand; plan?: StartPlanResponse }
   | { kind: "check-start"; request: number; command: LaunchFinalCommand }
-  | { kind: "dismiss-recovery"; command: LaunchFinalCommand }
+  | { kind: "dismiss-recovery"; command: LaunchFinalCommand; beforeTransition?: true }
   | { kind: "feedback" }
   | { kind: "applied"; workflowId: string; count?: number; runId?: string; workerStartup?: RunWorkerStartupFailure }
   | { kind: "recovered"; workflowId: string; opening: RecoveredStart }

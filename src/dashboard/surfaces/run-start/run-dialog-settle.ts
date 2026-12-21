@@ -3,7 +3,7 @@ import type { StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { CommandResult } from "../../../rules/commands/commands.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
 import type { DetachedRequest, Planned, RunDialogEffect, RunDialogEvent, RunDialogState, RunDialogStep } from "./run-dialog-model.js";
-import { IDLE, NONE, closeState, cleared, step, withWarning, withoutAnswer } from "./run-dialog-state.js";
+import { IDLE, NONE, closeState, cleared, retainedRehireOwner, step, withWarning, withoutAnswer } from "./run-dialog-state.js";
 
 type Submitting = Extract<DetachedRequest, { kind: "submitting" }>;
 type SubmitSettled = Extract<RunDialogEvent, { type: "submit-settled" }>;
@@ -103,10 +103,21 @@ function settledSubmit(released: RunDialogState, event: SubmitSettled, request: 
   }
 }
 
+function settleClosedSubmit(state: RunDialogState, owner: Submitting, event?: SubmitSettled): RunDialogStep {
+  const released = { ...state, detached: state.detached.filter(entry => entry !== owner) };
+  const reply = event?.reply;
+  if (reply?.commandId !== owner.command.commandId || !retainedRehireOwner(state.recovery, owner)) return step(released);
+  const view = event?.view.view;
+  if (!(reply.state === "rejected" && view === "rejected" || reply.state === "conflict" && view === "conflict")) return step(released);
+  return step({ ...cleared(released, ["prepared"]), recovery: NONE },
+    [{ kind: "dismiss-recovery", command: owner.command, beforeTransition: true }]);
+}
+
 export function submitSettled(state: RunDialogState, event: SubmitSettled, fingerprint: string): RunDialogStep {
   const owner = findOwner(state, event.request, ["submitting"]);
   if (owner === undefined || owner.kind !== "submitting") return { refused: "superseded" };
   const request = owner;
+  if (request.settlementOnly) return settleClosedSubmit(state, request, event);
   const { view } = event;
   const expiryRequest = request.expiryRequest;
   if (request.for === fingerprint && view.view === "rejected" && view.code === "RUN_START_PLAN_EXPIRED" && expiryRequest !== undefined) {
@@ -118,7 +129,8 @@ export function submitSettled(state: RunDialogState, event: SubmitSettled, finge
 }
 
 export function submitThrew(state: RunDialogState, event: Extract<RunDialogEvent, { type: "submit-threw" }>, fingerprint: string): RunDialogStep {
-  return settle(state, [event.request, fingerprint], ["submitting"], released => step({ ...released, problem: event.message }));
+  return settle(state, [event.request, fingerprint], ["submitting"], (released, owner) => owner.settlementOnly
+    ? settleClosedSubmit(state, owner) : step({ ...released, problem: event.message }));
 }
 
 export function startChecked(state: RunDialogState, { request, opening }: Extract<RunDialogEvent, { type: "start-checked" }>): RunDialogStep {

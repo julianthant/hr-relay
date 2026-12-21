@@ -106,6 +106,8 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
 function dispatch(machine: Machine, event: RunDialogEvent): RunDialogStep {
   const result = runDialogTransition(machine.live, event, heldFingerprint(machine.live, machine.latest.fingerprint));
   if ("refused" in result) return result;
+  const fx = machine.latest.effects;
+  for (const effect of result.effects) if (effect.kind === "dismiss-recovery" && effect.beforeTransition) runEffect(machine, fx, effect);
   if (result.next.activity.kind !== "checking-start" && machine.checking !== undefined) {
     machine.checking.abort();
     delete machine.checking;
@@ -113,8 +115,7 @@ function dispatch(machine: Machine, event: RunDialogEvent): RunDialogStep {
   machine.live = result.next;
   machine.setState(result.next);
   if (result.next.stage !== machine.latest.stage) machine.latest.setStage(result.next.stage);
-  const fx = machine.latest.effects;
-  for (const effect of result.effects) runEffect(machine, fx, effect);
+  for (const effect of result.effects) if (effect.kind !== "dismiss-recovery" || !effect.beforeTransition) runEffect(machine, fx, effect);
   return result;
 }
 

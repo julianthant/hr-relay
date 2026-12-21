@@ -33,6 +33,16 @@ async function openOneClick(served: Partial<DashboardClient>, extra: Readonly<{ 
   return { dialog, plans, commands, drawnAtCommand, applied };
 }
 
+function assertDryRepeatWarning() {
+  const warning = document.querySelector('[aria-label="Repeat transaction warning"]');
+  assert.ok(warning);
+  assert.match(warning.textContent ?? "", /These transactions were already submitted/u);
+  assert.match(warning.textContent ?? "", /This dry run previews transactions without submitting them\./u);
+  assert.doesNotMatch(warning.textContent ?? "", /may create duplicates/u);
+  const rows = warning.querySelectorAll('[aria-label="Already submitted"] .ds-run-row');
+  assert.deepEqual(Array.from(rows, row => row.textContent), [`${typed.steps[0].label}UCPath`]);
+}
+
 describe("a one-click rerun", () => {
   it("queues a finished run once, undrawn, and Enter meanwhile asks for nothing", async () => {
     const ready = Promise.withResolvers<typeof h.READY>();
@@ -95,7 +105,10 @@ describe("a one-click rerun", () => {
     const { dialog, plans, commands } = await openOneClick({}, { warns: true });
     await settleLong();
     assert.equal(dialog.stage(), "Start");
-    assert.ok(document.querySelector('[aria-label="Repeat transaction warning"]'));
+    const warning = document.querySelector('[aria-label="Repeat transaction warning"]');
+    assert.ok(warning);
+    assert.match(warning.textContent ?? "", /These transactions were already submitted/u);
+    assert.match(warning.textContent ?? "", /Running them again may create duplicates\./u);
     assert.deepEqual([plans.length, commands.length], [0, 0]);
     await dialog.press("Start live run again");
     await settleLong();
@@ -129,6 +142,30 @@ describe("a one-click rerun", () => {
 
 describe("what a rerun keeps of its source", () => {
   const dry = RerunValuesSnapshotSchema.parse({ ...finished, source: { ...finished.source, dryRun: true } });
+  it("reviews the earlier receipt before starting a selected dry Rerun of a live source", async () => {
+    const workflow: RunStartWorkflow = { ...typed, launchModes: { state: "preview-only", supportsDryRun: true,
+      reason: "Live mode is unavailable.", stopPoint: "Dry run stops before Save." } };
+    const { dialog, plans, commands } = await openOneClick({}, { workflow, warns: true, rerunInOneClick: false });
+    await settleAll();
+    await dialog.press("Next");
+    await settleAll();
+    const toggle = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')]
+      .find(node => node.closest("label")?.textContent?.includes("Dry run"));
+    assert.ok(toggle);
+    assert.equal(toggle.checked, false);
+    assert.equal(dialog.disabled("Start dry run"), true);
+    await act(async () => toggle.click());
+    await dialog.press("Start dry run");
+    await settleLong();
+    assertDryRepeatWarning();
+    assert.equal(dialog.text().match(/Dry run stops before Save\./gu)?.length, 1);
+    assert.deepEqual([plans.length, commands.length], [0, 0]);
+    await dialog.press("Start dry run again");
+    await settleLong();
+    assert.deepEqual(plans.map(plan => [plan.dryRun, plan.warningAcknowledgment, plan.rerunSource?.runId]), [[true, h.HASH, finished.source.runId]]);
+    assert.equal(commands.length, 1);
+  });
+
   it("stays a dry run, with no switch to change it", async () => {
     const { plans } = await openOneClick({}, { source: dry });
     await settleLong();
@@ -187,7 +224,7 @@ describe("what a rerun keeps of its source", () => {
       assert.equal(h.buttons().some(button => h.buttonName(button) === "Start live run"), false);
       await dialog.press("Start dry run");
       await settleLong();
-      assert.ok(document.querySelector('[aria-label="Repeat transaction warning"]'));
+      assertDryRepeatWarning();
       assert.deepEqual([plans.length, commands.length], [0, 0]);
       await dialog.press("Start dry run again");
       await settleLong();

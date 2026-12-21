@@ -1,5 +1,6 @@
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { DetachedRequest, LaunchActivity, LaunchRecovery, LaunchSource, RunDialogEffect, RunDialogState, RunDialogStep } from "./run-dialog-model.js";
 
 export const IDLE: LaunchActivity = { kind: "idle" };
@@ -44,10 +45,20 @@ export function withWarning(source: LaunchSource, warning: RerunWarningWire, war
   return { ...source, load: { ...source.load, warning, warningFor, ...(acknowledgment === undefined ? {} : { acknowledgment }) } };
 }
 
+export function retainedRehireOwner(recovery: LaunchRecovery, request: DetachedRequest): boolean {
+  return request.kind === "submitting" && recovery.state === "retained" && recovery.checkOnly === true
+    && canonicalJsonStringify(recovery.command) === canonicalJsonStringify(request.command);
+}
+
+export function closingSubmissions(state: RunDialogState): readonly DetachedRequest[] {
+  return requests(state).flatMap(request => request.kind === "submitting" && (request.settlementOnly || retainedRehireOwner(state.recovery, request))
+    ? [{ ...request, settlementOnly: true as const }] : []);
+}
+
 export function closeState(state: RunDialogState): { next: RunDialogState; effects: RunDialogEffect[] } {
   const answered = state.recovery.state === "retained" && state.recovery.answer !== undefined;
   const base = { ...cleared(state, answered ? ["shown", "problem", "prepared", "unattended"] : ["shown", "problem", "unattended"]),
-    stage: "Input" as const, activity: IDLE, detached: [] };
+    stage: "Input" as const, activity: IDLE, detached: closingSubmissions(state) };
   if (answered && state.recovery.state === "retained") return { next: { ...base, recovery: NONE }, effects: [{ kind: "dismiss-recovery", command: state.recovery.command }] };
   return { next: { ...base, recovery: withoutAnswer(state.recovery) }, effects: [] };
 }
