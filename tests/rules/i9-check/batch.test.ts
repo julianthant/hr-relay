@@ -207,12 +207,33 @@ it("settles both authorized children when a searchable approved identity is miss
   expect(accounting.heldPages).toEqual(prepared.heldPages);
   expect(() => I9CheckAccountingSchema.parse({ ...accounting, heldPages: accounting.heldPages.map(page => ({ state: page.state, source: page.source })) })).toThrow();
   expect(() => i9CheckBatchRows(input)).toThrow("i9-check-person-checks-incomplete");
-  const withheld = i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead({ ...facts, snapshot: { ...facts.snapshot, rows: [
-    facts.snapshot.rows[0], { key: facts.snapshot.rows[1].key, state: "missing" as const, matches: [] },
-  ] } }) });
-  expect(withheld.people.map(person => person.eid)).toEqual(["10000001"]);
-  expect(withheld.children.map(child => child.roster.rows[0]?.eid)).toEqual(["10000001"]);
-  expect(withheld.heldPages).toEqual(f.people.people[1].sources.map(source => ({ state: "unresolved-identity", reason: "missing-roster-row", source })));
+});
+
+it("checks the approved name and hire date against UCPath when the captured roster is empty", () => {
+  const f = fixture(), facts = reference(f);
+  const missing = { ...facts, snapshot: { ...facts.snapshot, rows: facts.snapshot.rows.map(({ key }) =>
+    ({ key, state: "missing" as const, matches: [] })) } };
+  const prepared = i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead(missing) });
+  expect(prepared.people).toEqual(f.people.people);
+  expect(prepared.children.map(child => child.roster.rows)).toEqual([[], []]);
+  const child = prepared.children[1], person = prepared.people[1];
+  expect(child.person).toEqual({ name: "Example, Blair", firstName: "Blair", lastName: "Example",
+    useMatch: false, hireDate: "2020-06-01", sourcePages: [1, 2] });
+  const input = settledBatch();
+  const outcomes = prepared.children.map((child, index) => ({ ...input.outcomes[index], output: i9RetentionRow({
+    input: child, initial: { status: "not-found", candidateCount: 0 },
+    candidates: [{ emplId: prepared.people[index].eid, name: child.person.name, hireDate: "06/08/2020" }],
+  }) }));
+  const partial = ReadI9CheckRows.input.parse({ ...input, prepared, outcomes });
+  const accounting = i9CheckPersonAccounting(partial);
+  const { output } = outcomes[1];
+  expect(output.row).toMatchObject({ foundInUcpath: "Yes", separationDate: "", action: "" });
+  expect(accounting.people[1]).toEqual({ state: "verified", eid: person.eid, sources: person.sources, result: output });
+  expect(accounting).toMatchObject({ state: "partial", verifiedCount: 2,
+    rosterVersions: [{ libraryId: "action-history", sheetId: "history", version: 8 }] });
+  expect(accounting.heldPages).toEqual(f.people.people.flatMap(person =>
+    person.sources.map(source => ({ state: "unresolved-identity", reason: "missing-roster-row", source }))));
+  expect(() => i9CheckBatchRows(partial)).toThrow("i9-check-person-checks-incomplete");
 });
 
 it("rejects roster membership, malformed dates and missing fields rather than inventing retention facts", () => {
@@ -286,13 +307,28 @@ it("retains a completed UCPath no-match as refused evidence and blocks batch pub
   const output = i9RetentionRow({ input: prepared.children[0], initial: { status: "not-found", candidateCount: 0 },
     candidates: i9EmploymentCandidates(i9Search([])).candidates });
   expect(output.identity).toEqual({ status: "not-found", candidateCount: 0 });
-  expect(output.row).toMatchObject({ foundInUcpath: "Not found in UCPath", action: "Shred" });
+  expect(output.row).toMatchObject({ foundInUcpath: "Not found in UCPath", action: "", notes: "No UCPath match; review manually." });
   const partial = ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, output }, second] });
   const accounting = i9CheckPersonAccounting(partial), complete = i9CheckPersonAccounting(input);
   expect(accounting).toEqual({ ...complete, state: "partial", personCount: 2, verifiedCount: 1, refusedCount: 1, people: [
     { state: "refused", eid: prepared.people[0].eid, sources: prepared.people[0].sources, outcome: "not-found", runId: first.runId },
     complete.people[1],
   ] });
+  expect(() => i9CheckBatchRows(partial)).toThrow("i9-check-person-checks-incomplete");
+});
+it("refuses a completed lookup for a different employee and retains the verified sibling", () => {
+  const { input, first, second } = settledPair(), { prepared } = input;
+  const output = i9RetentionRow({ input: prepared.children[0],
+    initial: { status: "found", eid: prepared.people[1].eid, name: prepared.children[0].person.name } });
+  expect(output.row).toMatchObject({ ucpathEmplId: prepared.people[1].eid, action: "" });
+  const partial = ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, output }, second] });
+  expect(i9CheckPersonAccounting(partial)).toEqual({
+    ...i9CheckPersonAccounting(input), state: "partial", verifiedCount: 1, refusedCount: 1,
+    people: [
+      { state: "refused", eid: prepared.people[0].eid, sources: prepared.people[0].sources, outcome: "identity-conflict", runId: first.runId },
+      { state: "verified", eid: prepared.people[1].eid, sources: prepared.people[1].sources, result: second.output },
+    ],
+  });
   expect(() => i9CheckBatchRows(partial)).toThrow("i9-check-person-checks-incomplete");
 });
 it.each([

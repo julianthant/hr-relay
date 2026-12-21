@@ -5,6 +5,7 @@ import readXlsxFile from "read-excel-file/node";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createI9CheckStartWorld } from "../../support/helpers/backend/i9-check-start-world.js";
 import { I9CheckAccountingSchema, I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
+import type { RunRecord } from "../../../src/models/run/record.js";
 import { terminalEvidenceResult } from "../../../src/models/run/result-record.js";
 import { I9CheckRowSchema } from "../../../src/models/workflows/i9-check/check.js";
 import { I9CheckCanonicalInput } from "../../../src/models/workflows/i9-check/input.js";
@@ -14,6 +15,7 @@ import { createOperatorProjection, createOperatorRunDetail } from "../../../src/
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
 import { buildRunDetail } from "../../../src/backend/runs/queries/run-detail.js";
 import { buildRunLogsWhole } from "../../../src/backend/runs/queries/run-logs.js";
+import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -24,6 +26,8 @@ import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identi
 import { OcrPageWorkflowInputSchema } from "../../../src/models/workflows/ocr-page/input.js";
 import { READ_AT } from "../../support/fixtures/ocr/source-pages.js";
 import { assertContinuedWorksheetReceipt, rerunAfterWorksheetChoice } from "../../support/helpers/backend/worksheet-choice-continuation.js";
+import { i9CheckModule } from "../../support/helpers/registered-workflows.js";
+import { deriveRunStatus } from "../../../src/rules/runs/run-status.js";
 
 describe.each([
   { multiSheet: "conflicting", rerun: false },
@@ -388,6 +392,107 @@ describe("I-9 Check Start omissions", () => {
       expect(logPlainText([line])).toContain(publication ? "Done outside Relay" : "Required evidence unavailable");
     };
     assertPublicationTimeline();
+  });
+});
+
+describe("an I-9 batch held on a failed UCPath lookup", () => {
+  const world = createI9CheckStartWorld();
+  afterAll(world.cleanup);
+
+  it.each(["retry", "cancel"] as const)("supports %s after one of two approved person checks fails", async action => {
+    const searches: string[] = [];
+    let reviewing = true, failSearch = true;
+    const f = await world.fixture({ singlePdf: true, personMatch: "none", onNameSearch(name) {
+      if (reviewing) return;
+      searches.push(name);
+      if (failSearch && name !== searches[0]) throw new Error("Synthetic UCPath lookup failure");
+    } });
+    const signal = new AbortController().signal;
+    const { authority } = f.database, { runId, workflow, itemId } = f.run.envelope;
+    const trackerPath = authority.configSnapshots.get(f.run.envelope.configSnapshotId)?.config.paths.i9CheckTrackerPath;
+    assert.ok(trackerPath);
+    const readTracker = () => existsSync(trackerPath) ? readFileSync(trackerPath) : null;
+    const trackerBefore = readTracker();
+    const assertUnpublished = () => {
+      expect(authority.runCheckpoints.listByItem(workflow, itemId, runId)
+        .filter(row => ["read-accounting", "read-rows", "save-workbook", "publish-results"].includes(row.nodeId))).toEqual([]);
+      expect(authority.workbooks.list().filter(workbook => workbook.libraryId.startsWith("workflow:"))).toEqual([]);
+      expect(f.publishCalls).toEqual([]);
+      expect(f.projections).toEqual([]);
+      expect(readTracker()).toEqual(trackerBefore);
+    };
+    await f.canonical.execute(f.run, signal);
+    expect(authority.ocrReviews.latest(f.approveNext())?.records).toHaveLength(4);
+    reviewing = false;
+    const { run: held } = await f.canonical.execute(f.run, signal);
+    assert.ok(held);
+    expect(deriveRunStatus({ ...held, delegationWait: authority.dependencies.waitState(runId) })).toBe("blocked");
+    expect(authority.runResults.get(runId)).toBeUndefined();
+    assertUnpublished();
+
+    const people = () => authority.runs.listChildren(runId).filter(child => child.envelope.workflow === "i9-check");
+    expect(people()).toHaveLength(2);
+    const complete = people().find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done");
+    const failed = people().find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+    assert.ok(complete && failed?.lifecycle.state === "terminal" && failed.lifecycle.failureId);
+    expect(authority.failures.get(failed.lifecycle.failureId)).toMatchObject({ code: "PERSON_LOOKUP_UCPATH_SEARCH_FAILED", nodeId: "name-search" });
+    const personName = (child: RunRecord) => I9CheckCanonicalInput.parse(child.input.parsed.value).person.name;
+    const completedName = personName(complete), failedName = personName(failed);
+    expect(searches).toEqual([completedName, failedName]);
+    const descriptors = [f.root.descriptor, i9CheckModule.descriptor];
+    const retryAvailable = (child: RunRecord) => aggregateMemberRetryAvailable(authority, f.canonical.lifecycle,
+      child, id => descriptors.find(descriptor => descriptor.id === id));
+    expect(retryAvailable(failed)).toBe(true);
+    expect(retryAvailable(complete)).toBe(false);
+    const completedId = complete.envelope.runId;
+    const receiptService = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle, descriptors });
+    const receipt = receiptService.ensureReceipt(completedId);
+    const readEvidence = () => ({
+      result: authority.runResults.get(completedId),
+      checkpoints: authority.runCheckpoints.listByItem(complete.envelope.workflow, complete.envelope.itemId, completedId),
+      receipt: authority.evidenceReceipts.findByRun(completedId),
+    });
+    const evidence = readEvidence();
+    assert.ok(evidence.result && evidence.checkpoints.length > 0 && evidence.receipt);
+    const target = action === "retry" ? failed : held;
+    const command = { commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator",
+      family: "run", type: action, source: "run-detail", target: { runId: target.envelope.runId, expectedVersion: target.version } };
+    expect(f.canonical.kernel.execute(command).state).toBe("applied");
+
+    if (action === "cancel") {
+      const { run: stopped } = await f.canonical.execute(f.run, signal);
+      expect(stopped?.lifecycle).toMatchObject({ state: "terminal", outcome: "cancelled" });
+      const settlement = authority.runResults.get(runId);
+      assert.ok(settlement);
+      expect(terminalEvidenceResult(settlement)).toMatchObject({ kind: "lifecycle-evidence", outcome: "cancelled" });
+      expect(people()).toHaveLength(2);
+      expect(searches).toEqual([completedName, failedName]);
+      assertUnpublished();
+    } else {
+      expect(f.canonical.kernel.execute(command).state).toBe("already-applied");
+      const replacement = people().filter(child => child.envelope.retryOf === failed.envelope.runId);
+      expect(replacement).toHaveLength(1);
+      expect(personName(replacement[0])).toBe(failedName);
+      failSearch = false;
+      const step = await f.canonical.step(f.run, signal);
+      expect(step.run.envelope.runId).toBe(replacement[0].envelope.runId);
+      expect(step.outcome.state).toBe("done");
+      assertUnpublished();
+      const { run: settled } = await f.canonical.execute(f.run, signal);
+      expect(settled?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+      const output = I9CheckStartResultSchema.parse(authority.runResults.get(runId)?.result.value);
+      expect(output.tracker.rows.map(row => row.ucpathEmplId)).toEqual(["10000001", "10000002"]);
+      expect(authority.workbooks.list().filter(workbook => workbook.libraryId.startsWith("workflow:"))
+        .map(workbook => workbook.libraryId)).toEqual([output.workbook.libraryId]);
+      const sheets = await readXlsxFile(readFileSync(trackerPath));
+      expect(sheets.find(sheet => sheet.sheet === "I-9 Check")?.data).toHaveLength(3);
+      expect(f.publishCalls).toHaveLength(1);
+      expect(f.projections).toHaveLength(1);
+      expect(searches).toEqual([completedName, failedName, failedName]);
+    }
+    expect(authority.runs.get(completedId)).toEqual(complete);
+    expect(readEvidence()).toEqual(evidence);
+    expect(receiptService.ensureReceipt(completedId)).toEqual(receipt);
   });
 });
 

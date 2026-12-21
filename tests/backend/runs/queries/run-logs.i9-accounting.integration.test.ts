@@ -13,12 +13,22 @@ import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-l
 const world = createI9CheckStartWorld();
 afterEach(world.cleanup);
 
-it("serves accounted partial results and authenticates both unnamed I-9 sections without displaying source values", async () => {
-  const fixture = await world.fixture({ singlePdf: true, missingRosterRow: true, extraPages: [
+it.each([
+  { title: "authenticates both unnamed I-9 sections", options: { missingRosterRow: true, extraPages: [
     { kind: "blank", eid: "10000001" },
     { kind: "i9-section1", eid: "10000001", unnamed: true },
     { kind: "i9-section2", eid: "10000001", unnamed: true },
-  ] });
+  ] }, outcome: "Verified", verified: "2", refused: "0", held: [
+    ...pageFields("5", "Unknown", "Outside the I-9 check"),
+    ...pageFields("6", "Section 1", "Unresolved identity"),
+    ...pageFields("7", "Section 2", "Unresolved identity"),
+    ...pageFields("3", "Section 1", "Missing roster row"),
+    ...pageFields("4", "Section 2", "Missing roster row"),
+  ] },
+  { title: "accounts for each refused member without held pages", options: { nameSearch: "none", personMatch: "none" },
+    outcome: "Refused (No UCPath match)", verified: "0", refused: "2", held: [] },
+] as const)("serves accounted partial results and $title without displaying source values", async ({ options, outcome, verified, refused, held }) => {
+  const fixture = await world.fixture({ singlePdf: true, ...options });
   const { database, clock, canonical, harness } = fixture;
   const files = bindFixtureLogFiles(database, harness.authority.profile);
   try {
@@ -45,18 +55,19 @@ it("serves accounted partial results and authenticates both unnamed I-9 sections
     const accounting = accountingRow(section.payload.rows);
     expect(accountingRow(whole.payload.rows)).toEqual(accounting);
     expect(fieldPairs(accounting)).toEqual([
-      ["I-9 batch accounting", "Partial"], ["Verified members", "2"], ["Refused members", "0"],
-      ...pageFields("5", "Unknown", "Outside the I-9 check"),
-      ...pageFields("6", "Section 1", "Unresolved identity"),
-      ...pageFields("7", "Section 2", "Unresolved identity"),
-      ...pageFields("3", "Section 1", "Missing roster row"),
-      ...pageFields("4", "Section 2", "Missing roster row"),
+      ["I-9 batch accounting", "Partial"], ["Verified members", verified], ["Refused members", refused],
+      ["Member 1", `${outcome} · Document 1, page 1 (Section 1) · Document 1, page 2 (Section 2)`],
+      ["Member 2", `${outcome} · Document 1, page 3 (Section 1) · Document 1, page 4 (Section 2)`],
+      ...held,
     ]);
     expect(accounting.points.every(point => point.values.every(value => value.classification === "safe-diagnostic"
       && value.state === "allowed" && value.transform === "allow" && value.rawValue === undefined))).toBe(true);
     expect(accounting.points.map(point => point.values.map(value => String(value.value))))
       .toEqual(fieldPairs(accounting).map(([, value]) => [value]));
-    expect(JSON.stringify(accounting)).not.toMatch(/Avery|Blair|1000000[12]|source-0\.pdf|recordId|rosterVersions|extractionId|reviewDigest/u);
+    expect(JSON.stringify(accounting)).not.toMatch(/Avery|Blair|1000000[12]|source-0\.pdf|recordId|rosterVersions|extractionId|reviewDigest|ucpathEmplId|candidateCount|employeeName/u);
+    for (const child of database.authority.runs.listChildren(runId)) {
+      expect(JSON.stringify(accounting)).not.toContain(child.envelope.runId);
+    }
 
     const unavailable = buildRunSection({ ...deps, canonical: { database, descriptors, reader: {
       list: (...args) => reader.list(...args),
@@ -64,7 +75,8 @@ it("serves accounted partial results and authenticates both unnamed I-9 sections
     } } }, runId, "logs");
     assert.ok(unavailable.section === "logs");
     expect(fieldPairs(accountingRow(unavailable.payload.rows))).toEqual(fieldPairs(accounting).map(([label, value]) =>
-      [label, label === "Section" ? "Unknown" : value]));
+      [label, label === "Section" ? "Unknown" : label?.startsWith("Member ")
+        ? `${outcome} · Source page unavailable · Source page unavailable` : value]));
     const snapshotFor = projection.runLogSnapshot.bind(projection);
     const observation = vi.spyOn(projection, "runLogSnapshot").mockImplementation(id => {
       const snapshot = snapshotFor(id);

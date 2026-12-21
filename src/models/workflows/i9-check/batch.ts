@@ -101,7 +101,7 @@ export const I9CheckStartResultSchema = I9CheckBatchRowsSchema.safeExtend({ work
 const accountedPerson = { eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1) };
 const I9CheckPersonAccountSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("verified"), ...accountedPerson, result: ReadRetentionRow.output }),
-  z.strictObject({ state: z.literal("refused"), ...accountedPerson, outcome: z.enum(["failed", "cancelled", "blocked", "ambiguous", "not-found"]), runId: RunIdSchema }),
+  z.strictObject({ state: z.literal("refused"), ...accountedPerson, outcome: z.enum(["failed", "cancelled", "blocked", "ambiguous", "not-found", "identity-conflict"]), runId: RunIdSchema }),
 ]);
 export const I9CheckAccountingSchema = z.strictObject({
   batchKey: FingerprintSchema, state: z.enum(["complete", "partial"]), personCount: z.number().int().nonnegative(),

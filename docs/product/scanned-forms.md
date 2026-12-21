@@ -24,11 +24,17 @@ time:
 - The ChatGPT connection is OAuth with PKCE and a loopback callback, owned by
   [`src/backend/accounts/`](../../src/backend/accounts). Tokens stay in the local credential store.
 - Emergency Contact can also run with reading turned off, and I type the records in Review.
-- In I-9 Check Logs, I can see the batch status, counts of verified and refused members, and
-  each held page's document number, page number, section, and reason. Section is Unknown when
+- In I-9 Check Logs, I can see the batch status, counts of verified and refused members, each
+  member's outcome and any refusal reason alongside authenticated document and page numbers, and
+  each held page's document number, page number, section, and reason. Member references are
+  unavailable when Relay cannot authenticate their source pages. Section is Unknown when
   Relay cannot authenticate the original reading. Relay runs a read-only person check for each
   approved person with the required sections, including a searchable approved Employee ID that is
   missing from the captured roster. That missing-roster case stays incomplete and does not publish.
-  A partial batch fails before the results workbook or tracker changes.
+- A failed UCPath lookup blocks the batch until I retry that person's check or stop the batch.
+  A lookup that completes without confirming the person is refused, and Logs show it. People whose
+  checks succeeded stay saved while I retry the failed one. Stop cancels the batch with no results
+  summary. Relay publishes nothing until every person is verified and every reviewed I-9 page is
+  resolved, so a partial batch fails before the results workbook or tracker changes.
 
 The [data intake reference](../reference/data-intake-and-edit-data.md) has the review contract.

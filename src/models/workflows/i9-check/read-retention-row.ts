@@ -11,6 +11,6 @@ export const ReadRetentionRow = defineTaskContract({
   output: z.strictObject({ identity: I9IdentitySchema, row: I9CheckRowSchema }),
   example: { identity: { status: "not-found", candidateCount: 0 }, row: {
     recordId: "record-1", employeeName: "Example, Person", ppsEid: "", ucpathEmplId: "", hireDate: "",
-    separationDate: "", foundInUcpath: "Not found in UCPath", action: "Shred", reviewerName: "Example Reviewer", notes: "",
+    separationDate: "", foundInUcpath: "Not found in UCPath", action: "", reviewerName: "Example Reviewer", notes: "No UCPath match; review manually.",
   } },
 });

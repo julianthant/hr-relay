@@ -26,6 +26,7 @@ type Observation = Extract<SpanEventWire, { t: "data.observed" }>;
 type Canonical = NonNullable<RunDetailQueryDeps["canonical"]>;
 type Accounting = ReturnType<typeof ReadI9CheckAccounting.output.parse>;
 type HeldPage = Accounting["heldPages"][number];
+type Member = Accounting["people"][number];
 type Document = ReturnType<typeof I9CheckStartCanonicalInput.parse>["documents"][number];
 type ApprovedSource = ReturnType<typeof requireCurrentOcrApproval>;
 
@@ -37,6 +38,10 @@ const holdLabels = {
   failed: "Page read failed", cancelled: "Page read cancelled", blocked: "Page read blocked",
   missing: "Page reading missing", ignored: "Outside the I-9 check",
 } as const;
+const refusalLabels = {
+  failed: "Check failed", cancelled: "Check cancelled", blocked: "Check blocked",
+  ambiguous: "Ambiguous UCPath match", "not-found": "No UCPath match", "identity-conflict": "Conflicting UCPath identity",
+} satisfies Record<Extract<Member, { state: "refused" }>["outcome"], string>;
 
 export function isI9AccountingObservation(entry: Extract<RunLogScanEntry, { kind: "observed" }>) {
   return !entry.historical && !entry.producer.presentationUnavailable
@@ -144,14 +149,37 @@ function displayAccounting(canonical: Canonical, run: RunRecord, event: Observat
   if (!input.success) return undefined;
   const output = readAccounting(canonical.database.authority, run, event, i9CheckStartMatchKey(input.data));
   if (output === undefined || hasUnverifiedMember(output)) return undefined;
-  const sources = output.heldPages.length === 0 ? new Map<string, ApprovedSource>() : approvedSources(canonical, run);
+  const sources = output.heldPages.length === 0 && output.people.length === 0
+    ? new Map<string, ApprovedSource>() : approvedSources(canonical, run);
   return { output, documents: input.data.documents, sources };
+}
+
+function documentIndex(source: HeldPage["source"], documents: readonly Document[]) {
+  return documents.findIndex(entry => entry.document.id === source.documentId
+    && entry.document.sha256 === source.documentSha256 && entry.readingId === source.readingId);
+}
+
+function memberPageReference(member: Member, source: Member["sources"][number], documents: readonly Document[],
+  sources: ReadonlyMap<string, ApprovedSource>) {
+  const index = documentIndex(source, documents), approved = sources.get(source.ocrRunId);
+  const section = sectionFor(source, approved);
+  const record = approved?.snapshot.records.find(entry => entry.recordId === source.recordId && entry.assertedEid === member.eid);
+  const original = approved?.revision.seed.review.records.find(entry => entry.recordId === source.recordId);
+  const belongs = record !== undefined && (record.provenance === undefined ? original?.sourcePage === source.sourcePage
+    : record.provenance.pages.some(page => page.sourcePage === source.sourcePage));
+  return index < 0 || section === "Unknown" || !belongs ? "Source page unavailable"
+    : `Document ${index + 1}, page ${source.sourcePage} (${section})`;
+}
+
+function memberFields(member: Member, index: number, documents: readonly Document[], sources: ReadonlyMap<string, ApprovedSource>) {
+  const outcome = member.state === "verified" ? "Verified" : `Refused (${refusalLabels[member.outcome]})`;
+  const references = member.sources.map(source => memberPageReference(member, source, documents, sources));
+  return display("i9MemberAccounting", `Member ${index + 1}`, [outcome, ...references].join(" · "));
 }
 
 function heldPageFields(page: HeldPage, documents: readonly Document[], sources: ReadonlyMap<string, ApprovedSource>) {
   const { source } = page;
-  const index = documents.findIndex(entry => entry.document.id === source.documentId
-    && entry.document.sha256 === source.documentSha256 && entry.readingId === source.readingId);
+  const index = documentIndex(source, documents);
   return [
     display("i9DocumentOrdinal", "Document", index < 0 ? "Unknown" : index + 1),
     display("i9PageOrdinal", "Page", source.sourcePage),
@@ -164,6 +192,7 @@ type DisplayFields = {
   i9Batch: "Complete" | "Partial" | "Unknown";
   i9VerifiedCount: number;
   i9RefusedCount: number;
+  i9MemberAccounting: string;
   i9DocumentOrdinal: number | "Unknown";
   i9PageOrdinal: number;
   i9Section: ReturnType<typeof sectionFor>;
@@ -185,6 +214,7 @@ export function i9AccountingLogFields(canonical: RunDetailQueryDeps["canonical"]
     display("i9Batch", "I-9 batch accounting", output.state === "partial" ? "Partial" : "Complete"),
     display("i9VerifiedCount", "Verified members", output.verifiedCount),
     display("i9RefusedCount", "Refused members", output.refusedCount),
+    ...output.people.map((member, index) => memberFields(member, index, documents, sources)),
     ...output.heldPages.flatMap(page => heldPageFields(page, documents, sources)),
   ];
 }

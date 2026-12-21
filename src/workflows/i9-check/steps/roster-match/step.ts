@@ -47,14 +47,15 @@ export const rosterMatch = Object.freeze({
     decisions: [
       { id: "retention-identity", label: "UCPath identity", reads: { nodeId: "retention-row", fieldPath: "identity.status" }, nodeIds: ["retention-row"], initial: "found", outcomes: [
         { value: "found", label: "One person found", then: "Uses the confirmed Employee ID and the available roster evidence." },
-        { value: "not-found", label: "Nobody found", then: "Records Not found in UCPath and recommends Shred; continues without changing a record." },
+        { value: "not-found", label: "Nobody found", then: "Records Not found in UCPath and leaves the action blank for manual review." },
         { value: "ambiguous", label: "Identity needs review", then: "Leaves the retention action undecided and records a note for manual review; continues." },
       ] },
       { id: "retention-action", label: "Retention action", reads: { nodeId: "retention-row", fieldPath: "row.action" }, nodeIds: ["retention-row"],
-        initial: { by: "retention-identity", values: { "not-found": "Shred", ambiguous: "" }, otherwise: "Keep" }, outcomes: [
+        initial: { by: "retention-identity", values: { "not-found": "", ambiguous: "" }, otherwise: "Keep" }, outcomes: [
         { value: "Keep", label: "Keep", then: "Records Keep and the future shred date; continues without changing any HR record.", when: [{ "retention-identity": ["found"] }] },
-        { value: "Shred", label: "Shred", then: "Records a Shred recommendation; continues without deleting a document.", when: [{ "retention-identity": ["found", "not-found"] }] },
-        { value: "", label: "Manual review", then: "Leaves the action blank and records why the identity or separation date needs manual review; continues.", when: [{ "retention-identity": ["found", "ambiguous"] }] },
+        { value: "Shred", label: "Shred", then: "Records a Shred recommendation; continues without deleting a document.", when: [{ "retention-identity": ["found"] }] },
+        { value: "", label: "Manual review", then: "Leaves the action blank and records why the identity or separation date needs manual review; continues.",
+          when: [{ "retention-identity": ["found", "ambiguous", "not-found"] }] },
       ] },
     ],
   } as const

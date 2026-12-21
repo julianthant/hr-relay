@@ -115,7 +115,7 @@ it("follows the person's identifier result through the conditional hire-date sea
   assert.deepEqual(blocks(spec, "person-lookup", "click").map(click => click.target), ["Search"]);
   const retention = blocks(spec, "roster-match", "decision");
   assert.deepEqual(retention.map(decision => [decision.id, decision.initial]), [["retention-identity", "found"],
-    ["retention-action", { by: "retention-identity", values: { "not-found": "Shred", ambiguous: "" }, otherwise: "Keep" }]]);
+    ["retention-action", { by: "retention-identity", values: { "not-found": "", ambiguous: "" }, otherwise: "Keep" }]]);
   for (const value of ["found", "not-found", "ambiguous"]) {
     const selected = walk(spec, {}, { "retention-identity": value });
     assert.equal(selected.values["retention-identity"], value);
@@ -166,9 +166,9 @@ it("only offers a reference review when a resolved field differs", async () => {
   assert.equal(mismatch.stop?.value, "cancelled");
 });
 
-it("defaults the retention recommendation to Shred for nobody found and manual review for an ambiguous identity", async () => {
+it("defaults the retention recommendation to manual review for nobody found or ambiguous identity", async () => {
   const spec = await review("i9-check");
-  for (const [identity, action, label] of [["found", "Keep", "Keep"], ["not-found", "Shred", "Shred"], ["ambiguous", "", "Manual review"]] as const) {
+  for (const [identity, action, label] of [["found", "Keep", "Keep"], ["not-found", "", "Manual review"], ["ambiguous", "", "Manual review"]] as const) {
     const selected = walk(spec, {}, { "retention-identity": identity });
     assert.equal(selected.values["retention-action"], action);
     const card = blocks(spec, "roster-match", "card")[0]; assert.ok(card);

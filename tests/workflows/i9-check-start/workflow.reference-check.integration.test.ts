@@ -223,7 +223,8 @@ describe("I-9 Check reference spreadsheet check", () => {
       const { identity, row } = ReadRetentionRow.output.parse(authority.runResults.get(child.envelope.runId)?.result.value);
       assert.deepEqual(identity, { status: "not-found", candidateCount: 0 });
       assert.equal(row.foundInUcpath, "Not found in UCPath");
-      assert.equal(row.action, "Shred");
+      assert.equal(row.action, "");
+      assert.equal(row.notes, "No UCPath match; review manually.");
       assert.equal(row.ucpathEmplId, "");
       return { runId: child.envelope.runId, recordId: row.recordId };
     });

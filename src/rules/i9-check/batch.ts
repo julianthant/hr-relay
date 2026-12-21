@@ -67,7 +67,7 @@ export function i9CheckPersonRequests({ request, people, reference, choice }: z.
     if (resolution.state === "ambiguous" && match === undefined) throw new Error("i9-check-reference-choice-invalid");
     if (match === undefined) {
       heldPages.push(...person.sources.map(source => ({ state: "unresolved-identity" as const, reason: "missing-roster-row" as const, source })));
-      if (!person.person.useMatch) return [];
+      if (!person.person.useMatch && person.person.hireDate === undefined) return [];
     }
     const row = match === undefined ? undefined : parseI9RetentionRosterRow(match.values, request.asOf);
     if (row !== undefined && row.eid !== person.eid) throw new Error("i9-check-reference-person-mismatch");
@@ -90,7 +90,10 @@ export function i9CheckPersonAccounting({ batchKey, prepared, outcomes }: z.outp
     if (identity.status !== "found") {
       return { state: "refused" as const, eid: person.eid, sources: person.sources, outcome: identity.status, runId: outcome.runId };
     }
-    if (identity.eid !== person.eid || row.ucpathEmplId !== person.eid || row.foundInUcpath !== "Yes") throw new Error("i9-check-child-result-mismatch");
+    if (row.ucpathEmplId !== identity.eid || row.foundInUcpath !== "Yes") throw new Error("i9-check-child-result-mismatch");
+    if (identity.eid !== person.eid) {
+      return { state: "refused" as const, eid: person.eid, sources: person.sources, outcome: "identity-conflict" as const, runId: outcome.runId };
+    }
     return { state: "verified" as const, eid: person.eid, sources: person.sources, result: outcome.output };
   });
   const verifiedCount = people.filter(person => person.state === "verified").length;

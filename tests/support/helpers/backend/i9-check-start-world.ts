@@ -48,7 +48,9 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import type { z } from "zod";
 
-type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean; missingRosterRow?: boolean; section2Only?: boolean;
+type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none";
+  singlePdf?: boolean; missingRosterRow?: boolean; section2Only?: boolean;
+  onNameSearch?: (name: string) => void;
   extraPages?: readonly I9FixturePage[];
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
@@ -69,6 +71,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
   ];
   const sessions = sessionFactoryHarness({ crm: () => healthyCrmDriver(), i9: () => createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: clock.now().toISOString() }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
     async searchPersonOrg(input) {
+      if (input.kind === "by-name") options.onNameSearch?.(input.name);
       const found = candidates.filter(candidate => input.kind === "by-name" ? candidate.name === input.name : candidate.emplId === input.emplId);
       if (input.kind !== "by-name" || options.nameSearch === undefined) return i9Search(found);
       return i9Search(options.nameSearch === "none" ? [] : found.flatMap(candidate => [
