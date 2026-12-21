@@ -24,5 +24,8 @@ time:
 - The ChatGPT connection is OAuth with PKCE and a loopback callback, owned by
   [`src/backend/accounts/`](../../src/backend/accounts). Tokens stay in the local credential store.
 - Emergency Contact can also run with reading turned off, and I type the records in Review.
+- I-9 Check keeps verified checks, refused checks, and unresolved or incomplete pages in Logs.
+  It checks only approved people with the required sections and a resolved roster row.
+  A partial batch fails before the results workbook or tracker changes.
 
 The [data intake reference](../reference/data-intake-and-edit-data.md) has the review contract.

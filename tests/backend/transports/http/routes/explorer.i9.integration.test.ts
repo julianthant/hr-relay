@@ -80,6 +80,8 @@ it("explains PDF record approval before any person check and previews publicatio
   ]);
   assert.ok(step(spec, "roster-reference").checks.some(line => /captured/u.test(line.text)));
   assert.deepEqual(blocks(spec, "roster-reference", "card")[0]?.rows.map(row => row.label), ["Reference spreadsheet", "Employee ID", "PPS ID", "Separation date"]);
+  assert.ok(step(spec, "retention").checks.some(line => /verified or refused/u.test(line.text)));
+  assert.ok(step(spec, "retention").checks.some(line => /partial batch stops before saving/u.test(line.text)));
   const refused = walk(spec, {}, { "document-review": "refused" });
   assert.equal(refused.stop?.then, "Stops before the roster or person checks; resolve the PDF review in Logs.");
   assert.deepEqual(refused.steps.map(entry => entry.id), ["documents"]);

@@ -215,7 +215,7 @@ export const PRODUCTION_PLANS: Readonly<Record<string, Readonly<{ asserted: read
   "work-study::transaction": { asserted: [], omitted: ["save-transaction", "transaction-plan"] },
   "i9-check-start::documents": { asserted: [], omitted: ["read-approved-records", "read-documents", "read-people"] },
   "i9-check-start::roster-reference": { asserted: [], omitted: ["read-reference", "read-reference-conflicts", "read-requests", "worksheet-row-choice"] },
-  "i9-check-start::retention": { asserted: [], omitted: ["check-people", "read-rows"] },
+  "i9-check-start::retention": { asserted: [], omitted: ["check-people", "read-accounting", "read-rows"] },
   "i9-check-start::publication": { asserted: [], omitted: [], manual: ["publish-results", "save-workbook"] },
   "emergency-contact::members": { asserted: [], omitted: ["members", "read-result"] },
   "emergency-contact-member::contact-plan": { asserted: ["map-contact"], omitted: ["contact-plan", "read-contacts"] },
@@ -250,7 +250,7 @@ export const PRODUCTION_WHOLE_DESCRIPTOR_PLANS: Readonly<Record<string, Readonly
   },
   [I9_CHECK_START_ID]: {
     asserted: [],
-    omitted: ["check-people", "publish-results", "read-approved-records", "read-documents", "read-people", "read-reference",
+    omitted: ["check-people", "publish-results", "read-accounting", "read-approved-records", "read-documents", "read-people", "read-reference",
       "read-reference-conflicts", "read-requests", "read-rows", "save-workbook", "worksheet-row-choice"],
   },
   [EC_ID]: { asserted: [], omitted: ["members", "read-result"] },

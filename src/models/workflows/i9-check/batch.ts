@@ -7,18 +7,29 @@ import { ReadRetentionRow } from "./read-retention-row.js";
 import { I9CheckPersonSchema } from "./input.js";
 import { I9_CHECK_REFERENCE, I9_CHECK_START_EXAMPLE } from "./start.js";
 import { CANONICAL_FIELDS } from "../../fields/registry.js";
+import { WorkbookIdSchema, WorkbookRevisionSchema } from "../../dashboard/workbooks.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 
 export const I9CheckSourceSchema = z.strictObject({
   documentId: ArtifactIdSchema, documentSha256: FingerprintSchema, ocrRunId: RunIdSchema,
-  snapshotId: CommandIdSchema, recordId: StableRecordIdSchema, sourcePage: z.number().int().positive(),
+  snapshotId: CommandIdSchema, recordId: StableRecordIdSchema.nullable(), sourcePage: z.number().int().positive(),
+  section: z.enum(["i9-section1", "i9-section2"]).nullable(),
 });
 export const I9CheckPersonSeedSchema = z.strictObject({
   eid: EidSchema, ocrRunId: RunIdSchema, recordId: z.string().min(1),
   person: I9CheckPersonSchema, sources: z.array(I9CheckSourceSchema).min(1),
 });
-export const I9CheckPeopleSchema = z.strictObject({ people: z.array(I9CheckPersonSeedSchema).min(1) })
-  .refine(value => new Set(value.people.map(person => person.eid)).size === value.people.length, "An approved person appears once per batch");
+const heldPage = z.strictObject({
+  state: z.enum(["unresolved-identity", "incomplete-section"]), source: I9CheckSourceSchema,
+});
+const uniqueSources = (sources: z.output<typeof I9CheckSourceSchema>[]) =>
+  new Set(sources.map(source => JSON.stringify([source.documentSha256, source.documentId, source.sourcePage, source.section]))).size === sources.length;
+export const I9CheckPeopleSchema = z.strictObject({
+  hasPeople: z.boolean(), people: z.array(I9CheckPersonSeedSchema), heldPages: z.array(heldPage),
+}).refine(value => value.hasPeople === (value.people.length > 0)
+  && new Set(value.people.map(person => person.eid)).size === value.people.length
+  && uniqueSources([...value.people.flatMap(person => person.sources), ...value.heldPages.map(page => page.source)]),
+"Each reviewed source page and approved person appears once per batch");
 const exampleEid = CANONICAL_FIELDS.eid.schema.parse(CANONICAL_FIELDS.eid.examples[0]);
 export const I9_CHECK_PERSON_EXAMPLE = I9CheckPersonSeedSchema.parse({
   eid: exampleEid, ocrRunId: "00000000-0000-4000-8000-000000000001", recordId: deriveStableUuid("i9-check-person", exampleEid),
@@ -26,7 +37,7 @@ export const I9_CHECK_PERSON_EXAMPLE = I9CheckPersonSeedSchema.parse({
   sources: [{ documentId: I9_CHECK_START_EXAMPLE.documents[0].document.id,
     documentSha256: I9_CHECK_START_EXAMPLE.documents[0].document.sha256,
     ocrRunId: "00000000-0000-4000-8000-000000000001", snapshotId: "00000000-0000-4000-8000-000000000002",
-    recordId: `${I9_CHECK_START_EXAMPLE.documents[0].document.sha256}#i9#1`, sourcePage: 1 }],
+    recordId: `${I9_CHECK_START_EXAMPLE.documents[0].document.sha256}#i9#1`, sourcePage: 1, section: "i9-section1" }],
 });
 export const I9_CHECK_REFERENCE_EXAMPLE = WorkbookReferenceReadSchema.shape.reference.parse({
   request: { typeId: "action-history", libraryId: "reference-library", sheetId: "history", expectedVersion: 1, keys: [I9_CHECK_PERSON_EXAMPLE.eid], fields: [...I9_CHECK_REFERENCE.fields] },
@@ -50,6 +61,7 @@ export const I9CheckBatchRowsSchema = z.strictObject({
   people: z.array(z.strictObject({ eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1), result: ReadRetentionRow.output })).min(1),
 }).refine(value => value.personCount === value.people.length && value.personCount === value.tracker.rows.length
   && new Set(value.people.map(person => person.eid)).size === value.personCount
+  && new Set(value.tracker.rows.map(row => row.recordId)).size === value.personCount
   && value.tracker.rows.every((row, index) => row.recordId === value.people[index]?.result.row.recordId),
 "Every approved person requires one matching result row");
 export const I9_CHECK_BATCH_ROWS_EXAMPLE = I9CheckBatchRowsSchema.parse({ batchKey: "a".repeat(64), personCount: 1,
@@ -58,3 +70,27 @@ export const I9_CHECK_BATCH_ROWS_EXAMPLE = I9CheckBatchRowsSchema.parse({ batchK
 });
 
 export const I9CheckStartResultSchema = I9CheckBatchRowsSchema.safeExtend({ workbook: WorkflowWorkbookResultSchema.options[0] });
+
+const accountedPerson = { eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1) };
+const I9CheckPersonAccountSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("verified"), ...accountedPerson, result: ReadRetentionRow.output }),
+  z.strictObject({ state: z.literal("refused"), ...accountedPerson, outcome: z.enum(["failed", "cancelled", "blocked", "ambiguous"]), runId: RunIdSchema }),
+]);
+export const I9CheckAccountingSchema = z.strictObject({
+  batchKey: FingerprintSchema, state: z.enum(["complete", "partial"]), personCount: z.number().int().nonnegative(),
+  verifiedCount: z.number().int().nonnegative(), refusedCount: z.number().int().nonnegative(),
+  people: z.array(I9CheckPersonAccountSchema), heldPages: z.array(heldPage),
+  rosterVersions: z.array(z.strictObject({ libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema, version: WorkbookRevisionSchema })),
+}).refine(value => value.personCount === value.people.length
+  && new Set(value.people.map(person => person.eid)).size === value.personCount
+  && value.verifiedCount === value.people.filter(person => person.state === "verified").length
+  && value.refusedCount === value.personCount - value.verifiedCount
+  && uniqueSources([...value.people.flatMap(person => person.sources), ...value.heldPages.map(page => page.source)])
+  && (value.personCount === 0 || value.rosterVersions.length > 0)
+  && value.state === (value.personCount > 0 && value.refusedCount === 0 && value.heldPages.length === 0 ? "complete" : "partial"),
+"Every approved person is accounted for once as verified or refused");
+export const I9_CHECK_ACCOUNTING_EXAMPLE = I9CheckAccountingSchema.parse({ batchKey: "a".repeat(64), state: "complete",
+  personCount: 1, verifiedCount: 1, refusedCount: 0, heldPages: [],
+  rosterVersions: [{ libraryId: "reference-library", sheetId: "history", version: 1 }],
+  people: [{ state: "verified", eid: I9_CHECK_PERSON_EXAMPLE.eid, sources: I9_CHECK_PERSON_EXAMPLE.sources, result: ReadRetentionRow.example }],
+});

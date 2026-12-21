@@ -19,6 +19,11 @@ it("compiles one PDF batch with admitted OCR and existing person children, one w
   expect(nodes.filter(node => node.kind === "task" && node.uses.id === "workbooks/read-result")).toHaveLength(1);
   expect(descriptor.artifactProjections).toEqual([{ id: "i9-check-tracker", source: { nodeId: "publish-results", fieldPath: "tracker" }, keyFields: ["batchKey"], sink: "xlsx-retention", blocking: true }]);
   expect(workflowTerminalResultExecution(descriptor).dependsOn).toEqual(["read-rows", "publish-results"]);
+  expect(nodes.find(node => node.id === "read-reference-conflicts")?.dependsOn).toEqual(["read-people", "read-reference"]);
+  expect(nodes.find(node => node.id === "read-accounting")).toMatchObject({ kind: "task", replay: "checkpoint",
+    uses: { id: "workflow:i9-check-start/read-accounting" }, dependsOn: ["read-requests", "check-people"] });
+  expect(nodes.find(node => node.id === "read-rows")?.dependsOn).toEqual(["read-requests", "check-people", "read-accounting"]);
+  expect(nodes.find(node => node.id === "save-workbook")?.dependsOn).toEqual(["read-rows"]);
   const documents = nodes.find(node => node.id === "read-documents");
   if (documents?.kind !== "child-run" || documents.cardinality !== "many") throw new Error("Missing PDF delegation");
   const first = i9ApprovedSource(1, [{ eid: "10000001", kind: "i9-section1" }]);

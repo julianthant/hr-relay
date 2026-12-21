@@ -118,6 +118,10 @@ export const RUNTIME_ERRORS = Object.freeze({
     "I-9 check details are missing or inconsistent.",
     EmptyParametersSchema,
   ),
+  I9_CHECK_PARTIAL_BATCH: catalogEntry(
+    "I-9 Check is incomplete. Open Logs to review held pages and person checks before starting another run.",
+    EmptyParametersSchema,
+  ),
   PERSON_LOOKUP_UCPATH_SEARCH_FAILED: catalogEntry(
     "UCPath search failed.",
     EmptyParametersSchema,

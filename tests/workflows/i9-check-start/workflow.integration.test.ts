@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import readXlsxFile from "read-excel-file/node";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createI9CheckStartWorld } from "../../support/helpers/backend/i9-check-start-world.js";
-import { I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
+import { I9CheckAccountingSchema, I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
+import { terminalEvidenceResult } from "../../../src/models/run/result-record.js";
 import { I9CheckRowSchema } from "../../../src/models/workflows/i9-check/check.js";
 import { I9CheckCanonicalInput } from "../../../src/models/workflows/i9-check/input.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
@@ -387,5 +388,48 @@ describe("I-9 Check Start omissions", () => {
       expect(logPlainText([line])).toContain(publication ? "Done outside Relay" : "Required evidence unavailable");
     };
     assertPublicationTimeline();
+  });
+});
+
+describe("a partial I-9 batch", () => {
+  const world = createI9CheckStartWorld();
+  afterAll(world.cleanup);
+
+  it.each([
+    { state: "unresolved-identity", missingRosterRow: true, section2Only: false, verifiedCount: 1 },
+    { state: "incomplete-section", missingRosterRow: false, section2Only: true, verifiedCount: 0 },
+  ])("retains $state pages on the failed run without publishing", async ({ state, missingRosterRow, section2Only, verifiedCount }) => {
+    const f = await world.fixture({ singlePdf: true, missingRosterRow, section2Only });
+    const { authority } = f.database, runId = f.run.envelope.runId, signal = new AbortController().signal;
+    await f.canonical.execute(f.run, signal);
+    f.approveNext();
+    const { run, outcomes } = await f.canonical.execute(f.run, signal);
+    expect(run?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+    const failures = outcomes.flatMap(outcome => {
+      if (outcome.state !== "failed") return [];
+      const failure = authority.failures.get(outcome.failureId);
+      return [{ parent: failure?.runId === runId, nodeId: failure?.nodeId, taskId: failure?.taskId, code: failure?.code }];
+    });
+    expect(failures).toContainEqual(expect.objectContaining({ parent: true, nodeId: "read-rows", code: "I9_CHECK_PARTIAL_BATCH" }));
+    const checkpoint = authority.runCheckpoints.listByItem(f.root.descriptor.id, f.run.envelope.itemId)
+      .find(row => row.runId === runId && row.nodeId === "read-accounting");
+    assert.ok(checkpoint && checkpoint.assertion === undefined && checkpoint.contractFingerprint === f.root.descriptor.contractFingerprint,
+      "Expected the parent accounting task checkpoint for the registered workflow graph");
+    const accounting = I9CheckAccountingSchema.parse(checkpoint.output.value);
+    expect(accounting).toMatchObject({ state: "partial", verifiedCount, refusedCount: 0 });
+    expect(accounting.heldPages).toHaveLength(2);
+    expect(accounting.heldPages.map(page => page.state)).toEqual([state, state]);
+    if (section2Only) expect(accounting.heldPages.map(({ source }) => [source.sourcePage, source.section]))
+      .toEqual([[1, "i9-section2"], [2, "i9-section2"]]);
+    expect(accounting.rosterVersions).toEqual(section2Only ? [] : [{ libraryId: f.referenceId, sheetId: "history", version: f.referenceVersion }]);
+    const people = authority.runs.listChildren(runId).filter(child => child.envelope.workflow === "i9-check");
+    expect(people).toHaveLength(verifiedCount);
+    expect(people.every(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done")).toBe(true);
+    expect(f.publishCalls).toEqual([]);
+    expect(f.projections).toEqual([]);
+    expect(authority.writeIntents.listByRun(runId)).toEqual([]);
+    const evidence = authority.runResults.get(runId);
+    assert.ok(evidence);
+    expect(terminalEvidenceResult(evidence)).toMatchObject({ kind: "failed-evidence" });
   });
 });

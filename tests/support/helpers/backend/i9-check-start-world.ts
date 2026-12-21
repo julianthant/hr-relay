@@ -48,7 +48,7 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import type { z } from "zod";
 
-type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
+type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean; missingRosterRow?: boolean; section2Only?: boolean;
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
 async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
@@ -108,7 +108,7 @@ function createRoster({ database, clock, candidates }: OpenI9, options: StartOpt
     })] });
   const saved = library.create({ name: "Action History", themes: [], hasFormulas: false, sheets: options.multiSheet !== undefined
     ? [rosterSheet("history", "Action History", options.multiSheet === "two-conflicts" ? [0, 1] : [0]), rosterSheet("archive", "Archive", [0, 1])]
-    : [rosterSheet("history", "Action History", [0, 1])] });
+    : [rosterSheet("history", "Action History", options.missingRosterRow === true ? [0] : [0, 1])] });
   database.authority.workbooks.putType({ id: I9_CHECK_REFERENCE.typeId, name: "Action History", keyFieldId: "eid", fields: columns, defaultWorkbookId: null });
   library.operatorOperation(saved.libraryId, "reference-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null } });
   const referenceVersion = library.read(saved.libraryId).version;
@@ -166,7 +166,8 @@ async function startI9({ database, clock, artifacts, artifactReader, admission, 
     { eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section2", hireDate: "06/01/2020" },
   ]);
   const documents = [], pagesByDocument = new Map<string, readonly I9FixturePage[]>();
-  const packets = options.singlePdf === true ? [pagesByPerson.flat()] : pagesByPerson;
+  const selectedPages = options.section2Only === true ? pagesByPerson.map(pages => pages.slice(1)) : pagesByPerson;
+  const packets = options.singlePdf === true ? [selectedPages.flat()] : selectedPages;
   for (const [index, facts] of packets.entries()) {
     const upload = await sources.upload({ actorId: "local-operator", fileName: `source-${index}.pdf`, mediaType: "application/pdf",
       bytes: new TextEncoder().encode(`%PDF-1.7\nSynthetic I-9 ${index}\n%%EOF`) });

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { i9CheckApprovedPeople, i9CheckPersonRequests, i9CheckBatchRows } from "../../../src/rules/i9-check/batch.js";
+import { i9CheckApprovedPeople, i9CheckPersonRequests, i9CheckBatchRows, i9CheckPersonAccounting } from "../../../src/rules/i9-check/batch.js";
+import { I9CheckAccountingSchema } from "../../../src/models/workflows/i9-check/batch.js";
 import { I9CheckStartInput, i9CheckStartMatchKey, I9_CHECK_REFERENCE } from "../../../src/models/workflows/i9-check/start.js";
 import { ReadI9CheckRows } from "../../../src/models/workflows/i9-check-start/read-rows.js";
 import { WorkbookReferenceReadSchema } from "../../../src/models/processing/workbooks/read-reference.js";
@@ -19,7 +20,10 @@ function retainedRead<T>(reference: T) {
 }
 function fixture() {
   const first = i9ApprovedSource(1, [{ eid: "10000001", kind: "i9-section1", dob: "01/15/2000" }, { eid: "10000001", kind: "i9-section2", hireDate: "06/01/2020" }]);
-  const second = i9ApprovedSource(2, [{ eid: "10000002", firstName: "Blair", kind: "i9-section2", hireDate: "06/01/2020" }]);
+  const second = i9ApprovedSource(2, [
+    { eid: "10000002", firstName: "Blair", kind: "i9-section1" },
+    { eid: "10000002", firstName: "Blair", kind: "i9-section2", hireDate: "06/01/2020" },
+  ]);
   const request = I9CheckStartInput.parse({ documents: [first.requestDocument, second.requestDocument], asOf: "2026-11-01", reviewerName: "Example Reviewer" });
   const selection = { state: "ready" as const, sources: [first.source, second.source] };
   return { request, selection, people: i9CheckApprovedPeople({ request, selection }) };
@@ -72,10 +76,10 @@ it("groups sections from multiple PDFs into one person each while retaining sour
     { eid: "10000001", ppsEid: "000012345", separationDate: "2024-01-01", action: "TER" },
     { eid: "10000002", ppsEid: "000012345", separationDate: "2024-01-01", action: "TER" },
   ]);
-  expect(prepared.reference.snapshot).toMatchObject({ version: 8 });
-  expect(prepared.reference.snapshot.rows[0].matches[0]).toMatchObject({ sheetId: "history", rowId: "history-10000001" });
+  expect(prepared.reference?.snapshot).toMatchObject({ version: 8 });
+  expect(prepared.reference?.snapshot.rows[0].matches[0]).toMatchObject({ sheetId: "history", rowId: "history-10000001" });
 });
-it("merges the same approved person across PDFs and refuses contradictory identifiers or incomplete source accounting", () => {
+it("merges matching approved sections across PDFs and refuses contradictory person facts or source membership", () => {
   const f = fixture(), first = f.selection.sources[0];
   const other = i9ApprovedSource(3, [{ eid: "10000001", kind: "i9-section2", hireDate: "06/01/2020" }]);
   const request = I9CheckStartInput.parse({ ...f.request, documents: [f.request.documents[0], other.requestDocument] });
@@ -86,11 +90,57 @@ it("merges the same approved person across PDFs and refuses contradictory identi
   const contradicts = i9ApprovedSource(4, [{ eid: "10000001", kind: "i9-section1", dob: "01/15/2001" }]);
   expect(() => i9CheckApprovedPeople({ request: { ...request, documents: [request.documents[0], contradicts.requestDocument] },
     selection: { state: "ready", sources: [first, contradicts.source] } })).toThrow("i9-check-contradictory-person-fields");
-  const partial = i9ApprovedSource(5, [{ eid: "10000001", kind: "i9-section1" }, { eid: "10000001", kind: "i9-section2", failed: true }]);
-  expect(() => i9CheckApprovedPeople({ request: { ...request, documents: [partial.requestDocument] }, selection: { state: "ready", sources: [partial.source] } })).toThrow("i9-check-incomplete-source-accounting");
   expect(() => i9CheckApprovedPeople({ request, selection: { state: "ready", sources: [first, first] } })).toThrow();
   expect(() => i9CheckApprovedPeople({ request, selection: { state: "refused", code: "OCR_REVIEW_REFUSED" } })).toThrow();
 });
+it("retains unapproved and incomplete pages individually without using names as identities", () => {
+  const f = fixture();
+  const extra = i9ApprovedSource(3, [
+    { eid: "10000003", kind: "i9-section2", hireDate: "06/01/2020" },
+    { eid: "10000003", kind: "i9-section1" },
+    { eid: "10000003", kind: "i9-section1", failed: true },
+  ]);
+  const [selected] = extra.source.snapshot.records;
+  const snapshot = OcrApprovedSnapshotSchema.parse({ ...extra.source.snapshot, selectedRecordIds: [selected.recordId], records: [selected] });
+  const request = { ...f.request, documents: [...f.request.documents, extra.requestDocument] };
+  const people = i9CheckApprovedPeople({ request, selection: { state: "ready", sources: [...f.selection.sources, { ...extra.source, snapshot }] } });
+  expect(people.people.map(person => person.eid)).toEqual(["10000001", "10000002"]);
+  expect(people.heldPages.map(({ state, source }) => [state, source.sourcePage, source.section])).toEqual([
+    ["unresolved-identity", 2, "i9-section1"], ["incomplete-section", 3, null], ["incomplete-section", 1, "i9-section2"],
+  ]);
+  for (const { source } of people.heldPages) expect(source).toMatchObject({
+    documentId: extra.requestDocument.document.id, documentSha256: extra.requestDocument.document.sha256, snapshotId: snapshot.snapshotId,
+  });
+  const input = settledBatch();
+  const prepared = i9CheckPersonRequests({ request, people, reference: retainedRead(reference(f)) });
+  const partial = ReadI9CheckRows.input.parse({ ...input, prepared });
+  expect(i9CheckPersonAccounting(partial)).toMatchObject({ state: "partial", verifiedCount: 2, refusedCount: 0,
+    heldPages: people.heldPages, rosterVersions: [{ libraryId: "action-history", sheetId: "history", version: 8 }] });
+  expect(() => i9CheckBatchRows(partial)).toThrow("i9-check-person-checks-incomplete");
+});
+
+it("retains a batch with only held pages without a roster read or person outcome", () => {
+  const partial = i9ApprovedSource(5, [{ eid: "10000001", kind: "i9-section2", hireDate: "06/01/2020" }]);
+  const request = I9CheckStartInput.parse({ documents: [partial.requestDocument], asOf: "2026-11-01", reviewerName: "Example Reviewer" });
+  const people = i9CheckApprovedPeople({ request, selection: { state: "ready", sources: [partial.source] } });
+  const prepared = i9CheckPersonRequests({ request, people, reference: undefined });
+  expect(prepared.children).toEqual([]);
+  const input = ReadI9CheckRows.input.parse({ batchKey: i9CheckStartMatchKey(request), prepared, outcomes: [] });
+  expect(i9CheckPersonAccounting(input)).toMatchObject({ state: "partial", personCount: 0, rosterVersions: [],
+    heldPages: [{ state: "incomplete-section", source: { sourcePage: 1, section: "i9-section2" } }] });
+  expect(() => i9CheckBatchRows(input)).toThrow("i9-check-person-checks-incomplete");
+});
+
+it("withholds an approved identity missing from the captured roster and retains both source sections", () => {
+  const f = fixture(), facts = reference(f);
+  const missing = { ...facts, snapshot: { ...facts.snapshot, rows: [
+    { key: facts.snapshot.rows[0].key, state: "missing" as const, matches: [] }, facts.snapshot.rows[1],
+  ] } };
+  const prepared = i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead(missing) });
+  expect(prepared.children.map(child => child.roster.rows[0]?.eid)).toEqual(["10000002"]);
+  expect(prepared.heldPages).toEqual(f.people.people[0].sources.map(source => ({ state: "unresolved-identity", source })));
+});
+
 it("rejects roster membership, malformed dates and missing fields rather than inventing retention facts", () => {
   const f = fixture(), facts = reference(f);
   expect(() => i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead({ ...facts, snapshot: { ...facts.snapshot, rows: facts.snapshot.rows.toReversed() } }) })).toThrow("reference must retain exact keys, fields and row membership");
@@ -110,13 +160,16 @@ it("accepts exact numeric spreadsheet IDs while preserving text IDs and refusing
     .children.map(child => child.roster.rows[0].ppsEid)).toEqual(["12345", "12345"]);
   expect(() => i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead(numeric(12345.5)) })).toThrow();
 });
-it("accounts for every person child and refuses failed, foreign, reordered or mismatched employee outcomes", () => {
+function settledBatch() {
   const f = fixture(), prepared = i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead(reference(f)) });
   const outcomes = prepared.children.map((child, index) => ({ state: "done", itemId: deriveItemId("i9-check", i9CheckMatchKey(child)),
     runId: `00000000-0000-4000-8000-${String(index + 900).padStart(12, "0")}`,
     output: i9RetentionRow({ input: child, initial: { status: "found", eid: prepared.people[index].eid, name: child.person.name } }),
   }));
-  const input = ReadI9CheckRows.input.parse({ batchKey: i9CheckStartMatchKey(f.request), prepared, outcomes });
+  return ReadI9CheckRows.input.parse({ batchKey: i9CheckStartMatchKey(f.request), prepared, outcomes });
+}
+it("accounts for every person child and refuses failed, foreign, reordered or mismatched employee outcomes", () => {
+  const input = settledBatch(), { prepared } = input;
   const rows = i9CheckBatchRows(input);
   expect(rows.personCount).toBe(2);
   expect(rows.tracker.rows.map(row => row.action)).toEqual(["Keep", "Keep"]);
@@ -125,7 +178,9 @@ it("accounts for every person child and refuses failed, foreign, reordered or mi
   expect(() => i9CheckBatchRows({ ...input, outcomes: input.outcomes.toReversed() })).toThrow("i9-check-child-result-mismatch");
   const failed = ReadI9CheckRows.input.parse({ ...input, outcomes: [{ state: "failed", itemId: input.outcomes[0].itemId, runId: input.outcomes[0].runId,
     failureId: "00000000-0000-4000-8000-000000000999" }, input.outcomes[1]] });
-  expect(() => i9CheckBatchRows(failed)).toThrow("i9-check-child-result-mismatch");
+  expect(() => i9CheckBatchRows(failed)).toThrow("i9-check-person-checks-incomplete");
+  expect(() => i9CheckBatchRows(ReadI9CheckRows.input.parse({ ...failed, outcomes: [{ ...failed.outcomes[0], itemId: input.outcomes[1].itemId }, input.outcomes[1]] })))
+    .toThrow("i9-check-child-result-mismatch");
   const first = input.outcomes[0];
   if (first.state !== "done") throw new Error("Missing completed fixture child");
   for (const altered of [
@@ -137,4 +192,49 @@ it("accounts for every person child and refuses failed, foreign, reordered or mi
   const notFound = i9CheckBatchRows(ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, output: absent }, input.outcomes[1]] }));
   expect(notFound.personCount).toBe(2);
   expect(notFound.tracker.rows[0]).toMatchObject({ foundInUcpath: "Not found in UCPath", action: "Shred" });
+});
+function settledPair() {
+  const input = settledBatch(), [first, second] = input.outcomes;
+  if (first?.state !== "done" || second?.state !== "done") throw new Error("Missing completed fixture children");
+  return { input, first, second };
+}
+it.each([
+  { state: "failed", failureId: "00000000-0000-4000-8000-000000000999" },
+  { state: "cancelled", reason: "operator cancelled", cancelledBy: "operator" },
+  { state: "blocked", failureId: "00000000-0000-4000-8000-000000000998", reason: "child-failed" },
+])("accounts for a $state person check as refused, keeps the verified sibling intact and refuses the results batch", refusal => {
+  const { input, first, second } = settledPair(), complete = i9CheckPersonAccounting(input);
+  const partial = ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...refusal, itemId: first.itemId, runId: first.runId }, second] });
+  const accounting = i9CheckPersonAccounting(partial);
+  expect(accounting).toMatchObject({ state: "partial", personCount: 2, verifiedCount: 1, refusedCount: 1 });
+  expect(accounting.people[0]).toEqual({ state: "refused", eid: input.prepared.people[0].eid, sources: input.prepared.people[0].sources,
+    outcome: refusal.state, runId: first.runId });
+  expect(accounting.people[1]).toEqual({ state: "verified", eid: input.prepared.people[1].eid, sources: input.prepared.people[1].sources, result: second.output });
+  expect(accounting.people[1]).toEqual(complete.people[1]);
+  expect(() => i9CheckBatchRows(partial)).toThrow("i9-check-person-checks-incomplete");
+});
+it("refuses an ambiguous completed lookup without retaining a retention result", () => {
+  const { input, first, second } = settledPair();
+  const output = i9RetentionRow({ input: input.prepared.children[0],
+    initial: { status: "ambiguous", candidateCount: 2, candidateEids: input.prepared.people.map(person => person.eid), reason: "multiple-matches" },
+    candidates: [] });
+  const partial = ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, output }, second] });
+  const accounting = i9CheckPersonAccounting(partial);
+  expect(accounting.people[0]).toEqual({ state: "refused", eid: "10000001", sources: input.prepared.people[0].sources,
+    outcome: "ambiguous", runId: first.runId });
+  expect(accounting.people[1]).toMatchObject({ state: "verified", result: second.output });
+  expect(() => i9CheckBatchRows(partial)).toThrow("i9-check-person-checks-incomplete");
+});
+
+it("accounts for a complete batch after a retried person check and refuses foreign or miscounted accounting", () => {
+  const { input, first, second } = settledPair(), complete = i9CheckPersonAccounting(input);
+  expect(complete).toMatchObject({ state: "complete", personCount: 2, verifiedCount: 2, refusedCount: 0 });
+  expect(complete.people.map(person => person.state)).toEqual(["verified", "verified"]);
+  const retried = ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, runId: "00000000-0000-4000-8000-000000000903" }, second] });
+  expect(i9CheckPersonAccounting(retried)).toEqual(complete);
+  expect(i9CheckBatchRows(retried).tracker.rows).toHaveLength(2);
+  expect(() => i9CheckPersonAccounting({ ...input, outcomes: [second, second] })).toThrow("i9-check-child-result-mismatch");
+  expect(() => I9CheckAccountingSchema.parse({ ...complete, people: [complete.people[0], complete.people[0]] })).toThrow();
+  expect(() => I9CheckAccountingSchema.parse({ ...complete, state: "partial" })).toThrow();
+  expect(() => I9CheckAccountingSchema.parse({ ...complete, verifiedCount: 1, refusedCount: 1 })).toThrow();
 });

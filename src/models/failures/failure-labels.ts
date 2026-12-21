@@ -51,6 +51,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   EMPTY_DOCUMENT: "PDF has no pages",
   FILING_NOT_CURRENT: "Filing not current",
   I9_CHECK_DATA_INVALID: "I-9 evidence invalid",
+  I9_CHECK_PARTIAL_BATCH: "I-9 check incomplete",
   I9_LOOKUP_AMBIGUOUS: "No single I-9 profile",
   I9_LOOKUP_FAILED: "I-9 record not read",
   I9_WRITE_REFUSED: "I-9 save not proved",

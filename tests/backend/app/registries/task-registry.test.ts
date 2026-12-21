@@ -99,6 +99,7 @@ describe("Person Lookup task implementations", () => {
         "workflow:emergency-contact-member/read-approved-contact",
         "workflow:emergency-contact-member/read-contact-plan",
         "workflow:emergency-contact/read-result",
+        "workflow:i9-check-start/read-accounting",
         "workflow:i9-check-start/read-people",
         "workflow:i9-check-start/read-publication",
         "workflow:i9-check-start/read-reference-conflicts",
