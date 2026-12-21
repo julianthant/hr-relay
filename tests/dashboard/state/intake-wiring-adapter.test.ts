@@ -342,8 +342,7 @@ it.each([["failed", true], ["failed", false], ["wrong session", true], ["wrong s
   await act(async () => model.issue(model.session ?? checked, command, "held"));
   assertReopenRequests(race, race.expectedReads);
 });
-
-it.each([false, true])("keeps editing held when the day scope changes during the reopen and Check (pending read: %s)", async holdDayRead => {
+async function assertEditingHeldAfterDayChange(holdDayRead: boolean) {
   const { client, command, checked, reopened, reads, expectedReads, posts, settleCheck, settleReopen } = await reopenDuringCheck(false, holdDayRead);
   await mount(client, checked.intakeSessionId, 1);
   if (!holdDayRead) await settleReopen();
@@ -357,8 +356,9 @@ it.each([false, true])("keeps editing held when the day scope changes during the
   assert.equal(model.busy, true);
   assert.deepEqual(reads, [...expectedReads, expectedReads.at(-1)]);
   assert.deepEqual({ postCount: posts.length, applied }, { postCount: 1, applied: [] });
-});
-
+}
+it("keeps editing held when the day scope changes during the reopen and Check", () => assertEditingHeldAfterDayChange(false));
+it("keeps editing held after the pending new-day read resolves during Check recovery", () => assertEditingHeldAfterDayChange(true));
 it("uses real intake mapping validation, keeps excluded rows and admits only the exact reviewed enqueue", async () => {
   const authority = await createIntakeAuthority(); authorities.push(authority);
   const uploaded = await authority.intake.upload({ workflow: INTAKE_FIXTURE_WORKFLOW_ID, fileName: "synthetic.csv", mediaType: "text/csv",
