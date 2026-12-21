@@ -8,6 +8,7 @@ import { DashboardClientProvider } from "../../../src/dashboard/state/client-con
 import { useIntakeWiringAdapter } from "../../../src/dashboard/state/intake-wiring-adapter.js";
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
 import { createIntakeAuthority } from "../../support/fixtures/dashboard/fixture-intake-authority.js";
+import { FIXTURE_INTAKE_MAPPING } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { IntakeSessionWireSchema } from "../../../src/models/intake/wire.js";
 import { CommandResultSchema, IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 
@@ -139,4 +140,80 @@ it("keeps the retained revision when a checked read disagrees and recovers on a 
   assert.deepEqual(model.session, fixture.latest);
   assert.deepEqual(applied, []);
   assert.equal(fixture.posts(), 1);
+});
+
+it("keeps editing locked when Retry repeats a revision contradicting a receipt-verified correction", async () => {
+  const before = FIXTURE_INTAKE_MAPPING;
+  const correction = { sourceRow: 2, field: "emplId", correctedValue: "10456712" };
+  const command = { type: "correct-intake-row", payload: correction } as const;
+  const correctedAt = "2026-08-03T17:10:00.000Z";
+  const checked = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 1,
+    updatedAt: correctedAt, corrections: [{ ...correction, correctedAt }] });
+  const contradictory = IntakeSessionWireSchema.parse({ ...checked, corrections: before.corrections });
+  let served = before;
+  const posts: ReturnType<typeof IntakeCommandRequestSchema.parse>[] = [];
+  const reads: string[] = [];
+  const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
+  const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {
+    if (init?.method === "POST") {
+      assert.ok(typeof init.body === "string");
+      posts.push(IntakeCommandRequestSchema.parse(JSON.parse(init.body)));
+      throw new Error("Synthetic lost correction reply");
+    }
+    reads.push(url);
+    if (url === sessionUrl) return Response.json(served);
+    const [request] = posts;
+    assert.ok(request);
+    assert.equal(url, `${sessionUrl}/commands/${request.commandId}`);
+    return Response.json({ state: "recorded", request, appliedVersion: checked.expectedVersion,
+      result: { state: "applied", commandId: request.commandId, affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] } });
+  } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const render = (visible: boolean) => act(async () => root?.render(createElement(DashboardClientProvider, { client,
+    children: createElement(FixtureCommandBinding, { actorId: "local-operator",
+      children: visible ? createElement(Harness, { client, sessionId: before.intakeSessionId }) : null }) })));
+  await render(true);
+  const initial = model.session;
+  assert.ok(initial);
+  await act(async () => model.issue(initial, command, "fix"));
+  assert.ok(model.recovery);
+  const [request] = posts;
+  assert.ok(request?.type === "correct-intake-row");
+  assert.deepEqual(request.target, { intakeSessionId: before.intakeSessionId, expectedVersion: before.expectedVersion });
+  assert.deepEqual(request.payload, correction);
+  await render(false);
+  served = contradictory;
+  await render(true);
+  assert.deepEqual(model.session, contradictory);
+  assert.equal(model.busy, true);
+
+  served = checked;
+  const recovery = model.recovery;
+  assert.ok(recovery);
+  await act(async () => recovery.retry());
+  assert.equal(model.recovery, null);
+  assert.equal(model.resource.state, "failed");
+  assert.equal(model.busy, true);
+
+  served = contradictory;
+  await act(async () => model.reload());
+  assert.deepEqual(reads, [sessionUrl, sessionUrl, `${sessionUrl}/commands/${request.commandId}`, sessionUrl, sessionUrl]);
+  assert.equal(model.resource.state, "failed");
+  assert.equal(model.busy, true);
+  assert.equal(model.canDraftCorrection, false);
+  assert.deepEqual(model.session, checked);
+  const retained = model.session;
+  assert.ok(retained);
+  await act(async () => model.issue(retained, { type: "validate-intake" }, "held"));
+  assert.equal(posts.length, 1);
+
+  served = checked;
+  await act(async () => model.reload());
+  assert.equal(model.resource.state, "loaded");
+  assert.equal(model.busy, false);
+  assert.deepEqual(model.session, checked);
+  assert.deepEqual(reads, [sessionUrl, sessionUrl, `${sessionUrl}/commands/${request.commandId}`, sessionUrl, sessionUrl, sessionUrl]);
+  assert.equal(posts.length, 1);
 });

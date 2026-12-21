@@ -360,7 +360,6 @@ it("returns focus to Mapping when Check reads an older validation snapshot after
   const sourceState = () => h.host.querySelector('section[aria-label="Source file"] [data-slot="badge"]')?.textContent;
   assert.equal(sourceState(), "mapping");
   assert.equal(h.button("Validate").disabled, true);
-
   const check = h.button("Check what happened");
   assert.equal(check.disabled, false);
   await flush(() => check.focus());
@@ -373,6 +372,7 @@ it("returns focus to Mapping when Check reads an older validation snapshot after
   assert.equal(sourceState(), "mapping");
   assert.equal(h.button("Validate").disabled, false);
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Re-validate/u);
+  assert.match(h.host.querySelector('[data-intake-status] > [role="status"]')?.textContent ?? "", /Earlier update confirmed/u);
   assert.equal(mapping.getAttribute("aria-selected"), "true");
   assert.ok(h.host.querySelector('[role="tab"][aria-selected="true"]') === mapping);
   assert.ok(document.activeElement === mapping);

@@ -11,11 +11,11 @@ import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useDashboardCommandBinding } from "../../state/client-context-model.js";
 import { verifyIntakeCommand } from "./intake-command-effects.js";
 import {
-  earlierIntakeConfirmation, intakeBasis, keepIntakeConfirmation, matchesIntakeView, observeIntakeReceipt, observeIntakeSettlement, openIntakeAttempt,
+  intakeBasis, intakeConfirmationEvidence, keepIntakeConfirmation, matchesIntakeView, observeIntakeReceipt, observeIntakeSettlement, openIntakeAttempt,
   rememberIntakeBasis, retainedIntake, takeIntakeConfirmation, type IntakeAttemptEvidence, type IntakeAttemptView, type IntakeConfirmation, type IntakeReceipt,
 } from "./intake-receipt.js";
 import { intakeCommandProblem, type CommandProblem } from "./intake-model.js";
-export { verifyIntakeCommand, matchesIntakeView, type IntakeConfirmation };
+export { verifyIntakeCommand, matchesIntakeView, takeIntakeConfirmation, type IntakeConfirmation };
 export type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;
 type IntakeCommandFor<Request extends IntakeCommandInput> = Request extends IntakeCommandInput
@@ -47,7 +47,7 @@ function publishOutcome(
   { live, adopt, setProblem, setConfirmation }: CommandContext,
   request: IntakeRequest | undefined,
   outcome: CommandOutcome,
-  settlement: Readonly<{ keepRead: boolean; receipt?: IntakeReceipt | undefined; confirmation?: IntakeConfirmation | null }>,
+  settlement: Readonly<{ keepRead: boolean; receipt?: IntakeReceipt | undefined }>,
 ): void {
   if (!live()) return;
   if (outcome.kind === "confirmed") {
@@ -56,7 +56,7 @@ function publishOutcome(
     const session = IntakeSessionWireSchema.parse(readback.session);
     const version = settlement.receipt?.appliedVersion ?? settlement.receipt?.noOpVersion ?? session.expectedVersion;
     adopt(session, request, { keepRead: settlement.keepRead, version });
-    if (!settlement.keepRead) setConfirmation(settlement.confirmation ?? null);
+    if (!settlement.keepRead) setConfirmation(null);
     setProblem(null);
     return;
   }
@@ -91,12 +91,12 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
       return verifyIntakeCommand(view.client, { ...basis, receipt }, sent, reply);
     },
     publish: (outcome: CommandOutcome) => {
-      const confirmation = outcome.kind === "confirmed" ? earlierIntakeConfirmation(outcome.readback) : null;
-      if (confirmation !== null && (recover || !live())) keepIntakeConfirmation(executor, scope, request, confirmation);
+      const confirmation = outcome.kind === "confirmed" ? intakeConfirmationEvidence(outcome.readback, receipt) : null;
+      if (confirmation !== null) keepIntakeConfirmation(executor, scope, request, confirmation);
       if (!live()) return;
       if (recover && !canPublishCheck(ctx, outcome)) return;
       binding.feedback(outcome);
-      publishOutcome(ctx, request, outcome, { keepRead: recover, receipt, confirmation });
+      publishOutcome(ctx, request, outcome, { keepRead: recover, receipt });
     },
   };
   const observe = observeIntakeReceipt(view.client, request, found => { receipt = found; });
@@ -189,9 +189,9 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   const recovery = retained === undefined ? null : { waiting: retained.state === "pending", retry: () => retryIntake(ctx, retained.request.commandId) };
   const clearConfirmation = useCallback(() => setPublication(undefined), []);
   if (problem !== null && publication !== undefined) setPublication(undefined);
-  const publishConfirmation = useCallback(() => {
+  const publishConfirmation = useCallback((version: number) => {
     if (!active.current || current.current !== view) return;
-    const next = takeIntakeConfirmation(view);
+    const next = takeIntakeConfirmation(view, version);
     if (next !== null) setPublication({ view, confirmation: next });
   }, [view]);
   const confirmation = problem === null && publication?.view === view ? publication.confirmation : null;

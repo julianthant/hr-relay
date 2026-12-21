@@ -15,7 +15,8 @@ export type IntakeConfirmation = "applied" | "accepted";
 
 export type IntakeAttemptView = Readonly<{ client: DashboardClient; sessionId: string; scope: CommandExecutionScope | undefined; executor: CommandExecutor | undefined }>;
 export interface IntakeAttemptEvidence { readonly before: IntakeSessionWire; readonly pendingKey: string; readonly zone: string }
-type UnseenConfirmation = Readonly<{ scope: CommandExecutionScope; commandId: string; confirmation: IntakeConfirmation }>;
+type ConfirmationEvidence = Readonly<{ confirmation: IntakeConfirmation; minimumVersion: number; earlier: boolean }>;
+type UnseenConfirmation = ConfirmationEvidence & Readonly<{ scope: CommandExecutionScope; commandId: string }>;
 const intakeEvidence = new WeakMap<CommandExecutor, Map<string, IntakeAttemptEvidence>>();
 const unseen = new WeakMap<CommandExecutor, WeakMap<object, Map<string, UnseenConfirmation>>>();
 
@@ -28,33 +29,43 @@ export function intakeBasis(executor: CommandExecutor | undefined, commandId: st
   return executor === undefined ? undefined : intakeEvidence.get(executor)?.get(commandId);
 }
 
-export function earlierIntakeConfirmation(readback: unknown): IntakeConfirmation | null {
-  if (typeof readback !== "object" || readback === null || !("earlierReceipt" in readback)) return null;
-  const receipt = IntakeCommandResultWireSchema.parse(readback.earlierReceipt);
-  if (receipt.state !== "recorded") throw new Error("Earlier Intake confirmation lacks a recorded receipt");
-  return receipt.appliedVersion === null ? "accepted" : "applied";
+export function intakeConfirmationEvidence(readback: unknown, receipt: IntakeReceipt | undefined): ConfirmationEvidence | null {
+  const earlier = typeof readback === "object" && readback !== null && "earlierReceipt" in readback;
+  const recorded = earlier ? IntakeCommandResultWireSchema.parse(readback.earlierReceipt) : receipt;
+  if (recorded === undefined) return null;
+  if (recorded.state !== "recorded") throw new Error("Earlier Intake confirmation lacks a recorded receipt");
+  if (recorded.request.type === "enqueue-intake-manifest") return null;
+  const version = recorded.appliedVersion ?? recorded.noOpVersion;
+  return version === undefined ? null : {
+    confirmation: recorded.appliedVersion === null ? "accepted" : "applied", minimumVersion: version + (earlier ? 0 : 1), earlier,
+  };
 }
 
 export function keepIntakeConfirmation(
-  executor: CommandExecutor, scope: CommandExecutionScope, request: IntakeRequest, confirmation: IntakeConfirmation,
+  executor: CommandExecutor, scope: CommandExecutionScope, request: IntakeRequest, evidence: ConfirmationEvidence,
 ): void {
   const requests = unseen.get(executor) ?? new WeakMap<object, Map<string, UnseenConfirmation>>();
   const sessions = requests.get(scope.dayRequest) ?? new Map<string, UnseenConfirmation>();
-  sessions.set(request.target.intakeSessionId, { scope, commandId: request.commandId, confirmation });
+  sessions.set(request.target.intakeSessionId, { scope, commandId: request.commandId, ...evidence });
   requests.set(scope.dayRequest, sessions);
   unseen.set(executor, requests);
 }
 
-export function takeIntakeConfirmation(view: IntakeAttemptView): IntakeConfirmation | null {
+export function takeIntakeConfirmation(view: IntakeAttemptView, version: number | "conflict"): IntakeConfirmation | null {
   const { client, sessionId, scope, executor } = view;
   if (scope?.client !== client || executor === undefined) return null;
   const sessions = unseen.get(executor)?.get(scope.dayRequest);
   if (sessions === undefined) return null;
   const found = sessions.get(sessionId);
   if (found === undefined || !sameScope(scope, found.scope)) return null;
+  if (version === "conflict") {
+    if (!found.earlier) sessions.delete(sessionId);
+    return null;
+  }
   sessions.delete(sessionId);
   const attempt = executor.retainedAttempts().findLast(entry => matchesIntakeView(entry, view));
-  return attempt?.request.commandId === found.commandId && attempt.outcome?.kind === "confirmed" ? found.confirmation : null;
+  return attempt?.request.commandId === found.commandId && attempt.outcome?.kind === "confirmed" && version >= found.minimumVersion
+    ? found.confirmation : null;
 }
 
 export function matchesIntakeView(attempt: RetainedCommandAttempt, { client, sessionId }: IntakeAttemptView): boolean {
