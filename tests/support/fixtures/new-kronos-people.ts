@@ -19,11 +19,15 @@ export function searchForPeople(fullPage: boolean, selectedCount: number) {
     <iframe id="editor" width="960" height="600"></iframe>`;
 }
 
-const payRuleEditorControls = `<div hidden id="innerListBoxdropdownlisteditorpayRuleGrid"><button hidden class="pe-search-button" onclick="lookup.hidden=false">Search</button></div>
-    <div class="modal-window-pe" id="lookup" hidden>
+function payRuleEditorControls(lookupMode?: "pointer-blocked" | "duplicate-ok" | "uncommitted") {
+  return `<div hidden id="innerListBoxdropdownlisteditorpayRuleGrid"><button hidden class="pe-search-button" onclick="lookup.hidden=false">Search</button></div>
+    <div class="modal-window-pe" id="lookup" data-confirmations="0" hidden>
       <input oninput="choice.hidden = this.value !== 'SX-8-OT-30'">
       <div class="jqx-grid"><button hidden id="choice" onclick="accept.disabled=false">SX-8-OT-30</button></div>
-      <button id="accept" disabled onclick="code.textContent=choice.textContent; lookup.hidden=true">OK</button>
+      <button id="accept" disabled ${lookupMode === "pointer-blocked" || lookupMode === "uncommitted" ? 'style="pointer-events: none"' : ""}
+        onclick="lookup.dataset.confirmations=String(Number(lookup.dataset.confirmations)+1); ${lookupMode === "uncommitted"
+          ? "code.textContent=choice.textContent+'-unexpected'" : "code.textContent=choice.textContent; lookup.hidden=true"}">OK</button>
+      ${lookupMode === "duplicate-ok" ? '<button onclick="lookup.dataset.confirmations=String(Number(lookup.dataset.confirmations)+1)">OK</button>' : ""}
     </div>
     <div id="datetimeeditorpayRuleGrideffectiveDate" hidden>
       <button class="jqx-icon-calendar" onclick="calendar.hidden=false">Calendar</button>
@@ -37,9 +41,11 @@ const payRuleEditorControls = `<div hidden id="innerListBoxdropdownlisteditorpay
         <button class="jqx-calendar-cell-month">11</button>
       </div>
     </div>`;
+}
 
 export function peopleEditor(emplId: string, addRow: boolean, options: {
   originalDate?: string; changedDate?: string; earlierDate?: string; savedOriginalDate?: string;
+  lookupMode?: Parameters<typeof payRuleEditorControls>[0];
 } = {}) {
   const { originalDate = "7/1/2025", changedDate, earlierDate, savedOriginalDate } = options;
   const editorIndex = earlierDate === undefined ? 1 : 2;
@@ -63,7 +69,7 @@ export function peopleEditor(emplId: string, addRow: boolean, options: {
         <div role="gridcell" id="dateCell" onclick="datetimeeditorpayRuleGrideffectiveDate.hidden=false"></div>
       </div>
     </div>
-    ${payRuleEditorControls}
+    ${payRuleEditorControls(options.lookupMode)}
     <div id="com.kronos.wfc.ngui.peopleeditor.save">
       <button id="save" disabled aria-label="Save"
         onclick="sessionStorage.saves=String(Number(sessionStorage.saves || 0)+1); sessionStorage.code=code.textContent; sessionStorage.date=dateCell.textContent; this.disabled=true">Save</button>

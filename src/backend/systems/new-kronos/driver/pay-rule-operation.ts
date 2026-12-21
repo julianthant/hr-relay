@@ -1,4 +1,4 @@
-import type { Frame } from "playwright";
+import type { ElementHandle, Frame, Locator } from "playwright";
 import type { z } from "zod";
 import { payRuleKey } from "../../../../models/systems/new-kronos/match-pay-rule.js";
 import type { MutationCapability } from "../../../../models/ui/driver.js";
@@ -65,6 +65,33 @@ async function setEffectiveDate(visit: KronosVisit, root: Frame, target: PayRule
   if (!committed.value) throw new NewKronosDriverError("The effective date did not reach the pay rule grid");
 }
 
+async function confirmRule(visit: KronosVisit, root: Frame, target: PayRuleTarget, code: Locator) {
+  await peopleClick(visit, ui.result(root, target.newPayRule), "new-kronos.people.select-rule");
+  const confirm = ui.confirm(root);
+  visit.assertCurrent();
+  await confirm.evaluate(element => {
+    if (!(element instanceof HTMLElement) || element.matches(":disabled") || element.closest('[aria-disabled="true"]')) {
+      throw new Error("The pay rule lookup OK control cannot be activated");
+    }
+    element.click();
+  }, undefined, { timeout: CONTROL_TIMEOUT_MS });
+  visit.assertCurrent();
+  recordBrowserAction("clicked", "new-kronos.people.confirm-rule");
+  const readbackMs = 5000;
+  const deadline = visit.clock.monotonicMs() + readbackMs;
+  const selected = await pollUntil(visit.clock, readbackMs, async () => {
+    visit.assertCurrent();
+    const remaining = Math.ceil(deadline - visit.clock.monotonicMs());
+    if (remaining <= 0) return null;
+    const value = await code.innerText({ timeout: remaining });
+    visit.assertCurrent();
+    return visit.clock.monotonicMs() < deadline && value.trim() === target.newPayRule ? true : null;
+  });
+  if (!selected.value) throw new NewKronosDriverError("The selected code did not reach the pay rule grid");
+  visit.assertCurrent();
+  await confirm.waitFor({ state: "hidden", timeout: CONTROL_TIMEOUT_MS });
+}
+
 async function chooseRule(visit: KronosVisit, root: Frame, target: PayRuleTarget, index: number) {
   visit.assertCurrent();
   const cells = ui.editorCells(root, index);
@@ -87,22 +114,7 @@ async function chooseRule(visit: KronosVisit, root: Frame, target: PayRuleTarget
   await ui.search(root).fill(target.newPayRule, { timeout: CONTROL_TIMEOUT_MS });
   visit.assertCurrent();
   recordBrowserAction("typed", "new-kronos.people.search-rule");
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await peopleClick(visit, ui.result(root, target.newPayRule), "new-kronos.people.select-rule");
-    await peopleClick(visit, ui.confirm(root), "new-kronos.people.confirm-rule");
-    const selected = await pollUntil(visit.clock, 5000, async () => {
-      visit.assertCurrent();
-      return (await code.innerText({ timeout: CONTROL_TIMEOUT_MS })).trim() === target.newPayRule ? true : null;
-    });
-    if (selected.value) {
-      visit.assertCurrent();
-      await ui.confirm(root).waitFor({ state: "hidden", timeout: CONTROL_TIMEOUT_MS });
-      return;
-    }
-    await assertPerson(visit, root, target);
-    if (!await ui.confirm(root).isVisible()) break;
-  }
-  throw new NewKronosDriverError("The selected code did not reach the pay rule grid");
+  await confirmRule(visit, root, target, code);
 }
 
 type StagedRule = { root: Frame; values: ReviewedPayRule; history: ReturnType<typeof readGridRows> };
@@ -140,6 +152,45 @@ async function stage(visit: KronosVisit, target: ReviewedPayRule) {
   return { ...staged, values };
 }
 
+function guardSaveEmployee(button: Element, emplId: string) {
+  const controller = new AbortController();
+  window.addEventListener("click", event => {
+    if (!event.composedPath().includes(button)) return;
+    let allow = false;
+    try {
+      const people = Array.from(document.querySelectorAll(".empName")).filter(person => {
+        const { width, height } = person.getBoundingClientRect();
+        return width > 0 && height > 0 && person.checkVisibility({ visibilityProperty: true });
+      });
+      const ids = new Set(people.flatMap(person =>
+        `${person.getAttribute("title") ?? ""} ${person.textContent ?? ""}`.match(/(?<!\d)\d{8}(?!\d)/gu) ?? []));
+      allow = people.length === 1 && ids.size === 1 && ids.has(emplId);
+    } finally {
+      if (!allow) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }
+  }, { capture: true, signal: controller.signal });
+  return { stop() { controller.abort(); } };
+}
+
+async function clickForEmployee(
+  visit: KronosVisit, button: ElementHandle<HTMLElement | SVGElement>, emplId: string, capability: MutationCapability,
+) {
+  const identity = await button.evaluateHandle(guardSaveEmployee, emplId);
+  try {
+    visit.assertCurrent();
+    await clickWithMutationCapability(capability, button, CONTROL_TIMEOUT_MS);
+  } finally {
+    try {
+      await identity.evaluate(guard => guard.stop());
+    } finally {
+      await identity.dispose();
+    }
+  }
+}
+
 async function clickSave(visit: KronosVisit, staged: StagedRule, capability: MutationCapability) {
   visit.assertCurrent();
   const button = await ui.save(staged.root).elementHandle({ timeout: CONTROL_TIMEOUT_MS });
@@ -153,8 +204,7 @@ async function clickSave(visit: KronosVisit, staged: StagedRule, capability: Mut
         if (!guard) throw new Error("Missing People grid guard");
         guard.armed = true;
       });
-      visit.assertCurrent();
-      await clickWithMutationCapability(capability, button, CONTROL_TIMEOUT_MS);
+      await clickForEmployee(visit, button, staged.values.emplId, capability);
     } finally {
       try {
         await observation.evaluate(({ guard }) => guard?.stop());

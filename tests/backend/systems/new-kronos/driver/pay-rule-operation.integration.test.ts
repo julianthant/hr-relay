@@ -24,15 +24,11 @@ function capability(budget = 30_000) {
   return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => budget);
 }
 
-async function fixture(options: {
+async function fixture(options: Parameters<typeof peopleEditor>[2] & {
   fullPage?: boolean;
   selected?: number;
   employee?: string;
   addRow?: boolean;
-  originalDate?: string;
-  changedDate?: string;
-  earlierDate?: string;
-  savedOriginalDate?: string
 } = {}) {
   const page = await browser.newPage({ serviceWorkers: "block" });
   const stop = new AbortController();
@@ -84,6 +80,31 @@ describe("People editor through the New Kronos driver", () => {
     const fresh = createNewKronosTimecardDriver(() => f.stop.signal.throwIfAborted(), f.page, systemClock);
     assert.equal(payRuleVerdict(reviewed, await fresh.readPayRules(reviewed)).state, "present");
     assert.equal(await f.saves(), 1);
+  });
+
+  it("stages through DOM lookup OK when pointer activation is blocked", async () => {
+    const f = await fixture({ fullPage: true, lookupMode: "pointer-blocked" });
+    assert.deepEqual(await f.driver.stagePayRule(target), target);
+    assert.equal(await f.page.locator("#lookup").getAttribute("data-confirmations"), "1");
+    assert.equal(await f.page.locator("#code").innerText(), target.newPayRule);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it("refuses ambiguous lookup OK before activating either control", async () => {
+    const f = await fixture({ fullPage: true, lookupMode: "duplicate-ok" });
+    await assert.rejects(f.driver.stagePayRule(target), /strict mode violation/u);
+    assert.equal(await f.page.locator("#lookup").getAttribute("data-confirmations"), "0");
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it("refuses an unproved lookup code after one OK activation", async () => {
+    const f = await fixture({ fullPage: true, lookupMode: "uncommitted" });
+    await assert.rejects(f.driver.stagePayRule(target), /selected code did not reach the pay rule grid/u);
+    assert.equal(await f.page.locator("#lookup").getAttribute("data-confirmations"), "1");
+    assert.equal(await f.page.locator("#dateCell").textContent(), "");
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+    assert.equal(await f.saves(), 0);
   });
 
   it("refuses duplicate history dates before editing", async () => {
@@ -168,6 +189,50 @@ describe("People editor through the New Kronos driver", () => {
     await assert.rejects(f.driver.savePayRule(target, capability()), /dispatch was not observed/u);
     await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
     assert.equal(await f.saves(), 0);
+  });
+
+  it("blocks employee drift during the Save gesture", async () => {
+    const f = await fixture({ fullPage: true });
+    assert.deepEqual(await f.driver.stagePayRule(target), target);
+    const employee = f.page.locator(".empName");
+    const other = "Other 10000002";
+    await employee.evaluate((node, title) => {
+      window.addEventListener("pointerdown", () => { node.setAttribute("title", title); }, { once: true });
+    }, other);
+    const save = f.driver.savePayRule(target, capability());
+    await assert.rejects(save);
+    assert.equal(await employee.getAttribute("title"), other);
+    assert.equal(await f.saves(), 0);
+    await assert.rejects(save, /dispatch was not observed/u);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+  });
+
+  it.each(["missing", "hidden", "duplicated", "conflicting"])("blocks %s employee identity during the Save gesture", async identity => {
+    const f = await fixture({ fullPage: true });
+    await f.driver.stagePayRule(target);
+    await f.page.locator(".empName").evaluate((node, change) => {
+      window.addEventListener("pointerdown", () => {
+        document.body.dataset.identityChange = change;
+        if (change === "missing") node.removeAttribute("title");
+        if (change === "hidden") node.setAttribute("style", "visibility:hidden");
+        if (change === "duplicated") document.body.append(node.cloneNode(true));
+        if (change === "conflicting") node.textContent = "Other 10000002";
+      }, { once: true });
+    }, identity);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /dispatch was not observed/u);
+    assert.equal(await f.page.locator("body").getAttribute("data-identity-change"), identity);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it("saves the visible employee when a hidden header names another", async () => {
+    const f = await fixture({ fullPage: true });
+    await f.driver.stagePayRule(target);
+    await f.page.locator(".empName").evaluate(node => {
+      node.insertAdjacentHTML("afterend", '<div class="empName" title="Other 10000002" hidden></div>');
+    });
+    await f.driver.savePayRule(target, capability());
+    assert.equal(await f.saves(), 1);
   });
 
   it.each(["code", "employee", "expiry", "cancellation"])("prevents Save after %s changes", async mismatch => {

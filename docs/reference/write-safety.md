@@ -129,6 +129,8 @@ Before the transaction, a People read checkpoints a digest of the employee, elec
 dated grid. The probe and preparation check that digest. A live probe must find the existing election
 to count it as already present. The latest earlier rule must match the roster, dates must be unique
 and no later assignment may exist. The guarded Save checks the employee and the exact staged rows.
+It checks both again as the click reaches the page. A changed or unreadable employee or row blocks
+that click before the Save control receives it, and the staged edit cannot be reused.
 Both readbacks and a parked recheck require the original rows plus the single elected row.
 A recheck binds the transaction to the original checkpoint before opening People. Missing evidence
 or changed history leaves the outcome unknown. Review the dated assignments and do not repeat Save.
