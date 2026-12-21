@@ -418,7 +418,7 @@ async function reclaimAfterSettlement(f: Fixture, stopped: Awaited<ReturnType<ty
   unchanged();
 }
 
-it("replays the committed pay rule on a new claim before the same run publishes its result while People is unavailable", async () => {
+it("replays the committed pay rule on a new claim before the same run publishes its result", async () => {
   const f = await fixture();
   await reclaimAfterSettlement(f, await stopAfterSettlement(f, true));
 });
