@@ -120,7 +120,7 @@ describe('Activity drilldown records and navigation', () => {
     const value = report(); const onSelection = vi.fn<ActivitySelectionHandler>();
     const initial: ActivityBrowse = { metric: 'timed', workflow: 'sample-separations', page: 1, sort: { column: 'name', direction: 'ascending' } };
     try {
-      await act(async () => root.render(createElement(ActivityDrilldown, { report: value, selection: initial, onSelection })));
+      await act(async () => root.render(createElement(ActivityDrilldown, { report: value, selection: initial, onSelection, children: null })));
       const input = host.querySelector<HTMLInputElement>('input[aria-label="Search runs"]'); assert(input);
       assert(input.closest('.ds-search-field'));
       assert.equal(host.querySelectorAll('thead button, thead [aria-sort]').length, 0);
@@ -128,14 +128,14 @@ describe('Activity drilldown records and navigation', () => {
       assert.equal(host.querySelector('[role="combobox"]')?.getAttribute('data-value'), 'name-ascending');
       await act(async () => input.focus());
       const searched: ActivityBrowse = { ...initial, query: 'Jordan', page: 0 };
-      await act(async () => root.render(createElement(ActivityDrilldown, { report: value, selection: searched, onSelection })));
+      await act(async () => root.render(createElement(ActivityDrilldown, { report: value, selection: searched, onSelection, children: null })));
       assert.equal(document.activeElement === input, true); assert.equal(input.value, 'Jordan');
       const result = activityDrilldown(value.runs, searched); if (result.state !== 'loaded') throw new Error('filtered-run-missing');
       assert.match(host.querySelector('[role="status"]')?.textContent ?? '', new RegExp(`${result.matches.length} of 24 completed runs`));
       await act(async () => host.querySelector<HTMLAnchorElement>('tbody a[aria-label^="Open logs for"]')!.click());
       assert.deepEqual(onSelection.mock.calls[0], [{ ...searched, run: result.rows[0].id }]);
       const empty = { ...searched, query: 'no such person' };
-      await act(async () => root.render(createElement(ActivityDrilldown, { report: value, selection: empty, onSelection })));
+      await act(async () => root.render(createElement(ActivityDrilldown, { report: value, selection: empty, onSelection, children: null })));
       assert.match(host.textContent ?? '', /No runs match your search/);
       assert.equal(host.querySelector('[role="combobox"]')?.getAttribute('data-value'), 'name-ascending');
     } finally { await act(async () => root.unmount()); host.remove(); }

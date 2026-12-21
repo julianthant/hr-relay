@@ -11,27 +11,27 @@ import type { ActivityViewState } from './activity-view-model.js';
 
 export interface ActivityReportWiring {
   readonly data: ActivityViewState; readonly browse?: ActivityDrilldownData; readonly pending: boolean; readonly reading?: boolean; readonly exportReady: boolean; readonly notice: string;
+  readonly owner?: object;
+  readonly authoritativeBrowse?: boolean;
   readonly exportCsv: (signal?: AbortSignal) => ReturnType<ActivityClient["exportActivityPopulationCsv"]>;
 }
 export type ActivityReportHook = (...inputs: Parameters<typeof useActivityWiring>) => ActivityReportWiring;
 
-export function ActivityReport(props: Omit<Parameters<typeof ActivityReportBody>[0], "onRetry">) {
+export function ActivityReport({ range, onRange, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES }: {
+  range: string; onRange: (range: string) => void; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy
+}) {
   const [attempt, setAttempt] = useState(0);
-  return <ActivityReportBody key={attempt} {...props} onRetry={() => setAttempt(count => count + 1)} />;
-}
-
-function ActivityReportBody({ range, onRange, client, today = "", useReport = useActivityWiring, workflowSources = WORKFLOW_SOURCES, onRetry }: { onRetry: () => void; range: string; onRange: (range: string) => void; client?: ActivityClient; today?: string; useReport?: ActivityReportHook; workflowSources?: WorkflowSourcePolicy }) {
   const [notice, setNotice] = useState<{ scope: object; text: string }>();
   const [selection, setSelection] = useViewState('activityBrowse', null);
   const navigation = useViewNavigation();
   const resolved = useMemo(() => parseActivityRange(range, today), [range, today]);
-  const scope = useMemo(() => ({ client, from: resolved.from, to: resolved.to }), [client, resolved.from, resolved.to]);
-  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: !resolved.refusal });
+  const wire = useReport(client, resolved, selection, { sources: workflowSources, enabled: !resolved.refusal, attempt });
+  const scope = useMemo(() => ({ client, owner: wire.owner, from: resolved.from, to: resolved.to }), [client, wire.owner, resolved.from, resolved.to]);
   const onSelection = useCallback<ActivitySelectionHandler>((next, mode = 'push') => {
-    if (!wire.exportReady && next?.run !== undefined) return;
+    if (!wire.exportReady && next !== null && (selection === null || next.run !== undefined)) return;
     if (navigation) navigation.update({ activityBrowse: next }, mode);
     else setSelection(next);
-  }, [navigation, setSelection, wire.exportReady]);
+  }, [navigation, selection, setSelection, wire.exportReady]);
   const onExport = (format: "csv" | "xlsx") => {
     if (format !== "csv") { setNotice({ scope, text: ERROR_CATALOG.DASHBOARD_READ_FAILED.text }); return; }
     setNotice(undefined);
@@ -44,9 +44,10 @@ function ActivityReportBody({ range, onRange, client, today = "", useReport = us
   const badRange = { state: "unavailable" as const, reason: "That date range is not valid. Pick a period above." };
   if (resolved.refusal && parseActivityRange("", today).refusal) return <section aria-label="Analytics report" className="settings-reference-page settings-data-section"><PageHeading title="Analytics" description="Report unavailable" /><p role="alert" className="text-body text-ui-danger">That date range is not valid.</p></section>;
   const period = { range: resolved, today, onRange: (next: ActivityDateRange) => { setNotice(undefined); setSelection(null); onRange(activityRangeValue(next)); } };
-  return <ActivityView data={resolved.refusal ? badRange : wire.data} onRetry={resolved.refusal ? undefined : onRetry} period={period}
-    browsing={{ selection, onSelection, browse: wire.browse }} pending={wire.pending} reading={wire.reading} blocked={!wire.exportReady}
+  return <ActivityView data={resolved.refusal ? badRange : wire.data} onRetry={resolved.refusal ? undefined : () => setAttempt(count => count + 1)} period={period}
+    browsing={{ selection, onSelection, browse: wire.browse ?? (wire.authoritativeBrowse ? null : undefined), owner: scope }}
+    pending={wire.pending} reading={wire.reading} blocked={!wire.exportReady}
     onExport={wire.exportReady ? onExport : undefined}
-    notice={notice?.scope === scope ? notice.text : wire.notice}
+    notice={wire.notice} exportNotice={notice?.scope === scope ? notice.text : undefined}
   />;
 }
