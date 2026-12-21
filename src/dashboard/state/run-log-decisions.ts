@@ -1,6 +1,7 @@
 import { projectFailureDisplay } from "../../models/dashboard/failure-display.js";
 import type { FailureDetailWire, IdentityGateDetailWire, ParkedWriteDetailWire, RunDetailSectionResponse, RunDetailWire } from "../../models/dashboard/run-detail.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, operatorFailureSentence } from "../../models/failures/error-catalog.js";
+import { onboardingI9LookupClassification } from "../../models/workflows/onboarding/read-i9-lookup.js";
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
 import { formatTimeWithSeconds } from "../lib/date-format.js";
 import { identityCeremonyFor } from "../surfaces/run-detail/identity/identity-ceremony.js";
@@ -37,10 +38,11 @@ const NO_PROFILE_CREATED = " No profile was created.";
 function failureObservation(failure: FailureDetailWire, detail: RunDetailWire): string | undefined {
   const observation = failure.display?.observation;
   if (failure.code === "CRM_SIGN_IN_FAILED") return observation;
-  if (failure.code !== "ONBOARDING_I9_LOOKUP_UNRESOLVED" || failure.workflowId !== "onboarding"
+  if (!onboardingI9LookupClassification.matchesFailure(failure)
+    || !onboardingI9LookupClassification.matchesParentWorkflow(failure.workflowId)
     || detail.header.workflowId !== failure.workflowId || detail.header.workflowUnavailable === true
     || detail.header.status !== "failed" || detail.header.traceId !== failure.traceId
-    || failure.nodeId !== "i9-lookup" || failure.writeState !== "not-attempted") return undefined;
+    || failure.writeState !== "not-attempted") return undefined;
   return ["I9_AUDIT_INCONCLUSIVE", "I9_SEARCH_INCOMPLETE_RECORD"].some(code =>
     observation === `${operatorFailureSentence(code)}${NO_PROFILE_CREATED}`) ? observation : undefined;
 }

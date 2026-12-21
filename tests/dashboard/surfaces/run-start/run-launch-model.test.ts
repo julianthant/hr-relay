@@ -41,12 +41,12 @@ describe('rerun close focus', () => {
     root = createRoot(host);
     await act(async () => root?.render(createElement(Probe)));
     opener.focus();
-    assert.equal(document.activeElement, opener);
+    assert.equal(document.activeElement === opener, true);
     await act(async () => controller?.openRerun(SOURCE));
     assert.equal(controller?.open, true);
     assert.equal(controller?.rerunInOneClick, false);
     dialog.focus();
-    assert.equal(document.activeElement, dialog);
+    assert.equal(document.activeElement === dialog, true);
     if (condition === 'disabled') opener.setAttribute('disabled', '');
     if (condition === 'removed') opener.remove();
     if (condition === 'unfocusable') opener.removeAttribute('tabindex');
@@ -56,7 +56,7 @@ describe('rerun close focus', () => {
     const event = new Event('closeAutoFocus', { cancelable: true });
     controller?.closeFocus(event);
     assert.equal(event.defaultPrevented, true);
-    assert.equal(document.activeElement, { opener, door, main }[landing]);
+    assert.equal(document.activeElement === { opener, door, main }[landing], true);
   }
 
   it.each([
