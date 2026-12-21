@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { WorkbookReplayContext } from '../../models/dashboard/workbook-library.js';
 import { EditableWorkbookWireSchema, WorkbookOperationReceiptSchema, type EditableWorkbookWire, type WorkbookType, type WorkbookOperation, type WorkbookOperationReceipt } from '../../models/dashboard/workbooks.js';
-import { address, columns, same, syncByCapturedKeys, workbookKey } from './captured-key-sync.js';
+import { address, bindKeyedSheet, columns, same, syncByCapturedKeys, workbookKey } from './captured-key-sync.js';
 
 export { workbookKey };
 export const WorkbookOwnershipSchema = z.record(z.string(), z.discriminatedUnion('owner', [
@@ -92,6 +92,18 @@ function workbookLookup(workbook: EditableWorkbookWire) {
     },
   };
 }
+function movesOwnedBinding(before: EditableWorkbookWire, next: EditableWorkbookWire, ownership: WorkbookOwnership) {
+  if (Object.keys(ownership).length === 0) return false;
+  const lookup = workbookLookup(next);
+  return before.sheets.some(sheet => lookup.sheet(sheet.id)?.columnBindings?.some((binding, index) => {
+    const field = binding.fieldId;
+    if (field === null) return false;
+    const prior = sheet.columnBindings?.[index];
+    if (prior?.fieldId === field && prior.id === binding.id && prior.sourceColumn === binding.sourceColumn) return false;
+    return sheet.rows.some(row => ownership[address(sheet.id, row.id, field)] !== undefined);
+  }));
+}
+
 export function replaceWorkbookContent(before: EditableWorkbookWire, next: EditableWorkbookWire, ownership: WorkbookOwnership,
   { priorWitnesses, preserveUnmappedPositions = false }: { priorWitnesses: WorkbookReplayContext['witnesses']; preserveUnmappedPositions?: boolean }) {
   const incoming = workbookLookup(next);
@@ -131,7 +143,7 @@ type RowChange = Extract<WorkbookOperation['change'], { kind: 'patch' | 'add' }>
 type Edit = { workbook: EditableWorkbookWire; ownership: WorkbookOwnership; receipt: WorkbookOperationReceipt };
 type Refusal = { reason: NonNullable<WorkbookOperationReceipt['reason']>; resolve?: boolean };
 
-function bindIncoming(workbook: EditableWorkbookWire, incoming: Sheet, keyFieldId: string) {
+function bindLegacyIncoming(workbook: EditableWorkbookWire, incoming: Sheet, keyFieldId: string) {
   if (incoming.columnBindings) return true;
   const sources = workbook.sheets.filter(sheet => sheet.name === incoming.name);
   if (sources.length !== 1) return false;
@@ -177,12 +189,13 @@ function copyField(source: { sheet: Sheet; row: Row }, target: Match, field: str
 }
 
 function syncByType(workbook: EditableWorkbookWire, incomingWorkbook: EditableWorkbookWire, type: KeyedType,
-  state: { ownership: WorkbookOwnership; witnesses: WorkbookReplayContext['witnesses'] }) {
+  state: { ownership: WorkbookOwnership; witnesses: WorkbookReplayContext['witnesses']; verifyLayout: boolean }) {
   const { ownership } = state;
   const next = structuredClone(incomingWorkbook), nextOwnership: WorkbookOwnership = {};
   const legacyTargets = new Map<string, Match>();
   for (const incoming of next.sheets) {
-    if (!bindIncoming(workbook, incoming, type.keyFieldId)) return undefined;
+    const bound = state.verifyLayout ? bindKeyedSheet(workbook, incoming, type.keyFieldId) : bindLegacyIncoming(workbook, incoming, type.keyFieldId);
+    if (!bound) return undefined;
   }
   const currentMatches = workbookMatchIndex(workbook, type.keyFieldId), incomingMatches = workbookMatchIndex(next, type.keyFieldId);
   for (const sheet of workbook.sheets) for (const row of sheet.rows.slice(sheet.headerRow ?? 1)) {
@@ -290,6 +303,7 @@ function applyContent(edit: Edit, change: Exclude<WorkbookOperation['change'], {
     if (change.workbook.libraryId !== receipt.libraryId) return { reason: 'invalid' };
     if (change.kind === 'save') {
       const saved = replaceWorkbookContent(workbook, change.workbook, ownership, { priorWitnesses: replay.witnesses, preserveUnmappedPositions });
+      if (preserveUnmappedPositions && movesOwnedBinding(workbook, saved.workbook, ownership)) return { reason: 'invalid' };
       edit.workbook = saved.workbook;
       replay.witnesses = saved.witnesses;
       receipt.changes = journalChanges(workbook, edit.workbook, type, saved.unchangedSheets);
@@ -297,7 +311,8 @@ function applyContent(edit: Edit, change: Exclude<WorkbookOperation['change'], {
       if (!replay.captured && !type) return { reason: 'invalid' };
       const mapped = replay.captured || !type || type.keyFieldId === null
         ? syncByCapturedKeys(workbook, change.workbook, { ownership, witnesses: replay.witnesses, verifyLayout: preserveUnmappedPositions })
-        : syncByType(workbook, change.workbook, { ...type, keyFieldId: type.keyFieldId }, { ownership, witnesses: replay.witnesses });
+        : syncByType(workbook, change.workbook, { ...type, keyFieldId: type.keyFieldId },
+          { ownership, witnesses: replay.witnesses, verifyLayout: preserveUnmappedPositions });
       if (!mapped) return { reason: 'sync-ambiguous', resolve: true };
       edit.workbook = mapped.workbook;
       edit.ownership = mapped.ownership;

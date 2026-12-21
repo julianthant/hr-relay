@@ -734,7 +734,14 @@ suggestions are shared by both import paths through `rules/spreadsheets/column-m
 Canonical value checks use the intake field coercers and schemas without rewriting stored values.
 Roster-only fields remain tracker text; workflow-specific transaction rules belong to execution admission.
 
-Import previews a local file before adding it to the library. The served workbook actions include cloning, download and SharePoint Sync. Action receipts and exact readback drive settlement. Column-save failures keep the draft available for retry or explicit discard.
+Import previews a local file before adding it to the library. The served workbook actions include
+cloning, download and SharePoint Sync. Action receipts and exact readback drive settlement.
+A refused column save keeps the draft available for explicit discard. An unconfirmed column save
+keeps its pending intent and blocks Back. A reply from a superseded authority leaves the save
+unconfirmed. When editing is available again, **Reload saved columns** reads the same workbook
+without resending the save. Reload confirms the save only if the version is the expected next
+version and the content matches the pending intent exactly. Otherwise, a verified current version
+replaces the local draft and the earlier save remains unconfirmed.
 
 ## Intake workspace
 

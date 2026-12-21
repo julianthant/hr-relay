@@ -53,6 +53,31 @@ it('refuses General owned sync when a captured key is removed or duplicated with
     expect(f.service.read(f.id)).toEqual(before);
   }
 });
+it('refuses moving an operator-owned Notes binding and keeps the original edit through subsequent Sync', () => {
+  const f = generalFixture();
+  expect(f.repository.operation(f.id, f.captured('captured-fill')).state).toBe('applied');
+  const filled = f.service.read(f.id), edited = structuredClone(filled.workbook);
+  edited.sheets[0].rows[1].cells[2].value = 'operator-note';
+  const saved = f.service.save(f.id, filled.version, edited), remapped = structuredClone(saved.workbook);
+  const bindings = remapped.sheets[0].columnBindings;
+  if (!bindings) throw new Error('Expected saved bindings');
+  bindings[1].fieldId = 'roster.notes';
+  bindings[2].fieldId = null;
+  bindings[2].basis = 'unmapped';
+  expect(() => f.service.save(f.id, saved.version, remapped)).toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID' }));
+  expect(f.service.read(f.id)).toEqual(saved);
+
+  const incoming = encodeSavedWorkbook(saved).workbook, remote = incoming.sheets[0];
+  delete remote.columnBindings;
+  remote.rows[1].id = 'remote-alice';
+  remote.rows[1].cells[1].value = 'remote-result';
+  remote.rows[1].cells[2].value = 'remote-note';
+  expect(f.repository.operation(f.id, { operationId: 'sync-after-remap', source: { kind: 'sync', syncId: 'sync-after-remap' }, at,
+    change: { kind: 'sync', expectedVersion: saved.version, workbook: incoming } })).toMatchObject({ state: 'applied', version: saved.version + 1 });
+  const synced = f.service.read(f.id).workbook.sheets[0];
+  expect(synced.columnBindings).toEqual(saved.workbook.sheets[0].columnBindings);
+  expect(synced.rows[1].cells.map(cell => cell.value)).toEqual(['alice@example.test', 'complete', 'operator-note']);
+});
 it('restores a verified missing output header and keeps unrelated new sheets unmapped in General Sync', () => {
   const f = generalFixture(); f.repository.operation(f.id, f.captured('captured-fill'));
   const before = f.service.read(f.id), incoming = encodeSavedWorkbook(before).workbook;

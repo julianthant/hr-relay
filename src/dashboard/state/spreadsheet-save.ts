@@ -24,22 +24,32 @@ async function writeDraft({ client }: SpreadsheetLibrary, intent: SaveIntent): P
   }
 }
 
-async function readBackSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, libraryId: string): Promise<SpreadsheetSaveResult> {
+async function readBackSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, { libraryId, authority }: { libraryId: string; authority: object }): Promise<SpreadsheetSaveResult> {
+  let opened: SavedWorkbook | undefined, error: unknown;
   try {
-    const opened = await library.client.workbookOpen(libraryId);
-    if (!confirmsSave(intent, libraryId, opened)) {
-      moveDraft(library, key, { type: 'readback-mismatch' });
-      return { state: 'uncertain', reason: 'The library readback does not match the saved draft.' };
-    }
-    const confirmed = stepDraft(library, key, { type: 'confirmed', opened, refreshes: library.catalogRead !== undefined || !library.snapshot.catalogLoading });
-    library.aliases.set(libraryId, key);
-    showDraft(library, key, confirmed);
-    return confirmed.phase === 'edited' ? { state: 'uncertain', reason: 'The original save was confirmed. The current draft still has unsaved changes.' } : saveReceipt(opened);
-  } catch (error) {
+    if (authority === library.readAuthority) opened = await library.client.workbookOpen(libraryId);
+  } catch (cause) { error = cause; }
+  const current = library.drafts.get(key);
+  if (current?.phase !== 'saving' || current.intent !== intent) {
+    return { state: 'uncertain', reason: 'The pending save changed before it could be verified.' };
+  }
+  if (authority !== library.readAuthority) {
+    moveDraft(library, key, { type: 'unknown' });
+    return { state: 'uncertain', reason: 'Save not confirmed. The dashboard authority changed.' };
+  }
+  if (!opened) {
     intent.error = error;
     moveDraft(library, key, { type: 'unknown' });
     return { state: 'uncertain', reason: unconfirmedMessage('Save not confirmed.', error) };
   }
+  if (!confirmsSave(intent, libraryId, opened)) {
+    moveDraft(library, key, { type: 'readback-mismatch' });
+    return { state: 'uncertain', reason: 'The library readback does not match the saved draft.' };
+  }
+  const confirmed = stepDraft(library, key, { type: 'confirmed', opened, refreshes: library.catalogRead !== undefined || !library.snapshot.catalogLoading });
+  library.aliases.set(libraryId, key);
+  showDraft(library, key, confirmed);
+  return confirmed.phase === 'edited' ? { state: 'uncertain', reason: 'The original save was confirmed. The current draft still has unsaved changes.' } : saveReceipt(opened);
 }
 
 export type ReconcileSaveResult = { state: 'confirmed' | 'reloaded'; version: number } | { state: 'uncertain'; reason: string };
@@ -64,6 +74,7 @@ export async function reconcileSave(library: SpreadsheetLibrary, id: string, can
 }
 
 async function executeSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, recovering: boolean): Promise<SpreadsheetSaveResult> {
+  const authority = library.readAuthority;
   const written = recovering ? undefined : await writeDraft(library, intent);
   if (written !== undefined && 'state' in written) {
     moveDraft(library, key, { type: 'rejected' });
@@ -76,7 +87,7 @@ async function executeSave(library: SpreadsheetLibrary, key: string, intent: Sav
     return { state: 'uncertain', reason: unconfirmedMessage('Save not confirmed.', intent.error) };
   }
   intent.libraryId = libraryId;
-  return readBackSave(library, key, intent, libraryId);
+  return readBackSave(library, key, intent, { libraryId, authority });
 }
 
 async function settleSave(library: SpreadsheetLibrary, key: string, saving: Promise<SpreadsheetSaveResult>): Promise<SpreadsheetSaveResult> {

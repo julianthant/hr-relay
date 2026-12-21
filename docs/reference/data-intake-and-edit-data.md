@@ -485,10 +485,13 @@ earlier save as unconfirmed. A failed read keeps the intent held for another rea
 issues only a read. See the [Spreadsheets dashboard contract](dashboard-surfaces.md#spreadsheets).
 
 A mapping save with the same grid preserves existing cell ownership and records no cell edits
-for that worksheet. Sync keeps cleared bindings and explicit choices among duplicate headers by
-position when the download proves the stored source header row, column count and raw header values
-in order. Missing, changed or ambiguous layouts that require positional matching stop Sync for
-review. Sync still requires unique row keys and retained evidence to carry owned cells forward.
+for that worksheet. Relay refuses to bind an owned field to a different column or to restore a
+cleared owned binding whose original column can no longer be proved. General and keyed Sync keep
+cleared bindings and explicit choices among duplicate headers by position when the download proves
+the stored source header row, column count and raw typed header values in order. A legacy worksheet
+with missing bindings keeps those bindings absent and retains the header position after the same
+proof. A failed positional proof stops Sync for review. Carrying owned cells forward still requires
+unique row keys and the evidence required by the workbook's Sync path.
 
 Runs owns start snapshot retention, run-bound writer composition and Logs row resolution.
 

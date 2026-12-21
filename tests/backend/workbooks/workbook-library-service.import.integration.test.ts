@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import { Workbook, writeXlsx } from '@shbernal/ts-xlsx';
 import { createWorkbookLibraryRepository } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { createWorkbookLibraryService, type WorkbookLibraryRepository, type WorkbookSyncDownload } from '../../../src/backend/workbooks/workbook-library-service.js';
 import { encodeEditableWorkbook, encodeSavedWorkbook } from '../../../src/models/dashboard/workbooks.js';
@@ -184,6 +185,69 @@ async function duplicateLink(service: ReturnType<typeof fixture>, older: boolean
     expectedRevision: service.catalog()[0].state.revision, change: { kind: 'link', url } }, signal());
   return id;
 }
+
+it('proves a saved row-two header during linked Sync without initializing missing bindings', async () => {
+  let csv = 'Heading\n Employee ID , Employee ID ,Other\n10000001,10000002,Updated\n';
+  const service = fixture({ async withDownload(command, use) {
+    return use({ name: 'Roster.csv', bytes: new TextEncoder().encode(csv).buffer },
+      { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+  } });
+  const id = await duplicateLink(service, true);
+  const before = service.read(id);
+  expect(before.workbook.sheets[0].columnBindings).toBeUndefined();
+  const sync = (operationId: string) => service.libraryAction(id, { operationId, expectedVersion: service.read(id).version,
+    expectedRevision: service.catalog()[0].state.revision, change: { kind: 'sync' } }, signal());
+  await sync('legacy-header-sync');
+  const synced = service.read(id), sheet = synced.workbook.sheets[0];
+  expect(synced.version).toBe(before.version + 1);
+  expect(sheet).toMatchObject({ headerRow: 2, sourceHeaderRow: 2 });
+  expect(sheet.columnBindings).toBeUndefined();
+  expect(sheet.rows[2].cells[2].value).toBe('Updated');
+  csv = `New heading\n${csv}`;
+  await expect(sync('legacy-header-shifted')).rejects.toMatchObject({ code: 'WORKBOOK_SYNC_LAYOUT_CHANGED' });
+  expect(service.read(id)).toEqual(synced);
+  expect(service.libraryActionRecord(id, 'legacy-header-shifted')).toBeUndefined();
+});
+
+function typedDuplicateBytes(firstHeader: number | string) {
+  const workbook = new Workbook();
+  workbook.addWorksheet('People').addRows([[firstHeader, 123, 'Notes'], ['unused', '001', 'Remote']]);
+  const bytes = writeXlsx(workbook);
+  const data = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(data).set(bytes);
+  return data;
+}
+
+it('keeps the selected numeric duplicate key header through linked Sync for a keyed workbook type', async () => {
+  let bytes = typedDuplicateBytes(123);
+  const service = fixture({ async withDownload(command, use) {
+    return use({ name: 'Roster.xlsx', bytes }, { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+  } });
+  const { workbook: created } = await service.importSharePoint({ source: 'sharepoint', url: url.replace(/\.csv$/u, '.xlsx'), name: 'Typed' }, signal());
+  const id = created.libraryId;
+  const type = service.putType({ id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid'], defaultWorkbookId: null });
+  expect(service.operatorOperation(id, 'type', { kind: 'metadata', expectedVersion: created.version,
+    metadata: { typeId: type.id, sharePoint: service.metadata(id).sharePoint } }).state).toBe('applied');
+  const before = service.read(id), selected = structuredClone(before.workbook);
+  const binding = selected.sheets[0].columnBindings?.[1];
+  if (binding === undefined) throw new Error('Expected prepared numeric header');
+  binding.fieldId = 'eid';
+  binding.basis = 'manual';
+  const saved = service.save(id, before.version, selected);
+  const sync = (operationId: string) => service.libraryAction(id, { operationId, expectedVersion: service.read(id).version,
+    expectedRevision: service.catalog()[0].state.revision, change: { kind: 'sync' } }, signal());
+  await sync('typed-duplicate-sync');
+  const synced = service.read(id), sheet = synced.workbook.sheets[0];
+  expect(synced.version).toBe(saved.version + 1);
+  expect(sheet.columnBindings).toEqual(saved.workbook.sheets[0].columnBindings);
+  expect(sheet.rows[0].cells.map(cell => cell.value)).toEqual([123, 123, 'Notes']);
+  const snapshot = service.snapshot({ kind: 'selected-source', mode: 'keys', sheetId: sheet.id, expectedVersion: synced.version,
+    keyFieldId: 'eid', writableFields: [], libraryId: id, typeId: type.id, keys: ['001', 'unused'], fields: ['eid'] });
+  expect(snapshot.rows.map(row => row.state)).toEqual(['matched', 'missing']);
+  bytes = typedDuplicateBytes('123');
+  await expect(sync('typed-duplicate-string')).rejects.toMatchObject({ code: 'WORKBOOK_SYNC_LAYOUT_CHANGED' });
+  expect(service.read(id)).toEqual(synced);
+});
 
 it.each([false, true])('retains the second duplicate header through linked Sync and reopening (older link: %s)', async older => {
   const root = mkdtempSync(join(tmpdir(), 'relay-duplicate-mapping-')); roots.push(root);
