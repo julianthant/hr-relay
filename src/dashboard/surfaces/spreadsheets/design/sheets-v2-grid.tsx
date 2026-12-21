@@ -102,7 +102,8 @@ function gridViewportProps(windowed: boolean, focusable: boolean, onScroll: UIEv
 }
 
 export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy, notice, headerReview, saved = false }: {
-  fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; saved?: boolean;
+  fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
+  worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; saved?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
@@ -169,7 +170,10 @@ function SpacerRow({ height, columns }: { height: number; columns: number }) {
 type MappingNotice = { reason: string; repair?: () => void; keepFields?: boolean };
 
 const PANEL_ROW = `flex min-h-8 w-full items-center justify-between rounded-md pl-2 pr-1 text-left ds-text-ui ${dsFocus}`;
-function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing }: { field: Field; dataset: Dataset; value: string | null; used: ReadonlySet<string>; on: boolean; onOpen: () => void; onChange?: (header: string | null) => void; competing?: ReadonlyMap<number, string> }) {
+function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing }: {
+  field: Field; dataset: Dataset; value: string | null; used: ReadonlySet<string>;
+  on: boolean; onOpen: () => void; onChange?: (header: string | null) => void; competing?: ReadonlyMap<number, string>
+}) {
   const [open, setOpen] = useState(false);
   if (open && !onChange) setOpen(false);
   return <DropdownMenu open={open} onOpenChange={next => {
@@ -210,7 +214,8 @@ function keepPanelFocus(button: HTMLButtonElement | null) {
   return () => { if (button !== null && document.activeElement === button) heading?.focus(); };
 }
 
-function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, worksheets, copy, notice, competing }: { fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (key: string, header: string | null) => void;
+function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, worksheets, copy, notice, competing }: {
+  fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (key: string, header: string | null) => void;
   field?: string; onField: (key: string) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; competing?: ReadonlyMap<number, string> }) {
   const [listing, setListing] = useState(false);
   const [query, setQuery] = useState('');
@@ -233,7 +238,8 @@ function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, workshe
         <Grey className="ds-text-body">{notice.reason}</Grey>
         {notice.repair && <V2Button ref={keepPanelFocus} look="plain" onClick={notice.repair}>Set up column mapping</V2Button>}
       </div>}
-      {fields.map(item => showFieldPickers ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used} competing={competing} on={field === item.key} onOpen={() => onField(item.key)}
+      {fields.map(item => showFieldPickers ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
+        competing={competing} on={field === item.key} onOpen={() => onField(item.key)}
         onChange={notice ? undefined : header => onMap(item.key, header)} />
         : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key] ?? 'Not mapped'}</Grey></div>)}
       {showControls && copy && copy.count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2"><V2Button look="plain" disabled={copy.busy} onClick={copy.onCopy}>Use for all {copy.count} worksheets</V2Button></div>}

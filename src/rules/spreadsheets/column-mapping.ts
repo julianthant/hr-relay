@@ -29,7 +29,19 @@ function sourceHeaderIndex(sheet: HeaderLayout, sourceRow: number) {
   return index;
 }
 
-export function exactSourceHeaderIndex(saved: HeaderLayout, incoming: HeaderLayout): number | undefined {
+function sameRowValues(row: HeaderLayout['rows'][number], candidate: HeaderLayout['rows'][number]) {
+  return row.cells.length === candidate.cells.length &&
+    row.cells.every(({ value }, column) => sameHeaderValue(value, candidate.cells[column].value));
+}
+
+function sameSourceGrid(saved: HeaderLayout, incoming: HeaderLayout) {
+  return saved.rows.length === incoming.rows.length && saved.rows.every((row, index) => {
+    const candidate = incoming.rows[index];
+    return sourceRowOf(row, index) === sourceRowOf(candidate, index) && row.cells.length === saved.width && sameRowValues(row, candidate);
+  });
+}
+
+export function exactSourceHeaderIndex(saved: HeaderLayout, incoming: HeaderLayout, allowUnchangedBlank?: boolean): number | undefined {
   const row = saved.headerRow ?? 1, header = saved.rows[row - 1];
   if (!header || saved.width !== incoming.width || header.cells.length !== saved.width) return undefined;
   const sourceRow = saved.sourceHeaderRow ?? sourceRowOf(header, row - 1);
@@ -37,9 +49,10 @@ export function exactSourceHeaderIndex(saved: HeaderLayout, incoming: HeaderLayo
   if (saved.rows.some((entry, index) => index !== row - 1 && sourceRowOf(entry, index) === sourceRow)) return undefined;
   const index = sourceHeaderIndex(incoming, sourceRow);
   if (index === undefined) return undefined;
-  const candidate = incoming.rows[index];
-  if (candidate.cells.length !== saved.width || header.cells.every(cell => spreadsheetSourceHeader(cell.value).trim() === '')) return undefined;
-  return header.cells.every(({ value }, column) => sameHeaderValue(value, candidate.cells[column].value)) ? index : undefined;
+  if (header.cells.every(cell => spreadsheetSourceHeader(cell.value).trim() === '')) {
+    return allowUnchangedBlank && index === row - 1 && sameSourceGrid(saved, incoming) ? index : undefined;
+  }
+  return sameRowValues(header, incoming.rows[index]) ? index : undefined;
 }
 
 function sameHeaderValue(left: HeaderValue, right: HeaderValue): boolean {

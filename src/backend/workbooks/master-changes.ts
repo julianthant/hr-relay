@@ -186,13 +186,13 @@ function bindLegacyIncoming(workbook: EditableWorkbookWire, incoming: Sheet, key
   return true;
 }
 
-function copyField(source: { sheet: Sheet; row: Row }, target: Match, field: string, owner: WorkbookOwnership[string]) {
-  const { sheet, row } = source;
+function copyField(source: { sheet: Sheet; row: Row; verifyLayout: boolean }, target: Match, field: string, owner: WorkbookOwnership[string]) {
+  const { sheet, row, verifyLayout } = source;
   let targetColumns = columns(target.sheet, field);
   const sourceColumns = columns(sheet, field);
   if (sourceColumns.length !== 1 || targetColumns.length > 1) return false;
   if (!targetColumns.length) {
-    const index = addOwnedColumn(sheet, sourceColumns[0], target.sheet);
+    const index = addOwnedColumn(sheet, sourceColumns[0], target.sheet, verifyLayout ? 'current' : 'typed-replay');
     if (index === undefined) return false;
     targetColumns = [index];
   }
@@ -225,7 +225,7 @@ function syncByType(workbook: EditableWorkbookWire, incomingWorkbook: EditableWo
       if (matches.length !== 1) return false;
       const target = matches[0];
       legacyTargets.set(JSON.stringify([sheet.id, row.id]), target);
-      if (!copyField({ sheet, row }, target, field, owner)) return false;
+      if (!copyField({ sheet, row, verifyLayout: state.verifyLayout }, target, field, owner)) return false;
       nextOwnership[address(target.sheetId, target.rowId, field)] = owner;
       return true;
     });

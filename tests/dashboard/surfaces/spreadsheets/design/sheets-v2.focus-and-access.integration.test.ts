@@ -16,15 +16,28 @@ let root: Root | undefined;
 let host: HTMLElement;
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
 });
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  host.remove();
+  document.body.innerHTML = '';
+  vi.unstubAllGlobals();
+});
 const render = (client: DashboardClient, access: 'installed' | 'sample' | 'unavailable' = 'installed') => act(async () => {
   const view = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
   const page = createElement(DashboardAccessContext.Provider, { value: access }, view);
   root?.render(createElement(DashboardClientProvider, { client, children: page }));
 });
-const click = (element: Element | null | undefined) => { assert.ok(element); return act(async () => { (element as HTMLElement).click(); }); };
+const click = (element: Element | null | undefined) => {
+  assert.ok(element);
+  return act(async () => {
+    (element as HTMLElement).click();
+  });
+};
 const button = (text: string) => [...document.body.querySelectorAll('button')].find(node => node.textContent?.trim() === text);
 
 const storyRow = () => host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]');

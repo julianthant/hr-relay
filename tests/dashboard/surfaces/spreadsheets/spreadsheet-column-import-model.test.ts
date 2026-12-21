@@ -35,12 +35,16 @@ describe('selected spreadsheet import', () => {
     const prepared = prepareSpreadsheetColumns(source);
     const pending = { ...prepared, sheets: [{ ...prepared.sheets[0], hidden: [1] }, { ...prepared.sheets[1], hidden: [0, 1, 2] }] };
     const selected = selectSpreadsheetColumns(pending);
-    assert.equal(selected.sheets.length, 1); assert.equal(selected.sheets[0].width, 3);
+    assert.equal(selected.sheets.length, 1);
+    assert.equal(selected.sheets[0].width, 3);
     assert.deepEqual(selected.sheets[0].rows[0].cells.map(cell => cell.value), ['Name', 'Start date', 'Hired']);
-    assert.equal(selected.sheets[0].rows[1].id, 'subject'); assert.equal(selected.sheets[0].rows[1].cells[0], source.sheets[0].rows[1].cells[0]);
-    assert(selected.sheets[0].rows[1].cells[1].value instanceof Date); assert.equal(selected.sheets[0].rows[1].cells[2].value, true);
+    assert.equal(selected.sheets[0].rows[1].id, 'subject');
+    assert.equal(selected.sheets[0].rows[1].cells[0], source.sheets[0].rows[1].cells[0]);
+    assert(selected.sheets[0].rows[1].cells[1].value instanceof Date);
+    assert.equal(selected.sheets[0].rows[1].cells[2].value, true);
     assert.equal(selected.sheets[0].rows[2].cells[0].value, 10000001);
-    assert.equal(source.sheets[0].width, 4); assert.equal(source.sheets[0].rows[0].cells[0].value, 'Name');
+    assert.equal(source.sheets[0].width, 4);
+    assert.equal(source.sheets[0].rows[0].cells[0].value, 'Name');
     const registered = registerLocalSpreadsheet(selected);
     assert.equal(registered.sheets[0].mapping.length, 3);
     assert(!JSON.stringify(registeredSpreadsheetWorkbook(registered)).includes('excluded-secret'));
@@ -50,7 +54,8 @@ describe('selected spreadsheet import', () => {
     const book = newEditableWorkbook();
     const sheet = setSpreadsheetColumnField(setSpreadsheetColumnField(book.sheets[0], 1, 'fullName'), 2, null);
     const duplicate = { ...book, sheets: [sheet] };
-    assert.equal(spreadsheetColumnErrors(duplicate).length, 1); assert.throws(() => selectSpreadsheetColumns(duplicate), /SPREADSHEET_COLUMNS_INVALID/);
+    assert.equal(spreadsheetColumnErrors(duplicate).length, 1);
+    assert.throws(() => selectSpreadsheetColumns(duplicate), /SPREADSHEET_COLUMNS_INVALID/);
     assert.throws(() => selectSpreadsheetColumns({ ...book, sheets: [{ ...book.sheets[0], hidden: [0, 1, 2] }] }), /Select at least one/);
     const prepared = prepareSpreadsheetColumns(duplicate);
     assert.equal(prepared.sheets[0].rows[0].cells[2].value, 'Notes');
@@ -61,17 +66,30 @@ describe('selected spreadsheet import', () => {
 }
 
 {
-const book = (values: readonly (readonly string[])[]): EditableWorkbook => ({ name: 'Fictional.csv', themes: [], hasFormulas: false, sheets: [{ id: 'sheet', name: 'Roster', width: values[0].length, hidden: [], rows: values.map((cells, i) => ({ id: `row-${i}`, cells: cells.map(value => ({ value })) })) }] });
+const book = (values: readonly (readonly string[])[]): EditableWorkbook => ({
+  name: 'Fictional.csv',
+  themes: [],
+  hasFormulas: false,
+  sheets: [{
+    id: 'sheet',
+    name: 'Roster',
+    width: values[0].length,
+    hidden: [],
+    rows: values.map((cells, i) => ({ id: `row-${i}`, cells: cells.map(value => ({ value })) }))
+  }]
+});
 describe('typed spreadsheet field contract', () => {
   afterEach(resetSpreadsheetMocks);
 
   it('detects headers below a preamble and retains original column and header-row provenance', () => {
     const source = book([['Student applicants', '', '', ''], ['Oct 5', '', '', ''], ['Legal Name', 'UCPath ID', 'Personal Email', 'Unneeded'], ['Jordan Lee', '10000001', 'jordan@example.com', 'discarded']]);
     const pending = prepareSpreadsheetColumns(source), sheet = pending.sheets[0];
-    assert.equal(sheet.headerRow, 3); assert.equal(sheet.columnBindings![1].fieldId, 'eid');
+    assert.equal(sheet.headerRow, 3);
+    assert.equal(sheet.columnBindings![1].fieldId, 'eid');
     assert.deepEqual(spreadsheetColumnErrors(pending), []);
     const selected = selectSpreadsheetColumns({ ...pending, sheets: [{ ...sheet, hidden: [3] }] });
-    assert.equal(selected.sheets[0].sourceHeaderRow, 3); assert.equal(selected.sheets[0].headerRow, 1);
+    assert.equal(selected.sheets[0].sourceHeaderRow, 3);
+    assert.equal(selected.sheets[0].headerRow, 1);
     assert.deepEqual(selected.sheets[0].rows.map(row => row.id), ['row-2', 'row-3']);
     assert.equal(selected.sheets[0].columnBindings![1].sourceColumn, 1);
     assert.equal(selected.sheets[0].columnBindings![1].sourceHeader, 'UCPath ID');
@@ -115,7 +133,18 @@ describe('typed spreadsheet field contract', () => {
 }
 
 {
-const book = (values: readonly (readonly string[])[]): EditableWorkbook => ({ name: 'Synthetic.csv', themes: [], hasFormulas: false, sheets: [{ id: 'sheet', name: 'Roster', width: values[0].length, hidden: [], rows: values.map((cells, i) => ({ id: `row-${i}`, cells: cells.map(value => ({ value })) })) }] });
+const book = (values: readonly (readonly string[])[]): EditableWorkbook => ({
+  name: 'Synthetic.csv',
+  themes: [],
+  hasFormulas: false,
+  sheets: [{
+    id: 'sheet',
+    name: 'Roster',
+    width: values[0].length,
+    hidden: [],
+    rows: values.map((cells, i) => ({ id: `row-${i}`, cells: cells.map(value => ({ value })) }))
+  }]
+});
 describe('arbitrary roster columns', () => {
   it('imports trackers and unknown headers while locating and retaining invalid canonical values', () => {
     const source = book([['Roster', '', '', ''], ['', '', '', ''], ['', '', '', ''], ['', '', '', ''],

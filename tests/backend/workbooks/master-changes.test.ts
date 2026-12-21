@@ -76,6 +76,33 @@ it('syncs valid empty ownership and retains captured key witnesses without mutat
     witnesses: [{ sheetId: 'people', rowId: 'incoming-1', keyFieldId: 'eid', key: 'synthetic-a' }] });
 });
 
+it('preserves exact blank-header bindings only without a key or an owner', () => {
+  const input = syncInput(), sheet = input.workbook.sheets[0];
+  sheet.rows[0].cells = [{ value: '' }, { value: '' }];
+  const keyed = structuredClone(input.workbook);
+  sheet.columnBindings = sheet.columnBindings?.map(binding => ({ ...binding, sourceHeader: '', fieldId: null, basis: 'unmapped' }));
+  const incoming = structuredClone(input.workbook);
+  delete incoming.sheets[0].columnBindings;
+  const operation = WorkbookOperationSchema.parse({ ...input.operation, change: { kind: 'sync', expectedVersion: 1, workbook: incoming } });
+  const current = { ...input, operation, context: { captured: true, witnesses: [] }, preserveUnmappedPositions: true };
+  const synced = applyMasterChange(current);
+  expect(synced.receipt).toMatchObject({ state: 'applied', version: 2, changes: [] });
+  expect(synced.workbook.sheets[0]).toEqual({ ...sheet, sourceHeaderRow: 1 });
+
+  for (const proof of [
+    { ownership: WorkbookOwnershipSchema.parse({ '["people","header","column:0"]': { owner: 'operator' } }) },
+    { ownership: WorkbookOwnershipSchema.parse({ '["people","first","roster.notes"]': { owner: 'operator' } }) },
+    { context: input.context },
+    { workbook: keyed, type: { keyFieldId: 'eid', fields: ['eid', 'roster.notes'] }, context: { captured: false, witnesses: [] } },
+  ]) {
+    const attempt = { ...current, ...proof };
+    const refused = applyMasterChange(attempt);
+    expect(refused.receipt).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: 1, changes: [] });
+    expect(refused.workbook).toEqual(attempt.workbook);
+    expect(refused.ownership).toEqual(attempt.ownership);
+  }
+});
+
 it.each(['missing', 'duplicate'])('retains resolve-required Sync semantics for a %s captured key', kind => {
   const input = syncInput({ '["people","first","roster.notes"]': { owner: 'operator' } });
   if (input.operation.change.kind !== 'sync') throw new Error('Expected synthetic Sync operation');

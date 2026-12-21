@@ -10,6 +10,7 @@ import { createWorkbookLibraryService, type WorkbookLibraryRepository, type Work
 import { encodeEditableWorkbook, encodeSavedWorkbook } from '../../../src/models/dashboard/workbooks.js';
 import { WorkbookLibraryError } from '../../../src/backend/workbooks/workbook-library-error.js';
 import { initializeMissingColumnBindings } from '../../../src/rules/spreadsheets/column-mapping.js';
+import { importWorkbook } from '../../../src/rules/spreadsheets/workbook-io.js';
 import { withSheetMapping } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-dataset-model.js';
 import { manualClock } from '../../../src/rules/time/clock.js';
 import { unexpectedWorkbookSync } from '../../support/helpers/backend/workbook-sync.js';
@@ -30,7 +31,8 @@ const workbook = () => ({ name: 'Roster.xlsx', themes: ['original theme'], hasFo
 
 function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync, wrap = (repository: WorkbookLibraryRepository) => repository,
   clock = manualClock(new Date(at)), { path = ':memory:', initialize = true } = {}) {
-  const database = new DatabaseSync(path); databases.push(database);
+  const database = new DatabaseSync(path);
+  databases.push(database);
   if (initialize) {
     installCurrentWorkbookTables(database);
     database.exec("CREATE TABLE runs (id TEXT PRIMARY KEY,state TEXT NOT NULL,lifecycle_json TEXT NOT NULL); CREATE TABLE run_requests (id TEXT PRIMARY KEY,payload_json TEXT NOT NULL)");
@@ -151,8 +153,40 @@ it('preserves a verified all-unmapped linked sheet and refuses a changed layout 
   expect(service.catalog()[0].sync).toMatchObject({ lastResult: 'failed', lastFailureCode: 'WORKBOOK_SYNC_LAYOUT_CHANGED' });
 });
 
+it.each(['prepared', 'absent'] as const)('syncs an unchanged blank-header link with %s bindings', async bindings => {
+  const name = 'Roster.csv';
+  let csv = ',\nZZZ-A,ZZZ-B\nx,y\n';
+  const bytes = () => new TextEncoder().encode(csv).buffer;
+  const service = fixture({ async withDownload(command, use) {
+    return use({ name, bytes: bytes() }, { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+  } });
+  const original = bindings === 'prepared'
+    ? (await service.importSharePoint({ source: 'sharepoint', url, name }, signal())).workbook
+    : service.create(await importWorkbook(name, bytes()));
+  const id = original.libraryId;
+  const act = (operationId: string, change: unknown) => service.libraryAction(id, { operationId, expectedVersion: service.read(id).version,
+    expectedRevision: service.catalog()[0].state.revision, change }, signal());
+  if (bindings === 'absent') await act('older-blank-link', { kind: 'link', url });
+  const before = service.read(id), sheet = before.workbook.sheets[0];
+  expect(sheet.rows[0].cells.map(cell => cell.value)).toEqual(['', '']);
+  expect(sheet.columnBindings?.map(binding => binding.fieldId)).toEqual(bindings === 'prepared' ? [null, null] : undefined);
+
+  await act('unchanged-blank', { kind: 'sync' });
+  const synced = service.read(id), journal = service.journal(id);
+  expect(synced.version).toBe(before.version + 1);
+  expect(synced.workbook.sheets[0]).toEqual({ ...sheet, headerRow: 1, sourceHeaderRow: 1 });
+  expect(journal.at(-1)?.changes).toEqual([]);
+  csv = csv.replace('x,y', 'x,z');
+  await expect(act('changed-blank', { kind: 'sync' })).rejects.toMatchObject({ code: 'WORKBOOK_SYNC_LAYOUT_CHANGED' });
+  csv = `\n${csv.replace('x,z', 'x,y')}`;
+  await expect(act('shifted-blank', { kind: 'sync' })).rejects.toMatchObject({ code: 'WORKBOOK_SYNC_LAYOUT_CHANGED' });
+  expect(service.read(id)).toEqual(synced);
+  expect(service.journal(id)).toEqual(journal);
+});
+
 it('keeps an explicitly cleared last binding after linked Sync and reopening the saved workbook', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'relay-linked-mapping-')); roots.push(root);
+  const root = mkdtempSync(join(tmpdir(), 'relay-linked-mapping-'));
+  roots.push(root);
   const path = join(root, 'db.sqlite');
   const sync: WorkbookSyncDownload = { async withDownload(command, use) {
     const bytes = new TextEncoder().encode('Employee ID\n10000001\n').buffer;
@@ -250,7 +284,8 @@ it('keeps the selected numeric duplicate key header through linked Sync for a ke
 });
 
 it.each([false, true])('retains the second duplicate header through linked Sync and reopening (older link: %s)', async older => {
-  const root = mkdtempSync(join(tmpdir(), 'relay-duplicate-mapping-')); roots.push(root);
+  const root = mkdtempSync(join(tmpdir(), 'relay-duplicate-mapping-'));
+  roots.push(root);
   const path = join(root, 'db.sqlite');
   const csv = 'Heading\n Employee ID , Employee ID ,Other\n10000001,10000002,Original\n';
   let incoming = csv;

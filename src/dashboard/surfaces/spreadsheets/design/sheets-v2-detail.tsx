@@ -84,7 +84,8 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false,
   const notice = readOnlyReason ? { reason: readOnlyReason } : needsRepair && !mappingUnavailable?.catalogReadFailed
     ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
-  return <MappingGrid saved={saved} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping} onMap={readOnly ? undefined : patch => onMap(worksheet.id, patch)}
+  return <MappingGrid saved={saved} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
+    onMap={readOnly ? undefined : patch => onMap(worksheet.id, patch)}
     copy={readOnly || mappingUnavailable?.catalogReadFailed ? undefined : { count: sameHeaderWorksheets(document, worksheet.id).length, busy: copying, onCopy: () => onCopy(worksheet.id) }}
     worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, item === worksheet ? mapping : mappingOf(item, fields)) })), current: worksheet.name,
       onSelect: name => setTab(document.sheets.find(item => item.name === name)!.id) }} />;
