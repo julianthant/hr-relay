@@ -34,9 +34,9 @@ type Scene = Readonly<{
   reopen: () => LogReaders;
 }>;
 
-const sidecars = [
-  { table: "timeline_events" satisfies PruneDelete, sidecar: "sidecar" },
-  { table: "debug_events" satisfies PruneDelete, sidecar: "debug sidecar" },
+const sidecars: { table: PruneDelete; sidecar: string }[] = [
+  { table: "timeline_events", sidecar: "sidecar" },
+  { table: "debug_events", sidecar: "debug sidecar" },
 ];
 
 function liveRunPruneDelete(sql: string, table: PruneDelete): boolean {

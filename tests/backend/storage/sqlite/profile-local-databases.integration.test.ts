@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { ATOMIC_WRITE_COMMIT, UUID_7, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { openConfirmedRetentionDatabase } from "../../../support/helpers/storage/confirmed-retention-fixtures.js";
@@ -67,7 +68,7 @@ it("replays every eligible durable evidence kind and excludes confirmations, exp
           checkpointDigest: digest, key: "fixture", sheetId: "fixture", rowId: "fixture", at },
         { kind: "failure-resolution", runId, workflow, failureId: UUID_7, commandId: UUID_7, actorId: "local-operator", action: "resolve", annotationVersion: 2, at },
         ...[
-          { ...runQueuedSpanEvent({ run, actorId: "local-operator", title: "Synthetic replay" }), pid: process.pid },
+          { ...runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic replay" }), pid: process.pid },
           { ...span, t: "gate.opened", gate: "fixture" }, { ...span, t: "gate.resolved", gate: "fixture", resolutionKey: "approved", resultHash: digest },
           { ...span, t: "transaction.fenced", node: checkpoint.nodeId, taskId: WRITE_INTENT_ATTEMPTING.taskId },
           { ...span, t: "data.observed", nodeId: checkpoint.nodeId, taskId: WRITE_INTENT_ATTEMPTING.taskId, observedAt: at,
