@@ -6,15 +6,20 @@ import { createDashboardPoolTestWorld } from "../../../support/helpers/backend/d
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
 import { createOnboardingRunWorld } from "../../../support/helpers/backend/onboarding-run-world.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+import { bindFixtureLogFiles } from "../../../support/helpers/storage/captured-logs.js";
 import { scriptedWorkerSpawner, type ScriptedWorkerChild } from "../../../support/helpers/backend/fake-worker-port.js";
 import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 import { childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { writeFixtureDescriptor, writeFixtureSaveDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import type { BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
 import { INTAKE_FIXTURE_WORKFLOW_ID, intakeFixtureDescriptor, intakeFixtureProjection } from "../../../support/fixtures/intake-workflow-fixture.js";
 import { reviewedIntakeFixture } from "../../../support/fixtures/intake-kernel-seams.js";
+import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { PreflightRunnerTimeoutError, preflightRunnerTimeout } from "../../../../src/models/preflight/preflight.js";
+import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
 import type { CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
@@ -45,13 +50,14 @@ const onboarding = createOnboardingRunWorld();
 afterEach(onboarding.cleanup);
 
 function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" | "clock"> & { profile: BoundProfileStorageFixture },
-  lifecycle: ReturnType<typeof testRunService>, maxWorkers = 1) {
+  lifecycle: ReturnType<typeof testRunService>, maxWorkers = 1, preflight?: Parameters<typeof composeWorkerPool>[0]["preflight"]) {
   const lock = profile.admission.lifetime; assert.ok(lock instanceof RuntimeLifetimeLock);
   const scheduler = new ManualScheduler(clock), children: ScriptedWorkerChild[] = [], failures: Error[] = [];
   const workers = composeWorkerPool({
     admission: profile.admission, sessionGeneration: profile.machine.readProfileRegistry().sessionGeneration,
     profileRoot: join(profile.stateRoot, "browsers"), database, clock, scheduler, maxWorkers, ids: { uuid: randomUUID }, lifecycle,
     launch: { command: process.execPath, cwd: profile.workspace, prefixArgs: [], environment: {} },
+    ...(preflight === undefined ? {} : { preflight }),
     spawn: scriptedWorkerSpawner(children), onFault: error => { failures.push(error); },
     settleExit: member => reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database,
       lifecycle, clock, lock, workerId: member.workerId }),
@@ -380,3 +386,75 @@ async function expireWorker(h: ControlHarness, workerId: string = WORKER_1) {
   assert.ok(exit?.outcome === "stopped" && exit.reason === "idle");
   assert.equal(h.children.length, 1);
 }
+
+it.each([["recheck-write", "blocked"], ["resolve-write-absent", "blocked"], ["fail-read-back", "blocked"], ["recheck-write", "timeout"]] as const)("restores an audited %s when cold Preflight is %s before spawn", async (type, mode) => {
+  const markFailed = type === "fail-read-back";
+  const descriptor = markFailed ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
+  const f = await writes.roundTrip(descriptor, undefined, descriptor);
+  const { database, clock, kernel, world } = f;
+  if (markFailed) world.verifyResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
+  await f.park(!markFailed);
+  const { runs, writeAttempts, commandAudits, lifecycleJournal, timelineEvents } = database.authority;
+  const parked = runs.get(WRITE_FIXTURE_RUN_ID), intent = writes.parkedIntent(database);
+  assert.ok(parked?.lifecycle.state === "parked-write" && intent.status === "parked");
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId), events = [...world.events];
+  const timeline = timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID });
+  const sibling = RunRecordSchema.parse(writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: true }));
+  const independent = RunRecordSchema.parse({ ...sibling, envelope: { ...sibling.envelope,
+    configSnapshotId: parked.envelope.configSnapshotId, configFingerprint: parked.envelope.configFingerprint } });
+  assert.equal(runs.enqueue(independent).state, "inserted");
+  const scope = PreflightAdmissionScopeSchema.parse({ configSnapshotId: parked.envelope.configSnapshotId,
+    configFingerprint: parked.envelope.configFingerprint, descriptorFingerprint: descriptor.contractFingerprint, requestedCapabilities: ["executor.run"] });
+  const timeout = new PreflightRunnerTimeoutError("authority.health", 1_000);
+  const refusal = new PreflightAdmissionRefusal("blocked", "Fixture cold Preflight refused.", mode === "timeout" ? { cause: timeout } : undefined);
+  const request = writes.resolutionCommand(type, { runId: parked.envelope.runId, expectedVersion: parked.version,
+    writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+  const continuationId = lifecycleCommandId("write-recheck", request.commandId);
+  let preparations = 0;
+  let audit: ReturnType<typeof commandAudits.findByCommand>;
+  let continuation: ReturnType<typeof lifecycleJournal.findAuditByCommand>;
+  using logs = bindFixtureLogFiles(database, f.profile);
+  const cold = coldPool(f, testRunService(database, clock), 1, { currentScope: () => scope,
+    admission: { async prepare() {
+      if (preparations === 0) {
+        audit = commandAudits.findByCommand(request.commandId);
+        continuation = lifecycleJournal.findAuditByCommand(continuationId);
+      }
+      preparations += 1;
+    }, assertReady() { throw refusal; } } });
+  try {
+    const commands = cold.service(kernel);
+    assert.equal((await commands.submit(request)).state, "applied");
+    await vi.waitFor(() => assert.equal(cold.failures.length, 1));
+    const failure = cold.failures[0];
+    assert.ok(failure?.cause instanceof Error);
+    assert.equal(failure.cause.cause, refusal);
+    assert.equal(preflightRunnerTimeout(failure), mode === "timeout" ? timeout : undefined);
+    const restored = runs.get(parked.envelope.runId);
+    assert.ok(restored?.lifecycle.state === "parked-write");
+    assert.deepEqual(restored.lifecycle, parked.lifecycle);
+    assert.equal(restored.version, parked.version + 2);
+    assert.equal(restored.claimGeneration, parked.claimGeneration);
+    const released = writes.parkedIntent(database);
+    assert.ok(released.status === "parked");
+    assert.equal(released.recheck, undefined);
+    assert.deepEqual(released.authorityReason, intent.authorityReason);
+    assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+    assert.ok(audit && continuation);
+    assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
+    assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
+    const afterTimeline = timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID });
+    assert.deepEqual(afterTimeline.filter(event => event.payload.kind === "write-parked"), timeline.filter(event => event.payload.kind === "write-parked"));
+    if (mode === "timeout") assert.ok(logs.reader.page({ runId: WRITE_FIXTURE_RUN_ID }).some(event =>
+      event.payload.kind === "note" && event.payload.note.level === "warn" && /PREFLIGHT_TIMEOUT.*authority\.health/u.test(event.payload.note.message)));
+    assert.deepEqual(runs.get(independent.envelope.runId), independent);
+    assert.deepEqual(database.authority.writeIntents.listByRun(independent.envelope.runId), []);
+    assert.deepEqual(world.events, events);
+    assert.deepEqual(cold.children, []);
+    assert.equal((await commands.submit(request)).state, "already-applied");
+    assert.equal(preparations, mode === "timeout" ? 2 : 1);
+    assert.deepEqual(commandAudits.findByCommand(request.commandId), audit);
+    assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
+    assert.deepEqual(runs.get(parked.envelope.runId), restored);
+  } finally { await cold.close(); }
+}, 15_000);

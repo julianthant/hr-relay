@@ -1,5 +1,6 @@
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
 import { systemClock } from "../../../../rules/time/clock.js";
+import { hasPendingParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
 import { isQueueTopLevel } from "../../../../models/dashboard/queue-parent.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import type { ReadModel } from "../../../storage/sqlite/read-model/read-model.js";
@@ -119,6 +120,10 @@ export function queueModelInputs(model: ModelEntities, reader: Projection["reade
     ...(storedIntent === undefined ? {} : {
       writeInFlight: (id: string) => runs.get(id)?.intents.some(intent => intent.status === "attempting") ?? storedIntent(id),
     }),
+    pendingParkedWriteRecheck: id => {
+      const entity = runs.get(id);
+      return entity === undefined ? authority.pendingParkedWriteRecheck?.(id) === true : hasPendingParkedWriteRecheck(entity.intents);
+    },
     listCheckpoints(workflow, item, id) {
       const entity = id === undefined ? undefined : runs.get(id);
       if (entity?.run.envelope.workflow === workflow && entity.run.envelope.itemId === item) return entity.checkpoints;

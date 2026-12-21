@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
+import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { RunRecordService, lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { launchRefusal } from "../../../../src/backend/runs/start/launch-modes.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { testRunService, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -119,11 +121,13 @@ it("refuses a direct queued-to-parked transition and accepts a fresh check of th
 });
 
 it("skips an older queued write check while claiming an independent preview", async () => {
-  const { harness: { database, clock }, queued, service, claim } = await queueHeldRecheck();
+  const { harness: { database, clock }, queued, claim } = await queueHeldRecheck();
   const { runs } = database.authority;
-  const changed = service.transition({ commandId: randomUUID(), runId: queued.envelope.runId,
-    expectedVersion: queued.version, priority: "interactive" });
+  const changed = database.withAuthorityTransaction(({ runs }) => runs.advanceRevision({
+    runId: queued.envelope.runId, expectedVersion: queued.version, now: clock.now().toISOString(),
+  }));
   assert.ok(changed.state === "applied");
+  assert.equal(changed.run.version, queued.version + 1);
   const preview = RunRecordSchema.parse(writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: true }));
   const independent = RunRecordSchema.parse({ ...preview, envelope: { ...preview.envelope,
     configSnapshotId: queued.envelope.configSnapshotId, configFingerprint: queued.envelope.configFingerprint } });
@@ -148,4 +152,58 @@ it("skips an older queued write check while claiming an independent preview", as
   assert.equal(released.run.claimGeneration, outcome.run.claimGeneration);
   assert.deepEqual(runs.get(queued.envelope.runId), changed.run);
   assert.deepEqual(parkedIntent(database), requested);
+});
+
+function queueEdit(kernel: Awaited<ReturnType<typeof queueHeldRecheck>>["harness"]["kernel"], run: RunRecord, type: "bump" | "rename") {
+  return kernel.execute({
+    family: "run", type, commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator", source: "dashboard",
+    target: { runId: run.envelope.runId, expectedVersion: run.version },
+    ...(type === "rename" ? { payload: { displayName: "Synthetic preview" } } : {}),
+  });
+}
+
+it("refuses Run next and Rename on a queued parked-write continuation and keeps sibling edits available", async () => {
+  const { harness: { database, clock, kernel, profile }, command, queued, service } = await queueHeldRecheck();
+  const { runs, commandAudits, lifecycleJournal } = database.authority;
+  const audit = commandAudits.findByCommand(command.commandId);
+  const continuationId = lifecycleCommandId("write-recheck", command.commandId);
+  const continuation = lifecycleJournal.findAuditByCommand(continuationId);
+  const requested = parkedIntent(database);
+  assert.ok(audit && continuation && requested.status === "parked" && requested.recheck);
+  assert.equal(queued.envelope.priority, "bulk");
+  for (const type of ["bump", "rename"] as const) {
+    const result = queueEdit(kernel, queued, type);
+    assert.ok(result.state === "rejected");
+    assert.equal(result.code, "policy-refused");
+    assert.deepEqual(runs.get(queued.envelope.runId), queued);
+  }
+  assert.deepEqual(commandAudits.findByCommand(command.commandId), audit);
+  assert.deepEqual(lifecycleJournal.findAuditByCommand(continuationId), continuation);
+  assert.deepEqual(parkedIntent(database), requested);
+
+  const preview = RunRecordSchema.parse(writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: true }));
+  const sibling = RunRecordSchema.parse({ ...preview, envelope: { ...preview.envelope,
+    configSnapshotId: queued.envelope.configSnapshotId, configFingerprint: queued.envelope.configFingerprint } });
+  assert.equal(runs.enqueue(sibling).state, "inserted");
+  const projection = createOperatorQueueProjection({ database, clock, reader: service, stateRoot: profile.stateRoot, appVersion: "0.1.0",
+    descriptorSetHash: queued.envelope.contractFingerprint, ledger: createTransactionHistory(database.authority),
+    descriptors: { resolve: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined } });
+  const heldRow = projection.queueSurface(queued.envelope.runId);
+  const siblingRow = projection.queueSurface(sibling.envelope.runId);
+  assert.ok(heldRow && siblingRow);
+  const editKeys = (keys: readonly { key: string }[]) => keys.map(action => action.key).filter(key => key === "bump" || key === "rename");
+  assert.deepEqual(editKeys(heldRow.actions), []);
+  assert.deepEqual(editKeys(siblingRow.actions), ["bump", "rename"]);
+
+  assert.equal(queueEdit(kernel, sibling, "bump").state, "applied");
+  const bumped = runs.get(sibling.envelope.runId);
+  assert.ok(bumped);
+  assert.equal(bumped.version, sibling.version + 1);
+  assert.equal(bumped.envelope.priority, "interactive");
+  assert.equal(queueEdit(kernel, bumped, "bump").state, "applied");
+  assert.deepEqual(runs.get(sibling.envelope.runId), bumped);
+  assert.equal(queueEdit(kernel, bumped, "rename").state, "applied");
+  assert.equal(runs.get(sibling.envelope.runId)?.displayName, "Synthetic preview");
+  assert.equal(runs.get(sibling.envelope.runId)?.version, bumped.version + 1);
+  assert.deepEqual(runs.get(queued.envelope.runId), queued);
 });

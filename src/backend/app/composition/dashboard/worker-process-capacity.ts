@@ -12,15 +12,18 @@ import { isSignInHoldCode } from "../../../runtime/workers/worker-sign-in-hold.j
 import { cancelSignInHeldRuns, type SignInHoldCancellationInput } from "../../../runs/lifecycle/sign-in-hold-cancellation.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
+import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { WorkerPoolCompositionInput } from "./worker-process.js";
 
-export type { SignInHoldCancellationInput };
+export type ColdCapacityLifecycle = SignInHoldCancellationInput["lifecycle"] & Pick<RunRecordService, "restoreColdPreflightRechecks">;
 
 interface DemandInput extends SignInHoldCancellationInput {
   readonly maxWorkers: number;
   readonly pool: WorkerPool;
   readonly waiting: Set<string>;
   readonly preflight: () => Promise<void>;
+  readonly signal: AbortSignal;
+  readonly lifecycle: ColdCapacityLifecycle;
   readonly ensure: WorkerPoolRuntimeSeam["ensure"];
 }
 
@@ -117,12 +120,26 @@ function setupRefusal(input: DemandInput, workflowId: string): WorkerSetupRefusa
   return undefined;
 }
 
+function pollingPossible(input: DemandInput, workflowId: string): boolean {
+  return input.pool.snapshot().some(view => view.member.workflowId === workflowId
+    && (view.state !== "exited" || view.exit?.settlement !== "settled"));
+}
+
 async function prepareColdCapacity(input: DemandInput, workflowId: string): Promise<void> {
+  const candidates = pollingPossible(input, workflowId) ? [] : runnableRuns(input, workflowId);
   try { await input.preflight(); }
   catch (error) {
+    const failures: unknown[] = [];
     if (error instanceof WorkerLaunchTimeoutRefusal && !running(input, workflowId)) {
-      recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error);
+      try { recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error); }
+      catch (publicationError) { failures.push(publicationError); }
     }
+    if (candidates.length > 0 && !input.signal.aborted && !pollingPossible(input, workflowId) &&
+      error instanceof WorkerControlRefusal && (error instanceof WorkerLaunchTimeoutRefusal || error.cause instanceof PreflightAdmissionRefusal)) {
+      try { input.lifecycle.restoreColdPreflightRechecks(candidates, workflowId); }
+      catch (restorationError) { failures.push(restorationError); }
+    }
+    if (failures.length > 0) throw new AggregateError([error, ...failures], error instanceof Error ? error.message : String(error), { cause: error });
     throw error;
   }
 }
