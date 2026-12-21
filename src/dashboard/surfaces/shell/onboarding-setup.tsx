@@ -184,10 +184,10 @@ function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboard
   const stillWaiting = useStillWaiting(waitingAttempt === undefined ? undefined : `${draft?.operationId}:${waitingAttempt}`);
   const status = statusText(setup, statusReadFailed, stillWaiting);
   const addDisabled = addBlocked(setup, draft, { statusReadFailed, failedMethod, browserOpen, methodState: methodStateNow });
-  return <div className="hub-duo-setup">
+  return <div className="hub-duo-setup" ref={reopen.attachCeremony}>
     <a tabIndex={0} href="#setup-main" className="skip-link">Skip to setup</a>
     <header className="setup-brand"><AppLockup /><span>Duo setup</span></header>
-    <main id="setup-main"><header className="heading">
+    <main id="setup-main" ref={reopen.restoreFocus}><header className="heading">
       <h1 tabIndex={-1} ref={port.firstSetup ? focusSetupHeading : undefined}>
         {port.reenrol && !port.firstSetup ? "Set up Duo again" : "Set up Duo"}
       </h1>

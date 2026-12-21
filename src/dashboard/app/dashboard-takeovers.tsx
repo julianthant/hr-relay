@@ -11,7 +11,7 @@ import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-stat
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import type { Workspace } from "./workspace-model.js";
-import { useSettingsArrival } from "./workspace-navigation-model.js";
+import { settingsArrival } from "./workspace-navigation-model.js";
 
 const settingsPage = preloadable(() => import("../surfaces/settings/settings.js").then(module => module.SettingsPage));
 const activityReport = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
@@ -60,7 +60,7 @@ function sectionRoute({ route, rows }: Workspace, next: string, settingsTarget: 
 
 function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const { boot, route, setRoute, takeover, closeTakeoverTo, toast, navigation: { selectRun, onSettingsExitGuardChange } } = workspace;
-  const { pending, searchTarget, backToRun } = useSettingsArrival(route, workspace.revealed);
+  const { pending, searchTarget, backToRun } = settingsArrival(route, workspace.revealed);
   const accountPage = pending && profile.accountPage ? { ...profile.accountPage, returnFocus: undefined } : profile.accountPage;
   const section = dataSectionOf(workspace), dataContent = dataContentOf(workspace, section);
   const passThrough = <SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />;

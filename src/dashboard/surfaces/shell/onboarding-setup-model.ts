@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { reenrolFailure, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import type { useServedDuoSetup } from "./onboarding-duo-model.js";
 import { sameDraft } from "./onboarding-profile-state.js";
@@ -35,16 +35,19 @@ export function useReopen(port: ServedOnboardingPort) {
     authorityScope, operationId, profileId, focusReturn: undefined as HTMLButtonElement | undefined,
     request: undefined as AbortController | undefined,
   }), [authorityScope, operationId, profileId]);
-  useLayoutEffect(() => {
+  const [scope, setScope] = useState(lifetime);
+  if (scope !== lifetime) {
+    setScope(lifetime);
     setReopening(false);
     setReopenFailure(undefined);
-    return () => {
-      lifetime.request?.abort();
-      lifetime.focusReturn = undefined;
-    };
+  }
+  const attachCeremony = useCallback((node: HTMLDivElement | null) => {
+    if (node !== null) return;
+    lifetime.request?.abort();
+    lifetime.focusReturn = undefined;
   }, [lifetime]);
-  useLayoutEffect(() => {
-    if (reopening) return;
+  const restoreFocus = useCallback((main: HTMLElement | null) => {
+    if (reopening || main === null) return;
     const trigger = lifetime.focusReturn;
     lifetime.focusReturn = undefined;
     const target = openDuo.current;
@@ -70,7 +73,7 @@ export function useReopen(port: ServedOnboardingPort) {
       lifetime.request = undefined;
     }
   };
-  return { reopening, reopenFailure, reopen, openDuo };
+  return { reopening, reopenFailure, reopen, openDuo, attachCeremony, restoreFocus };
 }
 
 export function useConfirmation(setup: Setup) {

@@ -11,6 +11,7 @@ import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/a
 import * as closure from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { activeLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import { ChatGptCredentialRecordSchema, createChatGptCredentialRepository } from "../../../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
 import { createCredentialStore } from "../../../../../src/backend/storage/configuration/credential-store.js";
 import { RunRecordService, requireLifecycleApplied } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../../src/backend/runs/settings/run-settings.js";
@@ -119,16 +120,46 @@ it("drains an owned claimed worker under its admitted epoch before confirmed era
   if (failures.length > 0) throw new AggregateError(failures, "logout worker proof or owned fixture closure failed");
 });
 
-it.each(["busy command", "changed custody"] as const)("refuses erasure with %s before disconnect or intent and safely reopens the same workspace", async obstruction => {
+async function seedAssistantAccount(admission: Parameters<typeof createChatGptCredentialRepository>[0]["admission"]) {
+  const repository = createChatGptCredentialRepository({ admission, stateRoot: admission.stateRoot });
+  const original = ChatGptCredentialRecordSchema.parse({
+    schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`, clientId: "oaiapp_fixture",
+    registration: { subject: "synthetic-subject", name: "Synthetic", email: "synthetic@example.com" },
+    session: { accessToken: "synthetic-access", refreshToken: "synthetic-refresh", idToken: "synthetic-id",
+      expiresAt: "2026-11-04T13:00:00.000Z", earliestRefreshAt: null, scopes: [], usePlan: false, usage: "available" },
+  });
+  await repository.withLock(async transaction => { transaction.replace(original, null); });
+  return { repository, original };
+}
+
+it.each(["busy command", "changed custody", "custody changed during Assistant discovery"] as const)("refuses erasure with %s before disconnect or intent and safely reopens the same workspace", async obstruction => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-04T12:00:00.000Z"));
   const actual = (await vi.importActual<typeof profiles>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
+  const duringDiscovery = obstruction === "custody changed during Assistant discovery";
+  const discoveryEntered = Promise.withResolvers<void>(), releaseDiscovery = Promise.withResolvers<void>();
+  const providerCalls: string[] = [];
+  const transport: typeof fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+    providerCalls.push(url);
+    if (url === "https://auth.openai.com/.well-known/openid-configuration") {
+      discoveryEntered.resolve();
+      await releaseDiscovery.promise;
+      return Response.json({ issuer: "https://auth.openai.com", jwks_uri: "https://auth.openai.com/jwks",
+        revocation_endpoint: "https://auth.openai.com/revoke", id_token_signing_alg_values_supported: ["RS256"] });
+    }
+    assert.equal(url, "https://auth.openai.com/revoke");
+    assert.equal(init?.method, "POST");
+    revocations++;
+    return new Response(null);
+  };
   let busy = obstruction === "busy command", revocations = 0, connected = true;
   let selected: ReturnType<ReturnType<typeof actual>["storage"]["selectedContext"]> | undefined;
   const createAccount = (await vi.importActual<typeof accounts>("../../../../../src/backend/accounts/chatgpt-account-service.js")).createChatGptAccountService;
-  using _account = vi.spyOn(accounts, "createChatGptAccountService").mockImplementation(input => ({
+  using _account = vi.spyOn(accounts, "createChatGptAccountService").mockImplementation(input => duringDiscovery ? createAccount({ ...input, fetch: transport }) : ({
     ...createAccount(input),
-    async signOut(beforeRevocation) {
-      await beforeRevocation?.();
+    async signOut(prepareBoundary) {
+      const commit = await prepareBoundary?.();
+      commit?.();
       revocations++; connected = false;
       return { state: "signed-out", remoteRevocation: "confirmed" };
     },
@@ -162,21 +193,49 @@ it.each(["busy command", "changed custody"] as const)("refuses erasure with %s b
     assert.equal(registry.activeProfileId, active.profileId);
     const writer = activeLogWriter(f.path); assert.ok(writer); assert.ok(selected);
     const close = writer.close.bind(writer);
-    if (obstruction === "changed custody") vi.spyOn(writer, "close").mockImplementationOnce(async () => {
-      await close();
+    const advanceCustody = () => {
       assert.ok(selected);
-      selected.database.authority.notifications.create({ notificationId: randomUUID(), actorId: "local-operator", dedupeFingerprint: "e".repeat(64), trigger: "failed", channel: "ping",
+      const { database } = selected;
+      const before = database.custody.readProfileResourceCustody();
+      database.authority.notifications.create({ notificationId: randomUUID(), actorId: "local-operator", dedupeFingerprint: "e".repeat(64), trigger: "failed", channel: "ping",
         status: "unread", snooze: { state: "not-snoozed" }, title: "Fixture notice", summary: "Changed after drain", links: [{ kind: "run", runId: randomUUID() }],
         count: 1, lastSeenAt: clock.now().toISOString(), version: 1, createdAt: clock.now().toISOString(), updatedAt: clock.now().toISOString() });
+      if (duringDiscovery) assert.notDeepEqual(database.custody.readProfileResourceCustody(), before);
+    };
+    if (obstruction === "changed custody") vi.spyOn(writer, "close").mockImplementationOnce(async () => {
+      await close();
+      advanceCustody();
     });
-    const response = await fetch(origin + "/api/v1/profile/delete-account", { method: "POST",
+    const seeded = duringDiscovery ? await seedAssistantAccount(selected.admission) : undefined;
+    if (seeded !== undefined) assert.equal(selected.account.readAccount().state, "connected");
+    const intent = () => existsSync(join(f.workspace, ".tracker", "control", "account-deletion.json"));
+    const erasing = fetch(origin + "/api/v1/profile/delete-account", { method: "POST",
       headers: { origin, "content-type": "application/json", "x-relay-session": credential },
       body: JSON.stringify({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: registry.sessionGeneration }) });
+    let pendingIntent = false;
+    if (duringDiscovery) {
+      try {
+        await Promise.race([discoveryEntered.promise, erasing.then(response => { throw new Error(`erase returned before discovery: ${response.status}`); })]);
+        pendingIntent = intent();
+        advanceCustody();
+      } finally {
+        releaseDiscovery.resolve();
+        await erasing;
+      }
+    }
+    const response = await erasing;
+    if (seeded !== undefined) {
+      const { repository, original } = seeded;
+      assert.deepEqual({ pendingIntent, intent: intent(), revocations, credentialPreserved: repository.read()?.revision === original.revision },
+        { pendingIntent: false, intent: false, revocations: 0, credentialPreserved: true });
+      assert.deepEqual(providerCalls, ["https://auth.openai.com/.well-known/openid-configuration"]);
+      assert.deepEqual(repository.read(), original);
+    }
     const denial = PublicProfileStateSchema.parse(await response.json());
     assert.equal(response.status, 409); assert.equal(denial.state, "refused"); assert.equal(denial.code, "PROFILE_LOGOUT_BLOCKED");
     if (obstruction === "busy command") assert.equal(denial.busyCounts?.commands, 1);
     assert.deepEqual(f.machine.readProfileRegistry(), registry);
-    assert.deepEqual({ connected, revocations, intent: existsSync(join(f.workspace, ".tracker", "control", "account-deletion.json")) },
+    assert.deepEqual({ connected, revocations, intent: intent() },
       { connected: true, revocations: 0, intent: false });
 
     busy = false;

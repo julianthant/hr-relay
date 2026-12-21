@@ -146,12 +146,15 @@ async function disconnectDrained(machine: RuntimeAdmission, entry: Owned, profil
   const { identity, boundary } = input;
   let proof: DrainProof | undefined;
   await entry.context!.account.signOut(async () => {
-    proof = captureDrain(machine, entry, profileId, identity);
+    const captured = captureDrain(machine, entry, profileId, identity);
     if (boundary !== undefined) await boundary.close();
-    assertDrainIdentity(machine, entry, profileId, identity);
-    checkDrainCustody(entry, profileId, proof, false);
-    entry.context!.database.logout.capturePendingLogoutSource();
-    boundary?.commit();
+    return () => {
+      assertDrainIdentity(machine, entry, profileId, identity);
+      checkDrainCustody(entry, profileId, captured, false);
+      entry.context!.database.logout.capturePendingLogoutSource();
+      boundary?.commit();
+      proof = captured;
+    };
   });
   if (proof === undefined) throw new Error("profile-logout-disconnect-boundary-unproved");
   await entry.context!.account.close();
