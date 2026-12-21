@@ -136,7 +136,7 @@ jobs:
           base=$(git merge-base origin/development HEAD)
           parents=$(git show -s --format=%P "$GITHUB_SHA")
           read -r first second rest <<< "$parents"
-          cap=1
+          cap=2
           if [[ -n "$second" ]]; then
             if git merge-base --is-ancestor "$second" origin/development; then
               cap=6
@@ -288,7 +288,7 @@ jobs:
         run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
 
   ubuntu:
-    needs: [changes, checks]
+    needs: changes
     name: ubuntu ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }}
     if: ${{ fromJSON(needs.changes.outputs.plan).ubuntu.include[0] != null }}
     runs-on: ubuntu-latest

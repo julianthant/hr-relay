@@ -24,15 +24,15 @@ function cli(command: string, input: unknown, results?: unknown) {
 }
 
 describe("flat CI plan", () => {
-  it("plans two unit shards and one architecture shard for coder pushes, rejecting draft and pull request contexts", () => {
+  it("plans five unit shards and three architecture shards for coder pushes, rejecting draft and pull request contexts", () => {
     const fast = context("fast", { base: "development", head: "task/ci/test", event: "push", affected: none });
     const plan = createCiPlan(fast);
     expect(plan.ubuntu.include).toEqual([
-      { suite: "unit", shard: 1, shards: 2 }, { suite: "unit", shard: 2, shards: 2 },
-      { suite: "architecture", shard: 1, shards: 1 },
+      ...Array.from({ length: 5 }, (_, i) => ({ suite: "unit", shard: i + 1, shards: 5 })),
+      ...Array.from({ length: 3 }, (_, i) => ({ suite: "architecture", shard: i + 1, shards: 3 })),
     ]);
     expect(plan).toMatchObject({ workflow: "fast", lint: true, integration: false, perf: false, smoke: false,
-      fullRelease: false, coverage: false, macos: { include: [] }, testJobs: 3 });
+      fullRelease: false, coverage: false, macos: { include: [] }, testJobs: 8 });
     for (const invalid of [{ ...fast, draft: true }, { ...fast, base: "staging" }, { ...fast, event: "workflow_dispatch" },
       { ...fast, event: "pull_request" }]) {
       expect(() => createCiPlan(invalid)).toThrow("Fast CI requires a working branch push.");
@@ -54,21 +54,23 @@ describe("flat CI plan", () => {
     expect(plan.ubuntu.include).toEqual(shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: 2, files })));
     expect(plan).toMatchObject({ integration: true, unit: false, architecture: false, testJobs: 2 });
     expect(createCiPlan({ ...fast, filters }).testJobs).toBe(6);
-    expect(() => createCiPlan({ ...fast, landing: false })).toThrow("Affected shard count");
+    expect(createCiPlan({ ...fast, landing: false })).toMatchObject({ testJobs: 2 });
+    expect(() => createCiPlan({ ...fast, landing: false, affected: { ...affected, shardCount: 3, shards: shards.slice(0, 1) } }))
+      .toThrow("Affected shard count");
     expect(() => createCiPlan({ ...fast, event: "pull_request", draft: true })).toThrow();
     expect(() => createCiPlan({ ...fast, affected: { ...affected, shards: [[]] } })).toThrow();
     expect(() => createCiPlan({ ...fast, affected: { ...affected, shards: [["src/a.ts"]] } })).toThrow();
   });
 
-  it.each([{ landing: false, width: 1, cap: 1 }, { landing: true, width: 2, cap: 6 }])(
-    "verifies the full fast matrix for landing=$landing", ({ landing, width, cap }) => {
+  it.each([{ landing: false, units: 5, width: 3, cap: 2 }, { landing: true, units: 2, width: 2, cap: 6 }])(
+    "verifies the full fast matrix for landing=$landing", ({ landing, units, width, cap }) => {
       const shards = Array.from({ length: cap }, (_, i) => [`tests/${i}.integration.test.ts`]);
       const push = context("fast", { event: "push", base: "development", head: "task/ci/push", landing,
         filters: { ...filters, smoke: "true" }, affected: { core: true, shardCount: 8, shards } });
       const plan = createCiPlan(push);
-      expect(plan.testJobs).toBe(2 + width + cap);
+      expect(plan.testJobs).toBe(units + width + cap);
       expect(plan.ubuntu.include).toEqual([
-        { suite: "unit", shard: 1, shards: 2 }, { suite: "unit", shard: 2, shards: 2 },
+        ...Array.from({ length: units }, (_, i) => ({ suite: "unit", shard: i + 1, shards: units })),
         ...Array.from({ length: width }, (_, i) => ({ suite: "architecture", shard: i + 1, shards: width })),
         ...shards.map((files, i) => ({ suite: "integration", shard: i + 1, shards: cap, files })),
       ]);
@@ -78,17 +80,27 @@ describe("flat CI plan", () => {
       expect(cli("verify", plan, { ...results, smoke: landing ? fastResults.smoke : success }).status).toBe(1);
       const incomplete = { ...plan, testJobs: plan.testJobs - 1, ubuntu: { include: plan.ubuntu.include.slice(1) } };
       expect(cli("verify", incomplete, results).status).toBe(1);
+      const wrongWidth = { ...plan, ubuntu: { include: plan.ubuntu.include.map((row, i) =>
+        i === 0 ? { ...row, shards: row.shards + 1 } : row) } };
+      expect(() => verifyCiResults(wrongWidth, results)).toThrow("Fast matrix");
+      const excessive = { ...plan, fastShards: { landing, integration: cap + 1 } };
+      expect(() => verifyCiResults(excessive, results)).toThrow("Invalid fast shard plan");
     });
 
-  it("requires explicit evidence when every ordinary file exceeds the coder target", () => {
-    const affected = { core: true, shardCount: 1, shards: [], allPastCap: true };
-    const push = context("fast", { base: "development", head: "task/ci/push", event: "push", affected });
-    const plan = createCiPlan(push);
-    expect(plan).toMatchObject({ integration: false, testJobs: 3 });
-    expect(() => verifyCiResults(plan, fastResults)).not.toThrow();
-    expect(() => createCiPlan({ ...push, landing: true })).toThrow();
-    expect(() => createCiPlan({ ...push, affected: { ...affected, allPastCap: false } })).toThrow();
-  });
+  it.each([{ shards: [] }, { shards: [["tests/small.integration.test.ts"]] }])(
+    "requires explicit evidence when ordinary files exceed available coder capacity ($shards)", ({ shards }) => {
+      const affected = { core: true, shardCount: shards.length + 1, shards, underfilled: true };
+      const push = context("fast", { base: "development", head: "task/ci/push", event: "push", affected });
+      const plan = createCiPlan(push);
+      expect(plan).toMatchObject({ integration: shards.length > 0, testJobs: 8 + shards.length });
+      expect(() => verifyCiResults(plan, fastResults)).not.toThrow();
+      expect(() => createCiPlan({ ...push, landing: true })).toThrow();
+      expect(() => createCiPlan({ ...push, affected: { ...affected, underfilled: false } })).toThrow();
+      expect(() => createCiPlan({ ...push, affected: { ...affected, core: false } })).toThrow();
+      expect(() => createCiPlan({ ...push, affected: { ...affected, shardCount: shards.length } })).toThrow();
+      const complete = { ...affected, shardCount: shards.length, underfilled: false };
+      expect(createCiPlan({ ...push, affected: complete }).ubuntu.include).toEqual(plan.ubuntu.include);
+    });
 
   it("selects smoke only for matching landing heads and requires it in their proof", () => {
     const push = context("fast", { event: "push", base: "development", head: "task/ci/push", affected: none });
