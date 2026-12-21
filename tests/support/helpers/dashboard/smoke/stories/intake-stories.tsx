@@ -4,13 +4,13 @@ import type { DashboardClient } from "../../../../../../src/dashboard/client/ind
 import type { IntakeResource } from "../../../../../../src/dashboard/state/intake-wiring-adapter.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { IntakeWorkspace } from "../../../../../../src/dashboard/surfaces/intake/intake.js";
-import type { IntakeConfirmation } from "../../../../../../src/dashboard/surfaces/intake/intake-command-receipt.js";
+import type { IntakeConfirmation } from "../../../../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import type { CommandProblem, IntakeTab } from "../../../../../../src/dashboard/surfaces/intake/intake-model.js";
 import type { ManifestStage } from "../../../../../../src/dashboard/surfaces/intake/intake-stage-model.js";
 import type { RerunStage } from "../../../../../../src/dashboard/surfaces/intake/intake-rerun-model.js";
 import type { IntakeSessionWire } from "../../../../../../src/models/intake/wire.js";
 import { CommandResultSchema, DashboardCommandRequestSchema, IntakeCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
-import { historicalIntakeReceipt, historicalIntakeSessions, historicalValidationSessions, LATER_INTAKE_CORRECTION, UNCHANGED_INTAKE_CORRECTION } from "../../../../fixtures/dashboard/fixture-intake-historical-confirmation.js";
+import { historicalIntakeReceipt, historicalIntakeSessions, historicalValidationSessions, LATER_INTAKE_CORRECTION, LATER_INTAKE_EXCLUSION, UNCHANGED_INTAKE_CORRECTION } from "../../../../fixtures/dashboard/fixture-intake-historical-confirmation.js";
 import { RUN_DIALOG_ACTOR, intakeSession, never, runDialogClient } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { SceneBinding } from "./scene-binding.js";
@@ -217,7 +217,16 @@ function clearedValidationClient() {
   });
 }
 
-const CLEARED_VALIDATION = scene("Earlier validation confirmed after a later correction", clearedValidationClient, VALIDATED.intakeSessionId, {
+async function waitForSavedRowDecisions(page: Page, stage: "Mapping" | "Review") {
+  const panel = page.getByRole("tabpanel", { name: new RegExp(`^${stage}`, "u") });
+  const { sourceRow, reason } = LATER_INTAKE_EXCLUSION;
+  await panel.getByRole("region", { name: "Corrected cells" })
+    .getByText(`row 2 · Employee ID (EID) → “${LATER_INTAKE_CORRECTION}”`, { exact: true }).waitFor();
+  await panel.getByRole("region", { name: "Excluded rows" })
+    .getByText(`row ${String(sourceRow)} — ${reason}`, { exact: true }).waitFor();
+}
+
+const CLEARED_VALIDATION = scene("Earlier validation confirmed after later row decisions", clearedValidationClient, VALIDATED.intakeSessionId, {
   then: async page => {
     await press(page, "Validate");
     await page.getByRole("tab", { name: /^Review/u, selected: true }).waitFor();
@@ -225,10 +234,11 @@ const CLEARED_VALIDATION = scene("Earlier validation confirmed after a later cor
     await page.getByRole("button", { name: "Check what happened", exact: true }).and(page.locator(":enabled")).press("Enter");
     await page.locator("[data-intake-status]").getByRole("status").getByText("Earlier update confirmed", { exact: true }).waitFor();
     await page.getByRole("tab", { name: /^Mapping/u, selected: true }).and(page.locator(":focus-visible")).waitFor();
-    const corrections = page.getByRole("tabpanel", { name: /^Mapping/u }).getByRole("region", { name: "Corrected cells" });
-    await corrections.getByText(`row 2 · Employee ID (EID) → “${LATER_INTAKE_CORRECTION}”`, { exact: true }).waitFor();
+    await waitForSavedRowDecisions(page, "Mapping");
     await page.getByRole("button", { name: "Validate", exact: true }).and(page.locator(":enabled")).waitFor();
     if (!await page.getByRole("button", { name: "Start runs", exact: true }).isDisabled()) throw new Error("Check enabled Start");
+    await tab(page, "Review");
+    await waitForSavedRowDecisions(page, "Review");
   },
 });
 

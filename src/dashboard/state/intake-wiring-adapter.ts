@@ -41,7 +41,7 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     setGeneration(value => value + 1);
   }, []);
   const commands = useIntakeCommands(client, sessionId, adopt, refresh);
-  const { setProblem } = commands;
+  const { publishConfirmation, setProblem, ...intake } = commands;
   const reload = useCallback(() => {
     setProblem(problem => problem?.kind === "conflict" ? null : problem);
     refresh();
@@ -60,10 +60,13 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
   }, [client, sessionId, owner]);
 
   const busy = commands.busy || commands.problem?.kind === "conflict" || resource.state !== "loaded" || resource.stale;
+  useEffect(() => {
+    if (!busy) publishConfirmation();
+  }, [busy, publishConfirmation]);
   const dispatch = commands.issue;
   const issue: typeof commands.issue = (session, command, pendingKey) => {
     if (!busy && resource.session === session) dispatch(session, command, pendingKey);
   };
   const reloading = resource.state === "loaded" && resource.stale;
-  return { ...commands, issue, resource, session: displayedSession(resource), reload, reloading, busy };
+  return { ...intake, setProblem, issue, resource, session: displayedSession(resource), reload, reloading, busy };
 }

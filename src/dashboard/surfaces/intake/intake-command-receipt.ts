@@ -1,18 +1,72 @@
 import { IntakeCommandResultWireSchema, type IntakeCommandResultWire } from "../../../models/dashboard/workbooks.js";
+import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { CommandRequest, CommandResult, DashboardCommandRequest } from "../../../rules/commands/commands.js";
-import type { CommandExecutor, RetainedCommandAttempt } from "../../app/commands/command-executor.js";
+import { sameScope } from "../../app/commands/command-attempt.js";
+import { attemptUnresolved } from "../../app/commands/command-outcome.js";
+import type { CommandExecutionScope, CommandExecutor, RetainedCommandAttempt } from "../../app/commands/command-executor.js";
 import type { DashboardClient } from "../../client/index.js";
 
 type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 export type IntakeReceipt = Extract<IntakeCommandResultWire, { state: "recorded" }>;
 export type IntakeConfirmation = "applied" | "accepted";
 
-export function earlierIntakeConfirmation(readback: object): IntakeConfirmation | null {
-  if (!("earlierReceipt" in readback)) return null;
+export type IntakeAttemptView = Readonly<{ client: DashboardClient; sessionId: string; scope: CommandExecutionScope | undefined; executor: CommandExecutor | undefined }>;
+export interface IntakeAttemptEvidence { readonly before: IntakeSessionWire; readonly pendingKey: string; readonly zone: string }
+type UnseenConfirmation = Readonly<{ scope: CommandExecutionScope; commandId: string; confirmation: IntakeConfirmation }>;
+const intakeEvidence = new WeakMap<CommandExecutor, Map<string, IntakeAttemptEvidence>>();
+const unseen = new WeakMap<CommandExecutor, WeakMap<object, Map<string, UnseenConfirmation>>>();
+
+export function rememberIntakeBasis(executor: CommandExecutor, commandId: string, basis: IntakeAttemptEvidence): void {
+  const evidence = intakeEvidence.get(executor) ?? new Map<string, IntakeAttemptEvidence>();
+  intakeEvidence.set(executor, evidence.set(commandId, basis));
+}
+
+export function intakeBasis(executor: CommandExecutor | undefined, commandId: string): IntakeAttemptEvidence | undefined {
+  return executor === undefined ? undefined : intakeEvidence.get(executor)?.get(commandId);
+}
+
+export function earlierIntakeConfirmation(readback: unknown): IntakeConfirmation | null {
+  if (typeof readback !== "object" || readback === null || !("earlierReceipt" in readback)) return null;
   const receipt = IntakeCommandResultWireSchema.parse(readback.earlierReceipt);
   if (receipt.state !== "recorded") throw new Error("Earlier Intake confirmation lacks a recorded receipt");
   return receipt.appliedVersion === null ? "accepted" : "applied";
+}
+
+export function keepIntakeConfirmation(executor: CommandExecutor, scope: CommandExecutionScope, request: IntakeRequest, readback: unknown): void {
+  const confirmation = earlierIntakeConfirmation(readback);
+  if (confirmation === null) return;
+  const requests = unseen.get(executor) ?? new WeakMap<object, Map<string, UnseenConfirmation>>();
+  const sessions = requests.get(scope.dayRequest) ?? new Map<string, UnseenConfirmation>();
+  sessions.set(request.target.intakeSessionId, { scope, commandId: request.commandId, confirmation });
+  requests.set(scope.dayRequest, sessions);
+  unseen.set(executor, requests);
+}
+
+export function takeIntakeConfirmation(view: IntakeAttemptView): IntakeConfirmation | null {
+  const { client, sessionId, scope, executor } = view;
+  if (scope?.client !== client || executor === undefined) return null;
+  const sessions = unseen.get(executor)?.get(scope.dayRequest);
+  if (sessions === undefined) return null;
+  const found = sessions.get(sessionId);
+  if (found === undefined || !sameScope(scope, found.scope)) return null;
+  sessions.delete(sessionId);
+  const attempt = executor.retainedAttempts().findLast(entry => matchesIntakeView(entry, view));
+  return attempt?.request.commandId === found.commandId && attempt.outcome?.kind === "confirmed" ? found.confirmation : null;
+}
+
+function matchesIntakeView(attempt: RetainedCommandAttempt, { client, sessionId }: IntakeAttemptView): boolean {
+  return "family" in attempt.request && attempt.request.family === "intake" && attempt.scope.client === client
+    && attempt.request.target.intakeSessionId === sessionId;
+}
+
+export function retainedIntake(view: IntakeAttemptView) {
+  return view.executor?.retainedAttempts().find(attempt => matchesIntakeView(attempt, view) && attemptUnresolved(attempt));
+}
+
+export function openIntakeAttempt(view: IntakeAttemptView) {
+  const attempt = retainedIntake(view);
+  return Object.freeze({ ...view, openedAttempt: attempt?.state === "pending" ? attempt.request.commandId : undefined });
 }
 
 async function matchingIntakeReceipt(client: DashboardClient, request: IntakeRequest, sent: DashboardCommandRequest = request): Promise<IntakeReceipt | undefined> {

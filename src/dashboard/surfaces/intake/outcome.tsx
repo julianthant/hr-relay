@@ -9,7 +9,7 @@ import {
 } from "./intake-model.js";
 import { INTAKE_REVIEW_COPY, intakeReadinessBlockers, startRunsLabel, type RejectionReviewEligibility } from "./intake-review-model.js";
 import { IdentifierPopover } from "./manifest.js";
-import type { IntakeConfirmation } from "./intake-command-receipt.js";
+import type { IntakeConfirmation } from "./intake-command-model.js";
 
 const CONFIRMATION_TITLE = {
   applied: "Earlier update confirmed",

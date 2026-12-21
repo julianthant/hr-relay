@@ -6,6 +6,7 @@ import { intakeSession } from "./run-dialog-story-fixtures.js";
 
 export const UNCHANGED_INTAKE_CORRECTION = "10-4567";
 export const LATER_INTAKE_CORRECTION = "10998801";
+export const LATER_INTAKE_EXCLUSION = { sourceRow: 3, reason: "Duplicate export line" } as const;
 const UPDATED_AT = "2026-08-03T17:10:00.000Z";
 
 export function historicalIntakeSessions(accepted: boolean) {
@@ -36,7 +37,14 @@ export function historicalValidationSessions() {
     validated: IntakeSessionWireSchema.parse({
       ...before, validation: { ...validation, validatedAt: before.updatedAt, readAt: before.updatedAt },
     }),
-    corrected: IntakeSessionWireSchema.parse({ ...latest, state: "mapping", validation: { state: "none" }, reviewBinding: undefined }),
+    corrected: IntakeSessionWireSchema.parse({
+      ...latest,
+      expectedVersion: latest.expectedVersion + 1,
+      state: "mapping",
+      exclusions: [{ ...LATER_INTAKE_EXCLUSION, excludedAt: UPDATED_AT }],
+      validation: { state: "none" },
+      reviewBinding: undefined,
+    }),
   };
 }
 

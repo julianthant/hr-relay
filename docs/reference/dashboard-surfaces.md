@@ -733,9 +733,10 @@ The mounted Intake status region announces **Earlier update confirmed** for a ve
 **Earlier step accepted without a change** for an accepted no-op when Check settles.
 The workspace uses the latest session's validation state and keeps the operator's stage selection.
 With no explicit selection, the stage follows the latest session, including returning to Mapping
-when a later correction clears validation.
-While validation is cleared, Mapping and Review show saved corrected cells from the latest loaded
-session. The corrected rows and values are visible before the next Validate.
+when a later correction or exclusion clears validation.
+While validation is cleared, Mapping and Review show saved corrections and exclusions from the latest
+loaded session. Corrected values and excluded row numbers with their reasons are visible before the
+next Validate.
 When the pressed command control is disabled or removed, focus moves to the
 status region above the stage tabs. On success, focus returns to the control if it is usable or
 moves to the selected stage tab if the control disappeared, as it does after historical confirmation.

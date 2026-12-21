@@ -173,6 +173,91 @@ it.each([
   assert.deepEqual(checked, Array.from({ length: failedChecks + 1 }, () => receiptUrl));
 });
 
+async function startHistoricalCheck(dayRequest: number) {
+  const { before, latest } = historicalIntakeSessions(false);
+  let current: typeof latest | Promise<typeof latest> = before;
+  let finish: ((response: Response) => void) | undefined;
+  const h = await mountIntakeWorkspace(before, {
+    nowIso: "2026-08-03T17:00:00.000Z",
+    post: async () => { throw new Error("Synthetic lost reply"); },
+    read: async (_count, url) => url.includes("/commands/")
+      ? new Promise(resolve => { finish = resolve; }) : Response.json(await current),
+  });
+  await sendOriginal(h, false);
+  const original = verifyOriginalRequest(h.calls[0], false);
+  if (dayRequest !== 0) await h.render(true, dayRequest);
+  await flush(() => h.button(CHECK).click());
+  const release = finish;
+  assert.ok(release);
+  return {
+    h, latest,
+    serve: (session: typeof latest | Promise<typeof latest>) => { current = session; },
+    settle: () => flush(() => release(Response.json(historicalIntakeReceipt(original, false)))),
+    receiptUrl: `http://intake.test/api/v1/intake/${before.intakeSessionId}/commands/${original.commandId}`,
+  };
+}
+
+it.each([
+  { timing: "after", dayRequest: 0 },
+  { timing: "before", dayRequest: 1 },
+  { timing: "after", dayRequest: 1 },
+] as const)("announces Check once when Intake reopens $timing settlement on day request $dayRequest", async ({ timing, dayRequest }) => {
+  const { h, latest, serve, settle, receiptUrl } = await startHistoricalCheck(dayRequest);
+  const newestValue = "10-5678";
+  const newest = { ...latest, expectedVersion: latest.expectedVersion + 1,
+    corrections: latest.corrections.map(row => ({ ...row, correctedValue: newestValue })) };
+  await h.render(false, dayRequest);
+  if (timing === "before") {
+    await h.render(true, dayRequest);
+    assert.equal(h.button(CHECK).disabled, true);
+    assert.equal(h.button("Re-validate").disabled, true);
+  }
+  serve(timing === "after" ? latest : newest);
+  await settle();
+  if (timing === "after") {
+    assert.equal(h.host.textContent, "");
+    let finishRead!: (session: typeof newest) => void;
+    serve(new Promise(resolve => { finishRead = resolve; }));
+    await h.render(true, dayRequest);
+    assert.doesNotMatch(h.host.textContent ?? "", /Earlier update confirmed/u);
+    await h.render(false, dayRequest);
+    await flush(() => finishRead(latest));
+    serve(newest);
+    await h.render(true, dayRequest);
+  }
+  assert.match(statusRegion(h).textContent ?? "", /Earlier update confirmed/u);
+  assert.equal(h.host.textContent?.includes(CHECK), false);
+  assert.equal(h.button("Re-validate").disabled, false);
+  const review = stage(h, "Review");
+  await selectStage(review);
+  assert.ok(stagePanel(h, review).textContent?.includes(newestValue));
+  await h.render(false, dayRequest);
+  await h.render(true, dayRequest);
+  assert.doesNotMatch(h.host.textContent ?? "", /Earlier update confirmed/u);
+  assert.equal(h.host.textContent?.includes(CHECK), false);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.enqueued, 0);
+  assert.deepEqual(h.readUrls.filter(url => url.includes("/commands/")), [receiptUrl]);
+});
+
+it.each([
+  { change: "day request", dayRequest: 1, binding: undefined },
+  { change: "actor", dayRequest: 0, binding: { actorId: "other-operator", nowIso: "2026-08-03T17:00:00.000Z" } },
+  { change: "authority", dayRequest: 0, binding: { actorId: "local-operator", nowIso: "2026-08-03T17:11:00.000Z" } },
+])("keeps an unseen Check confirmation out of a replacement $change", async ({ dayRequest, binding }) => {
+  const { h, latest, serve, settle, receiptUrl } = await startHistoricalCheck(0);
+  await h.render(false);
+  serve(latest);
+  await settle();
+  await h.render(true, dayRequest, binding);
+  assert.doesNotMatch(h.host.textContent ?? "", /Earlier update confirmed/u);
+  assert.equal(h.host.textContent?.includes(CHECK), false);
+  assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.enqueued, 0);
+  assert.deepEqual(h.readUrls.filter(url => url.includes("/commands/")), [receiptUrl]);
+});
+
 it("selects and focuses Mapping when a later correction clears validation after an automatic Review", async () => {
   const { initial, validated, corrected } = historicalValidationSessions();
   let current = initial;

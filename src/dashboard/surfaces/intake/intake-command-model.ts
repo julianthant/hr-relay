@@ -1,39 +1,40 @@
 import type { z } from "zod";
 import { sameAuthority, sameScope } from "../../app/commands/command-attempt.js";
-import { attemptUnresolved, commandAttemptView } from "../../app/commands/command-outcome.js";
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { commandAttemptView } from "../../app/commands/command-outcome.js";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { IntakeSessionWireSchema } from "../../../models/intake/wire.js";
 import { IntakeCommandRequestSchema, type CommandRequest, type CommandResult, type BulkRunCommandOutcome, type DashboardCommandRequest } from "../../../rules/commands/commands.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { DashboardClient } from "../../client/index.js";
-import type { CommandExecutor, CommandOutcome, RetainedCommandAttempt } from "../../app/commands/command-executor.js";
+import type { CommandOutcome, RetainedCommandAttempt } from "../../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useDashboardCommandBinding } from "../../state/client-context-model.js";
 import { verifyIntakeCommand } from "./intake-command-effects.js";
-import { earlierIntakeConfirmation, observeIntakeReceipt, observeIntakeSettlement, type IntakeConfirmation, type IntakeReceipt } from "./intake-command-receipt.js";
+import {
+  earlierIntakeConfirmation, intakeBasis, keepIntakeConfirmation, observeIntakeReceipt, observeIntakeSettlement, openIntakeAttempt,
+  rememberIntakeBasis, retainedIntake, takeIntakeConfirmation, type IntakeAttemptEvidence, type IntakeAttemptView, type IntakeConfirmation, type IntakeReceipt,
+} from "./intake-command-receipt.js";
 import { intakeCommandProblem, type CommandProblem } from "./intake-model.js";
 
 export { verifyIntakeCommand };
+export type { IntakeConfirmation };
 export type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;
 export type IntakeCommand = IntakeCommandInput extends infer Request ? Request extends IntakeCommandInput ? Pick<Request, "type"> & (Request extends { payload: infer Payload } ? { readonly payload: Payload } : object) : never : never;
-interface IntakeAttemptEvidence { readonly before: IntakeSessionWire; readonly pendingKey: string; readonly zone: string }
-const intakeEvidence = new WeakMap<CommandExecutor, Map<string, IntakeAttemptEvidence>>();
 export function intakeFailureMessage(): string {
   return formatErrorCatalogFailure(createErrorCatalogFailure("TASK_UNHANDLED_FAILURE", {})).text;
 }
 
-type CommandView = Readonly<{ client: DashboardClient; sessionId: string; scope: DashboardCommandBinding["scope"] | undefined; executor: CommandExecutor | undefined }>;
 type CommandContext = Readonly<{
   live: () => boolean;
   inFlight: RefObject<object | undefined>;
-  view: CommandView;
+  view: IntakeAttemptView;
   binding: DashboardCommandBinding | undefined;
   adopt: (session: IntakeSessionWire, command?: IntakeRequest) => void;
   setPending: Dispatch<SetStateAction<string | null>>;
   setProblem: Dispatch<SetStateAction<CommandProblem | null>>;
-  setConfirmation: Dispatch<SetStateAction<IntakeConfirmation | null>>;
+  setConfirmation: (confirmation: IntakeConfirmation | null) => void;
 }>;
 const unsentProblem = () => ({ kind: "not-sent" as const, message: intakeFailureMessage() });
 
@@ -86,7 +87,10 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
       return verifyIntakeCommand(client, { ...basis, receipt }, sent, reply);
     },
     publish: (outcome: CommandOutcome) => {
-      if (!live()) return;
+      if (!live()) {
+        if (recover && outcome.kind === "confirmed") keepIntakeConfirmation(executor, scope, request, outcome.readback);
+        return;
+      }
       if (recover && !canPublishCheck(ctx, outcome)) return;
       binding.feedback(outcome);
       publishOutcome(ctx, request, outcome);
@@ -101,10 +105,6 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
   });
 }
 
-function rememberBasis(executor: CommandExecutor, commandId: string, basis: IntakeAttemptEvidence): void {
-  const evidence = intakeEvidence.get(executor) ?? new Map<string, IntakeAttemptEvidence>();
-  intakeEvidence.set(executor, evidence.set(commandId, basis));
-}
 function issueIntake(ctx: CommandContext, session: IntakeSessionWire, command: IntakeCommand, pendingKey: string): void {
   const { live, inFlight, view, binding, setProblem } = ctx;
   if (!live() || inFlight.current === view || retainedIntake(view) !== undefined) return;
@@ -123,7 +123,7 @@ function issueIntake(ctx: CommandContext, session: IntakeSessionWire, command: I
     return;
   }
   const basis = { before: session, pendingKey, zone: authority.epoch.bootstrap.serverClock.zone };
-  rememberBasis(executor, parsed.data.commandId, basis);
+  rememberIntakeBasis(executor, parsed.data.commandId, basis);
   performIntake(ctx, parsed.data, basis, false);
 }
 
@@ -132,17 +132,14 @@ function retryIntake(ctx: CommandContext, id: string): void {
   const attempt = retainedIntake(view);
   const request = attempt?.request;
   if (attempt?.state !== "settled" || request?.commandId !== id || !("family" in request) || request.family !== "intake") return;
-  const basis = view.executor === undefined ? undefined : intakeEvidence.get(view.executor)?.get(id);
+  const basis = intakeBasis(view.executor, id);
   if (basis !== undefined) performIntake(ctx, request, basis, true);
 }
 
-function retainedIntake({ client, executor, sessionId }: CommandView) {
-  return executor?.retainedAttempts().find(attempt => "family" in attempt.request && attempt.request.family === "intake"
-    && attempt.scope.client === client && attempt.request.target.intakeSessionId === sessionId && attemptUnresolved(attempt));
-}
 function settleObservedIntake(ctx: CommandContext, attempt: RetainedCommandAttempt | undefined, refresh: () => void): void {
   if (attempt?.outcome === undefined) return refresh();
   const { outcome, scope } = attempt;
+  if (outcome.kind === "confirmed" && earlierIntakeConfirmation(outcome.readback) !== null) return refresh();
   if (sameScope(ctx.view.scope, scope)) return publishOutcome(ctx, undefined, outcome);
   if (sameAuthority(ctx.view.scope, scope) && outcome.kind !== "confirmed") {
     ctx.setProblem(intakeCommandProblem(outcome));
@@ -154,33 +151,29 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   const binding = useDashboardCommandBinding();
   const [pending, setPending] = useState<string | null>(null);
   const [problem, setProblem] = useState<CommandProblem | null>(null);
-  const [confirmation, setConfirmation] = useState<IntakeConfirmation | null>(null);
+  const [publication, setPublication] = useState<{ view: IntakeAttemptView; confirmation: IntakeConfirmation | null }>();
   const scope = binding?.scope;
   const executor = binding?.executor;
-  const view = useMemo(() => {
-    const owner = { client, sessionId, scope, executor };
-    const attempt = retainedIntake(owner);
-    const openedAttempt = attempt?.state === "pending" ? attempt.request.commandId : undefined;
-    return Object.freeze({ ...owner, openedAttempt });
-  }, [client, sessionId, scope, executor]);
-  const current = useRef<CommandView>(view);
+  const view = useMemo(() => openIntakeAttempt({ client, sessionId, scope, executor }), [client, sessionId, scope, executor]);
+  const current = useRef(view);
   current.current = view;
   const active = useRef(false);
   const inFlight = useRef<object | undefined>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     active.current = true;
     return () => { active.current = false; };
   }, []);
   const ctx = useMemo<CommandContext>(() => ({
     live: () => active.current && current.current === view,
-    inFlight, view, binding, adopt, setPending, setProblem, setConfirmation,
+    inFlight, view, binding, adopt, setPending, setProblem,
+    setConfirmation: confirmation => setPublication({ view, confirmation }),
   }), [view, binding, adopt]);
   const acceptRetained = useEffectEvent((attempt: RetainedCommandAttempt | undefined) => settleObservedIntake(ctx, attempt, refresh));
   useEffect(() => {
     inFlight.current = undefined;
     setPending(null);
     setProblem(null);
-    setConfirmation(null);
+    setPublication(previous => previous?.view === view ? previous : undefined);
     if (view.openedAttempt === undefined) return;
     inFlight.current = view;
     return observeIntakeSettlement(view.executor, view.openedAttempt, attempt => {
@@ -195,5 +188,10 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
     issueIntake(ctx, session, command, pendingKey);
   }, [ctx]);
   const recovery = retained === undefined ? null : { waiting: retained.state === "pending", retry: () => retryIntake(ctx, retained.request.commandId) };
-  return { issue, pending, problem, setProblem, confirmation, recovery, busy, commandView: view };
+  const confirmation = publication?.view === view ? publication.confirmation : null;
+  const publishConfirmation = useCallback(() => {
+    const next = takeIntakeConfirmation(view);
+    if (next !== null) setPublication({ view, confirmation: next });
+  }, [view]);
+  return { issue, pending, problem, setProblem, confirmation, publishConfirmation, recovery, busy, commandView: view };
 }

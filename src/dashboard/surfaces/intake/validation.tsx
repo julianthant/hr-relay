@@ -167,21 +167,34 @@ function targetLabel(session: IntakeSessionWire, field: string): string {
   return session.targets.find((target) => target.targetFieldId === field)?.label ?? field;
 }
 
-export function CorrectionHistory({ session }: Readonly<{ session: IntakeSessionWire }>) {
-  if (session.corrections.length === 0) return null;
-  return (
-    <section aria-label="Corrected cells">
-      <Well className="flex flex-col gap-[var(--ds-space-tight)]">
-        <SectionLabel>{INTAKE_REVIEW_COPY.corrections}</SectionLabel>
-        {session.corrections.map((correction) => (
-          <span key={`${String(correction.sourceRow)}:${correction.field}`}
-            className={cn(dsText.body, "flex flex-wrap items-baseline gap-[var(--ds-space-snug)] text-[color:var(--ds-fg-secondary)]")}>
-            {`row ${String(correction.sourceRow)} · ${correctionText(correction, targetLabel(session, correction.field))}`}
-          </span>
-        ))}
-      </Well>
-    </section>
-  );
+export function SavedRowDecisions({ session }: Readonly<{ session: IntakeSessionWire }>) {
+  return <>
+    {session.corrections.length > 0 && (
+      <section aria-label="Corrected cells">
+        <Well className="flex flex-col gap-[var(--ds-space-tight)]">
+          <SectionLabel>{INTAKE_REVIEW_COPY.corrections}</SectionLabel>
+          {session.corrections.map((correction) => (
+            <span key={`${String(correction.sourceRow)}:${correction.field}`}
+              className={cn(dsText.body, "flex flex-wrap items-baseline gap-[var(--ds-space-snug)] text-[color:var(--ds-fg-secondary)]")}>
+              {`row ${String(correction.sourceRow)} · ${correctionText(correction, targetLabel(session, correction.field))}`}
+            </span>
+          ))}
+        </Well>
+      </section>
+    )}
+    {session.exclusions.length > 0 && (
+      <section aria-label="Excluded rows">
+        <Well className="flex flex-col gap-[var(--ds-space-tight)]">
+          <SectionLabel>{INTAKE_REVIEW_COPY.exclusions}</SectionLabel>
+          {session.exclusions.map((exclusion) => (
+            <span key={exclusion.sourceRow} className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
+              {`row ${String(exclusion.sourceRow)} — ${exclusion.reason}`}
+            </span>
+          ))}
+        </Well>
+      </section>
+    )}
+  </>;
 }
 
 type ReviewProps = ReviewCommands & Readonly<{
@@ -193,7 +206,7 @@ function ValidatedReview({ session, validation, busy, pending, reviewed, onRevie
   const locked = busy || session.state === "enqueued" || session.state === "discarded";
   const labelOf = (field: string) => targetLabel(session, field);
 
-  if (rejects.length === 0 && validation.excluded.length === 0 && session.corrections.length === 0) {
+  if (rejects.length === 0 && session.exclusions.length === 0 && session.corrections.length === 0) {
     return (
       <EmptyState icon={<CheckCircle2 aria-hidden className={dsIcon.lg} />} title={INTAKE_REVIEW_COPY.noRejectionsTitle}
         description={INTAKE_REVIEW_COPY.noRejectionsDescription} />
@@ -208,17 +221,7 @@ function ValidatedReview({ session, validation, busy, pending, reviewed, onRevie
           description={INTAKE_REVIEW_COPY.reviewDescription} />
       </>
     )}
-    <CorrectionHistory session={session} />
-    {validation.excluded.length > 0 && (
-      <Well aria-label="Excluded rows" className="flex flex-col gap-[var(--ds-space-tight)]">
-        <SectionLabel>{INTAKE_REVIEW_COPY.exclusions}</SectionLabel>
-        {session.exclusions.map((exclusion) => (
-          <span key={exclusion.sourceRow} className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
-            {`row ${String(exclusion.sourceRow)} — ${exclusion.reason}`}
-          </span>
-        ))}
-      </Well>
-    )}
+    <SavedRowDecisions session={session} />
   </>;
 }
 
@@ -232,7 +235,7 @@ export function ValidationReview(props: ReviewProps) {
           description={session.bindings.length === 0
             ? "Match at least one column on Mapping, then press Validate to see which rows can run."
             : "A mapping change clears the last check. Press Validate to check every row against the current mapping."} />
-        <CorrectionHistory session={session} />
+        <SavedRowDecisions session={session} />
       </div>
     );
   }

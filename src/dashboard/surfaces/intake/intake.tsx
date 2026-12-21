@@ -24,7 +24,7 @@ import { MappingGrid } from "./mapping.js";
 import { IntakeCommandStatus, OutcomeBand } from "./outcome.js";
 import { PriorImportComparison, RerunStageView } from "./rerun.js";
 import { SourceBand } from "./source.js";
-import { CorrectionHistory, ValidationReview } from "./validation.js";
+import { SavedRowDecisions, ValidationReview } from "./validation.js";
 
 type Wiring = ReturnType<typeof useIntakeWiringAdapter>;
 type Session = Extract<Wiring["resource"], { state: "loaded" }>["session"];
@@ -112,7 +112,7 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
       </Tab>
     </TabList>
     <TabPanel value="mapping" className="space-y-[var(--ds-space-loose)]">
-      {session.validation.state === "none" && <CorrectionHistory session={session} />}
+      {session.validation.state === "none" && <SavedRowDecisions session={session} />}
       <MappingPanel session={session} wiring={wiring} />
     </TabPanel>
     <TabPanel value="review">
