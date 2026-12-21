@@ -106,7 +106,7 @@ it.each(["already stopped", "verified quit", "current format"])("publishes %s wi
     expect(launcher.isHeld).toHaveReturnedWith(true);
     expect(launcher.close).not.toHaveBeenCalled();
     if (verified) expect(verified).toHaveBeenCalledOnce();
-    expect(descriptors).toHaveBeenCalledTimes(current ? 0 : 1);
+    expect(descriptors).toHaveBeenCalledTimes(1);
     expect(fixture.snapshot()).toEqual(before);
   });
   if (!current) deployAndRestartDashboard.mockImplementation(async () => {
@@ -213,7 +213,6 @@ async function expectPreflightError(run: () => Promise<void>, cause: PreflightCa
   if (cause instanceof RegExp) expect(evidence?.message).toMatch(cause);
   else expect(evidence).toMatchObject(cause);
 }
-
 async function expectNamedRefusal(fixture: Fixture, harness: ReturnType<typeof releaseHarness>, cause: PreflightCause, extraPaths: readonly string[] = []) {
   const before = fixture.snapshot(extraPaths);
   const entries = () => readdirSync(fixture.workspace, { recursive: true }).sort(), beforeEntries = entries();
@@ -226,15 +225,14 @@ async function expectNamedRefusal(fixture: Fixture, harness: ReturnType<typeof r
   expect(harness.syncStaging).not.toHaveBeenCalled();
   expect(harness.deployAndRestartDashboard).not.toHaveBeenCalled();
 }
-
 it.each(["current", "predecessor"] as const)("refuses %s release for a schema-valid continuity mismatch", async format => {
   const fixture = await stoppedReleaseWorkspace(format);
   const harness = releaseHarness(fixture.workspace, fixture.lifetime);
   rewriteContinuity(fixture, continuity => ({ ...continuity, digest: continuity.digest === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64) }));
   await expectNamedRefusal(fixture, harness, /profile-registry-continuity-mismatch/u);
 });
-it("holds marker 10 release before publication while an unrelated process holds its database", async () => {
-  const fixture = await stoppedReleaseWorkspace("predecessor");
+async function expectDatabaseHeldRefusal(format: "current" | "predecessor") {
+  const fixture = await stoppedReleaseWorkspace(format);
   const harness = releaseHarness(fixture.workspace, fixture.lifetime), held = `p124\nf7\ntREG\nn${fixture.database}\n`;
   harness.descriptors.mockReturnValue(held).mockImplementationOnce(() => {
     fixture.lifetime.assertHeld();
@@ -242,7 +240,9 @@ it("holds marker 10 release before publication while an unrelated process holds 
     return held;
   });
   await expectNamedRefusal(fixture, harness, /^profile-process-closure-unproved$/u);
-});
+}
+it("holds marker 10 release before publication while an unrelated process holds its database", () => expectDatabaseHeldRefusal("predecessor"));
+it("holds marker 11 release before publication while an unrelated process holds its database", () => expectDatabaseHeldRefusal("current"));
 const privateWrite = { mode: 0o600 } as const;
 
 function retainBrowserStage(fixture: Fixture, suffix: "tmp" | "compact.tmp"): string[] {
