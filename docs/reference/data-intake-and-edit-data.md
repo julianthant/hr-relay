@@ -472,6 +472,13 @@ that support physical-row selection can also bind a row coordinate. Planning cap
 mappings and values at that revision. Confirmation checks the revision again. Historical run
 references keep their original bytes and schema hashes for evidence and historical display.
 
+Batch row review uses the gate decision registration for each workflow and step proof. Its
+row-selection binding selects the CRM document, I-9 retention, OCR roster or Emergency Contact
+roster validator. Candidate projection, operator resolution and execution authentication use the
+same registration. Resolution checks the retained source digest, workbook type and current
+revision before recording an operator selection. Historical choices retain their recorded evidence.
+
+
 A save replaces the current spreadsheet. Its content revision guards edits, reads and workbook
 writes. The creation record independently proves workflow publication replay. Clone copies the
 current content to a new entry. Retired naming actions retain their original requests in the local

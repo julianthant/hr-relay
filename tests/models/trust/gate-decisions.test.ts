@@ -18,6 +18,16 @@ describe("gate resolution declarations", () => {
     assert.equal(GateDecisionDeclarationSchema.safeParse(declaration).success, false);
     assert.equal(GateDecisionDeclarationSchema.safeParse({ ...declaration, resolution: { source: "unverified" } }).success, false);
   });
+  it("requires a matching batch selection and captured source binding for every registered row gate", () => {
+    const batches = GATE_DECISIONS.filter(value => value.gateId === "worksheet-row-choice" || value.gateId === "document-row-choice");
+    assert.ok(batches.length > 0);
+    for (const declaration of batches) {
+      const { rowSelection: _selection, ...missing } = declaration;
+      assert.equal(GateDecisionDeclarationSchema.safeParse(missing).success, false);
+      assert.equal(GateDecisionDeclarationSchema.safeParse({ ...declaration, resolution: { source: "operator" } }).success, false);
+      assert.equal(GateDecisionDeclarationSchema.safeParse({ ...declaration, rowSelection: declaration.rowSelection === "crm-documents" ? "i9-retention" : "crm-documents" }).success, false);
+    }
+  });
   it("binds every CRM row-choice gate to its retained resolution checkpoint", () => {
     for (const workflow of ["crm-doc-download", "crm-doc-download-reference", "crm-doc-download-package-worksheets"]) {
       assert.deepEqual(gateDecisionFor(workflow, "document-row-choice").resolution,
