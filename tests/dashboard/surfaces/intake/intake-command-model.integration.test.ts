@@ -107,12 +107,13 @@ describe("Intake effect readback through the typed transport", () => {
     const verify = (receipt?: IntakeReceiptRecord) => verifyIntakeCommand(client, { before, zone: FIXTURE_ZONE, receipt }, sent, applied(sent));
     assert.equal((await verify()).state, "conflict");
     assert.deepEqual(await verify(proving), { state: "matched", evidence: { session: latest, reply: applied(sent), earlierReceipt: proving } });
-    assert.equal((await verify(recorded(before.expectedVersion + 2))).state, "mismatch");
+    const advanced = recorded(latest.expectedVersion);
+    assert.deepEqual(await verify(advanced), { state: "matched", evidence: { session: latest, reply: applied(sent), earlierReceipt: advanced } });
+    assert.equal((await verify(recorded(latest.expectedVersion + 1))).state, "mismatch");
     assert.equal((await verify(recorded(before.expectedVersion))).state, "mismatch");
-    assert.equal(reads.length, 4);
+    assert.equal(reads.length, 5);
     assert.equal(reads.some(url => url.includes("/commands/")), false);
   });
-
   it("proves mapping, correction, exclusion and layout clearing, including a real no-op", async () => {
     const before = FIXTURE_INTAKE_MAPPING;
     const held = before.bindings[0];
@@ -157,7 +158,6 @@ describe("Intake effect readback through the typed transport", () => {
     assert.deepEqual([conflict.outcome.kind, conflict.outcome.reply], ["conflict", conflict.receipt.result]);
     assert.deepEqual([conflict.sessionReads, conflict.busy, conflict.recoverable, conflict.adopted], [0, false, false, []]);
   });
-
   it("distinguishes automatic prior comparison from explicit persisted selection and exact no-op", async () => {
     const rerun = FIXTURE_INTAKE_MANIFEST.rerun;
     assert.ok(rerun);

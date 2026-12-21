@@ -337,10 +337,13 @@ stay disabled until the attempt settles. After a day request change, the workspa
 session and shows any refusal from the same authority.
 A failed read or a missing receipt leaves an unknown result unresolved. An exact receipt for a
 version conflict with no effects offers **Reload the session** and keeps edits disabled until the
-session read succeeds. Check confirms an earlier update with an exact receipt at the next
-version. A successful no-op requires an audited evaluation version, which can be newer than the
-view that submitted the correction. For either confirmation, Check adopts the latest session
-with later edits intact. Missing or incompatible evidence keeps the attempt locked.
+session read succeeds. For preparation commands that evaluate against current authority, Check
+accepts an exact receipt whose audited applied version follows the submitted version and is at
+or before the served session version. An explicit comparison or enqueue receipt for a save
+requires the submitted version plus one. A successful no-op requires an audited evaluation
+version, which can be newer than the view that submitted the correction. For either confirmation,
+Check adopts the latest session with later edits intact. Missing or incompatible evidence keeps
+the attempt locked.
 If the active operator or dashboard authority has changed, Check explains that the result is
 still unknown and asks the operator to verify it through the original session or get help.
 

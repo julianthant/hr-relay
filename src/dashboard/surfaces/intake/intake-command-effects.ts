@@ -165,15 +165,16 @@ function noOpHolds({ request, before, next }: EffectInput, version: number): boo
     && (comparisonManifestId === undefined || comparisonManifestId === before.comparisonManifestId);
 }
 
-function earlierReceiptMatches(recorded: IntakeReceipt, input: EffectInput): boolean {
+function earlierReceiptMatches({ appliedVersion, noOpVersion, result }: IntakeReceipt, input: EffectInput): boolean {
   const { request, next, reply } = input;
-  const { appliedVersion, noOpVersion } = recorded;
-  const { expectedVersion } = request.target;
+  const firstAdvance = request.target.expectedVersion + 1;
   return (appliedVersion === null
     ? noOpVersion !== undefined && noOpHolds(input, noOpVersion)
-    : appliedVersion === expectedVersion + 1 && next.expectedVersion > appliedVersion)
-    && (recorded.result.state === "applied" || recorded.result.state === "already-applied")
-    && same(recorded.result.affectedTargets, reply.affectedTargets) && reply.affectedTargets.length === 1;
+    : noOpVersion === undefined && (appliedVersion === firstAdvance ? appliedVersion < next.expectedVersion
+      : appliedVersion > firstAdvance && appliedVersion <= next.expectedVersion
+        && (request.type !== "inspect-intake" || request.payload.comparisonManifestId === undefined)))
+    && (result.state === "applied" || result.state === "already-applied")
+    && same(result.affectedTargets, reply.affectedTargets) && reply.affectedTargets.length === 1;
 }
 
 function earlierReceipt(input: EffectInput, receipt: IntakeReceipt | undefined): IntakeReceipt | "unproved" | undefined {
@@ -184,7 +185,6 @@ function earlierReceipt(input: EffectInput, receipt: IntakeReceipt | undefined):
 }
 
 type VerifyBasis = Readonly<{ before: IntakeSessionWire; zone: string; receipt?: IntakeReceipt | undefined }>;
-
 export async function verifyIntakeCommand(client: DashboardClient, { before, zone, receipt }: VerifyBasis, request: IntakeRequest, reply: CommandResult): Promise<CommandReadbackVerification> {
   if (reply.state !== "applied" && reply.state !== "already-applied") return { state: "mismatch", evidence: reply };
   const next = IntakeSessionWireSchema.parse(await client.intakeSession(request.target.intakeSessionId));

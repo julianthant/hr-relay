@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, it } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { verifyIntakeCommand } from "../../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import type { IntakeCommand, IntakeRequest, useIntakeCommands } from "../../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import { IntakeCommandResultWireSchema } from "../../../../src/models/dashboard/workbooks.js";
-import type { IntakeSessionWire } from "../../../../src/models/intake/wire.js";
+import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import { CommandResultSchema, IntakeCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { createIntakeAuthority } from "../../../support/fixtures/dashboard/fixture-intake-authority.js";
-import { capturedExecutor, mount, unmountRoot } from "../../../support/helpers/dashboard/intake-command-harness.js";
+import { FIXTURE_INTAKE_MANIFEST, FIXTURE_INTAKE_MAPPING } from "../../../support/fixtures/dashboard/fixture-intake.js";
+import { FIXTURE_ZONE, applied, capturedExecutor, clientFor, mount, request as intakeRequest, unmountRoot } from "../../../support/helpers/dashboard/intake-command-harness.js";
 import { flush, mountIntakeWorkspace, unmountIntakeWorkspace } from "../../../support/helpers/dashboard/intake-workspace.js";
 
 type Authority = Awaited<ReturnType<typeof createIntakeAuthority>>;
@@ -174,4 +176,119 @@ it.each(proofModes)("checks a lost identical correction from a stale view with %
   assert.equal(authority.database.getMeta().authorityGeneration, generation);
   if (confirmed) authority.restart();
   assert.deepEqual(await receiptAt(authority, receiptUrl), receipt);
+});
+
+const advanceModes = ["lost", "delayed", "later edit", "ahead", "at submitted", "missing", "saved and no-op", "fractional"] as const;
+
+function advancedReceipt(mode: (typeof advanceModes)[number], receipt: Receipt) {
+  switch (mode) {
+    case "ahead": return { ...receipt, appliedVersion: 5 };
+    case "at submitted": return { ...receipt, appliedVersion: 2 };
+    case "missing": return { ...receipt, appliedVersion: null };
+    case "saved and no-op": return { ...receipt, noOpVersion: 4 };
+    case "fractional": return { ...receipt, appliedVersion: 3.5 };
+    default: return receipt;
+  }
+}
+
+function assertAdvancedReceiptOutcome(confirmed: boolean, latest: IntakeSessionWire, receipt: Receipt) {
+  const outcome = capturedExecutor()?.retainedAttempts()[0]?.outcome;
+  assert.equal(outcome?.kind, confirmed ? "confirmed" : "uncertain");
+  if (outcome?.kind === "confirmed") {
+    assert.deepEqual(outcome.readback, { session: latest, reply: receipt.result, earlierReceipt: receipt });
+  }
+}
+
+it.each(advanceModes)("settles a v2 correction applied at v4 after a second view saves v3: %s", async mode => {
+  const authority = await createIntakeAuthority(); authorities.push(authority);
+  const firstView = await bind(authority, (await authority.upload()).session, "emplId", 0);
+  const staleView = await authority.intake.read(firstView.intakeSessionId);
+  assert.deepEqual(staleView, firstView);
+  assert.equal(staleView.expectedVersion, 2);
+  const mapped = await bind(authority, firstView, "effectiveDate", 1);
+  assert.equal(mapped.expectedVersion, 3);
+  assert.deepEqual(mapped.corrections, []);
+  const sent: IntakeRequest[] = [];
+  const reads: string[] = [];
+  const replyHeld = Promise.withResolvers<void>();
+  const releaseReply = Promise.withResolvers<void>();
+  const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {
+    if (init?.method === "POST") {
+      assert.ok(typeof init.body === "string");
+      const submitted = IntakeCommandRequestSchema.parse(JSON.parse(init.body));
+      sent.push(submitted);
+      const response = await authority.post(submitted);
+      assert.equal(CommandResultSchema.parse(await response.clone().json()).state, "applied");
+      if (mode === "delayed") {
+        replyHeld.resolve();
+        await releaseReply.promise;
+        return response;
+      }
+      throw new Error("lost response");
+    }
+    reads.push(url);
+    if (!url.includes("/commands/")) return authority.app.request(url);
+    return Response.json(advancedReceipt(mode, await receiptAt(authority, url)));
+  } });
+  let model!: ReturnType<typeof useIntakeCommands>;
+  const adopted: IntakeSessionWire[] = [];
+  await mount(client, value => { model = value; }, session => { adopted.push(session); }, { sessionId: staleView.intakeSessionId });
+  await act(async () => {
+    model.issue(staleView, correction, "correct");
+    if (mode === "delayed") await replyHeld.promise;
+  });
+  const sessionUrl = `http://intake.test/api/v1/intake/${staleView.intakeSessionId}`;
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].target, { intakeSessionId: staleView.intakeSessionId, expectedVersion: 2 });
+  const receiptUrl = `${sessionUrl}/commands/${sent[0].commandId}`;
+  const receipt = await receiptAt(authority, receiptUrl);
+  assert.deepEqual(receipt.request, { ...sent[0], requestedAt: receipt.request.requestedAt });
+  assert.deepEqual([receipt.appliedVersion, receipt.noOpVersion], [4, undefined]);
+  assert.deepEqual(authority.database.authority.commandAudits.findByCommand(sent[0].commandId)?.versionChanges, [
+    { target: { family: "intake", intakeSessionId: staleView.intakeSessionId }, before: 3, after: 4 },
+  ]);
+  const saved = await authority.intake.read(staleView.intakeSessionId);
+  assert.deepEqual(saved.bindings, mapped.bindings);
+  assert.equal(saved.expectedVersion, 4);
+  assert.equal(saved.corrections[0]?.correctedValue, correction.payload.correctedValue);
+  if (mode === "delayed") {
+    assert.deepEqual(reads, []);
+    assert.equal(model.busy, true);
+    await act(async () => releaseReply.resolve());
+    assert.deepEqual(reads, [sessionUrl]);
+    assert.equal(model.problem?.kind === "conflict" && model.problem.applied, true);
+    assert.equal(model.recovery, null);
+    assert.deepEqual(adopted, []);
+    return;
+  }
+  assert.deepEqual(reads, []);
+  assert.ok(model.recovery);
+  const latest = mode === "later edit"
+    ? await send(authority, saved, correction.type, { ...correction.payload, correctedValue: "10998801" }) : saved;
+  assert.equal(latest.expectedVersion, mode === "later edit" ? 5 : 4);
+  const generation = authority.database.getMeta().authorityGeneration;
+  await act(async () => model.recovery?.retry());
+  const confirmed = mode === "lost" || mode === "later edit";
+  assertAdvancedReceiptOutcome(confirmed, latest, receipt);
+  assert.deepEqual([model.recovery === null, model.busy, adopted], [confirmed, !confirmed, confirmed ? [latest] : []]);
+  assert.deepEqual(reads, mode === "saved and no-op" || mode === "fractional" ? [receiptUrl] : [receiptUrl, sessionUrl]);
+  assert.equal(sent.length, 1);
+  assert.equal(authority.database.getMeta().authorityGeneration, generation);
+});
+
+it("requires the next applied revision for explicit comparison and enqueue receipts", async () => {
+  const before = FIXTURE_INTAKE_MAPPING;
+  const latest = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 2 });
+  const comparison = intakeRequest(before, { type: "inspect-intake", payload: { comparisonManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId } });
+  const record = { state: "recorded", request: comparison, result: applied(comparison), appliedVersion: latest.expectedVersion };
+  const client = clientFor(() => latest);
+  for (const [version, expected] of [[before.expectedVersion + 1, "matched"], [latest.expectedVersion, "mismatch"]] as const) {
+    const receipt = IntakeCommandResultWireSchema.parse({ ...record, appliedVersion: version });
+    assert.ok(receipt.state === "recorded");
+    assert.equal((await verifyIntakeCommand(client, { before, zone: FIXTURE_ZONE, receipt }, comparison, receipt.result)).state, expected);
+  }
+  const enqueue = intakeRequest(before, { type: "enqueue-intake-manifest", payload: { dryRun: true } });
+  const queued = { ...record, request: enqueue, result: applied(enqueue) };
+  assert.equal(IntakeCommandResultWireSchema.safeParse(queued).success, false);
+  assert.equal(IntakeCommandResultWireSchema.safeParse({ ...queued, appliedVersion: before.expectedVersion + 1 }).success, true);
 });
