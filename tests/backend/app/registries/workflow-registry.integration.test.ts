@@ -80,6 +80,8 @@ describe("workflow definition registry conformance", () => {
         label: group.label,
         nodes: group.nodes.map(({ id }) => String(id)),
       })), String(descriptor.id)).toEqual(expectedGroups);
+      expect(projectRunTimeline(descriptor).flatMap(step => step.nodes.map(node => node.id)), String(descriptor.id))
+        .toEqual(descriptor.nodes.map(({ id }) => id));
       expect(descriptor.nodes.map(({ id }) => String(id)).toSorted(), String(descriptor.id))
         .toEqual(expectedTaskIds.toSorted());
       expect([...new Set(workflowProjections(descriptor).steps.map(({ nodeId }) => String(nodeId)))]
@@ -150,14 +152,14 @@ describe("workflow definition registry conformance", () => {
         expect(detail.timeline.steps?.map(step => ({
           key: step.key,
           label: step.label,
-          members: step.members.map(member => ({ label: member.label, nodeIds: [member.nodeId, ...member.additionalNodeIds ?? []] })),
-        })), id).toEqual(projectRunTimeline(descriptor.timeline).map(({ key, label, nodes, referenceCheck }) => ({
+          members: step.members.flatMap(member => [member.nodeId, ...member.additionalNodeIds ?? []]
+            .map(nodeId => ({ label: member.label, nodeId }))),
+        })), id).toEqual(projectRunTimeline(descriptor).map(({ key, label, nodes, referenceCheck }) => ({
           key,
           label,
           members: nodes.flatMap(node => {
             if (referenceComparisonForGate(node.id) !== undefined) return [];
-            if (referenceCheck?.nodeIds.includes(node.id)) return node.id === referenceCheck.nodeIds[0] ? [referenceCheck] : [];
-            return [{ label: node.label, nodeIds: [node.id] }];
+            return [{ label: referenceCheck?.nodeIds.includes(node.id) ? referenceCheck.label : node.label, nodeId: node.id }];
           }),
         })));
       }

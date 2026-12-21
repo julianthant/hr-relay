@@ -81,7 +81,7 @@ describe("shared reference comparisons", () => {
 
   it("plans one reference check substep for each Onboarding step with comparison stages", () => {
     const { descriptor } = compileWorkflow(onboardingWorkflow);
-    const planned = projectRunTimeline(descriptor.timeline);
+    const planned = projectRunTimeline(descriptor);
     assert.deepEqual(planned.map(step => step.key), ["crm-data", "ucpath-search", "i9-search", "hire-review", "i9-creation", "ucpath-hire", "master-results"]);
     assert.deepEqual(planned.flatMap(step => step.referenceCheck === undefined ? [] : [[step.key, step.referenceCheck]]), [
       ["crm-data", { label: "Check reference spreadsheets", nodeIds: ["reference-fields-start", "reference-fields-crm-source", "reference-fields-hire-plan"] }],

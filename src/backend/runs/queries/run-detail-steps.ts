@@ -1,7 +1,5 @@
 import type { TypedStepView } from "./run-detail/typed-values.js";
 import { TimelineStepWireSchema, type TimelineDuration, type TimelineStepWire } from "../../../models/dashboard/run-detail.js";
-import type { SubjectCheckpointSource } from "../projections/run-subject-title.js";
-import type { RunRecord } from "../../../models/run/record.js";
 import type { DelegationWaitState } from "../../../models/run/summary.js";
 import type { RunFoldRecord } from "../projections/run-queue-projection.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
@@ -49,40 +47,6 @@ export function spanNotRunReason(
   return reason;
 }
 
-export function untakenBranchNodes(row: RunFoldRecord | undefined): ReadonlySet<string> {
-  const latest = new Map<string, RunFoldRecord["taskSpans"][number]>();
-  for (const span of row?.taskSpans ?? []) {
-    const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
-    if (nodeId === undefined) continue;
-    const held = latest.get(nodeId);
-    if (held === undefined || (held.startedAt ?? held.endedAt ?? "").localeCompare(span.startedAt ?? span.endedAt ?? "") <= 0) latest.set(nodeId, span);
-  }
-  return new Set([...latest].flatMap(([nodeId, span]) => {
-    const reason = spanNotRunReason(span, nodeId);
-    return reason === "condition-false" || reason === "branch-not-selected" ? [nodeId] : [];
-  }));
-}
-
-export function replaySourceOf(
-  checkpoints: SubjectCheckpointSource,
-  authority: RunRecord,
-  nodeId: string,
-): { attempt: number; claimGeneration?: number } | undefined {
-  const { lifecycle } = authority;
-  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "done") return undefined;
-  const stored = checkpoints.latestCheckpoint(
-    authority.envelope.workflow,
-    authority.envelope.itemId,
-    nodeId, authority.envelope.runId,
-  );
-  if (stored === undefined) return undefined;
-  if (stored.runId === authority.envelope.runId) return undefined;
-  return {
-    attempt: stored.attempt,
-    ...(stored.claimGeneration === undefined ? {} : { claimGeneration: stored.claimGeneration }),
-  };
-}
-
 type StepInput = {
   timeline: ReturnType<typeof projectRunTimeline>;
   row: RunFoldRecord;
@@ -91,7 +55,6 @@ type StepInput = {
   replaySource: (nodeId: string) => { attempt: number; claimGeneration?: number } | undefined;
   wait: DelegationWaitState | null | undefined;
   typed: ReadonlyMap<string, TypedStepView>;
-  untaken: ReadonlySet<string>;
   referenceReviews: ReadonlySet<string>;
 };
 
@@ -170,24 +133,26 @@ function executedMember(node: Readonly<{ id: string; label: string }>, execution
 function stepMembers(category: StepInput["timeline"][number], members: Member[]) {
   const referenceCheck = category.referenceCheck;
   const checks = members.filter(member => referenceCheck?.nodeIds.includes(member.nodeId));
+  const start = members.findIndex(member => member === checks[0]);
+  const combine = checks.every((member, index) => member === members[start + index] && member.notRunReason === undefined);
   const [firstCheck, ...laterChecks] = checks;
-  const checkIds = new Set(laterChecks.map(check => check.nodeId));
+  const checkIds = new Set(combine ? laterChecks.map(check => check.nodeId) : []);
   const checkDurations = checks.flatMap(check => check.durationMs === undefined ? [] : [check.durationMs]);
   const checkStates = checks.map(check => check.state);
   const checkState = foldCategoryState(checkStates.map(state => state === "replayed" ? "done" : state), true);
   return members.filter(member => !checkIds.has(member.nodeId)).map(member => {
-    if (referenceCheck !== undefined && member === firstCheck && laterChecks.length > 0) return {
+    if (referenceCheck !== undefined && member === firstCheck && checkIds.size > 0) return {
       nodeId: member.nodeId,
       additionalNodeIds: [...checkIds],
       categoryKey: category.key,
       label: referenceCheck.label,
-      state: checkState === "done" && checkStates.includes("skipped") ? "skipped" : checkState,
+      state: checkState,
       ...(checkDurations.length === 0 ? {} : { durationSec: Math.round(checkDurations.reduce((sum, ms) => sum + ms, 0) / 1000) }),
     };
     return {
       nodeId: member.nodeId,
       categoryKey: category.key,
-      label: member === firstCheck && referenceCheck !== undefined ? referenceCheck.label : member.label,
+      label: referenceCheck?.nodeIds.includes(member.nodeId) ? referenceCheck.label : member.label,
       state: member.state,
       ...(member.durationMs === undefined ? {} : { durationSec: Math.round(member.durationMs / 1000) }),
       ...(member.replayedFrom === undefined ? {} : { replayedFrom: member.replayedFrom }),
@@ -197,11 +162,12 @@ function stepMembers(category: StepInput["timeline"][number], members: Member[])
 }
 
 export function buildTimelineSteps(input: StepInput): TimelineStepWire[] {
-  const { runTerminal, runCancelled, wait, typed, untaken, referenceReviews } = input;
+  const { runTerminal, runCancelled, wait, typed, referenceReviews } = input;
   const memberOf = memberReader(input);
   const steps = input.timeline.flatMap((category) => {
-    const members = category.nodes.filter(node =>
-      referenceComparisonForGate(node.id) === undefined ? !untaken.has(node.id) : referenceReviews.has(node.id)).map(memberOf);
+    const members = category.nodes.map(memberOf).filter(member =>
+      referenceComparisonForGate(member.nodeId) === undefined
+      || referenceReviews.has(member.nodeId) || member.state === "skipped");
     if (members.length === 0) return [];
     const measured = members.filter((member) => member.durationMs !== undefined);
     const totalMs = measured.reduce((sum, member) => sum + (member.durationMs ?? 0), 0);

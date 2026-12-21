@@ -18,6 +18,10 @@ composition loads them. A step definition lives at
 
 Organize workflow-owned tasks under `tasks/` and step definitions under `steps/`. Steps group tasks for the run timeline. Reused system operations stay in their system
 store, and a thin workflow-owned task retains their typed result through declared dependencies.
+Declare steps in prerequisite order. Put a step that supplies a result before each step that
+reads it, including reads by parallel leaves. Reference checks and their reviews appear within
+the owning step at their compiled execution positions. Keep Start selections and omission
+contracts on their declared groups.
 
 `src/workflow-kit/workflow-definition.ts` owns `defineWorkflow` (validation), `compileWorkflow`
 (descriptor, graph, timeline, contracts, namespaces, display and manifest fingerprint), and
@@ -144,7 +148,8 @@ timeline group a `description` and `operatorFields` with fictional examples, and
 ### 4.2 Entries and binds
 
 `steps` receives a `WorkflowAuthor` and composes step-module build results. Return `{ steps, result }`, where `steps` is an ordered array
-of `[group, entries[]]`. Tuple order controls presentation. References control execution.
+of `[group, entries[]]`. List steps and their entries in execution order. References name the upstream values a bind can read.
+The compiler refuses a reference to a later step or substep.
 
 | Author method | Declaration |
 | --- | --- |
@@ -298,7 +303,9 @@ Set `capabilities.delegationDisplay` for the workflow's default visibility. Omit
 `policy.visibility` to inherit it; an explicit edge choice wins. With neither setting, it is `inline`.
 
 Put independent delegates in the same parallel step when every fan-out must be admitted together.
-The runtime commits all of them before one claim release and waits for their awaited outcomes.
+The runtime commits all of them before one claim release and waits for their awaited outcomes
+before advancing to the next operation. Reference comparisons sourced by a parallel leaf run
+after the whole operation so a review gate cannot split the cohort.
 Give each delegate its own target schemas, edge, policy and cardinality. A form needing only one
 lookup declares only that delegate. Keep a dependency on another leaf's result sequential; delegate
 cohorts refuse sibling-result dependencies. External task, gate or child prerequisites execute

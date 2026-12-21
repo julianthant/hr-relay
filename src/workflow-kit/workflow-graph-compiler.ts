@@ -10,11 +10,12 @@ import type { NodeConditionSpec } from "../models/workflow/node-condition.js";
 import type { ItemId } from "../rules/identity/ids.js";
 import type { AnyNodeEntry, BuiltFlow } from "./flow.js";
 import { flow } from "./flow.js";
-import { CompareReferenceFields, referenceComparisonForGate, referenceReviewId } from "../models/processing/workbooks/reference-fields.js";
+import { CompareReferenceFields, REFERENCE_LOOKUP_NODE, referenceComparisonForGate, referenceReviewId } from "../models/processing/workbooks/reference-fields.js";
 import type { TransactionEntry, ParallelEntry, RuntimeEntry, WorkflowTimelineTuple } from "./workflow-entries.js";
 import type { WorkflowDefinition } from "./workflow-definition.js";
-import { flattenEntries, entryNodeIds, parallelMembership, topologicalEntries } from "./workflow-entry-graph.js";
+import { flattenEntries, entryNodeIds } from "./workflow-entry-graph.js";
 
+import { REFERENCE_CHECK_STEP, isReferenceStage, referenceStageSource } from "./workflow-reference-stages.js";
 import { workflowContractFingerprint } from "./fingerprints.js";
 
 type CompiledFlow<InputSchema extends z.ZodType, ResultSchema extends z.ZodType> = BuiltFlow<
@@ -141,28 +142,55 @@ function emitNode(builder: RuntimeFlowBuilder, entry: Exclude<RuntimeEntry, Para
   });
 }
 
+export function executionEntries(definition: WorkflowDefinition): readonly RuntimeEntry[] {
+  const { steps, referenceCheck } = definition;
+  const authored = flattenEntries(steps) as readonly RuntimeEntry[];
+  if (referenceCheck === undefined || steps.length === 1) return authored;
+  const generated = steps.find(([group, entries]) => group.key === REFERENCE_CHECK_STEP.key && entries.every(({ id }) => isReferenceStage(id)));
+  if (generated === undefined) return authored;
+  const stages = Map.groupBy(generated[1] as readonly RuntimeEntry[], entry => referenceStageSource(entry.id));
+  return [
+    ...(stages.get(undefined) ?? []),
+    ...(referenceCheck.lookupName === undefined ? [] : stages.get(REFERENCE_LOOKUP_NODE) ?? []),
+    ...steps.filter(step => step !== generated).flatMap(([, entries]) => (entries as readonly RuntimeEntry[]).flatMap(entry => {
+      const operation = entry.kind === "parallel" ? [entry, ...entry.branches.flatMap(branch => branch.leaves)] : [entry];
+      return [...operation, ...operation.flatMap(node => stages.get(node.id) ?? [])] as readonly RuntimeEntry[];
+    })),
+  ];
+}
+
+function assertExecutionOrder(
+  definition: WorkflowDefinition, order: readonly RuntimeEntry[], dependencies: (entry: RuntimeEntry) => readonly string[],
+): void {
+  const owners = new Map(definition.steps.flatMap(([group, entries]) =>
+    entries.flatMap(entry => entryNodeIds(entry).map(id => [id, group.key] as const))));
+  const seen = new Set<string>();
+  for (const entry of order) {
+    for (const dependency of dependencies(entry)) {
+      if (seen.has(dependency)) continue;
+      const step = owners.get(entry.id), upstream = owners.get(dependency);
+      const later = step === upstream ? "later substep" : `later step "${upstream}" node`;
+      throw new Error(`workflow ${definition.id} step "${step}" node "${entry.id}" depends on ${later} "${dependency}"`);
+    }
+    seen.add(entry.id);
+  }
+}
+
 export function compileFlow<InputSchema extends z.ZodType, ResultSchema extends z.ZodType>(
   definition: WorkflowDefinition<InputSchema, ResultSchema, CompletionProgram | undefined>,
+  order: readonly RuntimeEntry[],
   dependencies: (entry: RuntimeEntry) => readonly string[],
 ): CompiledFlow<InputSchema, ResultSchema> {
+  assertExecutionOrder(definition, order, dependencies);
   const builder = flow(definition.input) as unknown as RuntimeFlowBuilder;
-  const parallelOf = parallelMembership(definition.steps);
-  const emittedParallels = new Set<ParallelEntry<string, unknown>>();
-  const emitParallel = (entry: ParallelEntry<string, unknown>): void => {
-    if (emittedParallels.has(entry)) return;
-    emittedParallels.add(entry);
-    builder.parallel(
-      entry.id,
-      entry.branches.map((branch) => ({ id: branch.id, nodes: branch.leaves.map((leaf) => leaf.id) })),
-      { join: entry.join, dependsOn: entry.references.map(reference => reference.id) },
-    );
-  };
-  for (const entry of topologicalEntries(definition.steps, parallelOf)) {
+  for (const entry of order) {
     const dependsOn = dependencies(entry);
-    if (entry.kind === "parallel") continue;
-    const parent = parallelOf.get(entry);
-    if (parent !== undefined) emitParallel(parent);
-    emitNode(builder, entry, dependsOn);
+    if (entry.kind === "parallel") {
+      builder.parallel(entry.id, entry.branches.map(branch => ({ id: branch.id, nodes: branch.leaves.map(leaf => leaf.id) })),
+        { join: entry.join, dependsOn });
+    } else {
+      emitNode(builder, entry, dependsOn);
+    }
   }
   return builder.build({
     schema: definition.result.schema,
@@ -177,11 +205,10 @@ function entryDependencies(referenceDependencies: ReadonlyMap<string, string>, e
   return reference === undefined ? authored : [...authored, reference];
 }
 
-export function referenceBindings(steps: readonly WorkflowTimelineTuple[], referenceCheck: WorkflowDefinition["referenceCheck"]) {
+export function referenceBindings(order: readonly RuntimeEntry[], referenceCheck: WorkflowDefinition["referenceCheck"]) {
   const writeReview = referenceCheck?.writeReview;
   const referenceDependencies = new Map<string, string>();
   if (writeReview !== undefined) {
-    const order = topologicalEntries(steps, parallelMembership(steps));
     const authority = order.findIndex(entry => entry.id === writeReview.source);
     const gate = referenceReviewId(writeReview.source);
     const gateIndex = order.findIndex(entry => entry.kind === "gate" && entry.id === gate);

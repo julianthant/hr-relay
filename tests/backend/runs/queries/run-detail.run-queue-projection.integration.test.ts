@@ -6,18 +6,33 @@ import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { claimEventOf, DAY, taskEventsOf, traceOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
-import { onboardingModule } from "../../../support/helpers/registered-workflows.js";
+import { onboardingModule, personLookupModule } from "../../../support/helpers/registered-workflows.js";
 import { runsPlugin } from "../../../../src/backend/assistant/plugins/runs/index.js";
 import { AssistantToolRefusal } from "../../../../src/backend/assistant/plugins/plugin.js";
 import { createAssistantReferenceTable } from "../../../../src/backend/assistant/references.js";
 import { LogIdentityRefusedError } from "../../../../src/backend/runs/commands/refusals.js";
+import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
 import { createRowStore } from "../../../../src/dashboard/client/subscriptions/row-store.js";
 import { NativeRunEventWireSchema, NoteWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema, StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
+import { projectRunTimeline } from "../../../../src/workflow-kit/workflow-definition.js";
+import { checkpointOf } from "./timeline-evidence-fixture.js";
 
-const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createLogFoldedProjectionWorld();
+const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, CLAIM, cleanup } = createLogFoldedProjectionWorld();
 
 afterEach(cleanup);
+
+function assistantLogsOf(detailOf: () => ReturnType<typeof buildRunDetail>, runId: string) {
+  const unused = () => { throw new Error("not read by read_run_logs"); };
+  const tool = runsPlugin({ runDetail: detailOf, ucpathCheckResult: unused, search: unused, runReferenceLabel: unused, findLookupRuns: unused,
+    notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused }, id => id)
+    .tools.find(candidate => candidate.name === "read_run_logs");
+  assert.ok(tool?.kind === "read");
+  const references = createAssistantReferenceTable(3), run = references.issue("R", runId, "selected run", { expand: runId, version: detailOf().rowRevision });
+  const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
+    operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
+  return () => tool.invoke({ run, last: 5 }, context);
+}
 
 describe("THE run/queue projection", () => {
 
@@ -63,7 +78,7 @@ describe("THE run/queue projection", () => {
         } else {
           assert.ok(owner);
           assert.equal(owner.state, "blocked");
-          assert.ok(owner.members.some(member => member.additionalNodeIds?.some(nodeId => nodeId === comparison)));
+          assert.ok(owner.members.some(member => member.nodeId === comparison || member.additionalNodeIds?.some(nodeId => nodeId === comparison)));
           assert.ok(owner.members.some(member => member.nodeId === gate && member.state === "blocked"));
           assert.ok(detail.timeline.steps?.every(step => step.key !== "historical-steps" && step.key !== "reference-check"));
           assert.deepEqual(detail.timeline.events.map(event => [event.native?.nodeId, event.categoryKey]),
@@ -74,15 +89,7 @@ describe("THE run/queue projection", () => {
       const owner = assertTimelineOwner();
 
       let served = detail;
-      const unused = () => { throw new Error("not read by read_run_logs"); };
-      const tool = runsPlugin({ runDetail: () => served, ucpathCheckResult: unused, search: unused, runReferenceLabel: unused, findLookupRuns: unused,
-        notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused }, id => id)
-        .tools.find(candidate => candidate.name === "read_run_logs");
-      assert.ok(tool?.kind === "read");
-      const references = createAssistantReferenceTable(3), run = references.issue("R", runId, "selected run", { expand: runId, version: detail.rowRevision });
-      const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
-        operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
-      const read = () => tool.invoke({ run, last: 5 }, context);
+      const read = assistantLogsOf(() => served, runId);
       const refuses = (error: unknown) => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_READ_UNAVAILABLE";
       if (owner === undefined) await assert.rejects(read, refuses);
       else {
@@ -228,8 +235,36 @@ describe("THE run/queue projection", () => {
   });
 });
 
+async function seedChecklistPhase(phase: "running" | "failed" | "done") {
+  const descriptor = personLookupModule.descriptor;
+  const descriptors = { resolve: () => descriptor };
+  const w = await world({ descriptors });
+  const runId = uuidOf(1), endedAt = w.clock.now().toISOString();
+  queuedEventOf(w, { seed: 1, descriptor });
+  claimEventOf(w, 1);
+  w.authority.put(runRecordOf({ seed: 1, descriptor, version: 2, claimGeneration: 1, lifecycle: { state: "running", ...CLAIM } }));
+  taskEventsOf(w, 1, "searching", "done");
+  taskEventsOf(w, 1, "matching", { outcome: "skipped", notRunReason: "branch-not-selected" });
+  taskEventsOf(w, 1, "cross-verify", phase === "running" ? undefined : phase);
+  if (phase === "done") {
+    const crossCheck = projectRunTimeline(descriptor).find(step => step.key === "cross-verify");
+    assert.ok(crossCheck);
+    for (const node of crossCheck.nodes) if (node.id !== "cross-verify") {
+      taskEventsOf(w, 1, node.id, { outcome: "skipped", notRunReason: "condition-false" });
+    }
+    checkpointOf(w, { nodeId: "crm-dates", runSeed: 2, attempt: 4, claimGeneration: 2 });
+  }
+  if (phase !== "running") {
+    w.authority.put(runRecordOf({ seed: 1, descriptor, version: 3, lifecycle: {
+      state: "terminal", endedAt, outcome: phase,
+      ...(phase === "failed" ? { failureId: uuidOf(99) } : {}),
+    } }));
+  }
+  return { w, descriptors, runId, endedAt };
+}
+
 describe("settled run presentation retains skip reasons and measured timing", () => {
-  it("leaves a conditionally-skipped node off the served timeline, never as cancelled", async () => {
+  it("serves a conditionally-skipped node and its reason without treating it as cancelled", async () => {
     const w = await world();
     seedExitRunShape(w);
 
@@ -237,12 +272,47 @@ describe("settled run presentation retains skip reasons and measured timing", ()
       { runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline, projection: w.projection, authority: w.authority, descriptors: { resolve: () => undefined } },
       uuidOf(1),
     );
-    assert.equal(detail.timeline.events.some((event) => event.label === "crm-dates"), false);
+    const skipped = detail.timeline.events.find(event => event.label === "crm-dates");
+    assert.equal(skipped?.state, "skipped");
+    assert.deepEqual(skipped?.notRun, { state: "present", reason: "condition-false" });
 
     assert.deepEqual(detail.timeline.events.filter((event) => event.state === "cancelled"), []);
     for (const event of detail.timeline.events.filter((event) => event.state !== "skipped")) {
       assert.equal(event.notRun.state, "absent");
     }
+  });
+
+  it.each([
+    { phase: "running", crm: "active", dates: "pending" },
+    { phase: "failed", crm: "failed", dates: "pending" },
+    { phase: "done", crm: "done", dates: "replayed" },
+  ] as const)("keeps skips, $phase work, and replay evidence aligned in Queue and Logs", async ({ phase, crm, dates }) => {
+    const { w, descriptors, runId, endedAt } = await seedChecklistPhase(phase);
+    const detail = buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+      projection: w.projection, authority: w.authority, descriptors }, runId);
+    const pipeline = w.projection.queueSurface(runId)?.pipeline;
+    const { steps } = detail.timeline;
+    assert.ok(steps);
+    const byKey = (key: string) => steps.find(step => step.key === key);
+    const crossVerify = byKey("cross-verify");
+    const crmDates = byKey("crm-dates");
+    assert.ok(crossVerify && crmDates);
+    assert.equal(crossVerify.state, crm);
+    assert.equal(pipeline?.find(step => step.id === "cross-verify")?.state, crm);
+    assert.equal(crmDates.state, dates);
+    assert.equal(pipeline?.find(step => step.id === "crm-dates")?.state, dates === "replayed" ? "done" : dates);
+    assert.deepEqual(crmDates.members[0]?.replayedFrom, dates === "replayed" ? { attempt: 4, claimGeneration: 2 } : undefined);
+    assert.deepEqual(detail.timeline.events.find(event => event.native?.nodeId === "matching")?.notRun,
+      { state: "present", reason: "branch-not-selected" });
+    assert.equal(detail.timeline.events.some(event => event.native?.nodeId === "crm-dates"), false);
+    const rendered = projectRunLogs({ detail, logs: { runId: detail.runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
+      sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
+    assert.equal(rendered.timeline.find(stage => stage.id === "crm-dates")?.statusLabel, phase === "failed" ? "Not reached" : undefined);
+    if (phase === "running") assert.deepEqual(await assistantLogsOf(() => detail, runId)(), { total: 3, steps: [
+      { at: endedAt, label: "searching", stepLabel: "Search for person", state: "done", skipped: null },
+      { at: endedAt, label: "matching", stepLabel: "Search for person", state: "skipped", skipped: "branch-not-selected" },
+      { at: endedAt, label: "cross-verify", stepLabel: "Cross-check identity", state: "active", skipped: null },
+    ] });
   });
 
   it("keeps a skipped span whose reason was never recorded explicitly reasonless", async () => {

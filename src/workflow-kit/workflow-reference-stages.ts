@@ -6,14 +6,15 @@ import {
   REFERENCE_FIELDS_PREFIX,
   REFERENCE_LOOKUP_NODE,
   ReferenceReviewSchema,
+  referenceComparisonForGate,
   referenceReviewId,
 } from "../models/processing/workbooks/reference-fields.js";
 import { manualReferenceReview, newReferenceFields, REFERENCE_RESULT_FORM, referenceFieldsAt } from "./reference-check.js";
 import { PersonLookupInput } from "../models/workflows/person-lookup/input.js";
 import { PersonLookupResultSchema } from "../models/workflows/person-lookup/result.js";
-import type { WorkflowTimelineGroup, AnyWorkflowEntry, WorkflowTimelineTuple, WorkflowAuthor } from "./workflow-entries.js";
+import type { WorkflowTimelineGroup, AnyWorkflowEntry, RuntimeEntry, WorkflowTimelineTuple, WorkflowAuthor } from "./workflow-entries.js";
 import type { WorkflowDefinition } from "./workflow-definition.js";
-import { parallelMembership, topologicalEntries } from "./workflow-entry-graph.js";
+import { flattenEntries } from "./workflow-entry-graph.js";
 import { defineStepEntries } from "./workflow-entry-author.js";
 import type { ChildRunIdentityContext } from "../models/workflow/graph.js";
 
@@ -27,11 +28,24 @@ interface RunTimelineCategory {
   readonly referenceCheck?: Readonly<{ label: string; nodeIds: readonly string[] }>;
 }
 
+export function isReferenceStage(id: string): boolean {
+  return id === REFERENCE_LOOKUP_NODE || id.startsWith(REFERENCE_FIELDS_PREFIX) || referenceComparisonForGate(id) !== undefined;
+}
+
+export function referenceStageSource(id: string): string | undefined {
+  const comparison = referenceComparisonForGate(id) ?? id;
+  if (comparison === REFERENCE_LOOKUP_NODE || comparison === checkId("start")) return undefined;
+  return comparison.slice(REFERENCE_FIELDS_PREFIX.length);
+}
+
 export function projectRunTimeline(
-  timeline: readonly RunTimelineCategory[],
+  descriptor: Readonly<{ timeline: readonly RunTimelineCategory[]; nodes?: readonly Readonly<{ id: string }>[] | undefined }>,
   recorded: RunTimelineCategory["nodes"] = [],
 ): readonly RunTimelineCategory[] {
-  const reference = timeline.find(category => category.key === REFERENCE_CHECK_STEP.key);
+  const { timeline } = descriptor;
+  const reference = timeline.length > 1
+    ? timeline.find(category => category.key === REFERENCE_CHECK_STEP.key && category.nodes.every(node => isReferenceStage(node.id)))
+    : undefined;
   if (reference === undefined && recorded.length === 0) return timeline;
   const owners = timeline.filter(category => category !== reference);
   const resolveOwner = runTimelineOwnerResolver(owners);
@@ -44,11 +58,13 @@ export function projectRunTimeline(
     if (owner.kind === "owned") return owner.step;
     return owner.kind !== "ambiguous" && retained.has(id) ? "historical" : undefined;
   });
+  const positions = new Map(descriptor.nodes?.map((node, index) => [node.id, index]));
+  const position = (id: string) => positions.get(id) ?? Number.MAX_SAFE_INTEGER;
   const projected = owners.map(owner => {
     const additions = nodesByCategory.get(owner);
     if (additions === undefined) return owner;
     const nodeIds = additions.filter(node => node.id.startsWith(REFERENCE_FIELDS_PREFIX)).map(node => node.id);
-    return { ...owner, nodes: [...owner.nodes, ...additions],
+    return { ...owner, nodes: [...owner.nodes, ...additions].sort((a, b) => position(a.id) - position(b.id)),
       ...(nodeIds.length === 0 ? {} : { referenceCheck: { label: "Check reference spreadsheets", nodeIds } }) };
   });
   const historical = nodesByCategory.get("historical");
@@ -184,7 +200,7 @@ function compatibleBranches(branches: (readonly (readonly string[])[])[], curren
 export function referenceStages<Input extends z.ZodType>(
   definition: ReferenceCheck, steps: readonly WorkflowTimelineTuple[], author: WorkflowAuthor<Input>,
 ) {
-  const order = topologicalEntries(steps, parallelMembership(steps));
+  const order = flattenEntries(steps) as readonly RuntimeEntry[];
   const mapped = order.filter(node => Object.hasOwn(definition.outputs, node.id));
   const branches = order.flatMap(entry => entry.kind === "branch" ? [Object.values(entry.cases)] : []);
   const compatible = compatibleBranches.bind(undefined, branches);

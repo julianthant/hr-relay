@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { createSearchWorkflowDefinitionFixtures } from "../support/helpers/search-workflow-definition-fixtures.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { defineReferenceCheck } from "../../src/workflow-kit/reference-check.js";
 import { SearchPersonOrg } from "../../src/models/systems/ucpath/search-person-org.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../src/models/workflow/presentation.js";
 import { defineWorkflowRole } from "../../src/workflow-kit/validation/module-role.js";
-import { type AnyWorkflowEntry, type WorkflowAuthor, compileWorkflow, defineWorkflow, workflowEntryKinds } from "../../src/workflow-kit/workflow-definition.js";
+import { type AnyWorkflowEntry, type WorkflowAuthor, compileWorkflow, defineWorkflow, projectRunTimeline, workflowEntryKinds } from "../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowTerminalResultExecution } from "../../src/workflow-kit/workflow.js";
 import { PersonLookupCanonicalInput, PersonLookupInput } from "../../src/workflows/person-lookup/workflow.js";
 import { personLookupDescriptor } from "../support/helpers/registered-workflows.js";
@@ -31,19 +32,49 @@ describe("workflow definition entry algebra", () => {
     policy: { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
   }, references, { bind: ({ input }) => input, deriveChildItemId: () => ItemIdSchema.parse("00000000-0000-4000-8000-000000000fe1") });
 
-  it("orders every delegate branch's external prerequisite before admitting the cohort", () => {
-    const definition = fixtureWorkflow("parallel-delegate-prerequisites", author => {
-      const prepare = author.task({ id: "prepare", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
-      const left = delegateLeaf(author, "left"), right = delegateLeaf(author, "right", [prepare]);
-      const lookups = author.parallel({ id: "lookups", join: "all", failure: "fail-fast" }, [
-        { id: "left", leaves: [left] }, { id: "right", leaves: [right] },
-      ]);
-      return { steps: [[{ key: "lookups", label: "Lookups" }, [lookups]], [{ key: "prepare", label: "Prepare" }, [prepare]]],
-        result: author.result(z.strictObject({ value: z.string() }), [], () => ({ value: "done" })) };
+  function delegatePrerequisites(author: Author) {
+    const prepare = author.task({ id: "prepare", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
+    const left = delegateLeaf(author, "left"), right = delegateLeaf(author, "right", [prepare]);
+    const lookups = author.parallel({ id: "lookups", join: "all", failure: "fail-fast" }, [
+      { id: "left", leaves: [left] }, { id: "right", leaves: [right] },
+    ]);
+    return {
+      steps: [[{ key: "prepare", label: "Prepare" }, [prepare]], [{ key: "lookups", label: "Lookups" }, [lookups]]] as const,
+      result: author.result(z.strictObject({ value: z.string() }), [], () => ({ value: "done" })),
+    };
+  }
+
+  it("refuses a step whose nested delegate needs a later step's result", () => {
+    const definition = fixtureWorkflow("parallel-delegate-prerequisites-reversed", author => {
+      const built = delegatePrerequisites(author);
+      return { ...built, steps: [built.steps[1], built.steps[0]] };
     });
+    expect(() => compileFixtureWorkflow(definition)).toThrow(/step "lookups".*later step "prepare"/u);
+  });
+
+  it("orders every delegate branch's external prerequisite before admitting the cohort", () => {
+    const definition = fixtureWorkflow("parallel-delegate-prerequisites", delegatePrerequisites);
     const nodes = descriptorRuntimeNodes(compileFixtureWorkflow(definition).descriptor);
     expect(nodes.map(node => node.id)).toEqual(["prepare", "lookups", "left", "right"]);
     expect(nodes.find(node => node.id === "lookups")?.dependsOn).toEqual(["prepare"]);
+  });
+
+  it("places a generated review after the whole parallel operation and before the next step", () => {
+    const definition = fixtureWorkflow("parallel-reference-order", author => {
+      const first = author.task({ id: "first", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
+      const second = author.task({ id: "second", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
+      const last = author.task({ id: "last", contract: SearchPersonOrg, replay: "checkpoint" }, [], lookupInput);
+      const cohort = author.parallel({ id: "cohort", join: "all", failure: "fail-fast" }, [
+        { id: "left", leaves: [first] }, { id: "right", leaves: [second] },
+      ]);
+      return { steps: [[{ key: "checks", label: "Checks" }, [cohort]], [{ key: "last", label: "Last" }, [last]]],
+        result: author.result(z.strictObject({ value: z.string() }), [], () => ({ value: "done" })) };
+    }, undefined, defineReferenceCheck({ key: "eid", outputs: { first: { eid: "selection.selected.emplId" } } }));
+    const { descriptor } = compileFixtureWorkflow(definition);
+    const order = ["reference-fields-start", "reference-field-review-start", "cohort", "first", "second",
+      "reference-fields-first", "reference-field-review-first", "last"];
+    expect(descriptorRuntimeNodes(descriptor).map(({ id }) => id)).toEqual(order);
+    expect(projectRunTimeline(descriptor).flatMap(step => step.nodes.map(({ id }) => id))).toEqual(order);
   });
 
   it("refuses a delegate cohort whose fan-out needs a sibling's result", () => {

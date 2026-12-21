@@ -1,3 +1,5 @@
+import type { SubjectCheckpointSource } from "./run-subject-title.js";
+import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { assertRunStateFactOwner, type createRunStateFacts, type RunAdmissionFact, type RunStepFact } from "../../storage/sqlite/run-state-facts.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
@@ -43,4 +45,43 @@ export function runStatePresentation(run: RunRecord, source: Pick<ReturnType<typ
     }
   }
   return { admission, steps, revision: rows.length };
+}
+
+export function replaySourceOf(
+  checkpoints: SubjectCheckpointSource,
+  authority: RunRecord,
+  nodeId: string,
+): { attempt: number; claimGeneration?: number } | undefined {
+  const { lifecycle } = authority;
+  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "done") return undefined;
+  const stored = checkpoints.latestCheckpoint(
+    authority.envelope.workflow,
+    authority.envelope.itemId,
+    nodeId, authority.envelope.runId,
+  );
+  if (stored === undefined) return undefined;
+  if (stored.runId === authority.envelope.runId) return undefined;
+  return {
+    attempt: stored.attempt,
+    ...(stored.claimGeneration === undefined ? {} : { claimGeneration: stored.claimGeneration }),
+  };
+}
+
+export function checkpointPresentation(readCheckpoints: () => readonly RunCheckpointRecord[]): SubjectCheckpointSource {
+  let latestByNode: Map<string, RunCheckpointRecord> | undefined;
+  return {
+    latestCheckpoint: (_workflowId, _itemId, nodeId) => {
+      if (latestByNode === undefined) {
+        latestByNode = new Map();
+        for (const checkpoint of readCheckpoints()) {
+          const latest = latestByNode.get(checkpoint.nodeId);
+          if (latest === undefined || checkpoint.attempt > latest.attempt
+            || checkpoint.attempt === latest.attempt && checkpoint.claimGeneration > latest.claimGeneration) {
+            latestByNode.set(checkpoint.nodeId, checkpoint);
+          }
+        }
+      }
+      return latestByNode.get(nodeId);
+    },
+  };
 }

@@ -12,7 +12,7 @@ import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
-import { spanDuration, spanNotRunReason, untakenBranchNodes, type TimelineNotRunReason } from "./run-detail-steps.js";
+import { spanDuration, spanNotRunReason, type TimelineNotRunReason } from "./run-detail-steps.js";
 
 type EventInput = {
   authority: RunRecord;
@@ -36,7 +36,8 @@ export function readDetailTimeline({ deps, authority, row, descriptorView, evide
   deps: RunDetailQueryDeps; authority: RunRecord; row: RunFoldRecord | undefined;
   descriptorView: RunDetailDescriptorView | undefined; evidence: RunTimelineEvidenceSource["authority"];
 }) {
-  let timeline = descriptorView?.timeline === undefined ? undefined : projectRunTimeline(descriptorView.timeline);
+  const plan = descriptorView?.timeline === undefined ? undefined : { timeline: descriptorView.timeline, nodes: descriptorView.nodes };
+  let timeline = plan === undefined ? undefined : projectRunTimeline(plan);
   if (timeline?.some(category => category.key === undefined)) {
     throw new LogIdentityRefusedError("timeline category identity is missing");
   }
@@ -50,9 +51,9 @@ export function readDetailTimeline({ deps, authority, row, descriptorView, evide
   const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
     timeline: deps.timeline, authority: evidence,
   }, { row, records: skipTimeline ? undefined : nativeRecords, allowHistoricalNodes: descriptorDrift });
-  if (descriptorView?.timeline !== undefined && historicalNodes.size > 0) {
+  if (plan !== undefined && historicalNodes.size > 0) {
     const labels = new Map(row?.taskSpans.map(span => [nodeIdOfTaskSpanPath(span.spanPath), span.name]));
-    timeline = projectRunTimeline(descriptorView.timeline, [...historicalNodes].map(id => ({
+    timeline = projectRunTimeline(plan, [...historicalNodes].map(id => ({
       id, label: referenceComparisonForGate(id) === undefined ? labels.get(id) ?? id : "Review reference spreadsheet differences",
     })));
   }
@@ -101,13 +102,12 @@ function taskEvents(input: EventInput, identity: ReturnType<typeof eventIdentity
   const { row, nativeRecords, authority } = input;
   const { nativeOf, categoryOf, omitUnownedReference } = identity;
   const referenceReviews = reviewedGates(row);
-  const untaken = untakenBranchNodes(row);
   const nativeById = new Map(nativeRecords.map(record => [record.eventId, record]));
   for (const span of row?.taskSpans ?? []) {
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
-    if (omitUnownedReference(nodeId) || nodeId !== undefined && (untaken.has(nodeId)
-      || referenceComparisonForGate(nodeId) !== undefined && !referenceReviews.has(nodeId))) continue;
     const state = taskStateOf(span.outcome);
+    if (omitUnownedReference(nodeId) || nodeId !== undefined && referenceComparisonForGate(nodeId) !== undefined
+      && state !== "skipped" && !referenceReviews.has(nodeId)) continue;
 
     const notRun = spanNotRun(span, nodeId, state);
     const record = taskRecord(nativeById, span);
@@ -122,7 +122,7 @@ function taskEvents(input: EventInput, identity: ReturnType<typeof eventIdentity
       seed: record.eventId,
     });
   }
-  return { untaken, referenceReviews };
+  return referenceReviews;
 }
 
 function spanNotRun(span: RunFoldRecord["taskSpans"][number], nodeId: string | undefined, state: ReturnType<typeof taskStateOf>) {
@@ -152,7 +152,7 @@ export function projectDetailEvents(input: EventInput) {
     state: "absent",
     reason: "a gate is not a task span; the executor measures no duration for it",
   } as const;
-  const { untaken, referenceReviews } = taskEvents(input, identity, timelineEntries);
+  const referenceReviews = taskEvents(input, identity, timelineEntries);
   const gateNotRun = { state: "absent", reason: "a gate is not a workflow step" } as const;
   for (const record of nativeRecords) {
     if (record.payload.kind !== "span") continue;
@@ -177,5 +177,5 @@ export function projectDetailEvents(input: EventInput) {
     notRun: event.notRun,
     durationMs: event.durationMs,
   }));
-  return { timelineWire, untaken, referenceReviews };
+  return { timelineWire, referenceReviews };
 }

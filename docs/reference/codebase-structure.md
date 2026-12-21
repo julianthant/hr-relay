@@ -328,9 +328,9 @@ Paths in this table are relative to `src/backend/`.
 | `src/workflow-kit/` | Import `workflow-definition.ts` to define or compile a workflow and `task.ts` to declare a task. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
 | `src/workflow-kit/workflow-entries.ts` and `workflow-entry-author.ts` | Private entry contracts and factories for workflow authors and step identities. |
-| `src/workflow-kit/workflow-entry-graph.ts` | Step membership, omission and dependency checks, and entry ordering. |
+| `src/workflow-kit/workflow-entry-graph.ts` | Step membership, omission and dependency checks. |
 | `src/workflow-kit/workflow-reference-stages.ts` | Reference comparisons, review gates and run timeline placement. |
-| `src/workflow-kit/workflow-graph-compiler.ts` | Flow emission, reference dependencies, timeline and contract fingerprint. |
+| `src/workflow-kit/workflow-graph-compiler.ts` | Execution order, flow emission, reference dependencies, timeline and contract fingerprint. |
 | `src/workflow-kit/flow-builder.ts` | Graph construction and target checks behind `flow.ts`. |
 | `src/workflow-kit/validation/scenario-manifest.ts` | Scenario registrations used by the execution and corpus audits. |
 | `src/workflow-kit/workflow-review-validation.ts` | Private review checks against the compiled descriptor and authored steps. |

@@ -21,7 +21,8 @@ export function createSearchWorkflowDefinitionFixtures() {
       ? { kind: "by-name" as const, name: input.name ?? "Fixture Person", keepNonHdh: input.keepNonHdh }
       : { kind: "by-eid" as const, emplId: input.emplId };
 
-  function fixtureWorkflow(id: string, steps: (author: Author) => Authored, delegationDisplay?: ChildVisibility) {
+  function fixtureWorkflow(id: string, steps: (author: Author) => Authored, delegationDisplay?: ChildVisibility,
+    referenceCheck?: WorkflowDefinitionSpec<typeof PersonLookupInput, z.ZodType>["referenceCheck"]) {
     return defineWorkflow({
       id,
       version: 1,
@@ -43,6 +44,7 @@ export function createSearchWorkflowDefinitionFixtures() {
       scenarios: ["person-lookup/happy-by-eid"],
       role: defineWorkflowRole({ kind: "standalone" }),
       steps,
+      ...(referenceCheck === undefined ? {} : { referenceCheck }),
     });
   }
   return { lookupInput, fixtureWorkflow };

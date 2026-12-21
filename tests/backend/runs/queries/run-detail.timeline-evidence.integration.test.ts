@@ -238,7 +238,7 @@ describe("a replayed node is not a node that never ran", () => {
 afterEach(cleanup);
   it.each([
     { second: "replayed", expected: "done" },
-    { second: "skipped", expected: "skipped" },
+    { second: "skipped", expected: "done" },
   ])("folds replayed reference checks with a $second check as $expected", async ({ second, expected }) => {
     const w = await world();
     seedRun(w);

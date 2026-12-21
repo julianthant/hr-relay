@@ -64,6 +64,7 @@ export interface RunDetailDescriptorView {
   readonly subjectProjection?: AnyWorkflowDescriptor["subjectProjection"];
   readonly titleProjection?: AnyWorkflowDescriptor["titleProjection"];
 
+  readonly nodes?: readonly Readonly<{ id: string }>[];
   readonly timeline?: readonly Readonly<{
     system?: string;
     key?: string;

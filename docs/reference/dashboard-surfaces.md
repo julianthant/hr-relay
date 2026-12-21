@@ -122,7 +122,11 @@ source, and sheet targets show explicit unavailable states.
 Queue rows, worker cards, run summaries, search source rows and notification display use confirmed run state.
 The run-state facts store keeps the admission title and actor, claims and step executions. Queue day
 rebuilds and notification evidence checks read this store alongside lifecycle, checkpoints and gate results.
-Logs read the timeline independently.
+Logs read the timeline independently. A step with passed and skipped substeps completes, and a
+step with only recorded skips is skipped. Logs retain each durable skip and any recorded reason.
+A node without execution evidence remains pending unless an existing review or replay record
+accounts for it. After a recorded step failure, Logs marks later steps with no recorded activity
+as Not reached. A parked write carries its separate confirmation state.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The row and its open button announce Needs Duo or

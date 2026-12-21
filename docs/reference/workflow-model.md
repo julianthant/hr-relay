@@ -19,8 +19,8 @@ The descriptor is a compiler product, not a second authored workflow.
 The authored definition carries identity and presentation fields, ingress and canonical-input
 schemas, a role, optional intake, and a `steps(author)` callback.
 The callback returns ordered `[WorkflowTimelineGroup, readonly AnyWorkflowEntry[]]` tuples and a
-terminal `result` declaration. Tuple order determines presentation. Typed entry references determine
-execution dependencies.
+terminal `result` declaration. Tuple order determines execution and presentation. Typed entry references identify upstream
+values and preserve their data dependencies.
 
 Start surfaces declare typed input or an upload input. A PDF upload declaration names the document
 collection, as-of date and reviewer fields in the canonical input. Bootstrap carries this metadata
@@ -313,10 +313,13 @@ identity created by `defineStepEntries` belongs to the exact step object, not me
 unresolved or repeated references, wrong step ownership, and dependency cycles. A parallel leaf
 cannot also appear in a tuple. Result references pass the same exact-object resolution.
 
-`compileWorkflow` topologically orders entries and compiles them through `flow`. It derives the
-explicit timeline only when groups differ from the one-entry default or carry omissions. It
-derives the contract fingerprint from the compiled declaration and memoizes one compiled value per
-definition object.
+`compileWorkflow` emits the listed steps and substeps through `flow`. It refuses dependencies
+on later entries, including within a step. Generated start checks precede the first operation.
+Checks sourced by operation results follow that operation, including all leaves of a parallel
+entry. The resulting node sequence drives execution, continuation planning, and the shared Queue
+and Logs checklist. The declared Start groups still own picks and omission rules. The compiler
+derives the contract fingerprint from the declaration and memoizes one compiled value per
+definition.
 
 `CompiledWorkflow` contains `definition`, `descriptor`, `contracts`, and `storeNamespaces`.
 `composeWorkflowModule` drops unused stores, resolves required stores, places browser stores first,
@@ -335,7 +338,7 @@ and returns `descriptor`, `stores`, `role`, `intake`, and `definition`.
 
 The compiler refuses `parallel` with `join: "all-settled"`. Parallel leaves are tasks or delegates
 and cannot be shared across branches. A delegate cohort admits every fan-out before yielding;
-its leaves cannot depend on sibling results. The compiler orders all external prerequisites before
+its leaves cannot depend on sibling results. The declaration lists all external prerequisites before
 the cohort. Task-only parallel entries retain their independent checkpoint replay.
 
 #### 1.6.4 Result dependencies
@@ -475,6 +478,10 @@ Conditional outputs include `undefined`; `requireFact` refuses a missing require
 
 `executeClaimedRun` reparses task inputs and outputs, collects provenance, persists checkpoints,
 and derives terminal results. It requires a fresh claim and rereads authority for lifecycle changes.
+The executor awaits each operation in graph order. A skip advances the walk, a failure stops it,
+and an unresolved gate or awaited child join stops the walk until continuation is admitted.
+The walk records a branch exclusion when it reaches the skipped node, preserving the distinction
+between a branch that did not apply and a node the run never reached.
 Ownership loss returns `abandoned`; it cannot terminalize another claim's work.
 `createTaskProvenanceCollector` in `src/backend/runs/provenance/task-provenance.ts` requires
 recorded points for every output leaf and checks values against parsed output. Derived outputs
