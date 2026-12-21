@@ -1,5 +1,6 @@
 import { fileStatus, fileIdentityObservation, privateFileNumber } from "../file-identity.js";
 import { createHash } from "node:crypto";
+import { hasAutomaticRestoreCustody, recordPredecessorBrowserClosure } from "../admission/profile-restore-custody.js";
 import { lstatSync, opendirSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
@@ -74,7 +75,7 @@ export async function probeStoppedProfileBrowsersClosed(admission: RuntimeAdmiss
 }
 
 function inventoryBrowserRoots(admission: RuntimeAdmission) {
-  return admission.restore.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : createBrowserRoots(admission);
+  return hasAutomaticRestoreCustody(admission) ? createAutomaticRestoreBrowserRoots(admission) : createBrowserRoots(admission);
 }
 
 export function registryMembership(admission: RuntimeAdmission): BrowserRegistryMembership | undefined {
@@ -232,6 +233,7 @@ export function restoreBrowserMembershipDigest(admission: RuntimeAdmission): str
 export async function probeAutomaticRestoreBrowsersClosed(admission: RuntimeAdmission, processLockRoot: string,
   restore: OfflineMaintenanceOperation, { clock, browserClosure }: Readonly<{ clock: Clock; browserClosure: ProfileBrowserClosure }>): Promise<void> {
   await probeUnreadableRestoreBrowsersClosed(admission, processLockRoot, restore, { clock, browserClosure, scope: "browser-roots" });
+  recordPredecessorBrowserClosure(admission, () => restoreBrowserMembershipDigest(admission));
 }
 
 async function probeUnreadableRestoreBrowsersClosed(admission: RuntimeAdmission, processLockRoot: string,

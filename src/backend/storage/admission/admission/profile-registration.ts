@@ -7,7 +7,7 @@ import { assertFinishedProfileOnboarding, ProfileOperationSchema, SignUpOperatio
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { captureCanonicalCredentialPublication, captureStoppedStartupCredentialPublication } from "../../configuration/canonical-credential-store.js";
 import { readPrivateFile } from "../../configuration/credential-safe-file.js";
-import { authenticateDocument } from "../../configuration/credential-store.js";
+import { authenticateDocument, initialDocument } from "../../configuration/credential-store.js";
 import { validateDuoKeyPair } from "../../configuration/duo-signing.js";
 import type { inspectProtectedSettingsSource } from "../../configuration/protected-settings-upgrade.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../source-closure.js";
@@ -19,6 +19,7 @@ import { RuntimeLifetimeLock, type WorkerRuntimeLifetimeLock } from "../lifetime
 import { recordOf } from "./admission-record.js";
 import { assertCurrentProfileAccess } from "./liveness-scope.js";
 import { assertMachineRuntime } from "./machine-lease.js";
+import { completePublishedWorkspaceRegistration, hasPublishedWorkspace } from "./stopped-workspace-registration.js";
 
 type ProtectedDocument = ReturnType<typeof inspectProtectedSettingsSource>;
 type RegistrationDocument = ProtectedDocument | ReturnType<typeof authenticateDocument>;
@@ -107,28 +108,35 @@ function registrationDocument(staged: StagedRegistration | undefined, frame: Non
   return document;
 }
 
-function registrationLogin(document: RegistrationDocument, operation: SignUpOperation) {
+function assertRegistrationInputs(document: RegistrationDocument) {
   const email = document.record.entries.ucpathUserId?.value, password = document.record.entries.ucpathPassword?.value;
   if (email === undefined || password === undefined) throw new Error("profile-registration-input-required");
-  return operation.relay === undefined
-    ? { kind: "legacy" as const, email, password }
-    : { kind: "relay" as const, ...operation.relay };
 }
 
 type RegistrationRead = Readonly<{ operation: SignUpOperation; publication: ProfilePublicationRead; proof?: StartupRegistrationProof }>;
+
+function assertBlankWorkspaceCredentials(operation: SignUpOperation, captured: CapturedPublication, frame: NonNullable<CapturedPublication["records"]["protected"]>): void {
+  if (frame.revision !== 1 || operation.credentials.protectedRevision !== 1 || captured.records.duo !== undefined || captured.records.chatgpt !== undefined
+    || canonicalJsonStringify(authenticateDocument(frame.value)) !== canonicalJsonStringify(initialDocument())) throw new Error("profile-workspace-not-empty");
+}
 
 function readProfileRegistration(self: RuntimeAdmission, lease: InstallationLease, { operation, publication, proof }: RegistrationRead) {
   requireRuntimeAdmission(self, publication);
   const machine = recordOf(self).profileParent;
   if (machine === undefined || recordOf(machine).authority !== lease || !(lease.lifetime instanceof RuntimeLifetimeLock)) throw new Error("profile-publication-owner-required");
-  assertFinishedProfileOnboarding(operation);
+  if (!operation.workspace) assertFinishedProfileOnboarding(operation);
   const captured = captureCanonicalCredentialPublication(machine, self, operation, publication), frame = captured.records.protected;
   if (frame === undefined) throw new Error("profile-registration-credentials-required");
+  if (operation.workspace) {
+    assertBlankWorkspaceCredentials(operation, captured, frame);
+    assertCanonicalCredentialCreation(machine, self, operation, publication);
+    return { revision: frame.revision, credentials: captured.source };
+  }
   const document = registrationDocument(stagedRegistration(machine, operation, captured, proof), frame, operation);
-  const login = registrationLogin(document, operation);
+  assertRegistrationInputs(document);
   assertRegistrationDuo(operation, captured);
   assertCanonicalCredentialCreation(machine, self, operation, publication);
-  return { revision: frame.revision, credentials: captured.source, login };
+  return { revision: frame.revision, credentials: captured.source };
 }
 
 function assertStoppedStartupRegistrationInspection(self: RuntimeAdmission, input: SignUpOperation) {
@@ -136,7 +144,9 @@ function assertStoppedStartupRegistrationInspection(self: RuntimeAdmission, inpu
   const r = recordOf(self);
   if (r.scope !== "installation") throw new Error("profile-startup-registration-machine-required");
   const operation = SignUpOperationSchema.parse(input);
-  assertFinishedProfileOnboarding(operation);
+  if (operation.workspace) {
+    if (!hasPublishedWorkspace(r.authority as InstallationLease, operation)) throw new Error("profile-startup-workspace-unpublished");
+  } else assertFinishedProfileOnboarding(operation);
   const file = readOperationFile(r.stateRoot, `${operation.operationId}.json`);
   if (operation.phase !== "publishing" || !operationFileMatches(file, operation, SignUpOperationSchema)) throw new Error("profile-startup-registration-operation-changed");
   const binding = { installationId: self.locator.installationId, profileId: operation.profileId }, profileRoot = join(r.stateRoot, "profiles", operation.profileId);
@@ -163,11 +173,22 @@ function captureStartupRegistrationProof(self: RuntimeAdmission, operation: Sign
   if (frame === undefined) throw new Error("profile-startup-registration-credentials-missing");
   const document = inspect(frame.value);
   if (document.record.revision !== frame.revision) throw new Error("profile-startup-registration-revision-invalid");
-  if (document.schemaVersion === 4 && document.record.entries.timekeeperName?.value !== `${operation.firstName.charAt(0)}${operation.lastName.charAt(0)}`.toUpperCase()) throw new Error("profile-startup-registration-name-invalid");
+  if (document.schemaVersion === 4 && (operation.firstName === undefined || operation.lastName === undefined
+    || document.record.entries.timekeeperName?.value !== `${operation.firstName.charAt(0)}${operation.lastName.charAt(0)}`.toUpperCase())) throw new Error("profile-startup-registration-name-invalid");
   const proof = Object.freeze(StartupRegistrationProofSchema.parse({ operationId: operation.operationId }));
   startupRegistrationProofs.set(proof, { lifetime: self.lifetime, installationId: self.locator.installationId,
     operation: canonicalJsonStringify(operation), source: captured.source, document });
   return proof;
+}
+
+function recoverPublishedWorkspace(self: RuntimeAdmission, operation: SignUpOperation): void {
+  const lease = recordOf(self).authority as InstallationLease;
+  completePublishedWorkspaceRegistration(lease, self.machine.maintenanceOperation(), operation, () => {
+    const captured = captureStoppedStartupCredentialPublication(self, operation), frame = captured.records.protected;
+    if (frame === undefined) throw new Error("profile-startup-registration-credentials-missing");
+    assertBlankWorkspaceCredentials(operation, captured, frame);
+    if (captured.head.counters.length !== 0 || captured.head.retired.length !== 0) throw new Error("profile-workspace-not-empty");
+  });
 }
 
 async function captureStartupRegistrationProofs(self: RuntimeAdmission): Promise<readonly StartupRegistrationProof[]> {
@@ -180,7 +201,9 @@ async function captureStartupRegistrationProofs(self: RuntimeAdmission): Promise
     const file = readOperationFile(recordOf(self).stateRoot, name);
     if (file === undefined) throw new Error("profile-startup-registration-operation-missing");
     const operation = ProfileOperationSchema.parse(decodeOperation(file.bytes));
-    if (operation.kind === "sign-up" && operation.onboarding?.finish !== undefined) proofs.push(captureStartupRegistrationProof(self, operation, inspect));
+    if (operation.kind !== "sign-up") continue;
+    if (operation.workspace && operation.phase === "publishing") recoverPublishedWorkspace(self, operation);
+    else if (operation.onboarding?.finish !== undefined) proofs.push(captureStartupRegistrationProof(self, operation, inspect));
   }
   return proofs;
 }

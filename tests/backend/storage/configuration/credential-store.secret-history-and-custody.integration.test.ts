@@ -5,8 +5,9 @@ import { chmodSync, linkSync, lstatSync, readFileSync, readdirSync, readlinkSync
 import { join } from "node:path";
 import { it } from "vitest";
 import { z } from "zod";
-import { createCredentialStore, authenticateDocument, initialDocument, CredentialStoreCommitUncertainError,
+import { createCredentialStore, authenticateDocument, initialDocument,
   type CredentialStoreHooks, type CredentialStoreIds } from "../../../../src/backend/storage/configuration/credential-store.js";
+import { CredentialStoreCommitUncertainError } from "../../../../src/models/config/credential-commit-error.js";
 import { createCanonicalCredentials, initializeCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import type { CredentialEntryWriter, CredentialStore, CredentialStoreApplyOutcome } from "../../../models/config/credential-store.js";
+import { CredentialDocumentSchema, type CredentialDocument } from "../../../models/config/credential-document.js";
+import { CredentialStoreCommitUncertainError } from "../../../models/config/credential-commit-error.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema, ProtectedSettingsNameSchema, markProtectedSettingsPatch,
   type ProtectedSettingsApplyInput, type ProtectedSettingsName, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
 import { SettingsApplyRefusalSchema, type SettingsApplyRejectionCode } from "../../../models/config/settings.js";
@@ -11,9 +13,12 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { CanonicalCredentialError, CredentialMaintenanceHold, createCanonicalCredentials, type CanonicalCredentialRecord } from "./canonical-credential-store.js";
-import { type CredentialDocument, privateEqual, lastApplied, CredentialDocumentSchema, validateDocumentHistory } from "./credential-document.js";
+import { privateEqual, lastApplied, validateDocumentHistory } from "./credential-document.js";
+import { assertCredentialStoreOwner, registerCredentialStoreOwner } from "./credential-store-identity.js";
 
-export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type CredentialDocument, credentialHistoryValueIds, initialDocument } from "./credential-document.js";
+export { CredentialHistoryEntrySchema, CredentialDocumentSchema, type CredentialDocument, initialDocument } from "../../../models/config/credential-document.js";
+export { credentialHistoryValueIds } from "./credential-document.js";
+export { assertCredentialStoreOwner };
 
 const MAX_CREDENTIAL_DOCUMENT_BYTES = 16 * 1024 * 1024;
 
@@ -39,13 +44,6 @@ export interface CredentialStoreOptions {
   readonly ids?: CredentialStoreIds;
   readonly hooks?: CredentialStoreHooks;
 }
-export class CredentialStoreCommitUncertainError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(`credential-commit-uncertain: ${message}`, options);
-    this.name = "CredentialStoreCommitUncertainError";
-  }
-}
-
 function frozenRefusal(
   code: SettingsApplyRejectionCode,
   message: string,
@@ -78,12 +76,6 @@ function admit(input: unknown): ProtectedSettingsApplyInput | CredentialStoreApp
     );
   }
   return parsed.data;
-}
-
-const storeOwners = new WeakMap<CredentialStore, RuntimeAdmission>();
-export function assertCredentialStoreOwner(store: CredentialStore, admissionInput: RuntimeAdmission): void {
-  const admission = requireRuntimeAdmission(admissionInput);
-  if (storeOwners.get(store) !== admission) throw new Error("credential-store-owner-mismatch");
 }
 
 export function observeCredentialPresence(store: CredentialStore, admission: RuntimeAdmission): readonly { readonly name: z.infer<typeof ProtectedSettingsNameSchema>; readonly present: boolean }[] {
@@ -274,6 +266,6 @@ export function createCredentialStore(options: CredentialStoreOptions): Credenti
       return evaluateReplay(readCurrent(), request) ?? divergent();
     },
   });
-  storeOwners.set(store, admission);
+  registerCredentialStoreOwner(store, admission);
   return store;
 }

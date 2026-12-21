@@ -123,6 +123,20 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     assert.equal(document.querySelector('[role="dialog"]') !== null, true); assert.equal(text().includes(formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_AUTHORITY_REPLACED", {})).text), true, "missing binding shows fixed authority feedback");
   });
 
+  it.each(["sample", "unavailable"] as const)("blocks Start when access is %s despite a ready check", async access => {
+    const h = await setup();
+    const source = await h.completeSource();
+    const replaceBinding = await mount(h, source);
+    await press("Next");
+    await vi.waitFor(() => assert.equal(button("Start live run").disabled, false));
+    await replaceBinding(h.client, { access });
+    const start = button("Start live run");
+    assert.equal(start.disabled, true);
+    await act(async () => start.click());
+    assert.equal(h.finalCommands.length, 0);
+    assert.equal(window.sessionStorage.length, 0);
+  });
+
   it("a failed readiness check keeps Rerun's Start off", async () => {
     const h = await setup(); const source = await h.completeSource();
     const failing = { state: "present", report: { configFingerprint: "a".repeat(64), descriptorFingerprint: "a".repeat(64), checkedAt: "2026-08-26T21:00:00.000Z", requestedCapabilities: ["dashboard.serve"],

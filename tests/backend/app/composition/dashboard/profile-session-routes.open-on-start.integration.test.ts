@@ -1,21 +1,30 @@
+import { composeDashboardApplication, historicalDraft } from "../../../../support/helpers/backend/public-profile-shell.js";
+import type { FetchLike } from "../../../../../src/dashboard/client/transport.js";
+import { JSDOM } from "jsdom";
+import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { seedHistoricalProfile } from "../../../../support/helpers/backend/historical-profile.js";
 import assert from "node:assert/strict";
-import { copyFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
+import { composeDashboardApplication as composeApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { initializeRegisteredPersonStores } from "../../../../../src/backend/app/composition/startup-person-stores.js";
-import { createProfileSession } from "../../../../../src/backend/profiles/profile-session.js";
 import { createProfileRegistry } from "../../../../../src/backend/profiles/registry.js";
+import { NativeBrowserClosureUnprovedError } from "../../../../../src/backend/runtime/browser/native-browser.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { createProfileVerifiers } from "../../../../../src/backend/storage/configuration/verifier-store.js";
 import * as settingsMaintenance from "../../../../../src/backend/storage/maintenance/protected-settings-upgrade.js";
+import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
+import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/protected-settings.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { createBoundProfileFixture, finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../../support/helpers/admission-fixture.js";
-import { publicProfileShellFixture } from "../../../../support/helpers/backend/public-profile-shell.js";
+import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
+import { publicProfileShellFixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
+import { privateDraftFixture } from "../../../profiles/onboarding-recovery-fixture.js";
 
 const at = "2026-11-04T12:00:00.000Z";
 const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
@@ -28,8 +37,9 @@ const strangers: HeaderValues[] = [{}, { "x-relay-session": "active.foreign" }];
 const staleSession = { state: "refused", code: "PROFILE_SESSION_STALE" };
 const twoPeople = { state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: "2 people are set up in this installation. Relay opens for only one." };
 
-async function installation() {
-  const f = await createBoundProfileFixture({ sharedMachine: true }), clock = manualClock(new Date(at));
+async function installation(sharedMachine = true) {
+  const f = await createBoundProfileFixture(sharedMachine ? { sharedMachine: true } : {});
+  const clock = manualClock(new Date(at));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, port = 0;
   const origin = () => `http://127.0.0.1:${String(port)}`;
@@ -65,12 +75,9 @@ async function installation() {
 }
 
 async function addPerson(world: Awaited<ReturnType<typeof installation>>, email: string) {
-  const { f, clock } = world, registry = createProfileRegistry(f.machine);
+  const { f } = world, registry = createProfileRegistry(f.machine);
   registry.advanceSession(null);
-  const session = createProfileSession({ machineRoot: f.machine.stateRoot, admission: f.machine, clock, onboardingDuo: syntheticOnboardingDuo() });
-  const draft = session.signUp(withFixtureUcpath({ email, password: login.password, firstName: "Other", lastName: "Fixture", createdAt: at }));
-  await finishProfileOnboarding(session, draft);
-  session.close();
+  await seedHistoricalProfile(f.machine, { email, password: login.password, firstName: "Other", lastName: "Fixture", createdAt: at }, "ready");
   registry.advanceSession(null);
 }
 
@@ -89,9 +96,9 @@ it("opens the one ready person for a page without a credential, and again after 
       assert.equal(first.state.epoch, before + 1);
       assert.deepEqual(second.state, first.state);
       assert.equal(registry().sessionGeneration, before + 1);
-      assert.equal((await world.get("/api/v1/bootstrap")).status, 200);
+      assert.equal((await world.get("/api/v1/bootstrap")).status, 401);
       const session = first.headers.get("x-relay-session");
-      assert.ok(session && first.headers.has("x-relay-resume"));
+      assert.ok(session && !first.headers.has("x-relay-resume"));
       assert.equal((await world.get("/api/v1/bootstrap", { "x-relay-session": session })).status, 200);
       for (const headers of refusedHeaders) {
         assert.equal((await world.get("/api/v1/bootstrap", headers)).status, 401);
@@ -114,74 +121,142 @@ it("does not open the person for a cross-site read", async () => {
   } finally { await world.close(); }
 });
 
-it("answers a sign-in for the person who is already open without a new generation", async () => {
-  const world = await installation();
-  try {
-    await world.start();
-    const opened = (await world.read()).state;
-    assert.ok(opened.state === "active");
-    const response = await world.post("sign-in", login);
-    assert.equal(response.status, 200);
-    const signedIn = PublicProfileStateSchema.parse(await response.json());
-    assert.ok(signedIn.state === "active" && signedIn.epoch === opened.epoch && signedIn.profileId === opened.profileId);
-    assert.ok(response.headers.has("x-relay-session") && response.headers.has("x-relay-resume"));
-    assert.deepEqual(await (await world.post("sign-in", { ...login, password: "incorrect-fixture-password" })).json(),
-      { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
-  } finally { await world.close(); }
-});
-
-it("keeps a resume proof from before the opening usable for an enrolled page", async () => {
-  const world = await installation();
-  try {
-    await world.start();
-    const { installationId, activeProfileId, sessionGeneration } = world.machine().readProfileRegistry();
-    assert.ok(activeProfileId);
-    const proof = createProfileVerifiers(world.machine().stateRoot).issueResumeProof({ installationId, profileId: activeProfileId,
-      epoch: sessionGeneration, origin: world.origin() });
-    const opened = (await world.read()).state;
-    assert.ok(opened.state === "active" && opened.epoch === sessionGeneration + 1);
-    assert.deepEqual((await world.read({ "x-relay-resume": proof })).state, { state: "signed-out", signUpRequired: false, resumable: true });
-    const resumed = await world.post("resume", {}, { "x-relay-resume": proof });
-    const state = PublicProfileStateSchema.parse(await resumed.json());
-    assert.ok(state.state === "active" && state.epoch === opened.epoch);
-    const session = resumed.headers.get("x-relay-session");
-    assert.ok(session);
-    assert.equal((await world.read({ "x-relay-session": session })).state.state, "active");
-  } finally { await world.close(); }
-});
-
-it("stays signed out after a log out until the next start", async () => {
-  const world = await installation();
-  try {
-    await world.start();
-    const { state: opened, headers } = await world.read(), session = headers.get("x-relay-session");
-    assert.ok(opened.state === "active" && session);
-    const confirmation = { confirmed: true, expectedProfileId: opened.profileId, expectedEpoch: opened.epoch };
-    for (const stranger of strangers) {
-      assert.deepEqual(await (await world.post("logout", {}, stranger)).json(), staleSession);
-      assert.deepEqual(await (await world.post("delete-account", confirmation, stranger)).json(), staleSession);
-    }
-    assert.deepEqual((await world.read({ "x-relay-session": session })).state, opened);
-    const ended = await world.post("logout", {}, { "x-relay-session": session });
-    assert.deepEqual(await ended.json(), { state: "signed-out", signUpRequired: false });
-    assert.deepEqual((await world.read()).state, { state: "signed-out", signUpRequired: false });
-    assert.equal(world.machine().readProfileRegistry().activeProfileId, null);
-    await world.quit();
-    await world.prepare();
-    await world.start();
-    assert.equal((await world.read()).state.state, "active");
-  } finally { await world.close(); }
-});
-
-it("still asks for sign-up when nobody is registered", async () => {
+it("saves synthetic university credentials from Settings without a Relay identity or Duo approval", async () => {
   const f = await publicProfileShellFixture();
   const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
-    backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+    backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners, shutdownBackup: async () => {} });
+  const origin = `http://127.0.0.1:${String(app.port)}`;
   try {
-    for (let read = 0; read < 2; read++) {
-      const response = await fetch(`http://127.0.0.1:${String(app.port)}${statePath}`);
-      assert.deepEqual(await response.json(), { state: "signed-out", signUpRequired: true });
+    const opened = await fetch(origin + statePath), session = opened.headers.get("x-relay-session");
+    const before = PublicProfileStateSchema.parse(await opened.json());
+    assert.ok(before.state === "active" && session);
+    const bootstrap = await fetch(origin + "/api/v1/bootstrap", { headers: { "x-relay-session": session } });
+    assert.equal(bootstrap.status, 200);
+    const { actor } = FrontendBootstrapWireSchema.parse(await bootstrap.json());
+    assert.deepEqual(actor, { id: "local-operator", label: "Local operator" });
+    const saved = await fetch(origin + "/api/v1/commands", { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": session },
+      body: JSON.stringify({ commandId: randomUUID(), requestedAt: new Date().toISOString(), requestedBy: actor.id,
+        source: "settings-surface", family: "settings", type: "apply-protected-settings", target: { expectedRevision: 1 },
+        payload: { protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, writeId: randomUUID(),
+          entries: { ucpathUserId: { set: login.email }, ucpathPassword: { set: login.password } } } }) });
+    assert.equal(saved.status, 200);
+    assert.partialDeepStrictEqual(await saved.json(), { state: "applied" });
+    const after = PublicProfileStateSchema.parse(await (await fetch(origin + statePath, { headers: { "x-relay-session": session } })).json());
+    assert.deepEqual(after, { ...before, account: { ...before.account, ucpathUsername: login.email } });
+  } finally {
+    await app.stop();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it("opens a fresh workspace after authorized cancellation clears a cached draft refusal", async () => {
+  const f = await publicProfileShellFixture();
+  const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
+    backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  const origin = `http://127.0.0.1:${String(app.port)}`;
+  const post = (path: string, body: unknown, headers: HeaderValues = {}) => fetch(origin + "/api/v1/profile/" + path, {
+    method: "POST", headers: { origin, "content-type": "application/json", ...headers }, body: JSON.stringify(body),
+  });
+  const read = async () => PublicProfileStateSchema.parse(await (await fetch(origin + statePath)).json());
+  try {
+    const { draft, credential } = historicalDraft(origin);
+    const before = f.machine.readProfileRegistry();
+    const operations = f.machine.machine.readProfileOperations();
+    const refusal = { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" };
+    assert.deepEqual(await read(), refusal);
+    assert.equal((await post("onboarding/cancel", { operationId: draft.operationId })).status, 409);
+    assert.deepEqual(await read(), refusal);
+    assert.deepEqual(f.machine.readProfileRegistry(), before);
+    assert.deepEqual(f.machine.machine.readProfileOperations(), operations);
+    const cancelled = await post("onboarding/cancel", { operationId: draft.operationId }, { "x-relay-session": credential });
+    assert.equal(cancelled.status, 200);
+    assert.deepEqual(await cancelled.json(), { state: "signed-out" });
+    assert.deepEqual(f.machine.machine.readProfileOperations(), []);
+    const opened = await read();
+    assert.ok(opened.state === "active" && opened.profileId !== draft.profileId);
+    assert.ok(opened.account);
+    assert.deepEqual(Object.keys(opened.account), []);
+    assert.equal(f.machine.readProfileRegistry().profiles.length, 1);
+  } finally {
+    await app.stop();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it("refuses dashboard startup when a legacy draft lacks owned browser cleanup evidence", async () => {
+  const f = await privateDraftFixture();
+  const { machineRoot, draft } = f;
+  let machine: ReturnType<typeof acquireEntrypointAdmission> | undefined;
+  let app: Awaited<ReturnType<typeof composeApplication>> | undefined;
+  try {
+    const paths = [
+      join(machineRoot, "machine", "operations", `${draft.operationId}.json`),
+      join(machineRoot, "machine", "credential-keys", `${draft.profileId}.json`),
+      join(machineRoot, "profiles", draft.profileId, "credentials", "protected.json"),
+      join(machineRoot, "profiles", draft.profileId, "state.db"),
+    ];
+    await f.profile.logout.close();
+    f.machine.release();
+    const before = paths.map(path => readFileSync(path));
+
+    await initializeRegisteredPersonStores(f.root, f.lifetime, { primaryDisplay: null });
+    assert.deepEqual(paths.map(path => readFileSync(path)), before);
+    const admitted = acquireEntrypointAdmission(f.root, "exclusive", f.lifetime);
+    machine = admitted;
+    await assert.rejects(async () => {
+      app = await composeApplication({ admission: admitted, lifetimeLock: f.lifetime, repoRoot: f.root,
+        isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {} });
+    }, (error: unknown) => {
+      assert.ok(error instanceof NativeBrowserClosureUnprovedError);
+      assert.equal(error.code, "BROWSER_CLOSURE_UNPROVED");
+      assert.ok(error.cause instanceof Error);
+      assert.equal(error.cause.message, "abandoned-onboarding-browser-missing-without-owned-cleanup");
+      return true;
+    });
+    assert.deepEqual(paths.map(path => readFileSync(path)), before);
+    assert.equal(existsSync(join(machineRoot, "machine", "credential-operations", `${draft.profileId}.json`)), false);
+    const registry = admitted.readProfileRegistry();
+    assert.deepEqual(registry.profiles, []);
+    assert.equal(registry.activeProfileId, null);
+  } finally {
+    try { await app?.stop(); }
+    finally {
+      machine?.release();
+      rmSync(f.root, { recursive: true, force: true });
     }
+  }
+});
+
+it("opens one empty workspace for concurrent cold reads and refuses erase without native census", async () => {
+  const f = await publicProfileShellFixture();
+  const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
+    backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  const origin = `http://127.0.0.1:${String(app.port)}`;
+  const read = () => fetch(origin + statePath, { headers: { connection: "close" } });
+  try {
+    const [first, second] = await Promise.all([read(), read()]);
+    const state = PublicProfileStateSchema.parse(await first.json());
+    assert.ok(state.state === "active", JSON.stringify(state));
+    assert.equal(state.duoState, "not-set-up");
+    assert.ok(state.account);
+    assert.deepEqual(Object.keys(state.account), []);
+    assert.deepEqual(await second.json(), state);
+    assert.equal(f.machine.readProfileRegistry().profiles.length, 1);
+    const session = first.headers.get("x-relay-session");
+    assert.ok(session);
+    if (process.platform === "darwin") return;
+    using census = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(() => {
+      throw new Error("unsupported platform must refuse before querying processes");
+    });
+    const erased = await fetch(origin + "/api/v1/profile/delete-account", { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": session },
+      body: JSON.stringify({ confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch }) });
+    assert.deepEqual(await erased.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+    assert.equal(f.machine.readProfileRegistry().profiles[0]?.profileId, state.profileId);
+    assert.equal(census.mock.calls.length, 0);
   } finally {
     await app.stop();
     f.machine.release();
@@ -213,7 +288,7 @@ it("refuses to open when more than one ready person is registered and names the 
   }
 });
 
-it("refuses a fresh page with the count while one of two ready people is signed in and after their log out", async () => {
+it("refuses a fresh page with the count even after a retired sign-in request", async () => {
   const world = await installation();
   const refusesFreshPage = async () => {
     const fresh = await world.read();
@@ -225,15 +300,7 @@ it("refuses a fresh page with the count while one of two ready people is signed 
     await addPerson(world, "other@ucsd.edu");
     await world.start();
     await refusesFreshPage();
-    const signedIn = await world.post("sign-in", login), session = signedIn.headers.get("x-relay-session");
-    const active = PublicProfileStateSchema.parse(await signedIn.json());
-    assert.ok(active.state === "active" && session);
-    await refusesFreshPage();
-    assert.deepEqual(await (await world.post("account/details", { initials: "FX" })).json(), staleSession);
-    const credentialed = { "x-relay-session": session };
-    assert.deepEqual((await world.read(credentialed)).state, active);
-    assert.equal((await world.get("/api/v1/bootstrap", credentialed)).status, 200);
-    assert.equal((await world.post("logout", {}, credentialed)).status, 200);
+    assert.deepEqual(await (await world.post("sign-in", login)).json(), staleSession);
     await refusesFreshPage();
   } finally { await world.close(); }
 });
@@ -251,10 +318,114 @@ it("keeps the startup refusal of a held person on every read", async () => {
       assert.deepEqual([held.status, held.state], [409, { state: "refused", code: "PROFILE_STARTUP_CONVERSION_REFUSED" }]);
     }
     assert.deepEqual(world.machine().readProfileRegistry(), before);
-    const signIn = await world.post("sign-in", login);
-    assert.deepEqual([signIn.status, await signIn.json()], [409, { state: "refused", code: "PROFILE_STARTUP_CONVERSION_REFUSED" }]);
   } finally {
     failure.mockRestore();
     await world.close();
   }
+});
+
+function setupTab(baseUrl: string, credential: string) {
+  const { window } = new JSDOM("", { url: baseUrl });
+  Object.defineProperty(window.navigator, "locks", { value: { request: (_key: string, run: () => unknown) => run() } });
+  window.sessionStorage.setItem("relay.profile.draft", credential);
+  return {
+    window,
+    reload: (fetchImpl: FetchLike) => {
+      vi.stubGlobal("window", window);
+      try { return createDashboardClient({ baseUrl, fetchImpl }); }
+      finally { vi.unstubAllGlobals(); }
+    },
+  };
+}
+
+it.each(["received", "lost"])("opens the mounted workspace on same-tab reload after a %s Finish reply", async reply => {
+  const f = await publicProfileShellFixture();
+  const app = await composeDashboardApplication({ admission: f.machine, lifetimeLock: f.lifetime, repoRoot: f.root, isolation: rebuildRuntimeIsolation,
+    backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  const baseUrl = `http://127.0.0.1:${app.port}`;
+  try {
+    const { credential, draft } = await readyPublicSignUp(baseUrl, "confirmed", null);
+    const { window, reload } = setupTab(baseUrl, credential);
+    const calls: string[] = [];
+    let published = false;
+    const clientForTab = () => reload(async (url, init) => {
+      const path = new URL(url).pathname;
+      const header = new Headers(init?.headers).get("x-relay-session");
+      calls.push(path === statePath ? header === null ? "open" : "draft" : path);
+      const response = await fetch(url, init);
+      if (init?.method === "POST" && reply === "lost") {
+        published = PublicProfileStateSchema.parse(await response.json()).state === "active";
+        throw new Error("lost Finish reply");
+      }
+      return response;
+    });
+    const client = clientForTab();
+    try {
+      assert.equal((await client.readProfileSession()).state, "onboarding");
+      assert.equal(window.sessionStorage.getItem("relay.profile.draft"), credential);
+      const finish = client.completeProfileOnboarding({ operationId: draft.operationId });
+      if (reply === "lost") {
+        await assert.rejects(finish);
+        assert.equal(published, true);
+      } else assert.equal((await finish).state, "active");
+      assert.equal(window.sessionStorage.getItem("relay.profile.draft"), reply === "lost" ? credential : null);
+      assert.equal((await clientForTab().readProfileSession()).state, "active");
+      assert.equal(window.sessionStorage.getItem("relay.profile.draft"), null);
+      assert.deepEqual(calls, ["draft", "/api/v1/profile/onboarding/complete", ...(reply === "lost" ? ["draft"] : []), "open"]);
+    } finally { window.close(); }
+  } finally {
+    await app.stop();
+    f.machine.release();
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+it.each(["signed-out", "multiple", "startup", "transport"])("preserves the %s outcome of one state read after draft rejection", async outcome => {
+  const { window, reload } = setupTab("http://127.0.0.1", "fixture-draft");
+  const signedOut = { state: "signed-out", signUpRequired: false };
+  const result = outcome === "multiple" ? twoPeople : outcome === "startup" ? { state: "error", code: "INTERNAL_FAILURE" } : signedOut;
+  const requests: (string | null)[] = [];
+  try {
+    window.localStorage.setItem("relay.profile.resume", "fixture-proof");
+    const client = reload(async (url, init) => {
+      assert.equal(new URL(url).pathname, statePath);
+      requests.push(new Headers(init?.headers).get("x-relay-session"));
+      if (requests.length === 1) return Response.json(signedOut);
+      if (outcome === "transport") throw new TypeError("state unavailable");
+      return Response.json(result, { status: outcome === "startup" ? 500 : 200 });
+    });
+    if (outcome === "transport") await assert.rejects(client.readProfileSession());
+    else assert.deepEqual(await client.readProfileSession(), result);
+    assert.deepEqual(requests, ["fixture-draft", null]);
+    assert.equal(window.localStorage.getItem("relay.profile.resume"), "fixture-proof");
+  } finally { window.close(); }
+});
+
+it("treats every removed login route as unknown and requires current authority for erasure", async () => {
+  const world = await installation(false);
+  try {
+    await world.start();
+    const { state, headers } = await world.read();
+    assert.ok(state.state === "active");
+    const session = headers.get("x-relay-session");
+    assert.ok(session);
+    const before = world.machine().readProfileRegistry();
+    for (const route of ["sign-up", "sign-in", "resume", "logout", "account/password", "account/username"]) {
+      const response = await world.post(route, {}, { "x-relay-session": session });
+      assert.deepEqual([response.status, await response.json()], [401, staleSession]);
+    }
+    const confirmation = { confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch };
+    for (const stranger of strangers) assert.deepEqual(await (await world.post("delete-account", confirmation, stranger)).json(), staleSession);
+    const current = { "x-relay-session": session };
+    assert.deepEqual(await (await world.post("delete-account", { ...confirmation, expectedEpoch: state.epoch + 1 }, current)).json(), staleSession);
+    assert.deepEqual(world.machine().readProfileRegistry(), before);
+    if (process.platform === "darwin") return;
+    using census = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(() => {
+      throw new Error("unsupported platform must refuse before querying processes");
+    });
+    const erased = await world.post("delete-account", confirmation, current);
+    assert.deepEqual([erased.status, await erased.json()], [409, { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" }]);
+    assert.equal(world.machine().readProfileRegistry().profiles[0]?.profileId, state.profileId);
+    assert.equal(census.mock.calls.length, 0);
+  } finally { await world.close(); }
 });

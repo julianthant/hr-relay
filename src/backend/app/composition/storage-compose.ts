@@ -8,12 +8,13 @@ import { withEmergencyTimelineWriter } from "../../logs/emergency-faults.js";
 import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { createNativeBrowserProbe } from "../../runtime/browser/native-browser.js";
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
-import { RuntimeAdmission as StorageAdmission, type RuntimeAdmission } from "../../storage/admission/admission.js";
+import { RuntimeAdmission as StorageAdmission, type RuntimeAdmission, type StartupPredecessorRepair } from "../../storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
 export async function withStoppedMachineStorage<Result>(workspace: string, lifetime: RuntimeLifetimeLock,
-  work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>): Promise<Result> {
-  const machine = StorageAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime), owned: RuntimeAdmission[] = [];
+  work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>, repairAtStartup?: StartupPredecessorRepair): Promise<Result> {
+  const machine = await StorageAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime, { convertPredecessor: true, repairAtStartup });
+  const owned: RuntimeAdmission[] = [];
   let outcome: { value: Result } | undefined, primary: { error: unknown } | undefined;
   try {
     outcome = { value: await withOperationProof(async () => {

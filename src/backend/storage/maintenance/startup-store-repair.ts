@@ -20,7 +20,7 @@ import {
   advanceStartupStanding, isStartupHeld, machineWideStartupFailure, logHeldPerson, logRefusalReason,
   type StartupContext, type StartupRun
 } from "./startup-standing.js";
-import { repairRegisteredPerson, StartupProjectionRepairError } from "./startup-store-restore.js";
+import { repairBeforeStartupConversion, repairRegisteredPerson, StartupProjectionRepairError } from "./startup-store-restore.js";
 
 function logStartupUpgradeStage(workspace: string, clock: Clock, stage: string): void {
   try {
@@ -88,7 +88,8 @@ async function inspectProfiles(context: StartupRun) {
   const { dependencies, workspace, lifetime, clock, standings } = context;
   const { withStoppedMachineStorage } = dependencies;
   const { stateRoot, profiles } = await withStoppedMachineStorage(workspace, lifetime, async machine => ({ stateRoot: machine.stateRoot,
-    profiles: machine.machine.requiresFlatStoreMigration() ? [] : machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready").map(row => row.profileId) }));
+    profiles: machine.machine.requiresFlatStoreMigration() ? [] : machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready").map(row => row.profileId) }),
+    repairBeforeStartupConversion(context));
   let repaired = takeCanonicalCredentialStartupStageRepairs(lifetime);
   const reconcileStages = (machine: RuntimeAdmission, profileId: string) => {
     const operation = machine.machine.maintenanceOperation();

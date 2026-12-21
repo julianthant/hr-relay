@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import fs, { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
-import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { initializeRegisteredPersonStores, restoreNewestPersonBackup } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
+import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import type { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { acquireInstallation } from "../../../../src/backend/storage/admission/installation.js";
+import { offlineMaintenanceWorkspace, OfflineMaintenanceOperationUnavailableError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation-recovery.js";
+import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
@@ -17,21 +24,224 @@ import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, migrationTableNames, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS, UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { prepareUnenrolledPredecessor, createBoundProfileFixture, boundProfileCredentials, withOfflineMaintenanceSync } from "../../../support/helpers/admission-fixture.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { restoreSchema20CompletionFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { stoppedLoginStore } from "../../../support/fixtures/storage/stopped-login.js";
 
-const fields = (email: string, clock: TestClock) => ({ email, password: "disposable-fixture-password", at: clock.now().toISOString() });
-
-function signIn(workspace: string, lifetime: RuntimeLifetimeLock, clock: TestClock, email: string) {
-  const machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
-  const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-  return { attempt: () => runtime.storage.session.signIn(fields(email, clock)), async close() { await runtime.logout.close("shutdown"); machine.release(); } };
+const marker10States = ["missing", "damaged", "handoff", "interrupted", "seal", "registry", "witness", "credential", "browser", "missing-backup"] as const;
+type Marker10State = typeof marker10States[number];
+function makeMarker10StoreUnavailable(state: Marker10State, path: string, paths: ReturnType<typeof stoppedLoginStore>, credentials: string) {
+  if (["damaged", "registry"].includes(state)) writeFileSync(path, "synthetic SQLite damage");
+  else unlinkSync(path);
+  if (state === "seal") writeFileSync(join(paths.machine, "profile-pepper"), Buffer.alloc(32, 42));
+  if (state === "registry") writeFileSync(paths.registry, JSON.stringify({ ...paths.prior, revision: paths.prior.revision + 1 }));
+  if (state === "credential") writeFileSync(credentials, "incompatible synthetic credential");
 }
 
-async function assertHeld({ workspace, lifetime }: { workspace: string; lifetime: RuntimeLifetimeLock }, clock: TestClock, email: string, code: string): Promise<void> {
-  const session = signIn(workspace, lifetime, clock, email);
+function assertMarker10Refused({ state, path, journalPath, paths, credentials, browserCalls, before }: {
+  state: Marker10State; path: string; journalPath: string; paths: ReturnType<typeof stoppedLoginStore>; credentials: string;
+  browserCalls: number | undefined; before: Readonly<{ registry: Buffer; witness: Buffer; credentials: Buffer }>;
+}) {
+  assert.equal(browserCalls, state === "browser" ? 1 : undefined);
+  if (state === "registry") assert.equal(readFileSync(path, "utf8"), "synthetic SQLite damage");
+  else assert.equal(existsSync(path), false);
+  assert.equal(existsSync(journalPath), false);
+  assert.equal(existsSync(paths.intent), false);
+  assert.deepEqual(readFileSync(paths.registry), before.registry);
+  assert.deepEqual(readFileSync(paths.witness), before.witness);
+  assert.deepEqual(readFileSync(credentials), before.credentials);
+  assert.deepEqual(JSON.parse(readFileSync(paths.marker, "utf8")), { schemaVersion: 10 });
+}
+
+async function interruptMarker10Settlement(start: () => Promise<void>, registry: string, journal: string) {
+  const rename = fs.renameSync;
+  const interrupt = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    if (String(to) === registry && existsSync(journal)) throw new Error("fixture restore settlement interruption");
+    rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try { await assert.rejects(start); }
+  finally { interrupt.mockRestore(); syncBuiltinESMExports(); }
+}
+
+async function exercisePredecessorHandoff({ workspace, lifetime, clock, control, profileId }: {
+  workspace: string; lifetime: RuntimeLifetimeLock; clock: TestClock; control: string; profileId: string;
+}) {
+  const stale = join(control, ".installation-mutation.lock"), journal = join(control, "journal.json");
+  const witness = join(control, `stopped-store-${profileId}.pin`), before = readFileSync(witness);
+  writeFileSync(stale, JSON.stringify({ nonce: randomUUID() }), { flag: "wx", mode: 0o600 });
+  const unlink = fs.unlinkSync;
+  let witnessed = false, contention: unknown;
+  const observe = vi.spyOn(fs, "unlinkSync").mockImplementation(path => {
+    if (String(path) === journal) {
+      assert.notDeepEqual(readFileSync(witness), before);
+      witnessed = true;
+    }
+    unlink(path);
+  });
+  syncBuiltinESMExports();
+  try {
+    await withStoppedMachineStorage(workspace, lifetime, () => {
+      assert.equal(witnessed, true);
+      assert.ok(contention instanceof OfflineMaintenanceOperationUnavailableError);
+      assert.equal(contention.reason, "offline-maintenance-busy");
+      return Promise.resolve();
+    }, async (admission, operation) => {
+      lifetime.assertOfflineMaintenance(operation, workspace);
+      admission.machine.assertOfflineMaintenance(operation);
+      assert.equal(existsSync(stale), false);
+      await restoreNewestPersonBackup(admission, operation, clock);
+      queueMicrotask(() => queueMicrotask(() => {
+        try { lifetime.beginOfflineMaintenance(workspace).release(); }
+        catch (error) { contention = error; }
+      }));
+    });
+  } finally { observe.mockRestore(); syncBuiltinESMExports(); }
+}
+
+it.each(marker10States)(
+  "admits marker-10 startup restore only with verified custody (%s)", async state => {
+    const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
+    const root = f.machine.stateRoot, control = join(f.workspace, ".tracker", "control");
+    const directory = join(f.stateRoot, "backups", "authority"), journalPath = join(control, "journal.json");
+    const credentials = join(f.stateRoot, "credentials", "protected.json"), credentialBytes = readFileSync(credentials);
+    const db = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "marker-10-startup-restore" },
+      { clock, credentials: boundProfileCredentials(f.admission) });
+    const restore = vi.spyOn(OfflineAuthorityRestoreService.prototype, "restoreNewest");
+    let lifetime: RuntimeLifetimeLock | undefined;
+    try {
+      try {
+        if (state !== "missing-backup") {
+          const backup = await new AuthorityBackupService(f.admission, db.backup, { directory }, clock)
+            .request({ trigger: "schema-migration", requiredGeneration: db.getMeta().authorityGeneration });
+          assert.equal(backup.manifests.length, 1);
+        }
+      } finally { db.close(); }
+      await f.closeController();
+      const paths = stoppedLoginStore(root, f.workspace), profileId = paths.prior.profiles[0]?.profileId;
+      assert.ok(profileId);
+      makeMarker10StoreUnavailable(state, f.path, paths, credentials);
+      if (state === "witness") unlinkSync(join(control, `stopped-store-${profileId}.pin`));
+      const browser = state === "browser" ? vi.spyOn(profileBrowserClosure, "probeClosed").mockRejectedValue(new Error("fixture browser closure refused")) : undefined;
+      const registryBefore = readFileSync(paths.registry), witnessBefore = readFileSync(paths.witness), expectedCredentials = readFileSync(credentials);
+      lifetime = await RuntimeLifetimeLock.acquire(0);
+      const start = (held: RuntimeLifetimeLock) => initializeRegisteredPersonStores(f.workspace, held, { primaryDisplay: null }, clock);
+      if (state === "missing") {
+        await assert.rejects(RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime, { convertPredecessor: true }));
+        assert.equal(restore.mock.calls.length, 0);
+        assert.equal(existsSync(journalPath), false);
+        assert.equal(existsSync(f.path), false);
+      }
+      if (state === "interrupted") {
+        const initialLifetime = lifetime;
+        await interruptMarker10Settlement(() => start(initialLifetime), paths.registry, journalPath);
+        assert.equal(restore.mock.calls.length, 1);
+        assert.equal(readAuthorityRestoreJournal(f.workspace, "stopped")?.invalidation?.document.schemaVersion, 5);
+        assert.ok(existsSync(f.path));
+        assert.equal(existsSync(paths.intent), false);
+        assert.deepEqual(JSON.parse(readFileSync(paths.marker, "utf8")), { schemaVersion: 10 });
+        await lifetime.close();
+        lifetime = await RuntimeLifetimeLock.acquire(0);
+      } else if (!(["missing", "damaged", "handoff"] as const).some(repaired => repaired === state)) {
+        await assert.rejects(start(lifetime));
+        assertMarker10Refused({ state, path: f.path, journalPath, paths, credentials, browserCalls: browser?.mock.calls.length,
+          before: { registry: registryBefore, witness: witnessBefore, credentials: expectedCredentials } });
+        return;
+      }
+      const rename = fs.renameSync;
+      let published = false;
+      const publication = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (String(to) === paths.marker) {
+          assert.equal(existsSync(journalPath), false);
+          assert.equal(readdirSync(directory).filter(name => name.endsWith(".manifest.json")).length, 2);
+          published = true;
+        }
+        rename(from, to);
+      });
+      syncBuiltinESMExports();
+      try {
+        if (state === "handoff") await exercisePredecessorHandoff({ workspace: f.workspace, lifetime, clock, control, profileId });
+        await start(lifetime);
+      }
+      finally { publication.mockRestore(); syncBuiltinESMExports(); }
+      assert.equal(published, true);
+      assert.equal(restore.mock.calls.length, 1);
+      assert.equal(existsSync(journalPath), false);
+      assert.equal(existsSync(paths.intent), false);
+      assert.deepEqual(JSON.parse(readFileSync(paths.marker, "utf8")), { schemaVersion: 11 });
+      assert.ok(existsSync(join(control, `automatic-repair-${profileId}.json`)));
+      assert.equal(readdirSync(directory).filter(name => name.endsWith(".manifest.json")).length, 2);
+      assert.deepEqual(readFileSync(credentials), credentialBytes);
+      assertRepairedDatabase(f.path, undefined);
+    } finally { vi.restoreAllMocks(); syncBuiltinESMExports(); await lifetime?.close(); await f.close(); }
+  });
+
+it("keeps a machine-control plan terminal and leaves projection repair and stale-lock recovery to fresh startup", async () => {
+  const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
+  const { workspace } = f, profileId = f.admission.profileBinding.profileId;
+  const stale = join(f.machine.stateRoot, "machine", ".profile-ops.lock");
+  const unexpected = () => assert.fail("plan would adopt, open a write-capable inventory, or launch a browser");
+  const adoption = { defaultPair: { stateRoot: f.machine.stateRoot, artifactRoot: f.machine.artifactRoot },
+    initializeFresh: unexpected, verifyExisting: unexpected };
+  let lifetime: RuntimeLifetimeLock | undefined;
+  try {
+    await f.closeController();
+    const database = new DatabaseSync(f.path);
+    try { database.exec("DROP TABLE run_search"); } finally { database.close(); }
+    const before = readFileSync(f.path);
+    const lock = JSON.stringify({ nonce: randomUUID() });
+    writeFileSync(stale, lock, { flag: "wx", mode: 0o600 });
+    const inspectionLifetime = await RuntimeLifetimeLock.acquire(0);
+    lifetime = inspectionLifetime;
+    assert.throws(() => {
+      Reflect.apply(acquireInstallation, undefined, [workspace, "exclusive", inspectionLifetime, { ...adoption, inspectOnly: true }]);
+    }, /profile-control-inspection-requires-dedicated-admission/u);
+    assert.throws(() => {
+      Reflect.apply(acquireInstallation, undefined, [workspace, "inspection", inspectionLifetime, adoption]);
+    }, /profile-control-inspection-requires-stopped-custody/u);
+    const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, inspectionLifetime, { inspectOnly: true });
+    const operation = machine.machine.maintenanceOperation();
+    try {
+      assert.throws(() => offlineMaintenanceWorkspace(operation), { reason: "offline-maintenance-unissued" });
+      assert.throws(() => machine.profiles.admitStoppedProfileRepair(profileId, operation), /profile-control-inspection-read-only/u);
+      const control = machine.machine.beginStoppedMachineControlUpgrade(operation);
+      try { assert.throws(() => control.run(false), /profile-control-inspection-read-only/u); } finally { control.release(); }
+      const report = await upgradeStoppedMachineControl(machine, { plan: true, hostFacts: { primaryDisplay: null } },
+        { clock, composeInventory: unexpected, createProbe: unexpected });
+      assert.equal(report.state, "current");
+    } finally { machine.release(); }
+    assert.throws(() => acquireEntrypointAdmission(workspace, "shared", inspectionLifetime), /profile-control-inspection-lifetime-read-only/u);
+    await assert.rejects(initializeRegisteredPersonStores(workspace, inspectionLifetime, { primaryDisplay: null }, clock),
+      error => error instanceof Error && error.cause instanceof Error && error.cause.message === "profile-control-inspection-lifetime-read-only");
+    await assert.rejects(RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, inspectionLifetime, { convertPredecessor: true }),
+      /profile-control-inspection-lifetime-read-only/u);
+    const send = vi.fn((_message: unknown, _handle: unknown, done: (error: null) => void) => { done(null); return true; });
+    const child = Object.assign(new EventEmitter(), { connected: true, exitCode: null, signalCode: null, send }) as unknown as Parameters<RuntimeLifetimeLock["share"]>[0];
+    try { assert.throws(() => inspectionLifetime.share(child), /runtime-lifetime-workspace-unproved/u); }
+    finally { child.emit("close"); }
+    assert.equal(send.mock.calls.length, 0);
+    assert.deepEqual(readFileSync(f.path), before);
+    assert.equal(readFileSync(stale, "utf8"), lock);
+    const { port } = inspectionLifetime;
+    await inspectionLifetime.close();
+    lifetime = await RuntimeLifetimeLock.acquire(port);
+    await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, clock);
+    assert.equal(existsSync(stale), false);
+    assertRepairedDatabase(f.path, undefined);
+  } finally { await lifetime?.close(); await f.close(); }
+});
+
+function openWorkspace(workspace: string, lifetime: RuntimeLifetimeLock, clock: TestClock) {
+  const machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
+  const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
+  return { attempt: () => runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() }), async close() { await runtime.logout.close("shutdown"); machine.release(); } };
+}
+
+async function assertHeld({ workspace, lifetime }: { workspace: string; lifetime: RuntimeLifetimeLock }, clock: TestClock, code: string): Promise<void> {
+  const session = openWorkspace(workspace, lifetime, clock);
   try { assert.throws(session.attempt, { code }); } finally { await session.close(); }
 }
 
@@ -192,7 +402,7 @@ for (const state of repairStates) it(`restores only SQLite-damaged startup autho
       assert.equal(restore.mock.calls.length, state === "damaged" ? 1 : 0);
     } else {
       if (state !== "recovery-refusal") assert.deepEqual(readFileSync(f.path), startBytes);
-      await assertHeld(f, clock, "fixture@ucsd.edu", held[state]);
+      await assertHeld(f, clock, held[state]);
       const boot = readLocalDebugLog(join(f.workspace, rebuildRuntimeIsolation.stateRoot));
       assert.equal(boot.state, "present");
       const areas = boot.records.flatMap(record => record.payload.kind === "debug" ? [record.payload.event.area] : []);
@@ -218,7 +428,7 @@ it("classifies a non-SQLite or malformed person file as damaged and never as ver
   } finally { await f.close(); }
 });
 
-for (const selected of ["held", "none", "healthy"] as const) it(`holds one person's version-skewed database while the other person upgrades, recovers and signs in (selected: ${selected})`, async () => {
+for (const selected of ["held", "none", "healthy"] as const) it(`holds one person's version-skewed database while the other upgrades and ambiguous opening refuses (selected: ${selected})`, async () => {
   const first = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
   const firstProfileId = first.admission.profileBinding.profileId;
   createProfileRegistry(first.machine).advanceSession(null);
@@ -242,14 +452,16 @@ for (const selected of ["held", "none", "healthy"] as const) it(`holds one perso
     const after = JSON.parse(readFileSync(registryPath, "utf8")) as { activeProfileId: string | null; sessionGeneration: number };
     assert.equal(after.activeProfileId, selected === "healthy" ? firstProfileId : null);
     assert.equal(after.sessionGeneration, before.sessionGeneration + (selected === "held" ? 1 : 0));
-    if (selected === "healthy") {
-      const other = signIn(first.workspace, first.lifetime, clock, "second@ucsd.edu");
-      try { const result = other.attempt(); assert.ok(result.state === "refused" && result.code === "PROFILE_TRANSITION_BLOCKED", JSON.stringify(result)); }
-      finally { await other.close(); }
+    assert.equal(startupStandingForProfile(first.lifetime, secondProfileId)?.standing, "held");
+    assert.equal(startupStandingForProfile(first.lifetime, firstProfileId)?.standing, "open");
+    assert.equal(userVersion(first.path), CURRENT_AUTHORITY_SCHEMA_VERSION);
+    const session = openWorkspace(first.workspace, first.lifetime, clock);
+    try {
+      const result = session.attempt();
+      assert.ok(result.state === "refused" && result.code === "PROFILE_MULTIPLE_PEOPLE");
       assert.deepEqual(JSON.parse(readFileSync(registryPath, "utf8")), after);
-    } else await assertHeld(first, clock, "second@ucsd.edu", "STORAGE_PROFILE_FORMAT_UNSUPPORTED");
-    const session = signIn(first.workspace, first.lifetime, clock, "fixture@ucsd.edu");
-    try { const result = session.attempt(); assert.equal(result.state, "active", JSON.stringify(result)); } finally { await session.close(); }
+      assert.deepEqual(readFileSync(second.path), skewed);
+    } finally { await session.close(); }
   } finally { await first.close(); }
 });
 
@@ -269,7 +481,7 @@ it("starts and signs in to a populated schema-20 profile", async () => {
     f.admission.release(); f.machine.release(); clock.advanceWall(1000);
     await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
     assert.equal(restore.mock.calls.length, 0);
-    const session = signIn(f.workspace, f.lifetime, clock, "fixture@ucsd.edu");
+    const session = openWorkspace(f.workspace, f.lifetime, clock);
     try { const result = session.attempt(); assert.equal(result.state, "active", JSON.stringify(result)); } finally { await session.close(); }
     assert.equal(userVersion(f.path), CURRENT_AUTHORITY_SCHEMA_VERSION);
   } finally { restore.mockRestore(); await f.close(); }

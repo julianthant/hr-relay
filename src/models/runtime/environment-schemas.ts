@@ -79,6 +79,22 @@ const WorkerProcessMechanicsTargetsSchema = z.strictObject({
     ctx.addIssue({ code: "custom", message: "worker mechanics must name each closed process key exactly once" });
 });
 
+interface ReleaseAdmissionCandidate {
+  readonly path: string;
+  readonly enclosingSymbol: string;
+  readonly accessKind: string;
+  readonly classification: string;
+  readonly targets: { readonly kind: string; readonly boundary?: string };
+}
+
+function releaseAdmissionPlacementHolds(reader: ReleaseAdmissionCandidate): boolean {
+  const releaseTooling = reader.classification === "release-tooling";
+  const admission = reader.targets.kind === "bulk-pass-through" && reader.targets.boundary === "secure-local-environment-admission";
+  if (!releaseTooling && !admission) return true;
+  return releaseTooling && admission && reader.accessKind === "bulk"
+    && reader.path === "scripts/release/tooling-tree.ts" && reader.enclosingSymbol === "assertGitEnvironment";
+}
+
 export const ComputedEnvironmentReaderSchema = z.strictObject({
   path: SourcePathSchema,
   enclosingSymbol: z.string().min(1),
@@ -86,7 +102,7 @@ export const ComputedEnvironmentReaderSchema = z.strictObject({
   operation: z.literal("read"),
   occurrenceCount: z.number().int().positive(),
   expressionFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-  classification: z.enum(["target-accessor", "target-bootstrap", "test-only"]),
+  classification: z.enum(["target-accessor", "target-bootstrap", "release-tooling", "test-only"]),
   owner: SourcePathSchema,
   targets: z.union([ComputedReaderClosedTargetsSchema, ComputedReaderBulkTargetSchema, WorkerProcessMechanicsTargetsSchema]),
 }).superRefine((reader, context) => {
@@ -96,6 +112,9 @@ export const ComputedEnvironmentReaderSchema = z.strictObject({
   }
   if (reader.accessKind === "bulk" && reader.targets.kind !== "bulk-pass-through" && reader.classification !== "target-accessor") {
     context.addIssue({ code: "custom", path: ["targets"], message: "bulk reader requires an explicit pass-through boundary" });
+  }
+  if (!releaseAdmissionPlacementHolds(reader)) {
+    context.addIssue({ code: "custom", path: ["classification"], message: "release environment admission belongs only to the release Git environment check" });
   }
 });
 

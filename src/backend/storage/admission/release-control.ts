@@ -1,0 +1,146 @@
+import { readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { z } from "zod";
+import { isOpenableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
+import { ProfileOperationSchema, readyPeople } from "../../../models/profiles/profile.js";
+import { isRetainedBrowserRegistryStage } from "../browser-root-contract.js";
+import { fixedLayoutAdmits, readFixedLayoutIntent } from "../maintenance/fixed-layout.js";
+import { proveProfileRootsUnused } from "../maintenance/process-closure.js";
+import { readIntPragma } from "../sqlite/authority-connection.js";
+import { inspectNativeAuthority } from "../sqlite/authority-inspection.js";
+import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
+import { captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
+import { assertLoginMembership, ProfileVerifierDocumentSchema, type StoppedRegistryV5Schema } from "../stopped-login-formats.js";
+import { CONTROL, fail, readLocator, type InstallationLocator } from "./installation-locator.js";
+import { assertAccountDeletionPublicationClear } from "./installation/account-deletion-intent.js";
+import { assertBrowserFormats, privateDirectory, privateFile, readProfileEvidence } from "./installation/control-files.js";
+import { assertNoRetainedVerifierStage, observeLoginArchive, readLoginSealKey } from "./installation/profile-login-journal.js";
+import {
+  matchesProfileRegistryContinuity, readProfileOperations, readProfilePublicationSource, stoppedOperations, stoppedPublicationSource,
+} from "./installation/profile-registry-evidence.js";
+import type { RuntimeLifetimeLock } from "./lifetime-lock.js";
+import { assertNoSymlinkComponents, lstatMaybe } from "./process-root.js";
+import { assertConversionStoreWitness } from "./stopped-store-witness.js";
+
+const marker = z.strictObject({ schemaVersion: z.union([z.literal(10), z.literal(11)]) });
+const pendingControl = new Set([
+  ".login-removal.stage", ".installation-mutation.lock", "account-deletion.json", "browser-root-upgrade.json",
+  "device-recertification.json", "flat-start-clean.json", "journal.json", "login-removal.json",
+  "profile-control-upgrade.json", "profile-publication.json", "registry-initials-upgrade.json",
+  "restore-control-upgrade.json", "security-key-only-upgrade.json",
+]);
+const stagedControl = /^(?:\.[0-9a-f-]{36}\.tmp|\.stopped-store\..+\.tmp)$/u;
+const machineLocks = new Set([".profile-ops.lock", ".profile-registry.lock", ".browser-roots.lock"]);
+
+type ReleaseRegistry = Readonly<{
+  profiles: Parameters<typeof readyPeople>[0]; activeProfileId: string | null; revision: number; sessionGeneration: number;
+}>;
+type ReleaseOperation = Readonly<{ kind: string; phase?: string }>;
+type ReleaseSource = ReturnType<typeof stoppedPublicationSource> | ReturnType<typeof readProfilePublicationSource>;
+
+export function assertReleaseWorkspaceEligible(registry: ReleaseRegistry, operations: readonly ReleaseOperation[]): void {
+  const { profiles, activeProfileId, revision, sessionGeneration } = registry;
+  if (profiles.length > 1) throw new Error("Person Lookup workspace ownership is ambiguous.");
+  if (operations.some(operation => operation.kind !== "logout" || operation.phase !== "complete")) {
+    throw new Error("Person Lookup workspace has an unfinished profile operation.");
+  }
+  if (profiles.length === 0 && activeProfileId === null && revision === 0 && sessionGeneration === 0) return;
+  const [owner] = readyPeople(profiles);
+  if (owner?.credentialState !== "saved" || (activeProfileId !== null && activeProfileId !== owner.profileId)) {
+    throw new Error("Person Lookup workspace owner is unavailable.");
+  }
+}
+
+function assertRegistryContinuity(locator: InstallationLocator, source: ReleaseSource): void {
+  const { profiles, activeProfileId } = source.document;
+  const members = new Set(profiles.map(row => row.profileId));
+  if (members.size !== profiles.length || activeProfileId !== null && !members.has(activeProfileId)) fail("release-profile-registry-membership-invalid");
+  if (!matchesProfileRegistryContinuity(locator, source)) fail("profile-registry-continuity-mismatch");
+}
+
+function assertReleaseStore(store: Parameters<typeof assertConversionStoreWitness>[0], key: Buffer): void {
+  const witness = assertConversionStoreWitness(store, key);
+  if (witness === null) fail("release-stopped-store-witness-missing");
+  const { installationId, profileId } = store.binding;
+  const path = join(store.stateRoot, "profiles", profileId, "state.db");
+  withReadonlyAuthoritySnapshot(path, database => {
+    const version = readIntPragma(database, "user_version");
+    if (!isOpenableAuthoritySchemaVersion(version)) fail("release-authority-schema-unsupported");
+    const inspection = inspectNativeAuthority(database, version);
+    if (inspection.installationId !== installationId || inspection.profileId !== profileId) fail("release-authority-membership-mismatch");
+    using fences = captureRestoreWriteFenceProof(readSource => readSource(database));
+    if (inspection.schemaVersion !== witness.schemaVersion || inspection.authorityGeneration !== witness.generation
+      || fences.digest !== witness.fences) fail("release-authority-witness-mismatch");
+  });
+}
+
+function assertReleaseStores(control: string, locator: InstallationLocator, document: ReleaseRegistry, keyPath: string): void {
+  if (document.profiles.length === 0) fail("release-person-lookup-workspace-required");
+  const key = readLoginSealKey(keyPath, fail);
+  const { stateRoot, installationId } = locator;
+  for (const { profileId } of document.profiles) {
+    assertReleaseStore({ control, stateRoot, binding: { installationId, profileId } }, key);
+  }
+}
+
+function assertCurrentRelease(control: string, machine: string, locator: InstallationLocator, document: ReleaseRegistry): void {
+  if (lstatMaybe(join(machine, "profile-pepper")) || lstatMaybe(join(machine, "profile-verifiers.json"))) fail("profile-login-upgrade-obsolete-files");
+  const seal = join(machine, "authority-seal-key");
+  privateFile(seal);
+  if (lstatMaybe(seal)?.size !== 32) fail("profile-authority-seal-key-invalid");
+  assertReleaseWorkspaceEligible(document, readProfileOperations(locator.stateRoot, ProfileOperationSchema));
+  assertReleaseStores(control, locator, document, seal);
+}
+
+function assertPredecessorRelease(control: string, machine: string, locator: InstallationLocator, document: z.infer<typeof StoppedRegistryV5Schema>): void {
+  const verifiers = join(machine, "profile-verifiers.json");
+  if (lstatMaybe(join(machine, "authority-seal-key"))) fail("profile-login-upgrade-key-ambiguous");
+  privateFile(verifiers);
+  assertLoginMembership(document, readProfileEvidence(verifiers, ProfileVerifierDocumentSchema));
+  assertReleaseWorkspaceEligible(document, stoppedOperations(locator.stateRoot));
+  observeLoginArchive({ control, ports: { fail, privateDirectory } }, locator.installationId);
+  assertReleaseStores(control, locator, document, join(machine, "profile-pepper"));
+  proveProfileRootsUnused([locator.stateRoot, locator.artifactRoot]);
+}
+
+function assertStoppedRegistry(control: string, locator: InstallationLocator): void {
+  const machine = join(locator.stateRoot, "machine");
+  assertNoRetainedVerifierStage({ machine, ports: { fail, privateDirectory } });
+  if (readdirSync(machine).some(name => machineLocks.has(name) || stagedControl.test(name) || isRetainedBrowserRegistryStage(name))) {
+    fail("release-profile-control-interrupted");
+  }
+  const { schemaVersion } = readProfileEvidence(join(machine, "profile-registry-version.json"), marker);
+  assertBrowserFormats({ control, machine, resolvedLocator: locator }, false, undefined);
+  if (schemaVersion === 11) {
+    const source = readProfilePublicationSource(control, locator);
+    assertRegistryContinuity(locator, source);
+    return assertCurrentRelease(control, machine, locator, source.document);
+  }
+  const source = stoppedPublicationSource(control, locator);
+  assertRegistryContinuity(locator, source);
+  assertPredecessorRelease(control, machine, locator, source.document);
+}
+
+export function assertStoppedReleaseControl(workspace: string, lifetime: RuntimeLifetimeLock): void {
+  try {
+    lifetime.assertAdmissionOperation(undefined, workspace);
+    if (resolve(workspace) !== workspace) fail("installation workspace must be canonical");
+    const control = join(workspace, CONTROL);
+    assertNoSymlinkComponents(control);
+    const layout = readFixedLayoutIntent(workspace);
+    if (!fixedLayoutAdmits(layout?.phase ?? "absent", false)) fail("fixed-layout-startup-recovery-required");
+    const exists = lstatMaybe(control);
+    if (exists) privateDirectory(control);
+    const entries = exists ? readdirSync(control) : [];
+    if (!entries.includes("installation.json")) fail("release-installation-control-missing");
+    lifetime.assertExclusiveWorkspaceTarget(workspace);
+    assertAccountDeletionPublicationClear(join(control, "account-deletion.json"));
+    if (entries.some(name => pendingControl.has(name) || stagedControl.test(name))) fail("release-profile-control-interrupted");
+    if (entries.some(name => /^stopped-store-.+\.lock$/u.test(name))) fail("release-stopped-store-witness-interrupted");
+    assertStoppedRegistry(control, readLocator(control, workspace));
+  } catch (cause) {
+    lifetime.retainSourceClosure(cause);
+    throw Object.assign(new Error("Release storage preflight refused. Keep production stopped for recovery.", { cause }),
+      { name: "ProductionStoragePreflightError" });
+  }
+}

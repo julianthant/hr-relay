@@ -11,6 +11,7 @@ import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-stat
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import type { Workspace } from "./workspace-model.js";
+import { useSettingsArrival } from "./workspace-navigation-model.js";
 
 const settingsPage = preloadable(() => import("../surfaces/settings/settings.js").then(module => module.SettingsPage));
 const activityReport = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
@@ -59,6 +60,8 @@ function sectionRoute({ route, rows }: Workspace, next: string, settingsTarget: 
 
 function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const { boot, route, setRoute, takeover, closeTakeoverTo, toast, navigation: { selectRun, onSettingsExitGuardChange } } = workspace;
+  const { pending, searchTarget, backToRun } = useSettingsArrival(route, workspace.revealed);
+  const accountPage = pending && profile.accountPage ? { ...profile.accountPage, returnFocus: undefined } : profile.accountPage;
   const section = dataSectionOf(workspace), dataContent = dataContentOf(workspace, section);
   const passThrough = <SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />;
   const loading = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />;
@@ -67,13 +70,13 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
       <SettingsPage
         navigation={{
           section: route.settings ?? section ?? "",
-          searchTarget: route.settingsTarget,
-          backToRun: route.settingsFrom === "run",
+          searchTarget,
+          backToRun,
           onSection: (next, settingsTarget) => setRoute(sectionRoute(workspace, next, settingsTarget)),
           onClose: () => route.settingsFrom === "run" ? setRoute(routeWithoutTakeovers(route)) : closeTakeoverTo(SETTINGS_GEAR_ID, routeWithoutTakeovers(route)),
           onExitGuardChange: onSettingsExitGuardChange,
         }}
-        profile={{ actorId: boot.actor.id, profileName: boot.actor.label, descriptorFingerprint: boot.descriptorHash, accountPage: profile.accountPage, deleteAccount: profile.deleteAccount }}
+        profile={{ actorId: boot.actor.id, profileName: boot.actor.label, descriptorFingerprint: boot.descriptorHash, accountPage, deleteAccount: profile.deleteAccount }}
         save={{ onSaved: notice => toast({ tone: "success", ...notice }), onSaveProblem: problem => toast(problem) }}
         onOpenRun={selectRun}
         appearance={<AppearanceSettings {...appearance} />}

@@ -1,5 +1,8 @@
+import { TriangleAlert } from "lucide-react";
+import { useId, useRef } from "react";
 import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
-import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
+import { Button, EmptyState } from "../ds/ui.js";
+import { REOPEN_RELAY, startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
 import { DeleteAccountControl } from "../surfaces/settings/general/ui-settings-records-general-paths.js";
 import { signInProblems } from "../surfaces/shell/onboarding-model.js";
@@ -15,61 +18,80 @@ const UNSERVED_START_FAILURE = "Relay did not say why. Wait a minute, then reloa
 
 type DashboardScreenProps = Omit<WorkspaceInput, "profile" | "boot"> & Readonly<{ session: DashboardSession }>;
 
-function BootFailure({ code }: { code: string | undefined }) {
+function BootFailure({ session }: { session: DashboardSession }) {
+  const { startupFailure, bootstrap, profile } = session;
+  const code = bootstrap.state === "failed" ? bootstrap.error.code : undefined;
+  const reason = startupFailure ?? signInProblems(profile, false).problem
+    ?? (profile?.state === "refused" ? startupProblem(profile.code, profile.message) : code === undefined ? UNSERVED_START_FAILURE : startupProblem(code));
+  const profileCode = profile?.state === "error" || profile?.state === "refused" ? profile.code
+    : profile?.state === "signed-out" && profile.logoutIncomplete ? "PROFILE_LOGOUT_INCOMPLETE" : undefined;
+  return <BootFailureNotice reason={reason} restart={startupNeedsRestart(profileCode ?? code)} />;
+}
+
+export function BootFailureNotice({ reason, restart = false }: { reason: string; restart?: boolean }) {
+  const causeId = useId();
   return (
     <main
       data-mock-ready="failed"
       className="flex min-h-screen items-center justify-center bg-[color:var(--ds-surface-page)] p-[var(--ds-space-loose)]"
     >
-      <div className="w-full max-w-[560px]">
-        <FailureNotice sentence="Couldn't start Relay."
-          action={{ label: "Reload", onClick: () => window.location.reload() }} />
-        <p data-start-failure-cause="" className="mt-2 px-3 text-[12px] leading-[18px] text-ui-muted">{code === undefined ? UNSERVED_START_FAILURE : operatorFailureSentence(code)}</p>
+      <div className="flex w-full max-w-[560px] items-start gap-2.5 rounded-[10px] border border-ui-stroke bg-ui-panel px-3 py-2 text-[12px] leading-[18px] text-ui-secondary">
+        <TriangleAlert aria-hidden width={14} height={14} className="mt-0.5 shrink-0 text-ui-muted" />
+        <div role="alert" aria-atomic="true" className="min-w-0 flex-1">
+          <p>Couldn't start Relay.</p>
+          <p id={causeId} data-start-failure-cause="" className="mt-1 text-ui-muted">{reason}</p>
+        </div>
+        {!restart && <Button size="sm" variant="secondary" className="shrink-0" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>}
       </div>
     </main>
   );
 }
 
-function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount } }: { publicProfile: DashboardSession["publicProfile"] }) {
-  if (accountDeletion.state === "idle") return <DeleteAccountControl presentation={{ state: "ready", onConfirm: () => { void deleteAccount(); } }} />;
+function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onErased }: { publicProfile: DashboardSession["publicProfile"]; onErased: () => void }) {
+  if (accountDeletion.state === "idle") return <DeleteAccountControl presentation={{ state: "ready", onConfirm: () => { void deleteAccount(onErased); } }} />;
   if (accountDeletion.state === "deleting") return <DeleteAccountControl presentation={{ state: "deleting" }} />;
-  const code = accountDeletion.state === "uncertain" ? "PROFILE_ACCOUNT_DELETION_REFUSED" : accountDeletion.code;
-  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: operatorFailureSentence(code) }} />;
+  const restart = accountDeletion.state === "refused" ? startupNeedsRestart(accountDeletion.code) : accountDeletion.reason === "incomplete";
+  const message = accountDeletion.state === "refused"
+    ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? startupProblem(accountDeletion.code) : operatorFailureSentence(accountDeletion.code)
+    : accountDeletion.reason === "pending" ? "Data erasure is still pending."
+      : accountDeletion.reason === "incomplete" ? `Workspace closure is incomplete. ${REOPEN_RELAY}`
+        : "Relay couldn’t confirm data erasure.";
+  const readback = restart ? "Reload is only for checking the workspace after Relay reopens." : "Reload Relay to check the workspace.";
+  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `${message} ${readback}` }} />;
 }
 
-function profileOf(session: DashboardSession): WorkspaceInput["profile"] {
+function profileOf(session: DashboardSession, onErased: () => void, ownsAccountRoute: () => boolean): WorkspaceInput["profile"] {
   const { active, publicProfile, target } = session;
-  return { target, accountPage: accountPageOf(session),
-    deleteAccount: active?.duoState === "ready" ? <DeleteAccount key={`${active.profileId}:${active.epoch}`} publicProfile={publicProfile} /> : undefined };
+  return { target, accountPage: accountPageOf(session, ownsAccountRoute),
+    deleteAccount: active !== undefined ? <DeleteAccount key={`${active.profileId}:${active.epoch}`} publicProfile={publicProfile} onErased={onErased} /> : undefined };
 }
 
 export function DashboardScreen({ session, ...workspace }: DashboardScreenProps) {
-  const { publicProfile, duoReenrol, startup, active, boot, bootstrap } = session, { route, setRoute } = workspace.navigation;
+  const { publicProfile, duoReenrol, boot } = session, { route, setRoute } = workspace.navigation;
+  const currentRoute = useRef(route);
+  currentRoute.current = route;
   const openDashboard = (): void => setRoute({ start: false });
   switch (dashboardScreen(session, route)) {
     case "invalid-link":
       return <EmptyState title="Invalid navigation link" description="The view parameters are invalid. Open the dashboard to recover." action={<Button onClick={openDashboard}>Open dashboard</Button>} />;
-    case "duo-reenrol": case "duo-setup":
-      return <OnboardingSetup page="fast" port={duoReenrol.port ?? publicProfile.port} />;
+    case "duo-reenrol": case "duo-setup": {
+      const port = duoReenrol.port ?? publicProfile.port;
+      const draft = port.onboarding;
+      return <OnboardingSetup key={draft && `${draft.profileId}:${draft.operationId}`} page="fast" port={port} />;
+    }
     case "startup":
       return <StartupLoading />;
-    case "sign-in":
-      return <Onboarding step={onboardingStep(session, route)} authenticated={active !== undefined} port={publicProfile.port}
-        {...signInProblems(session.profile, Boolean(publicProfile.failure) || startup.unavailable, publicProfile.signInRefusal)}
-        onStep={onboarding => {
-          session.setSignUpChosen(onboarding === "signup");
-          setRoute({ start: false, onboarding });
-        }} onDashboard={openDashboard} />;
     case "profile-onboarding":
-      return <Onboarding step={route.onboarding ?? "login"} port={publicProfile.port} authenticated={active !== undefined}
-        onStep={onboarding => setRoute({ start: false, onboarding })} onDashboard={openDashboard} />;
+      return <Onboarding step={onboardingStep(session)} port={publicProfile.port}
+        {...signInProblems(session.profile, publicProfile.failure, publicProfile.signInRefusal)}
+        onCancelled={openDashboard} onDashboard={openDashboard} />;
     case "boot-failure":
-      return <BootFailure code={bootstrap.state === "failed" ? bootstrap.error.code : undefined} />;
+      return <BootFailure session={session} />;
     case "workspace":
       return boot === undefined ? null : <StartupLoading startDeadline={session.owner?.startDeadline}>
         <ViewNavigationProvider route={route} setRoute={setRoute}>
           <DashboardPageBoundary resetKey={JSON.stringify(route)} onRecover={() => setRoute({ start: false }, "replace")}>
-            <LoadedApp {...workspace} profile={profileOf(session)} boot={boot} />
+            <LoadedApp {...workspace} profile={profileOf(session, openDashboard, () => currentRoute.current === route)} boot={boot} />
           </DashboardPageBoundary>
         </ViewNavigationProvider>
       </StartupLoading>;

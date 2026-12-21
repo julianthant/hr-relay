@@ -1,3 +1,4 @@
+import { createBoundProfileCredentialStore } from "../../helpers/synthetic-database-admission.js";
 import { historicalAuthorityArchive } from "./historical-authority-archive.js";
 import { removeSchema16PersonPreferences } from "./person-preferences-predecessor.js";
 import { restoreSchema19RunSettlementFixture, restoreSchema18WorkbookReferenceFixture, removeEmptySchema18WorkbookCatalog, removeEmptySchema17OcrReview, removeSchema15RunPause, removeEmptyExclusiveSessionLeaseFixture } from "./historical-run-schema.js";
@@ -14,20 +15,20 @@ import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/l
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, rmdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
+import { historicalPorts } from "../../helpers/backend/historical-draft.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createCanonicalCredentials, CanonicalCredentialHeadSchema } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { FakeKeyringEntry } from "../../helpers/credential-keychain-fake.js";
 import { Entry } from "@napi-rs/keyring";
-import { createSyntheticVerifier, emailKey, passwordMatches } from "../../../../src/backend/storage/configuration/synthetic-verifier.js";
-import { deriveProfileNames, advanceProfileRegistryDocument, ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
+import { deriveProfileNames, advanceProfileRegistryDocument, ProfileRegistryDocumentSchema, SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { prepareUnenrolledPredecessor, createBoundProfileFixture, boundProfileCredentials } from "../../helpers/admission-fixture.js";
@@ -138,10 +139,11 @@ async function closedSignup() {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   const machine = acquireEntrypointAdmission(root, "exclusive", lifetime), processLockRoot = join(root, rebuildRuntimeIsolation.processLockRoot);
   mkdirSync(processLockRoot, { recursive: true, mode: 0o700 });
-  const profile = composeProfileRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock: systemClock });
+  const { session } = historicalPorts({ admission: machine, machineRoot: machine.stateRoot, clock: systemClock }, createBoundProfileCredentialStore);
   const fields = { ...historicalIncompleteProfileFields, createdAt: new Date().toISOString() };
-  const signup = { ...fields, ucpathUsername: fields.email, ucpathPassword: fields.password };
-  const draft = profile.storage.session.signUp(signup); if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
+  const signup = { firstName: fields.firstName, lastName: fields.lastName, createdAt: fields.createdAt, ucpathUsername: fields.email, ucpathPassword: fields.password };
+  const draft = session.signUp(signup);
+  if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
   const stateRoot = machine.stateRoot, profileRoot = join(stateRoot, "profiles", draft.profileId), machineRoot = join(stateRoot, "machine");
   const operationPath = join(machineRoot, "operations", `${draft.operationId}.json`), registryPath = join(machineRoot, "profiles.json"), verifierPath = join(machineRoot, "profile-verifiers.json");
   const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
@@ -158,7 +160,10 @@ async function closedSignup() {
   const nativeKey = FakeKeyringEntry.snapshot().find(([storedAccount]) => storedAccount === `Relay:${account}`);
   assert.ok(nativeKey); const secret = nativeKey[1], key = Buffer.from(secret, "base64");
   assert.equal(key.length, 32); assert.equal(createHash("sha256").update(key).digest("hex"), head.key.keyDigest);
-  admission.release(); await profile.logout.close(); machine.release();
+  admission.release();
+  await session.closeOnboarding();
+  session.close();
+  machine.release();
   assertClosedWorkspace(root);
   return { root, lifetime, fields, draft, stateRoot, profileRoot, machineRoot, operationPath, registryPath, verifierPath,
     operation, original, installationId, keyPath, head, secret, key, entry, processLockRoot };
@@ -167,16 +172,21 @@ async function closedSignup() {
 type Signup = Awaited<ReturnType<typeof closedSignup>>;
 type ProfileOptions = NonNullable<Parameters<typeof createHistoricalIncompleteProfileFixture>[0]>;
 
-function writePredecessor(signup: Signup, options: ProfileOptions) {
-  const { root, fields, draft, profileRoot, machineRoot, operationPath, registryPath, verifierPath,
-    operation, original, installationId, keyPath, head, secret, key } = signup;
+function incompleteRegistry({ fields, draft, registryPath, operation, original }: Signup, wiped = false) {
   const priorRegistry = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registryPath, "utf8")));
-  const registry = advanceProfileRegistryDocument(priorRegistry, { sessionGeneration: priorRegistry.sessionGeneration + 1, activeProfileId: options.wiped === true ? null : draft.profileId,
+  return advanceProfileRegistryDocument(priorRegistry, { sessionGeneration: priorRegistry.sessionGeneration + 1, activeProfileId: wiped ? null : draft.profileId,
     profiles: [{ profileId: draft.profileId, ...deriveProfileNames(fields.firstName, fields.lastName),
       registration: { operationId: operation.operationId, commandId: operation.commandId, writeId: operation.writeId, credentialRevision: original.record.revision },
-      createdAt: operation.createdAt, lastSignedInAt: operation.createdAt, credentialState: options.wiped === true ? "wiped" : "saved", duoState: "not-set-up", lifecycle: "ready" }] });
-  const priorFormatRegistry = { ...registry, schemaVersion: 3, profiles: registry.profiles.map(({ timekeeperInitials: _seeded, ...row }) => row) };
-  const verifier = createSyntheticVerifier(readFileSync(join(machineRoot, "profile-pepper")), fields.email, fields.password);
+      createdAt: operation.createdAt, credentialState: wiped ? "wiped" : "saved", duoState: "not-set-up", lifecycle: "ready" }] });
+}
+
+function writePredecessor(signup: Signup, options: ProfileOptions) {
+  const { root, draft, profileRoot, machineRoot, operationPath, registryPath, verifierPath,
+    operation, original, installationId, keyPath, head, secret, key } = signup;
+  const registry = incompleteRegistry(signup, options.wiped);
+  const priorFormatRegistry = { ...registry, schemaVersion: 3, profiles: registry.profiles.map(({ timekeeperInitials: _seeded, ...row }) => ({ ...row, lastSignedInAt: row.createdAt })) };
+  renameSync(join(machineRoot, "authority-seal-key"), join(machineRoot, "profile-pepper"));
+  const verifier = { emailKey: "a".repeat(64), salt: "b".repeat(32), passwordVerifier: "c".repeat(64) };
   fixtureJson(verifierPath, { schemaVersion: 1, profiles: [{ profileId: draft.profileId, ...verifier, consecutiveFailures: 0 }] });
   fixtureJson(registryPath, priorFormatRegistry);
   assert.equal(SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8"))).operationId, operation.operationId);
@@ -209,15 +219,46 @@ function writePredecessor(signup: Signup, options: ProfileOptions) {
     duo: [{ profileId: draft.profileId, state: "never-initialized", revision: 0 }] });
   unlinkSync(join(machineRoot, "browser-roots.json"));
   fixtureJson(join(machineRoot, "profile-registry-version.json"), { schemaVersion: 5 });
-  return { protectedPath, controlPath };
+}
+
+function incompleteFixture(signup: Signup) {
+  const { root, lifetime, draft, stateRoot, profileRoot, machineRoot, operationPath, registryPath, verifierPath,
+    operation, installationId, keyPath, entry, processLockRoot } = signup;
+  return { workspace: root, lifetime, stateRoot, machineRoot, profileRoot, profileId: draft.profileId, processLockRoot,
+    operation: { operationId: operation.operationId, commandId: operation.commandId, writeId: operation.writeId },
+    operationPath, registryPath, verifierPath, controlPath: join(root, ".tracker", "control", "profile-registry.json"),
+    markerPath: join(machineRoot, "profile-registry-version.json"), keyPath, protectedPath: join(profileRoot, "credentials", "protected.json"),
+    databasePath: join(profileRoot, "state.db"), nativeKeyAccount: `${installationId}:${draft.profileId}`,
+    async close(): Promise<void> { assertClosedWorkspace(root); await lifetime.close(); entry.deletePassword(); rmSync(root, { recursive: true }); } };
+}
+
+export async function createCurrentIncompleteProfileFixture() {
+  const signup = await closedSignup(), fixture = incompleteFixture(signup);
+  const { installationId, registryPath, operationPath, operation } = signup;
+  const registry = incompleteRegistry(signup);
+  assert.deepEqual(JSON.parse(readFileSync(fixture.markerPath, "utf8")), { schemaVersion: 11 });
+  assert.equal(existsSync(join(fixture.profileRoot, "backups")), false);
+  assert.deepEqual(SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8"))), operation);
+  fixtureJson(registryPath, registry);
+  unlinkSync(operationPath);
+  fixtureJson(fixture.controlPath, { schemaVersion: 7, installationId, revision: registry.revision,
+    digest: createHash("sha256").update(canonicalJsonStringify(registry)).digest("hex"),
+    generation: registry.sessionGeneration, operations: [] });
+  return fixture;
+}
+
+function assertStoreWitnessAbsent({ root, machineRoot, draft }: Signup): void {
+  const name = `stopped-store-${draft.profileId}`, control = join(root, ".tracker", "control");
+  for (const path of [join(machineRoot, name + ".json"), join(control, name + ".pin"), join(control, name + ".enrolled")]) {
+    assert.equal(lstatSync(path, { throwIfNoEntry: false }), undefined, `unexpected store enrollment evidence: ${basename(path)}`);
+  }
 }
 
 export async function createHistoricalIncompleteProfileFixture(options: { keyFormat?: "metadata" | "inline"; protectedFormat?: 2 | 3; wiped?: true; archivedAuthorityVersion?: 6 | 7 | 8 | typeof CURRENT_AUTHORITY_SCHEMA_VERSION; archivedAuthorityCopy?: "password" | "native-key" } = {}) {
-  const signup = await closedSignup();
-  const { root, lifetime, fields, draft, stateRoot, profileRoot, machineRoot, operationPath, registryPath, verifierPath,
-    operation, installationId, keyPath, secret, entry, processLockRoot } = signup;
-  const { protectedPath, controlPath } = writePredecessor(signup, options);
-  const databasePath = join(profileRoot, "state.db");
+  const signup = await closedSignup(), fixture = incompleteFixture(signup);
+  const { lifetime, fields, draft, profileRoot, installationId, secret } = signup;
+  assertStoreWitnessAbsent(signup);
+  writePredecessor(signup, options);
   let archive: ReturnType<typeof historicalAuthorityArchive> | undefined;
   if (options.archivedAuthorityVersion !== undefined) {
     try { archive = historicalAuthorityArchive(profileRoot, { binding: { installationId, profileId: draft.profileId },
@@ -227,11 +268,8 @@ export async function createHistoricalIncompleteProfileFixture(options: { keyFor
       throw error;
     }
   }
-  return { workspace: root, lifetime, stateRoot, machineRoot, profileRoot, profileId: draft.profileId, processLockRoot,
-    operation: { operationId: operation.operationId, commandId: operation.commandId, writeId: operation.writeId },
-    operationPath, registryPath, verifierPath, controlPath, markerPath: join(machineRoot, "profile-registry-version.json"),
-    keyPath, protectedPath, databasePath, archive, keyFormat: options.keyFormat ?? "metadata", nativeKeyAccount: `${installationId}:${draft.profileId}`, schema: { control: 4, marker: 5 } as const,
-    async close(): Promise<void> { assertClosedWorkspace(root); await lifetime.close(); entry.deletePassword(); rmSync(root, { recursive: true }); } };
+  return { ...fixture, archive, keyFormat: options.keyFormat ?? "metadata", schema: { control: 4, marker: 5 } as const,
+    assertStoreWitnessAbsent: () => assertStoreWitnessAbsent(signup) };
 }
 
 function restoreRegisteredTables(database: DatabaseSync, sourceVersion: number) {
@@ -254,8 +292,6 @@ function restoreRegisteredTables(database: DatabaseSync, sourceVersion: number) 
 
 function verifyRegistration(stateRoot: string, profileId: string) {
   const machineRoot = join(stateRoot, "machine");
-  const verifier = ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(machineRoot, "profile-verifiers.json"), "utf8"))).profiles.find(profile => profile.profileId === profileId);
-  assert.ok(verifier);
-  assert.equal(verifier.emailKey, emailKey(readFileSync(join(machineRoot, "profile-pepper")), "fixture@ucsd.edu"));
-  assert.equal(passwordMatches("disposable-fixture-password", verifier), true);
+  assert.equal(existsSync(join(machineRoot, "profile-verifiers.json")), false);
+  assert.ok(ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(join(machineRoot, "profiles.json"), "utf8"))).profiles.some(row => row.profileId === profileId));
 }

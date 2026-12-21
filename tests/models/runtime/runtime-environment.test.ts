@@ -78,6 +78,27 @@ describe("runtime environment inventory", () => {
 
   });
 
+  it("classifies the release Git environment check as release tooling admission", () => {
+    assert.deepEqual(RUNTIME_ENVIRONMENT_REGISTRY.computedReaders.filter(reader => reader.classification === "release-tooling")
+      .map(({ path, enclosingSymbol, accessKind, targets }) => ({ path, enclosingSymbol, accessKind,
+        boundary: targets.kind === "bulk-pass-through" ? targets.boundary : targets.kind })), [{
+      path: "scripts/release/tooling-tree.ts", enclosingSymbol: "assertGitEnvironment", accessKind: "bulk",
+      boundary: "secure-local-environment-admission",
+    }]);
+  });
+
+  it.each([
+    ["a test-only classification", "scripts/release/tooling-tree.ts", { classification: "test-only" }],
+    ["another enclosing symbol", "scripts/release/tooling-tree.ts", { enclosingSymbol: "gitInCheckout" }],
+    ["another source", "scripts/release/tooling-tree.ts", { path: "scripts/release/production.ts", owner: "scripts/release/production.ts" }],
+    ["another boundary", "scripts/release/tooling-tree.ts", { targets: { kind: "bulk-pass-through", boundary: "test-command-child", reason: "sample" } }],
+    ["a test runner claim", "scripts/test/pc.ts", { classification: "release-tooling" }],
+  ] as const)("refuses release environment admission with %s", (_label, path, mutation) => {
+    const changed = { ...RUNTIME_ENVIRONMENT_REGISTRY, computedReaders: RUNTIME_ENVIRONMENT_REGISTRY.computedReaders.map(reader =>
+      reader.path === path ? { ...reader, ...mutation } : reader) };
+    assert.deepEqual(auditRuntimeEnvironmentInventory(changed), ["runtime environment registry failed strict parsing"]);
+  });
+
   it("reports inventory faults in registry, ownership, migration and reader order", () => {
     const owner = "src/models/config/secrets.ts";
     const removed = ["SystemRoot", "RELAY_PARENT_BUILD_ID", "HRAUTO_NAVIGATION_RETRIES"];

@@ -1,53 +1,13 @@
-import { z } from "zod";
-import { CredentialEraseInputSchema } from "../../../models/config/credential-store.js";
-import { ProtectedSettingsApplyInputSchema, ProtectedSettingsLastAppliedSchema, ProtectedSettingsNameSchema,
-  ProtectedSettingsHistoryNameSchema, ProtectedStoreRecordSchema, PROTECTED_SETTINGS_SET_MARKER, initialProtectedStoreRecord,
+import type { z } from "zod";
+import type { CredentialDocument, CredentialHistoryEntrySchema } from "../../../models/config/credential-document.js";
+import { ProtectedSettingsLastAppliedSchema, ProtectedSettingsNameSchema, ProtectedSettingsHistoryNameSchema,
   markProtectedSettingsPatch, type ProtectedStoreRecord } from "../../../models/config/protected-settings.js";
-import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { privateEqual as privateEqualBounded } from "../../../rules/validation/private-equal.js";
 
 const MAX_PRIVATE_REQUEST_BYTES = 64_000;
 
-const SetValueIdsSchema = z.strictObject({
-  ucpathUserId: z.uuid().optional(),
-  ucpathPassword: z.uuid().optional(),
-  timekeeperName: z.uuid().optional(),
-  sharepointOnboardingRosterUrl: z.uuid().optional(),
-  activityPersonPseudonym: z.uuid().optional(),
-});
-
-const CredentialMarkedOperationSchema = z.union([
-  z.strictObject({ set: z.literal(PROTECTED_SETTINGS_SET_MARKER) }),
-  z.strictObject({ clear: z.literal(true) }),
-  z.strictObject({ erase: z.literal(true) }),
-]);
-
-const CredentialMarkedPatchSchema = z.strictObject({
-  ucpathUserId: CredentialMarkedOperationSchema.optional(),
-  ucpathPassword: CredentialMarkedOperationSchema.optional(),
-  timekeeperName: CredentialMarkedOperationSchema.optional(),
-  sharepointOnboardingRosterUrl: CredentialMarkedOperationSchema.optional(),
-  activityPersonPseudonym: CredentialMarkedOperationSchema.optional(),
-});
-
-const CredentialReplayReceiptSchema = ProtectedSettingsLastAppliedSchema.extend({ updatedAt: z.string().datetime({ offset: true }) });
-export const CredentialHistoryEntrySchema = z.strictObject({ receipt: CredentialReplayReceiptSchema,
-  marked: CredentialMarkedPatchSchema, setValueIds: SetValueIdsSchema });
-const CredentialLatestRequestSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("apply"), request: ProtectedSettingsApplyInputSchema }),
-  z.strictObject({ kind: z.literal("erase"), request: CredentialEraseInputSchema, repairedExpectedRevision: z.number().int().safe().positive().optional() }),
-]);
-export const CredentialDocumentSchema = z.strictObject({
-  schemaVersion: z.literal(5),
-  record: ProtectedStoreRecordSchema,
-  historyBaseRevision: z.number().int().safe().positive(),
-  history: z.array(CredentialHistoryEntrySchema),
-  retiredLegacy: z.strictObject({ commandIds: z.array(z.uuid()).max(100_000), writeIds: z.array(z.uuid()).max(100_000), valueIds: z.array(z.uuid()).max(100_000) }),
-  latestRequest: CredentialLatestRequestSchema.optional(),
-});
-
 type CredentialHistoryEntry = z.infer<typeof CredentialHistoryEntrySchema>;
-export type CredentialDocument = z.infer<typeof CredentialDocumentSchema>;
+
 export function privateEqual(left: unknown, right: unknown): boolean {
   try {
     return privateEqualBounded(left, right, MAX_PRIVATE_REQUEST_BYTES);
@@ -163,13 +123,4 @@ function validateRequestIdentity(document: CredentialDocument, latest: Credentia
       || latest.receipt.expectedRevision !== (request.kind === "erase" ? request.repairedExpectedRevision ?? request.request.expectedRevision : request.request.expectedRevision)
       || latest.receipt.protectedSchemaHash !== request.request.protectedSchemaHash)
     || document.history.some(entry => document.retiredLegacy.writeIds.includes(entry.receipt.writeId))) throw new Error("credential-document-history-invalid");
-}
-
-export function initialDocument(): CredentialDocument {
-  return deepFreeze(CredentialDocumentSchema.parse({
-    schemaVersion: 5,
-    record: initialProtectedStoreRecord(),
-    historyBaseRevision: 1, history: [],
-    retiredLegacy: { commandIds: [], writeIds: [], valueIds: [] },
-  }));
 }

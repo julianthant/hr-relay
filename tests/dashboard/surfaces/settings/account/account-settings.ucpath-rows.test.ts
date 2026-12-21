@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
+import { DashboardAccessContext } from "../../../../../src/dashboard/state/client-context-model.js";
 import { ProtectedPencilRow } from "../../../../../src/dashboard/surfaces/settings/providers/protected-pencil-row.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -14,19 +15,24 @@ afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; 
 
 const SAVED_PASSWORD = "saved-placeholder-secret";
 const calls: string[] = [];
-type Draft = Partial<Record<"ucpathUserId" | "ucpathPassword", { kind: "set"; raw: string }>>;
+type Draft = Partial<Record<"ucpathUserId" | "ucpathPassword", { kind: "set"; raw: string; explicit?: true }>>;
 function fakeEditor(draft: Draft = {}, failedNames: string[] = []): never {
   return {
     editor: { state: "loaded", document: { protectedSettings: { state: "available", rows: [{ name: "ucpathUserId", label: "UCPath user ID", purpose: "p" }, { name: "ucpathPassword", label: "UCPath password", purpose: "p" }],
       entries: { ucpathUserId: { value: "ucp-user", valueId: "a" }, ucpathPassword: { value: SAVED_PASSWORD, valueId: "b" } } } } },
     readProblem: undefined,
-    protectedEditor: { locked: false, savingNames: [], failedNames, save: { state: "idle" }, draft, errors: {}, setExplicitSave: () => {}, reset: (name: string) => { calls.push(`reset ${name}`); }, submit: () => { calls.push("submit"); }, update: () => {}, clear: () => {} },
+    protectedEditor: { locked: false, savingNames: Object.keys(draft).filter(name => !failedNames.includes(name)), save: { state: "idle" }, draft, errors: {}, setExplicitSave: () => {}, reset: (name: string) => { calls.push(`reset ${name}`); }, submit: (name: string) => { calls.push(`submit ${name}`); }, update: () => {}, clear: () => {} },
   } as never;
 }
-async function mount(name: "ucpathUserId" | "ucpathPassword", label: string, thing: string, { draft = {}, failedNames = [] }: { draft?: Draft; failedNames?: string[] } = {}): Promise<void> {
+type Access = "installed" | "sample" | "unavailable";
+async function mount(name: "ucpathUserId" | "ucpathPassword", label: string, { draft = {}, failedNames = [] }: { draft?: Draft; failedNames?: string[] } = {}) {
   calls.length = 0;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(ToastProvider, { children: createElement(ProtectedPencilRow, { editor: fakeEditor(draft, failedNames), name, label, thing, description: "d" }) })));
+  const editor = fakeEditor(draft, failedNames);
+  const render = (access: Access) => act(async () => root?.render(createElement(DashboardAccessContext, { value: access },
+    createElement(ToastProvider, { children: createElement(ProtectedPencilRow, { editor, name, label, description: "d" }) }))));
+  await render("installed");
+  return render;
 }
 const dialog = (): HTMLElement | null => document.body.querySelector<HTMLElement>('[role="dialog"]');
 const press = (name: string) => act(async () => { [...(dialog()?.querySelectorAll("button") ?? [])].find(item => item.textContent === name)?.click(); });
@@ -34,44 +40,44 @@ const save = (): HTMLButtonElement | undefined => [...(dialog()?.querySelectorAl
 const pencil = (label: string) => document.body.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
 describe("Settings > Account UCPath rows", () => {
-  it("reads Username and Password, each with a pencil named for UCPath", async () => {
-    await mount("ucpathUserId", "Username", "UCPath username");
-    assert.match(host?.textContent ?? "", /Usernameucp-user/u);
-    assert.ok(pencil("Edit UCPath username"));
+  it("labels the served UCSD username and its edit control", async () => {
+    await mount("ucpathUserId", "UCSD username");
+    assert.match(host?.textContent ?? "", /UCSD usernameucp-user/u);
+    assert.ok(pencil("Edit UCSD username"));
   });
 
   it("shows the typed username while a save waits, and the served one after it fails", async () => {
-    await mount("ucpathUserId", "Username", "UCPath username", { draft: { ucpathUserId: { kind: "set", raw: "typed-user" } } });
-    assert.match(host?.textContent ?? "", /Usernametyped-user/u);
+    await mount("ucpathUserId", "UCSD username", { draft: { ucpathUserId: { kind: "set", raw: "typed-user" } } });
+    assert.match(host?.textContent ?? "", /UCSD usernametyped-user/u);
     act(() => root?.unmount()); host?.remove();
-    await mount("ucpathUserId", "Username", "UCPath username", { draft: { ucpathUserId: { kind: "set", raw: "typed-user" } }, failedNames: ["ucpathUserId"] });
-    assert.match(host?.textContent ?? "", /Usernameucp-user/u);
+    await mount("ucpathUserId", "UCSD username", { draft: { ucpathUserId: { kind: "set", raw: "typed-user" } }, failedNames: ["ucpathUserId"] });
+    assert.match(host?.textContent ?? "", /UCSD usernameucp-user/u);
   });
 
-  it("opens Edit UCPath username with the saved username, Cancel and Save", async () => {
-    await mount("ucpathUserId", "Username", "UCPath username");
-    await act(async () => pencil("Edit UCPath username")?.click());
-    assert.ok(dialog()?.textContent?.startsWith("Edit UCPath username"));
+  it("opens Edit UCSD username with the saved username, Cancel and Save", async () => {
+    await mount("ucpathUserId", "UCSD username");
+    await act(async () => pencil("Edit UCSD username")?.click());
+    assert.ok(dialog()?.textContent?.startsWith("Edit UCSD username"));
     assert.equal(dialog()?.querySelector<HTMLInputElement>("input")?.value, "ucp-user");
   });
 
   it("opens the UCPath password dialog empty and never holds the saved secret", async () => {
-    await mount("ucpathPassword", "Password", "UCPath password");
+    await mount("ucpathPassword", "UCSD password");
     assert.doesNotMatch(document.body.innerHTML, new RegExp(SAVED_PASSWORD, "u"));
-    await act(async () => pencil("Edit UCPath password")?.click());
-    assert.ok(dialog()?.textContent?.startsWith("Edit UCPath password"));
+    await act(async () => pencil("Edit UCSD password")?.click());
+    assert.ok(dialog()?.textContent?.startsWith("Edit UCSD password"));
     const field = dialog()?.querySelector<HTMLInputElement>("input");
     assert.equal(field?.value, "");
     assert.doesNotMatch(document.body.innerHTML, new RegExp(SAVED_PASSWORD, "u"));
   });
 
-  for (const [why, name, label, thing, draft] of [
-    ["nothing is typed", "ucpathPassword", "Password", "UCPath password", {}],
-    ["the typed value is blank", "ucpathPassword", "Password", "UCPath password", { ucpathPassword: { kind: "set", raw: "   " } }],
-    ["the typed username is the saved one", "ucpathUserId", "Username", "UCPath username", { ucpathUserId: { kind: "set", raw: " ucp-user " } }],
+  for (const [why, name, label, draft] of [
+    ["nothing is typed", "ucpathPassword", "UCSD password", {}],
+    ["the typed value is blank", "ucpathPassword", "UCSD password", { ucpathPassword: { kind: "set", raw: "   " } }],
+    ["the typed username is the saved one", "ucpathUserId", "UCSD username", { ucpathUserId: { kind: "set", raw: " ucp-user " } }],
   ] as const) it(`keeps Save off and sends nothing while ${why}`, async () => {
-    await mount(name, label, thing, { draft });
-    await act(async () => pencil(`Edit ${thing}`)?.click());
+    await mount(name, label, { draft });
+    await act(async () => pencil(`Edit ${label}`)?.click());
     assert.equal(save()?.disabled, true);
     await press("Save");
     assert.deepEqual(calls, []);
@@ -79,23 +85,41 @@ describe("Settings > Account UCPath rows", () => {
   });
 
   it("turns Save on for a changed username", async () => {
-    await mount("ucpathUserId", "Username", "UCPath username", { draft: { ucpathUserId: { kind: "set", raw: "ucp-other" } } });
-    await act(async () => pencil("Edit UCPath username")?.click());
+    await mount("ucpathUserId", "UCSD username", { draft: { ucpathUserId: { kind: "set", raw: "ucp-other" } } });
+    await act(async () => pencil("Edit UCSD username")?.click());
     assert.equal(save()?.disabled, false);
   });
 
   it("Save submits the draft and closes; Cancel resets it and returns focus to the pencil", async () => {
-    await mount("ucpathPassword", "Password", "UCPath password", { draft: { ucpathPassword: { kind: "set", raw: "new-secret" } } });
-    await act(async () => pencil("Edit UCPath password")?.click());
+    await mount("ucpathPassword", "UCSD password", { draft: { ucpathPassword: { kind: "set", raw: "new-secret" } } });
+    await act(async () => pencil("Edit UCSD password")?.click());
     await press("Save");
-    assert.deepEqual(calls, ["submit"]);
+    assert.deepEqual(calls, ["submit ucpathPassword"]);
     assert.equal(dialog() === null, true);
     calls.length = 0;
-    const trigger = pencil("Edit UCPath password");
+    const trigger = pencil("Edit UCSD password");
     assert.ok(trigger);
     await act(async () => trigger.click());
     await press("Cancel");
     assert.deepEqual(calls, ["reset ucpathPassword"]);
     await vi.waitFor(() => assert.ok(document.activeElement === trigger, "Cancel restores focus to the UCPath password pencil"));
+  });
+
+  it.each(["sample", "unavailable"] as const)("discards an open explicit password draft without saving when access becomes %s", async access => {
+    const render = await mount("ucpathPassword", "UCSD password", { draft: { ucpathPassword: { kind: "set", raw: "typed-secret", explicit: true } } });
+    await act(async () => pencil("Edit UCSD password")?.click());
+    assert.ok(dialog());
+    await render(access);
+    assert.equal(dialog() === null, true);
+    assert.deepEqual(calls, ["reset ucpathPassword"]);
+    assert.doesNotMatch(document.body.innerHTML, /typed-secret/u);
+  });
+
+  it("keeps an explicit draft whose Save is still pending while access stays installed", async () => {
+    const render = await mount("ucpathPassword", "UCSD password", { draft: { ucpathPassword: { kind: "set", raw: "new-secret", explicit: true } } });
+    await act(async () => pencil("Edit UCSD password")?.click());
+    await press("Save");
+    await render("installed");
+    assert.deepEqual(calls, ["submit ucpathPassword"]);
   });
 });

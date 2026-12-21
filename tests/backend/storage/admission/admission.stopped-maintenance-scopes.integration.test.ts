@@ -10,6 +10,7 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireInstallation } from "../../../../src/backend/storage/admission/installation.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { createProfileBrowserClosure } from "../../../../src/backend/storage/browser-root-closure.js";
 import * as processClosure from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { prepareStoppedBackupClosure } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
@@ -22,7 +23,7 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture, withOfflineMaintenance } from "../../../support/helpers/admission-fixture.js";
 import { runInheritedRuntimeChild } from "../../../support/helpers/backend/runtime-lifetime.js";
-import { createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
+import { createCurrentIncompleteProfileFixture, createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { writeStoppedProfileControlPredecessor } from "../../../support/fixtures/storage/stopped-profile-control-predecessor.js";
 import { readyBoundEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
@@ -441,16 +442,26 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
     try { assertIssuedControlInventory(stopped, fixture.profileId); }
     finally { stopped.release(); }
     await convertHistoricalIncompleteProfileFixture(fixture);
-    const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime);
+    assert.deepEqual(JSON.parse(readFileSync(fixture.markerPath, "utf8")), { schemaVersion: 10 });
+    fixture.assertStoreWitnessAbsent();
+    const maintenance = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime, { convertPredecessor: true });
     try {
+      assert.deepEqual(JSON.parse(readFileSync(fixture.markerPath, "utf8")), { schemaVersion: 11 });
+      const witness = requireStoreWitness(storeOwner(maintenance, fixture.profileId), fixture.databasePath);
+      assert.equal(witness.profileId, fixture.profileId);
       assert.equal(await maintenance.stopped.upgradeBrowserRoots(browserProbe, systemClock), "current");
       const inventory = maintenance.stopped.forStoppedIncompleteProfileInventory(fixture.profileId);
       try { inventory.stopped.assertStoppedIncompleteProfileInventory(); }
       finally { inventory.release(); }
-      await maintenance.stopped.reclassifyIncompleteProfileAsDraft(fixture.profileId);
-      assert.equal(maintenance.readProfileRegistry().profiles.length, 0);
     } finally { maintenance.release(); }
   } finally { await fixture.close(); }
+  const current = await createCurrentIncompleteProfileFixture();
+  await using _fixture = { async [Symbol.asyncDispose]() { await current.close(); } };
+  const currentMaintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(current.workspace, current.lifetime);
+  try {
+    await currentMaintenance.stopped.reclassifyIncompleteProfileAsDraft(current.profileId);
+    assert.equal(currentMaintenance.readProfileRegistry().profiles.length, 0);
+  } finally { currentMaintenance.release(); }
 });
 
 function observeDocumentRead<T>(path: string, read: () => T): T {

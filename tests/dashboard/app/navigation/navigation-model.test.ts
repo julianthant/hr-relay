@@ -14,13 +14,49 @@ import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff
 import { loadLazyPages } from "../../../support/helpers/dashboard/lazy-pages.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
+import { active, dashboardServer, start } from "../startup/startup-harness.js";
+import { appClient, createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+
+async function traverse(direction: "back" | "forward"): Promise<void> {
+  await act(async () => {
+    const popped = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
+    window.history[direction]();
+    await popped;
+  });
+}
+
+it("replaces retired setup coordinates during Back and preserves Forward", async () => {
+  const { dispose, mountSurface } = createDashboardAppMount();
+  const legacy = "/?onboarding=ready&onboardingSetup=duo&day=2026-08-27";
+  window.history.replaceState({ hrDashboardRouteCursor: 0 }, "", "/");
+  window.history.pushState({ hrDashboardRouteCursor: 1 }, "", legacy);
+  window.history.pushState({ hrDashboardRouteCursor: 2 }, "", "/?day=2026-08-28");
+  const length = window.history.length;
+  try {
+    await mountSurface(appClient(), createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
+    await vi.waitFor(() => assert.ok(document.querySelector(".dashboard-shell")));
+    assert.equal(window.location.search, "?day=2026-08-28");
+    await traverse("back");
+    assert.equal(window.location.search, "?day=2026-08-27");
+    assert.equal(window.history.length, length);
+    await traverse("back");
+    assert.equal(window.location.search, "");
+    await traverse("forward");
+    assert.equal(window.location.search, "?day=2026-08-27");
+    await traverse("forward");
+    assert.equal(window.location.search, "?day=2026-08-28");
+  } finally {
+    await dispose();
+  }
+});
 
 it("accepts browser Back from Settings while Duo setup is open", async () => {
   const profileId = "00000000-0000-4000-8000-000000000001";
   const session = PublicProfileStateSchema.parse({ state: "active", profileId, epoch: 1, duoState: "ready",
-    account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL", lastSignedInAt: "2026-11-10T08:30:00-08:00" } });
+    account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL" } });
   const setup: DuoReenrolState = { state: "duo-reenrol", profileId, operationId: "00000000-0000-4000-8000-000000000002",
     step: "duo", browser: { state: "open", generation: 1 }, methods: { key: { state: "idle",
       ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false } } };
@@ -88,6 +124,112 @@ it("accepts browser Back from Settings while Duo setup is open", async () => {
     await act(async () => root.unmount());
     host.remove();
     window.history.replaceState(previousState, "", previousUrl);
+  }
+});
+
+function accountButton(label: string) {
+  const control = [...document.querySelectorAll("button")].find(node => (node.getAttribute("aria-label") ?? node.textContent) === label);
+  assert.ok(control, label);
+  return control;
+}
+
+async function editUsername() {
+  await act(async () => accountButton("Edit UCSD username").click());
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
+  assert.ok(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-draft");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return input;
+}
+
+async function editAndRejectUsername(late: boolean, setupLabel: string, commands: readonly unknown[]) {
+  if (late) await act(async () => accountButton(setupLabel).click());
+  const input = await editUsername();
+  await act(async () => accountButton("Save").click());
+  await vi.waitFor(() => assert.equal(commands.length, 1));
+  await vi.waitFor(() => {
+    assert.match(document.body.textContent ?? "", /Credentials weren't saved\. Your draft is kept\./u);
+    assert.equal(accountButton("Edit UCSD username").disabled, false);
+  });
+  if (!late) await act(async () => accountButton(setupLabel).click());
+  return input;
+}
+
+it.each([
+  { first: true, late: true, discard: false }, { first: true, late: true, discard: true },
+  { first: false, late: false, discard: false }, { first: false, late: false, discard: true },
+  { first: false, late: true, discard: false }, { first: false, late: true, discard: true },
+])("guards a Duo takeover with a UCSD draft (first=$first, late=$late, discard=$discard)", async ({ first, late, discard }) => {
+  const story = settingsStoryServer({ save: "rejected" });
+  const fresh = Promise.withResolvers<void>();
+  const begin = Promise.withResolvers<Response>();
+  const setupLabel = first ? "Set up Duo" : "Set up again";
+  const setup = { state: "duo-reenrol", profileId: active.profileId, operationId: "00000000-0000-4000-8000-000000000003",
+    step: "duo", browser: { state: "open", generation: 1 }, methods: { key: { state: "idle",
+      ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false } } };
+  const prefix = "/api/v1/profile/duo/reenrol/";
+  let reads = 0;
+  let holdRead = false;
+  const fallback = dashboardServer();
+  const app = await start({
+    "/api/v1/profile/state": () => Response.json({ ...active, duoState: first ? "not-set-up" : "ready" }),
+    "/api/v1/profile/account/duo-keys": () => Response.json({ profileId: active.profileId, epoch: active.epoch,
+      snapshot: { revision: 1, keys: first ? [] : [{ id: "a".repeat(64), shortId: "aB12cd34", name: "Test key", addedAt: "2026-11-10T16:30:00.000Z" }] } }),
+    "/api/v1/settings/editable": async () => {
+      reads++;
+      if (holdRead) await fresh.promise;
+      return story.fetchImpl("http://fixture.test/api/v1/settings/editable");
+    },
+    [prefix + "begin"]: () => begin.promise,
+    [prefix + "read"]: () => Response.json(setup),
+  }, (url, init) => new URL(url).pathname === "/api/v1/commands" ? story.fetchImpl(url, init) : fallback(url, init), "/?settings=account");
+  try {
+    await loadLazyPages();
+    await vi.waitFor(() => assert.equal(accountButton(setupLabel).disabled, false));
+    const before = reads;
+    let input: HTMLInputElement;
+    if (first) {
+      holdRead = true;
+      await act(async () => accountButton(setupLabel).click());
+      await vi.waitFor(() => assert.ok(reads > before));
+      assert.equal(app.paths.includes(prefix + "begin"), false);
+      input = await editUsername();
+      await act(async () => fresh.resolve());
+    } else {
+      input = await editAndRejectUsername(late, setupLabel, story.commands);
+    }
+    const begins = () => app.paths.filter(path => path === prefix + "begin").length;
+    if (late) {
+      await vi.waitFor(() => assert.equal(begins(), 1));
+      await act(async () => begin.resolve(Response.json(setup)));
+    } else {
+      assert.equal(begins(), 0);
+    }
+    assert.equal(app.host.querySelector(".hub-duo-setup"), null);
+    assert.match(document.body.textContent ?? "", /Discard changes\?/u);
+    assert.match(document.body.textContent ?? "", /1 unsaved change will be lost/u);
+    await act(async () => accountButton(discard ? "Discard changes" : "Keep editing").click());
+    if (!late && discard) {
+      await vi.waitFor(() => assert.equal(begins(), 1));
+      await act(async () => begin.resolve(Response.json(setup)));
+    }
+    if (discard) {
+      assert.ok(app.host.querySelector(".hub-duo-setup"));
+    } else {
+      assert.equal(app.host.querySelector(".hub-duo-setup"), null);
+      assert.ok(app.host.querySelector(".settings-takeover"));
+      if (!first) await act(async () => accountButton("Edit UCSD username").click());
+      assert.equal(document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]')?.value, "synthetic-draft");
+      if (first) assert.ok(input.isConnected);
+    }
+    assert.equal(story.commands.length, first ? 0 : 1);
+    assert.deepEqual(app.paths.filter(path => path.startsWith(prefix) && (!discard || path !== prefix + "read")), late || discard ? [prefix + "begin"] : []);
+  } finally {
+    fresh.resolve();
+    begin.resolve(Response.json(setup));
+    await app.stop();
   }
 });
 

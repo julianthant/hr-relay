@@ -1,9 +1,9 @@
+import { composeDashboardApplication } from "../../../../support/helpers/backend/public-profile-shell.js";
 import assert from "node:assert/strict";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { DuoReenrolStateSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
@@ -32,7 +32,11 @@ it("erases the account on macOS with a Duo re-enrolment open", async () => {
     assert.equal(existsSync(operation), false);
     assert.deepEqual(deleted, { state: "signed-out", signUpRequired: true });
     const signIn = await post("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
-    assert.equal(PublicProfileStateSchema.parse(await signIn.json()).state, "refused");
+    assert.equal(signIn.status, 401);
+    assert.deepEqual(await signIn.json(), { state: "refused", code: "PROFILE_SESSION_STALE" });
+    const reopened = await fetch("http://127.0.0.1:" + String(runtime.port) + "/api/v1/profile/state");
+    const fresh = PublicProfileStateSchema.parse(await reopened.json());
+    assert.ok(fresh.state === "active" && fresh.profileId !== active.profileId && fresh.duoState === "not-set-up");
   } finally {
     await runtime.stop();
     fixture.machine.release();

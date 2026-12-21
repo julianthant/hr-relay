@@ -85,7 +85,7 @@ it("authenticates a historical certificate after a forward upgrade and verifies 
           evidenceSchemas: conversion, backup: { manifestPath: join(fixture.stateRoot, "backups", "authority", backup.backupFileName + ".manifest.json"),
             sha256: backup.sha256, authorityGeneration: backup.authorityGeneration }, by: LOCAL_OPERATOR_ACTOR_ID, recordedAt: systemClock.now().toISOString(),
         });
-        const key = readFileSync(join(fixture.machine.stateRoot, "machine", "profile-pepper"));
+        const key = readFileSync(join(fixture.machine.stateRoot, "machine", "authority-seal-key"));
         const evidenceSchemaMac = createHmac("sha256", key).update(`relay:evidence-schema-conversion-seal:v1\0${canonicalJsonStringify(statement)}`).digest("hex");
         const encoded = canonicalJsonStringify({ ...statement, evidenceSchemaMac });
         native.prepare("INSERT INTO database_upgrades VALUES(?,?,?,?,?,?)").run(statement.recordKey, upgradeId, "settled", backup.sha256, encoded, statement.recordedAt);

@@ -1,8 +1,8 @@
 import type { CommandExecutionScope } from "../../../app/commands/command-executor.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import type { ProtectedSettingsName } from "../../../../models/config/protected-settings.js";
-import { commandSaveState, settingsScopeRecoveryState, type ProtectedSettingsAttempt, type SettingsSaveState } from "../editor/settings-attempt-model.js";
+import { commandSaveState, settingsScopeRecoveryState, type SettingsSaveState } from "../editor/settings-attempt-model.js";
 import { adoptRetained, codedState, createProtectedSaver, executeProtected, protectedCommand, protectedValue, retainedProtectedAttempt, type ProtectedDraft, type ProtectedInput } from "./settings-protected-save.js";
 
 type Errors = Partial<Record<ProtectedSettingsName, string | undefined>>;
@@ -11,11 +11,10 @@ type ProtectedDraftOperation = NonNullable<ProtectedDraft[ProtectedSettingsName]
 function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pending: RefObject<string | undefined>, setSave: (save: SettingsSaveState) => void) {
   const [draft, setDraft] = useState<ProtectedDraft>({});
   const [errors, setErrors] = useState<Errors>({});
-  const [failedNames, setFailedNames] = useState<readonly string[]>([]);
+  const [failedNames, setFailedNames] = useState<readonly ProtectedSettingsName[]>([]);
   const available = input.document?.protectedSettings;
   const blocked = () => busy.current || pending.current !== undefined;
   const idle = () => setSave({ state: "idle" });
-  const clearDraft = (): void => { setDraft({}); setErrors({}); };
   const mark = (name: ProtectedSettingsName, error?: string): void => {
     setFailedNames(previous => previous.filter(candidate => candidate !== name));
     setErrors(previous => ({ ...previous, [name]: error }));
@@ -25,11 +24,11 @@ function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pen
     setDraft(previous => ({ ...previous, [name]: operation }));
     idle();
   };
-  const update = (name: ProtectedSettingsName, raw: string): void => {
+  const update = (name: ProtectedSettingsName, raw: string, explicit = false): void => {
     if (!input.editable || blocked() || available?.state !== "available" || !available.rows.some(row => row.name === name)) return;
     let error: string | undefined;
     try { protectedValue(name, raw); } catch { error = "Enter a valid value for this credential."; }
-    change(name, { kind: "set", raw }, error);
+    change(name, explicit ? { kind: "set", raw, explicit: true } : { kind: "set", raw }, error);
   };
   const clear = (name: ProtectedSettingsName): void => {
     if (input.editable && !blocked() && available?.state === "available") change(name, { kind: "clear" });
@@ -43,11 +42,48 @@ function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pen
   const discard = (): void => {
     if (busy.current) return;
     pending.current = undefined;
-    clearDraft();
+    setDraft({});
+    setErrors({});
     setFailedNames([]);
     idle();
   };
-  return [{ draft, errors, failedNames, dirtyCount: Object.keys(draft).length, update, clear, reset, discard }, clearDraft, setFailedNames] as const;
+  const clearDraft = (names: readonly string[]): void => {
+    setDraft(previous => omitFields(previous, names));
+    setErrors(previous => omitFields(previous, names));
+    setFailedNames(previous => previous.filter(name => !names.includes(name)));
+  };
+  const markFailed = (names: readonly ProtectedSettingsName[]): void => {
+    setFailedNames(previous => [...new Set([...previous, ...names])]);
+  };
+  return [{ draft, errors, failedNames, dirtyCount: Object.keys(draft).length, update, clear, reset, discard }, clearDraft, markFailed] as const;
+}
+
+function omitFields<T extends object>(record: T, names: readonly string[]): T {
+  const kept = { ...record };
+  for (const name of Object.keys(kept)) if (names.includes(name)) Reflect.deleteProperty(kept, name);
+  return kept;
+}
+
+function selectedDraft(draft: ProtectedDraft, name?: ProtectedSettingsName): ProtectedDraft {
+  if (name !== undefined) {
+    const operation = draft[name];
+    return operation === undefined ? {} : { [name]: operation };
+  }
+  return Object.fromEntries(Object.entries(draft).filter(([, operation]) => operation.kind === "clear" || !operation.explicit));
+}
+
+function validDraft(draft: ProtectedDraft, errors: Errors): boolean {
+  const names = Object.keys(draft);
+  return names.length > 0 && !Object.entries(errors).some(([name, error]) => error !== undefined && names.includes(name));
+}
+
+function usePencilSave() {
+  const [pencilSave, setPencilSave] = useState<"editing" | ProtectedSettingsName>();
+  const setExplicitSave = useCallback((open: boolean): void => {
+    setPencilSave(previous => open ? "editing" : previous === "editing" ? undefined : previous);
+  }, []);
+  const open = pencilSave === "editing";
+  return [open, open ? undefined : pencilSave, setPencilSave, setExplicitSave] as const;
 }
 
 export function useProtectedSettings(input: ProtectedInput) {
@@ -56,7 +92,7 @@ export function useProtectedSettings(input: ProtectedInput) {
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const [save, setSave] = useState<SettingsSaveState>({ state: "idle" });
-  const [explicitSave, setExplicitSave] = useState(false);
+  const [explicitSave, deferredField, setPencilSave, setExplicitSave] = usePencilSave();
   const [savingNames, setSavingNames] = useState<readonly string[]>([]);
   const pending = useRef<string | undefined>(undefined);
   const busy = useRef(false);
@@ -66,36 +102,37 @@ export function useProtectedSettings(input: ProtectedInput) {
   pending.current ??= retained?.request.commandId;
   attemptScope.current ??= retained?.scope;
   const available = input.document?.protectedSettings;
-  const [drafts, clearDraft, setFailedNames] = useProtectedDrafts(input, busy, pending, setSave);
-  const { draft, errors, failedNames, dirtyCount } = drafts;
-  const [publish, settleUnknown, release] = createProtectedSaver(binding, input, [live, pending, readingBack], [setSave, clearDraft, setFailedNames]);
-  const perform = async (command: ProtectedSettingsAttempt): Promise<void> => {
-    if (busy.current || binding === undefined) return;
-    busy.current = true; pending.current = command.commandId; setSave({ state: "saving" }); setSavingNames(Object.keys(command.payload.entries));
-    attemptScope.current = binding.scope;
-    try { await executeProtected(binding, command, input, publish); }
-    finally { busy.current = false; setSavingNames([]); }
-  };
-  const ready = input.readReady && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
-  const submit = (): void => {
-    if (!ready || busy.current || pending.current !== undefined || available?.state !== "available") return;
+  const [drafts, clearDraft, markFailed] = useProtectedDrafts(input, busy, pending, setSave);
+  const { draft, errors, failedNames } = drafts;
+  const [publish, settleUnknown, release] = createProtectedSaver(binding, input, [live, pending, readingBack], [setSave, clearDraft, markFailed]);
+  const submit = (name?: ProtectedSettingsName): void => {
+    const selected = selectedDraft(draft, name);
+    if (!validDraft(selected, errors) || busy.current || pending.current !== undefined || available?.state !== "available") return;
+    if (name !== undefined) setPencilSave(input.readReady ? undefined : name);
+    if (!input.readReady) return;
     if (binding === undefined) { setSave(commandSaveState(undefined)); return; }
-    try { void perform(protectedCommand(binding, available, draft)); } catch { setSave(codedState("refused", "PROTECTED_SETTINGS_DRAFT_INVALID")); }
+    try {
+      const command = protectedCommand(binding, available, selected);
+      busy.current = true; pending.current = command.commandId; setSave({ state: "saving" }); setSavingNames(Object.keys(command.payload.entries));
+      attemptScope.current = binding.scope;
+      void executeProtected(binding, command, input, publish).finally(() => { busy.current = false; setSavingNames([]); });
+    } catch { setSave(codedState("refused", "PROTECTED_SETTINGS_DRAFT_INVALID")); }
   };
-  const autosave = useEffectEvent(submit);
+  const autosave = useEffectEvent(() => { if (!explicitSave) submit(deferredField); });
   useEffect(() => {
-    if (!ready || explicitSave || available?.state !== "available" || save.state !== "idle" || Object.keys(draft).some(name => failedNames.includes(name))) return;
+    if (!input.readReady || explicitSave || available?.state !== "available" || save.state !== "idle" || !validDraft(selectedDraft(draft, deferredField), errors)
+      || failedNames.some(name => deferredField === undefined ? Object.hasOwn(draft, name) : name === deferredField)) return;
     const timer = window.setTimeout(() => autosave(), 1200);
     return () => window.clearTimeout(timer);
-  }, [available, draft, errors, explicitSave, failedNames, ready, save.state]);
+  }, [available, deferredField, draft, errors, explicitSave, failedNames, input.readReady, save.state]);
   const adopted = useEffectEvent(() => {
-    if (!busy.current || attemptScope.current !== scope) adoptRetained(binding, retained, settleUnknown, (commandId, confirmed) => {
+    if (!busy.current || attemptScope.current !== scope) adoptRetained(binding, retained, settleUnknown, (commandId, confirmed, names) => {
       if (!live.current || pending.current !== commandId) return;
       void input.readCurrent().then(input.acceptReadback, () => undefined);
-      release(confirmed);
+      release(confirmed, names);
     });
   });
   useEffect(() => { adopted(); }, [scope, retained?.request.commandId, retained?.state]);
   return { ...drafts, save: pending.current !== undefined && attemptScope.current !== scope ? settingsScopeRecoveryState() : save, savingNames,
-    locked: !input.editable || save.state === "saving" || pending.current !== undefined, explicitSave, setExplicitSave, submit };
+    locked: !input.editable || save.state === "saving" || pending.current !== undefined, deferredField, explicitSave, setExplicitSave, submit };
 }

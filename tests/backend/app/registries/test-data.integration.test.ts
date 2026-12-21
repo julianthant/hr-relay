@@ -13,7 +13,7 @@ import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import * as runtimeIsolation from "../../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { checkPersonLookupCanaryUnderReleaseLock } from "../../../../src/cli.js";
+import { checkPersonLookupCanaryUnderReleaseLock } from "../../../../scripts/release/lookup-canary.js";
 import { TEST_DATA_USAGE } from "../../../../src/backend/runs/provenance/test-data-usage.js";
 import { configFixture, cliFixture, type rosterRow } from "./registry-data-fixture.js";
 

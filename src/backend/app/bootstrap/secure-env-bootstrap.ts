@@ -154,11 +154,17 @@ function retainLifetime(error: unknown, workerExitFailed: boolean) {
 }
 
 export async function runSecureEnvironmentBootstrap(
-  args: readonly string[] = process.argv.slice(2),
+  input: readonly string[] = process.argv.slice(2),
   dependencies: SecureEnvironmentBootstrapDependencies = {},
 ): Promise<void> {
+  const args = [...input];
   const [selector, ...entrypointArgs] = args;
   secureEnvironmentEntrypoint(selector);
+  if (isMachineControlUpgrade(args)) {
+    const { parseMachineControlFlags } = await import("../../transports/cli/storage-command.js");
+    const refusal = parseMachineControlFlags(entrypointArgs.slice(2))?.refusal;
+    if (refusal !== undefined) return writeStorageOutcome(refusal);
+  }
   const dashboard = selector === "cli" && entrypointArgs[0] === "dashboard";
   const hostFacts = hostConfigFactsOnce(dashboard);
   validateLaunch(selector, entrypointArgs, dependencies);
@@ -167,6 +173,12 @@ export async function runSecureEnvironmentBootstrap(
   if (selector === "cli" && entrypointArgs[0] === "worker") {
     return runWorker(args, dependencies, hostFacts, { controller, exit });
   }
+  return runRoot(args, dependencies, hostFacts, { dashboard, controller, exit });
+}
+
+async function runRoot(args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies,
+  hostFacts: () => Promise<HostConfigFacts>, { dashboard, controller, exit }: { dashboard: boolean; controller: AbortController; exit: (code: number) => never },
+): Promise<void> {
   const lock = await acquireRoot(args, dependencies, dashboard);
   let retain = false;
   const latchStop = (): void => { controller.abort(new Error("dashboard-stop-requested")); };
@@ -220,23 +232,28 @@ async function initializeDashboard(workspace: string, rootLifetime: () => Runtim
     warn: error => { process.stderr.write(`[dashboard] the last quit-time backup is unfinished: ${error instanceof Error ? error.message : String(error)}\n`); } });
 }
 
+function writeStorageOutcome({ output, exitCode }: Readonly<{ output: string; exitCode: number }>): void {
+  process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
+  if (exitCode !== 0) process.exitCode = exitCode;
+}
+
 async function upgradeControl(workspace: string, rootLifetime: () => RuntimeLifetimeLock, entrypointArgs: readonly string[]) {
-  const admission = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, rootLifetime());
+  const admission = entrypointArgs.includes("--plan")
+    ? RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, rootLifetime(), { inspectOnly: true })
+    : await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, rootLifetime(), { convertPredecessor: true });
   let retainCustody = false;
-    try {
-      const { composeStorageCommand } = await import("../../transports/cli/storage-command.js");
-      const outcome = await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, { admission });
-      process.stdout.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
-      if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode;
-    } catch (error) {
-      if (hasUnprovedSourceClosure(error)) {
-        retainCustody = true;
-        throw retainAuthoritySourceClosure([error], { admission });
-      }
-      throw error;
-    } finally {
-      if (!retainCustody) admission.release();
+  try {
+    const { composeStorageCommand } = await import("../../transports/cli/storage-command.js");
+    writeStorageOutcome(await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, { admission }));
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) {
+      retainCustody = true;
+      throw retainAuthoritySourceClosure([error], { admission });
     }
+    throw error;
+  } finally {
+    if (!retainCustody) admission.release();
+  }
 }
 
 function admissionMode(bootDiagnostics: boolean, entrypoint: SecureEnvironmentEntrypoint, entrypointArgs: readonly string[]) {
@@ -247,6 +264,10 @@ function admissionMode(bootDiagnostics: boolean, entrypoint: SecureEnvironmentEn
 
 function isStorage(args: readonly string[], name: string) {
   return args[0] === "cli" && args[1] === "storage" && args[2] === name;
+}
+
+function isMachineControlUpgrade(args: readonly string[]) {
+  return isStorage(args, "upgrade") && args.includes("--machine-control");
 }
 
 async function runAdmittedEnvironmentBootstrap(
@@ -260,6 +281,7 @@ async function runAdmittedEnvironmentBootstrap(
   const workspace = lifetime.lock instanceof WorkerRuntimeLifetimeLock ? lifetime.lock.workspace : applicationDataWorkspace();
   const { workerLifetime, rootLifetime } = lifetimeReaders(lifetime);
   if (isStorage(args, FINISH_SHUTDOWN_BACKUP)) return finishBackup(workspace, entrypointArgs, rootLifetime, completePendingShutdownBackup);
+  if (isMachineControlUpgrade(args) && entrypointArgs.includes("--plan")) return upgradeControl(workspace, rootLifetime, entrypointArgs);
   if (repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock)) {
     await prepareLayout(repoRoot, workspace, rootLifetime, hostFacts);
   }
@@ -277,7 +299,7 @@ async function runAdmittedEnvironmentBootstrap(
     const { parseDiagnosticArgs } = await import("../composition/explain-compose.js");
     parseDiagnosticArgs(entrypointArgs.slice(2));
   }
-  if (isStorage(args, "upgrade") && entrypointArgs.includes("--machine-control")) return upgradeControl(workspace, rootLifetime, entrypointArgs);
+  if (isMachineControlUpgrade(args)) return upgradeControl(workspace, rootLifetime, entrypointArgs);
   return admitRunner({ bootDiagnostics, entrypoint, entrypointArgs, workspace, dependencies, lifetime, workerLifetime, rootLifetime });
 }
 

@@ -6,9 +6,10 @@ import { fileStatus } from "../../file-identity.js";
 import { requireFixedLayoutProfileClaim, type FixedLayoutProfileClaim } from "../../maintenance/fixed-layout.js";
 import { privatePathRejects } from "../../private-path.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../../source-closure.js";
-import type { RuntimeAdmission } from "../admission.js";
+import type { RuntimeAdmission, StartupPredecessorRepair } from "../admission.js";
 import { acquireInstallation, assertInstallationLease, assertStoppedMachineMaintenance, requireStoppedControlProfileInventory, type AuthorityRestoreInput,
   type ExistingAuthorityEvidence, type FreshInitializationWitness, type InstallationLease, type RuntimePair, type StoppedControlProfileInventory } from "../installation.js";
+import { LoginAuthorityBackupRequiredError } from "../stopped-login-plan.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { recordOf, type AdmissionAuthority, type IssueAdmission } from "./admission-record.js";
 import { stoppedMaintenanceRestores } from "./machine-lease.js";
@@ -17,13 +18,16 @@ import { assertSyntheticDirectory } from "./path-checks.js";
 type VerifyExisting = (pair: RuntimePair, inspection: RuntimeAdmission) => ExistingAuthorityEvidence;
 type InitializeFresh = (pair: RuntimePair, initialization: RuntimeAdmission) => void;
 type ReadLaneInput = Readonly<{ stateRoot: string; path: string; binding: ProfileDatabaseBinding; assertSource: () => void; checkpoint: boolean }>;
+type InspectStoppedControl = Readonly<{ inspectOnly: true }>;
+type ConvertStoppedControl = Readonly<{ convertPredecessor: true; repairAtStartup?: StartupPredecessorRepair }>;
 
 export interface AdmissionIssuers {
   fromInstallationLease: (lease: InstallationLease) => RuntimeAdmission;
   forReadLane: (input: ReadLaneInput) => RuntimeAdmission;
   forFixedLayoutProfile: (machine: RuntimeAdmission, claim: FixedLayoutProfileClaim) => RuntimeAdmission;
   forStoppedControlInventory: (value: StoppedControlProfileInventory) => RuntimeAdmission;
-  acquireStoppedMachineControlMaintenance: (workspace: string, lifetime: RuntimeLifetimeLock) => RuntimeAdmission;
+  acquireStoppedMachineControlMaintenance(workspace: string, lifetime: RuntimeLifetimeLock, options?: InspectStoppedControl): RuntimeAdmission;
+  acquireStoppedMachineControlMaintenance(workspace: string, lifetime: RuntimeLifetimeLock, options: ConvertStoppedControl): Promise<RuntimeAdmission>;
   acquireDashboard: (workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock) => RuntimeAdmission;
   acquireWorker: (workspace: string, lifetime: WorkerRuntimeLifetimeLock) => RuntimeAdmission;
   acquireMachine: (workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock) => RuntimeAdmission;
@@ -38,7 +42,7 @@ export function createIssuers(issue: IssueAdmission): AdmissionIssuers {
     forReadLane: input => forReadLane(issue, input),
     forFixedLayoutProfile: (machine, claim) => forFixedLayoutProfile(issue, machine, claim),
     forStoppedControlInventory: value => forStoppedControlInventory(issue, value),
-    acquireStoppedMachineControlMaintenance: (workspace, lifetime) => acquireStoppedMachineControlMaintenance(issuers, workspace, lifetime),
+    acquireStoppedMachineControlMaintenance: stoppedMachineControlIssuer(issue),
     acquireDashboard: (workspace, mode, lifetime) => acquireDashboard(issuers, { workspace, mode, lifetime }),
     acquireWorker: (workspace, lifetime) => acquireWorker(issuers, workspace, lifetime),
     acquireMachine: (workspace, mode, lifetime) => acquireMachine(issuers, { workspace, mode, lifetime }),
@@ -88,24 +92,91 @@ function heldCanonical(lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock
   return realpathSync(workspace);
 }
 
-function acquireStoppedMachineControlMaintenance(issuers: AdmissionIssuers, workspace: string, lifetime: RuntimeLifetimeLock): RuntimeAdmission {
+function stoppedMachineControlIssuer(issue: IssueAdmission): AdmissionIssuers["acquireStoppedMachineControlMaintenance"] {
+  function acquire(workspace: string, lifetime: RuntimeLifetimeLock, options?: InspectStoppedControl): RuntimeAdmission;
+  function acquire(workspace: string, lifetime: RuntimeLifetimeLock, options: ConvertStoppedControl): Promise<RuntimeAdmission>;
+  function acquire(workspace: string, lifetime: RuntimeLifetimeLock, options?: ConvertStoppedControl | InspectStoppedControl) {
+    if (options && "inspectOnly" in options && "convertPredecessor" in options) throw new Error("profile-control-inspection-read-only");
+    return options !== undefined && "convertPredecessor" in options
+      ? acquireStoppedMachineControlMaintenanceAsync(issue, { workspace, lifetime }, options.repairAtStartup)
+      : acquireStoppedMachineControlMaintenance(issue, workspace, lifetime, options);
+  }
+  return acquire;
+}
+
+function beginStoppedMachineControl(workspace: string, lifetime: RuntimeLifetimeLock) {
   const canonical = heldCanonical(lifetime, workspace, RuntimeLifetimeLock);
   lifetime.assertExclusiveWorkspaceTarget(canonical);
-  const restore = lifetime.beginOfflineMaintenance(canonical);
+  return { workspace: canonical, lifetime, restore: lifetime.beginOfflineMaintenance(canonical) };
+}
+
+type StoppedMachine = ReturnType<typeof beginStoppedMachineControl>;
+
+function stoppedMachineLease({ workspace, lifetime, restore }: StoppedMachine) {
+  return acquireInstallation(workspace, "exclusive", lifetime, { stoppedControlForward: true, offlineOperation: restore });
+}
+
+function stoppedMachineAdmission(issue: IssueAdmission, lease: InstallationLease, restore: OfflineMaintenanceOperation): RuntimeAdmission {
+  assertStoppedMachineMaintenance(lease, restore);
+  stoppedMaintenanceRestores.set(lease, restore);
+  return fromInstallationLease(issue, lease);
+}
+
+function failStoppedMachineControl(stopped: StoppedMachine, lease: InstallationLease | undefined, error: unknown): never {
+  const { restore, lifetime } = stopped;
+  if (hasUnprovedSourceClosure(error)) {
+    lifetime.retainSourceClosure(error);
+    throw retainAuthoritySourceClosure([error], { restore, admission: lease });
+  }
+  try { restore.release(); lease?.release(); }
+  catch (cleanup) {
+    const failure = retainAuthoritySourceClosure([error, cleanup], { restore, admission: lease });
+    lifetime.retainSourceClosure(failure);
+    throw failure;
+  }
+  throw error;
+}
+
+function acquireStoppedMachineControlMaintenance(issue: IssueAdmission, workspace: string, lifetime: RuntimeLifetimeLock, inspection?: InspectStoppedControl): RuntimeAdmission {
+  if (inspection?.inspectOnly) {
+    const inspected = acquireInstallation(heldCanonical(lifetime, workspace, RuntimeLifetimeLock), "inspection", lifetime);
+    const { locator } = inspected;
+    try {
+      return issue({ authority: inspected, inspection: inspected, locator, stateRoot: locator.stateRoot, artifactRoot: locator.artifactRoot,
+        authorityDatabasePaths: [], scope: "stopped-control-inspection", mode: "exclusive" });
+    } catch (error) { return failStoppedMachineControl({ workspace, lifetime, restore: inspected.operation }, undefined, error); }
+  }
+  const stopped = beginStoppedMachineControl(workspace, lifetime);
   let lease: InstallationLease | undefined;
   try {
-    lease = acquireInstallation(canonical, "exclusive", lifetime, { stoppedControlForward: true, offlineOperation: restore });
-    assertStoppedMachineMaintenance(lease, restore);
-  } catch (error) {
-    if (error instanceof AuthoritySourceClosureUnprovedError) throw retainAuthoritySourceClosure([error], { restore, admission: lease });
-    try { restore.release(); }
-    catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { restore, admission: lease }); }
-    try { lease?.release(); }
-    catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { restore, admission: lease }); }
-    throw error;
+    lease = stoppedMachineLease(stopped);
+    return stoppedMachineAdmission(issue, lease, stopped.restore);
+  } catch (error) { return failStoppedMachineControl(stopped, lease, error); }
+}
+
+function inspectStoppedMachineLease(stopped: StoppedMachine) {
+  try { return { lease: stoppedMachineLease(stopped) } as const; }
+  catch (error) {
+    if (!(error instanceof LoginAuthorityBackupRequiredError)) throw error;
+    return { plan: error.prepare() } as const;
   }
-  stoppedMaintenanceRestores.set(lease, restore);
-  return issuers.fromInstallationLease(lease);
+}
+
+async function acquireStoppedMachineControlMaintenanceAsync(issue: IssueAdmission,
+  { workspace, lifetime }: Readonly<{ workspace: string; lifetime: RuntimeLifetimeLock }>, repairAtStartup?: StartupPredecessorRepair): Promise<RuntimeAdmission> {
+  let stopped = beginStoppedMachineControl(workspace, lifetime);
+  let lease: InstallationLease | undefined;
+  try {
+    while (lease === undefined) {
+      const attempt = inspectStoppedMachineLease(stopped);
+      if (attempt.lease !== undefined) { lease = attempt.lease; break; }
+      const { repairOrConvertPredecessor } = await import("./predecessor-repair.js");
+      const successor = await repairOrConvertPredecessor(issue, { ...stopped, plan: attempt.plan }, repairAtStartup);
+      if (successor !== undefined) stopped = { ...stopped, restore: successor };
+      else lease = stoppedMachineLease(stopped);
+    }
+    return stoppedMachineAdmission(issue, lease, stopped.restore);
+  } catch (error) { return failStoppedMachineControl(stopped, lease, error); }
 }
 
 type AcquireInput = Readonly<{ workspace: string; mode: "shared" | "exclusive"; lifetime: RuntimeLifetimeLock }>;

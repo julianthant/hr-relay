@@ -16,13 +16,12 @@ import {
   awaitCheckpointFinisher, CHECKPOINT_FINISHER_ENTRY, CHECKPOINT_FINISHER_PID_FILE, CHECKPOINT_FINISHER_PROFILE_FILE, CHECKPOINT_PROBE_FILE, CHECKPOINT_SERVE_ENTRY, CheckpointProbeSchema,
   writeCheckpointLockPort,
 } from "./dashboard-checkpoint-serve.js";
-import type { SeededSignin } from "./seeded-store-signin.js";
 
 export type ServeEntry = Readonly<{ entry: string; execArgv: readonly string[]; packaged?: boolean }>;
 export type LaunchInput = {
   captures: Ledger; kind: CheckpointLaunch["kind"]; serve: ServeEntry; workspace: string; profileId: string; targets: CheckpointTargets;
   warmReads: number; output: string; signal: AbortSignal; retainClone: () => void; lockPort: number;
-  checkout?: string; signin?: SeededSignin;
+  checkout?: string; seeded?: true;
   speed?: import("./speed-profile-session.js").SpeedSession;
 };
 export type PendingLaunch = { launch: Omit<CheckpointLaunch, "finisherMs">; finish: () => Promise<CheckpointLaunch> };
@@ -47,7 +46,7 @@ async function walkScreens(input: LaunchInput, session: import("./clone-browser.
 }
 
 export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
-  const { captures, kind, serve, workspace, profileId, output, signal, retainClone, lockPort, checkout = process.cwd(), signin } = input;
+  const { captures, kind, serve, workspace, profileId, output, signal, retainClone, lockPort, checkout = process.cwd(), seeded } = input;
   signal.throwIfAborted();
   const directory = benchDirectory(`relay-checkpoint-${kind === "profiled" ? "profiled" : "timed"}-`);
   let retained = false, started = false;
@@ -67,7 +66,7 @@ export async function walkLaunch(input: LaunchInput): Promise<PendingLaunch> {
     const finisherProfile = kind === "profiled" ? requestCapture(captures, CHECKPOINT_FINISHER_PROFILE_FILE) : undefined;
     started = true;
     const walk = await browser({ workspace, checkout, profileId, signal, retainClone: retain,
-      speed: input.speed, probeSocket: directory, serveEntry: serve.entry, serveExecArgv: serve.execArgv, ...(signin === undefined ? {} : { seeded: signin }) },
+      speed: input.speed, probeSocket: directory, serveEntry: serve.entry, serveExecArgv: serve.execArgv, ...(seeded === undefined ? {} : { seeded }) },
     session => walkScreens(input, session, directory));
     input.speed?.collect(directory, launchEpochMs);
     const probe = readProbe(directory, captures);

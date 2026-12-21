@@ -146,6 +146,7 @@ async function start(ctx: OnboardingContext, operationId: string, method: Profil
 function confirm(ctx: OnboardingContext, operationId: string, method: ProfileOnboardingMethod, attemptId: string): void {
   if (ctx.transition !== undefined || ctx.recovery !== undefined) return unavailable();
   const lease = ctx.leases.get(attemptId); if (lease === undefined || lease.attempt.operationId !== operationId || lease.attempt.method !== method) return unavailable();
+  lease.capability?.assertCurrent();
   updateAttempt(ctx, lease.attempt, (_draft, receipt) => receipt.ceremony === undefined ? unavailable()
     : { receipt: { ...receipt, operatorConfirmedAt: IsoInstantSchema.parse(ctx.input.clock.now().toISOString()) }, result: undefined });
   settleAttempt(ctx, lease.attempt);
@@ -289,6 +290,7 @@ function assertClosed(ctx: OnboardingContext): void {
 function createOnboardingContext(input: {
   readonly clock: Clock;
   readonly provider?: ProfileOnboardingDuoProvider;
+  readonly assertEnrollmentPrincipal?: (attempt: DraftDuoAttempt, verifiedPrincipal?: string) => void;
   readonly failureDiagnostic: (error: Error) => ProfileOnboardingDuoFailure;
   readonly onFailure: (attempt: DraftDuoAttempt, failure: ProfileOnboardingDuoFailure) => void;
   readonly onEvent: (draft: DuoDraft, event: ProfileOnboardingDuoEvent) => void;
@@ -351,6 +353,6 @@ function finishOpening(ctx: OnboardingContext, attempt: DraftDuoAttempt, provide
 
 function throwStartFailure(ctx: OnboardingContext, error: unknown): never {
   if (error instanceof Error && ctx.input.failureDiagnostic(error).kind === "unavailable") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE", { cause: error });
-  if (error instanceof Error && ctx.input.failureDiagnostic(error).kind === "refused") throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED", { cause: error });
+  if (error instanceof Error && ctx.input.failureDiagnostic(error).kind === "refused") throw new ProfileSessionRefusedError("PROFILE_SETUP_REFUSED", { cause: error });
   throw error;
 }

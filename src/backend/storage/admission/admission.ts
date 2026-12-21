@@ -5,7 +5,7 @@ import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases
 import { registerRuntimeAdmission, requireRuntimeAdmission } from "./admission-identity.js";
 import { assertCurrentProfileAccess, READ_LANE_MEMBERS, ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
 import { createChecks, type AdmissionChecks } from "./admission/path-checks.js";
-import { bindRecord, type AdmissionRecord, type IssueAdmissionInput } from "./admission/admission-record.js";
+import { bindRecord, type AdmissionRecord, type AdmissionScope, type IssueAdmission, type IssueAdmissionInput } from "./admission/admission-record.js";
 import { createBrowserRegistry, type AdmissionBrowserRegistry } from "./admission/browser-registry.js";
 import { createMachine, stoppedMaintenanceRestores, type AdmissionMachine } from "./admission/machine-lease.js";
 import { createLogout, type AdmissionLogout } from "./admission/pending-logout.js";
@@ -21,8 +21,47 @@ import type { OfflineMaintenanceOperation, RuntimeLifetimeLock, WorkerRuntimeLif
 export { ReadLaneWriteRefusedError } from "./admission/liveness-scope.js";
 export { ProfileFlatStoreMigrationError } from "./admission/flat-store.js";
 export type { StartupRegistrationProof } from "./admission/profile-registration.js";
+export type { IssueAdmission } from "./admission/admission-record.js";
+export type StartupPredecessorRepair =(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) => Promise<unknown>;
 
 const issuanceToken = Symbol("runtime-admission-issuance");
+const scopeWriteRefusals: ReadonlyMap<AdmissionScope, string> = new Map<AdmissionScope, string>([
+  ...(["profile-maintenance", "profile-settlement", "profile-restore", "profile-pending-logout-inventory"] as const).map(scope => [scope, "profile-settlement-runtime-refused"] as const),
+  ["adoption-inspection", "runtime-admission: adoption inspection is read-only"],
+  ["adoption-initialization", "runtime-admission: fresh initialization has database-only write authority"],
+  ["verified-copy", "runtime-admission: verification is read-only"],
+  ["synthetic-verified-copy", "runtime-admission: verification is read-only"],
+]);
+const inspectionMembers = new Set(["assertLive", "readInstallationContext", "retainSourceClosure", "release"]);
+function refuseInspection(): never { throw new Error("profile-control-inspection-read-only"); }
+
+function inspectionFacet<T extends object>(facet: T, allowed: Partial<T> = {}): T {
+  return Object.freeze({ ...Object.fromEntries(Object.keys(facet).map(member => [member, refuseInspection])), ...allowed }) as T;
+}
+
+function inspectionMachine(self: RuntimeAdmission, inspection: NonNullable<IssueAdmissionInput["inspection"]>): Partial<AdmissionMachine> {
+  return {
+    acquireOfflineMaintenance() { self.assertLive(); inspection.operation.assertAvailable(); return inspection.operation; },
+    maintenanceOperation() { self.assertLive(); return inspection.operation; },
+    assertFixedProcessLockRoot(workspace, root) { self.assertLive(); inspection.assertFixedProcessLockRoot(workspace, root); },
+    beginStoppedMachineControlUpgrade(operation) { self.assertLive(); return inspection.beginUpgrade(operation); },
+  };
+}
+
+function bindFacets(self: RuntimeAdmission, issue: IssueAdmission, inspection: IssueAdmissionInput["inspection"]): void {
+  const bind = <T extends object>(name: string, facet: T, allowed?: Partial<T>): void => {
+    Object.defineProperty(self, name, { value: inspection === undefined ? facet : inspectionFacet(facet, allowed) });
+  };
+  bind("checks", createChecks(self), { assertExclusive: () => self.assertLive() });
+  bind("machine", createMachine(self), inspection && inspectionMachine(self, inspection));
+  bind("browserRegistry", createBrowserRegistry(self));
+  bind("profiles", createProfiles(self, issue));
+  bind("restore", createRestore(self, issue));
+  bind("upgrade", createUpgrade(self, issue));
+  bind("logout", createLogout(self, issue, snapshot => verifiedCopy(self, issue, { path: snapshot.path, expectedSha256: undefined, snapshot })));
+  bind("stopped", createStopped(self, issue));
+  bind("copies", createCopies(self, issue));
+}
 
 export class RuntimeAdmission {
   readonly #r: AdmissionRecord;
@@ -38,29 +77,17 @@ export class RuntimeAdmission {
 
   private constructor(token: typeof issuanceToken, input: IssueAdmissionInput) {
     if (token !== issuanceToken) throw new Error("runtime-admission: unissued capability");
-    const { authority, stateRoot, artifactRoot, authorityDatabasePaths, scope, mode, locator, binding, profileParent, pendingLogout, readyUpgrade, flatBackup } = input;
+    const { authority, stateRoot, artifactRoot, authorityDatabasePaths, scope, mode, locator, binding, profileParent, pendingLogout, readyUpgrade, flatBackup, predecessorBackup, predecessorRestore } = input;
+    if ((scope === "stopped-control-inspection") !== (input.inspection !== undefined)) refuseInspection();
     this.#r = { authority, stateRoot, artifactRoot, authorityDatabasePaths: new Set(authorityDatabasePaths), scope, mode, released: false,
       sourceFailures: new Set<unknown>(), stoppedControlInventory: undefined, layoutClaim: undefined, readLaneCheckpoint: false, stoppedLogout: undefined,
-      profileBinding: binding === undefined ? undefined : Object.freeze({ ...binding }), profileParent, pendingLogout, automaticRestore: undefined,
-      repairSchemaVersion: undefined, readyUpgrade, protectedSettingsUpgrade: undefined, flatBackup,
+      profileBinding: binding === undefined ? undefined : Object.freeze({ ...binding }), profileParent, pendingLogout, automaticRestore: undefined, predecessorRestore,
+      repairSchemaVersion: undefined, readyUpgrade, protectedSettingsUpgrade: undefined, flatBackup, ...(predecessorBackup === true ? { predecessorBackup } : {}),
       locator: locator === undefined ? undefined : Object.freeze({ ...locator }) };
     bindRecord(this, this.#r);
-    Object.defineProperty(this, "checks", { value: createChecks(this) });
-    Object.defineProperty(this, "machine", { value: createMachine(this) });
-    Object.defineProperty(this, "browserRegistry", { value: createBrowserRegistry(this) });
-    Object.defineProperty(this, "profiles", { value: createProfiles(this, RuntimeAdmission.#issue) });
-    Object.defineProperty(this, "restore", { value: createRestore(this, RuntimeAdmission.#issue) });
-    Object.defineProperty(this, "upgrade", { value: createUpgrade(this, RuntimeAdmission.#issue) });
-    Object.defineProperty(this, "logout", { value: createLogout(this, RuntimeAdmission.#issue, snapshot => verifiedCopy(this, RuntimeAdmission.#issue, { path: snapshot.path, expectedSha256: undefined, snapshot })) });
-    Object.defineProperty(this, "stopped", { value: createStopped(this, RuntimeAdmission.#issue) });
-    Object.defineProperty(this, "copies", { value: createCopies(this, RuntimeAdmission.#issue) });
-    if (scope === "read-lane") {
-      for (const [member, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype))) {
-        if (member === "constructor" || READ_LANE_MEMBERS.has(member)) continue;
-        const refuse = () => { throw new ReadLaneWriteRefusedError(member); };
-        Object.defineProperty(this, member, descriptor.get === undefined && descriptor.set === undefined ? { value: refuse } : { get: refuse, set: refuse });
-      }
-    }
+    bindFacets(this, RuntimeAdmission.#issue, input.inspection);
+    if (scope === "read-lane") restrictAdmission(this, READ_LANE_MEMBERS, member => { throw new ReadLaneWriteRefusedError(member); });
+    if (scope === "stopped-control-inspection") restrictAdmission(this, inspectionMembers, refuseInspection);
     registerRuntimeAdmission(this);
     Object.freeze(this);
   }
@@ -84,6 +111,7 @@ export class RuntimeAdmission {
   }
   assertReadable(): void {
     this.assertLive();
+    if (this.#r.scope === "stopped-control-inspection") refuseInspection();
     if (this.#r.scope === "read-lane") return;
     if (this.#r.scope === "profile" || this.#r.scope === "profile-initialization") assertCurrentProfileAccess(this);
     if (this.#r.scope === "profile-upgrade") this.machine.assertOfflineMaintenance(this.machine.maintenanceOperation());
@@ -114,6 +142,7 @@ export class RuntimeAdmission {
   readInstallationContext(): Readonly<{ workspace: string; locator: RuntimeLocator }> | undefined {
     this.assertLive();
     if (this.#r.scope === "synthetic") return undefined;
+    if (this.#r.scope === "stopped-control-inspection") return this.#r.authority.readInstallationContext?.();
     if ((this.#r.readyUpgrade !== undefined || this.#r.flatBackup !== undefined) && this.#r.profileParent !== undefined) return this.#r.profileParent.readInstallationContext();
     if (["profile-layout", "stopped-incomplete-profile-inventory", "stopped-control-inventory", "profile-restore", "stopped-staged", "stopped-projection", "synthetic-stopped-staged"].includes(this.#r.scope)) {
       if (this.#r.authority.readInstallationContext === undefined) throw new Error("runtime-admission: staged installation context unavailable");
@@ -134,17 +163,15 @@ export class RuntimeAdmission {
   }
   assertWritable(): void {
     this.assertLive();
+    if (this.#r.scope === "stopped-control-inspection") refuseInspection();
     if (this.#r.scope === "profile-layout") throw new Error("fixed-layout-runtime-refused");
     if (this.#r.flatBackup !== undefined) throw new Error("flat-backup-runtime-refused");
     if (this.#r.scope === "stopped-control-inventory" || this.#r.scope === "stopped-incomplete-profile-inventory") throw new Error("profile-control-upgrade-write-refused");
     if (this.#r.readyUpgrade !== undefined || this.#r.scope === "profile-upgrade") throw new Error("profile-stopped-upgrade-runtime-refused");
-    if (["profile-maintenance", "profile-settlement", "profile-restore", "profile-pending-logout-inventory"].includes(this.#r.scope)) throw new Error("profile-settlement-runtime-refused");
+    const refusal = scopeWriteRefusals.get(this.#r.scope);
+    if (refusal !== undefined) throw new Error(refusal);
     if (this.#r.scope === "profile" || this.#r.scope === "profile-initialization") assertCurrentProfileAccess(this);
     if (this.#r.scope === "profile-initialization") assertCanonicalProfileBinding(join(this.#r.stateRoot, "state.db"), this.profileBinding);
-    if (this.#r.scope === "adoption-inspection") throw new Error("runtime-admission: adoption inspection is read-only");
-    if (this.#r.scope === "adoption-initialization") throw new Error("runtime-admission: fresh initialization has database-only write authority");
-    if (this.#r.scope === "verified-copy" || this.#r.scope === "synthetic-verified-copy"
-     ) throw new Error("runtime-admission: verification is read-only");
   }
   retainSourceClosure(error: unknown): void {
     if (!rememberUnprovedSourceClosure(this.#r.sourceFailures, error)) return;
@@ -172,6 +199,14 @@ export class RuntimeAdmission {
   }
 }
 Object.freeze(RuntimeAdmission.prototype);
+
+function restrictAdmission(admission: RuntimeAdmission, allowed: ReadonlySet<string>, refuse: (member: string) => never): void {
+  for (const [member, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(RuntimeAdmission.prototype))) {
+    if (member === "constructor" || allowed.has(member)) continue;
+    const denied = () => refuse(member);
+    Object.defineProperty(admission, member, descriptor.get === undefined && descriptor.set === undefined ? { value: denied } : { get: denied, set: denied });
+  }
+}
 
 export function acquireSharedRuntimeAdmission(workspace: string, lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock): RuntimeAdmission {
   return RuntimeAdmission.issue.fromInstallationLease(acquireInstallation(workspace, "shared", lifetime));

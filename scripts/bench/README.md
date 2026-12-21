@@ -8,8 +8,8 @@ npm run web:build
 ```
 
 Each copy benchmark runs on a fresh clone of a private snapshot. Prepare the source
-with [profile copy](../profiles/README.md) so the benchmark can read its imported history. Finish
-any required profile enrollment before benchmarking. Parked dry runs and fully paused queued
+with [profile copy](../profiles/README.md) so the benchmark can read its imported history. Open the dashboard once and have the operator complete required Duo setup before benchmarking.
+The harness checks the selected workspace and session without a private login file. Parked dry runs and fully paused queued
 dry runs can remain in the source. Runnable or nonterminal live runs cause the clone to be refused.
 The source lifetime lock covers the snapshot. Benchmarks open their own loopback ports and run
 against the private clone. Before measuring, the clone refreshes its settings snapshot against its
@@ -138,7 +138,7 @@ The command prints the head SHA, host load at start and peak, and one table. A p
 `report.json` contains the data mode, sources, observations, percentiles, counts, verdicts and
 upgrade stages. The command prints its path. A missed target or missing required sample fails
 the run. Startup inspection identifies pending migrations before collecting stage timings. A current store,
-including one finishing logout, reports upgrade admission as **unmeasured (no pending upgrade)**.
+including one settling an interrupted session, reports upgrade admission as **unmeasured (no pending upgrade)**.
 Missing stage evidence for a pending migration stops the run.
 For dashboard metrics, five timed launches follow first use. Each timed launch opens each screen and makes three
 warm passes. The limits come from `speed-profile-report.ts`.
@@ -170,7 +170,7 @@ warm passes. The limits come from `speed-profile-report.ts`.
 
 The log probe looks up a terminal native dry run read-only and refuses a missing target.
 After the restart series, each of five G4 batches launches on a newly built seeded store or a fresh Development
-clone. Each launch uses that store’s sign-in and run targets. The backend commits notes only there, so no batch
+clone. Each launch uses that store’s workspace and run targets. The backend commits notes only there, so no batch
 inherits notes from an earlier sample.
 When log metrics are selected, the builder adds one synthetic interrupted dry run alongside
 the requested native runs before rebuilding search. Run Detail ends at the first log row on a seeded store and the
@@ -204,7 +204,7 @@ hold page data, so keep the directory private and post only the table and the fu
 | Measure | How it is taken | Target |
 | --- | --- | --- |
 | Launch to backend ready | From the launcher's fork to the backend's ready message | p95 at most 1,000 ms |
-| Launch to first Queue paint | Backend ready plus the window load until the Queue is visible; the harness sign-in and Chromium launch between them are left out | None |
+| Launch to first Queue paint | Backend ready plus the window load until the Queue is visible; the workspace check and Chromium launch between them are left out | None |
 | First day stream, request to response | From the window's first `/events/v1` request to its own response headers, if received by first Queue paint | None |
 | First read, per screen | The first open in a launch, until the screen's served content is visible and painted | p95 at most 1,000 ms |
 | Warm read, per screen | Every later open in the same launch | p95 at most 150 ms |
@@ -278,8 +278,8 @@ node --import tsx scripts/bench/dashboard-checkpoint.ts --seeded --runs 5 --warm
 
 The seeded run prints the same table, with the same measures and targets, and writes the same report and
 profiles. A seeded bundle run also holds backend RSS to 700 MiB at ready and 600 MiB added at p95; a copy run's RSS rows
-keep no target. Both build modes take a private lock. Only the checkpoint gives its store a per-run
-sign-in; the read-lane, Run Detail lane and notification-scan stores are built without one. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused, <mix> mix` or
+keep no target. Both build modes take a private lock. Checkpoint and log-push stores include a finished OCR review.
+Seeded launches use the same state read as clones and create no password file. The table header and `report.json` name the data mode (`seeded store, <runs> runs, <paused> paused, <mix> mix` or
 `<profile> clone`), so a seeded report cannot stand in for real-data evidence. Before timing, the command
 checks the store's run and paused counts and the run that Run Detail opens, and throws a named error when one is
 missing. Only the seeded checkpoint adds a finished native OCR run and its page run to the requested background
@@ -421,7 +421,7 @@ node --import tsx scripts/bench/read-lanes.ts --bench-snapshot "$snapshot" devel
 ```
 
 Before any measured copy starts, G4 admits the workload on a separate throwaway copy: it starts that
-copy's backend, signs in over HTTP (no browser) and reads both days, so the reads never warm a
+copy's backend, checks workspace state over HTTP (no browser) and reads both days, so the reads never warm a
 measured backend's day cache. It reads both days and applies the dashboard's
 own rules: the workflow must be `served` in `config/dashboard-workflow-sources.json`, and each day
 needs a top-level row of it that the Queue draws. It refuses with

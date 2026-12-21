@@ -19,7 +19,7 @@ const retainedOwners = new Set<object>();
 function prepareFaultLogout(world: LogoutRetentionWorld) {
   const { operations, fields, runtime } = world;
   const cold = fs.readdirSync(operations).some(name => name.endsWith(".json"));
-  const active = cold ? undefined : runtime.storage.session.signIn(fields);
+  const active = cold ? undefined : runtime.storage.session.openInstallationPerson(fields);
   if (active !== undefined && active.state !== "active") throw new Error("logout fixture sign-in refused");
   const context = active?.state === "active" ? runtime.storage.selectedContext(active.token) : undefined;
   const settings = context?.settings.read().record;
@@ -28,13 +28,11 @@ function prepareFaultLogout(world: LogoutRetentionWorld) {
   const publication = observeLogoutPublication(world, cold);
   const startLogout = async () => {
     if (cold) {
-      const authorized = runtime.storage.session.authorizeLogoutContinuation(fields);
-      assert.equal(authorized.state, "authorized"); if (authorized.state !== "authorized") throw new Error("cold fault verifier refused");
-      assert.equal(authorized.resume().state, "cancelling");
+      assert.equal(runtime.storage.settlement.resumeLogout(world.readOperation().operationId).state, "cancelling");
     } else {
       assert.ok(active?.state === "active" && context !== undefined);
       await runtime.logout.drainForLogout(active.token);
-      assert.equal(runtime.storage.session.logOut(active.token, { at: fields.at }).state, "cancelling");
+      assert.equal(runtime.storage.settlement.beginErasure(active.token, { at: fields.at }).state, "cancelling");
       assert.throws(() => context.protectedSecrets.read()); assert.throws(() => runtime.storage.selectedContext(active.token));
     }
   };
@@ -162,7 +160,7 @@ function proveUnknownLogout({ scenario, workspace, nonce, profileId, operationPa
   assert.deepEqual(facts.writeIntents.find(intent => "runId" in intent && intent.runId === source.runId), source.intent);
   assert.equal(facts.runs.find(run => run.envelope.runId === source.runId)?.lifecycle.state, "parked-write");
   const operationBytes = fs.readFileSync(operationPath());
-  assert.equal(runtime.storage.session.resumeLogout(operation.operationId).state, "cancelling");
+  assert.equal(runtime.storage.settlement.resumeLogout(operation.operationId).state, "cancelling");
   assert.deepEqual(AuthorityDatabase.stopped.readProfileMaintenanceInventory(owner), facts);
   assert.deepEqual(fs.readFileSync(operationPath()), operationBytes);
   assert.equal(retainedRegistry().profiles.find(row => row.profileId === profileId)?.lifecycle, "cancelling");
@@ -188,7 +186,7 @@ async function proveBrowserClosureRefusal({ scenario, profileId, root, controlle
   assert.equal(probes, 1);
   const operation = readOperation(); assert.equal(operation.settlement, undefined);
   assert.equal("commandId" in operation, false); assert.equal("writeId" in operation, false); assert.equal("expectedRevision" in operation, false);
-  assert.throws(() => runtime.storage.session.resumeLogout(operation.operationId), error => hasUnprovedSourceClosure(error) && contains(error, refusal));
+  assert.throws(() => runtime.storage.settlement.resumeLogout(operation.operationId), error => hasUnprovedSourceClosure(error) && contains(error, refusal));
   assert.equal(fs.existsSync(join(root, "machine", "erasures", `${profileId}.json`)), false);
   assert.throws(() => runtime.storage.session.close(), error => hasUnprovedSourceClosure(error) && contains(error, refusal));
   assert.equal(retainedRegistry().profiles.find(row => row.profileId === profileId)?.lifecycle, "cancelling");

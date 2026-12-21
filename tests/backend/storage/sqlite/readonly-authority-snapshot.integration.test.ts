@@ -1,6 +1,6 @@
 import { runCredentialSourceRetentionCase } from "../../../support/helpers/credential-source-retention.js";
 import { fsyncPath } from "../../../../src/backend/storage/private-path.js";
-import { createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
+import { createCurrentIncompleteProfileFixture, createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { withOperationProof, readPrivateFile } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
@@ -229,8 +229,19 @@ it("reads a closed incomplete profile inventory without changing source database
   const f = await createHistoricalIncompleteProfileFixture();
   await using _fixture = { async [Symbol.asyncDispose]() { await f.close(); } };
   await convertHistoricalIncompleteProfileFixture(f);
-  const machine = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
+  f.assertStoreWitnessAbsent();
+  const databaseDigest = digest(f.databasePath);
+  const machine = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime, { convertPredecessor: true });
   using _machine = { [Symbol.dispose]() { machine.release(); } };
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.markerPath, "utf8")), { schemaVersion: 11 });
+  const backupRoot = join(f.profileRoot, "backups", "authority");
+  const backupNames = fs.readdirSync(backupRoot).sort();
+  const manifest = backupNames.find(name => name.endsWith(".sqlite.manifest.json"));
+  assert.ok(manifest);
+  assert.ok(backupNames.includes(manifest.slice(0, -".manifest.json".length)));
+  const backupDigests = () => backupNames.map(name => digest(join(backupRoot, name)));
+  const backupBytes = backupDigests();
   const admission = machine.stopped.forStoppedIncompleteProfileInventory(f.profileId);
   using _admission = { [Symbol.dispose]() { admission.release(); } };
   const identity = () => ["", "-wal", "-shm", "-journal"].map(suffix => {
@@ -245,12 +256,18 @@ it("reads a closed incomplete profile inventory without changing source database
   try { assert.deepEqual(identity(), before); }
   catch (error) { failures.push(error); }
   if (failures.length) throw new AggregateError(failures, "incomplete profile readonly source stability");
+  assert.equal(digest(f.databasePath), databaseDigest);
+  await assert.rejects(machine.stopped.reclassifyIncompleteProfileAsDraft(f.profileId), /profile-incomplete-copy-membership-unproved/u);
+  assert.equal(machine.readProfileRegistry().profiles[0]?.profileId, f.profileId);
+  assert.deepEqual(fs.readdirSync(backupRoot).sort(), backupNames);
+  assert.deepEqual(backupDigests(), backupBytes);
+  assert.deepEqual(identity(), before);
+  assert.equal(digest(f.databasePath), databaseDigest);
 });
 
 it("withdraws a genuine incomplete profile while preserving safe SQLite 0644 custody", async () => {
-  const f = await createHistoricalIncompleteProfileFixture();
+  const f = await createCurrentIncompleteProfileFixture();
   await using _fixture = { async [Symbol.asyncDispose]() { await f.close(); } };
-  await convertHistoricalIncompleteProfileFixture(f);
   fs.chmodSync(f.databasePath, 0o644);
   const capture = () => ["", "-wal", "-shm", "-journal"].map(suffix => {
     const path = f.databasePath + suffix, value = fs.lstatSync(path, { bigint: true, throwIfNoEntry: false });

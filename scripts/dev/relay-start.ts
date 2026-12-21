@@ -1,4 +1,5 @@
 import { execFileSync, fork } from "node:child_process";
+import type { EventEmitter } from "node:events";
 import { readFileSync, realpathSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { homedir } from "node:os";
@@ -9,6 +10,14 @@ import { pathToFileURL } from "node:url";
 const ROOT = resolve(import.meta.dirname, "../..");
 const OWNER_WAIT_MS = 120_000;
 const BUILD_FAILED = "Relay could not build its backend. Run npm run build:backend and retain the error.";
+const RELEASE_TAG = /^v\d{4}\.\d{2}\.\d{2}(?:\.[1-9]\d*)?$/u;
+const GIT_ID = /^[a-f0-9]{40}$/u;
+
+interface ReleasePin {
+  commit: string;
+  tag: string;
+  tree: string;
+}
 
 export interface RelayStartOptions {
   readonly lockPort?: number;
@@ -22,7 +31,7 @@ export interface RelayStartOptions {
 }
 
 export interface BundledLauncher {
-  runRelayCommand(args: readonly string[], options: RelayStartOptions & { bind?: Server }): Promise<number>;
+  runRelayCommand(args: readonly string[], options: RelayStartOptions & { bind?: Server; prepare?: () => Promise<void> }): Promise<number>;
 }
 
 export function profileLauncherPort(env: NodeJS.ProcessEnv = process.env): number {
@@ -41,7 +50,6 @@ function bind(port: number, answer: (socket: Socket) => void): Promise<Server | 
 }
 
 export const GENERATION = /^[a-f0-9]{64}$/u;
-
 export function backendBundle(checkout: string, outdir = join(checkout, "dist", "backend")) {
   return { outdir, entry: (generation: string) => join(outdir, generation, "relay-backend.js") };
 }
@@ -76,7 +84,6 @@ async function generationLauncher(generation: string): Promise<BundledLauncher> 
 
 export const RELAY_PUBLISHED = "relay-published ";
 const RELAY_NOT_RUNNING = 3;
-
 function ownerGeneration(port: number, timeout: number): Promise<string | undefined> {
   return new Promise(resolve => {
     const socket = createConnection({ host: "127.0.0.1", port });
@@ -92,17 +99,19 @@ function ownerGeneration(port: number, timeout: number): Promise<string | undefi
   });
 }
 
-function startOptions(options: RelayStartOptions) {
+function startOptions(options: RelayStartOptions, release?: { pin: ReleasePin; controller: ReturnType<typeof watchReleaseController> }) {
   const { outdir, entry } = backendBundle(ROOT, options.outdir);
   const lockPort = options.lockPort ?? profileLauncherPort();
   const write = options.write ?? (message => { process.stdout.write(`${message}\n`); });
   const writeError = options.writeError ?? (message => { process.stderr.write(`${message}\n`); });
   const { load: launcher = generationLauncher, ...launcherOptions } = options;
-  return { outdir, entry, lockPort, write, writeError, launcher, launcherOptions };
+  return { outdir, entry, lockPort, write, writeError, launcher, launcherOptions, release };
+}
+export async function startRelayFromCheckout(args: readonly string[], options: RelayStartOptions = {}): Promise<number> {
+  return await startRelay(args, startOptions(options));
 }
 
-export async function startRelayFromCheckout(args: readonly string[], options: RelayStartOptions = {}): Promise<number> {
-  const start = startOptions(options);
+async function startRelay(args: readonly string[], start: ReturnType<typeof startOptions>): Promise<number> {
   const { outdir, lockPort, writeError, launcher, launcherOptions } = start;
   if (args.length > 1 || args[0] !== undefined && !["start", "serve", "stop"].includes(args[0])) { writeError("Relay accepts no argument, start, serve or stop."); return 1; }
   for (const deadline = Date.now() + OWNER_WAIT_MS; ;) {
@@ -113,6 +122,7 @@ export async function startRelayFromCheckout(args: readonly string[], options: R
       void published.then(generation => { if (generation === undefined) socket.destroy(); else socket.end(`${RELAY_PUBLISHED}${generation}\n`, () => { socket.destroy(); }); });
     });
     if (lock !== undefined) return await startOwner(args, start, lock, publish);
+    if (start.release !== undefined) throw new Error("The release launch requires exclusive launcher custody.");
     const generation = await ownerGeneration(lockPort, Math.max(1, deadline - Date.now()));
     const bundled = generation === undefined ? undefined : await launcher(join(outdir, generation)).catch(() => undefined);
     if (bundled !== undefined) {
@@ -125,12 +135,18 @@ export async function startRelayFromCheckout(args: readonly string[], options: R
   }
 }
 
-function requireProductionRelease(): void {
-  const git = (...args: string[]) => execFileSync("git", args, {
+function requireProductionRelease(pin?: ReleasePin): void {
+  const controls = pin === undefined ? [] : [
+    "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+  ];
+  const git = (...args: string[]) => execFileSync("git", [...controls, ...args], {
     cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   }).trim();
   let head = "unknown";
   try {
+    if (pin !== undefined && Object.keys(process.env).some(key => key.startsWith("GIT_"))) {
+      throw new Error("Remove Git environment overrides before starting the approved release.");
+    }
     head = git("rev-parse", "--verify", "HEAD");
     const expected = join(realpathSync(homedir()), "Projects", "hr-relay-production");
     if (ROOT !== expected || realpathSync(git("rev-parse", "--show-toplevel")) !== ROOT) {
@@ -140,31 +156,145 @@ function requireProductionRelease(): void {
       throw new Error("Expected the HR Relay origin.");
     }
     const tags = git("tag", "--points-at", head).split("\n");
-    if (git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD" || !tags.some(tag => /^v\d{4}\.\d{2}\.\d{2}(?:\.[1-9]\d*)?$/u.test(tag))) {
+    if (git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD" || !tags.some(tag => RELEASE_TAG.test(tag))) {
       throw new Error("Detach HEAD at a release tag.");
     }
-    git("merge-base", "--is-ancestor", head, "refs/remotes/origin/main");
-    if (git("status", "--porcelain", "--untracked-files=all") !== "") throw new Error("Preserve local changes before starting.");
+    if (pin === undefined) {
+      git("merge-base", "--is-ancestor", head, "refs/remotes/origin/main");
+      if (git("status", "--porcelain", "--untracked-files=all") !== "") throw new Error("Preserve local changes before starting.");
+    } else {
+      assertReleasePin(git, head, pin);
+    }
   } catch (cause) {
     const error = new Error(`Cannot start production from ${ROOT} at HEAD ${head}. Expected a clean release of origin/main.`, { cause });
     error.name = "ProductionCheckoutError";
     throw error;
   }
 }
+function assertReleasePin(git: (...args: string[]) => string, head: string, { commit, tag, tree }: ReleasePin): void {
+  if (git("status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none") !== ""
+    || git("ls-files", "-v").split("\n").some(line => /^[a-zS] /u.test(line))) throw new Error("Preserve local changes before starting.");
+  if (head !== commit || git("rev-parse", "--verify", `refs/tags/${tag}^{commit}`) !== commit
+    || git("rev-parse", "--verify", "HEAD^{tree}") !== tree || git("rev-parse", "--verify", "HEAD") !== commit
+    || git("rev-parse", "--verify", "refs/remotes/origin/main") !== commit) {
+    throw new Error("Production checkout differs from the approved release pin.");
+  }
+}
 
+type ReleaseChannel = Pick<NodeJS.Process, "connected" | "disconnect"> & Pick<EventEmitter, "emit" | "on" | "off"> & {
+  send?: (message: { type: string; generation: string }, written: (error: Error | null) => void) => boolean;
+  stderr: Pick<NodeJS.Process["stderr"], "write">;
+};
+export function watchReleaseController(channel: ReleaseChannel = process) {
+  let generation: string | undefined;
+  let prepared = false;
+  let completed = false;
+  let lost = false;
+  const drain = () => {
+    if (lost) return;
+    lost = true;
+    channel.stderr.write("Release launch verification was lost. Requesting graceful dashboard shutdown. Preserve this log.\n");
+    channel.emit("SIGTERM");
+  };
+  const disconnected = () => { if (!completed) drain(); };
+  const receive = (message: unknown) => {
+    if (lost || completed || !prepared || generation === undefined || typeof message !== "object" || message === null
+      || Object.keys(message).length !== 2 || !("type" in message) || message.type !== "relay-release-smoke-complete"
+      || !("generation" in message) || message.generation !== generation) {
+      drain();
+      return;
+    }
+    completed = true;
+    void sendReleaseProof(channel, "relay-release-smoke-acknowledged", generation).catch(drain);
+  };
+  channel.on("disconnect", disconnected).on("message", receive);
+  return {
+    prepare: async () => {
+      if (lost || !channel.connected) throw new Error("The release launch channel closed before dashboard startup.");
+      prepared = true;
+    },
+    publish: async (id: string) => {
+      generation = id;
+      await sendReleaseProof(channel, "relay-release-generation", id);
+    },
+    close: () => {
+      channel.off("message", receive).off("disconnect", disconnected);
+      if (channel.connected) channel.disconnect?.();
+    },
+  };
+}
+function sendReleaseProof(channel: ReleaseChannel, type: string, generation: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (channel.send === undefined || !channel.connected) { reject(new Error("Missing release launch channel.")); return; }
+    channel.send({ type, generation }, error => { if (error) reject(error); else resolve(); });
+  });
+}
 async function startOwner(args: readonly string[], start: ReturnType<typeof startOptions>, lock: Server, publish: (id: string | undefined) => void) {
-  const { outdir, entry, lockPort, write, writeError, launcher, launcherOptions } = start;
-  if (args[0] === "stop") { publish(undefined); lock.close(); writeError("Relay is not running."); return 1; }
+  const { outdir, entry, write, writeError, launcherOptions, release } = start;
+  if (args[0] === "stop") {
+    publish(undefined);
+    lock.close();
+    writeError("Relay is not running.");
+    return 1;
+  }
+  const address = lock.address();
+  if (address === null || typeof address === "string") {
+    publish(undefined);
+    lock.close();
+    writeError(BUILD_FAILED);
+    return 1;
+  }
   let generation: string;
-  try { generation = await compile(lock, lockPort, outdir, write); }
-  catch { publish(undefined); lock.close(); writeError(BUILD_FAILED); return 1; }
-  const bundled = await launcher(join(outdir, generation));
+  try {
+    if (release !== undefined) requireProductionRelease(release.pin);
+    generation = await compile(lock, address.port, outdir, write);
+  } catch (error) {
+    publish(undefined);
+    lock.close();
+    if (error instanceof Error && error.name === "ProductionCheckoutError") throw error;
+    writeError(BUILD_FAILED);
+    return 1;
+  }
+  const bundled = await loadOwnerGeneration(start, generation).catch((error: unknown) => {
+    publish(undefined);
+    lock.close();
+    throw error;
+  });
   publish(generation);
   const backendArguments = launcherOptions.backendArguments ?? [entry(generation)];
-  return await bundled.runRelayCommand(args, { ...launcherOptions, backendArguments, bind: lock });
+  return await bundled.runRelayCommand(args, { ...launcherOptions, backendArguments, bind: lock, lockPort: address.port,
+    ...(release === undefined ? {} : { prepare: release.controller.prepare }) });
+}
+
+async function loadOwnerGeneration({ launcher, outdir, release }: ReturnType<typeof startOptions>, generation: string) {
+  if (release !== undefined) requireProductionRelease(release.pin);
+  const bundled = await launcher(join(outdir, generation));
+  if (release !== undefined) {
+    await release.controller.publish(generation);
+    requireProductionRelease(release.pin);
+  }
+  return bundled;
+}
+
+async function runCommand(args: readonly string[]): Promise<number> {
+  const [command, commit, tag, tree] = args;
+  const production = (process.env.RELAY_RUNTIME_PROFILE ?? "production") === "production";
+  if (command === "serve-release") {
+    if (!production || args.length !== 4 || commit === undefined || tag === undefined || tree === undefined
+      || !GIT_ID.test(commit) || !RELEASE_TAG.test(tag) || !GIT_ID.test(tree) || !process.connected || process.send === undefined) {
+      throw new Error("Invalid approved release launch.");
+    }
+    const controller = watchReleaseController();
+    try {
+      const pin = { commit, tag, tree };
+      requireProductionRelease(pin);
+      return await startRelay(["serve"], startOptions({}, { pin, controller }));
+    } finally { controller.close(); }
+  }
+  if (command !== "stop" && production) requireProductionRelease();
+  return await startRelayFromCheckout(args);
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
-  if (process.argv[2] !== "stop" && (process.env.RELAY_RUNTIME_PROFILE ?? "production") === "production") requireProductionRelease();
-  process.exitCode = await startRelayFromCheckout(process.argv.slice(2));
+  process.exitCode = await runCommand(process.argv.slice(2));
 }

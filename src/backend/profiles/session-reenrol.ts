@@ -1,13 +1,13 @@
 import type { SessionContext } from "./session-context.js";
-import { requireSession, writeOperation, retainOnboardingBrowserFailure, deleteOperation } from "./session-authority.js";
+import { requireSession, writeOperation, retainOnboardingBrowserFailure, storeFor } from "./session-authority.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
-import { duoStore, abandonDuoReenrol, prepareDuoReenrolCommit, reconcileDuoReenrolCommit } from "./session-duo-commit.js";
+import { duoStore, publishDuoCommit, abandonDuoReenrol, prepareDuoReenrolCommit, reconcileDuoReenrolCommit } from "./session-duo-commit.js";
 import type { DuoKeyChange } from "../../models/config/duo-credential-store.js";
 import type { DuoKeyChangeResult, DuoReenrolState, ProfileOnboardingMethod } from "../../models/profiles/public-profile.js";
 import { withProfileLock } from "./registry.js";
-import { reenrolmentFor, reenrolState, requireReenrol, registeredReenrol } from "./session-drafts.js";
+import { reenrolmentFor, reenrolState, requireReenrol, registeredReenrol, universityRevision } from "./session-drafts.js";
 import { DuoCredentialError } from "../storage/configuration/duo-credential-store.js";
-import { DuoReenrolOperationSchema } from "../../models/profiles/profile.js";
+import { DuoReenrolOperationSchema, type DuoReenrolOperation } from "../../models/profiles/profile.js";
 import { randomUUID } from "node:crypto";
 import { IsoInstantSchema } from "../../rules/identity/ids.js";
 import { systemClock } from "../../rules/time/clock.js";
@@ -40,16 +40,39 @@ export function changeDuoKey(ctx: SessionContext, token: string, change: DuoKeyC
   });
 }
 
+function cancellationState(ctx: SessionContext, operation: DuoReenrolOperation): DuoReenrolState {
+  if (duoStore(ctx, operation.profileId).readSettings().keys.length > 0) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+  return reenrolState(ctx, operation, true);
+}
+
+function resumeDuoDraft(ctx: SessionContext, token: string, open: DuoReenrolOperation, epoch: number): DuoReenrolState {
+  const { first, operationId } = open;
+  if (!first) return reenrolState(ctx, requireReenrol(ctx, token, operationId, open.abort ? "inspect" : "continue").operation);
+  if (first.epoch < epoch) return cancellationState(ctx, requireReenrol(ctx, token, operationId, "cancel").operation);
+  const { operation } = requireReenrol(ctx, token, operationId, "inspect");
+  if (first.protectedRevision !== storeFor(ctx, operation.profileId).read().revision) {
+    return cancellationState(ctx, operation);
+  }
+  return reenrolState(ctx, open.abort ? operation : requireReenrol(ctx, token, operationId).operation);
+}
+
 export function beginDuoReenrol(ctx: SessionContext, token: string): DuoReenrolState {
   ctx.admission.assertWritable();
   ctx.admission.lifetime.assertRuntimeAvailable();
   return withProfileLock(ctx.machineRoot, () => {
     const session = requireSession(ctx, token);
     if ("state" in session) throw new ProfileSessionRefusedError(session.code);
-    if (ctx.registry.read().profiles.find(row => row.profileId === session.profileId)?.duoState !== "ready") throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
     const open = reenrolmentFor(ctx, session.profileId);
-    if (open !== undefined) return reenrolState(ctx, open);
-    const operation = DuoReenrolOperationSchema.parse({ schemaVersion: 1, kind: "duo-reenrol", operationId: randomUUID(), profileId: session.profileId,
+    if (open !== undefined) return resumeDuoDraft(ctx, token, open, session.epoch);
+    const row = ctx.registry.read().profiles.find(entry => entry.profileId === session.profileId);
+    const operationId = randomUUID();
+    const first = row?.registration.workspace && row.duoState === "not-set-up"
+      ? { operationId, epoch: session.epoch, protectedRevision: universityRevision(ctx, session.profileId) } : undefined;
+    if (first === undefined ? row?.duoState !== "ready" : !duoStore(ctx, session.profileId).canEnrollFirst()) {
+      throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
+    }
+    const operation = DuoReenrolOperationSchema.parse({ schemaVersion: 1, kind: "duo-reenrol", operationId, profileId: session.profileId,
+      ...(first === undefined ? {} : { first }),
       createdAt: IsoInstantSchema.parse((ctx.input.clock ?? systemClock).now().toISOString()), draft: { accountId: randomUUID(), generation: 1, attempts: [] } });
     writeOperation(ctx, operation);
     return reenrolState(ctx, operation);
@@ -57,7 +80,7 @@ export function beginDuoReenrol(ctx: SessionContext, token: string): DuoReenrolS
 }
 
 export function readDuoReenrol(ctx: SessionContext, token: string, operationId: string): DuoReenrolState {
-  return withProfileLock(ctx.machineRoot, () => reenrolState(ctx, requireReenrol(ctx, token, operationId, true).operation));
+  return withProfileLock(ctx.machineRoot, () => reenrolState(ctx, requireReenrol(ctx, token, operationId, "inspect").operation));
 }
 
 export async function showDuoReenrolBrowser(ctx: SessionContext, token: string, operationId: string): Promise<DuoReenrolState> {
@@ -99,8 +122,8 @@ export async function cancelDuoReenrolAttempt(ctx: SessionContext, { token, oper
 }
 
 export async function cancelDuoReenrol(ctx: SessionContext, token: string, operationId: string): Promise<ActiveProfileSession> {
-  const { session } = requireReenrol(ctx, token, operationId, true);
-  await abandonDuoReenrol(ctx, operationId, () => requireReenrol(ctx, token, operationId, true).operation);
+  const { session } = requireReenrol(ctx, token, operationId, "cancel");
+  await abandonDuoReenrol(ctx, operationId, () => requireReenrol(ctx, token, operationId, "cancel").operation);
   return { state: "active", token, epoch: session.epoch, profileId: session.profileId };
 }
 
@@ -133,8 +156,7 @@ export async function commitDuoReenrol(ctx: SessionContext, token: string, opera
     catch (error) { ctx.commitHolds.delete(profileId); throw error; }
     try {
       writeOperation(ctx, { ...operation, commit: intent });
-      duoStore(ctx, profileId).commitReenrol(intent);
-      deleteOperation(ctx, operationId);
+      publishDuoCommit(ctx, operation, intent);
     } catch (error) { reconcileDuoReenrolCommit(ctx, { profileId, operationId, intent, failure: error }); }
     ctx.commitHolds.delete(profileId);
     return { state: "active", token, epoch: session.epoch, profileId };

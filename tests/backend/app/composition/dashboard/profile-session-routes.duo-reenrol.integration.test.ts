@@ -1,21 +1,27 @@
+import { composeDashboardApplication } from "../../../../support/helpers/backend/public-profile-shell.js";
 import assert from "node:assert/strict";
-import { existsSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import * as profileSession from "../../../../../src/backend/profiles/profile-session.js";
+import { createProfileRegistry } from "../../../../../src/backend/profiles/registry.js";
+import { RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityWriterBusyError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
+import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/protected-settings.js";
 import { DuoReenrolStateSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { publicProfileShellFixture as fixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
+import { runtimeLifetimeLock } from "../../../../support/helpers/backend/runtime-lifetime.js";
 
 const OPERATION = "00000000-0000-4000-8000-000000000010";
 const ATTEMPT = "00000000-0000-4000-8000-000000000011";
@@ -50,6 +56,47 @@ async function signedIn(base: string) {
   assert.ok(credential);
   return { post: ready.post, credential, state };
 }
+
+it("rediscovers cancellation after an Account edit and reload against the same dashboard", async () => {
+  const provider = syntheticOnboardingDuo();
+  const start = vi.spyOn(provider, "start");
+  const dashboard = await boot(provider);
+  try {
+    const first = createDashboardClient({ baseUrl: dashboard.base });
+    const account = createDashboardClient({ baseUrl: dashboard.base });
+    const active = await first.readProfileSession();
+    assert.ok(active.state === "active" && active.duoState === "not-set-up");
+    assert.deepEqual(await account.readProfileSession(), active);
+    const save = async (entries: { ucpathUserId?: { set: string }; ucpathPassword: { set: string } }) => {
+      const { protectedSettings } = await account.editableSettings();
+      assert.equal(protectedSettings.state, "available");
+      const result = await account.executeCommand({
+        commandId: randomUUID(), requestedAt: new Date().toISOString(), requestedBy: "local-operator", source: "settings-surface",
+        family: "settings", type: "apply-protected-settings", target: { expectedRevision: protectedSettings.readback.revision },
+        payload: { protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH, writeId: randomUUID(), entries },
+      });
+      assert.equal(result.state, "applied");
+    };
+    await save({ ucpathUserId: { set: "fixture" }, ucpathPassword: { set: "synthetic-initial" } });
+    const opened = await first.beginProfileDuoReenrol();
+    assert.equal(opened.methods.key.state, "idle");
+    await save({ ucpathPassword: { set: "synthetic-revised" } });
+    const reloaded = createDashboardClient({ baseUrl: dashboard.base });
+    const resumed = await reloaded.readProfileSession();
+    assert.ok(resumed.state === "active" && resumed.duoState === "not-set-up");
+    assert.deepEqual([resumed.profileId, resumed.epoch], [active.profileId, active.epoch]);
+    const before = dashboard.f.machine.machine.readProfileOperations();
+    const recovered = await reloaded.beginProfileDuoReenrol();
+    assert.deepEqual([recovered.operationId, recovered.cancelOnly, recovered.methods.key.state], [opened.operationId, true, "unavailable"]);
+    assert.deepEqual(dashboard.f.machine.machine.readProfileOperations(), before);
+    const cancelled = await reloaded.cancelProfileDuoReenrol({ operationId: recovered.operationId });
+    assert.deepEqual(cancelled, resumed);
+    assert.deepEqual(dashboard.f.machine.machine.readProfileOperations(), []);
+    assert.deepEqual((await reloaded.readProfileDuoKeys({ profileId: resumed.profileId, epoch: resumed.epoch })).keys, []);
+    assert.equal(start.mock.calls.length, 0);
+    assert.notEqual((await reloaded.beginProfileDuoReenrol()).operationId, recovered.operationId);
+  } finally { await dashboard.stop(); }
+});
 
 it("refuses every Duo re-enrolment route without the session credential or the mutation guard, then returns the session result", async () => {
   let generation = 0;
@@ -124,7 +171,7 @@ it("refuses every Duo re-enrolment route without the session credential or the m
   } finally { await started.stop(); }
 });
 
-it("closes an open Duo re-enrolment on logout and before a non-macOS account deletion refusal", async () => {
+it("closes an open Duo re-enrolment on cancellation and before a non-macOS account deletion refusal", async () => {
   const started = await boot();
   try {
     const { post, credential, state } = await signedIn(started.base);
@@ -132,10 +179,10 @@ it("closes an open Duo re-enrolment on logout and before a non-macOS account del
     assert.equal((await post("/api/v1/profile/duo/reenrol/start", { operationId: opened.operationId, method: "key" }, credential)).status, 200);
     const operation = join(started.f.machine.stateRoot, "machine", "operations", `${opened.operationId}.json`);
     assert.equal(existsSync(operation), true);
-    const loggedOut = PublicProfileStateSchema.parse(await (await post("/api/v1/profile/logout", {}, credential)).json());
-    assert.deepEqual(loggedOut, { state: "signed-out", signUpRequired: false });
+    const cancelled = await post("/api/v1/profile/duo/reenrol/cancel", { operationId: opened.operationId }, credential);
+    assert.equal(cancelled.status, 200);
     assert.equal(existsSync(operation), false);
-    const login = await post("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
+    const login = await fetch(`${started.base}/api/v1/profile/state`);
     const again = PublicProfileStateSchema.parse(await login.json());
     assert.equal(again.state, "active");
     if (again.state !== "active") throw new Error("sign-in after logout required");
@@ -154,35 +201,107 @@ it("closes an open Duo re-enrolment on logout and before a non-macOS account del
   } finally { await started.stop(); }
 });
 
-it("leaves the session signed in when closing a re-enrolment for logout cannot prove the browser shut", async () => {
-  let uncertain = false;
-  const synthetic = syntheticOnboardingDuo();
-  const started = await boot({ ...synthetic, async closeBrowser(...args) {
-    return uncertain ? { state: "uncertain" } : synthetic.closeBrowser(...args);
-  } });
+function erasureRecords(root: string) {
+  const journal = join(root, ".tracker", "control", "account-deletion.json");
+  return [journal, `${journal}.publication.stage`, `${journal}.account-deletion.tmp`]
+    .filter(path => lstatSync(path, { throwIfNoEntry: false }) !== undefined);
+}
+
+async function releaseHeld(started: Awaited<ReturnType<typeof boot>>) {
+  try { await started.runtime.stop(); } catch (error) { void error; }
+  try { started.f.machine.release(); } catch (error) { void error; }
+  rmSync(started.f.root, { recursive: true, force: true });
+}
+
+async function assertColdStart(started: Awaited<ReturnType<typeof boot>>, profileId: string) {
+  const { root } = started.f, before = started.f.machine.readProfileRegistry();
+  await started.runtime.stop();
+  await started.f.lifetime.close();
+  const lifetime = await runtimeLifetimeLock();
+  const machine = RuntimeAdmission.issue.acquireDashboard(root, "exclusive", lifetime);
   try {
-    const { post, credential } = await signedIn(started.base);
+    assert.deepEqual(machine.readProfileRegistry(), before);
+    const runtime = await composeDashboardApplication({ lifetimeLock: lifetime, admission: machine, isolation: rebuildRuntimeIsolation, repoRoot: root,
+      backendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+    try {
+      const response = await fetch(`http://127.0.0.1:${String(runtime.port)}/api/v1/profile/state`);
+      assert.equal(response.status, 200);
+      const cold = PublicProfileStateSchema.parse(await response.json());
+      assert.ok(cold.state === "active");
+      assert.equal(cold.profileId, profileId);
+      assert.deepEqual(machine.machine.readProfileOperations(), []);
+      assert.deepEqual(erasureRecords(root), []);
+    } finally { await runtime.stop(); }
+  } finally {
+    machine.release();
+    await lifetime.close();
+  }
+}
+
+it("keeps the workspace open when closing a re-enrolment for erasure cannot prove the browser shut", async () => {
+  let uncertain = false, generation = 0;
+  const synthetic = syntheticOnboardingDuo();
+  const started = await boot({ ...synthetic,
+    browserState() { return { state: "closed", generation }; },
+    async recoverBrowser() { uncertain = false; generation += 1; },
+    async closeBrowser(...args) { return uncertain ? { state: "uncertain" } : synthetic.closeBrowser(...args); },
+  });
+  try {
+    const { post, credential, state } = await signedIn(started.base);
     const opened = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/begin", {}, credential)).json());
     assert.equal((await post("/api/v1/profile/duo/reenrol/browser", { operationId: opened.operationId }, credential)).status, 200);
+    const operation = join(started.f.machine.stateRoot, "machine", "operations", `${opened.operationId}.json`);
+    const held = readFileSync(operation), registry = started.f.machine.readProfileRegistry();
+    const assertUntouched = () => {
+      assert.deepEqual(erasureRecords(started.f.root), []);
+      assert.deepEqual(readFileSync(operation), held);
+      assert.deepEqual(started.f.machine.readProfileRegistry(), registry);
+    };
     uncertain = true;
-    const logout = await post("/api/v1/profile/logout", {}, credential);
-    assert.deepEqual([logout.status, await logout.json()], [409, { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" }]);
-    const still = PublicProfileStateSchema.parse(await (await fetch(`${started.base}/api/v1/profile/state`, { headers: { "x-relay-session": credential } })).json());
-    assert.equal(still.state, "active");
-    const deleting = await post("/api/v1/profile/delete-account", { confirmed: true, expectedProfileId: still.state === "active" ? still.profileId : opened.profileId,
-      expectedEpoch: still.state === "active" ? still.epoch : 1 }, credential);
-    assert.deepEqual([deleting.status, await deleting.json()], [409, { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" }]);
-    const kept = PublicProfileStateSchema.parse(await (await fetch(`${started.base}/api/v1/profile/state`, { headers: { "x-relay-session": credential } })).json());
-    assert.equal(kept.state, "active");
-  } finally {
-    try { await started.runtime.stop(); } catch (error) { void error; }
-    try { started.f.machine.release(); } catch (error) { void error; }
-    rmSync(started.f.root, { recursive: true, force: true });
-  }
+    const confirmation = { confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch };
+    for (const request of ["first", "repeat"]) {
+      const refused = await post("/api/v1/profile/delete-account", confirmation, credential);
+      assert.deepEqual([refused.status, await refused.json()], [409, { state: "refused", code: "BROWSER_CLOSURE_UNPROVED" }], request);
+      assertUntouched();
+      const kept = PublicProfileStateSchema.parse(await (await fetch(`${started.base}/api/v1/profile/state`, { headers: { "x-relay-session": credential } })).json());
+      assert.ok(kept.state === "active");
+      assert.deepEqual([kept.profileId, kept.epoch], [state.profileId, state.epoch]);
+    }
+    const reopened = await post("/api/v1/profile/duo/reenrol/reopen", { operationId: opened.operationId, generation: 0 }, credential);
+    assert.equal(reopened.status, 200);
+    const cancelled = await post("/api/v1/profile/duo/reenrol/cancel", { operationId: opened.operationId }, credential);
+    assert.equal(cancelled.status, 200);
+    assert.deepEqual(started.f.machine.readProfileRegistry(), registry);
+    assert.deepEqual(erasureRecords(started.f.root), []);
+    await assertColdStart(started, state.profileId);
+  } finally { await releaseHeld(started); }
+});
+
+it("publishes no erase intent when the confirmed session changes while the re-enrolment browser closes", async () => {
+  const synthetic = syntheticOnboardingDuo();
+  let changeSession = () => {};
+  const started = await boot({ ...synthetic, async closeBrowser(...args) {
+    changeSession();
+    return synthetic.closeBrowser(...args);
+  } });
+  try {
+    const { post, credential, state } = await signedIn(started.base);
+    const opened = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/begin", {}, credential)).json());
+    assert.equal((await post("/api/v1/profile/duo/reenrol/browser", { operationId: opened.operationId }, credential)).status, 200);
+    changeSession = () => {
+      changeSession = () => {};
+      createProfileRegistry(started.f.machine).advanceSession(state.profileId);
+    };
+    const refused = await post("/api/v1/profile/delete-account", { confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch }, credential);
+    assert.deepEqual([refused.status, await refused.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
+    const { activeProfileId, sessionGeneration } = started.f.machine.readProfileRegistry();
+    assert.deepEqual([activeProfileId, sessionGeneration], [state.profileId, state.epoch + 1]);
+    assert.deepEqual(erasureRecords(started.f.root), []);
+  } finally { await releaseHeld(started); }
 });
 
 it("serves a writer-lock commit refusal as the typed busy wait without a fault, while an unexpected failure still records one", async () => {
-  using sessions = vi.spyOn(profileSession, "createProfileSession");
+  using sessions = vi.spyOn(profileSession, "createProfileSessionPorts");
   let database: AuthorityDatabase | undefined;
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {

@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
-import fs, { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
@@ -25,9 +28,79 @@ import { ATOMIC_WRITE_COMMIT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING, CONFIG_SNA
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { BOUND_FIXTURE_SIGN_IN, boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
 
 const clock = manualClock(new Date(NOW));
 const OPEN = { busyTimeoutMs: 250, migrationOwner: "startup-damage-fixture" };
+
+async function interruptedWorkspacePublication() {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "relay-workspace-restart-")));
+  onTestFinished(() => rmSync(workspace, { recursive: true }));
+  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(workspace, name));
+  const lifetime = await runtimeLifetimeLock(), machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+  mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
+  const runtime = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock });
+  const intentPath = join(workspace, ".tracker", "control", "profile-publication.json");
+  const rename = fs.renameSync, interrupted = new Error("fixture stopped before workspace operation deletion");
+  const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, destination) => {
+    if (String(destination) === intentPath && readFileSync(source, "utf8").includes('"kind":"delete"')) throw interrupted;
+    rename(source, destination);
+  });
+  syncBuiltinESMExports();
+  try {
+    try {
+      expect(() => runtime.storage.session.openInstallationPerson({ at: NOW, createWorkspace: true })).toThrow(interrupted.message);
+    } finally { fault.mockRestore(); syncBuiltinESMExports(); }
+    const registry = machine.readProfileRegistry(), [row] = registry.profiles, operations = machine.machine.readProfileOperations();
+    if (row === undefined) throw new Error("fixture workspace publication missing");
+    expect(registry.activeProfileId).toBeNull();
+    expect(row).toMatchObject({ registration: { workspace: true }, duoState: "not-set-up", lifecycle: "ready" });
+    expect(operations).toMatchObject([{ kind: "sign-up", workspace: true, phase: "publishing", profileId: row.profileId, operationId: row.registration.operationId }]);
+    expect(existsSync(intentPath)).toBe(false);
+    return { workspace, registry, row, stateRoot: machine.stateRoot, intentPath };
+  } finally {
+    await runtime.logout.close(); machine.release(); await lifetime.close();
+  }
+}
+
+it("settles a published blank workspace during cold startup before settings admission", async () => {
+  const fixture = await interruptedWorkspacePublication(), lifetime = await runtimeLifetimeLock();
+  const closed = vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
+  try { await initializeRegisteredPersonStores(fixture.workspace, lifetime, { primaryDisplay: null }, clock); }
+  finally { closed.mockRestore(); }
+  expect(startupStandingForProfile(lifetime, fixture.row.profileId)).toEqual({ standing: "open" });
+  const machine = acquireEntrypointAdmission(fixture.workspace, "exclusive", lifetime);
+  const runtime = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock });
+  try {
+    expect(machine.machine.readProfileOperations()).toEqual([]);
+    expect(machine.readProfileRegistry()).toEqual(fixture.registry);
+    expect(existsSync(fixture.intentPath)).toBe(false);
+    expect(runtime.storage.session.openInstallationPerson({ at: NOW })).toMatchObject({ state: "active", profileId: fixture.row.profileId });
+  } finally { await runtime.logout.close(); machine.release(); await lifetime.close(); }
+});
+
+it("preserves a published workspace operation when its protected credential file is missing at cold startup", async () => {
+  const fixture = await interruptedWorkspacePublication(), lifetime = await runtimeLifetimeLock();
+  const protectedPath = join(fixture.stateRoot, "profiles", fixture.row.profileId, "credentials", "protected.json");
+  const machineRoot = join(fixture.stateRoot, "machine");
+  const operationsPath = join(machineRoot, "operations");
+  const registryPath = join(machineRoot, "profiles.json");
+  const witnessPath = join(fixture.workspace, ".tracker", "control", "profile-registry.json");
+  const readOperations = () => readdirSync(operationsPath).sort().map(name => ({ name, bytes: readFileSync(join(operationsPath, name)) }));
+  try {
+    const operations = readOperations(), registry = readFileSync(registryPath), witness = readFileSync(witnessPath);
+    rmSync(protectedPath);
+    await expect(initializeRegisteredPersonStores(fixture.workspace, lifetime, { primaryDisplay: null }, clock)).rejects.toMatchObject({
+      code: "STORAGE_AUTOMATIC_REPAIR_REFUSED", cause: { code: "CREDENTIAL_UNAVAILABLE" },
+    });
+    lifetime.assertHeld();
+    expect(readOperations()).toEqual(operations);
+    expect(readFileSync(registryPath)).toEqual(registry);
+    expect(readFileSync(witnessPath)).toEqual(witness);
+    expect(existsSync(fixture.intentPath)).toBe(false);
+    expect(existsSync(protectedPath)).toBe(false);
+  } finally { await lifetime.close(); }
+});
 
 async function backup(fixture: Awaited<ReturnType<typeof createBoundProfileFixture>>, db: AuthorityDatabase) {
   const directory = join(fixture.stateRoot, "backups", "authority");

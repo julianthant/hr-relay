@@ -40,16 +40,18 @@ export interface DashboardClient extends DashboardQueries, DashboardCommands, Pr
   ): DashboardDaySubscription;
 }
 
-export function createDashboardClient(input: Readonly<{
+type DashboardClientInput = Readonly<{
   baseUrl: string;
   fetchImpl?: FetchLike;
   surface?: () => string;
   runId?: () => DashboardErrorReport["runId"];
   prestartDay?: () => string | undefined;
-}>): DashboardClient {
-  const { surface } = input;
+}>;
+
+export function createDashboardClient(input: DashboardClientInput): DashboardClient {
   const origin = new URL(input.baseUrl).origin;
   const session = new ProfileSession(typeof window !== "undefined" && window.location?.origin === origin ? window : undefined);
+  const { surface } = input;
   const reportFailure = surface === undefined ? undefined
     : createFailureReporter(session, surface, report => client.reportError(report));
   const transportInput = { ...input, profileHeaders: (path: string) => session.headers(path), captureProfileSessionStale: () => session.captureStale(),

@@ -202,5 +202,23 @@
     "title": "red-on-base workflow proof > runs the red-on-base proof only on fast task pushes on Ubuntu",
     "line": "expect(expression(condition, {}, taskPush, kind)).toBe(false);",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
+  },
+  {
+    "path": "tests/scripts/bench/speed-profile-store.test.ts",
+    "title": "isolates each log push and preserves target history for %s",
+    "line": "expect(store.signin?.email).toBe(directory);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3381#issuecomment-7903615105"
+  },
+  {
+    "path": "tests/scripts/release/production-smoke.test.ts",
+    "title": "production dashboard smoke > refuses blocked lookup test data before startup or the checkout browser probe",
+    "line": "expect(input.waitForSignedOut).not.toHaveBeenCalled();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3381#issuecomment-7903615105"
+  },
+  {
+    "path": "tests/scripts/release/production-smoke.test.ts",
+    "title": "production dashboard smoke > passes when the release checkout's own install probes the owned dashboard",
+    "line": "expect(input.assertListener).toHaveBeenCalledExactlyOnceWith(\"4321\");",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3381#issuecomment-7903615688"
   }
 ]

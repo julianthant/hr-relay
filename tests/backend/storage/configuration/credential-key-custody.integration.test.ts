@@ -174,6 +174,9 @@ it("converts a complete supported inline-key predecessor only through stopped co
   const entry = new FakeKeyringEntry("Relay", f.nativeKeyAccount), key = entry.getPassword(); assert.ok(key !== null);
   try {
     writeStoppedProfileControlPredecessor(f, 1); entry.deletePassword();
+    const witness = `stopped-store-${f.profileId}`, control = join(f.workspace, ".tracker", "control");
+    const witnessBefore = snapshot([join(f.machineRoot, `${witness}.json`), join(control, `${witness}.pin`), join(control, `${witness}.enrolled`)]);
+    assert.ok(witnessBefore.every(file => file.bytes === undefined));
     const before = snapshot([f.keyPath, f.protectedPath, f.registryPath, f.verifierPath, f.databasePath]);
     const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
@@ -182,7 +185,13 @@ it("converts a complete supported inline-key predecessor only through stopped co
       const report = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts: { primaryDisplay: null } },
         { clock: systemClock, composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
       assert.equal(report.state, "upgraded"); assert.equal(report.runtimeAccess, "onboarding-incomplete");
-      const child = maintenance.stopped.forStoppedIncompleteProfileInventory(f.profileId);
+      assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
+      unchanged(witnessBefore);
+    } finally { maintenance.release(); }
+    const converted = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime, { convertPredecessor: true });
+    try {
+      assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 11 });
+      const child = converted.stopped.forStoppedIncompleteProfileInventory(f.profileId);
       try {
         const current = captureStoppedIncompleteCredentials(child), document = authenticateDocument(current.record.value);
         assert.equal(document.record.entries.ucpathUserId?.value, historicalIncompleteProfileFields.email);
@@ -192,7 +201,7 @@ it("converts a complete supported inline-key predecessor only through stopped co
         assert.equal(readFileSync(f.keyPath).includes(key), false);
         assert.throws(() => child.checks.assertCredentialRead(), /profile-control-upgrade-credential-read-refused/u);
       } finally { child.release(); }
-    } finally { maintenance.release(); }
+    } finally { converted.release(); }
   } finally { await f.close(); }
 });
 

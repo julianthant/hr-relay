@@ -6,7 +6,10 @@ import { it, vi } from "vitest";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { useEditableSettings } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
 import { ProtectedPencilRow } from "../../../../src/dashboard/surfaces/settings/providers/protected-pencil-row.js";
-import { SettingsRefreshMark } from "../../../../src/dashboard/surfaces/settings/settings.js";
+import { FirstScreenRevealedContext } from "../../../../src/dashboard/app/startup/first-screen.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import { settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
+import { SettingsPage, SettingsRefreshMark } from "../../../../src/dashboard/surfaces/settings/settings.js";
 import { DOCUMENT, authorities, host, mountReopenable, mountSettingsPage, mountSurface, overlayButton } from "./settings.editor-harness.js";
 
 it("publishes a failed refresh while retaining the verified document and unsaved draft", async () => {
@@ -67,13 +70,13 @@ it("keeps an explicit username Save visible and unsent until the held re-read la
     executeCommand: (request: unknown) => { writes.push(request); return Promise.reject(new Error("held")); } } as unknown as DashboardClient;
   function PencilProbe() {
     const editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) });
-    return createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "Username", thing: "UCPath username", description: "Login name." });
+    return createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "UCSD username", description: "Login name." });
   }
   const render = mountReopenable(client, () => createElement(PencilProbe));
   await render(true); await render(false); await render(true);
   await vi.waitFor(() => { assert.equal(calls, 2); });
   assert.ok(host);
-  await act(async () => (host?.querySelector('button[aria-label="Edit UCPath username"]') as HTMLButtonElement | null)?.click());
+  await act(async () => (host?.querySelector('button[aria-label="Edit UCSD username"]') as HTMLButtonElement | null)?.click());
   const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
   assert.ok(input);
   await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
@@ -103,15 +106,15 @@ it("keeps a refused username off the closed row and unsent when the Password edi
   function TwoRows() {
     const editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64) });
     return createElement("div", null,
-      createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "Username", thing: "UCPath username", description: "Login name." }),
-      createElement(ProtectedPencilRow, { editor, name: "ucpathPassword", label: "Password", thing: "UCPath password", description: "Secret." }));
+      createElement(ProtectedPencilRow, { editor, name: "ucpathUserId", label: "UCSD username", description: "Login name." }),
+      createElement(ProtectedPencilRow, { editor, name: "ucpathPassword", label: "UCSD password", description: "Secret." }));
   }
   const render = mountReopenable(client, () => createElement(TwoRows));
   await render(true);
   const row = () => host?.querySelector('[data-settings-path="protected.ucpathUserId"]')?.textContent ?? "";
   const pencil = (label: string) => host?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-  await vi.waitFor(() => { assert.ok(pencil("Edit UCPath username")); });
-  await act(async () => pencil("Edit UCPath username")?.click());
+  await vi.waitFor(() => { assert.ok(pencil("Edit UCSD username")); });
+  await act(async () => pencil("Edit UCSD username")?.click());
   const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
   assert.ok(input);
   await act(async () => { // eslint-disable-next-line @typescript-eslint/unbound-method -- Reflect.apply calls the native value setter with the input as receiver.
@@ -121,7 +124,7 @@ it("keeps a refused username off the closed row and unsent when the Password edi
   await act(async () => overlayButton("Save").click());
   await vi.waitFor(() => { assert.equal(writes.length, 1); });
   await vi.waitFor(() => { assert.match(row(), new RegExp(String(stored))); });
-  await act(async () => pencil("Edit UCPath password")?.click());
+  await act(async () => pencil("Edit UCSD password")?.click());
   await act(async () => overlayButton("Cancel").click());
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 2000)); });
   assert.equal(writes.length, 1, "canceling Password sends no command");
@@ -163,4 +166,140 @@ it("marks a reload of the kept document with a named spinner after the wait, and
   assert.doesNotMatch(host.textContent ?? "", /Updating/u);
   await act(async () => { land(); await second; });
   assert.ok(spinner() === undefined);
+});
+
+it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo after a failed read with %s fields", async credentials => {
+  const story = settingsStoryServer({ credentials });
+  const retry = Promise.withResolvers<Response>();
+  const begin = vi.fn(async () => undefined);
+  let reads = 0;
+  const client = createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: async (url) => {
+    assert.equal(new URL(url).pathname, "/api/v1/settings/editable");
+    if (++reads === 1) throw new TypeError("synthetic settings read failure");
+    return retry.promise;
+  } });
+  const dom = await mountSettingsPage(client, "account", {
+    accountPage: { values: {}, duoNotSetUp: true, onDuoSetup: begin, details: async () => { throw new Error("unexpected change"); } },
+  });
+  const duo = () => dom.querySelector('[data-settings-path="security.duo"]');
+  const setup = () => duo()?.querySelector("button");
+  const missing = /Save your UCSD username and password first\./u;
+  assert.match(dom.textContent ?? "", /Credentials unavailable/u);
+  assert.doesNotMatch(duo()?.textContent ?? "", missing);
+  assert.equal(setup()?.disabled, true);
+  await act(async () => overlayButton("Retry").click());
+  assert.equal(reads, 2);
+  assert.doesNotMatch(duo()?.textContent ?? "", missing);
+  assert.equal(setup()?.disabled, true);
+  await act(async () => setup()?.click());
+  assert.equal(begin.mock.calls.length, 0);
+  const fresh = await story.fetchImpl("http://relay.story.test/api/v1/settings/editable");
+  await act(async () => retry.resolve(fresh));
+  assert.equal(setup()?.disabled, credentials === "empty");
+  assert.equal(missing.test(duo()?.textContent ?? ""), credentials === "empty");
+});
+
+it("withdraws the missing-fields instruction while refreshing and after an unavailable protected read", async () => {
+  const empty = settingsStoryServer({ credentials: "empty" });
+  const unknown = settingsStoryServer({ credentials: "unavailable" });
+  const refreshing = Promise.withResolvers<Response>();
+  let reads = 0;
+  const client = createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: (url, init) =>
+    ++reads === 1 ? empty.fetchImpl(url, init) : refreshing.promise,
+  });
+  const render = mountReopenable(client, () => createElement(SettingsPage, {
+    navigation: { section: "account", onClose: () => undefined, onSection: () => undefined },
+    profile: { actorId: "local-operator", profileName: "", descriptorFingerprint: "d".repeat(64),
+      accountPage: { values: {}, duoNotSetUp: true, onDuoSetup: async () => { throw new Error("unexpected setup"); },
+        details: async () => { throw new Error("unexpected change"); } } },
+  }));
+  const duo = () => host?.querySelector('[data-settings-path="security.duo"]');
+  const missing = /Save your UCSD username and password first\./u;
+  await render(true);
+  assert.match(duo()?.textContent ?? "", missing);
+  await render(false);
+  await render(true);
+  assert.equal(reads, 2);
+  assert.ok(host?.querySelector('[data-settings-stale]'));
+  assert.doesNotMatch(duo()?.textContent ?? "", missing);
+  assert.equal(duo()?.querySelector("button")?.disabled, true);
+  const fresh = await unknown.fetchImpl("http://relay.story.test/api/v1/settings/editable");
+  await act(async () => refreshing.resolve(fresh));
+  assert.match(host?.textContent ?? "", /Credentials unavailable/u);
+  assert.doesNotMatch(duo()?.textContent ?? "", missing);
+  assert.equal(duo()?.querySelector("button")?.disabled, true);
+});
+
+it.each(["empty", "saved"] as const)("focuses the sample Duo link after reveal and follows keyboard visits with %s UCSD fields", async credentials => {
+  const story = settingsStoryServer({ credentials });
+  const onSection = vi.fn(), begin = vi.fn(async () => undefined);
+  const duoKeys = {
+    read: async () => ({ revision: 1, keys: [{ id: "a".repeat(64), shortId: "aB12cd34", name: "Sample key", addedAt: "2026-11-01T10:00:00.000Z" }] }),
+    change: async () => { throw new Error("unexpected key change"); },
+  };
+  let revealed = false, missing = true;
+  const render = mountReopenable(story.client, () => createElement(FirstScreenRevealedContext, { value: revealed },
+    createElement(DashboardAccessContext, { value: "sample" }, createElement(SettingsPage, {
+      navigation: { section: "account", searchTarget: "security.duo", onClose: () => undefined, onSection },
+      profile: { actorId: "local-operator", profileName: "", descriptorFingerprint: "d".repeat(64),
+        accountPage: { values: {}, duoNotSetUp: missing, duoKeys,
+          onDuoSetup: begin, details: async () => { throw new Error("unexpected change"); } } },
+    }))));
+  const row = () => host?.querySelector<HTMLElement>('[data-settings-path="security.duo"]');
+  const rect = new DOMRect(0, 0, 10, 10);
+  const layout = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue(Object.assign([rect], { item: (index: number) => index === 0 ? rect : null }));
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+  const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  try {
+    await render(true);
+    await frame();
+    assert.ok(row());
+    assert.equal(document.activeElement !== row(), true);
+    revealed = true;
+    await render(true);
+    await frame();
+    assert.equal(document.activeElement === row(), true);
+    assert.equal(row()?.getAttribute("role"), "group");
+    assert.equal(row()?.getAttribute("aria-label"), "Duo security key");
+    const setup = row()?.querySelector("button");
+    assert.equal(setup?.textContent, "Set up Duo");
+    assert.equal(setup?.disabled, true);
+    setup?.click();
+    assert.equal(begin.mock.calls.length, 0);
+    const search = host?.querySelector<HTMLInputElement>('input[aria-label="Search settings"]');
+    assert.ok(search);
+    await act(async () => {
+      search.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Duo security key");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.ok(host?.querySelector('a[href="?settings=account&settingsTarget=security.duo"]'));
+    await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    assert.deepEqual(onSection.mock.calls, [["account", "security.duo"]]);
+    await frame();
+    assert.equal(document.activeElement === row(), true);
+    const previous = row();
+    missing = false;
+    await render(true);
+    await frame();
+    assert.equal(row() !== previous, true);
+    for (const label of ["Rename Sample key", "Remove Sample key", "Set up again"]) {
+      assert.equal(host?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.disabled, true);
+    }
+    assert.equal(document.activeElement === row(), true);
+    search.focus();
+    missing = true;
+    await render(true);
+    await frame();
+    assert.equal(document.activeElement === search, true);
+    assert.equal(story.commands.length, 0);
+  } finally {
+    layout.mockRestore();
+    if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
 });

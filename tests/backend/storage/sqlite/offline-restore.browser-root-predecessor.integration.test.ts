@@ -1,7 +1,10 @@
+import { stoppedLoginStore } from "../../../support/fixtures/storage/stopped-login.js";
+import { readAuthorityRestoreJournal } from "../../../../src/backend/storage/admission/installation-recovery.js";
 import assert from "node:assert/strict";
+import { z } from "zod";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { it, vi } from "vitest";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
@@ -74,5 +77,58 @@ for (const mutation of ["membership", "source", "stage", "suspect", "credential"
       assert.deepEqual(readFileSync(f.journalPath), journal);
       assert.deepEqual(readFileSync(f.f.path), authority); assert.deepEqual(readFileSync(f.input.stagedPath), stage); assert.deepEqual(readFileSync(f.input.suspectPath), suspect);
     } finally { native.mockRestore(); }
+  } finally { await f.close(); }
+});
+
+it.each(["staged", "renamed", "invalidating", "published"] as const)("cold-resumes marker 10 restore at %s before retiring login", async phase => {
+  const f = await capturePredecessorRestoreFixture(phase !== "staged");
+  try {
+    const journal = readAuthorityRestoreJournal(f.f.workspace);
+    assert.ok(journal);
+    const paths = stoppedLoginStore(journal.source.stateRoot, f.f.workspace);
+    const originalManifest = readFileSync(journal.restore.manifestPath);
+    const priorDocument = z.looseObject({ revision: z.number(), sessionGeneration: z.number() }).parse(JSON.parse(readFileSync(paths.registry, "utf8")));
+    const continuity = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(paths.witness, "utf8")));
+    const document = { ...priorDocument, revision: priorDocument.revision + 1, sessionGeneration: priorDocument.sessionGeneration + 1 };
+    const restore = { ...journal.restore, profile: { ...journal.restore.profile, continuity } };
+    writeFileSync(f.journalPath, canonicalJsonStringify({ ...journal, restore,
+      ...(["invalidating", "published"].includes(phase) ? { invalidation: { priorDocument, document, continuity } } : {}) }));
+    if (phase === "published") writeFileSync(paths.registry, canonicalJsonStringify(document));
+    if (phase === "published" || phase === "invalidating") assert.throws(() => readAuthorityRestoreJournal(f.f.workspace), /profile-restore-journal-invalid/u);
+    f.acquire();
+    assert.equal((await f.resume()).state, "settled");
+    f.release();
+    assert.deepEqual(JSON.parse(readFileSync(paths.registry, "utf8")), document);
+    assert.equal(existsSync(f.journalPath), false);
+    assert.ok(existsSync(join(paths.machine, "profile-pepper")));
+    assert.deepEqual(JSON.parse(readFileSync(paths.marker, "utf8")), { schemaVersion: 10 });
+    assert.deepEqual(withReadonlyAuthoritySnapshot(f.f.path, readRestoreWriteFences), f.fences);
+    const start = async () => {
+      const machine = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.f.workspace, f.lifetime, { convertPredecessor: true });
+      machine.release();
+    };
+    await start();
+    const once = readFileSync(paths.registry);
+    assert.deepEqual(JSON.parse(once.toString()), { ...paths.current, revision: document.revision, sessionGeneration: document.sessionGeneration });
+    assert.deepEqual(JSON.parse(readFileSync(paths.marker, "utf8")), { schemaVersion: 11 });
+    assert.deepEqual(readFileSync(journal.restore.manifestPath), originalManifest);
+    await start();
+    assert.deepEqual(readFileSync(paths.registry), once);
+    assert.equal(readdirSync(dirname(journal.restore.manifestPath)).filter(name => name.endsWith(".manifest.json")).length, 2);
+    assert.deepEqual(withReadonlyAuthoritySnapshot(f.f.path, readRestoreWriteFences), f.fences);
+  } finally { await f.close(); }
+});
+
+it("refuses a foreign marker 10 restore continuity before replacing staged authority", async () => {
+  const f = await capturePredecessorRestoreFixture(false);
+  try {
+    const journal = readAuthorityRestoreJournal(f.f.workspace);
+    assert.ok(journal);
+    const paths = stoppedLoginStore(journal.source.stateRoot, f.f.workspace);
+    const before = storageTree(f.f.workspace);
+    assert.throws(() => f.acquire(), /profile-restore-control-changed/u);
+    assert.deepEqual(storageTree(f.f.workspace), before);
+    assert.deepEqual(readFileSync(f.journalPath), f.originalJournal);
+    assert.equal(existsSync(paths.intent), false);
   } finally { await f.close(); }
 });

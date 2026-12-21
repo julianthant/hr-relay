@@ -27,7 +27,7 @@ interface ComputedReaderInput {
   readonly accessKind: "unresolved" | "bulk";
   readonly occurrenceCount: number;
   readonly expressionFingerprint: string;
-  readonly classification: "target-accessor" | "target-bootstrap" | "test-only";
+  readonly classification: "target-accessor" | "target-bootstrap" | "release-tooling" | "test-only";
   readonly targets:
     | { readonly kind: "closed-process-mechanics"; readonly exact: readonly (typeof WORKER_PROCESS_MECHANIC_KEYS)[number][] }
     | {
@@ -67,4 +67,5 @@ export const COMPUTED_ENVIRONMENT_READERS = deepFreeze(ComputedEnvironmentReader
   computedReader({ path: "scripts/dev/dashboard.ts", enclosingSymbol: "runDevDashboard", accessKind: "bulk", occurrenceCount: 1, expressionFingerprint: "e4db44daa6ead5a1e592c02fa32cfe50b23a07fb388949c32664a0ea298f82ea", classification: "target-bootstrap", targets: { kind: "bulk-pass-through", boundary: "dashboard-child-processes", reason: "the dashboard launcher forwards its inherited environment plus one owned nonce to the two same-runtime child processes" } }),
   computedReader({ path: "vite.dashboard.config.ts", enclosingSymbol: "<module>", accessKind: "unresolved", occurrenceCount: 1, expressionFingerprint: "5c77e74cb49d532097f685ae27e9a8029afb783349dbaff9f709b90a7cece316", classification: "target-bootstrap", targets: { kind: "closed-targets", exact: ["HRAUTO_DASHBOARD_LAUNCH_NONCE"], families: [] } }),
   computedReader({ path: "scripts/test/pc.ts", enclosingSymbol: "<module>", accessKind: "bulk", occurrenceCount: 1, expressionFingerprint: "e4db44daa6ead5a1e592c02fa32cfe50b23a07fb388949c32664a0ea298f82ea", classification: "test-only", targets: { kind: "bulk-pass-through", boundary: "test-command-child", reason: "the full-suite runner passes the inherited environment to its install, build and Vitest children" } }),
+  computedReader({ path: "scripts/release/tooling-tree.ts", enclosingSymbol: "assertGitEnvironment", accessKind: "bulk", occurrenceCount: 1, expressionFingerprint: "e4db44daa6ead5a1e592c02fa32cfe50b23a07fb388949c32664a0ea298f82ea", classification: "release-tooling", targets: { kind: "bulk-pass-through", boundary: "secure-local-environment-admission", reason: "release tooling reads only inherited key names, refuses every GIT_ key, and passes the admitted environment unchanged to the Git children that verify the tooling and production checkouts" } }),
 ]));

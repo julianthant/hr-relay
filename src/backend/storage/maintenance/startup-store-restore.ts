@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -24,12 +24,14 @@ export async function resumePendingAutomaticRestore(dependencies: StartupPersonS
   const { profileBrowserClosure } = dependencies;
   lifetime.assertExclusiveWorkspaceTarget(workspace);
   const path = join(workspace, ".tracker", "control", "journal.json");
-  if (existsSync(path)) assertMaintenanceCustodyAvailable("restore");
-  const pending = readAuthorityRestoreJournal(workspace);
-  if (pending === undefined) return;
+  if (!lstatSync(path, { throwIfNoEntry: false })) return;
+  assertMaintenanceCustodyAvailable("restore");
   const operation = lifetime.beginOfflineMaintenance(workspace);
   let admission: RuntimeAdmission | undefined;
   try {
+    lifetime.assertOfflineMaintenance(operation, workspace);
+    const pending = readAuthorityRestoreJournal(workspace, "stopped");
+    if (!pending) throw new Error("restore-recovery-journal-missing");
     admission = acquireRecoveryRuntimeRestore(workspace, lifetime, pending.restore.operationId, operation).admission;
     await resumeAutomaticAuthorityRestore({ browserClosure: profileBrowserClosure, admission, operationId: pending.restore.operationId,
       processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot), restoreAdmission: operation });
@@ -79,4 +81,9 @@ export async function restoreNewestPersonBackup(dependencies: StartupPersonStore
     processLockRoot: join(context.workspace, rebuildRuntimeIsolation.processLockRoot) },
     rebuildStagedProjections(admission.stateRoot, "startup", clock, admission), clock, undefined, credentials);
   return service.restoreNewest(operation);
+}
+
+export function repairBeforeStartupConversion({ dependencies, clock }: StartupContext) {
+  return (admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) =>
+    restoreNewestPersonBackup(dependencies, admission, operation, clock);
 }

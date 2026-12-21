@@ -1,3 +1,4 @@
+import { stoppedLoginFiles } from "../../../support/fixtures/storage/stopped-login.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -7,6 +8,7 @@ import { z } from "zod";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import * as processClosure from "../../../../src/backend/storage/maintenance/process-closure.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { ProfileRegistryDocumentSchema } from "../../../../src/models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -17,7 +19,6 @@ const TOUCH_RECEIPT = { receiptDigest: "c".repeat(64), softwareInterceptionDisab
 
 type Paths = { registry: string; control: string; marker: string; intent: string; operations: string };
 
-/** Rewrites the registry and every operation file, then the witness that binds them, so only the stored formats can refuse. */
 function writeStore(paths: Paths, document: unknown, operations: readonly { operationId: string }[]): void {
   writeFileSync(paths.registry, JSON.stringify(document));
   mkdirSync(paths.operations, { recursive: true, mode: 0o700 });
@@ -28,8 +29,9 @@ function writeStore(paths: Paths, document: unknown, operations: readonly { oper
   writeFileSync(paths.control, JSON.stringify({ ...witness, digest: sha256(document), operations: inventory }));
 }
 
-/** A stopped machine with one profile, rewritten to the version 4 registry an older build left: each completion holds a Touch ID receipt, marker 9. */
 async function versionFourMachine(operations: (profileId: string) => readonly { operationId: string }[] = () => []) {
+  const census = vi.spyOn(processClosure, "proveProfileRootsUnused").mockImplementation(() => {});
+  onTestFinished(() => census.mockRestore());
   const world = await createProfileSessionWorld();
   const session = world.open();
   const alex = await world.signUp(session, { firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z" });
@@ -41,17 +43,19 @@ async function versionFourMachine(operations: (profileId: string) => readonly { 
   const paths: Paths = { registry: join(machine, "profiles.json"), marker: join(machine, "profile-registry-version.json"), operations: join(machine, "operations"),
     control: join(control, "profile-registry.json"), intent: join(control, "security-key-only-upgrade.json") };
   const current = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(paths.registry, "utf8")));
-  const expected = { ...current, profiles: current.profiles.map(({ relayEmail: _relayEmail, ...row }) => row) };
+  const expected = current;
+  stoppedLoginFiles(machine, [alex.profileId]);
   assert.ok(expected.profiles.every(row => row.registration.onboardingCompletion !== undefined));
-  const prior = { ...expected, schemaVersion: 4, profiles: expected.profiles.map(row => ({ ...row,
+  const prior = { ...expected, schemaVersion: 4, profiles: expected.profiles.map(row => ({ ...row, lastSignedInAt: row.createdAt,
     registration: { ...row.registration, onboardingCompletion: { ...row.registration.onboardingCompletion, touch: TOUCH_RECEIPT } } })) };
   writeStore(paths, prior, operations(alex.profileId));
   writeFileSync(paths.marker, JSON.stringify({ schemaVersion: 9 }));
   return { lifetime, workspace, paths, prior, expected, profileId: alex.profileId };
 }
 
-function startup(machine: { workspace: string; lifetime: RuntimeLifetimeLock }): void {
-  RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(machine.workspace, machine.lifetime).release();
+async function startup(machine: { workspace: string; lifetime: RuntimeLifetimeLock }): Promise<void> {
+  const admission = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(machine.workspace, machine.lifetime, { convertPredecessor: true });
+  admission.release();
 }
 
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
@@ -70,10 +74,10 @@ it.each([2, 3, 4] as const)("refuses relayEmail in a version %i registry row", a
   }
 
   writeStore(paths, { ...document, profiles: profiles.map(row => ({ ...row, relayEmail: "alex@ucsd.edu" })) }, []);
-  assert.throws(() => startup(machine), /Unrecognized key[^\n]*relayEmail/u);
+  await assert.rejects(() => startup(machine), /Unrecognized key[^\n]*relayEmail/u);
 
   writeStore(paths, document, []);
-  startup(machine);
+  await startup(machine);
 });
 
 function attempt(method: "key" | "touch", state: "pending" | "complete" | "unknown" | "closed", ceremony?: "fast-duo" | "chromium-platform") {
@@ -86,7 +90,6 @@ function reenrol(profileId: string, attempts: readonly ReturnType<typeof attempt
     draft: { accountId: randomUUID(), generation: 1, attempts }, ...(aborted ? { abort: { abortedAt: "2026-09-06T13:05:00.000Z" } } : {}) };
 }
 
-/** The security-key attempt as the current schema stores it: the retired ceremony mechanism fields are gone. */
 function keyOnly(row: ReturnType<typeof attempt>) {
   const { ceremony, ...rest } = row;
   return { ...rest, ...(ceremony === undefined ? {} : { ceremony: { credentialId: ceremony.credentialId, requestId: ceremony.requestId } }) };
@@ -94,15 +97,15 @@ function keyOnly(row: ReturnType<typeof attempt>) {
 
 function assertUpgraded(machine: Awaited<ReturnType<typeof versionFourMachine>>): void {
   assert.deepEqual(readJson(machine.paths.registry), machine.expected);
-  assert.deepEqual(readJson(machine.paths.marker), { schemaVersion: 10 });
+  assert.deepEqual(readJson(machine.paths.marker), { schemaVersion: 11 });
   assert.equal(existsSync(machine.paths.intent), false);
 }
 
-describe("profile registry version 4 to 5 upgrade (security key only)", () => {
+describe("profile registry version 4 to 6 upgrade (security key only)", () => {
   it("drops each completion's Touch ID receipt at startup and changes nothing else", async () => {
     const machine = await versionFourMachine();
     assert.throws(() => acquireEntrypointAdmission(machine.workspace, "shared", machine.lifetime), /profile-control-upgrade-required/u);
-    startup(machine);
+    await startup(machine);
     assertUpgraded(machine);
     const live = acquireEntrypointAdmission(machine.workspace, "shared", machine.lifetime);
     try { assert.deepEqual(live.readProfileRegistry(), machine.expected); }
@@ -118,7 +121,7 @@ describe("profile registry version 4 to 5 upgrade (security key only)", () => {
       return [aborted, open];
     });
     assert.ok(aborted !== undefined && open !== undefined);
-    startup(machine);
+    await startup(machine);
     assertUpgraded(machine);
     const abortedNext = { ...aborted, draft: { ...aborted.draft, attempts: [] } }, openNext = { ...open, draft: { ...open.draft, attempts: [keyOnly(key)] } };
     assert.deepEqual(readJson(join(machine.paths.operations, `${aborted.operationId}.json`)), abortedNext);
@@ -127,20 +130,50 @@ describe("profile registry version 4 to 5 upgrade (security key only)", () => {
     for (const next of [abortedNext, openNext]) assert.deepEqual(witness.operations.find(row => row.operationId === next.operationId), { operationId: next.operationId, digest: sha256(next) });
   });
 
+  it("recovers an interrupted upgrade to security-key-only attempts and drops every retired Touch ID attempt", async () => {
+    let aborted: ReturnType<typeof reenrol> | undefined, open: ReturnType<typeof reenrol> | undefined;
+    const key = attempt("key", "complete", "fast-duo");
+    const machine = await versionFourMachine(profileId => {
+      aborted = reenrol(profileId, [attempt("touch", "pending", "chromium-platform"), attempt("touch", "complete", "chromium-platform"),
+        attempt("touch", "unknown", "fast-duo"), attempt("touch", "closed")], true);
+      open = reenrol(profileId, [attempt("touch", "closed"), key]);
+      return [aborted, open];
+    });
+    assert.ok(aborted !== undefined && open !== undefined);
+    const replace = privatePath.replacePrivateFile;
+    const crash = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, path) => {
+      if (path === machine.paths.registry) throw new Error("injected stop");
+      replace(stage, path);
+    });
+    await assert.rejects(() => startup(machine), /injected stop/u);
+    crash.mockRestore();
+    assert.equal(existsSync(machine.paths.intent), true);
+    assert.deepEqual(readJson(machine.paths.marker), { schemaVersion: 9 });
+    await startup(machine);
+    assertUpgraded(machine);
+    const StoredAttempts = z.looseObject({ draft: z.looseObject({ attempts: z.array(z.looseObject({ attemptId: z.uuid(), method: z.string() })) }) });
+    const stored = [aborted, open].map(row => StoredAttempts.parse(readJson(join(machine.paths.operations, `${row.operationId}.json`))).draft.attempts);
+    assert.deepEqual(stored.map(rows => rows.map(row => row.method)), [[], ["key"]]);
+    assert.deepEqual(stored[1], [keyOnly(key)]);
+    const live = acquireEntrypointAdmission(machine.workspace, "shared", machine.lifetime);
+    try { assert.deepEqual(live.readProfileRegistry(), machine.expected); }
+    finally { live.release(); }
+  });
+
   it("refuses an open operation that still holds a live Touch ID attempt and leaves every file as it was", async () => {
     const machine = await versionFourMachine(profileId => [reenrol(profileId, [attempt("key", "complete", "fast-duo"), attempt("touch", "pending")])]);
     const files = [machine.paths.registry, machine.paths.control, machine.paths.marker].map(path => readFileSync(path));
-    assert.throws(() => startup(machine), /security-key-upgrade-touch-attempt-in-flight/u);
+    await assert.rejects(() => startup(machine), /security-key-upgrade-touch-attempt-in-flight/u);
     assert.deepEqual([machine.paths.registry, machine.paths.control, machine.paths.marker].map(path => readFileSync(path)), files);
     assert.equal(existsSync(machine.paths.intent), false);
   });
 
-  it("reads the version 5 registry unchanged at the next startup", async () => {
+  it("reads the version 6 registry unchanged at the next startup", async () => {
     const machine = await versionFourMachine(profileId => [reenrol(profileId, [attempt("key", "pending"), attempt("touch", "closed")])]);
-    startup(machine);
+    await startup(machine);
     const paths = [machine.paths.registry, machine.paths.control, machine.paths.marker, ...readdirSync(machine.paths.operations).map(name => join(machine.paths.operations, name))];
     const files = paths.map(path => readFileSync(path));
-    startup(machine);
+    await startup(machine);
     assert.deepEqual(paths.map(path => readFileSync(path)), files);
     assertUpgraded(machine);
   });
@@ -149,7 +182,7 @@ describe("profile registry version 4 to 5 upgrade (security key only)", () => {
     const machine = await versionFourMachine();
     writeStore(machine.paths, { ...machine.prior, profiles: machine.prior.profiles.map(row =>
       ({ ...row, relayEmail: "alex@ucsd.edu" })) }, []);
-    assert.throws(() => startup(machine), /Unrecognized key:.*relayEmail/u);
+    await assert.rejects(() => startup(machine), /Unrecognized key:.*relayEmail/u);
     assert.equal(existsSync(machine.paths.intent), false);
   });
 
@@ -166,10 +199,10 @@ describe("profile registry version 4 to 5 upgrade (security key only)", () => {
         replace(stage, path);
         if (path === target) throw new Error("injected stop");
       });
-      assert.throws(() => startup(machine), /injected stop/u);
+      await assert.rejects(() => startup(machine), /injected stop/u);
       crash.mockRestore();
       assert.equal(existsSync(machine.paths.intent), true);
-      startup(machine);
+      await startup(machine);
       assertUpgraded(machine);
       assert.deepEqual(readJson(join(machine.paths.operations, `${operation.operationId}.json`)), { ...operation, draft: { ...operation.draft, attempts: [keyOnly(key)] } });
     });

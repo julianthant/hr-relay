@@ -66,6 +66,24 @@ class StoppedMaintenance {
   };
 }
 
+type MaintenanceSlot = Readonly<{ changed: Promise<void>; finish: () => void }>;
+
+function issueMaintenance(root: RuntimeLifetimeLock, state: LifetimeState, workspace: string, slot: MaintenanceSlot): OfflineMaintenanceOperation {
+  const operation: OfflineMaintenanceOperation = new StoppedMaintenance(maintenanceToken, root, workspace, () => {
+    root.assertOfflineMaintenance(operation, workspace);
+    const handoff = state.exclusiveOperation?.handoff;
+    if (handoff === undefined || state.closing !== undefined) {
+      state.exclusiveOperation = undefined;
+      slot.finish();
+      return;
+    }
+    const successor = issueMaintenance(root, state, workspace, slot);
+    state.exclusiveOperation = { operation: successor, changed: slot.changed, notifyChange: slot.finish };
+    handoff(successor);
+  });
+  return operation;
+}
+
 export function isOfflineMaintenanceOperationActive(operation: OfflineMaintenanceOperation): boolean {
   return StoppedMaintenance.active(operation);
 }
@@ -76,6 +94,11 @@ export function offlineMaintenanceWorkspace(operation: OfflineMaintenanceOperati
 
 export function assertOfflineMaintenanceOperation(operation: OfflineMaintenanceOperation, workspace: string): void {
   if (StoppedMaintenance.workspace(operation) !== workspace) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-unissued");
+}
+
+function assertLayoutTransferAvailable(state: LifetimeState): void {
+  if (state.closing !== undefined || state.children.size !== 0 || state.exclusiveAdmission
+    || state.exclusiveOperation !== undefined || state.startup === "inspection") throw new Error("fixed-layout-resources-unclosed");
 }
 
 export class RuntimeLifetimeLock extends ListenerLifetime {
@@ -114,10 +137,10 @@ export class RuntimeLifetimeLock extends ListenerLifetime {
 
   async transferFixedLayout(proof: FixedLayoutPublication): Promise<void> {
     this.assertSourceCustody();
-    if (this.#runtime.closing !== undefined || this.#runtime.children.size !== 0 || this.#runtime.exclusiveAdmission || this.#runtime.exclusiveOperation !== undefined) throw new Error("fixed-layout-resources-unclosed");
+    assertLayoutTransferAvailable(this.#runtime);
     const { consumeFixedLayoutPublication } = await import("./installation.js");
     this.assertSourceCustody();
-    if (this.#runtime.closing !== undefined || this.#runtime.children.size !== 0 || this.#runtime.exclusiveAdmission || this.#runtime.exclusiveOperation !== undefined) throw new Error("fixed-layout-resources-unclosed");
+    assertLayoutTransferAvailable(this.#runtime);
     try { this.#runtime.workspace = consumeFixedLayoutPublication(proof, this); }
     catch (error) { this.retainSourceClosure(error); throw error; }
     this.#runtime.startup = undefined;
@@ -125,6 +148,7 @@ export class RuntimeLifetimeLock extends ListenerLifetime {
 
   assertExclusiveWorkspaceTarget(workspace: string): void {
     if (this.#runtime.closing !== undefined) throw new Error("runtime-lifetime-closing");
+    if (this.#runtime.startup === "inspection") throw new Error("profile-control-inspection-lifetime-read-only");
     this.bindWorkspace(workspace);
     if (this.#runtime.startup === "initializing" || this.#runtime.startup === "failed") throw new Error("runtime-lifetime-workspace-unproved");
     if (this.#runtime.children.size !== 0) throw new Error("runtime-lifetime-owned-children-unclosed");
@@ -159,8 +183,8 @@ export class RuntimeLifetimeLock extends ListenerLifetime {
   }
 
   assertAdmissionOperation(operation: OfflineMaintenanceOperation | undefined, workspace: string): void {
-    this.assertHeld();
-    assertSourceClosuresProved(this.#runtime.sourceFailures);
+    this.assertSourceCustody();
+    if (this.#runtime.startup === "inspection") throw new Error("profile-control-inspection-lifetime-read-only");
     if (this.#runtime.closing !== undefined) throw new Error("runtime-lifetime-closing");
     if (this.#runtime.exclusiveOperation !== undefined) {
       if (operation === undefined || this.#runtime.exclusiveOperation.operation !== operation) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-unissued");
@@ -190,13 +214,36 @@ export class RuntimeLifetimeLock extends ListenerLifetime {
     if (this.#runtime.exclusiveOperation !== undefined) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-busy");
     let finish: () => void = () => { throw new Error("offline-maintenance-completion-unissued"); };
     const changed = new Promise<void>(resolve => { finish = resolve; });
-    const operation = new StoppedMaintenance(maintenanceToken, this, workspace, () => {
-      this.assertOfflineMaintenance(operation, workspace);
-      this.#runtime.exclusiveOperation = undefined;
-      finish();
-    });
+    const operation = issueMaintenance(this, this.#runtime, workspace, { changed, finish });
     this.#runtime.exclusiveOperation = { operation, changed, notifyChange: finish };
     return operation;
+  }
+
+  handOffOfflineMaintenance(operation: OfflineMaintenanceOperation, workspace: string): Readonly<{ successor(): OfflineMaintenanceOperation; cancel(): void }> {
+    this.assertOfflineMaintenance(operation, workspace);
+    const slot = this.#runtime.exclusiveOperation;
+    if (slot === undefined || slot.handoff !== undefined) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-busy");
+    let issued: OfflineMaintenanceOperation | undefined;
+    slot.handoff = successor => { issued = successor; };
+    return Object.freeze({
+      successor: () => {
+        if (issued === undefined || StoppedMaintenance.active(operation)) throw new OfflineMaintenanceOperationUnavailableError("offline-maintenance-unissued");
+        this.assertOfflineMaintenance(issued, workspace);
+        issued.assertAvailable();
+        return issued;
+      },
+      cancel: () => {
+        if (issued !== undefined) issued.release();
+        else if (this.#runtime.exclusiveOperation === slot) slot.handoff = undefined;
+      },
+    });
+  }
+
+  beginWorkspaceInspection(workspace: string): OfflineMaintenanceOperation {
+    if (this.#runtime.exclusiveAdmission) throw new Error("installation lease busy");
+    const { operationId, assertHeld, assertAvailable, consume, release } = this.beginOfflineMaintenance(workspace);
+    this.#runtime.startup = "inspection";
+    return Object.freeze({ operationId, assertHeld, assertAvailable, consume, release });
   }
 
   assertOfflineMaintenance(operation: OfflineMaintenanceOperation, workspace: string): void {

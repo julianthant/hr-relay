@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { reenrolFailure, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import type { useServedDuoSetup } from "./onboarding-duo-model.js";
+import { sameDraft } from "./onboarding-profile-state.js";
 
 type Setup = ReturnType<typeof useServedDuoSetup>;
 
@@ -27,15 +28,49 @@ export function useCloseReenrol(port: ServedOnboardingPort) {
 export function useReopen(port: ServedOnboardingPort) {
   const [reopening, setReopening] = useState(false);
   const [reopenFailure, setReopenFailure] = useState<string>();
-  const reopen = async () => {
+  const openDuo = useRef<HTMLButtonElement>(null);
+  const { authorityScope, onboarding } = port;
+  const operationId = onboarding?.operationId, profileId = onboarding?.profileId;
+  const lifetime = useMemo(() => ({
+    authorityScope, operationId, profileId, focusReturn: undefined as HTMLButtonElement | undefined,
+    request: undefined as AbortController | undefined,
+  }), [authorityScope, operationId, profileId]);
+  useLayoutEffect(() => {
+    setReopening(false);
+    setReopenFailure(undefined);
+    return () => {
+      lifetime.request?.abort();
+      lifetime.focusReturn = undefined;
+    };
+  }, [lifetime]);
+  useLayoutEffect(() => {
     if (reopening) return;
+    const trigger = lifetime.focusReturn;
+    lifetime.focusReturn = undefined;
+    const target = openDuo.current;
+    if (trigger === undefined || target === null || target.disabled) return;
+    if (document.activeElement === trigger || document.activeElement === document.body) target.focus({ preventScroll: true });
+  }, [lifetime, reopening]);
+  const reopen = async (trigger: HTMLButtonElement) => {
+    if (lifetime.request || onboarding === undefined) return;
+    const request = new AbortController();
+    lifetime.request = request;
+    let ownsFocus = document.activeElement === trigger;
+    document.addEventListener("focusin", () => { ownsFocus = false; }, { once: true, signal: request.signal });
     setReopening(true);
     setReopenFailure(undefined);
-    try { await port.reopenBrowser(); }
-    catch (error) { setReopenFailure(reenrolFailure(error)); }
-    finally { setReopening(false); }
+    try {
+      const result = await port.reopenBrowser();
+      if (!request.signal.aborted && ownsFocus && sameDraft(result, onboarding) && result.browser.state === "open") lifetime.focusReturn = trigger;
+    } catch (error) {
+      if (!request.signal.aborted) setReopenFailure(reenrolFailure(error));
+    } finally {
+      if (!request.signal.aborted) setReopening(false);
+      request.abort();
+      lifetime.request = undefined;
+    }
   };
-  return { reopening, reopenFailure, reopen };
+  return { reopening, reopenFailure, reopen, openDuo };
 }
 
 export function useConfirmation(setup: Setup) {

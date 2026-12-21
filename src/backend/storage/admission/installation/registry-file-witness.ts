@@ -10,7 +10,7 @@ import { fileStatus, privateFileNumber } from "../../file-identity.js";
 import { privatePathRejects } from "../../private-path.js";
 import { windowsPathSecurityWitness } from "../../windows-private-path.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
-import { fail } from "./control-files.js";
+import { BROWSER_ROOTS_STAGE, fail } from "./control-files.js";
 import type { InstallationLocator } from "./locator-records.js";
 import { profileOperationInventory } from "./profile-registry-evidence.js";
 import { FENCE, markerPath } from "./root-ownership.js";
@@ -38,7 +38,6 @@ export function captureProfileRegistryWitness(control: string, locator: Installa
   return { paths, witness, ancestry, nativePaths: process.platform === "win32" && includeAncestry
     ? new Set([...files, ...roots, ...ancestry, ...operationPaths.filter(path => path.endsWith(".json"))]) : undefined };
 }
-export const BROWSER_ROOTS_STAGE = /^\.browser-roots\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u;
 const STORE_WITNESS_STAGE = /^\.stopped-store\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u;
 const registryMembers = (members: string[]) => JSON.stringify(members.filter(name => name !== ".browser-roots.lock"
   && !BROWSER_ROOTS_STAGE.test(name) && !STORE_WITNESS_STAGE.test(name)).sort());
@@ -85,11 +84,11 @@ export async function asyncRegistryWitness(control: string, locator: Installatio
     security: capture.nativePaths === undefined ? "" : parts.map(part => part.security).join("|") };
 }
 
-function profileEvidencePaths(control: string, locator: InstallationLocator): readonly string[] {
+function profileEvidencePaths(control: string, locator: InstallationLocator, stopped = false): readonly string[] {
   const machine = join(locator.stateRoot, "machine");
   return [join(control, "installation.json"), join(control, "locator.json"), join(control, "profile-registry.json"),
     markerPath(locator.stateRoot), markerPath(locator.artifactRoot), join(machine, "profiles.json"),
-    join(machine, "profile-registry-version.json"), join(machine, "profile-verifiers.json"), join(machine, "profile-pepper")];
+    join(machine, "profile-registry-version.json"), ...(stopped ? [join(machine, "profile-verifiers.json"), join(machine, "profile-pepper")] : [join(machine, "authority-seal-key")])];
 }
 
 export function observeDashboardReadCustody(control: string, locator: InstallationLocator, database: string): (() => boolean) | undefined {
@@ -130,9 +129,9 @@ export function observeDashboardReadCustody(control: string, locator: Installati
   });
 }
 
-export function profileObservation(control: string, locator: InstallationLocator): string {
-  const operations = profileOperationInventory(locator.stateRoot);
-  const files = profileEvidencePaths(control, locator).map(path => {
+export function profileObservation(control: string, locator: InstallationLocator, stopped?: z.ZodType<{ operationId: string }>): string {
+  const operations = profileOperationInventory(locator.stateRoot, stopped);
+  const files = profileEvidencePaths(control, locator, stopped !== undefined).map(path => {
     assertNoSymlinkComponents(path);
     const file = readPrivateFile(path, { label: "lock", maxBytes: 1_048_576 });
     if (file === undefined) fail("profile-registry-evidence-missing");

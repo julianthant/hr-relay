@@ -35,8 +35,9 @@ The example uses sample data from `npm run dashboard -- --seeded`.
   moment the command is applied.
 - Starts and reruns go through the same planner as the Run dialog, as a dry run where the workflow
   supports one. An outcome that cannot be proved is unknown and is never retried.
-- Account sign-in and protected values stay in Settings. The Assistant reads booleans, numbers and
-  whether a setting is set, and edits an ordinary setting only when I name it and the change.
+- I connect ChatGPT in **Settings → General** and manage university setup in **Settings → Account**.
+  The Assistant reads booleans, numbers and whether a setting is set. It edits an ordinary setting
+  only when I name it and the change. Starts still require the workflow's readiness checks.
 - With Full access on in General settings, a turn can directly start a supported dry run.
 
 ## What it can do per workflow

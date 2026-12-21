@@ -93,7 +93,7 @@ it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history
   const privateFiles = () => {
     const folder = join(copy.stateRoot, "credentials");
     const paths = readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
-    paths.push(join(copy.machine.stateRoot, "machine", "profile-verifiers.json"), join(copy.machine.stateRoot, "machine", "profile-pepper"));
+    paths.push(join(copy.machine.stateRoot, "machine", "profiles.json"), join(copy.machine.stateRoot, "machine", "authority-seal-key"));
     return paths.sort().map(path => [path, createHash("sha256").update(readFileSync(path)).digest("hex")]);
   };
   const before = privateFiles();

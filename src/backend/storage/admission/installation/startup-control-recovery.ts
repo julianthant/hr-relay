@@ -7,14 +7,23 @@ import { capturePriorPrivateFileLock, readPrivateFile, removeExactPath } from ".
 import { fsyncPath } from "../../private-path.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../lifetime-lock.js";
 import { assertNoSymlinkComponents, lstatMaybe } from "../process-root.js";
-import { fail, privateDirectory, readProfileEvidence, readStrict } from "./control-files.js";
+import { BROWSER_ROOTS_STAGE, fail, privateDirectory, readProfileEvidence, readStrict } from "./control-files.js";
 import { equalLocator, rawLocator, type InstallationLocator } from "./locator-records.js";
-import { finishAccountDeletion } from "./profile-account-deletion.js";
+import { hasAccountDeletionPublicationStage } from "./account-deletion-intent.js";
+import { finishAccountDeletion, recoverAccountDeletionPublication } from "./profile-account-deletion.js";
 import { prepareIncompleteProfileDraft, prepareUnpublishedDraftAbort } from "./profile-draft.js";
 import { assertOnboardingFinishPublicationDocument } from "./profile-onboarding-finish.js";
-import { ProfilePublicationSchema, profileOperationInventory, readProfilePublicationSource } from "./profile-registry-evidence.js";
+import {
+  assertConvertibleSetup,
+  stoppedOperations,
+  StoppedPublicationSchema,
+  stoppedPublicationSource,
+  ProfilePublicationSchema,
+  profileOperationInventory,
+  readProfilePublicationSource
+} from "./profile-registry-evidence.js";
 import { prepareProfileRegistryPublication } from "./registry-publication.js";
-import { BROWSER_ROOTS_STAGE } from "./registry-file-witness.js";
+import { assertLoginMembership, ProfileVerifierDocumentSchema } from "../../stopped-login-formats.js";
 import { CONTROL } from "./root-ownership.js";
 import type { observeColdLogoutLifetime } from "./stopped-profile-logout.js";
 
@@ -22,38 +31,114 @@ type RestoreRecovery = Readonly<{ operationId: string; restoreAdmission: Offline
 type StartupRecovery = Readonly<{
   workspace: string;
   lifetime: RuntimeLifetimeLock;
-  options: Readonly<{ stoppedControlForward?: true; offlineOperation?: OfflineMaintenanceOperation; recoverAuthorityRestore?: RestoreRecovery }> | undefined;
+  options: Readonly<{ stoppedControlForward?: true; offlineOperation?: OfflineMaintenanceOperation; recoverAuthorityRestore?: RestoreRecovery; startupPredecessorRestore?: true }> | undefined;
   coldLogoutObservations: ReturnType<typeof observeColdLogoutLifetime>;
   readLocator(control: string, workspace: string, restoreRecovery?: RestoreRecovery): InstallationLocator;
   readMachineRegistry(control: string, locator: InstallationLocator, recoverPublication: false): unknown;
 }>;
 type StartupFiles = Readonly<{ control: string; machine: string; resolvedLocator: InstallationLocator; removals: (() => void)[] }>;
 
-function captureCurrentControlRemovals({ lifetime, workspace, options, coldLogoutObservations, readMachineRegistry }: StartupRecovery,
-  { control, machine, resolvedLocator: locator, removals }: StartupFiles): void {
+export function settleLoginControl(control: string, locator: InstallationLocator, assertHeld: () => void) {
+  assertHeld();
+  if (lstatMaybe(join(control, "account-deletion.json"))) return finishAccountDeletion(control, locator, assertHeld, "login");
+  const path = join(control, "profile-publication.json");
+  const result = StoppedPublicationSchema.safeParse(readProfileEvidence(path, z.unknown()));
+  if (!result.success) fail("profile-login-upgrade-publication-invalid");
+  const intent = result.data;
+  const source = stoppedPublicationSource(control, locator);
+  if (intent.installationId !== locator.installationId || intent.prior.installationId !== locator.installationId) fail("profile-registry-publication-conflict");
+  if (intent.kind === "onboarding-finish") fail("profile-login-upgrade-registration-proof-required");
+  if (intent.kind === "incomplete-profile-draft") fail("profile-login-upgrade-incomplete-personal-draft");
+  assertLoginMembership(source.document, readStrict(join(locator.stateRoot, "machine", "profile-verifiers.json"), ProfileVerifierDocumentSchema));
+  const finish = intent.kind === "draft-abort" ? prepareUnpublishedDraftAbort(control, locator, source, intent)
+    : prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...source, intent });
+  for (const operation of stoppedOperations(locator.stateRoot)) {
+    if (operation.kind !== "sign-up") continue;
+    if (intent.kind === "draft-abort" && operation.operationId !== intent.capture.operation.operationId
+      && operation.profileId === intent.capture.operation.profileId) fail("profile-draft-abort-control-changed");
+    assertConvertibleSetup(source.document, operation);
+  }
+  assertHeld();
+  finish();
+}
+
+function captureRestoreRemovals({ lifetime, workspace, coldLogoutObservations }: Pick<StartupRecovery, "lifetime" | "workspace" | "coldLogoutObservations">,
+  { control, resolvedLocator: locator, removals }: StartupFiles) {
+  const source = stoppedPublicationSource(control, locator);
+  for (const operation of stoppedOperations(locator.stateRoot)) {
+    if (operation.kind === "logout" && operation.phase !== "complete") {
+      coldLogoutObservations.record(locator, operation, () => lifetime.assertStartupWorkspace(workspace));
+    }
+  }
+  for (const row of source.document.profiles) {
+    const remove = capturePriorPrivateFileLock(control, `stopped-store-${row.profileId}.lock`);
+    if (remove) removals.push(remove);
+  }
+  removals.push(...captureCanonicalCredentialStartupLocks(lifetime, workspace, locator.stateRoot,
+    { installationId: locator.installationId, abandonable: () => false }));
+}
+
+function restoresAtStartup(options: StartupRecovery["options"]): boolean {
+  return options?.recoverAuthorityRestore !== undefined || options?.startupPredecessorRestore === true;
+}
+
+function captureCurrentControlRemovals(recovery: StartupRecovery, files: StartupFiles): void {
+  const { options } = recovery, { control, machine } = files;
   const marker = lstatMaybe(join(machine, "profile-registry-version.json")) === undefined ? undefined
     : readProfileEvidence(join(machine, "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() }));
-  if (marker?.schemaVersion !== 10 || lstatMaybe(join(control, "profile-control-upgrade.json"))) return;
-  if (lstatMaybe(join(control, "account-deletion.json"))) {
-    finishAccountDeletion(control, locator, () => {
-      lifetime.assertStartupWorkspace(workspace);
-      if (options?.stoppedControlForward === true) {
-        if (options.offlineOperation === undefined) fail("offline-maintenance-exclusive-root-required");
-        lifetime.assertOfflineMaintenance(options.offlineOperation, workspace);
-      }
-    }, options?.stoppedControlForward === true);
+  const restoring = restoresAtStartup(options);
+  if (hasAccountDeletionPublicationStage(join(control, "account-deletion.json"))) {
+    if (marker?.schemaVersion !== 11 || restoring) fail("account-deletion-publication-stage-conflict");
+    recoverAccountDeletionPublication(control, files.resolvedLocator, startupDeletionGuard(recovery, files));
   }
+  if (marker?.schemaVersion === 10 && restoring) return captureRestoreRemovals(recovery, files);
+  if (marker?.schemaVersion !== 11 || lstatMaybe(join(control, "profile-control-upgrade.json"))) return;
+  settleStartupAccountDeletion(recovery, files);
+  prepareStartupPublication(recovery, files);
+  recordStartupLogouts(recovery, files);
+  captureStartupLocks(recovery, files);
+}
+
+function settleStartupAccountDeletion(recovery: StartupRecovery, files: StartupFiles): void {
+  const { control, resolvedLocator: locator } = files;
+  if (!lstatMaybe(join(control, "account-deletion.json"))) return;
+  finishAccountDeletion(control, locator, startupDeletionGuard(recovery, files), recovery.options?.stoppedControlForward === true);
+}
+
+function startupDeletionGuard(recovery: StartupRecovery, files: StartupFiles): () => void {
+  return () => {
+    const { lifetime, workspace, options } = recovery;
+    lifetime.assertStartupWorkspace(workspace);
+    if (options?.stoppedControlForward === true) {
+      if (options.offlineOperation === undefined) fail("offline-maintenance-exclusive-root-required");
+      lifetime.assertOfflineMaintenance(options.offlineOperation, workspace);
+    }
+    assertStartupLocator(recovery, files);
+  };
+}
+
+function assertStartupLocator({ workspace, options, readLocator }: StartupRecovery, { control, resolvedLocator }: StartupFiles): void {
+  if (!equalLocator(readLocator(control, workspace, options?.recoverAuthorityRestore), resolvedLocator)) fail("profile-machine-authority-changed");
+}
+
+function prepareStartupPublication({ readMachineRegistry }: StartupRecovery, { control, resolvedLocator: locator }: StartupFiles): void {
   const pending = lstatMaybe(join(control, "profile-publication.json")) === undefined ? undefined
     : readProfileEvidence(join(control, "profile-publication.json"), ProfilePublicationSchema);
   if (pending?.kind === "profile") {
     const source = readProfilePublicationSource(control, locator);
     prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...source, intent: pending });
   } else readMachineRegistry(control, locator, false);
+}
+
+function recordStartupLogouts({ lifetime, workspace, coldLogoutObservations }: StartupRecovery, { machine, resolvedLocator: locator }: StartupFiles): void {
   for (const entry of profileOperationInventory(locator.stateRoot)) {
     const operation = readProfileEvidence(join(machine, "operations", `${entry.operationId}.json`), ProfileOperationSchema);
     if (operation.kind !== "logout" || operation.phase === "complete") continue;
     coldLogoutObservations.record(locator, operation, () => lifetime.assertStartupWorkspace(workspace));
   }
+}
+
+function captureStartupLocks({ lifetime, workspace }: StartupRecovery, { control, machine, resolvedLocator: locator, removals }: StartupFiles): void {
   const registered = new Set(readProfilePublicationSource(control, locator).document.profiles.map(row => row.profileId));
   for (const id of registered) {
     const remove = capturePriorPrivateFileLock(control, `stopped-store-${id}.lock`);
@@ -66,29 +151,35 @@ function captureCurrentControlRemovals({ lifetime, workspace, options, coldLogou
     abandonable: profileId => !publishing && !registered.has(profileId) && !operating.has(profileId) }));
 }
 
-function captureMachineRemovals({ workspace, options, readLocator, readMachineRegistry }: StartupRecovery,
-  { control, machine, resolvedLocator: locator, removals }: StartupFiles): void {
+function captureMachineRemovals(recovery: StartupRecovery, files: StartupFiles): void {
+  const { machine, removals } = files;
   for (const name of [".profile-ops.lock", ".profile-registry.lock"]) {
     if (lstatMaybe(join(machine, name)) === undefined) continue;
-    if (!equalLocator(readLocator(control, workspace, options?.recoverAuthorityRestore), locator)) fail("profile-machine-authority-changed");
-    const pending = lstatMaybe(join(control, "profile-publication.json")) === undefined ? undefined
-      : readStrict(join(control, "profile-publication.json"), ProfilePublicationSchema);
-    if (pending?.kind === "onboarding-finish") {
-      readProfilePublicationSource(control, locator);
-      assertOnboardingFinishPublicationDocument(locator, pending);
-    } else if (pending?.kind === "incomplete-profile-draft") {
-      readProfilePublicationSource(control, locator);
-      prepareIncompleteProfileDraft(control, locator, pending);
-    } else if (pending?.kind === "draft-abort") {
-      const source = readProfilePublicationSource(control, locator);
-      prepareUnpublishedDraftAbort(control, locator, source, pending);
-    } else if (pending?.kind === "profile") {
-      const source = readProfilePublicationSource(control, locator);
-      prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...source, intent: pending });
-    } else readMachineRegistry(control, locator, false);
+    assertStartupLocator(recovery, files);
+    prepareMachineLockPublication(recovery, files);
     const remove = capturePriorPrivateFileLock(machine, name);
     if (remove !== undefined) removals.push(remove);
   }
+}
+
+function prepareMachineLockPublication({ options, readMachineRegistry }: StartupRecovery, { control, machine, resolvedLocator: locator }: StartupFiles): void {
+  const pending = lstatMaybe(join(control, "profile-publication.json")) === undefined ? undefined
+    : readStrict(join(control, "profile-publication.json"), ProfilePublicationSchema);
+  if (pending?.kind === "onboarding-finish") {
+    readProfilePublicationSource(control, locator);
+    assertOnboardingFinishPublicationDocument(locator, pending);
+  } else if (pending?.kind === "incomplete-profile-draft") {
+    readProfilePublicationSource(control, locator);
+    prepareIncompleteProfileDraft(control, locator, pending);
+  } else if (pending?.kind === "draft-abort") {
+    const source = readProfilePublicationSource(control, locator);
+    prepareUnpublishedDraftAbort(control, locator, source, pending);
+  } else if (pending?.kind === "profile") {
+    const source = readProfilePublicationSource(control, locator);
+    prepareProfileRegistryPublication({ control, resolvedLocator: locator, ...source, intent: pending });
+  } else if (restoresAtStartup(options) && readStrict(join(machine, "profile-registry-version.json"),
+    z.strictObject({ schemaVersion: z.number().int() })).schemaVersion === 10) stoppedPublicationSource(control, locator);
+  else readMachineRegistry(control, locator, false);
 }
 
 function captureBrowserRemovals({ machine, removals }: StartupFiles): void {
@@ -112,7 +203,9 @@ export function initializeInstallationWorkspace(recovery: StartupRecovery): void
     const removals: (() => void)[] = [];
     const controlLock = capturePriorPrivateFileLock(control, ".installation-mutation.lock");
     if (controlLock !== undefined) removals.push(controlLock);
-    if (lstatMaybe(join(control, "installation.json")) !== undefined) {
+    const installed = lstatMaybe(join(control, "installation.json")) !== undefined && !lstatMaybe(join(control, "flat-start-clean.json"));
+    if (!installed && hasAccountDeletionPublicationStage(join(control, "account-deletion.json"))) fail("account-deletion-publication-stage-conflict");
+    if (installed) {
       const locator = rawLocator(control, workspace), machine = join(locator.stateRoot, "machine");
       assertNoSymlinkComponents(machine);
       const files = { control, machine, resolvedLocator: locator, removals };

@@ -37,8 +37,10 @@ function backupDirectoryPath(self: RuntimeAdmission, path: string): boolean {
 
 function assertAuthorityBackupWrite(self: RuntimeAdmission, path: string): void {
   const r = recordOf(self);
+  if (r.predecessorRestore !== undefined) throw new Error("profile-maintenance-backup-path-refused");
   if (r.scope === "stopped-control-inventory") {
     self.assertLive();
+    if (r.predecessorBackup === true && backupDirectoryPath(self, path)) { self.checks.assertStateRoot(path); return; }
     if (!stoppedControlBackupPath(self, path)) throw new Error("profile-control-upgrade-backup-path-refused");
     return;
   }

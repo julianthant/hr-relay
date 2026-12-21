@@ -1,5 +1,5 @@
 import { Pencil } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, IconButton, ResultRow } from "../../../ds/ui.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
@@ -22,36 +22,48 @@ function shownCredential(name: Name, stored: Stored, waiting: string | undefined
   return name === "ucpathUserId" ? waiting ?? formatSetting(stored?.value) : "••••••••";
 }
 
-export function ProtectedPencilRow({ editor, name, label, thing, description }: {
-  editor: Editor; name: Name; label: string; thing: string; description: string;
+function pendingUsername(name: Name, open: boolean, typed: string, pending: boolean): string | undefined {
+  return name === "ucpathUserId" && !open && typed !== "" && pending ? typed : undefined;
+}
+
+function explicitSet(operation: Editor["protectedEditor"]["draft"][Name]): boolean {
+  return operation?.kind === "set" && operation.explicit === true;
+}
+
+export function ProtectedPencilRow({ editor, name, label, description }: {
+  editor: Editor; name: Name; label: string; description: string;
 }) {
   const [open, setOpen] = useState(false);
   const readOnly = useContext(DashboardAccessContext) !== "installed";
+  if (readOnly && open) setOpen(false);
   const pencil = useRef<HTMLButtonElement>(null);
-  const { setExplicitSave } = editor.protectedEditor;
+  const credentials = editor.protectedEditor;
+  const { setExplicitSave } = credentials;
   useEffect(() => { setExplicitSave(open); return () => setExplicitSave(false); }, [open, setExplicitSave]);
+  const operation = credentials.draft[name];
+  const explicitDraft = explicitSet(operation);
+  const discardExplicit = useEffectEvent(() => credentials.reset(name));
+  useEffect(() => { if (readOnly && explicitDraft) discardExplicit(); }, [readOnly, explicitDraft, credentials.save.state, credentials.savingNames.length]);
   if (editor.editor.state !== "loaded") return null;
   const authority = editor.editor.document.protectedSettings;
-  const credentials = editor.protectedEditor;
   const stored = authority.state === "available" ? authority.entries[name] : undefined;
   const disabled = readOnly || credentials.locked || authority.state !== "available" || editor.readProblem !== undefined;
-  const operation = credentials.draft[name];
   const typed = operation?.kind === "set" ? operation.raw.trim() : "";
   const changed = typed !== "" && !sameUsername(name, stored, typed);
-  const waiting = name === "ucpathUserId" && !open && typed !== "" && !credentials.failedNames.includes(name) ? typed : undefined;
+  const waiting = pendingUsername(name, open, typed, credentials.deferredField === name || credentials.savingNames.includes(name));
   const shown = shownCredential(name, stored, waiting);
   const close = (): void => { credentials.reset(name); setOpen(false); };
   return <div data-settings-path={`protected.${name}`}>
     <ResultRow label={label} value={<span className="inline-flex items-center justify-end gap-3">
       <span className="text-ui-primary">{shown}</span>
-      <IconButton ref={pencil} type="button" label={`Edit ${thing}`} variant="ghost" size="sm" disabled={disabled} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
+      <IconButton ref={pencil} type="button" label={`Edit ${label}`} variant="ghost" size="sm" disabled={disabled} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
     </span>} />
     <Dialog open={!readOnly && open} onOpenChange={next => { if (!next) close(); }}>
-      <DialogContent size="sm" className="settings-edit-dialog" title={`Edit ${thing}`} onCloseAutoFocus={event => { event.preventDefault(); pencil.current?.focus({ preventScroll: true }); }}>
+      <DialogContent size="sm" className="settings-edit-dialog" title={`Edit ${label}`} onCloseAutoFocus={event => { event.preventDefault(); pencil.current?.focus({ preventScroll: true }); }}>
         <DialogBody><ProtectedSettingField editor={editor} name={name} description={description} inDialog /></DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={close}>Cancel</Button>
-          <Button variant="primary" disabled={disabled || !changed} onClick={() => { credentials.submit(); setOpen(false); }}>Save</Button>
+          <Button variant="primary" disabled={disabled || !changed || credentials.errors[name] !== undefined} onClick={() => { credentials.submit(name); setOpen(false); }}>Save</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

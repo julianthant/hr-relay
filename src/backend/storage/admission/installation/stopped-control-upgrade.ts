@@ -5,9 +5,8 @@ import { z } from "zod";
 import type { ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../../source-closure.js";
-import { RuntimeLifetimeLock, type OfflineMaintenanceOperation, type WorkerRuntimeLifetimeLock } from "../lifetime-lock.js";
+import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import type { BrowserProfileProbeFactory } from "../../browser-roots.js";
-import type { RuntimeLocator } from "../installation.js";
 import { lstatMaybe } from "../process-root.js";
 import { fail, readProfileEvidence } from "./control-files.js";
 import { prepareControlUpgradeBrowserInventory } from "./control-upgrade-browser-plan.js";
@@ -16,7 +15,7 @@ import { createControlUpgradeInventory, type StoppedControlProfileInventory } fr
 import { readControlUpgradeReceipt, type StoppedControlUpgradeReceipt } from "./control-upgrade-receipt.js";
 import { runControlUpgrade } from "./control-upgrade-run.js";
 import { priorControlUpgradeEvidence, validateStoppedControlUpgrade } from "./control-upgrade-source.js";
-import type { InstallationMode } from "./installation-types.js";
+import type { InstallationLease } from "./installation-types.js";
 import { assertIssuedInstallationLease, assertRestoreHeld } from "./lease-custody.js";
 import { equalLocator, type InstallationLocator } from "./locator-records.js";
 import { StoppedProfileRegistryDocumentSchema } from "./profile-control-formats.js";
@@ -35,28 +34,30 @@ export interface StoppedProfileControlUpgradeAdmission {
   release(): void;
 }
 
-type StoppedLease = Readonly<{
-  mode: InstallationMode; lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock; locator: RuntimeLocator;
-  readInstallationContext(): Readonly<{ workspace: string; locator: RuntimeLocator }>;
-  assertHeld(): void; retainSourceClosure(error: unknown): void; release(): void;
-}>;
+type UpgradeLease = Pick<InstallationLease, "locator" | "lifetime" | "mode" | "assertHeld" | "readInstallationContext" | "retainSourceClosure" | "release">;
 type OpenStoppedControlUpgrade = Readonly<{
-  workspacePath: string; restore: OfflineMaintenanceOperation; lifetime: RuntimeLifetimeLock; heldLease: StoppedLease | undefined;
-  acquireLease(workspace: string): StoppedLease;
+  workspacePath: string; restore: OfflineMaintenanceOperation; lifetime: RuntimeLifetimeLock; heldLease: UpgradeLease | undefined;
+  inspection?: true;
+  acquireLease(workspace: string): InstallationLease;
   readLocator(control: string, workspace: string): InstallationLocator;
-  readMachineRegistry(control: string, locator: InstallationLocator, recoverPublication: false): ProfileRegistryDocument;
+  readMachineRegistry(control: string, locator: InstallationLocator, lease: UpgradeLease): ProfileRegistryDocument;
 }>;
 type HeldUpgrade = ReturnType<typeof holdUpgrade>;
 
-function assertUpgradeWorkspace({ workspacePath, restore, lifetime, heldLease }: Pick<OpenStoppedControlUpgrade, "workspacePath" | "restore" | "lifetime" | "heldLease">): string {
+function assertUpgradeWorkspace({ workspacePath, restore, lifetime, heldLease, inspection }: OpenStoppedControlUpgrade): string {
   if (!(lifetime instanceof RuntimeLifetimeLock)) fail("runtime-lifetime-required");
   lifetime.assertHeld();
   const workspace = realpathSync(workspacePath);
   if (resolve(workspacePath) !== workspace) fail("profile-control-upgrade-workspace-invalid");
-  assertRestoreHeld(workspace, restore);
-  lifetime.assertOfflineMaintenance(restore, workspace);
+  if (inspection) {
+    if (heldLease === undefined) fail("profile-control-inspection-requires-stopped-custody");
+    restore.assertHeld();
+  } else {
+    assertRestoreHeld(workspace, restore);
+    lifetime.assertOfflineMaintenance(restore, workspace);
+  }
   if (heldLease !== undefined) {
-    assertIssuedInstallationLease(heldLease);
+    if (!inspection) assertIssuedInstallationLease(heldLease);
     if (heldLease.lifetime !== lifetime) fail("runtime-lifetime-mismatch");
     if (heldLease.mode !== "exclusive") fail("profile-control-upgrade-runtime-active");
     const heldContext = heldLease.readInstallationContext();
@@ -65,15 +66,16 @@ function assertUpgradeWorkspace({ workspacePath, restore, lifetime, heldLease }:
   return workspace;
 }
 
-function holdUpgrade({ workspacePath, restore, lifetime, heldLease, acquireLease, readLocator }: OpenStoppedControlUpgrade) {
-  const workspace = assertUpgradeWorkspace({ workspacePath, restore, lifetime, heldLease });
+function holdUpgrade(source: OpenStoppedControlUpgrade) {
+  const { restore, lifetime, heldLease, acquireLease, readLocator, inspection } = source;
+  const workspace = assertUpgradeWorkspace(source);
   const ownsLease = heldLease === undefined;
   const lease = heldLease ?? acquireLease(workspace), locator = lease.locator, control = join(workspace, CONTROL);
   const markerPath = join(locator.stateRoot, "machine", "profile-registry-version.json"), controlPath = join(control, "profile-registry.json");
   const intentPath = join(control, "profile-control-upgrade.json"), backupDirectory = join(control, "profile-control-upgrades");
   try {
     const marker = readProfileEvidence(markerPath, z.strictObject({ schemaVersion: z.number().int() }));
-    if (marker.schemaVersion !== 10 || lstatMaybe(intentPath)) assertMaintenanceCustodyAvailable("schema-upgrade");
+    if (marker.schemaVersion !== 11 || lstatMaybe(intentPath)) assertMaintenanceCustodyAvailable("schema-upgrade");
   } catch (error) {
     if (ownsLease) {
       try { restore.release(); lease.release(); }
@@ -84,8 +86,9 @@ function holdUpgrade({ workspacePath, restore, lifetime, heldLease, acquireLease
   const conversionOperationId = lstatMaybe(intentPath) ? readControlUpgradeReceipt(intentPath).operationId : randomUUID();
   const registryPath = join(locator.stateRoot, "machine", "profiles.json");
   function held(): void {
-    lease.assertHeld(); assertRestoreHeld(workspace, restore);
-    lifetime.assertOfflineMaintenance(restore, workspace);
+    lease.assertHeld();
+    if (inspection) restore.assertHeld();
+    else { assertRestoreHeld(workspace, restore); lifetime.assertOfflineMaintenance(restore, workspace); }
     if (!equalLocator(readLocator(control, workspace), locator)) fail("profile-control-upgrade-locator-changed");
     if (lstatMaybe(join(control, "profile-publication.json"))) fail("profile-control-upgrade-publication-pending");
   }
@@ -126,9 +129,13 @@ export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgra
   const { lease, resolvedLocator: locator, control, markerPath, intentPath, registryPath, held } = upgrade;
   const inventory = createControlUpgradeInventory(held);
   const { controlEvidence, retainedEvidence, readRetained, validateControl } = upgradeEvidence(upgrade, inventory);
-  const readRegistry = () => source.readMachineRegistry(control, locator, false);
-  const ports = { ...upgrade, controlEvidence, validateControl };
-  return Object.freeze({
+  const readRegistry = () => {
+    held();
+    return source.readMachineRegistry(control, locator, lease);
+  };
+  const ports = { ...upgrade, controlEvidence, validateControl, inspection: source.inspection };
+  let completed: Awaited<ReturnType<typeof runControlUpgrade>>["completed"];
+  const admission: StoppedProfileControlUpgradeAdmission = Object.freeze({
     installationId: locator.installationId,
     prepareBrowserInventory(plan: boolean, createProbe: BrowserProfileProbeFactory) {
       return prepareControlUpgradeBrowserInventory({ ...ports, readRetained }, this, plan, createProbe);
@@ -136,8 +143,8 @@ export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgra
     machineControlCurrent(): boolean {
       held();
       const observedMarker = readProfileEvidence(markerPath, z.strictObject({ schemaVersion: z.number().int() }));
-      if (![2, 3, 4, 5, 6, 7, 8, 9, 10].includes(observedMarker.schemaVersion)) fail("profile-control-upgrade-pending-conversion-unsupported");
-      return observedMarker.schemaVersion === 10;
+      if (![2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(observedMarker.schemaVersion)) fail("profile-control-upgrade-pending-conversion-unsupported");
+      return observedMarker.schemaVersion === 11;
     },
     upgradeIntentPresent(): boolean {
       held();
@@ -153,9 +160,26 @@ export function openStoppedProfileControlUpgrade(source: OpenStoppedControlUpgra
         readInstallationContext: () => lease.readInstallationContext() }, profileId);
     },
     recordProfileInventory: inventory.recordProfileInventory,
-    run(plan: boolean) {
-      return runControlUpgrade({ ...ports, inventory, readRegistry, invalidateRetainedEvidence: () => retainedEvidence.invalidate() }, this, plan);
+    async run(plan: boolean) {
+      const result = await runControlUpgrade({ ...ports, inventory, readRegistry, completed, invalidateRetainedEvidence: () => retainedEvidence.invalidate() }, this, plan);
+      completed = result.completed ?? completed;
+      return result.report;
     },
     release() { releaseUpgrade(upgrade, inventory, () => retainedEvidence.release()); },
+  });
+  return source.inspection ? restrictStoppedUpgrade(admission) : admission;
+}
+
+function restrictStoppedUpgrade(admission: StoppedProfileControlUpgradeAdmission): StoppedProfileControlUpgradeAdmission {
+  const refuse = () => fail("profile-control-inspection-read-only");
+  return Object.freeze({ ...admission, profileInventory: refuse, recordProfileInventory: refuse,
+    prepareBrowserInventory(plan: boolean, createProbe: BrowserProfileProbeFactory) {
+      if (!plan) refuse();
+      return admission.prepareBrowserInventory(true, createProbe);
+    },
+    run(plan: boolean) {
+      if (!plan) refuse();
+      return admission.run(true);
+    },
   });
 }

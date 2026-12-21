@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { hasAutomaticRestoreCustody } from "./admission/profile-restore-custody.js";
 import { join } from "node:path";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { requireRuntimeAdmission } from "./admission/admission-identity.js";
@@ -59,7 +60,7 @@ function forgetClosed(lifetime: object, directories: readonly string[]): void {
 }
 
 async function probeAdmittedRoots(admission: RuntimeAdmission, profiles: readonly RetainedBrowserProfile[], options: BrowserProfileProbeOptions): Promise<void> {
-  const recovery = admission.restore.hasCapturedAuthorityRestore() ? createAutomaticRestoreBrowserRoots(admission) : undefined;
+  const recovery = hasAutomaticRestoreCustody(admission) ? createAutomaticRestoreBrowserRoots(admission) : undefined;
   const roots = recovery === undefined ? createBrowserRoots(admission) : undefined;
   const registry: RootRegistry | undefined = recovery ?? roots;
   if (registry === undefined) throw new BrowserRootUnavailableError();

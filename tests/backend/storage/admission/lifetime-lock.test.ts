@@ -149,3 +149,112 @@ it("keeps an inherited worker listener held after a private source failure", asy
     if (connected === undefined) Reflect.deleteProperty(process, "connected"); else Object.defineProperty(process, "connected", connected);
   }
 });
+
+it("hands the released slot to one exact unconsumed successor and keeps close waiting for it", async () => {
+  const f = await heldLock();
+  const operation = f.lock.beginOfflineMaintenance(f.workspace);
+  assert.throws(() => f.lock.handOffOfflineMaintenance(operation, "/elsewhere"), { reason: "offline-maintenance-unissued" });
+  const handoff = f.lock.handOffOfflineMaintenance(operation, f.workspace);
+  assert.equal(Object.isFrozen(handoff), true);
+  assert.throws(() => handoff.successor(), { reason: "offline-maintenance-unissued" });
+  operation.release();
+  assert.equal(isOfflineMaintenanceOperationActive(operation), false);
+  assert.throws(() => operation.assertHeld(), { reason: "offline-maintenance-unissued" });
+  const successor = handoff.successor();
+  assert.notEqual(successor, operation);
+  assert.notEqual(successor.operationId, operation.operationId);
+  assert.equal(handoff.successor(), successor);
+  assert.equal(offlineMaintenanceWorkspace(successor), f.workspace);
+  assert.throws(() => f.lock.beginOfflineMaintenance(f.workspace), { reason: "offline-maintenance-busy" });
+  assert.throws(() => f.lock.assertRuntimeAvailable(), { reason: "offline-maintenance-busy" });
+  assert.throws(() => f.lock.assertAdmissionOperation(undefined, f.workspace), { reason: "offline-maintenance-unissued" });
+  assert.throws(() => f.lock.assertAdmissionOperation(operation, f.workspace), { reason: "offline-maintenance-unissued" });
+  f.lock.assertAdmissionOperation(successor, f.workspace);
+  successor.consume();
+  assert.throws(() => handoff.successor(), { reason: "offline-maintenance-already-consumed" });
+  let drained = false;
+  const closing = f.lock.close().then(() => { drained = true; });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(drained, false); assert.equal(f.closes(), 0);
+  successor.release();
+  await closing;
+  assert.equal(drained, true); assert.equal(f.closes(), 1);
+});
+
+it("finishes the slot without a successor when close starts before the source release", async () => {
+  const f = await heldLock();
+  const operation = f.lock.beginOfflineMaintenance(f.workspace);
+  const handoff = f.lock.handOffOfflineMaintenance(operation, f.workspace);
+  const closing = f.lock.close();
+  assert.throws(() => f.lock.beginOfflineMaintenance(f.workspace), /runtime-lifetime-closing/u);
+  operation.release();
+  assert.equal(isOfflineMaintenanceOperationActive(operation), false);
+  assert.throws(() => handoff.successor(), { reason: "offline-maintenance-unissued" });
+  handoff.cancel();
+  await closing;
+  assert.equal(f.closes(), 1);
+  assert.throws(() => handoff.successor(), { reason: "offline-maintenance-unissued" });
+});
+
+it.each(["before", "after"] as const)("frees the slot exactly once when the handoff is cancelled %s the source release", async timing => {
+  const f = await heldLock();
+  const operation = f.lock.beginOfflineMaintenance(f.workspace);
+  const handoff = f.lock.handOffOfflineMaintenance(operation, f.workspace);
+  if (timing === "before") handoff.cancel();
+  operation.release();
+  const successor = timing === "after" ? handoff.successor() : undefined;
+  handoff.cancel();
+  handoff.cancel();
+  if (successor !== undefined) assert.equal(isOfflineMaintenanceOperationActive(successor), false);
+  assert.throws(() => handoff.successor(), { reason: "offline-maintenance-unissued" });
+  const next = f.lock.beginOfflineMaintenance(f.workspace);
+  assert.notEqual(next, operation); assert.notEqual(next, successor);
+  next.release();
+  await f.lock.close();
+  assert.equal(f.closes(), 1);
+});
+
+it("refuses a second handoff on one slot and a handoff of the released source", async () => {
+  const f = await heldLock();
+  const operation = f.lock.beginOfflineMaintenance(f.workspace);
+  const handoff = f.lock.handOffOfflineMaintenance(operation, f.workspace);
+  assert.throws(() => f.lock.handOffOfflineMaintenance(operation, f.workspace), { reason: "offline-maintenance-busy" });
+  operation.release();
+  assert.throws(() => f.lock.handOffOfflineMaintenance(operation, f.workspace), { reason: "offline-maintenance-unissued" });
+  const successor = handoff.successor();
+  handoff.cancel();
+  assert.equal(isOfflineMaintenanceOperationActive(successor), false);
+  await f.lock.close();
+  assert.equal(f.closes(), 1);
+});
+
+it("refuses to hand off an inspection wrapper and finishes its slot on release", async () => {
+  const f = await heldLock();
+  const inspection = f.lock.beginWorkspaceInspection(f.workspace);
+  assert.throws(() => f.lock.handOffOfflineMaintenance(inspection, f.workspace), { reason: "offline-maintenance-unissued" });
+  inspection.release();
+  await f.lock.close();
+  assert.equal(f.closes(), 1);
+});
+
+it.each(["before", "after"] as const)("keeps the handoff held when the source closure is lost %s the source release", async timing => {
+  const f = await heldLock(), failure = new AuthoritySourceClosureUnprovedError([new Error(`source lost ${timing} handoff release`)]);
+  const operation = f.lock.beginOfflineMaintenance(f.workspace);
+  const handoff = f.lock.handOffOfflineMaintenance(operation, f.workspace);
+  if (timing === "after") operation.release();
+  const successor = timing === "after" ? handoff.successor() : undefined;
+  f.lock.retainSourceClosure(failure);
+  if (timing === "before") {
+    assert.throws(() => operation.release(), error => error === failure);
+    assert.throws(() => handoff.successor(), { reason: "offline-maintenance-unissued" });
+    handoff.cancel();
+  } else {
+    assert.throws(() => handoff.successor(), error => error === failure);
+    assert.throws(() => handoff.cancel(), error => error === failure);
+  }
+  const held = successor ?? operation;
+  assert.equal(isOfflineMaintenanceOperationActive(held), true);
+  assert.throws(() => f.lock.handOffOfflineMaintenance(held, f.workspace), error => error === failure);
+  await assert.rejects(f.lock.close(), error => error === failure);
+  f.lock.assertHeld(); assert.equal(f.closes(), 0);
+});

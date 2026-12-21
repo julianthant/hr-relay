@@ -1,7 +1,8 @@
+import { CanonicalCredentialHeadSchema } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
+import { authenticateDocument } from "../../../../src/backend/storage/configuration/credential-store.js";
+import { historicalIncompleteProfileFields } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
-import { AuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
-import { inspectAuthorityBackupReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
-import { AuthorityBackupService, backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { ChatGptCredentialRecordSchema } from "../../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { BrowserRootsSchema, StoppedBrowserRootsV1Schema } from "../../../../src/backend/storage/browser-root-contract.js";
@@ -10,11 +11,9 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 import { runCredentialSourceRetentionCase } from "../../../support/helpers/credential-source-retention.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 import { plantOldBuildArtifact } from "../../../support/helpers/storage/old-build-artifact.js";
-import { authenticateDocument } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
-import { CanonicalCredentialHeadSchema } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import assert from "node:assert/strict";
-import { createHash, createDecipheriv, randomUUID } from "node:crypto";
+import { createDecipheriv, createHash, randomUUID } from "node:crypto";
 import nativeFs, { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, join } from "node:path";
@@ -27,11 +26,12 @@ import { releaseStoppedMachineControlUpgrade, upgradeStoppedMachineControl } fro
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { historicalIncompleteProfileFields } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
+import { assertBackedCurrentRegistry, assertControlUpgradeArchive, assertNoStoppedStoreWitness } from "./machine-control-disposition-proof.js";
 import { hostFacts, priorFormatFixture, sourceBytes, stoppedControlFixture, closeCanonicalSeed, offlineCanonicalPredecessor } from "./machine-control-predecessor.js";
 
 function assertCanonicalCredentialConversion(f: Awaited<ReturnType<typeof priorFormatFixture>>, receiptId: unknown, maintenance: RuntimeAdmission, retainedNames: readonly string[] = []) {
+  assertNoStoppedStoreWitness(f);
   assert.equal(existsSync(f.settingsPath), f.settingsBefore !== undefined);
   if (f.settingsBefore !== undefined) assert.deepEqual(readFileSync(f.settingsPath), f.settingsBefore);
   const head = CanonicalCredentialHeadSchema.parse(JSON.parse(readFileSync(f.keyPath, "utf8")));
@@ -53,67 +53,7 @@ function assertCanonicalCredentialConversion(f: Awaited<ReturnType<typeof priorF
   const document = authenticateDocument(plain.value);
   assert.equal(document.record.entries.ucpathUserId?.value, historicalIncompleteProfileFields.email);
   assert.equal(document.record.entries.ucpathPassword?.value, historicalIncompleteProfileFields.password);
-  const directory = join(f.workspace, ".tracker", "control", "profile-control-upgrades"), id = z.uuid().parse(receiptId);
-  for (const row of f.beforeTuple) {
-    const backup = join(directory, `${id}.${row.role}.before.json`);
-    assert.deepEqual(readFileSync(backup), row.bytes); assert.equal(nativeFs.statSync(backup).mode & 0o7777, 0o600);
-  }
-  const receipt = z.looseObject({ schemaVersion: z.literal(3), retained: z.array(z.looseObject({ name: z.string() })), backups: z.array(z.strictObject({ profileId: z.uuid(), directory: z.string(), verifiedBackup: z.strictObject({ manifest: AuthorityBackupManifestSchema, manifestSha256: z.string() }) })), credentials: z.array(z.strictObject({ profileId: z.uuid(),
-    plan: z.looseObject({ digest: z.string(), operation: z.looseObject({ priorHead: z.unknown(),
-      files: z.array(z.looseObject({ kind: z.enum(["protected", "duo", "chatgpt"]), prior: z.unknown(), bytes: z.string() })) }) }) })) })
-    .parse(JSON.parse(readFileSync(join(directory, `${id}.receipt.json`), "utf8")));
-  const source = receipt.credentials.find(row => row.profileId === f.profileId); assert.ok(source);
-  assert.equal(createHash("sha256").update(canonicalJsonStringify(source.plan.operation)).digest("hex"), source.plan.digest);
-  assert.deepEqual(source.plan.operation.priorHead, f.priorHead);
-  for (const kind of ["protected", "duo", "chatgpt"] as const) {
-    const file: (typeof source.plan.operation.files)[number] | undefined = source.plan.operation.files.find(row => row.kind === kind); assert.ok(file);
-    assert.deepEqual(file.prior, f.priorFiles[kind]);
-    const path = kind === "duo" ? join(f.machineRoot, "duo-credentials", `${f.profileId}.json`)
-      : join(f.profileRoot, "credentials", kind === "protected" ? "protected.json" : "chatgpt-account.json");
-    assert.deepEqual(readFileSync(path), Buffer.from(file.bytes, "base64"));
-  }
-
-  assert.deepEqual(receipt.retained.map(row => row.name).sort(), [...retainedNames].sort());
-  assert.equal(receipt.backups.length, 1);
-  const archived = receipt.backups[0]; assert.ok(archived);
-  assert.equal(archived.profileId, f.profileId);
-  assert.equal(archived.directory, `${id}.${f.profileId}.authority`);
-  assert.deepEqual(readdirSync(directory).sort(), [...retainedNames, `${id}.registry.before.json`, `${id}.control.before.json`,
-    `${id}.marker.before.json`, `${id}.receipt.json`, archived.directory].sort());
-  assert.equal(existsSync(join(f.workspace, ".tracker", "control", "profile-control-upgrade.json")), false);
-  const sqlDirectory = join(directory, archived.directory), manifest = archived.verifiedBackup.manifest;
-  assert.deepEqual(readdirSync(sqlDirectory).sort(),
-    [manifest.backupFileName, `${manifest.backupFileName}.manifest.json`, ...backupLogPaths(manifest.backupFileName)].sort());
-  assert.equal(nativeFs.statSync(sqlDirectory).mode & 0o7777, 0o700);
-  const manifestPath = join(sqlDirectory, `${manifest.backupFileName}.manifest.json`), sqlPath = join(sqlDirectory, manifest.backupFileName);
-  const manifestBytes = readFileSync(manifestPath), sqlBytes = readFileSync(sqlPath);
-  assert.deepEqual(AuthorityBackupManifestSchema.parse(JSON.parse(manifestBytes.toString("utf8"))), manifest);
-  assert.equal(createHash("sha256").update(manifestBytes).digest("hex"), archived.verifiedBackup.manifestSha256);
-  assert.equal(createHash("sha256").update(sqlBytes).digest("hex"), manifest.sha256);
-  assert.equal(sqlBytes.length, manifest.byteSize);
-  assert.equal(manifest.installationId, head.key.installationId); assert.equal(manifest.profileId, f.profileId);
-  assert.equal(manifest.sourceDatabaseIdentity, AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: { installationId: head.key.installationId, profileId: f.profileId } }));
-  assert.equal(manifest.authorityContentFingerprint, f.sourceInspection.authorityContentFingerprint);
-  assert.equal(manifest.authorityGeneration, f.sourceInspection.authorityGeneration);
-  assert.equal(manifest.schemaVersion, f.sourceInspection.schemaVersion);
-  let copy: RuntimeAdmission | undefined;
-  let archivedInspection: ReturnType<typeof inspectAuthorityBackupReadOnly>;
-  try {
-    copy = maintenance.copies.verifiedReadOnlyCopy(sqlPath, manifest.sha256);
-    archivedInspection = inspectAuthorityBackupReadOnly(copy, sqlPath, manifest.schemaVersion);
-  } catch (error) {
-    maintenance.retainSourceClosure(error); copy?.retainSourceClosure(error); throw error;
-  } finally { copy?.release(); }
-  assert.equal(archivedInspection.installationId, f.sourceInspection.installationId);
-  assert.equal(archivedInspection.profileId, f.sourceInspection.profileId);
-  assert.equal(archivedInspection.installationId, manifest.installationId);
-  assert.equal(archivedInspection.profileId, manifest.profileId);
-  assert.equal(archivedInspection.schemaVersion, f.sourceInspection.schemaVersion);
-  assert.equal(archivedInspection.authorityGeneration, f.sourceInspection.authorityGeneration);
-  assert.equal(archivedInspection.authorityContentFingerprint, f.sourceInspection.authorityContentFingerprint);
-  assert.equal(AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: {
-    installationId: z.uuid().parse(archivedInspection.installationId), profileId: z.uuid().parse(archivedInspection.profileId) } }), manifest.sourceDatabaseIdentity);
-  for (const path of [manifestPath, sqlPath, join(directory, `${id}.receipt.json`)]) assert.equal(nativeFs.statSync(path).mode & 0o7777, 0o600);
+  const directory = assertControlUpgradeArchive({ f, receiptId, maintenance, retainedNames, installationId: head.key.installationId });
   const secrets = [f.originalKey, historicalIncompleteProfileFields.email, historicalIncompleteProfileFields.password, ...f.originalTokens];
   const forbidden = [Buffer.from(f.originalKey, "base64"), ...secrets.flatMap(secret => [Buffer.from(secret), Buffer.from(secret, "utf16le"), Buffer.from(Buffer.from(secret).toString("base64"))])];
   const inspectOutput = (path: string): void => {
@@ -139,14 +79,16 @@ function assertCanonicalCredentialConversion(f: Awaited<ReturnType<typeof priorF
   for (const path of [f.keyPath, f.protectedPath, f.controlPath, f.registryPath, f.markerPath]) inspectOutput(path);
 }
 
-it("converts only stopped machine-control format while keeping an incomplete historical profile held", async () => {
-  const f = await priorFormatFixture(), original = sourceBytes(f);
+it("finishes older control before backed login removal and leaves the restart unchanged", async ({ onTestFinished }) => {
+  const f = await priorFormatFixture(), original = sourceBytes(f), database = readFileSync(f.databasePath);
+  assertNoStoppedStoreWitness(f);
   const controlBytes = readFileSync(f.controlPath), markerBytes = readFileSync(f.markerPath);
   let maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const plan = await upgradeStoppedMachineControl(maintenance, { plan: true, hostFacts }, { clock: systemClock,
     composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   assert.deepEqual(plan, { state: "planned", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
   assert.equal(readFileSync(f.controlPath).equals(controlBytes), true); assert.equal(readFileSync(f.markerPath).equals(markerBytes), true);
+  assertNoStoppedStoreWitness(f);
   maintenance.release();
   maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const upgraded = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
@@ -158,51 +100,109 @@ it("converts only stopped machine-control format while keeping an incomplete his
   assert.equal(readFileSync(join(backup, `${upgraded.receiptId}.marker.before.json`)).equals(markerBytes), true);
   assert.equal(readdirSync(backup).filter(name => name.endsWith(".receipt.json")).length, 1);
   assert.equal(z.looseObject({ schemaVersion: z.number() }).parse(JSON.parse(readFileSync(f.controlPath, "utf8"))).schemaVersion, 7);
-  assert.equal(z.strictObject({ schemaVersion: z.number() }).parse(JSON.parse(readFileSync(f.markerPath, "utf8"))).schemaVersion, 10);
+  assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
+  const archived = storageTree(backup);
   assertCanonicalCredentialConversion(f, upgraded.receiptId, maintenance);
+  for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
   maintenance.release();
-  maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  await f.lifetime.close();
+  const markerTenLifetime = await RuntimeLifetimeLock.acquire(0); onTestFinished(() => markerTenLifetime.close());
+  assert.throws(() => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, markerTenLifetime), /profile-login-upgrade-verified-authority-backup-required/u);
+  assertNoStoppedStoreWitness(f);
+  const convertedOwner = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, markerTenLifetime, { convertPredecessor: true });
+  try { assertBackedCurrentRegistry(f, convertedOwner, [f.profileId]); }
+  finally { convertedOwner.release(); }
+  const converted = storageTree(f.workspace);
+  await markerTenLifetime.close();
+  const restarted = await RuntimeLifetimeLock.acquire(0); onTestFinished(() => restarted.close());
+  maintenance = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, restarted, { convertPredecessor: true });
   const current = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
     composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   assert.deepEqual(current, { state: "current", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
   assert.throws(() => maintenance.profiles.admitProfile(f.profileId), /offline-maintenance-busy/u);
-  for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
+  assert.deepEqual(readFileSync(f.databasePath), database);
   maintenance.release();
-  const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
+  assert.deepEqual(storageTree(f.workspace), converted); assert.deepEqual(storageTree(backup), archived);
+  const machine = acquireEntrypointAdmission(f.workspace, "exclusive", restarted);
   assert.throws(() => machine.profiles.admitProfile(f.profileId), /profile-storage-claim-unavailable/u);
   const profile = composeProfileRuntime({ admission: machine,  hostFacts, clock: systemClock });
-  const signed = profile.storage.session.signIn({ email: historicalIncompleteProfileFields.email, password: historicalIncompleteProfileFields.password,
-    at: new Date().toISOString() });
+  const signed = profile.storage.session.openInstallationPerson({ createWorkspace: true, at: new Date().toISOString() });
   assert.equal(signed.state, "refused");
   if (signed.state !== "refused") throw new Error("fixture historical runtime hold required");
   assert.equal(signed.code, "PROFILE_TRANSITION_BLOCKED");
   await profile.logout.close(); machine.release();
-  for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
-  await f.close();
+  assert.deepEqual(readFileSync(f.databasePath), database);
+  await restarted.close(); await f.close();
 });
 
 it("converts stopped schema2 only with authenticated empty suspect membership and preserves Duo and source bytes", async () => {
-  const f = await priorFormatFixture(2), original = sourceBytes(f);
+  const f = await priorFormatFixture(2), original = sourceBytes(f), database = readFileSync(f.databasePath);
   const prior = z.looseObject({ duo: z.array(z.looseObject({ profileId: z.uuid() })) }).parse(JSON.parse(readFileSync(f.controlPath, "utf8")));
   const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   let primary: { error: unknown } | undefined;
   try {
-    assert.throws(() => RuntimeAdmission.issue.acquireMachine(f.workspace, "exclusive", f.lifetime));
-    const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
-      composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
-    assert.equal(result.state, "upgraded"); assert.equal(result.runtimeAccess, "onboarding-incomplete");
-    const current = z.looseObject({ schemaVersion: z.literal(7), operations: z.array(z.unknown()) })
-      .parse(JSON.parse(readFileSync(f.controlPath, "utf8")));
-    assert.deepEqual(current.operations, []);
-    for (const name of ["credentials", "erasures", "duo", "completedRestores"]) assert.equal(Object.hasOwn(current, name), false);
-    assert.deepEqual(maintenance.readProfileRegistry().profiles.map(row => row.profileId).sort(), prior.duo.map(row => row.profileId).sort());
-    assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
-    assertCanonicalCredentialConversion(f, result.receiptId, maintenance);
-    for (const source of original) assert.deepEqual(readFileSync(source.path), source.bytes);
+    try {
+      assert.throws(() => RuntimeAdmission.issue.acquireMachine(f.workspace, "exclusive", f.lifetime));
+      const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
+      assert.equal(result.state, "upgraded"); assert.equal(result.runtimeAccess, "onboarding-incomplete");
+      const current = z.looseObject({ schemaVersion: z.literal(7), operations: z.array(z.unknown()) })
+        .parse(JSON.parse(readFileSync(f.controlPath, "utf8")));
+      assert.deepEqual(current.operations, []);
+      for (const name of ["credentials", "erasures", "duo", "completedRestores"]) assert.equal(Object.hasOwn(current, name), false);
+      assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
+      assertCanonicalCredentialConversion(f, result.receiptId, maintenance);
+      for (const source of original) assert.deepEqual(readFileSync(source.path), source.bytes);
+    } finally { maintenance.release(); }
+    const converted = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime, { convertPredecessor: true });
+    try {
+      assertBackedCurrentRegistry(f, converted, prior.duo.map(row => row.profileId));
+      assert.deepEqual(readFileSync(f.databasePath), database);
+    } finally { converted.release(); }
   } catch (error) { primary = { error }; }
-  try { maintenance.release(); await f.close(); }
+  try { await f.close(); }
   catch (error) { throw new AggregateError(primary === undefined ? [error] : [primary.error, error], "schema2-conversion-fixture-close-failed", { cause: error }); }
   if (primary !== undefined) throw primary.error;
+});
+
+it("refuses a stopped-store witness member in a legacy machine before publication", async () => {
+  const f = await priorFormatFixture();
+  try {
+    writeFileSync(join(f.machineRoot, `stopped-store-${f.profileId}.json`), "unexpected legacy member", { mode: 0o600 });
+    const before = storageTree(f.workspace);
+    const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    try {
+      await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe }), /profile-control-upgrade-machine-membership-unknown/u);
+    } finally { maintenance.release(); }
+    assert.deepEqual(storageTree(f.workspace), before);
+  } finally { await f.close(); }
+});
+
+it("retains the legacy intent when a backup changes as the completion receipt is archived", async () => {
+  const f = await priorFormatFixture(), directory = join(f.workspace, ".tracker", "control");
+  const intent = join(directory, "profile-control-upgrade.json");
+  const archive = join(directory, "profile-control-upgrades");
+  try {
+    const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+    const rename = nativeFs.renameSync;
+    const fault = vi.spyOn(nativeFs, "renameSync").mockImplementation((source, target) => {
+      rename(source, target);
+      const path = String(target);
+      if (path.startsWith(archive + "/") && path.endsWith(".receipt.json")) {
+        writeFileSync(path.replace(/\.receipt\.json$/u, ".marker.before.json"), "{}");
+      }
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
+        composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe }), /profile-control-upgrade-backup-changed/u);
+      const { operationId } = z.looseObject({ operationId: z.uuid() }).parse(JSON.parse(readFileSync(intent, "utf8")));
+      assert.deepEqual(readFileSync(intent), readFileSync(join(archive, `${operationId}.receipt.json`)));
+      assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
+      assertNoStoppedStoreWitness(f);
+    } finally { fault.mockRestore(); syncBuiltinESMExports(); maintenance.release(); }
+  } finally { await f.close(); }
 });
 
 it("retains unbound schema2 suspect files and refuses conversion before control or key effects", async () => {
@@ -221,7 +221,8 @@ it("retains unbound schema2 suspect files and refuses conversion before control 
 });
 for (const browserFormat of ["current", "predecessor"] as const)
 for (const boundary of ["registry", "control", "marker"] as const) it(`retains the runtime hold through cold machine-control ${boundary} publication recovery with ${browserFormat} browsers`, async () => {
-  const f = await priorFormatFixture(), original = sourceBytes(f), maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
+  const f = await priorFormatFixture(), original = sourceBytes(f), database = readFileSync(f.databasePath);
+  const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   const rename = nativeFs.renameSync; let fired = false;
   const fault = vi.spyOn(nativeFs, "renameSync").mockImplementation((source, target) => {
     rename(source, target);
@@ -255,15 +256,19 @@ for (const boundary of ["registry", "control", "marker"] as const) it(`retains t
     composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   assert.equal(recovered.state, "upgraded"); assert.equal(recovered.runtimeAccess, "onboarding-incomplete"); assert.equal(recovered.profileCount, 1);
   if (browserFormat === "predecessor") assert.equal(await cold.stopped.upgradeBrowserRoots(createNativeBrowserProbe, systemClock), "upgraded");
+  assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
   assertCanonicalCredentialConversion(f, recovered.receiptId, cold);
-  cold.release();
-  cold = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime);
-  const current = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, { clock: systemClock,
-    composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
-  assert.deepEqual(current, { state: "current", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
-  assert.throws(() => cold.profiles.admitProfile(f.profileId), /offline-maintenance-busy/u);
   for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
   cold.release();
+  cold = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime, { convertPredecessor: true });
+  try {
+    assertBackedCurrentRegistry(f, cold, [f.profileId]);
+    const current = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, { clock: systemClock,
+      composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
+    assert.deepEqual(current, { state: "current", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
+    assert.throws(() => cold.profiles.admitProfile(f.profileId), /offline-maintenance-busy/u);
+    assert.deepEqual(readFileSync(f.databasePath), database);
+  } finally { cold.release(); }
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", coldLifetime);
   try { assert.throws(() => machine.profiles.admitProfile(f.profileId), /profile-storage-claim-unavailable/u); }
   finally { machine.release(); if (coldLifetime !== f.lifetime) await coldLifetime.close(); await f.close(); }

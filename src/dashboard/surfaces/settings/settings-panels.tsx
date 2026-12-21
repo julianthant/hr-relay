@@ -1,6 +1,7 @@
 import { ArrowUp, ChartNoAxesColumn, Check, CircleAlert, Folder, Gauge, Keyboard, ListTree, Monitor, SlidersHorizontal, Table2, User, X } from "lucide-react";
 import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
+import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
 import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Notice, SearchInput, SectionLabel } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
@@ -133,10 +134,35 @@ export function SettingsNavHeader({ refreshMark, onClose }: { refreshMark: React
   return <header className="settings-nav-header"><h2>Settings</h2>{refreshMark}<IconButton label="Close settings" size="sm" icon={<X className={dsIcon.md} />} onClick={onClose} /></header>;
 }
 
-function AccountSection({ page, editor }: { page: SettingsPageProps; editor: Editor }) {
+function credentialsReady(editor: Editor): boolean | "unknown" {
+  const { protectedEditor: credentials } = editor;
+  if (editor.editor.state !== "loaded" || editor.locked || editor.refreshing || credentials.locked || credentials.dirtyCount > 0) return "unknown";
+  const store = editor.editor.document.protectedSettings;
+  if (store.state !== "available" || credentials.save.state !== "idle" && credentials.save.state !== "applied") return "unknown";
+  return store.readback.entries.ucpathUserId.present && store.readback.entries.ucpathPassword.present;
+}
+
+function AccountSection({ page, editor, requestExit }: { page: SettingsPageProps; editor: Editor; requestExit: SettingsExitGuard }) {
   const { accountPage, profileName, deleteAccount } = page.profile;
   if (accountPage === undefined) return <SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} />;
-  return <AccountSettings page={accountPage} username={accountPage.values.username} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
+  const store = editor.editor.state === "loaded" ? editor.editor.document.protectedSettings : undefined;
+  const begin = accountPage.onDuoSetup;
+  const openSetup = async (present = () => true) => {
+    if (!accountPage.duoNotSetUp) return begin?.(present, requestExit);
+    try {
+      const fresh = (await editor.readCurrent()).protectedSettings;
+      if (fresh.state !== "available") return "Could not verify UCSD sign-in. Reopen Account to try again.";
+      if (store?.state !== "available" || fresh.readback.revision !== store.readback.revision
+        || !fresh.readback.entries.ucpathUserId.present || !fresh.readback.entries.ucpathPassword.present) {
+        return "UCSD sign-in changed. Check both fields before starting Duo setup.";
+      }
+    } catch { return "Could not verify UCSD sign-in. Reopen Account to try again."; }
+    return present() ? begin?.(present, requestExit) : undefined;
+  };
+  const account = begin ? { ...accountPage, onDuoSetup: (present = () => true) => new Promise<string | undefined>(resolve => {
+    requestExit(() => resolve(present() ? openSetup(present) : undefined), () => resolve(undefined));
+  }) } : accountPage;
+  return <AccountSettings page={account} credentialsReady={credentialsReady(editor)} ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
     credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} /> : undefined}
     deleteAccount={deleteAccount ?? <DeleteAccountControl presentation={{ state: "unavailable" }} />} />;
 }
@@ -150,18 +176,18 @@ function UnrenderedSection({ entry }: { entry: SettingsNavEntry }) {
   </section>;
 }
 
-function OpenSectionBody({ page, editor, entry }: { page: SettingsPageProps; editor: Editor; entry: SettingsNavEntry }) {
+function OpenSectionBody({ page, editor, entry, requestExit }: { page: SettingsPageProps; editor: Editor; entry: SettingsNavEntry; requestExit: SettingsExitGuard }) {
   const editable = editor.editor.state !== "failed" && EditableSettingsSectionIdSchema.safeParse(entry.id).success;
   return <>
     {entry.id === "spreadsheets" && <SheetsV2 onOpenRun={page.onOpenRun} />}
     {entry.id === SETTINGS_KEYBOARD_SECTION_ID && <KeyboardSection onSaved={page.save?.onSaved} />}
     {editable && <EditableSettingsSection editor={editor} sectionId={entry.id} appearance={page.appearance} />}
-    {entry.id === "account" && <AccountSection page={page} editor={editor} />}
+    {entry.id === "account" && <AccountSection page={page} editor={editor} requestExit={requestExit} />}
     {entry.source === "served" && !RENDERED_SERVED_SECTION_IDS.has(entry.id) && <UnrenderedSection entry={entry} />}
   </>;
 }
 
-export function SettingsBody({ page, editor, resolution, isDataSection }: { page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean }) {
+export function SettingsBody({ page, editor, resolution, isDataSection, requestExit }: { page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; requestExit: SettingsExitGuard }) {
   const activeId = resolution.state === "open" ? resolution.entry.id : undefined;
   return <>
     {editor.editor.state === "failed" && !isDataSection && activeId !== "spreadsheets" && (
@@ -169,7 +195,7 @@ export function SettingsBody({ page, editor, resolution, isDataSection }: { page
     )}
     {resolution.state === "empty" && <Notice tone="warning" title="No settings sections" />}
     {isDataSection && page.dataContent}
-    {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} />}
+    {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} requestExit={requestExit} />}
   </>;
 }
 

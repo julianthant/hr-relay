@@ -36,9 +36,12 @@ describe("workflow timekeeper identity after a profile details edit", () => {
     const before = plan();
     assert.equal(timekeeper(before), "Alex Rivera");
 
-    // The admission captured before the edit stays usable: names are no longer part of its storage claim.
     assert.equal(session.changeDetails(alex.token, { name: { firstName: "Alexis", lastName: "Rivers" }, initials: "AXR", timekeeperName: "Lex Rivers" }).state, "changed");
-    const identity = () => { const admitted = readAdmittedProfileIdentity(machine.machine, owner); return [admitted.displayName, admitted.initials]; };
+    const identity = () => {
+      const admitted = readAdmittedProfileIdentity(machine.machine, owner);
+      assert.ok(admitted);
+      return [admitted.displayName, admitted.initials];
+    };
     assert.deepEqual(identity(), ["Lex Rivers", "AR"]);
     assert.equal(session.changeDetails(alex.token, { timekeeperInitials: "LXR" }).state, "changed");
     assert.deepEqual(identity(), ["Lex Rivers", "LXR"]);

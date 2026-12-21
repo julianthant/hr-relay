@@ -4,7 +4,7 @@ import { readdirSync } from "node:fs";
 import { z } from "zod";
 import type { Clock } from "../../../rules/time/clock.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { BrowserRootSchema, BrowserRootsSchema, StoppedBrowserRootsV1Schema, StoppedBrowserRootsV2Schema } from "../browser-root-contract.js";
+import { BrowserRootSchema, BrowserRootsSchema, isRetainedBrowserRegistryStage, StoppedBrowserRootsV1Schema, StoppedBrowserRootsV2Schema } from "../browser-root-contract.js";
 import { profileReservations, type BrowserProfileProbeFactory } from "../browser-roots.js";
 import { assertStoppedMachineMaintenance, type InstallationLease } from "../admission/installation.js";
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
@@ -68,8 +68,7 @@ function upgradeContext(lease: InstallationLease, operation: OfflineMaintenanceO
   const control = join(context.workspace, ".tracker", "control"), machine = join(state, "machine");
   const path = join(machine, "browser-roots.json"), journalPath = join(control, "browser-root-upgrade.json");
   const files = upgradeFiles(state, held);
-  const registryStages = () => readdirSync(machine).filter(name => name.startsWith("browser-roots.json.")
-    || name.startsWith(".browser-roots.") && name !== ".browser-roots.lock");
+  const registryStages = () => readdirSync(machine).filter(isRetainedBrowserRegistryStage);
   const backupRoot = join(control, "browser-root-upgrades");
   const proveUnused = proveUnusedRoots(lease, operation, held);
   return { ...files, held, path, lease, operation, state, machine, control, journalPath, registryStages, backupRoot, proveUnused };
@@ -85,7 +84,7 @@ function openUpgrade(ctx: Context) {
   }
   if (source === undefined) {
     const marker = read(join(machine, "profile-registry-version.json"));
-    if (pending !== undefined || marker !== undefined && z.object({ schemaVersion: z.number() }).parse(decode(marker.bytes)).schemaVersion === 10) refuse("source-missing");
+    if (pending !== undefined || marker !== undefined && z.object({ schemaVersion: z.number() }).parse(decode(marker.bytes)).schemaVersion >= 10) refuse("source-missing");
     return "current" as const;
   }
   return inspectRegistry(ctx, source, pending);

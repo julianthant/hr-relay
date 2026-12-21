@@ -4,14 +4,16 @@ import type { CredentialInventory } from "./credential-inventory.js";
 import { withOperationProof } from "../storage/configuration/credential-safe-file.js";
 import { createSessionContext, close, closeOnboarding } from "./session-context.js";
 import { readDuoKeys, changeDuoKey, beginDuoReenrol, readDuoReenrol, showDuoReenrolBrowser, reopenDuoReenrolBrowser, openDuoReenrolPortal, startDuoReenrol, confirmDuoReenrol, cancelDuoReenrolAttempt, cancelDuoReenrol, closeDuoReenrol, commitDuoReenrol, duoReenrolCommitHeld } from "./session-reenrol.js";
-import { signUp, assertOnboardingAbort, readOnboarding, showOnboardingBrowser, reopenOnboardingBrowser, openOnboardingPortal, startOnboardingDuo, confirmOnboardingDuo, cancelOnboardingDuo, completeOnboarding, cancelOnboarding } from "./session-sign-up.js";
+import { openInstallationPerson, assertOnboardingAbort, readOnboarding, showOnboardingBrowser, reopenOnboardingBrowser, openOnboardingPortal,
+  startOnboardingDuo, confirmOnboardingDuo, cancelOnboardingDuo, completeOnboarding, cancelOnboarding } from "./session-sign-up.js";
 import { recoverOnboarding } from "./session-recovery.js";
 import { reconcileDuoReenrolCommits } from "./session-duo-commit.js";
-import { signIn, openInstallationPerson, resumeSignedInProfile, changePassword, changeUsername, changeDetails } from "./session-login.js";
-import { accountOf } from "./session-authority.js";
-import { logOut, confirmPendingLogoutLogin, authorizeLogoutContinuation, resumeLogout, deleteLoggedOutAccount, logoutOperations } from "./session-logout.js";
+import { changeDetails, accountOf } from "./session-authority.js";
+import { beginErasure, resumeLogout, deleteLoggedOutAccount, logoutOperations } from "./session-logout.js";
 import { prepareCurrentStorage, readCurrentAuthority, revalidateAuthority } from "./session-snapshot.js";
 import { readFile } from "./session-file.js";
+
+export { initializeSignUpCredentials } from "./session-sign-up.js";
 
 export interface ProfileActivity {
   hasUnquiescedWork(profileId: string): boolean;
@@ -65,8 +67,18 @@ function withProvedOperations<T extends object>(api: T): T {
 }
 
 export function createProfileSession(input: Parameters<typeof createSessionContext>[0]) {
-  const ctx = createSessionContext(input);
-  return withProvedOperations({
+  return createProfileSessionPorts(input).session;
+}
+
+export function createProfileSessionPorts(input: Parameters<typeof createSessionContext>[0]) {
+  return bindProfileSession(input, { onboardingSessions: new Map(), storageAdmissions: new Map() });
+}
+
+export function bindProfileSession(...args: Parameters<typeof createSessionContext>) {
+  const ctx = createSessionContext(...args);
+  const settlement = withProvedOperations({ beginErasure: beginErasure.bind(null, ctx), resumeLogout: resumeLogout.bind(null, ctx),
+    deleteLoggedOutAccount: deleteLoggedOutAccount.bind(null, ctx), logoutOperations: logoutOperations.bind(null, ctx) });
+  const session = withProvedOperations({
     close: close.bind(null, ctx),
     closeOnboarding: closeOnboarding.bind(null, ctx),
     readDuoKeys: readDuoKeys.bind(null, ctx),
@@ -83,7 +95,6 @@ export function createProfileSession(input: Parameters<typeof createSessionConte
     closeDuoReenrol: closeDuoReenrol.bind(null, ctx),
     commitDuoReenrol: commitDuoReenrol.bind(null, ctx),
     duoReenrolCommitHeld: duoReenrolCommitHeld.bind(null, ctx),
-    signUp: signUp.bind(null, ctx),
     assertOnboardingAbort: assertOnboardingAbort.bind(null, ctx),
     readOnboarding: readOnboarding.bind(null, ctx),
     showOnboardingBrowser: showOnboardingBrowser.bind(null, ctx),
@@ -96,21 +107,13 @@ export function createProfileSession(input: Parameters<typeof createSessionConte
     cancelOnboarding: cancelOnboarding.bind(null, ctx),
     recoverOnboarding: recoverOnboarding.bind(null, ctx),
     reconcileDuoReenrolCommits: reconcileDuoReenrolCommits.bind(null, ctx),
-    signIn: signIn.bind(null, ctx),
-    openInstallationPerson: openInstallationPerson.bind(null, ctx), resumeSignedInProfile: resumeSignedInProfile.bind(null, ctx),
-    changePassword: changePassword.bind(null, ctx),
-    changeUsername: changeUsername.bind(null, ctx),
+    openInstallationPerson: openInstallationPerson.bind(null, ctx),
     account: accountOf.bind(null, ctx),
     changeDetails: changeDetails.bind(null, ctx),
-    logOut: logOut.bind(null, ctx),
-    confirmPendingLogoutLogin: confirmPendingLogoutLogin.bind(null, ctx),
-    authorizeLogoutContinuation: authorizeLogoutContinuation.bind(null, ctx),
-    resumeLogout: resumeLogout.bind(null, ctx),
-    deleteLoggedOutAccount: deleteLoggedOutAccount.bind(null, ctx),
-    logoutOperations: logoutOperations.bind(null, ctx),
     prepareCurrentStorage: prepareCurrentStorage.bind(null, ctx),
     readCurrentAuthority: readCurrentAuthority.bind(null, ctx),
     revalidateAuthority: revalidateAuthority.bind(null, ctx),
     readFile: readFile.bind(null, ctx),
   });
+  return { session, settlement };
 }

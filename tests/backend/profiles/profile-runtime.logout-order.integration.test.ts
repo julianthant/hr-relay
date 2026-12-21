@@ -5,7 +5,7 @@ import { composeProfileSettings } from "../../../src/backend/app/composition/das
 import { assertProfileBrowserRoot, composeProfileClosureInventory } from "../../../src/backend/app/composition/profile-credential-inventory.js";
 import { attachStorageSlowOperations, createSlowOperationEvents } from "../../../src/backend/app/composition/storage-compose.js";
 import { composeProfileRuntime } from "../../../src/backend/profiles/profile-runtime.js";
-import { createProfileSession } from "../../../src/backend/profiles/profile-session.js";
+import { createProfileSessionPorts } from "../../../src/backend/profiles/profile-session.js";
 import type { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -91,7 +91,7 @@ function recordStoppedLogout(stopped: Awaited<ReturnType<AuthorityDatabase["logo
 
 function signedInRuntime(machine: RuntimeAdmission, effects: string[]) {
   recordAccountClosure(effects);
-  const runtime = runtimeFor(machine, effects), active = runtime.storage.session.signIn(signIn);
+  const runtime = runtimeFor(machine, effects), active = runtime.storage.session.openInstallationPerson(signIn);
   assert.equal(active.state, "active");
   const { database } = runtime.storage.selectedContext(active.token);
   const config = database.authority.runtimeConfig.get();
@@ -160,11 +160,11 @@ it("commits the logout hold and run pause before stopping supervision and settli
     await Promise.race([workerStopped.promise, draining]);
     releaseActivity.resolve();
     await draining;
-    const logout = runtime.storage.session.logOut(active.token, signIn);
+    const logout = runtime.storage.settlement.beginErasure(active.token, signIn);
     assert.equal(logout.state, "cancelling");
     assert.ok(logout.operationId);
     await runtime.logout.awaitClosurePreparation(active.profileId);
-    assert.deepEqual(runtime.storage.session.resumeLogout(logout.operationId), { state: "signed-out" });
+    assert.deepEqual(runtime.storage.settlement.resumeLogout(logout.operationId), { state: "signed-out" });
     assert.deepEqual(effects, [
       "committed logout admission with unpaused run", "command cancellation requested", "command drain started",
       "committed logout admission with paused run", "supervisor stopping for logout", "supervisor stopped", "command drained",
@@ -184,7 +184,7 @@ it("commits cold logout settlement before publishing completion and releasing st
   const profile = await createBoundProfileFixture(), effects: string[] = [];
   const clock = manualClock(new Date(signIn.at));
   try {
-    const seed = createProfileSession({ machineRoot: profile.machine.stateRoot, admission: profile.machine, clock,
+    const { session: seed, settlement } = createProfileSessionPorts({ machineRoot: profile.machine.stateRoot, admission: profile.machine, clock,
       activity: { hasUnquiescedWork: () => true },
       prepareLogout(_profileId, admission) {
         const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
@@ -197,9 +197,9 @@ it("commits cold logout settlement before publishing completion and releasing st
     });
     const pending = (() => {
       try {
-        const active = seed.signIn(signIn);
+        const active = seed.openInstallationPerson(signIn);
         assert.equal(active.state, "active");
-        const logout = seed.logOut(active.token, signIn);
+        const logout = settlement.beginErasure(active.token, signIn);
         assert.equal(logout.state, "cancelling");
         assert.ok(logout.operationId);
         return { profileId: active.profileId, operationId: logout.operationId };
@@ -217,11 +217,9 @@ it("commits cold logout settlement before publishing completion and releasing st
         effects.push("cold settlement started");
         return recordStoppedLogout(await resume(...args), effects);
       });
-      const continuation = runtime.storage.session.authorizeLogoutContinuation(signIn);
-      assert.equal(continuation.state, "authorized");
-      assert.equal(continuation.resume().state, "cancelling");
+      assert.equal(runtime.storage.settlement.resumeLogout(pending.operationId).state, "cancelling");
       await runtime.logout.awaitClosurePreparation(pending.profileId);
-      assert.deepEqual(runtime.storage.session.resumeLogout(pending.operationId), { state: "signed-out" });
+      assert.deepEqual(runtime.storage.settlement.resumeLogout(pending.operationId), { state: "signed-out" });
       assert.deepEqual(effects, [
         "cold settlement started", "settlement committed", "stopped custody proved",
         "logout completion started", "logout completion published", "stopped custody released",
@@ -261,7 +259,7 @@ it("commits shutdown holds and drains commands before proving closure and closin
 it("waits for an in-flight selected authority open so shutdown leaves no authority handle open", async () => {
   await runCloseInterleavings(async hold => {
     const profile = await createBoundProfileFixture({ sharedMachine: true }), effects: string[] = [];
-    const runtime = runtimeFor(profile.machine, effects), active = runtime.storage.session.signIn(signIn);
+    const runtime = runtimeFor(profile.machine, effects), active = runtime.storage.session.openInstallationPerson(signIn);
     assert.equal(active.state, "active");
     let opened: AuthorityDatabase | undefined, heldAtShutdown = false, shutdownStarted = false;
     const openObserved = AuthorityDatabase.openObserved.bind(AuthorityDatabase);
