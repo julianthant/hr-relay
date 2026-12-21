@@ -270,8 +270,8 @@ it.each(["browse refusal", "hidden run"] as const)("settles repeated Runs Retry 
       const browseRead = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
       if (!hidden) population.mockReturnValueOnce(reportRead.promise);
       read.mockReturnValueOnce(browseRead.promise);
-      const populationCount = population.mock.calls.length;
-      const browseCount = read.mock.calls.length;
+      const populationCount: number = population.mock.calls.length;
+      const browseCount: number = read.mock.calls.length;
       const action = await begin();
       assert.equal(document.activeElement === heading, true);
       assert.equal(retry() === undefined, true);
