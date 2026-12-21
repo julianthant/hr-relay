@@ -9,9 +9,10 @@ import { refused, type ComposeInput } from "./command-compose.js";
 import { composeGateAnswer } from "./command-compose-gate.js";
 import { composeRename, composeRetry, composeRunLifecycle } from "./command-compose-run.js";
 import { composeParkedCheck, composeReferenceRowChoice, composeWorkbookRowChoice, composeWriteDecision } from "./command-compose-writes.js";
+import type { StandaloneRetryFacts } from "./retry-source.js";
 
 export { verifyShellCommandEffect } from "./command-effect.js";
-export { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches } from "./retry-source.js";
+export { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, isStandaloneOcrRoot, standaloneRetryAction } from "./retry-source.js";
 export { composeStopWorkerCommand, composePlanWorkerCountCommand, composeSpawnWorkerCommand } from "./worker-command-dispatch.js";
 
 export type CommandAction = Extract<ActionDescriptorWire, { kind: "command" }>;
@@ -28,6 +29,7 @@ export interface CommandContext {
   readonly parkedWrite?: ParkedWriteDetailWire | undefined;
   readonly childRetry?: RunDetailWire["childRetry"];
   readonly batchMemberRetry?: QueueSurfaceWire;
+  readonly standaloneRetry?: StandaloneRetryFacts;
   readonly queueMemberRetry?: QueueSurfaceWire | undefined;
   readonly transactionId?: string | undefined;
   readonly workbookWrite?: RunWorkbookWritesWire["operations"][number];

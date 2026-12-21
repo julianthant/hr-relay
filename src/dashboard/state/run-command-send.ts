@@ -10,7 +10,7 @@ import type { createRunLaunchService } from "../surfaces/run-start/run-launch-mo
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import type { createRowWait } from "./row-wait.js";
 import { commandRowRevision, runCommandRefreshesDay, runCommandState, type CorrectionLaunches, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
-import { commandBlocksDecision, matchesDecision, replayMatches, type RunDecisionFacts } from "./run-decision-match.js";
+import { commandBlocksDecision, isStandaloneRetry, matchesDecision, replayMatches, type RunDecisionFacts } from "./run-decision-match.js";
 
 export interface RunCommandSession {
   readonly client: DashboardClient;
@@ -92,8 +92,10 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
     live.current?.session.binding?.feedback(outcome);
     refreshAfter(session, binding, envelope, outcome);
   };
+  const day = binding.authority.day;
+  const readbackScope = isStandaloneRetry(live.current.facts, envelope) ? { day, standalone: row } : day;
   const options: CommandExecutionOptions = { scope: binding.scope, publish,
-    readback: (input, reply) => verifyShellCommandEffect(client, binding.authority.day, input, reply) };
+    readback: (input, reply) => verifyShellCommandEffect(client, readbackScope, input, reply) };
   if (envelope.family === "start" && launch !== undefined) await launch.submit(envelope, binding, corrections?.get(row.runId)?.plan, publish);
   else if (replay) await binding.executor.replay(envelope.commandId, options);
   else await binding.executor.execute(envelope, options);

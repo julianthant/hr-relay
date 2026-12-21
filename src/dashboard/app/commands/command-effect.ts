@@ -1,4 +1,4 @@
-import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
+import type { DashboardDayWire, QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import type { CommandResult, DashboardCommandRequest } from "../../../rules/commands/commands.js";
 import type { DashboardClient } from "../../client/index.js";
@@ -73,23 +73,26 @@ function verifyGrouping(current: DashboardDayWire, { target, payload }: RequestO
     && presentation.groupInQueue === payload.groupInQueue), current);
 }
 
-async function verifyRun(client: DashboardClient, day: string, request: RunRequest, reply: CommandReply): Promise<CommandReadbackVerification> {
+async function verifyRun(client: DashboardClient, request: RunRequest, reply: CommandReply, {
+  day, standalone,
+}: Readonly<{ day: string; standalone?: QueueSurfaceWire | undefined }>): Promise<CommandReadbackVerification> {
   switch (request.type) {
     case "resolve-workbook-reference-row": return verifyReferenceRow(client, request, reply);
     case "resolve-workbook-row": return verifyWorkbookRow(client, request, reply);
     case "recheck-write": case "resolve-write-absent": case "fail-read-back": return verifyWriteDecision(client, request, reply);
-    case "retry": return verifyRetry(client, request, reply, () => openQueueReadback(client, day));
+    case "retry": return verifyRetry(client, request, reply, { openQueue: () => openQueueReadback(client, day), standalone });
     case "delete": return verifyDelete(client, request, reply);
     default: return verifyRunRow(client, request, reply, await openQueueReadback(client, day));
   }
 }
 
 export async function verifyShellCommandEffect(
-  served: DashboardClient, day: string, request: DashboardCommandRequest, reply: CommandReply,
+  served: DashboardClient, scope: string | Readonly<{ day: string; standalone: QueueSurfaceWire }>, request: DashboardCommandRequest, reply: CommandReply,
 ): Promise<CommandReadbackVerification> {
   const client = readbackClient(served);
+  const day = typeof scope === "string" ? scope : scope.day;
   switch (request.family) {
-    case "run": return verifyRun(client, day, request, reply);
+    case "run": return verifyRun(client, request, reply, typeof scope === "string" ? { day } : scope);
     case "application": return verifyApplication(client, request, reply);
     case "notification": return verifyNotification(request, reply);
     case "gate": return verifyGate(client, request);

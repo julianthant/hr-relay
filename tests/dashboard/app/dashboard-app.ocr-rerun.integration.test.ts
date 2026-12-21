@@ -7,12 +7,13 @@ import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { RerunValuesResponseSchema, type RerunValuesRefusalCode } from "../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../src/models/dashboard/rerun-warning.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../src/models/dashboard/start-plan.js";
 import { StandaloneOcrInput } from "../../../src/models/workflows/standalone-ocr/input.js";
 import { CommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../support/fixtures/dashboard/fixture-chatgpt-account.js";
-import { completedOcrFixture, descriptor, ORIGINAL_ROSTER_REFERENCES, PLANNED_ROSTER_REFERENCES, ROSTER_READS, SOURCE_PDF } from "../../support/fixtures/dashboard/standalone-ocr-roster.js";
+import { completedOcrFixture, descriptor, failedOcrFixture, ORIGINAL_ROSTER_REFERENCES, PLANNED_ROSTER_REFERENCES, ROSTER_READS, selectiveOcrRetryFixture, SOURCE_PDF } from "../../support/fixtures/dashboard/standalone-ocr-roster.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 import { dialogFixtures } from "../../support/helpers/dashboard/run-start-dialog-fixtures.js";
 import { detail } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
@@ -60,23 +61,32 @@ function planFor(input: unknown, mode: Mode) {
 
 type Entry = "Queue" | "Logs";
 type Mode = "saved" | "none";
-function fixtureClient(entry: Entry, mode: Mode, sample: boolean, { profile, row, source, snapshot }: ReturnType<typeof completedOcrFixture>) {
+type SourceRefusal = Extract<RerunValuesRefusalCode, "source-invalid" | "source-stale">;
+type OcrFixture = ReturnType<typeof completedOcrFixture> & Partial<Pick<ReturnType<typeof selectiveOcrRetryFixture>, "retryReads">>;
+
+function fixtureClient(entry: Entry, mode: Mode, sample: boolean, fixture: OcrFixture & { refusal: SourceRefusal | undefined }) {
+  const { profile, row, source, snapshot, refusal, retryReads } = fixture;
   const { app } = createFixtureBff({ profile });
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const { pathname, searchParams } = new URL(url);
     if (pathname === "/api/v1/start-plans" && init?.method === "POST") {
       return Response.json(planFor(await new Request(url, init).json(), mode));
     }
+    if (retryReads !== undefined && pathname === "/api/v1/commands" && init?.method === "POST") {
+      return Response.json(await retryReads.executeCommand(await new Request(url, init).json()));
+    }
     if (pathname !== `/api/v1/runs/${source.runId}/rerun-values`) return app.request(url, init);
-    return searchParams.get("expectedVersion") === String(source.expectedVersion)
-      ? Response.json({ state: "available", snapshot }) : Response.json({ state: "refused", code: "source-stale" }, { status: 409 });
+    const code = searchParams.get("expectedVersion") === String(source.expectedVersion) ? refusal : "source-stale";
+    return code === undefined ? Response.json({ state: "available", snapshot })
+      : Response.json(RerunValuesResponseSchema.parse({ state: "refused", code }), { status: 409 });
   } });
   const reruns = vi.fn((input: unknown) => transport.rerunValues(input));
   const plans = vi.fn((input: unknown) => transport.submitStartPlan(input));
   const upload = vi.fn<DashboardClient["uploadOcrSource"]>(async () => { throw new Error("Rerun attempted a new upload"); });
-  const sent = vi.fn<DashboardClient["executeCommand"]>(async input => CommandResultSchema.parse({
+  const sent = vi.fn<DashboardClient["executeCommand"]>(retryReads !== undefined ? transport.executeCommand.bind(transport) : async input => CommandResultSchema.parse({
     state: "rejected", code: "invalid-state", message: "Synthetic command refusal", commandId: CommandRequestSchema.parse(input).commandId,
   }));
+  const runDetail = vi.fn<DashboardClient["runDetail"]>(retryReads?.runDetail ?? (async () => detail({ row, workflowLabel: descriptor.label })));
   const warnings = vi.fn<DashboardClient["previewRerunWarnings"]>(async input => RerunWarningWireSchema.parse({
     workflowId: row.workflowId, rerun: { source: RerunWarningRequestSchema.parse(input).source, warnings: [], warningDigest: fixtures.HASH },
   }));
@@ -84,7 +94,7 @@ function fixtureClient(entry: Entry, mode: Mode, sample: boolean, { profile, row
     ...(sample ? { environment: async () => ({ kind: "installed", profile: "development", scenario: "everyday" }) } : {}),
     readPreflight: async () => sample ? { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON } : fixtures.READY,
     checkChatGptAccount: async () => FIXTURE_CHATGPT_OCR_AVAILABLE,
-    runDetail: async () => detail({ row, workflowLabel: descriptor.label }),
+    runDetail, ...(retryReads === undefined ? {} : { runSection: retryReads.runSection }),
     subscribeDay(input) {
       assert.equal(input.day, profile.day.day);
       input.onDay(profile.day); input.onState({ state: "live" });
@@ -92,7 +102,7 @@ function fixtureClient(entry: Entry, mode: Mode, sample: boolean, { profile, row
     },
     rerunValues: reruns, submitStartPlan: plans, executeCommand: sent, previewRerunWarnings: warnings, uploadOcrSource: upload,
   };
-  return { client, reruns, plans, sent, warnings, upload };
+  return { client, reruns, plans, sent, warnings, upload, runDetail };
 }
 
 async function openRerun(entry: Entry, runId: string) {
@@ -106,7 +116,7 @@ async function openRerun(entry: Entry, runId: string) {
     assert.equal(workflow.getAttribute("aria-current"), "page");
     const row = await vi.waitFor(() => {
       const found = document.querySelector(`[aria-label="Queue"] [data-demo-row-id="${runId}"]`);
-      assert.ok(found, `Missing completed ${descriptor.label} row for ${runId}`);
+      assert.ok(found, `Missing ${descriptor.label} row for ${runId}`);
       return found;
     });
     assert.equal(row.querySelector('button[aria-label="Retry"]'), null);
@@ -121,9 +131,18 @@ async function openRerun(entry: Entry, runId: string) {
   await click(menuItem);
 }
 
-async function mountOcr(entry: Entry, mode: Mode, sample: boolean, evidence?: Parameters<typeof completedOcrFixture>[1]) {
-  const fixture = completedOcrFixture(mode, evidence);
-  const world = fixtureClient(entry, mode, sample, fixture);
+function mountOcr(entry: Entry, mode: Mode, sample: boolean, evidence?: Parameters<typeof completedOcrFixture>[1]) {
+  return mountOcrFixture(entry, mode, sample, completedOcrFixture(mode, evidence));
+}
+
+async function mountOcrFixture(entry: Entry, mode: Mode, sample: boolean, fixture: OcrFixture & { refusal?: SourceRefusal }) {
+  const world = await mountOcrSurface(entry, mode, sample, fixture);
+  await openRerun(entry, fixture.source.runId);
+  return world;
+}
+
+async function mountOcrSurface(entry: Entry, mode: Mode, sample: boolean, fixture: OcrFixture & { refusal?: SourceRefusal }) {
+  const world = fixtureClient(entry, mode, sample, { ...fixture, refusal: fixture.refusal });
   const { day } = fixture.profile;
   const { runId } = fixture.source;
   const selection = entry === "Logs" ? `&run=${runId}&section=logs` : "";
@@ -134,7 +153,6 @@ async function mountOcr(entry: Entry, mode: Mode, sample: boolean, evidence?: Pa
   await act(async () => root?.render(createElement(DashboardClientProvider, { client: world.client,
     children: createElement(EnvironmentLabel, null, createElement(DashboardApp)) })));
   await vi.waitFor(() => assert.ok(document.querySelector('[aria-label="Runtime profile"]')));
-  await openRerun(entry, runId);
   return { ...world, source: fixture.source };
 }
 
@@ -178,6 +196,67 @@ it.each(cases)("%s reviews completed OCR with mode %s before Start (sample = %s)
   assert.notEqual(submission.readingId, SOURCE_PDF.readingId);
   assert.deepEqual({ ...submission, readingId: SOURCE_PDF.readingId }, SOURCE_PDF);
   assert.equal(upload.mock.calls.length, 0);
+});
+
+function submitFocusedRetry(retry: HTMLButtonElement) {
+  return act(async () => {
+    assert.equal(retry.type, "submit");
+    assert.ok(retry.form);
+    retry.focus();
+    assert.equal(document.activeElement, retry);
+    retry.form.requestSubmit(retry);
+  });
+}
+
+it("submits the served Standalone OCR Retry from its keyboard form and keeps explicit Rerun in review", async () => {
+  const fixture = selectiveOcrRetryFixture("current");
+  const { source, sent, reruns, plans, warnings, upload, runDetail } = await mountOcrSurface("Logs", "saved", false, fixture);
+  const retry = await vi.waitFor(() => button(document.body, "Retry step"));
+  assert.equal(retry.disabled, false);
+  assert.deepEqual([sent.mock.calls, reruns.mock.calls, plans.mock.calls, warnings.mock.calls, upload.mock.calls], [[], [], [], [], []]);
+  runDetail.mockClear();
+  await submitFocusedRetry(retry);
+  await vi.waitFor(() => assert.match(document.body.textContent ?? "", /Decision confirmed/u));
+  assert.equal(sent.mock.calls.length, 1);
+  const { commandId, requestedAt, ...command } = CommandRequestSchema.parse(sent.mock.calls[0]?.[0]);
+  assert.ok(commandId && requestedAt);
+  assert.deepEqual(command, { family: "run", type: "retry", source: "run-detail", requestedBy: fixture.profile.bootstrap.actor.id, target: source });
+  assert.deepEqual(runDetail.mock.calls.slice(0, 2).map(([id]) => id), [source.runId, fixture.replacementId]);
+  assert.equal(retry.disabled, true);
+  await click(retry);
+  assert.equal(sent.mock.calls.length, 1);
+  assert.equal(document.querySelector(".launch-dialog"), null);
+  assert.deepEqual([reruns.mock.calls, plans.mock.calls, warnings.mock.calls, upload.mock.calls], [[], [], [], []]);
+  await openRerun("Logs", source.runId);
+  await vi.waitFor(() => assert.match(currentDialog().textContent ?? "", /Saved roster/u));
+  assert.deepEqual(reruns.mock.calls, [[source]]);
+  assert.deepEqual([plans.mock.calls, warnings.mock.calls, upload.mock.calls], [[], [], []]);
+  assert.equal(sent.mock.calls.length, 1);
+});
+
+it.each(["wrong retryOf", "same attempt", "parented", "lost"] as const)("holds uncertain Standalone OCR Retry without replay (%s)", async evidence => {
+  const { sent, reruns, plans, warnings, upload } = await mountOcrSurface("Logs", "saved", false, selectiveOcrRetryFixture(evidence));
+  const retry = await vi.waitFor(() => button(document.body, "Retry step"));
+  await submitFocusedRetry(retry);
+  await vi.waitFor(() => {
+    assert.match(document.body.textContent ?? "", evidence === "lost" ? /Not confirmed yet/u : /The result could not be confirmed/u);
+    assert.equal(button(document.body, "Retry step").disabled, true);
+  });
+  assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Replay exact decision"), false);
+  assert.doesNotMatch(document.body.textContent ?? "", /Decision confirmed/u);
+  assert.equal(sent.mock.calls.length, 1);
+  assert.deepEqual([reruns.mock.calls, plans.mock.calls, warnings.mock.calls, upload.mock.calls], [[], [], [], []]);
+});
+
+it.each(["stale", "absent"] as const)("keeps Standalone OCR Retry unavailable with %s served authority", async evidence => {
+  const { sent, reruns, plans, warnings, upload } = await mountOcrSurface("Logs", "saved", false, selectiveOcrRetryFixture(evidence));
+  await vi.waitFor(() => assert.match(document.body.textContent ?? "", /PDF read failed/u));
+  const retry = [...document.querySelectorAll("button")].find(candidate => candidate.textContent === "Retry step");
+  if (evidence === "stale") {
+    assert.ok(retry?.disabled);
+    await click(retry);
+  } else assert.equal(retry, undefined);
+  assert.deepEqual([sent.mock.calls, reruns.mock.calls, plans.mock.calls, warnings.mock.calls, upload.mock.calls], [[], [], [], [], []]);
 });
 
 function pressDialogEnter() {
@@ -241,5 +320,75 @@ it.each(["missing-pdf", "missing-mode"] as const)("refuses completed OCR Rerun w
   assert.equal(button(currentDialog(), "Next").disabled, true);
   assert.equal(currentDialog().textContent?.includes("No roster"), false);
   await pressDialogEnter();
+  assert.deepEqual([warnings.mock.calls, plans.mock.calls, sent.mock.calls, upload.mock.calls], [[], [], [], []]);
+});
+
+it("captures the active roster for ordinary failed OCR Rerun after explicit Start", async () => {
+  const { source, reruns, warnings, plans, sent, upload } = await mountOcrFixture("Queue", "saved", false, failedOcrFixture());
+  await click(await vi.waitFor(() => {
+    const dialog = currentDialog();
+    assert.ok(dialog.textContent?.includes("Roster.xlsx"));
+    const next = button(dialog, "Next");
+    assert.equal(next.disabled, false);
+    return next;
+  }));
+  const start = await vi.waitFor(() => {
+    const dialog = currentDialog();
+    assert.ok(dialog.textContent?.includes("Saved roster"));
+    const start = button(dialog, "Start run");
+    assert.equal(start.disabled, false);
+    return start;
+  });
+  await pressDialogEnter();
+  assert.deepEqual([warnings.mock.calls, plans.mock.calls, sent.mock.calls, upload.mock.calls], [[], [], [], []]);
+  await click(start);
+  await vi.waitFor(() => assert.equal(sent.mock.calls.length, 1));
+  assert.deepEqual(reruns.mock.calls, [[source]]);
+  assert.equal(plans.mock.calls.length, 1);
+  const request = StartPlanRequestSchema.parse(plans.mock.calls[0]?.[0]);
+  assert.equal(request.rerunSource?.intent, "rerun");
+  assert.equal(request.rerunSource?.runId, source.runId);
+  assert.equal(request.rerunSource?.expectedVersion, source.expectedVersion);
+  assert.deepEqual(request.workbookReferences, ORIGINAL_ROSTER_REFERENCES.map(({ libraryId, sheetId, version }) => ({
+    entry: 1, libraryId, sheetId, expectedVersion: version,
+  })));
+  const submission = StandaloneOcrInput.parse(request.submissions[0]);
+  assert.notEqual(submission.readingId, SOURCE_PDF.readingId);
+  assert.deepEqual({ ...submission, readingId: SOURCE_PDF.readingId }, { ...SOURCE_PDF, rosterMode: "saved" });
+  assert.equal(CommandRequestSchema.parse(sent.mock.calls[0]?.[0]).type, "start-run");
+  assert.equal(upload.mock.calls.length, 0);
+});
+
+it("blocks ordinary failed OCR Rerun when the saved selection is missing", async () => {
+  const { source, reruns, warnings, plans, sent, upload } = await mountOcrFixture("Queue", "saved", false, failedOcrFixture("missing-workbook"));
+  await vi.waitFor(() => {
+    const dialog = currentDialog();
+    assert.ok(dialog.textContent?.includes("Saved roster"));
+    assert.equal(button(dialog, "Next").disabled, true);
+  });
+  await pressDialogEnter();
+  assert.deepEqual(reruns.mock.calls, [[source]]);
+  assert.deepEqual([warnings.mock.calls, plans.mock.calls, sent.mock.calls, upload.mock.calls], [[], [], [], []]);
+});
+
+const refusedSources = [
+  ["Queue", "source-invalid"], ["Logs", "source-invalid"], ["Queue", "source-stale"], ["Logs", "source-stale"],
+] as const;
+const sourceGuidance = {
+  "source-invalid": /Use Start run because the earlier run’s source could not be verified/u,
+  "source-stale": /Reopen Rerun from the current Queue row because the earlier run changed/u,
+} satisfies Record<SourceRefusal, RegExp>;
+
+it.each(refusedSources)("%s gives a safe next step for served %s without offering to reload", async (entry, refusal) => {
+  const fixture = { ...completedOcrFixture("saved", "exact"), refusal };
+  const { source, reruns, warnings, plans, sent, upload } = await mountOcrFixture(entry, "saved", false, fixture);
+  await vi.waitFor(() => {
+    const dialog = currentDialog();
+    assert.match(dialog.querySelector('[role="alert"]')?.textContent ?? "", sourceGuidance[refusal]);
+    assert.equal(button(dialog, "Next").disabled, true);
+    assert.equal([...dialog.querySelectorAll("button")].some(candidate => candidate.textContent?.trim() === "Retry"), false);
+  });
+  await pressDialogEnter();
+  assert.deepEqual(reruns.mock.calls, [[source]]);
   assert.deepEqual([warnings.mock.calls, plans.mock.calls, sent.mock.calls, upload.mock.calls], [[], [], [], []]);
 });

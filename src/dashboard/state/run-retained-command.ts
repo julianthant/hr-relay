@@ -3,7 +3,7 @@ import type { RetainedCommandAttempt } from "../app/commands/command-executor.js
 import { attemptUnresolved, commandAttemptView } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import { runCommandState, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
-import { commandApplies, matchesDecision, type RunDecisionFacts } from "./run-decision-match.js";
+import { commandApplies, isStandaloneRetry, matchesDecision, type RunDecisionFacts } from "./run-decision-match.js";
 
 const RUN_DECISION_TYPES: readonly string[] = ["recheck-write", "resolve-write-absent", "fail-read-back", "retry", "resolve-workbook-row", "resolve-workbook-reference-row"];
 interface RetainedDecision { readonly attempt: RetainedCommandAttempt; readonly envelope: DashboardCommandRequest }
@@ -30,7 +30,8 @@ export function retainedDecision(newest: RetainedDecision | undefined, facts: Ru
   if (newest === undefined) return undefined;
   const { attempt, envelope } = newest, { outcome } = attempt;
   const view = commandAttemptView(attempt);
-  const kept = attemptUnresolved(attempt) || outcome !== undefined && (view.view !== "landed" || envelope.family === "start") && matchesDecision(facts, envelope);
+  const kept = attemptUnresolved(attempt) || outcome !== undefined
+    && (view.view !== "landed" || envelope.family === "start" || isStandaloneRetry(facts, envelope)) && matchesDecision(facts, envelope);
   return kept ? { envelope, state: runCommandState(view), feedback: outcome !== undefined && "feedback" in outcome ? outcome.feedback.text : undefined } : undefined;
 }
 

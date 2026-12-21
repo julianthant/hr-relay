@@ -83,8 +83,7 @@ function savedRosterReferences(picks: SourcePicks, selection: ReferenceSelection
 export function rerunRosterReferences(
   snapshot: RerunValuesSnapshot | null, mode: PdfRosterMode | null, spreadsheets: Spreadsheets, selections: LaunchDraft["referenceSelections"],
 ) {
-  if (snapshot === null || snapshot.retainedSteps !== undefined || mode === null) return undefined;
-  if (snapshot.source.outcome !== "done") return mode === "saved" ? null : undefined;
+  if (snapshot?.source.outcome !== "done" || snapshot.retainedSteps !== undefined || mode === null) return undefined;
   const picks = snapshot.spreadsheets ?? [];
   if (mode === "none") return picks.length === 0 ? [] : null;
   const { referenceId } = spreadsheets;

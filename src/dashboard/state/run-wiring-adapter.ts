@@ -14,7 +14,7 @@ import { composeAnswer, type ComposeExtras, type RunWiringConfirm } from "./run-
 import { correctionLaunchesFor, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { decisionHeld, dispatchIfDecisionCurrent, sendRunCommand, type LiveRun, type RunCommandSession } from "./run-command-send.js";
 import { answerDecision } from "./run-decision-answer.js";
-import { commandBlocksDecision, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
+import { commandBlocksDecision, isStandaloneRetry, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
 import { keepRunLogs, keptRunLogsState, projectRunLogs, runPanelSnapshot, type RowIdentity, type RunLogAuthority, type RunLogSnapshot } from "./run-log-adapter.js";
 import { RunLogIdentityError } from "./run-log-identity.js";
 import { identityRefusalReason } from "./run-log-notes.js";
@@ -156,7 +156,7 @@ function offeredHandlers({ detail, batchRetry, parked }: RunDecisionFacts, handl
 function useReplay(session: RunCommandSession, facts: RunDecisionFacts, shown: RunCommandAttempt | undefined, dayLoaded: boolean) {
   const envelope = facts.workflowAvailable && shown?.state === "uncertain" ? shown.envelope : undefined;
   const replay = useCallback(() => { if (envelope !== undefined) void sendRunCommand(session, envelope, true); }, [envelope, session]);
-  return envelope === undefined || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
+  return envelope === undefined || isStandaloneRetry(facts, envelope) || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
 }
 
 export function useRunWiring(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined, confirm?: RunWiringConfirm) {

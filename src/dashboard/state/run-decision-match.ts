@@ -1,7 +1,7 @@
 import type { FailureDetailWire, ParkedWriteDetailWire, RunDetailWire, RunWorkbookWritesWire } from "../../models/dashboard/run-detail.js";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, type CommandAction, type CommandContext } from "../app/commands/command-dispatch.js";
+import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, isStandaloneOcrRoot, standaloneRetryAction, type CommandAction, type CommandContext } from "../app/commands/command-dispatch.js";
 import type { IdentityGateAvailable } from "../surfaces/run-detail/identity/identity-ceremony.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import { workbookReferenceMatchesReplay, workbookWriteMatchesReplay, type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
@@ -65,7 +65,14 @@ function matchesRetry(facts: RunDecisionFacts, envelope: FamilyRequest<"run">): 
   const current = envelope.target.runId === row.runId && envelope.target.expectedVersion.valueOf() === row.rowRevision.valueOf();
   if (row.parent !== null) return current && row.actions.some(action => action.kind === "command" && action.command === "retry" && action.expectedVersion === row.rowRevision);
   if (batchRetry !== undefined) return current;
+  const standalone = standaloneRetryAction(facts, envelope.target);
+  if (standalone !== undefined) return composesTo(facts, envelope, standalone, { standaloneRetry: facts });
   return current && failure?.recovery !== undefined && failure.recovery.expectedVersion === row.rowRevision;
+}
+
+export function isStandaloneRetry({ row, failure }: RunDecisionFacts, envelope: DashboardCommandRequest): boolean {
+  return envelope.family === "run" && envelope.type === "retry" && envelope.source === "run-detail"
+    && envelope.target.runId === row.runId && isStandaloneOcrRoot(row) && failure?.recovery === undefined;
 }
 
 type WorkbookResolution = WorkbookWrite["resolution"] | WorkbookReferenceChoice["resolution"];
@@ -137,6 +144,7 @@ function replaysHeldWrite({ detail, parked, workbook }: RunDecisionFacts, envelo
 }
 
 export function replayMatches(facts: RunDecisionFacts, envelope: DashboardCommandRequest): boolean {
+  if (isStandaloneRetry(facts, envelope)) return false;
   if (envelope.family === "gate" || matchesDecision(facts, envelope) || replaysHeldWrite(facts, envelope)) return true;
   if (envelope.family !== "run" || envelope.type !== "retry" || facts.detail === undefined) return false;
   return childRetrySourceMatches(facts.detail, envelope.target)

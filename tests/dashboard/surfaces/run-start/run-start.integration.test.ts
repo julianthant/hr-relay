@@ -59,11 +59,24 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
   });
   it("a stale source refuses in the mounted launcher before warning navigation or plan allocation", async () => {
     const h = await setup(); const source = await h.completeSource();
-    const before = h.authoritySnapshot(); await mount(h, { ...source, version: PositiveIntSchema.parse(source.version - 1) });
+    const rerunValues = vi.fn<typeof h.client.rerunValues>(input => h.client.rerunValues(input));
+    const previewRerunWarnings = vi.fn<typeof h.client.previewRerunWarnings>(input => h.client.previewRerunWarnings(input));
+    const submitStartPlan = vi.fn<typeof h.client.submitStartPlan>(input => h.client.submitStartPlan(input));
+    const uploadOcrSource = vi.fn<typeof h.client.uploadOcrSource>((...args) => h.client.uploadOcrSource(...args));
+    const before = h.authoritySnapshot();
+    await mount(h, { ...source, version: PositiveIntSchema.parse(source.version - 1) },
+      { ...h.client, rerunValues, previewRerunWarnings, submitStartPlan, uploadOcrSource });
     assert.match(text(), /Couldn't read the earlier run\./u);
+    assert.match(text(), /Reopen Rerun from the current Queue row because the earlier run changed/u);
     assert.doesNotMatch(text(), /source-stale/u);
-    assert.equal(button("Retry").disabled, false);
+    assert.equal([...document.querySelectorAll("button")].some(node => node.textContent?.trim() === "Retry"), false);
     assert.equal(button("Next").disabled, true);
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.ok(dialog);
+    await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    assert.equal(document.querySelector('[aria-label="Repeat transaction warning"]'), null);
+    assert.equal(rerunValues.mock.calls.length, 1);
+    assert.deepEqual([previewRerunWarnings.mock.calls, submitStartPlan.mock.calls, uploadOcrSource.mock.calls], [[], [], []]);
     assert.equal(h.authoritySnapshot(), before);
   });
 

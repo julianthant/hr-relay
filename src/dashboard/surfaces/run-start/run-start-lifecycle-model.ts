@@ -12,7 +12,7 @@ import { workflowById } from "./run-start-model.js";
 import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
 import { restorePdfRun } from "./run-start-pdfs.js";
 import { hasPdfRosterChoice, hasCompletedOcrSource } from "./run-start-roster-model.js";
-
+import { RerunSourceRefusal } from "./run-source-failure.js";
 export const RERUN_INPUT_GONE = formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text;
 
 type Draft = ReturnType<typeof useRunStartDraft>;
@@ -46,7 +46,7 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
         toast(sampleRunRefusalToast());
         onOpenChange(false);
       }
-      if (response.state === "refused") throw new Error(`Rerun unavailable: ${response.code}`);
+      if (response.state === "refused") throw new RerunSourceRefusal(response.code);
       return response.snapshot;
     },
     restoreSource: restored => restoreRerunSource(restored, form, options, refs),
@@ -177,7 +177,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   const form = useRunStartDraft(options);
   const refs = useOpenRefs(open);
   const machine = useLifecycleMachine(form, options, refs, submitRef);
-  const { view, send, sending, sourceError } = machine;
+  const { view, send, sending } = machine;
   const authority = (): AuthorityCheck => {
     const binding = form.commandBindingRef.current;
     return binding !== undefined && binding.scope.readOnlyReason === undefined && binding.scope.client === form.client && binding.scope.actorId === options.actorId ? { state: "ok" } : { state: "replaced" };
@@ -186,7 +186,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   const { live } = refs;
   live.unattended = view.unattended;
   live.sending = sending;
-  live.failed = sourceError !== null;
+  live.failed = view.source.kind === "rerun" && view.source.load.state === "failed" && view.source.load.retryable;
   const drawn = open && !hidden && view.unattended === undefined && !(rerunInOneClick && refs.opened !== rerunSource);
   const openContext = useRef<OpenContext | null>(null);
   openContext.current = { form, options, send, selectWorkflow, refs };

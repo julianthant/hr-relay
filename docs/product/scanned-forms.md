@@ -25,8 +25,27 @@ time:
   [`src/backend/accounts/`](../../src/backend/accounts). Tokens stay in the local credential store.
 - Emergency Contact can also run with reading turned off, and I type the records in Review.
 
-For reading without filing, choose **Standalone OCR** in Run. Attach PDFs, pick a saved roster
-and select Oath, Emergency Contact or I-9. Each PDF gets its own run. Open Records to correct the
-reading and compare the original pages. These runs have no approval action.
+For reading without filing, I choose **Standalone OCR** in **Run** and use **Add PDFs**.
+Each PDF gets its own run. I make an explicit choice under **Roster**.
+
+- **Saved roster** is the default. I use **Add spreadsheet** and select the worksheets Relay
+  should use to match names. A missing, stale or unusable selection blocks this path.
+- **No roster** keeps names as read and uses no spreadsheet for matching. I select it myself.
+  It clears any spreadsheet selection. If I switch back to **Saved roster**, I select a usable
+  roster again.
+
+I choose **Next**, set **Form** to **Oath**, **Emergency Contact** or **I-9**, and check the
+roster choice before selecting **Start run**. The same page admission checks apply to both
+choices. If no records are reviewable, the run fails. If only some pages fail, I can still review
+the successful records. In **Records**, I compare the reading with the original pages and make
+corrections. Standalone OCR keeps those records for correction only, with no approval or filing.
+
+To read a completed run's PDF again, I choose **Rerun** on its **Queue** row or from **More actions**
+in **Logs**. Relay keeps the original PDF, form and roster choice. **Saved roster** requires the
+same saved workbook version and worksheets. **No roster** still uses no spreadsheet. I use
+**Next** to reach the **Start** review and check the restored choices. Relay starts a fresh reading
+of the original PDF only when I select **Start run** and the checks pass. If Relay cannot verify
+the original PDF, roster choice or required workbook evidence, it shows a failure and blocks the
+rerun.
 
 The [data intake reference](../reference/data-intake-and-edit-data.md) has the review contract.

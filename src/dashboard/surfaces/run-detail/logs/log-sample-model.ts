@@ -1,12 +1,12 @@
 import { useCallback, useMemo } from "react";
 import { WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
-import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
+import { batchMemberRetryAction, isStandaloneOcrRoot, standaloneRetryAction } from "../../../app/commands/command-dispatch.js";
 import { formatTimeWithSeconds } from "../../../lib/date-format.js";
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import type { RunLogSnapshot } from "../../../state/run-log-adapter.js";
-import type { DashboardActionHandler } from "../../shared/actions/actions.js";
+import type { ActionTarget, DashboardActionHandler } from "../../shared/actions/actions.js";
 import { SYSTEM_NAME } from "../../shared/status/system-chip-model.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
 import { withoutRepeatedFacts, type LogStep } from "./log-feed-model.js";
@@ -93,6 +93,18 @@ function disableRetry(steps: readonly LogStep[], id: string | undefined): readon
     entry.kind === "decision" && entry.id === id ? { ...entry, disabled: true } : entry) });
 }
 
+function blockedStandaloneRetry(row: Row, resource: RunResource, target: ActionTarget): string | undefined {
+  const { failure } = resource;
+  if (!isStandaloneOcrRoot(row) || failure?.decision?.type !== "failed-retryable") return undefined;
+  return resource.onDecision === undefined || standaloneRetryAction({ row, detail: resource.snapshot?.detail, failure }, target) === undefined
+    ? failure.failureId : undefined;
+}
+
+function rerunnableFailure(row: Row, resource: RunResource, batchRetry: ReturnType<typeof batchMemberRetryAction>): RunResource["failure"] {
+  return row.parent === null && !isStandaloneOcrRoot(row) && batchRetry === undefined && resource.failure?.decision?.type === "failed-retryable"
+    ? resource.failure : undefined;
+}
+
 export function useRunCommands({ selection, resource, binding, onAction, steps }: {
   selection: LogSelection; resource: RunResource; binding: Binding; onAction?: DashboardActionHandler; steps: readonly LogStep[];
 }) {
@@ -102,9 +114,9 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const retry = retryActionOf(row, resource);
   const cancel = row.actions.find(action => action.kind === "command" && action.command === "cancel");
   const batchRetry = batchMemberRetryAction(row);
-  const failure = row.parent === null && batchRetry === undefined && resource.failure?.decision?.type === "failed-retryable" ? resource.failure : undefined;
+  const failure = rerunnableFailure(row, resource, batchRetry);
   const rerun = useMemo(() => failureRerun(failure, selection, onAction), [failure, selection, onAction]);
-  const blocked = rerun === undefined ? failure?.failureId : undefined;
+  const blocked = blockedStandaloneRetry(row, resource, target) ?? (rerun === undefined ? failure?.failureId : undefined);
   const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId),
     [steps, blocked, writable, rerun, failure?.failureId]);
   const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
