@@ -21,7 +21,7 @@ import { OcrCanonicalInputSchema } from "../../../../src/models/workflows/ocr/in
 import { StandaloneOcrCanonicalValue, StandaloneOcrInput } from "../../../../src/models/workflows/standalone-ocr/input.js";
 import { RunCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { READING_ID, sourceFixture, submittedPage } from "../../../support/fixtures/ocr/source-pages.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -73,9 +73,11 @@ function interruptBeforeDelegation({ canonical, database, clock, path, stores }:
   }));
   assert.equal(claimed.envelope.runId, runId);
   const endedAt = clock.now().toISOString();
-  return requireLifecycleApplied(database.authority.runs.transition({ runId, expectedVersion: claimed.version, now: endedAt,
+  const interrupted = database.authority.runs.transition({ runId, expectedVersion: claimed.version, now: endedAt,
     claim: { workerId, claimGeneration: claimed.claimGeneration },
-    lifecycle: { state: "terminal", outcome: "interrupted", endedAt } }));
+    lifecycle: { state: "terminal", outcome: "interrupted", endedAt } });
+  assert.ok(interrupted.state === "applied", `Expected interruption to apply, got ${interrupted.state}`);
+  return interrupted.run;
 }
 
 type StandaloneSourceOutcome = "done" | "failed" | "cancelled" | "interrupted";
@@ -237,7 +239,7 @@ it("refuses native Retry of interrupted Standalone OCR before admitting work and
     assert.equal(authority.commands.get(legacy.commandId), undefined);
   }
   assert.deepEqual(work(), before);
-  assert.deepEqual(read(expectedVersion - 1), { state: "refused", code: "source-stale" });
+  assert.deepEqual(read(PositiveIntSchema.parse(expectedVersion - 1)), { state: "refused", code: "source-stale" });
   const values = read();
   assert.ok(values.state === "available" && values.snapshot.source.outcome === "interrupted");
   assert.deepEqual(values.snapshot.steps.filter(step => step.state === "unfinished").map(step => step.key), selection);
