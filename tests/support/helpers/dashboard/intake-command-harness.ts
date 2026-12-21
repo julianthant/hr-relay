@@ -26,7 +26,14 @@ export function request(before: IntakeSessionWire, command: object): IntakeReque
     source: "intake-workspace", family: "intake", target: { intakeSessionId: before.intakeSessionId, expectedVersion: before.expectedVersion }, ...command });
 }
 export function applied(sent: IntakeRequest, runIds: readonly string[] = []): CommandResult {
-  return CommandResultSchema.parse({ state: "applied", commandId: sent.commandId, affectedTargets: [{ family: "intake", intakeSessionId: sent.target.intakeSessionId }, ...runIds.map(runId => ({ family: "run", runId }))] });
+  return CommandResultSchema.parse({
+    state: "applied",
+    commandId: sent.commandId,
+    affectedTargets: [
+      { family: "intake", intakeSessionId: sent.target.intakeSessionId },
+      ...runIds.map(runId => ({ family: "run", runId })),
+    ],
+  });
 }
 export function clientFor(read: (url: string) => unknown, post?: (sent: IntakeRequest) => unknown, queue = FIXTURE_DAY_WIRE) {
   return createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {

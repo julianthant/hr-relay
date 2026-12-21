@@ -80,7 +80,10 @@ function settledLayout(session: IntakeSessionWire): boolean {
 
 export function snapshotBindingsResolve(session: IntakeSessionWire): boolean {
   const { bindings, columns, targets } = session;
-  if (bindings.length === 0) return true;
+  if (session.headerRowIndex === null) {
+    return session.sheets.includes(session.sheet) && session.headerFingerprint === null
+      && columns.length === 0 && session.rowCount === 0 && bindings.length === 0;
+  }
   if (!settledLayout(session) || new Set(bindings.map(binding => binding.targetFieldId)).size !== bindings.length) return false;
   return bindings.every(binding => {
     const declared = targets.filter(target => target.targetFieldId === binding.targetFieldId);

@@ -120,6 +120,67 @@ it("releases an audited stale comparison to Reload and keeps edits locked throug
   assert.equal(authority.database.getMeta().authorityGeneration, generation);
 });
 
+it.each(["replaced fingerprint", "missing selected sheet"] as const)("keeps Check available after an audited header change with a %s", async fault => {
+  const authority = await createIntakeAuthority();
+  authorities.push(authority);
+  const before = await bind(authority, (await authority.upload()).session, "emplId", 0);
+  assert.notEqual(before.headerRowIndex, 1);
+  assert.equal(before.bindings.length, 1);
+  const sent: IntakeRequest[] = [];
+  const adopted: IntakeSessionWire[] = [];
+  let served: IntakeSessionWire | undefined;
+  const client = clientFor(async url => url.includes("/commands/") ? receiptAt(authority, url) : served, async request => {
+    sent.push(request);
+    assert.equal(CommandResultSchema.parse(await (await authority.post(request)).json()).state, "applied");
+    throw new Error("lost response");
+  });
+  let model!: ReturnType<typeof useIntakeCommands>;
+  await mount(client, value => { model = value; }, session => { adopted.push(session); }, { sessionId: before.intakeSessionId });
+  await act(async () => model.issue(before, { type: "inspect-intake", payload: { headerRowIndex: 1 } }, "inspect"));
+  assert.ok(model.recovery);
+  assert.equal(sent.length, 1);
+  const saved = await authority.intake.read(before.intakeSessionId);
+  const receipt = await receiptAt(authority, `/api/v1/intake/${before.intakeSessionId}/commands/${sent[0].commandId}`);
+  assert.deepEqual(receipt.request, { ...sent[0], requestedAt: receipt.request.requestedAt });
+  assert.equal(receipt.result.state, "applied");
+  assert.equal(receipt.appliedVersion, before.expectedVersion + 1);
+  assert.equal(saved.expectedVersion, receipt.appliedVersion);
+  assert.equal(saved.headerRowIndex, 1);
+  assert.equal(saved.headerFingerprint, headerFingerprint(saved.columns));
+  assert.deepEqual(saved.bindings, []);
+  const replacement = "0".repeat(64);
+  assert.notEqual(replacement, saved.headerFingerprint);
+  served = IntakeSessionWireSchema.parse({ ...saved, ...(fault === "replaced fingerprint"
+    ? { headerFingerprint: replacement } : { sheets: ["Other synthetic sheet"] }) });
+  await act(async () => model.recovery?.retry());
+  assert.deepEqual([sent.length, model.busy, adopted], [1, true, []]);
+  assert.ok(model.recovery);
+  assertReceiptMismatch(served, receipt);
+
+  served = saved;
+  await act(async () => model.recovery?.retry());
+  assert.deepEqual([sent.length, model.busy, model.recovery, adopted], [1, false, null, [saved]]);
+});
+
+it("accepts an audited sheet change only with a coherent unsettled header", async () => {
+  const sheet = "Other synthetic sheet";
+  const before = { ...FIXTURE_INTAKE_MAPPING, sheets: [...FIXTURE_INTAKE_MAPPING.sheets, sheet] };
+  const request = intakeRequest(before, { type: "inspect-intake", payload: { sheet } });
+  const next = IntakeSessionWireSchema.parse({ ...before, sheet, expectedVersion: before.expectedVersion + 1,
+    headerDiscoveryReason: "no-confident-candidate", headerRowIndex: null, headerFingerprint: null,
+    columns: [], rowCount: 0, bindings: [], corrections: [], exclusions: [], suggestions: [] });
+  const receipt = IntakeCommandResultWireSchema.parse({ state: "recorded", request, result: applied(request), appliedVersion: next.expectedVersion });
+  assert.ok(receipt.state === "recorded");
+  const basis = { before, zone: FIXTURE_ZONE, receipt };
+  for (const change of [{ headerFingerprint: before.headerFingerprint }, { columns: before.columns }, { rowCount: 1 }, { sheets: [before.sheet] }]) {
+    const session = IntakeSessionWireSchema.parse({ ...next, ...change });
+    const result = await verifyIntakeCommand(clientFor(() => session), basis, request, receipt.result);
+    assert.deepEqual(result, { state: "mismatch", evidence: { session, reply: receipt.result } });
+  }
+  assert.deepEqual(await verifyIntakeCommand(clientFor(() => next), basis, request, receipt.result),
+    { state: "matched", evidence: { session: next, reply: receipt.result } });
+});
+
 const proofModes = ["exact", "missing proof", "revision ahead", "wrong evaluation revision", "wrong target", "wrong correction",
   "contradicted current no-op", "existing exact no-op", "contradicted existing no-op"] as const;
 

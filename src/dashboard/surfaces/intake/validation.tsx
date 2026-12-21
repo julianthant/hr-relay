@@ -1,7 +1,5 @@
 import { Check, CheckCircle2, ListChecks, X } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import type { z } from "zod";
-import type { RowRejectSchema } from "../../../models/intake/manifest.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import {
   Badge, Button, EmptyState, Field, Input, MetaLine, Panel, SectionLabel, Switch,
@@ -14,20 +12,14 @@ import {
   correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
   REJECT_KIND_LABEL, REJECT_KIND_NEXT_STEP, rejectionReviewLabel, rejectRawText,
 } from "./intake-review-model.js";
+import {
+  editKey, targetLabel, type Editing, type LabelOf, type Opener, type RejectedRowsProps,
+  type RejectRowProps, type ReviewEditorProps, type ReviewProps, type RowReject,
+} from "./validation-editor-model.js";
 
-type RowReject = z.infer<typeof RowRejectSchema>;
 type Validated = Extract<IntakeSessionWire["validation"], { state: "validated" }>;
-type LabelOf = (targetFieldId: string) => string;
-type Opener = (key: string) => (node: HTMLButtonElement | null) => void;
-type Editing = Readonly<{ sourceRow: number; field?: string; text: string }>;
-type ReviewCommands = Readonly<{
-  onCorrect: (sourceRow: number, field: string, correctedValue: string) => void;
-  onExclude: (sourceRow: number, reason: string) => void;
-}>;
 
 const HIT_AREA = "relative after:absolute after:inset-x-0 after:top-1/2 after:h-11 after:-translate-y-1/2 after:content-['']";
-const editKey = ({ sourceRow, field }: Pick<Editing, "sourceRow" | "field">) =>
-  field === undefined ? `exclude:${String(sourceRow)}` : `fix:${String(sourceRow)}:${field}`;
 
 function RejectSource({ reject, labelOf }: Readonly<{ reject: RowReject; labelOf: LabelOf }>) {
   const raw = rejectRawText(reject);
@@ -40,12 +32,10 @@ function RejectSource({ reject, labelOf }: Readonly<{ reject: RowReject; labelOf
   );
 }
 
-function RejectRow({ reject, locked, labelOf, opener, onEdit }: Readonly<{
-  reject: RowReject; locked: boolean; labelOf: LabelOf; opener: Opener; onEdit: (next: Editing) => void;
-}>) {
+function RejectRow({ reject, locked, correctionLocked, labelOf, opener, onEdit }: RejectRowProps) {
   const { sourceRow } = reject;
   const open = (label: string, text: string, field?: string) => (
-    <Button ref={opener(editKey({ sourceRow, field }))} size="sm" variant="outline" className={HIT_AREA} disabled={locked}
+    <Button ref={opener(editKey({ sourceRow, field }))} size="sm" variant="outline" className={HIT_AREA} disabled={field === undefined ? locked : correctionLocked}
       aria-label={label} onClick={() => onEdit({ sourceRow, field, text: "" })}>
       {text}
     </Button>
@@ -84,9 +74,7 @@ function EditorPanel({ id, heading, children }: Readonly<{ id: string; heading: 
   );
 }
 
-function ReviewEditor({ editing, locked, pending, labelOf, onChange, onCancel, onCorrect, onExclude }: ReviewCommands & Readonly<{
-  editing: Editing; locked: boolean; pending: string | null; labelOf: LabelOf; onChange: (next: Editing) => void; onCancel: () => void;
-}>) {
+function ReviewEditor({ editing, locked, correctionLocked, pending, labelOf, onChange, onCancel, onCorrect, onExclude }: ReviewEditorProps) {
   const { sourceRow, field, text } = editing;
   const fixing = field !== undefined;
   const empty = text.trim() === "";
@@ -106,7 +94,7 @@ function ReviewEditor({ editing, locked, pending, labelOf, onChange, onCancel, o
           autoComplete="off"
           name={INTAKE_REVIEW_CONTROL_NAMES[fixing ? "correctedValue" : "exclusionReason"]}
           value={text}
-          disabled={locked}
+          disabled={fixing ? correctionLocked : locked}
           placeholder={fixing ? undefined : INTAKE_REVIEW_COPY.exclusionPlaceholder}
           onChange={(event) => onChange({ ...editing, text: event.currentTarget.value })}
         />
@@ -124,9 +112,7 @@ function ReviewEditor({ editing, locked, pending, labelOf, onChange, onCancel, o
   );
 }
 
-function RejectedRowsTable({ rejects, locked, pending, labelOf, onCorrect, onExclude }: ReviewCommands & Readonly<{
-  rejects: readonly RowReject[]; locked: boolean; pending: string | null; labelOf: LabelOf;
-}>) {
+function RejectedRowsTable({ rejects, locked, correctionLocked, pending, labelOf, onCorrect, onExclude }: RejectedRowsProps) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const openers = useRef(new Map<string, HTMLButtonElement>());
   const opener: Opener = (key) => (node) => {
@@ -146,13 +132,13 @@ function RejectedRowsTable({ rejects, locked, pending, labelOf, onCorrect, onExc
           </THead>
           <TBody>
             {rejects.map((reject) => (
-              <RejectRow key={reject.rejectId} reject={reject} locked={locked} labelOf={labelOf} opener={opener} onEdit={setEditing} />
+              <RejectRow key={reject.rejectId} reject={reject} locked={locked} correctionLocked={correctionLocked} labelOf={labelOf} opener={opener} onEdit={setEditing} />
             ))}
           </TBody>
         </Table>
       </div>
       {editing !== null && (
-        <ReviewEditor key={editKey(editing)} editing={editing} locked={locked} pending={pending} labelOf={labelOf} onChange={setEditing}
+        <ReviewEditor key={editKey(editing)} editing={editing} locked={locked} correctionLocked={correctionLocked} pending={pending} labelOf={labelOf} onChange={setEditing}
           onCorrect={onCorrect} onExclude={onExclude}
           onCancel={() => {
             openers.current.get(editKey(editing))?.focus();
@@ -161,10 +147,6 @@ function RejectedRowsTable({ rejects, locked, pending, labelOf, onCorrect, onExc
       )}
     </div>
   );
-}
-
-function targetLabel(session: IntakeSessionWire, field: string): string {
-  return session.targets.find((target) => target.targetFieldId === field)?.label ?? field;
 }
 
 export function SavedRowDecisions({ session }: Readonly<{ session: IntakeSessionWire }>) {
@@ -197,13 +179,10 @@ export function SavedRowDecisions({ session }: Readonly<{ session: IntakeSession
   </>;
 }
 
-type ReviewProps = ReviewCommands & Readonly<{
-  session: IntakeSessionWire; busy: boolean; pending: string | null; reviewed: boolean; onReviewed: (next: boolean) => void;
-}>;
-
-function ValidatedReview({ session, validation, busy, pending, reviewed, onReviewed, onCorrect, onExclude }: ReviewProps & Readonly<{ validation: Validated }>) {
+function ValidatedReview({ session, validation, busy, canDraftCorrection, pending, reviewed, onReviewed, onCorrect, onExclude }: ReviewProps & Readonly<{ validation: Validated }>) {
   const rejects = [...validation.rejected].sort((left, right) => left.sourceRow - right.sourceRow);
-  const locked = busy || session.state === "enqueued" || session.state === "discarded";
+  const closed = session.state === "enqueued" || session.state === "discarded";
+  const locked = busy || closed;
   const labelOf = (field: string) => targetLabel(session, field);
 
   if (rejects.length === 0 && session.exclusions.length === 0 && session.corrections.length === 0) {
@@ -215,7 +194,8 @@ function ValidatedReview({ session, validation, busy, pending, reviewed, onRevie
   return <>
     {rejects.length > 0 && (
       <>
-        <RejectedRowsTable rejects={rejects} locked={locked} pending={pending} labelOf={labelOf} onCorrect={onCorrect} onExclude={onExclude} />
+        <RejectedRowsTable rejects={rejects} locked={locked} correctionLocked={closed || (busy && !canDraftCorrection)}
+          pending={pending} labelOf={labelOf} onCorrect={onCorrect} onExclude={onExclude} />
         <Switch checked={reviewed} disabled={locked} className="min-h-11 items-center" onCheckedChange={onReviewed}
           label={rejectionReviewLabel(new Set(rejects.map((reject) => reject.sourceRow)).size)}
           description={INTAKE_REVIEW_COPY.reviewDescription} />
@@ -241,7 +221,7 @@ export function ValidationReview(props: ReviewProps) {
   }
   return (
     <div className="flex flex-col gap-[var(--ds-space-loose)]">
-      <MetaLine items={[`validated ${formatTime(validation.validatedAt)}`, `values read as of ${formatTime(validation.readAt)}`]} />
+      {props.readConfirmed && <MetaLine items={[`validated ${formatTime(validation.validatedAt)}`, `values read as of ${formatTime(validation.readAt)}`]} />}
       <ValidatedReview {...props} validation={validation} />
     </div>
   );

@@ -19,7 +19,9 @@ import { intakeCommandProblem, type CommandProblem } from "./intake-model.js";
 export { verifyIntakeCommand, type IntakeConfirmation };
 export type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;
-export type IntakeCommand = IntakeCommandInput extends infer Request ? Request extends IntakeCommandInput ? Pick<Request, "type"> & (Request extends { payload: infer Payload } ? { readonly payload: Payload } : object) : never : never;
+type IntakeCommandFor<Request extends IntakeCommandInput> = Request extends IntakeCommandInput
+  ? Pick<Request, "type"> & (Request extends { payload: infer Payload } ? { readonly payload: Payload } : object) : never;
+export type IntakeCommand = IntakeCommandFor<IntakeCommandInput>;
 export const intakeFailureMessage = () => formatErrorCatalogFailure(createErrorCatalogFailure("TASK_UNHANDLED_FAILURE", {})).text;
 type AdoptSession = (session: IntakeSessionWire, command?: IntakeRequest, keepRead?: boolean) => void;
 const checkScopes = new WeakMap<IntakeAttemptEvidence, DashboardCommandBinding["scope"]>();
@@ -68,9 +70,8 @@ function canPublishCheck({ setProblem }: CommandContext, outcome: CommandOutcome
 
 function performIntake(ctx: CommandContext, request: IntakeRequest, basis: IntakeAttemptEvidence, recover: boolean): void {
   const { live, inFlight, view, binding, setPending, setProblem, setConfirmation } = ctx;
-  const { client } = view;
   if (!live()) return;
-  if (binding === undefined || binding.scope.client !== client) {
+  if (binding === undefined || binding.scope.client !== view.client) {
     setProblem(unsentProblem());
     return;
   }
@@ -85,7 +86,7 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
     scope,
     readback: async (sent: DashboardCommandRequest, reply: CommandResult | BulkRunCommandOutcome) => {
       if (sent.family !== "intake" || "outcome" in reply) return { state: "mismatch" as const, evidence: sent };
-      return verifyIntakeCommand(client, { ...basis, receipt }, sent, reply);
+      return verifyIntakeCommand(view.client, { ...basis, receipt }, sent, reply);
     },
     publish: (outcome: CommandOutcome) => {
       if (outcome.kind === "confirmed" && (recover || !live())) {
@@ -97,7 +98,7 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
       publishOutcome(ctx, request, outcome, recover);
     },
   };
-  const observe = observeIntakeReceipt(client, request, found => { receipt = found; });
+  const observe = observeIntakeReceipt(view.client, request, found => { receipt = found; });
   if (recover) checkScopes.set(basis, scope);
   const attempt = recover ? executor.check(request.commandId, { ...options, observe }) : executor.execute(request, options);
   void attempt.finally(() => {
@@ -186,9 +187,8 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   }, [view]);
   const retained = scope?.client === client ? retainedIntake(view) : undefined;
   const busy = pending !== null || retained !== undefined || (view.openedAttempt !== undefined && observed !== view);
-  const issue = useCallback((session: IntakeSessionWire, command: IntakeCommand, pendingKey: string) => {
-    issueIntake(ctx, session, command, pendingKey);
-  }, [ctx]);
+  const issue = useCallback((session: IntakeSessionWire, command: IntakeCommand, pendingKey: string) =>
+    issueIntake(ctx, session, command, pendingKey), [ctx]);
   const recovery = retained === undefined ? null : { waiting: retained.state === "pending", retry: () => retryIntake(ctx, retained.request.commandId) };
   const confirmation = publication?.view === view ? publication.confirmation : null;
   const publishConfirmation = useCallback(() => {

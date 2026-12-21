@@ -1,4 +1,4 @@
-import { IntakeOutcomeSkeleton, IntakeSkeleton } from "../shared/loading/loading.js";
+import { IntakeOutcomeSkeleton, IntakeSkeleton, LoadingRegion, SkeletonText } from "../shared/loading/loading.js";
 import { useIntakeWiringAdapter } from "../../state/intake-wiring-adapter.js";
 
 import { CheckCircle2, GitCompare, X } from "lucide-react";
@@ -59,6 +59,8 @@ function ReviewPanel({ session, wiring, review }: Readonly<{ session: Session; w
   return <ValidationReview
     session={session}
     busy={busy}
+    canDraftCorrection={wiring.canDraftCorrection}
+    readConfirmed={!wiring.draftOnly}
     pending={pending}
     reviewed={review.reviewed}
     onReviewed={(next) => {
@@ -147,6 +149,9 @@ function SessionBody(props: StageProps) {
           onInspect={(selection) => issue(session, { type: "inspect-intake", payload: selection }, "inspect")}
         />
       )}
+      {resource.state === "loading" && session !== undefined && (
+        <LoadingRegion label="Loading intake session"><SkeletonText className="w-1/3 text-caption" /></LoadingRegion>
+      )}
       <IntakeCommandStatus
         problem={problem}
         confirmation={confirmation}
@@ -218,7 +223,7 @@ function IntakeSessionWorkspace({
           setDirectStage(undefined);
         }} review={review} onEnqueued={onEnqueued} />
       </PanelBody>
-      {resource.state === "loading" && <IntakeOutcomeSkeleton />}
+      {resource.state === "loading" && session === undefined && <IntakeOutcomeSkeleton />}
       {session !== undefined && rejectionReview !== undefined && (
         <OutcomeBand
           session={session}
