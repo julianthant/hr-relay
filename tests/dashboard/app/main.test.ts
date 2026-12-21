@@ -13,6 +13,8 @@ const { evaluated, pendingYields, stage } = vi.hoisted(() => {
   };
 });
 vi.mock("../../../src/models/processing/workbooks/reference-ids.js", stage("reference-ids", "referenceComparisonForGate"));
+vi.mock("../../../src/models/processing/workbooks/reference-fields.js", stage("reference-fields", "CompareReferenceFields"));
+vi.mock("../../../src/models/trust/evidence-classification.js", stage("workflow-registry", "EvidenceFieldClassificationSchema"));
 vi.mock("../../../src/models/trust/evidence-field.js", stage("evidence-field", "EvidenceFieldClassificationSchema"));
 vi.mock("../../../src/models/dashboard/run-detail.js", stage("run-detail", "sectionsForPanelKind"));
 vi.mock("../../../src/dashboard/client/index.js", stage("client", "createDashboardClient"));
