@@ -4,6 +4,9 @@ import { it, vi } from "vitest";
 vi.mock("../../../src/models/trust/gate-decisions.js", () => {
   throw new Error("Dashboard receipts must not load declared workflow arms");
 });
+vi.mock("../../../src/models/trust/gate-decision-entries.js", () => {
+  throw new Error("Dashboard receipts must not load declared workflow arms");
+});
 vi.mock("../../../src/models/processing/workbooks/reference-fields.js", () => {
   throw new Error("Dashboard receipts must not load CompareReferenceFields");
 });
