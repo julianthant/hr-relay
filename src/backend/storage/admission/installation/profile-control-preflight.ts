@@ -4,6 +4,7 @@ import { profileObservation } from "./registry-file-witness.js";
 import type { ProfileRegistryDocument } from "../../../../models/profiles/profile.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { lstatMaybe } from "../process-root.js";
+import type { RuntimeLocator } from "../installation.js";
 import { assertLoginMembership, registryWithoutLogin } from "../../stopped-login-formats.js";
 import { assertCompletedRestoreCustody, checkRestoreInput, JournalSchema, restoreJournalFormat } from "./authority-restore-evidence.js";
 import { assertBrowserFormats, atomicJson, controlUpgradeFile, DigestSchema, fail, privateDirectory, readProfileEvidence, readStrict } from "./control-files.js";
@@ -198,7 +199,7 @@ const { prepareLoginConversion, publishStoppedLogin } = createLoginConversion({ 
   assertConvertibleSetup, assertLoginPublicationFile, profileRegistryWitness, readLoginPublication, registeredLoginSuccessor, erasedDraftHead: stoppedLoginErasedHead });
 const recoveryPorts = { fail, privateDirectory, readStrict, readProfileEvidence, hasLocalAdmission, assertLoginUpgradeCustody, checkPriorRestore,
   hasRegisteredProfiles: (control: string, locator: InstallationLocator) => stoppedPublicationSource(control, locator).document.profiles.length !== 0 };
-type ConversionInput = Readonly<{ control: string; workspace: string; locator: InstallationLocator }>;
+type ConversionInput = Readonly<{ control: string; workspace: string; locator: RuntimeLocator }>;
 export function convertStoppedLogin(input: ConversionInput, assertStopped: () => void, checks: LocatorChecks,
   assertBackupHeld?: () => void): void {
   publishStoppedLogin(input, () => {

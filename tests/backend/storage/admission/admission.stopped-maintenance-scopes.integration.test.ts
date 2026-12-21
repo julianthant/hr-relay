@@ -444,7 +444,7 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
     await convertHistoricalIncompleteProfileFixture(fixture);
     assert.deepEqual(JSON.parse(readFileSync(fixture.markerPath, "utf8")), { schemaVersion: 10 });
     fixture.assertStoreWitnessAbsent();
-    const maintenance = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime, { convertPredecessor: true });
+    const maintenance = await RuntimeAdmission.issue.convertStoppedMachineControl(fixture.workspace, fixture.lifetime, { convertPredecessor: true });
     try {
       assert.deepEqual(JSON.parse(readFileSync(fixture.markerPath, "utf8")), { schemaVersion: 11 });
       const witness = requireStoreWitness(storeOwner(maintenance, fixture.profileId), fixture.databasePath);

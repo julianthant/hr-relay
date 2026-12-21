@@ -5,6 +5,7 @@ import { noSymlinkAncestry, type DirectoryIdentity } from "../../configuration/c
 import { readFixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import { fixedLayoutUnfinished } from "../../maintenance/fixed-layout-plan.js";
 import { assertLocatorRootOwnership, CONTROL, equalLocator, readLocator } from "../installation-locator.js";
+import type { ExclusiveInstallationLease, RuntimeLocator } from "../installation.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../lifetime-lock.js";
 import { lstatMaybe } from "../process-root.js";
 import type { StoppedLoginPlan } from "../stopped-login-plan.js";
@@ -17,6 +18,12 @@ export type PredecessorRestoreClaim = Readonly<{
   workspace: string; lifetime: RuntimeLifetimeLock; restore: OfflineMaintenanceOperation; plan: StoppedLoginPlan;
 }>;
 
+type PredecessorRestoreLease = Pick<ExclusiveInstallationLease, "assertHeld" | "assertOfflineMaintenance" | "offlineMaintenanceOperation" |
+  "assertFixedProcessLockRoot" | "readInstallationContext" | "retainSourceClosure" | "release" | "readStartupProfileIds" |
+  "captureProfileRestore" | "assertProfileRestoreHeld" | "readAuthorityRestore" | "beginAuthorityRestore" | "settleAuthorityRestore"> & Readonly<{
+  locator: RuntimeLocator; lifetime: RuntimeLifetimeLock; mode: "exclusive"; assertBeforeJournal(): void; generation: number;
+}>;
+
 function stoppedSource(control: string, locator: StoppedLoginPlan["locator"]) {
   const source = stoppedPublicationSource(control, locator);
   if (!matchesProfileRegistryContinuity(locator, source)) fail("profile-restore-control-changed");
@@ -26,7 +33,9 @@ function stoppedSource(control: string, locator: StoppedLoginPlan["locator"]) {
   return source;
 }
 
-function predecessorSourceGuard({ workspace, lifetime, restore, plan }: PredecessorRestoreClaim) {
+function predecessorSourceGuard({ workspace, lifetime, restore, plan }: PredecessorRestoreClaim): Readonly<{
+  control: string; locator: RuntimeLocator; assertSource(): void; initial(): ReturnType<typeof stoppedSource>;
+}> {
   const control = join(workspace, CONTROL), { locator } = plan, machine = join(locator.stateRoot, "machine");
   const pepper = join(machine, "profile-pepper"), ancestry = new Map<string, DirectoryIdentity>();
   const seal = canonicalJsonStringify(controlUpgradeFile(pepper, 32));
@@ -53,7 +62,7 @@ function predecessorSourceGuard({ workspace, lifetime, restore, plan }: Predeces
   return { control, locator, assertSource, initial };
 }
 
-export function openPredecessorRestore(claim: PredecessorRestoreClaim, initialize: () => void) {
+export function openPredecessorRestore(claim: PredecessorRestoreClaim, initialize: () => void): PredecessorRestoreLease {
   const { workspace, lifetime, restore } = claim;
   const { control, locator, assertSource, initial } = predecessorSourceGuard(claim);
   const source = initial();

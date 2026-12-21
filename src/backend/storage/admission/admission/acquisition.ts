@@ -26,8 +26,8 @@ export interface AdmissionIssuers {
   forReadLane: (input: ReadLaneInput) => RuntimeAdmission;
   forFixedLayoutProfile: (machine: RuntimeAdmission, claim: FixedLayoutProfileClaim) => RuntimeAdmission;
   forStoppedControlInventory: (value: StoppedControlProfileInventory) => RuntimeAdmission;
-  acquireStoppedMachineControlMaintenance(workspace: string, lifetime: RuntimeLifetimeLock, options?: InspectStoppedControl): RuntimeAdmission;
-  acquireStoppedMachineControlMaintenance(workspace: string, lifetime: RuntimeLifetimeLock, options: ConvertStoppedControl): Promise<RuntimeAdmission>;
+  acquireStoppedMachineControlMaintenance: (workspace: string, lifetime: RuntimeLifetimeLock, options?: InspectStoppedControl) => RuntimeAdmission;
+  convertStoppedMachineControl: (workspace: string, lifetime: RuntimeLifetimeLock, options: ConvertStoppedControl) => Promise<RuntimeAdmission>;
   acquireDashboard: (workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock) => RuntimeAdmission;
   acquireWorker: (workspace: string, lifetime: WorkerRuntimeLifetimeLock) => RuntimeAdmission;
   acquireMachine: (workspace: string, mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock) => RuntimeAdmission;
@@ -42,7 +42,8 @@ export function createIssuers(issue: IssueAdmission): AdmissionIssuers {
     forReadLane: input => forReadLane(issue, input),
     forFixedLayoutProfile: (machine, claim) => forFixedLayoutProfile(issue, machine, claim),
     forStoppedControlInventory: value => forStoppedControlInventory(issue, value),
-    acquireStoppedMachineControlMaintenance: stoppedMachineControlIssuer(issue),
+    acquireStoppedMachineControlMaintenance: (workspace, lifetime, options) => acquireStoppedMachineControlMaintenance(issue, workspace, lifetime, options),
+    convertStoppedMachineControl: (workspace, lifetime, options) => convertStoppedMachineControl(issue, workspace, lifetime, options),
     acquireDashboard: (workspace, mode, lifetime) => acquireDashboard(issuers, { workspace, mode, lifetime }),
     acquireWorker: (workspace, lifetime) => acquireWorker(issuers, workspace, lifetime),
     acquireMachine: (workspace, mode, lifetime) => acquireMachine(issuers, { workspace, mode, lifetime }),
@@ -92,16 +93,9 @@ function heldCanonical(lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock
   return realpathSync(workspace);
 }
 
-function stoppedMachineControlIssuer(issue: IssueAdmission): AdmissionIssuers["acquireStoppedMachineControlMaintenance"] {
-  function acquire(workspace: string, lifetime: RuntimeLifetimeLock, options?: InspectStoppedControl): RuntimeAdmission;
-  function acquire(workspace: string, lifetime: RuntimeLifetimeLock, options: ConvertStoppedControl): Promise<RuntimeAdmission>;
-  function acquire(workspace: string, lifetime: RuntimeLifetimeLock, options?: ConvertStoppedControl | InspectStoppedControl) {
-    if (options && "inspectOnly" in options && "convertPredecessor" in options) throw new Error("profile-control-inspection-read-only");
-    return options !== undefined && "convertPredecessor" in options
-      ? acquireStoppedMachineControlMaintenanceAsync(issue, { workspace, lifetime }, options.repairAtStartup)
-      : acquireStoppedMachineControlMaintenance(issue, workspace, lifetime, options);
-  }
-  return acquire;
+function convertStoppedMachineControl(issue: IssueAdmission, workspace: string, lifetime: RuntimeLifetimeLock, options: ConvertStoppedControl): Promise<RuntimeAdmission> {
+  if ("inspectOnly" in options) throw new Error("profile-control-inspection-read-only");
+  return acquireStoppedMachineControlMaintenanceAsync(issue, { workspace, lifetime }, options.repairAtStartup);
 }
 
 function beginStoppedMachineControl(workspace: string, lifetime: RuntimeLifetimeLock) {
@@ -140,6 +134,7 @@ function failStoppedMachineControl(stopped: StoppedMachine, lease: InstallationL
 }
 
 function acquireStoppedMachineControlMaintenance(issue: IssueAdmission, workspace: string, lifetime: RuntimeLifetimeLock, inspection?: InspectStoppedControl): RuntimeAdmission {
+  if (inspection !== undefined && "convertPredecessor" in inspection) throw new Error("profile-control-inspection-read-only");
   if (inspection?.inspectOnly) {
     const inspected = acquireInstallation(heldCanonical(lifetime, workspace, RuntimeLifetimeLock), "inspection", lifetime);
     const { locator } = inspected;

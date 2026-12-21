@@ -136,7 +136,7 @@ it.each(marker10States)(
       lifetime = await RuntimeLifetimeLock.acquire(0);
       const start = (held: RuntimeLifetimeLock) => initializeRegisteredPersonStores(f.workspace, held, { primaryDisplay: null }, clock);
       if (state === "missing") {
-        await assert.rejects(RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime, { convertPredecessor: true }));
+        await assert.rejects(RuntimeAdmission.issue.convertStoppedMachineControl(f.workspace, lifetime, { convertPredecessor: true }));
         assert.equal(restore.mock.calls.length, 0);
         assert.equal(existsSync(journalPath), false);
         assert.equal(existsSync(f.path), false);
@@ -227,7 +227,7 @@ it("keeps a machine-control plan terminal and leaves projection repair and stale
     assert.throws(() => acquireEntrypointAdmission(workspace, "shared", inspectionLifetime), /profile-control-inspection-lifetime-read-only/u);
     await assert.rejects(initializeRegisteredPersonStores(workspace, inspectionLifetime, { primaryDisplay: null }, clock),
       error => error instanceof Error && error.cause instanceof Error && error.cause.message === "profile-control-inspection-lifetime-read-only");
-    await assert.rejects(RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, inspectionLifetime, { convertPredecessor: true }),
+    await assert.rejects(RuntimeAdmission.issue.convertStoppedMachineControl(workspace, inspectionLifetime, { convertPredecessor: true }),
       /profile-control-inspection-lifetime-read-only/u);
     const send = vi.fn((_message: unknown, _handle: unknown, done: (error: null) => void) => {
       done(null);

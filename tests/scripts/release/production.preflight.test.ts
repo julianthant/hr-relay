@@ -113,7 +113,7 @@ it.each(["already stopped", "verified quit", "current format"])("publishes %s wi
     vi.unstubAllGlobals();
     const census = vi.spyOn(processClosure, "proveProfileRootsUnused").mockImplementation(() => {});
     try {
-      const admission = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(fixture.workspace, fixture.lifetime, { convertPredecessor: true });
+      const admission = await RuntimeAdmission.issue.convertStoppedMachineControl(fixture.workspace, fixture.lifetime, { convertPredecessor: true });
       admission.release();
       expect(census).toHaveBeenCalled();
       expect(readFileSync(fixture.marker, "utf8")).toMatch(/"schemaVersion":11/u);

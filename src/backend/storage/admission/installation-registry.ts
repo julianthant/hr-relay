@@ -11,6 +11,7 @@ import { assertOnboardingFinishPublicationDocument, createProfileOnboardingFinis
 import { createRegistryPublication, prepareProfileRegistryPublication, prepareRegistryWrite, retirePublishedWorkspace } from "./installation/registry-publication.js";
 import { assertLocatorRootOwnership, equalLocator, fail, fixedLockRoot, readLocator } from "./installation-locator.js";
 import type { LeaseCustody } from "./installation-runtime.js";
+import type { RuntimeLocator } from "./installation.js";
 import { lstatMaybe } from "./process-root.js";
 import type { ValidateWorkspaceRow } from "./workspace-registration-custody.js";
 
@@ -91,7 +92,7 @@ export { readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime, pr
 
 type WorkspaceRegistrationRead = Readonly<{
   control: string;
-  locator: Parameters<typeof readPublishedWorkspace>[1];
+  locator: RuntimeLocator;
   operation: SignUpOperation;
   validate: ValidateWorkspaceRow;
 }>;

@@ -25,7 +25,7 @@ export async function checkPersonLookupCanaryUnderReleaseLock(lifetime: RuntimeL
   const workspace = applicationDataWorkspace();
   const existing = fileStatus(join(workspace, ".tracker", "control", "installation.json"), true) !== undefined;
   if (existing) {
-    const stopped = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime, { convertPredecessor: true });
+    const stopped = await RuntimeAdmission.issue.convertStoppedMachineControl(workspace, lifetime, { convertPredecessor: true });
     try { assertEligibleWorkspace(stopped); }
     finally { stopped.release(); }
   }

@@ -109,9 +109,10 @@ it("traces the no-password restart sequence across two checkouts without clearin
   }
   let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   let origin = "", port = 0, spawns = 0;
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
+  const openClient = () => createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     return fetch(`${origin}${new URL(url).pathname}`, { ...init, headers: { ...init?.headers, origin } });
   } });
+  let previousClient: ReturnType<typeof openClient> | undefined;
   const trace = (step: string) => {
     const selected = machine.readProfileRegistry();
     assert.equal(selected.activeProfileId, profileId, step);
@@ -137,7 +138,12 @@ it("traces the no-password restart sequence across two checkouts without clearin
         workerProcess: { spawn() { spawns += 1; throw new Error("restart trace must not spawn a worker"); } } });
       port = app.port; origin = `http://127.0.0.1:${port}`;
       trace(`start ${index + 1}`);
+      if (previousClient !== undefined) {
+        assert.deepEqual(await previousClient.readProfileSession(), { state: "signed-out", signUpRequired: false });
+      }
+      const client = openClient();
       assert.equal((await client.readProfileSession()).state, "active");
+      previousClient = client;
       await client.bootstrap();
       assert.equal(spawns, 0);
       trace(`resumed without password ${index + 1}`);
@@ -298,7 +304,7 @@ it("converts a populated stopped marker 10 with native census before shared admi
   await previous.close();
   const lock = await runtimeLifetimeLock();
   using census = vi.spyOn(profileProcessQuery, "spawnSync");
-  const stopped = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lock, { convertPredecessor: true });
+  const stopped = await RuntimeAdmission.issue.convertStoppedMachineControl(workspace, lock, { convertPredecessor: true });
   stopped.release();
   assert.deepEqual([...new Set(census.mock.calls.map(([command]) => command))], ["/bin/ps", "/usr/sbin/lsof"]);
   const shared = acquireEntrypointAdmission(workspace, "shared", lock);

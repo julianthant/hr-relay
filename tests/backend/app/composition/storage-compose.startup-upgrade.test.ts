@@ -32,7 +32,7 @@ it.each([false, true])("checks every registered ready person before any upgrade 
   const release = vi.fn(() => { assert.equal(browserUpgradeCompleted, true); events.push("release"); });
   const owner = { stopped: { upgradeBrowserRoots: browserUpgrade }, machine: { requiresFlatStoreMigration: () => false, readStartupProfileIds: () => [first, second] }, release };
   // @ts-expect-error This pure orchestration test replaces the native admission boundary.
-  const acquire = vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance").mockResolvedValue(owner);
+  const acquire = vi.spyOn(RuntimeAdmission.issue, "convertStoppedMachineControl").mockResolvedValue(owner);
   // @ts-expect-error Only the schema result is consumed at this orchestration boundary.
   const inspect = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation((_machine, id) => {
     assert.equal(browserUpgradeCompleted, true);
@@ -91,7 +91,7 @@ it.each(["profile-startup-inspection", "profile-startup-upgrade", "profile-start
     let inspections = 0;
     const owner = { stopped: { upgradeBrowserRoots: async () => "current" }, machine: { requiresFlatStoreMigration: () => false, readStartupProfileIds: () => [id] }, release: () => undefined };
     // @ts-expect-error This pure orchestration test replaces the native admission boundary.
-    const acquire = vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance").mockReturnValue(owner);
+    const acquire = vi.spyOn(RuntimeAdmission.issue, "convertStoppedMachineControl").mockReturnValue(owner);
     // @ts-expect-error Only the schema result is consumed at this orchestration boundary.
     const inspect = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation(() => {
       inspections += 1;

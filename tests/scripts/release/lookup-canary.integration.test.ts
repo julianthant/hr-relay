@@ -45,7 +45,7 @@ it("awaits stopped admission under the release lock before composing with the re
       expect(options.repoRoot).toBe(checkout);
       return outcome;
     });
-  const maintenance = vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance").mockResolvedValue(stopped);
+  const maintenance = vi.spyOn(RuntimeAdmission.issue, "convertStoppedMachineControl").mockResolvedValue(stopped);
   try {
     await expect(checkPersonLookupCanaryUnderReleaseLock(lifetime, checkout)).resolves.toEqual(outcome);
     expect(maintenance.mock.calls).toEqual([[workspace, lifetime, { convertPredecessor: true }]]);

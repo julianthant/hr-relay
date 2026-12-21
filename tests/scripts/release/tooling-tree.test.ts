@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runRelease } from "../../../scripts/release/release.js";
-import { verifyToolingTree } from "../../../scripts/release/tooling-tree.js";
+import { cleanCheckoutTree, gitInCheckout, verifyToolingTree } from "../../../scripts/release/tooling-tree.js";
 
 const checkout = realpathSync(resolve(import.meta.dirname, "../../.."));
 const tree = "a".repeat(40);
@@ -68,12 +68,16 @@ describe("release tooling tree", () => {
     expect(() => verifyToolingTree("", checkout, proof())).toThrow("Missing or invalid");
   });
 
-  it("rejects Git routing ambiguity without exposing its value", () => {
-    vi.stubEnv("GIT_DIR", "private-value");
+  it.each([
+    ["GIT_DIR", "private-value"],
+    ["GIT_RELAY_SYNTHETIC", ""],
+  ] as const)("rejects Git routing ambiguity from %s without exposing its value", (key, value) => {
+    vi.stubEnv(key, value);
     const run = proof();
-    expect(() => verifyToolingTree(tree, checkout, run)).toThrow(
-      /^Release tooling requires an unambiguous Git environment\. Remove Git environment overrides first\.$/u,
-    );
+    const refusal = /^Release tooling requires an unambiguous Git environment\. Remove Git environment overrides first\.$/u;
+    expect(() => verifyToolingTree(tree, checkout, run)).toThrow(refusal);
+    expect(() => cleanCheckoutTree(checkout, "production", run)).toThrow(refusal);
+    expect(() => gitInCheckout(checkout, ["rev-parse", "HEAD"], run)).toThrow(refusal);
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -92,6 +96,35 @@ describe("release tooling tree", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+});
+
+it("imports release tooling with Git overrides without launching or reading runtime state", async () => {
+  vi.stubEnv("GIT_RELAY_SYNTHETIC", "");
+  const unexpected = vi.fn(() => { throw new Error("Unexpected effect during import."); });
+  vi.resetModules();
+  vi.doMock("node:child_process", () => ({ execFileSync: unexpected, fork: unexpected }));
+  vi.doMock("node:net", async original => ({
+    ...await original<typeof import("node:net")>(), createServer: unexpected, createConnection: unexpected,
+  }));
+  vi.doMock("node:fs", async original => ({
+    ...await original<typeof import("node:fs")>(), readFileSync: unexpected, realpathSync: unexpected,
+  }));
+  const messages = process.listenerCount("message");
+  const disconnects = process.listenerCount("disconnect");
+  const exitCode = process.exitCode;
+  try {
+    const tooling = await import("../../../scripts/release/tooling-tree.js");
+    expect(tooling.verifyToolingTree).toBeTypeOf("function");
+    expect(unexpected).not.toHaveBeenCalled();
+    expect(process.listenerCount("message")).toBe(messages);
+    expect(process.listenerCount("disconnect")).toBe(disconnects);
+    expect(process.exitCode).toBe(exitCode);
+  } finally {
+    vi.doUnmock("node:fs");
+    vi.doUnmock("node:net");
+    vi.doUnmock("node:child_process");
+    vi.resetModules();
+  }
 });
 
 it("blocks every release mutation when initial tooling proof fails", async () => {

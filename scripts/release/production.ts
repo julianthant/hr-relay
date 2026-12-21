@@ -1,4 +1,4 @@
-import { execFileSync, fork } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import type { Server } from "node:net";
 import { homedir } from "node:os";
@@ -13,7 +13,7 @@ import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/com
 import { acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError, type RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { assertStoppedReleaseControl } from "../../src/backend/storage/admission/release-control.js";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { backendBundle, GENERATION, publishedGeneration } from "../dev/relay-start.js";
+import { backendBundle, forkBoundBuild, GENERATION, publishedGeneration } from "../dev/relay-start.js";
 import { productionListener, releaseLaunch } from "./production-launch.js";
 import { acquireProductionLauncherLock, captureQuitProcesses } from "./production-processes.js";
 import { remote, type PublishedReleaseTarget } from "./github.js";
@@ -75,7 +75,7 @@ async function buildUnderLauncher(checkout: string, server: Server): Promise<voi
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error(buildFailed);
   const { outdir, entry } = backendBundle(checkout);
-  const child = fork(join(checkout, "scripts", "build", "backend.ts"), ["bound"], { cwd: checkout, execArgv: ["--import", "tsx"], stdio: ["ignore", "inherit", "inherit", "ipc"] });
+  const child = forkBoundBuild(checkout);
   let generation: string | undefined;
   let replies = 0;
   let cause: unknown;
