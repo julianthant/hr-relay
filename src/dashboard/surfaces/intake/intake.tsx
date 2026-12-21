@@ -14,7 +14,7 @@ import {
   Tabs,
   TakeoverFrame,
 } from "../../ds/ui.js";
-import { dsIcon } from "../../ds/theme/tokens.js";
+import { dsGap, dsIcon } from "../../ds/theme/tokens.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
 import type { IntakeRequest } from "./intake-command-model.js";
 import { intakeTab, type IntakeTab } from "./intake-model.js";
@@ -25,6 +25,7 @@ import { IntakeCommandStatus, OutcomeBand } from "./outcome.js";
 import { PriorImportComparison, RerunStageView } from "./rerun.js";
 import { SourceBand } from "./source.js";
 import { SavedRowDecisions, ValidationReview } from "./validation.js";
+import { editKey } from "./validation-editor-model.js";
 
 type Wiring = ReturnType<typeof useIntakeWiringAdapter>;
 type Session = Extract<Wiring["resource"], { state: "loaded" }>["session"];
@@ -78,13 +79,13 @@ function ReviewPanel({ session, wiring, review }: Readonly<{ session: Session; w
       issue(
         session,
         { type: "correct-intake-row", payload: { sourceRow, field, correctedValue } },
-        `fix:${String(sourceRow)}:${field}`,
+        editKey({ sourceRow, field }),
       )}
     onExclude={(sourceRow, reason) =>
       issue(
         session,
         { type: "exclude-intake-row", payload: { sourceRow, reason } },
-        `exclude:${String(sourceRow)}`,
+        editKey({ sourceRow }),
       )}
   />;
 }
@@ -141,7 +142,7 @@ function SessionBody(props: StageProps) {
     return <IntakeSkeleton />;
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
+    <div className={`flex min-h-0 flex-1 flex-col ${dsGap.loose}`}>
       {session !== undefined && (
         <SourceBand
           session={session}
@@ -211,12 +212,12 @@ function IntakeSessionWorkspace({
         meta={`mapping onto ${workflowLabel}`}
         subtitle="Choose the header row, match columns to fields, then fix or exclude rejected rows. Only rows that pass become runs."
         actions={
-          <span className="flex items-center gap-[var(--ds-space-tight)]">
+          <span className={`flex items-center ${dsGap.tight}`}>
             <IconButton size="sm" label="Close" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />
           </span>
         }
       />
-      <PanelBody className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)] overflow-y-auto p-[var(--ds-space-loose)]">
+      <PanelBody className={`flex min-h-0 flex-1 flex-col ${dsGap.loose} overflow-y-auto p-[var(--ds-space-loose)]`}>
         <SessionBody wiring={wiring} tab={tab} setTab={next => {
           setSelectedTab(next);
           setDirectStage(undefined);

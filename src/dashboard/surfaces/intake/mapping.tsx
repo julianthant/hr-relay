@@ -19,9 +19,9 @@ import {
   THead,
   TR,
 } from "../../ds/ui.js";
-import { dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { dsFg, dsGap, dsIcon, dsRadius, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
-import { columnLabel, lockReason, sourceLabel, suggestionProposalText, type DetectedColumn } from "./intake-model.js";
+import { columnLabel, INTAKE_LAYOUT, lockReason, sourceLabel, suggestionProposalText, type DetectedColumn } from "./intake-model.js";
 
 type ColumnBinding = z.infer<typeof ColumnBindingSchema>;
 type IntakeTarget = z.infer<typeof IntakeTargetSchema>;
@@ -118,9 +118,9 @@ export function MappingGrid({
 
 function TargetCell({ target }: { target: IntakeTarget }) {
   return (
-    <span className="flex flex-col gap-[var(--ds-space-hair)]">
-      <span className="flex items-baseline gap-[var(--ds-space-snug)]">
-        <span className={cn(dsText.ui, "font-medium text-[color:var(--ds-fg)]")}>{target.label}</span>
+    <span className={cn(INTAKE_LAYOUT.col, dsGap.hair)}>
+      <span className={cn("flex items-baseline", dsGap.snug)}>
+        <span className={cn(dsText.ui, "font-medium", dsFg.base)}>{target.label}</span>
         {target.required && <Badge tone="warning">required</Badge>}
       </span>
       <MetaLine items={[target.targetFieldId, `canonical ${target.canonicalFieldId}`]} />
@@ -142,7 +142,7 @@ function BoundColumnCell({
   onPick: (sourceColumnId: string) => void;
 }) {
   return (
-    <span className="flex min-w-[var(--ds-w-member-detail)] flex-col gap-[var(--ds-space-tight)]">
+    <span className={cn("flex min-w-[var(--ds-w-member-detail)] flex-col", dsGap.tight)}>
       {locked === undefined ? (
         <Select
           aria-label={`Source column for ${target.label}`}
@@ -162,7 +162,7 @@ function BoundColumnCell({
         </Select>
       ) : <LockedValue value={bound === undefined ? "— not matched —" : columnLabel(bound)} reason={locked} />}
       {bound !== undefined && bound.samples.length > 0 && (
-        <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-muted)]")}>
+        <span className={cn(dsText.meta, dsText.nums, dsFg.muted)}>
           {bound.samples.slice(0, 3).join(" · ")}
         </span>
       )}
@@ -187,22 +187,24 @@ function SuggestionCell({
 }) {
   const [pressed, setPressed] = useState<string>();
   if (proposals.length === 0) {
-    return <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>no suggestion</span>;
+    return <span className={cn(dsText.meta, dsFg.faint)}>no suggestion</span>;
   }
   return (
-    <span className="flex flex-col gap-[var(--ds-space-tight)]">
+    <span className={cn(INTAKE_LAYOUT.col, dsGap.tight)}>
       {proposals.map((proposal) => {
         const column = columnOf.get(proposal.sourceColumnId);
         return (
           <span
             key={proposal.sourceColumnId}
             className={cn(
-              "flex flex-col gap-[var(--ds-space-hair)] rounded-[var(--ds-radius-md)]",
+              INTAKE_LAYOUT.col,
+              dsGap.hair,
+              dsRadius.md,
               "border border-dashed border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)]",
               "px-[var(--ds-space-base)] py-[var(--ds-space-tight)]",
             )}
           >
-            <span className="flex items-center gap-[var(--ds-space-snug)]">
+            <span className={cn("flex items-center", dsGap.snug)}>
               <span className={cn(dsText.body, "min-w-0 flex-1 truncate text-[color:var(--ds-recess-fg)]")}>
                 {column === undefined ? proposal.sourceColumnId : columnLabel(column)}
               </span>

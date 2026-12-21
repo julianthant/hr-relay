@@ -4,6 +4,7 @@ import { sameAuthority } from "../app/commands/command-attempt.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { useIntakeCommands } from "../surfaces/intake/intake-command-model.js";
+import { matchesIntakeView } from "../surfaces/intake/intake-receipt.js";
 
 export type IntakeCommandView = ReturnType<typeof useIntakeCommands>["commandView"];
 export type IntakeConflict = {
@@ -11,15 +12,16 @@ export type IntakeConflict = {
   version: number | undefined;
 };
 const confirmedConflicts = new WeakSet<CommandOutcome>();
-export function retainedConflicts({ client, sessionId, scope, executor }: IntakeCommandView): IntakeConflict[] {
+export function retainedConflicts(view: IntakeCommandView): IntakeConflict[] {
+  const { client, scope, executor } = view;
   if (scope?.client !== client || executor === undefined) return [];
-  return executor.retainedAttempts().flatMap<IntakeConflict>(({ request, outcome, scope: originalScope }) => {
-    if (!("family" in request) || request.family !== "intake" || request.target.intakeSessionId !== sessionId) return [];
-    if (outcome?.kind !== "conflict" || !sameAuthority(scope, originalScope)) return [];
-    const view = commandAttemptView(outcome);
-    if (view.view === "superseded") return [{ outcome, version: undefined }];
-    return view.view === "conflict" && view.currentVersion !== undefined && !confirmedConflicts.has(outcome)
-      ? [{ outcome, version: view.currentVersion }] : [];
+  return executor.retainedAttempts().flatMap<IntakeConflict>(attempt => {
+    const { outcome } = attempt;
+    if (!matchesIntakeView(attempt, view) || outcome?.kind !== "conflict" || !sameAuthority(scope, attempt.scope)) return [];
+    const seen = commandAttemptView(outcome);
+    if (seen.view === "superseded") return [{ outcome, version: undefined }];
+    return seen.view === "conflict" && seen.currentVersion !== undefined && !confirmedConflicts.has(outcome)
+      ? [{ outcome, version: seen.currentVersion }] : [];
   });
 }
 export function confirmConflicts(conflicts: readonly IntakeConflict[]): void {

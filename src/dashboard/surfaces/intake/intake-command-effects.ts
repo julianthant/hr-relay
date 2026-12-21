@@ -6,7 +6,7 @@ import type { CommandRequest, CommandResult } from "../../../rules/commands/comm
 import type { CommandReadbackVerification } from "../../app/commands/command-executor.js";
 import type { DashboardClient } from "../../client/index.js";
 import { serverLocalDay } from "../shell/date-navigation-model.js";
-import { earlierReceiptVersionHolds, openSession, receiptEvaluationHolds, retainedSnapshotHolds, snapshotAdmits, snapshotBindingsResolve, type IntakeReceipt } from "./intake-receipt.js";
+import { openSession, receiptEvaluationHolds, retainedSnapshotHolds, snapshotAdmits, snapshotBindingsResolve, type IntakeReceipt } from "./intake-receipt.js";
 
 type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type Payload<Type extends IntakeRequest["type"]> = Extract<IntakeRequest, { type: Type }> extends { payload: infer Fields } ? Fields : never;
@@ -18,10 +18,19 @@ function keeps(before: IntakeSessionWire, next: IntakeSessionWire, ...fields: re
   return fields.every(field => before[field] === next[field]
     || before[field] !== undefined && next[field] !== undefined && same(before[field], next[field]));
 }
-
+const IDENTITY = ["intakeSessionId", "targets", "workflow", "sourceName", "reservedManifestId", "artifact"] as const;
+const DECISIONS = ["bindings", "corrections", "exclusions"] as const;
+const REVIEW = ["state", "validation"] as const;
+const FINGERPRINTS = ["headerFingerprint", "comparisonManifestId"] as const;
+const UNCHANGED = ["workbookSource", ...REVIEW, "createdAt", "updatedAt", "sheet", "headerRowIndex", ...FINGERPRINTS, ...DECISIONS, "intakeManifestId", "manifest"] as const;
 const layoutKept = (before: IntakeSessionWire, next: IntakeSessionWire) => keeps(before, next, "sheet", "headerRowIndex");
 const reviewCleared = (next: IntakeSessionWire) => next.state === "mapping" && next.validation.state === "none";
 const isAppliedReply = (reply: CommandResult): reply is Applied => reply.state === "applied" || reply.state === "already-applied";
+function earlierReceiptVersionHolds(receipt: IntakeReceipt, request: IntakeRequest, changed: boolean, servedVersion: number): boolean {
+  const settled = receipt.appliedVersion ?? receipt.noOpVersion;
+  return settled !== undefined && settled <= servedVersion && receiptEvaluationHolds(receipt, request, changed)
+    && ((receipt.appliedVersion === null ? receipt.noOpVersion : receipt.appliedVersion - 1) !== request.target.expectedVersion || settled < servedVersion);
+}
 function commandChanged(request: IntakeRequest, before: IntakeSessionWire): boolean {
   switch (request.type) {
     case "inspect-intake": {
@@ -51,7 +60,7 @@ function identityHolds(request: IntakeRequest, before: IntakeSessionWire, next: 
   const targets = reply.affectedTargets.filter(target => target.family === "intake");
   return targets.length === 1 && targets[0]?.intakeSessionId === intakeSessionId
     && before.intakeSessionId === intakeSessionId && before.expectedVersion === expectedVersion
-    && keeps(before, next, "intakeSessionId", "targets", "workflow", "sourceName", "reservedManifestId", "artifact");
+    && keeps(before, next, ...IDENTITY);
 }
 
 function inspectEffect(payload: Payload<"inspect-intake">, before: IntakeSessionWire, next: IntakeSessionWire, layoutChanged = false): boolean {
@@ -61,7 +70,7 @@ function inspectEffect(payload: Payload<"inspect-intake">, before: IntakeSession
   const comparisonHolds = comparisonManifestId === undefined ? next.comparisonManifestId === before.comparisonManifestId
     : next.comparisonManifestId === comparisonManifestId && next.rerun?.intakeManifestId === comparisonManifestId;
   return next.sheet === (sheet ?? before.sheet) && headerHolds && comparisonHolds
-    && (!layoutChanged && layoutKept(before, next) ? keeps(before, next, "state", "validation", "bindings", "corrections", "exclusions")
+    && (!layoutChanged && layoutKept(before, next) ? keeps(before, next, ...REVIEW, ...DECISIONS)
       : reviewCleared(next) && next.bindings.length + next.corrections.length + next.exclusions.length === 0);
 }
 
@@ -78,31 +87,27 @@ function mappingEffect(payload: Payload<"confirm-intake-mapping">, before: Intak
     row => row.sourceColumnId === sourceColumnId && row.canonicalFieldId === canonicalFieldId)
     && keeps(before, next, "corrections", "exclusions");
 }
-
 function correctionEffect(payload: Payload<"correct-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire, atAppliedRevision: boolean): boolean {
   const { sourceRow, field, correctedValue } = payload;
   return replacesOne(before.corrections, next.corrections, row => row.sourceRow === sourceRow && row.field === field,
     row => row.correctedValue === correctedValue && (!atAppliedRevision || row.correctedAt === next.updatedAt))
     && keeps(before, next, "bindings", "exclusions");
 }
-
 function exclusionEffect({ sourceRow, reason }: Payload<"exclude-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
   return replacesOne(before.exclusions, next.exclusions, row => row.sourceRow === sourceRow, row => row.reason === reason)
     && keeps(before, next, "bindings", "corrections");
 }
-
 function validateEffect(before: IntakeSessionWire, next: IntakeSessionWire): boolean {
   const { validation } = next;
   return next.state === "validated" && validation.state === "validated"
     && validation.validatedAt === next.updatedAt && validation.readAt === validation.validatedAt
-    && keeps(before, next, "bindings", "corrections", "exclusions");
+    && keeps(before, next, ...DECISIONS);
 }
-
 function manifestHolds(before: IntakeSessionWire, next: IntakeSessionWire, manifest: Manifest): boolean {
   const { reservedManifestId, validation, headerRowIndex, headerFingerprint, workflow, sheet, bindings, constants } = before;
   return next.state === "enqueued" && reservedManifestId !== undefined
     && next.intakeManifestId === reservedManifestId && manifest.manifestId === reservedManifestId
-    && validation.state === "validated" && keeps(before, next, "validation", "bindings", "corrections", "exclusions")
+    && validation.state === "validated" && keeps(before, next, "validation", ...DECISIONS)
     && manifest.totals.valid === validation.validRows && manifest.totals.sourceRows === before.rowCount
     && headerRowIndex !== null && headerFingerprint !== null && manifest.mappingFingerprint === headerFingerprint
     && manifest.mappingSnapshotHash === deriveMappingSnapshotHash({ workflow, sheet, headerRowIndex, headerFingerprint, bindings, constants });
@@ -133,7 +138,7 @@ async function typedEffect(client: DashboardClient, input: EffectInput, receipt:
   const { request, before, next, changed } = input;
   if (request.type === "inspect-intake") return inspectEffect(request.payload, before, next, atReceiptRevision && changed);
   if (!snapshotAdmits(request, next)) return false;
-  const rowHolds = () => changed ? reviewCleared(next) : keeps(before, next, "state", "validation");
+  const rowHolds = () => changed ? reviewCleared(next) : keeps(before, next, ...REVIEW);
   switch (request.type) {
     case "confirm-intake-mapping": return mappingEffect(request.payload, before, next) && rowHolds();
     case "correct-intake-row": return correctionEffect(request.payload, before, next, receipt?.appliedVersion === next.expectedVersion) && rowHolds();
@@ -148,21 +153,18 @@ function commandVersionHolds({ request, next, changed }: EffectInput, receipt: I
   return next.expectedVersion === version && (receipt === undefined || (changed ? receipt.appliedVersion === version
     : receipt.appliedVersion === null && (receipt.noOpVersion === undefined || receipt.noOpVersion === version)));
 }
-
 async function commandEffect(client: DashboardClient, input: EffectInput, receipt: IntakeReceipt | undefined): Promise<boolean> {
   const { request, before, next, reply, changed } = input;
   return commandVersionHolds(input, receipt) && snapshotBindingsResolve(before) && same(before.constants, next.constants)
-    && (changed || keeps(before, next, "workbookSource", "state", "validation",
-      "createdAt", "updatedAt", "sheet", "headerRowIndex", "headerFingerprint", "comparisonManifestId",
-      "bindings", "corrections", "exclusions", "intakeManifestId", "manifest")) && await typedEffect(client, input, receipt)
-    && (request.type === "inspect-intake" || layoutKept(before, next) && keeps(before, next, "headerFingerprint", "comparisonManifestId"))
+    && (changed || keeps(before, next, ...UNCHANGED)) && await typedEffect(client, input, receipt)
+    && (request.type === "inspect-intake" || layoutKept(before, next) && keeps(before, next, ...FINGERPRINTS))
     && (request.type === "enqueue-intake-manifest" || reply.affectedTargets.length === 1);
 }
 async function earlierReceiptMatches(client: DashboardClient, input: EffectInput, receipt: IntakeReceipt): Promise<boolean> {
   const { request, before, next, reply, changed } = input;
   const { result, appliedVersion, noOpVersion } = receipt;
   return request.type !== "enqueue-intake-manifest" && same(before.constants, next.constants)
-    && (result.state === "applied" || result.state === "already-applied") && reply.affectedTargets.length === 1
+    && isAppliedReply(result) && reply.affectedTargets.length === 1
     && same(result.affectedTargets, reply.affectedTargets) && earlierReceiptVersionHolds(receipt, request, changed, next.expectedVersion)
     && ((appliedVersion ?? noOpVersion) !== next.expectedVersion
       || (appliedVersion !== null || openSession(next))
@@ -185,7 +187,6 @@ export async function verifyIntakeCommand(client: DashboardClient, { before, zon
   }
   return verifyIntakeSession(client, { request, before, next, reply, zone, changed }, receipt);
 }
-
 async function verifyIntakeSession(client: DashboardClient, input: EffectInput, receipt: IntakeReceipt | undefined): Promise<CommandReadbackVerification> {
   const { request, before, next, reply, changed } = input;
   const evidence = { session: next, reply };

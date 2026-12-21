@@ -18,10 +18,11 @@ import {
   TR,
   Well,
 } from "../../ds/ui.js";
-import { dsText } from "../../ds/theme/tokens.js";
+import { dsFg, dsGap, dsText } from "../../ds/theme/tokens.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, shortHash } from "../shared/status/format.js";
+import { INTAKE_LAYOUT } from "./intake-model.js";
 import { abbreviated } from "./intake-stage-model.js";
 import { rerunIdentifierFacts, rerunMembershipDetailFacts, rerunStage, type RerunChangedInput, type RerunMembershipRow } from "./intake-rerun-model.js";
 import { useIntakeListPage } from "./intake-list-page-model.js";
@@ -38,13 +39,13 @@ function RerunMembership({
 }) {
   const page = useIntakeListPage(owner, rows);
   return (
-    <Well className="flex flex-col gap-[var(--ds-space-tight)]">
+    <Well className={cn(INTAKE_LAYOUT.col, dsGap.tight)}>
       <SectionLabel>{label}</SectionLabel>
       {rows.length === 0 ? (
-        <span className={cn(dsText.body, "text-[color:var(--ds-fg-faint)]")}>nothing</span>
+        <span className={cn(dsText.body, dsFg.faint)}>nothing</span>
       ) : page.items.map((row) => (
-        <div key={row.itemId} className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
-          <span className={cn(dsText.body, dsText.nums, "min-w-0 flex-1 break-all text-[color:var(--ds-fg-secondary)]")}>
+        <div key={row.itemId} className={cn(INTAKE_LAYOUT.row, dsGap.tight)}>
+          <span className={cn(dsText.body, dsText.nums, "min-w-0 flex-1 break-all", dsFg.secondary)}>
             {abbreviated(row.itemId)} · input {abbreviated(row.inputHash)}
           </span>
           <IdentifierPopover
@@ -68,7 +69,7 @@ function ChangedInputRows({
 }) {
   const page = useIntakeListPage(`rerun:${manifestId}:changed-inputs`, rows);
   return (
-    <div className="flex min-w-0 flex-col gap-[var(--ds-space-tight)]">
+    <div className={cn("flex min-w-0 flex-col", dsGap.tight)}>
       <div className="max-w-full overflow-x-auto">
         <Table label="Changed input hashes">
           <THead>
@@ -104,7 +105,7 @@ function ChangedInputRows({
 export function PriorImportComparison({ session, busy, onSelect }: { session: IntakeSessionWire; busy: boolean; onSelect: (id: string) => void }) {
   const [draft, setDraft] = useState("");
   if (session.state === "enqueued" || session.state === "discarded") return null;
-  return <div className="flex items-end gap-[var(--ds-space-base)]">
+  return <div className={cn("flex items-end", dsGap.base)}>
     <Field label="Earlier import manifest" className="min-w-0 flex-1"><Input value={draft} disabled={busy} onChange={event => setDraft(event.currentTarget.value)} /></Field>
     <Button variant="secondary" disabled={busy || draft.trim() === ""} onClick={() => onSelect(draft.trim())}>Compare import</Button>
   </div>;
@@ -122,9 +123,9 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
   }
   if (stage.kind === "same-plan") {
     return (
-      <section className="flex flex-col gap-[var(--ds-space-cozy)]">
+      <section className={cn(INTAKE_LAYOUT.col, dsGap.cozy)}>
         <Notice sticky tone="warning" title="Plan already run" description="Rerunning repeats these rows." />
-        <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
+        <div className={cn(INTAKE_LAYOUT.row, dsGap.tight)}>
           <MetaLine items={[`manifest ${shortHash(stage.manifestId)}…`, `made ${formatTime(stage.createdAt)}`]} />
           <IdentifierPopover
             label="Show full prior manifest identifier"
@@ -136,11 +137,11 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
     );
   }
   return (
-    <section className="flex flex-col gap-[var(--ds-space-cozy)]">
+    <section className={cn(INTAKE_LAYOUT.col, dsGap.cozy)}>
       <Banner tone="info" title={`Compared with ${shortHash(stage.manifestId)}…, made ${formatTime(stage.createdAt)}`}>
         This plan differs from the selected earlier import. The changed file, mapping, schema and membership facts are below.
       </Banner>
-      <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
+      <div className={cn(INTAKE_LAYOUT.row, dsGap.tight)}>
         <MetaLine items={[`prior manifest ${shortHash(stage.manifestId)}…`, plural(stage.axes.length, "changed axis", "changed axes")]} />
         <IdentifierPopover
           label="Show full prior manifest and changed-axis hashes"
@@ -148,7 +149,7 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
           facts={rerunIdentifierFacts(stage)}
         />
       </div>
-      <div className="flex flex-wrap gap-[var(--ds-space-tight)]">
+      <div className={cn("flex flex-wrap", dsGap.tight)}>
         {stage.axes.map((axis) => (
           <Chip key={axis.label} label={axis.label} tone="info">
             {`${shortHash(axis.was)}… → ${shortHash(axis.now)}…`}
@@ -161,7 +162,7 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
         <Chip label="contract" tone={stage.contract === "changed" ? "warning" : "neutral"}>{stage.contract}</Chip>
         <Chip label="changed inputs" tone={stage.changedInputs.length > 0 ? "info" : "neutral"}>{String(stage.changedInputs.length)}</Chip>
       </div>
-      <div className="grid grid-cols-2 gap-[var(--ds-space-cozy)]">
+      <div className={cn("grid grid-cols-2", dsGap.cozy)}>
         <RerunMembership
           label={`In this plan, not in ${shortHash(stage.manifestId)}…`}
           owner={`rerun:${stage.manifestId}:added`}

@@ -1,20 +1,15 @@
 import { CheckCircle2, Play } from "lucide-react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { Banner, Button, CountBadge, Disclosure, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
-import { dsFocus, dsIcon, dsRadius, dsText } from "../../ds/theme/tokens.js";
+import { dsBorder, dsFg, dsFocus, dsGap, dsIcon, dsRadius, dsSurface, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, shortHash } from "../shared/status/format.js";
 import {
-  holdStatusFocus, INTAKE_STATUS_COPY, intakeProblemView, intakeStatusAnnouncement, layoutFingerprint, layoutMetaItems, type CommandProblem,
+  holdStatusFocus, INTAKE_LAYOUT, INTAKE_STATUS_COPY, intakeProblemView, intakeStatusAnnouncement, layoutFingerprint, layoutMetaItems, type CommandProblem,
 } from "./intake-model.js";
 import { INTAKE_REVIEW_COPY, intakeReadinessBlockers, startRunsLabel, type RejectionReviewEligibility } from "./intake-review-model.js";
 import { IdentifierPopover } from "./manifest.js";
 import type { IntakeConfirmation } from "./intake-command-model.js";
-
-const CONFIRMATION_TITLE = {
-  applied: "Earlier update confirmed",
-  accepted: "Earlier step accepted without a change",
-} satisfies Record<IntakeConfirmation, string>;
 
 type Recovery = Readonly<{ busy: boolean; waiting: boolean; onCheck: (() => void) | undefined; onReload: () => void }>;
 
@@ -40,7 +35,7 @@ function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem
       run();
     }}>{label}</Button>;
   return (
-    <div data-intake-problem="" className="flex flex-col gap-[var(--ds-space-tight)]">
+    <div data-intake-problem="" className={cn(INTAKE_LAYOUT.col, dsGap.tight)}>
       <Banner tone="warning" title={view.title} action={action}>{view.body}</Banner>
       {view.facts.length > 0 && (
         <Disclosure summary={INTAKE_STATUS_COPY.details}>
@@ -57,13 +52,14 @@ function HistoricalConfirmation({ confirmation }: Readonly<{ confirmation: Intak
       if (node?.closest("[data-intake-status]") === document.activeElement) holdStatusFocus(node)?.();
     }} className={cn(
       dsRadius.md,
-      "flex items-start gap-[var(--ds-space-base)] border p-[var(--ds-space-cozy)]",
+      "flex items-start border p-[var(--ds-space-cozy)]",
+      dsGap.base,
       "border-[color:var(--ds-success-border)] bg-[var(--ds-success-bg)]",
     )}>
       <CheckCircle2 aria-hidden className={cn(dsIcon.lg, "mt-px shrink-0 text-[color:var(--ds-success-fg)]")} />
-      <div className="flex min-w-0 flex-1 flex-col gap-[var(--ds-space-tight)]">
-        <div className={cn(dsText.ui, "font-semibold text-[color:var(--ds-fg)]")}>{CONFIRMATION_TITLE[confirmation]}</div>
-        <div className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
+      <div className={cn("flex min-w-0 flex-1 flex-col", dsGap.tight)}>
+        <div className={cn(dsText.ui, "font-semibold", dsFg.base)}>{INTAKE_STATUS_COPY[confirmation]}</div>
+        <div className={cn(dsText.body, dsFg.secondary)}>
           The latest session includes the changes made since that step.
         </div>
       </div>
@@ -84,12 +80,13 @@ export function IntakeCommandStatus({ problem, confirmation, pending, reloading,
       data-intake-status=""
       tabIndex={-1}
       className={cn(
-        "flex flex-col gap-[var(--ds-space-tight)]",
+        INTAKE_LAYOUT.col,
+        dsGap.tight,
         dsFocus,
         announcement === undefined && problem === null && confirmation === null && onCheck === undefined && "sr-only",
       )}
     >
-      <div role="status" className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>
+      <div role="status" className={cn(dsText.meta, dsFg.muted)}>
         {announcement !== undefined && <span data-intake-progress="" key={announcement} ref={holdStatusFocus}>{announcement}</span>}
         {announcement === undefined && confirmation !== null && <HistoricalConfirmation confirmation={confirmation} />}
       </div>
@@ -112,11 +109,11 @@ function OutcomeSummary({ session, blockers, rejectedRows }: Readonly<{ session:
   const validation = session.validation;
   const fingerprint = layoutFingerprint(session);
   return (
-    <span className="flex min-w-0 flex-col gap-[var(--ds-space-hair)]">
+    <span className={cn("flex min-w-0 flex-col", dsGap.hair)}>
       {validation.state === "validated" ? (
-        <span className="flex items-center gap-[var(--ds-space-snug)]">
+        <span className={cn("flex items-center", dsGap.snug)}>
           <CountBadge value={validation.validRows} tone={validation.validRows > 0 ? "success" : "warning"} />
-          <span className={cn(dsText.body, "text-[color:var(--ds-fg)]")}>
+          <span className={cn(dsText.body, dsFg.base)}>
             {`of ${plural(session.rowCount, "row")} would run`}
           </span>
           <MetaLine
@@ -128,7 +125,7 @@ function OutcomeSummary({ session, blockers, rejectedRows }: Readonly<{ session:
           />
         </span>
       ) : (
-        <span className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
+        <span className={cn(dsText.body, dsFg.secondary)}>
           {`Not ready — ${blockers.join(" and ")}.`}
         </span>
       )}
@@ -137,7 +134,7 @@ function OutcomeSummary({ session, blockers, rejectedRows }: Readonly<{ session:
           {`Run is blocked: ${blockers.join("; ")}.`}
         </span>
       )}
-      <span className="flex items-center gap-[var(--ds-space-snug)]">
+      <span className={cn("flex items-center", dsGap.snug)}>
         <MetaLine tone="faint" items={layoutMetaItems(session)} />
         {fingerprint !== undefined && (
           <IdentifierPopover
@@ -201,8 +198,11 @@ export function OutcomeBand({ session, busy, pending, rejectionReview, dryRun, c
   return (
     <div
       className={cn(
-        "sticky bottom-0 flex flex-wrap items-center gap-[var(--ds-space-base)]",
-        "border-t border-[color:var(--ds-border)] bg-[var(--ds-surface-1)]",
+        "sticky bottom-0 flex flex-wrap items-center",
+        dsGap.base,
+        "border-t",
+        dsBorder.base,
+        dsSurface.card,
         "px-[var(--ds-space-loose)] py-[var(--ds-space-base)]",
       )}
     >

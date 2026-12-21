@@ -35,9 +35,9 @@ export function earlierIntakeConfirmation(readback: unknown): IntakeConfirmation
   return receipt.appliedVersion === null ? "accepted" : "applied";
 }
 
-export function keepIntakeConfirmation(executor: CommandExecutor, scope: CommandExecutionScope, request: IntakeRequest, readback: unknown): void {
-  const confirmation = earlierIntakeConfirmation(readback);
-  if (confirmation === null) return;
+export function keepIntakeConfirmation(
+  executor: CommandExecutor, scope: CommandExecutionScope, request: IntakeRequest, confirmation: IntakeConfirmation,
+): void {
   const requests = unseen.get(executor) ?? new WeakMap<object, Map<string, UnseenConfirmation>>();
   const sessions = requests.get(scope.dayRequest) ?? new Map<string, UnseenConfirmation>();
   sessions.set(request.target.intakeSessionId, { scope, commandId: request.commandId, confirmation });
@@ -57,7 +57,7 @@ export function takeIntakeConfirmation(view: IntakeAttemptView): IntakeConfirmat
   return attempt?.request.commandId === found.commandId && attempt.outcome?.kind === "confirmed" ? found.confirmation : null;
 }
 
-function matchesIntakeView(attempt: RetainedCommandAttempt, { client, sessionId }: IntakeAttemptView): boolean {
+export function matchesIntakeView(attempt: RetainedCommandAttempt, { client, sessionId }: IntakeAttemptView): boolean {
   return "family" in attempt.request && attempt.request.family === "intake" && attempt.scope.client === client
     && attempt.request.target.intakeSessionId === sessionId;
 }
@@ -125,12 +125,6 @@ export function receiptEvaluationHolds(receipt: IntakeReceipt, request: IntakeRe
   if (revision === undefined || (receipt.appliedVersion !== null && receipt.noOpVersion !== undefined)) return false;
   return revision === submitted ? changed === (receipt.appliedVersion !== null)
     : revision > submitted && (request.type !== "inspect-intake" || request.payload.comparisonManifestId === undefined);
-}
-
-export function earlierReceiptVersionHolds(receipt: IntakeReceipt, request: IntakeRequest, changed: boolean, servedVersion: number): boolean {
-  const settled = receipt.appliedVersion ?? receipt.noOpVersion;
-  return settled !== undefined && settled <= servedVersion && receiptEvaluationHolds(receipt, request, changed)
-    && (evaluatedRevision(receipt) !== request.target.expectedVersion || settled < servedVersion);
 }
 
 export function retainedSnapshotHolds(receipt: IntakeReceipt, request: IntakeRequest, before: IntakeSessionWire): boolean {

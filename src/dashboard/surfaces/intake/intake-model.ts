@@ -26,6 +26,8 @@ type IntakeProblemView = Readonly<{
   facts: { key: string; value: string }[];
 }>;
 
+export const INTAKE_LAYOUT = { col: "flex flex-col", row: "flex min-w-0 items-center", start: "flex min-w-0 items-start" } as const;
+
 export const INTAKE_STATUS_COPY = Object.freeze({
   pending: "Waiting for Relay to answer…",
   reloading: "Reading the latest session…",
@@ -34,6 +36,8 @@ export const INTAKE_STATUS_COPY = Object.freeze({
   reload: "Reload the session",
   retry: "Retry reading the session",
   details: "Details",
+  applied: "Earlier update confirmed",
+  accepted: "Earlier step accepted without a change",
 });
 
 export function intakeStatusAnnouncement(pending: string | null, readFailed: boolean, reloading: boolean): string | undefined {
@@ -162,8 +166,7 @@ export function headerReasonSentence(reason: IntakeSessionWire["headerDiscoveryR
 }
 
 export function headerCandidateOptionLabel(candidate: ServedHeaderCandidate): string {
-  const preview = candidate.cells.filter((cell) => cell.length > 0).slice(0, 6).join(" · ");
-  return `row ${String(candidate.rowIndex + 1)} — ${preview} (header score ${candidate.confidence.toFixed(2)})`;
+  return `row ${String(candidate.rowIndex + 1)} — ${candidate.cells.filter((cell) => cell.length > 0).slice(0, 6).join(" · ")} (header score ${candidate.confidence.toFixed(2)})`;
 }
 
 export function columnLabel(column: DetectedColumn): string {
@@ -177,17 +180,12 @@ export function suggestionProposalText(proposal: Suggestion): string {
 }
 
 export function layoutMetaItems(session: IntakeSessionWire): string[] {
-  const fingerprint = layoutFingerprint(session);
-  if (session.headerRowIndex === null || fingerprint === undefined) return [];
-  return [
-    `header row ${String(session.headerRowIndex + 1)}`,
-    `layout ${shortHash(fingerprint)}`,
-  ];
+  const fingerprint = layoutFingerprint(session), row = session.headerRowIndex;
+  return fingerprint === undefined || row === null ? [] : [`header row ${String(row + 1)}`, `layout ${shortHash(fingerprint)}`];
 }
 
 export function layoutFingerprint(session: IntakeSessionWire): string | undefined {
-  if (session.headerRowIndex === null || session.headerFingerprint === null) return undefined;
-  return session.headerFingerprint;
+  return session.headerRowIndex === null || session.headerFingerprint === null ? undefined : session.headerFingerprint;
 }
 
 export type IntakeTab = "mapping" | "review" | "manifest" | "rerun";

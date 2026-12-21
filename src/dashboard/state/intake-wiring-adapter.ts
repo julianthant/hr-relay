@@ -4,7 +4,7 @@ import { sameAuthority } from "../app/commands/command-attempt.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardClient } from "../client/index.js";
-import { intakeFailureMessage, useIntakeCommands, type IntakeRequest } from "../surfaces/intake/intake-command-model.js";
+import { intakeFailureMessage, matchesIntakeView, useIntakeCommands, type IntakeRequest } from "../surfaces/intake/intake-command-model.js";
 import { observeResource } from "./async-resource.js";
 import {
   confirmConflicts, disagrees, hasUnconfirmedConflict, retainedConflicts,
@@ -63,12 +63,14 @@ function reconcileRead(session: IntakeSessionWire, verified: IntakeSessionWire |
   }
   return { state: "loaded", session, stale: false };
 }
-function retainedSession({ client, sessionId, scope, executor }: IntakeCommandView, fetched: IntakeSessionWire | undefined): IntakeSessionWire | undefined {
+function retainedSession(view: IntakeCommandView, fetched: IntakeSessionWire | undefined): IntakeSessionWire | undefined {
+  const { client, sessionId, scope, executor } = view;
   if (scope?.client !== client || executor === undefined) return fetched;
   let verified = fetched;
-  for (const { request, outcome, scope: originalScope } of executor.retainedAttempts()) {
-    if (!("family" in request) || request.family !== "intake" || request.target.intakeSessionId !== sessionId || !sameAuthority(originalScope, scope)) continue;
-    if (outcome?.kind !== "confirmed" && (outcome?.kind !== "conflict" || commandAttemptView(outcome).view !== "superseded")) continue;
+  for (const attempt of executor.retainedAttempts()) {
+    const { outcome } = attempt;
+    if (!matchesIntakeView(attempt, view) || !sameAuthority(attempt.scope, scope) || outcome?.kind !== "confirmed"
+      && (outcome?.kind !== "conflict" || commandAttemptView(outcome).view !== "superseded")) continue;
     verified = preferReadback(readbackSession(outcome, sessionId), verified);
   }
   return verified;
@@ -94,7 +96,6 @@ type ReadSettlement = {
   problem: ReturnType<typeof useIntakeCommands>["problem"];
   setProblem: ReturnType<typeof useIntakeCommands>["setProblem"];
 };
-
 function acceptSettledRead(owner: IntakeOwner, session: IntakeSessionWire, { setSnapshot, problem, setProblem }: ReadSettlement): boolean {
   const conflicts = retainedConflicts(owner.commandView);
   const read = setSnapshot(current => {
@@ -124,8 +125,7 @@ function observeIntakeRead(owner: IntakeOwner, acceptRead: (owner: IntakeOwner, 
 function correctionDraft(snapshot: IntakeSnapshot, view: IntakeCommandView, resource: IntakeResource, commandLocked: boolean) {
   const served = displayedSession(resource);
   const checked = served === undefined && ownsRead(snapshot, view) ? snapshot.checked : undefined;
-  const retained = resource.state === "failed" ? retainedRead(view) : undefined;
-  return { session: served ?? checked ?? retained, draftOnly: checked !== undefined, canDraftCorrection: !commandLocked && checked !== undefined };
+  return { session: served ?? checked ?? (resource.state === "failed" ? retainedRead(view) : undefined), draftOnly: checked !== undefined, canDraftCorrection: !commandLocked && checked !== undefined };
 }
 export function useIntakeWiringAdapter(client: DashboardClient, sessionId: string, onApplied: (command: IntakeRequest, version: number) => void) {
   const { snapshot, latest, setSnapshot } = useIntakeSnapshot();
