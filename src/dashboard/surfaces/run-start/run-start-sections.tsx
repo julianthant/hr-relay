@@ -13,6 +13,7 @@ import { RunStartInput } from "./run-start-input.js";
 import { workflowById } from "./run-start-model.js";
 import { typedDateControls, typedInputMode, usDateText } from "./run-start-typed-draft.js";
 import { pdfRunSelectValue, pdfRunSwitchValue } from "./run-start-pdfs.js";
+import { PDF_ROSTER_OPTIONS, pdfRosterMode } from "./run-start-roster-model.js";
 import { RunStartSteps } from "./run-start-steps.js";
 
 type SectionActions = {
@@ -40,6 +41,12 @@ function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, s
     if (selection === undefined || chosen === undefined) return [];
     return [{ key: "Reference spreadsheet", value: chosen.name }];
   });
+}
+
+function rosterFacts({ input: { pdfSurface, pdfInput } }: RunDialogView): Fact[] {
+  const mode = pdfRosterMode(pdfSurface, pdfInput.picks);
+  const option = PDF_ROSTER_OPTIONS.find(candidate => candidate.value === mode);
+  return mode === "none" && option !== undefined ? [{ key: "Roster", value: option.label }] : [];
 }
 
 function launchFieldFacts({ launchFields, input: { pdfInput } }: RunDialogView): Fact[] {
@@ -147,7 +154,7 @@ export function RunStartSections({ view, actions }: { view: RunDialogView; actio
   const { update, fixCheck, recheck } = actions;
   const { workflow, sending } = input;
   const stepLabel = stepLabelOf(steps);
-  const lastStageFacts = [...typedDateFacts(view), ...referenceFacts(view), ...launchFieldFacts(view)];
+  const lastStageFacts = [...typedDateFacts(view), ...referenceFacts(view), ...rosterFacts(view), ...launchFieldFacts(view)];
   return (
     <DialogBody key={currentStage} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />

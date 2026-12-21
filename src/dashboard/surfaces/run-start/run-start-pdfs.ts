@@ -8,6 +8,7 @@ import type { DashboardClient } from "../../client/index.js";
 import { DashboardClientError } from "../../client/errors.js";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
+import { pdfRosterValues, restoredRosterPick } from "./run-start-roster-model.js";
 
 const PdfSourceSchema = OcrSourceUploadSchema.pick({ artifact: true, fileName: true });
 type Pdf = { source: z.infer<typeof PdfSourceSchema>; readingId: string; original?: JsonObject };
@@ -65,7 +66,7 @@ export function previewPdfRun(surface: UploadRunSurface, draft: PdfRunDraft | nu
   const input = surface.pdfInput;
   if (input === undefined) throw refused();
   if (draft === null || draft.files.length === 0) return { entries: [], submissions: [], problem: null };
-  const picked = pickedLaunchValues(surface, draft, picks);
+  const picked = { ...pickedLaunchValues(surface, draft, picks), ...pdfRosterValues(surface, picks) };
   const unpicked = unpickedPdfRunField(surface, picks) !== null;
   if ("documentField" in input) return { entries: draft.files.map((file, index) => ({ index, sourceText: file.source.fileName })), problem: null,
     submissions: unpicked ? [] : draft.files.map(({ source, readingId }) => JsonValueSchema.parse({ ...(draft.input ?? input.fixed), ...picked,
@@ -103,8 +104,8 @@ export function restorePdfRun(surface: UploadRunSurface, value: unknown, actorId
   const input = surface.pdfInput, record = JsonObjectSchema.safeParse(value).data;
   if (input === undefined || record === undefined) return null;
   const documents = restoredDocuments(input, record);
-  const about = restoredAbout(input, record);
-  if (documents === undefined || about === undefined) return null;
+  const about = restoredAbout(input, record), roster = restoredRosterPick(surface, record);
+  if (documents === undefined || about === undefined || roster === null) return null;
   const files: Pdf[] = [];
   for (const original of documents) {
     const file = restoredFile(original, record, actorId);
@@ -115,7 +116,7 @@ export function restorePdfRun(surface: UploadRunSurface, value: unknown, actorId
     const pick = record[field];
     return typeof pick === "string" || typeof pick === "boolean" ? [[field, pick]] : [];
   }));
-  return { draft: { files, ...about, input: record }, picks };
+  return { draft: { files, ...about, input: record }, picks: { ...picks, ...roster } };
 }
 
 function checkPdfFiles(surface: UploadRunSurface, files: readonly File[]): void {

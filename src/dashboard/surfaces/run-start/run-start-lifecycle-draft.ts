@@ -15,6 +15,7 @@ import { forcedStepOmissions, handOffStepOmissions, initialStepOmissionDraft, st
 import { typedControlAvailable, typedInputDefaults } from "./run-start-typed-draft.js";
 import { usePdfRunInput } from "./run-start-pdfs.js";
 import { runStartRequestFingerprint } from "./run-start-request-model.js";
+import { pdfRosterMode, rosterlessSpreadsheets } from "./run-start-roster-model.js";
 import { useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import { reconcileRunStartStage, runStartStages, type RunStartStage } from "./run-start-timeline.js";
 import type { RunStartWorkflow } from "./run-start.js";
@@ -160,8 +161,9 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const [currentStage, setCurrentStage] = useViewState("launchStage", "Input");
   const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, defaultWorkflowId(workflows, panelWorkflowId)), today));
   const { draft } = draftState;
-  const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
-  const workflow = spreadsheets.selectedWorkflow;
+  const declared = useRunStartSpreadsheets(open, workflows, workflowId, draft);
+  const workflow = declared.selectedWorkflow;
+  const spreadsheets = pdfRosterMode(workflow?.uploadRun, pdfInput.picks) === "none" ? rosterlessSpreadsheets(declared) : declared;
   const typedDraft = launchDraft.typedDraftOf(draft, workflowId, workflow, today);
   const [customizeSteps, setCustomizeSteps] = useViewState("launchCustomize", false);
   const customizedStepKeys = useMemo(() => [...launchDraft.selectedStepKeys(draft, workflow)], [draft, workflow]);

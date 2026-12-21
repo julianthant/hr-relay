@@ -3,18 +3,19 @@ import { Keyboard } from "lucide-react";
 import { spreadsheetField } from "../../../models/fields/workbook-fields.js";
 import type { TypedInputDraft, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
-import { RunList } from "../../ds/primitives/run-list.js";
+import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
 import type { LaunchFinalCommand } from "./run-launch-recovery.js";
-import { RetryNotice } from "./run-launch-layout.js";
+import { RetryNotice, RunChoice } from "./run-launch-layout.js";
 import { RunSpreadsheets } from "./run-start-kit.js";
 import { TypedInput } from "./run-start-typed-input.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
 import { WorkflowPdfInput } from "./run-start-pdf-input.js";
 import type { usePdfRunInput } from "./run-start-pdfs.js";
+import { PDF_ROSTER_DESCRIPTIONS, PDF_ROSTER_FIELD, PDF_ROSTER_OPTIONS, pdfRosterMode } from "./run-start-roster-model.js";
 import { localLibraries, newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { WORKBOOK_ROW_UNAVAILABLE_TEXT, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
@@ -132,6 +133,21 @@ function SavedRowsInput({ scope, typeId }: { scope: InputScope; typeId: string }
   </>;
 }
 
+function RosterChoice({ scope }: { scope: InputScope }) {
+  const { view: { pdfSurface, pdfInput, spreadsheets: { selectedWorkflow } }, update, locked } = scope;
+  const mode = pdfRosterMode(pdfSurface, pdfInput.picks);
+  if (mode === null) return null;
+  const typeId = selectedWorkflow?.workbookReference?.id;
+  return <RunList label="Roster">
+    <RunListRow title="Roster" description={PDF_ROSTER_DESCRIPTIONS[mode]}>
+      <RunChoice locked={locked} label="Roster" value={mode} options={PDF_ROSTER_OPTIONS} onChange={next => {
+        if (next === "none" && typeId !== undefined) update(current => launchOptions.removeReference(current, typeId));
+        pdfInput.pick(PDF_ROSTER_FIELD, next);
+      }} />
+    </RunListRow>
+  </RunList>;
+}
+
 function InputSource({ scope }: { scope: InputScope }) {
   const { view, update } = scope;
   const { pdfSurface, pdfInput, inputRun, workflow, busy, sending, savedRows: { rowCapability, workbookRows } } = view;
@@ -167,6 +183,7 @@ export function RunStartInput({ view, update, referencesOnly = false }: { view: 
   return (
     <section aria-label="Input" className="launch-form-sections flex min-h-0 flex-1 flex-col">
       <InputSource scope={scope} />
+      <RosterChoice scope={scope} />
       <ReferenceControls scope={scope} types={requiredTypes.filter(typeId => typeId !== rowCapability?.typeId)} withCheck={rowCapability === undefined} />
     </section>
   );

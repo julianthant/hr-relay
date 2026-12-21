@@ -217,7 +217,9 @@ reviewable records fails. When some pages fail, successful records and failed-pa
 remain available. Cancelling the owner cascades to its active OCR work.
 
 The standalone Start contract requires a named saved roster version or an explicit no-roster mode.
-The generic dashboard PDF launcher currently offers the saved roster path. Direct form choices
+The dashboard PDF launcher offers both as a Roster choice and starts on the saved roster.
+**No roster** clears the chosen spreadsheet, skips the spreadsheet library wait and plans with
+zero workbook references. Switching back asks for a roster spreadsheet again. Direct form choices
 exclude mixed Verify and OnBase filing. Standalone OCR uses no SharePoint download or Old Kronos.
 
 Explicit release mode on the private reader parks on its registered operator gate. `resolve-gate` verifies the exact current revision, digest and selected record IDs, freezes

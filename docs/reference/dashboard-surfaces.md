@@ -411,8 +411,8 @@ bind their section pages. Relationship and boolean controls retain their closed 
 
 Selected valid records contribute to the approval count for OCR runs with release authority.
 Those runs require explicit approval before downstream outcomes. Approved inputs become read-only
-and immutable. Use **Standalone OCR** in Run to attach PDFs, select a saved roster and choose Oath, Emergency
-Contact or I-9. Each PDF has its own run. Open Records from Queue or Logs to review the original
+and immutable. Use **Standalone OCR** in Run to attach PDFs, select a saved roster or
+**No roster** and choose Oath, Emergency Contact or I-9. Each PDF has its own run. Open Records from Queue or Logs to review the original
 pages and correct records after completion. Standalone runs have no approval action. Discarded review can restore with Ctrl+Z/Cmd+Z while
 focus remains in Records; typing fields keep native undo. Approval cannot be undone this way.
 
