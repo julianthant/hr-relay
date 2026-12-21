@@ -21,8 +21,11 @@ import { AssistantToolRefusal } from '../../../assistant/plugins/plugin.js';
 import { readCrossCheckResult } from '../../../assistant/ucpath-check-evidence.js';
 import { compareSaveDecision, readSaveDecisionBinding } from '../../../assistant/save-decision-evidence.js';
 import type { CrossCheckPorts } from '../../../assistant/separations-cross-check.js';
+import type { WorksheetCheckPorts } from '../../../assistant/worksheet-check.js';
+import { readRelayFilingEvidence } from '../../../assistant/onbase-filing-evidence.js';
+import { onbaseWorkflow } from '../../../../workflows/onbase/workflow.js';
 
-import { liveAssistantRun, versionedAssistantRun, assistantRunLabel } from "./assistant-reads.js";
+import { liveAssistantRun, liveWorkflowRuns, versionedAssistantRun, assistantRunLabel } from "./assistant-reads.js";
 export { createAssistantPluginDeps } from "./assistant-reads.js";
 
 export function assistantSurfaceCoverage(routes: readonly Readonly<{ method: string; path: string }>[]) {
@@ -74,7 +77,8 @@ type AssistantOptions = Readonly<{
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
   workbooks?: () => Pick<WorkbookLibraryService, 'compatibility' | 'catalog'>;
-  crossCheck?: Readonly<{ workbooks: CrossCheckPorts['workbooks']; cancel(command: CommandRequest): Promise<CommandResult> }>;
+  crossCheck?: Readonly<{ workbooks: CrossCheckPorts['workbooks']; cancel(command: CommandRequest): Promise<CommandResult>;
+    filingRuns?: Parameters<typeof liveWorkflowRuns>[0] }>;
   readPlugins: () => readonly AssistantPlugin[];
   executeEditCommand?(command: LocalEditCommand): CommandResult;
 }>;
@@ -132,9 +136,14 @@ function composeProposals(options: AssistantOptions, common: ReturnType<typeof p
 
 function crossCheckFor(options: AssistantOptions) {
   const { database, service } = options;
-  const crossCheck = options.crossCheck, observe = options.onRunChange;
-  const crossCheckPorts: CrossCheckPorts | undefined = crossCheck === undefined || observe === undefined ? undefined : {
-    clock: service.clock, workbooks: crossCheck.workbooks, runs: {
+  const crossCheck = options.crossCheck, observe = options.onRunChange, filingRuns = crossCheck?.filingRuns;
+  const crossCheckPorts: WorksheetCheckPorts | undefined = crossCheck === undefined || observe === undefined ? undefined : {
+    clock: service.clock, workbooks: crossCheck.workbooks,
+    ...(filingRuns === undefined ? {} : { filings: (eids: ReadonlySet<string>) => database.withAuthorityReadSnapshot(() => {
+      service.owner();
+      return readRelayFilingEvidence(liveWorkflowRuns(filingRuns, onbaseWorkflow.id), database.authority, eids);
+    }) }),
+    runs: {
       observe,
       read(runId) { service.owner(); return liveAssistantRun(options.starts.runs, runId); },
       result: (runId, version) => database.withAuthorityReadSnapshot(() => {

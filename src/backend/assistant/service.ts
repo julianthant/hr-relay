@@ -27,7 +27,7 @@ import type { AssistantTypedProposals } from "./typed-proposals.js";
 import type { AssistantWorkflowFacts } from "./plugins/workflows/facts.js";
 import type { AssistantModelPreference } from "../../models/config/assistant-model-preference.js";
 import type { AssistantChains } from "./chains.js";
-import type { CrossCheckPorts } from "./separations-cross-check.js";
+import type { WorksheetCheckPorts } from "./worksheet-check.js";
 import {
   AssistantProtocolError, closure, proposalTurn, noReply, serviceState, admitTurn, type Turn, type ActiveTurn, type ServiceState,
 } from "./turn-state.js";
@@ -105,7 +105,7 @@ export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions,
   readonly proposals?: Pick<AssistantTypedProposals, "open" | "supersede" | "issue" | "answer" | "needsYou">;
   readonly chains?: AssistantChains;
   readonly watchView?: ReturnType<typeof createAssistantRunWatcher>["view"];
-  readonly crossCheck?: CrossCheckPorts;
+  readonly crossCheck?: WorksheetCheckPorts;
   readonly startedRunLabel?: (run: RunRecord) => string;
   readonly tools: () => Readonly<{ plugins: readonly AssistantPlugin[]; sessions?: Pick<ReturnType<typeof createAssistantSessionAuthorization>, "start">;
     bindings(table: AssistantReferenceTable, acceptedTurn: AssistantAcceptedTurn): readonly ServerReplyBinding[] | Promise<readonly ServerReplyBinding[]> }>;

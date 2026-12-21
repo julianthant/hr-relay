@@ -46,7 +46,7 @@ The example uses sample data from `npm run dashboard -- --seeded`.
 | Person Lookup | Starts an eligible read session. A chat rerun must pass the retained run's eligibility checks. |
 | Check in UCPath | Starts an eligible read session. It has no launcher entry on the dashboard. |
 | Separations | Prepares a supported dry run. A chat rerun must pass the retained run's eligibility checks. |
-| Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. |
+| Emergency Contact | Prepares a proposal from an eligible attached PDF. A fresh start uses the dashboard's PDF input. Checks a library worksheet's employees against the Emergency Contact filings Relay recorded when I ask "Check the New Hires roster for Emergency Contact documents filed by Relay". |
 | I-9 Check, Onboarding, Work-Study | A fresh start uses the dashboard's own input. |
 
 The [generated workflow facts](../../src/backend/assistant/plugins/workflows/facts.json) give the

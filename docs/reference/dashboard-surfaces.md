@@ -925,7 +925,8 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
   that no tool resolves; typed `[[`/`]]` brackets are neutralized. Names and dates pass as typed (operator decision D1).
 - The developer prompt states the untrusted-data, reference and confirm-only rules and lists the served workflows.
 - Model calls offer the plugin tools from `src/backend/assistant/plugins/` in one strict `relay` namespace.
-  A Separations tracker cross-check binds to the named library workbook and offers only `start_session`.
+  A Separations tracker cross-check or an Emergency Contact worksheet check binds to the named library workbook and
+  offers only `start_session`.
   A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
 - A tool refusal (stale reference, unavailable read, oversized output) returns its catalog code and text to the model.
   If no later call of that tool succeeds, the turn ends `refused` with that code; model prose never replaces it.
@@ -955,6 +956,27 @@ UCPath checks at a time. Relay compares EID, name and termination date locally. 
 lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
 cancellation for active checks, skips later checks and returns the results already available. The command effect hook
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
+
+An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads one worksheet of the named
+library workbook at its current version, up to 200 data rows, and needs a mapped Employee ID column. The operator
+names the worksheet by number when the workbook has several and may add one filter, `where <mapped header> is <value>`.
+Relay asks which evidence to check when the request does not say: `filed by Relay` reads Relay's own filing records,
+and `in OnBase` reads OnBase through a read-only presence source. Relay checks each Employee ID once and keeps every
+worksheet row that carries it. The reply counts filed employees and lists the others by Employee ID and row as
+missing, uncertain, failed or unchecked. Rows without a valid Employee ID are listed as skipped.
+
+- Relay's filing records (`src/backend/assistant/onbase-filing-evidence.ts`) cover retained OnBase runs across available
+  dates. A normal-output confirmed Import publication must match the run, intent, attempt and selected PDF page.
+  Observation-only, recovery-only and unresolved Imports are uncertain. Invalid evidence fails the check. Earlier or
+  deleted runs may be unavailable. A missing verified upload does not show that OnBase lacks the document. This read starts no run.
+- The presence source is a port on the check: a workflow ID, the entry text for one Employee ID, the proof that an
+  admitted run is that workflow for that Employee ID, and a verified result reader. Relay starts it through
+  `start_session` in Ask mode, which admits only transaction-free reads, in the same waves of 20 with the same
+  progress chip and Stop as the cross-check (`src/backend/assistant/check-batch.ts`). The dashboard composition
+  supplies no presence source, so `in OnBase` answers that the check is unavailable and offers the filing records.
+
+The model receives the workbook reference and the count summary. Employee IDs, row positions, cell values and
+filter matches stay in the operator's reply.
 
 `scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy. The assistant composition checks that file against the definitions at startup.
 

@@ -64,7 +64,7 @@ export const AssistantReplyPartSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: z.array(AssistantInlineSchema).min(1).max(50), state: AssistantPlanStepStateSchema })).min(1).max(12) }),
   z.strictObject({ kind: z.literal("text"), runs: z.array(AssistantInlineSchema).min(1).max(500), editId: z.uuid().optional() }),
   z.strictObject({ kind: z.literal("bullets"), items: z.array(z.array(AssistantInlineSchema).min(1).max(500)).min(1).max(20),
-    report: z.literal("separations-cross-check").optional() }),
+    report: z.enum(["separations-cross-check", "worksheet-check"]).optional() }),
   AssistantSessionPartSchema,
   z.strictObject({ kind: z.literal("answered"), attribution: AssistantCommandAttributionSchema, at: IsoInstantSchema }),
 ]);
@@ -85,7 +85,7 @@ export function assistantReplyDisplayUnits(parts: readonly AssistantReplyPart[])
   }
   return display;
 }
-const crossCheckReport = (parts: readonly AssistantReplyPart[]) => parts.some(part => part.kind === "bullets" && part.report === "separations-cross-check");
+const crossCheckReport = (parts: readonly AssistantReplyPart[]) => parts.some(part => part.kind === "bullets" && part.report !== undefined);
 export const replyByteLimit = (parts: readonly AssistantReplyPart[]) => crossCheckReport(parts) ? 240_000 : 80_000;
 export const AssistantReplyPartsSchema = z.array(AssistantReplyPartSchema).min(1).max(40).superRefine((parts, context) => {
   if (assistantReplyDisplayUnits(parts) > (crossCheckReport(parts) ? 100_000 : 8000)
