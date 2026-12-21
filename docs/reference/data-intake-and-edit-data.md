@@ -484,6 +484,12 @@ If the read succeeds without confirmation, Relay opens the saved library version
 earlier save as unconfirmed. A failed read keeps the intent held for another readback. This recovery
 issues only a read. See the [Spreadsheets dashboard contract](dashboard-surfaces.md#spreadsheets).
 
+A mapping save with the same grid preserves existing cell ownership and records no cell edits
+for that worksheet. Sync keeps cleared bindings and explicit choices among duplicate headers by
+position when the download proves the stored source header row, column count and raw header values
+in order. Missing, changed or ambiguous layouts that require positional matching stop Sync for
+review. Sync still requires unique row keys and retained evidence to carry owned cells forward.
+
 Runs owns start snapshot retention, run-bound writer composition and Logs row resolution.
 
 `rules/spreadsheets/workbook-io.ts` owns library XLSX/CSV import/export, using browser-safe

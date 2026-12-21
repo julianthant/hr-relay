@@ -10,6 +10,43 @@ export function spreadsheetSourceHeader(value: SheetCell['value'] | Readonly<{ t
   return typeof value === 'object' ? value?.value ?? '' : String(value);
 }
 
+type HeaderValue = Exclude<SheetCell['value'], Date> | Readonly<{ type: 'date'; value: string }>;
+type HeaderLayout = Readonly<{
+  width: number;
+  headerRow?: number;
+  sourceHeaderRow?: number;
+  rows: readonly Readonly<{ sourceRow?: number; cells: readonly Readonly<{ value: HeaderValue }>[] }>[];
+}>;
+
+const sourceRowOf = (entry: HeaderLayout['rows'][number], index: number) => entry.sourceRow ?? index + 1;
+
+function sourceHeaderIndex(sheet: HeaderLayout, sourceRow: number) {
+  const atSourceRow = (entry: HeaderLayout['rows'][number], index: number) => sourceRowOf(entry, index) === sourceRow;
+  const index = sheet.rows.findIndex(atSourceRow);
+  if (index < 0 || index !== sheet.rows.findLastIndex(atSourceRow)) return undefined;
+  if (sheet.headerRow !== undefined && sheet.headerRow !== index + 1) return undefined;
+  if (sheet.sourceHeaderRow !== undefined && sheet.sourceHeaderRow !== sourceRow) return undefined;
+  return index;
+}
+
+export function exactSourceHeaderIndex(saved: HeaderLayout, incoming: HeaderLayout): number | undefined {
+  const row = saved.headerRow ?? 1, header = saved.rows[row - 1];
+  if (!header || saved.width !== incoming.width || header.cells.length !== saved.width) return undefined;
+  const sourceRow = saved.sourceHeaderRow ?? sourceRowOf(header, row - 1);
+  if (header.sourceRow !== undefined && header.sourceRow !== sourceRow) return undefined;
+  if (saved.rows.some((entry, index) => index !== row - 1 && sourceRowOf(entry, index) === sourceRow)) return undefined;
+  const index = sourceHeaderIndex(incoming, sourceRow);
+  if (index === undefined) return undefined;
+  const candidate = incoming.rows[index];
+  if (candidate.cells.length !== saved.width || header.cells.every(cell => spreadsheetSourceHeader(cell.value).trim() === '')) return undefined;
+  return header.cells.every(({ value }, column) => sameHeaderValue(value, candidate.cells[column].value)) ? index : undefined;
+}
+
+function sameHeaderValue(left: HeaderValue, right: HeaderValue): boolean {
+  if (left === right) return true;
+  return left !== null && right !== null && typeof left === 'object' && typeof right === 'object' && left.value === right.value;
+}
+
 export function sameHeaderWorksheets(workbook: EditableWorkbook, worksheetId: string): readonly string[] {
   const source = workbook.sheets.find(sheet => sheet.id === worksheetId);
   if (!source?.columnBindings) return [];

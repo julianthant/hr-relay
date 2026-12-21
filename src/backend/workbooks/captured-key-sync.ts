@@ -4,7 +4,7 @@ import { WorkbookLibraryError } from './workbook-library-error.js';
 import type { EditableWorkbookWire } from '../../models/dashboard/workbooks.js';
 import type { WorkbookOwnership } from './master-changes.js';
 import { canonicalJsonStringify } from '../../rules/validation/canonical-json.js';
-import { spreadsheetSourceHeader } from '../../rules/spreadsheets/column-mapping.js';
+import { exactSourceHeaderIndex, spreadsheetSourceHeader } from '../../rules/spreadsheets/column-mapping.js';
 type WorkbookRowKeyWitness = WorkbookReplayContext["witnesses"][number];
 export const same = (a: unknown, b: unknown) => canonicalJsonStringify(JSON.parse(JSON.stringify(a ?? null))) === canonicalJsonStringify(JSON.parse(JSON.stringify(b ?? null)));
 export const address = (sheet: string, row: string, field: string) => JSON.stringify([sheet, row, field]);
@@ -47,33 +47,28 @@ function isUnmapped(sheet: Sheet) {
   return sheet.columnBindings?.every(binding => binding.fieldId === null) === true;
 }
 
-function unmappedHeader(old: Sheet, current: Sheet): number | undefined {
-  const row = old.headerRow ?? 1;
-  const header = old.rows[row - 1];
-  const sourceRow = old.sourceHeaderRow ?? header.sourceRow ?? row;
-  if (old.width !== current.width || (header.sourceRow !== undefined && header.sourceRow !== sourceRow)) return undefined;
-  const isSourceRow = (entry: Row, index: number) => (entry.sourceRow ?? index + 1) === sourceRow;
-  const incoming = current.rows.findIndex(isSourceRow);
-  if (incoming < 0 || incoming !== current.rows.findLastIndex(isSourceRow)) return undefined;
-  if (current.headerRow !== undefined && current.headerRow !== incoming + 1) return undefined;
-  if (header.cells.every(cell => spreadsheetSourceHeader(cell.value).trim() === '')) return undefined;
-  return header.cells.every((cell, column) => same(cell.value, current.rows[incoming].cells[column].value)) ? incoming : undefined;
+function needsExactHeader(bindings: Binding[]) {
+  const labels = new Set<string>(), repeated = new Set<string>();
+  for (const { sourceHeader } of bindings) {
+    if (labels.has(sourceHeader)) repeated.add(sourceHeader);
+    labels.add(sourceHeader);
+  }
+  return bindings.every(binding => binding.fieldId === null) ||
+    bindings.some(binding => binding.fieldId !== null && repeated.has(binding.sourceHeader));
 }
 
 export function preparedSheetLayoutsMatch(workbook: EditableWorkbookWire, incoming: EditableWorkbookWire): boolean {
-  return workbook.sheets.filter(sheet => sheet.columnBindings !== undefined).every(old => {
+  return workbook.sheets.every(old => {
+    if (old.columnBindings === undefined) return true;
     const current = incoming.sheets.find(sheet => sheet.name === old.name);
-    return current !== undefined && (!isUnmapped(old) || unmappedHeader(old, current) !== undefined);
+    return current !== undefined && (!needsExactHeader(old.columnBindings) || exactSourceHeaderIndex(old, current) !== undefined);
   });
 }
 
-function bindUnmapped(old: Sheet, current: Sheet, bindings: Binding[]) {
-  const index = unmappedHeader(old, current);
-  if (index === undefined) return false;
-  const header = current.rows[index];
+function bindExactHeader(current: Sheet, bindings: Binding[], index: number) {
   current.headerRow = index + 1;
-  current.sourceHeaderRow = header.sourceRow ?? index + 1;
-  current.columnBindings = bindings.map((binding, column) => ({ ...binding, sourceHeader: spreadsheetSourceHeader(header.cells[column].value) }));
+  current.sourceHeaderRow = current.rows[index].sourceRow ?? index + 1;
+  current.columnBindings = structuredClone(bindings);
   return true;
 }
 
@@ -86,8 +81,6 @@ function newBindingId(sheet: Sheet, column: number, reserved: ReadonlySet<string
 type HeaderText = (cell: Row['cells'][number]) => Row['cells'][number]['value'];
 
 function mappedColumns(current: Sheet, bindings: Binding[], header: Row, { text, verifyLayout }: { text: HeaderText; verifyLayout: boolean }) {
-  const positional = verifyLayout && bindings.length === header.cells.length &&
-    bindings.every((binding, index) => binding.sourceHeader === text(header.cells[index]));
   const reserved = new Set(verifyLayout ? bindings.map(binding => binding.id) : []);
   const repeated = new Set<Row['cells'][number]['value']>();
   const seen = new Set<Row['cells'][number]['value']>();
@@ -98,8 +91,8 @@ function mappedColumns(current: Sheet, bindings: Binding[], header: Row, { text,
   }
   return header.cells.map((cell, index) => {
     const value = text(cell);
-    const matches = positional ? [bindings[index]] : bindings.filter(binding => binding.sourceHeader === value);
-    if (matches.length === 1 && (!verifyLayout || !repeated.has(value) || positional)) return { ...matches[0], sourceColumn: index };
+    const matches = bindings.filter(binding => binding.sourceHeader === value);
+    if (matches.length === 1 && (!verifyLayout || !repeated.has(value))) return { ...matches[0], sourceColumn: index };
     return { id: newBindingId(current, index, reserved), sourceColumn: index, sourceHeader: typeof value === 'string' ? value : '',
       fieldId: null, basis: 'unmapped' as const };
   });
@@ -137,9 +130,14 @@ function bindMapped(old: Sheet, current: Sheet, bindings: Binding[], { owners, w
 
 function bindSheet(old: Sheet, current: Sheet, proof: SyncProof) {
   const { columnBindings } = old;
-  if (columnBindings && !isUnmapped(old)) return bindMapped(old, current, columnBindings, proof);
-  if (proof.owners.some(owner => owner.sheetId === old.id) || proof.witnesses.some(witness => witness.sheetId === old.id)) return false;
-  return proof.verifyLayout && columnBindings ? bindUnmapped(old, current, columnBindings) : 'skip';
+  const mapped = columnBindings !== undefined && !isUnmapped(old);
+  if (!mapped && (proof.owners.some(owner => owner.sheetId === old.id) || proof.witnesses.some(witness => witness.sheetId === old.id))) return false;
+  if (proof.verifyLayout && columnBindings !== undefined) {
+    const index = exactSourceHeaderIndex(old, current);
+    if (index !== undefined) return bindExactHeader(current, columnBindings, index);
+    if (needsExactHeader(columnBindings)) return false;
+  }
+  return mapped ? bindMapped(old, current, columnBindings, proof) : 'skip';
 }
 
 function mapSheets(workbook: EditableWorkbookWire, next: EditableWorkbookWire, proof: SyncProof) {

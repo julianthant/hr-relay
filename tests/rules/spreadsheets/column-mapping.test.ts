@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { initializeMissingColumnBindings, prepareLinkedWorkbookColumns, prepareSpreadsheetColumns, spreadsheetHeaderDiagnostics } from '../../../src/rules/spreadsheets/column-mapping.js';
+import { exactSourceHeaderIndex, initializeMissingColumnBindings, prepareLinkedWorkbookColumns, prepareSpreadsheetColumns, spreadsheetHeaderDiagnostics } from '../../../src/rules/spreadsheets/column-mapping.js';
 import type { EditableWorkbook } from '../../../src/rules/spreadsheets/workbook-io.js';
 
 function workbook(): EditableWorkbook {
@@ -36,4 +36,19 @@ it('identifies competing suggestions and invalid header layouts separately from 
   expect(spreadsheetHeaderDiagnostics({ ...sheet, width: 5 })).toEqual({ kind: 'invalid-header', reason: 'width-mismatch' });
   const blank = { ...sheet, headerRow: 1, rows: [{ id: 'blank', cells: [' ', '', '', ''].map(value => ({ value })) }] };
   expect(spreadsheetHeaderDiagnostics(blank)).toEqual({ kind: 'invalid-header', reason: 'blank-header' });
+});
+
+it('proves the exact physical header row and raw typed values before allowing positional reuse', () => {
+  const header = { sourceRow: 7, cells: [{ value: ' Employee ID ' }, { value: ' Employee ID ' }, { value: 12 }] };
+  const intro = { sourceRow: 3, cells: [{ value: 'Intro' }, { value: null }, { value: null }] };
+  const stored = { width: 3, headerRow: 2, sourceHeaderRow: 7, rows: [intro, header] };
+  const incoming = { width: 3, rows: [header] };
+  expect(exactSourceHeaderIndex(stored, incoming)).toBe(0);
+  expect(exactSourceHeaderIndex(stored, { ...incoming, rows: [header, header] })).toBeUndefined();
+  expect(exactSourceHeaderIndex(stored, { ...incoming, sourceHeaderRow: 8 })).toBeUndefined();
+  expect(exactSourceHeaderIndex(stored, { ...incoming, rows: [{ ...header, sourceRow: 8 }] })).toBeUndefined();
+  expect(exactSourceHeaderIndex(stored, { ...incoming, rows: [{ ...header, cells: [{ value: 'Employee ID' }, ...header.cells.slice(1)] }] })).toBeUndefined();
+  expect(exactSourceHeaderIndex(stored, { ...incoming, rows: [{ ...header, cells: [...header.cells.slice(0, 2), { value: '12' }] }] })).toBeUndefined();
+  expect(exactSourceHeaderIndex(stored, { ...incoming, rows: [{ ...header, cells: [...header.cells].reverse() }] })).toBeUndefined();
+  expect(exactSourceHeaderIndex(stored, { ...incoming, width: 4 })).toBeUndefined();
 });

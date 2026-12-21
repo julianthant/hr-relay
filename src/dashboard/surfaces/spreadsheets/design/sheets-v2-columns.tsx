@@ -19,7 +19,7 @@ function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing
     if (next && !onChange) return;
     setOpen(next);
     if (next) onOpen();
-  }}><DropdownMenuTrigger aria-disabled={!onChange || undefined} render={<button type="button" aria-label={`${field.label} column, ${value ?? 'not mapped'}`} data-on={on || undefined}
+  }}><DropdownMenuTrigger aria-disabled={!onChange || undefined} render={<button type="button" aria-label={`${field.label} column, ${value ?? 'not mapped'}`} data-on={on || undefined} data-mapping-field
     className={`${PANEL_ROW} gap-2 ${on ? 'bg-[var(--ds-accent-quiet)]' : 'hover:bg-ui-hover'}`}>
     <span className="min-w-0 truncate">{field.label}</span>
     <span className={`inline-flex min-w-0 items-center gap-1 ds-text-body ${value ? 'text-[color:var(--ds-fg-secondary)]' : 'text-ui-muted'}`}><span className="truncate">{value ?? 'Choose'}</span><ChevronDown aria-hidden className={`${dsIcon.sm} shrink-0`} /></span>

@@ -1,5 +1,8 @@
 import { installCurrentWorkbookTables } from "../../support/fixtures/storage/workbook-library-layout.js";
 import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { createWorkbookLibraryRepository } from '../../../src/backend/storage/sqlite/workbook-library-repository.js';
 import { createWorkbookLibraryService, type WorkbookLibraryRepository, type WorkbookSyncDownload } from '../../../src/backend/workbooks/workbook-library-service.js';
@@ -11,7 +14,11 @@ import { manualClock } from '../../../src/rules/time/clock.js';
 import { unexpectedWorkbookSync } from '../../support/helpers/backend/workbook-sync.js';
 
 const databases: DatabaseSync[] = [];
-afterEach(() => databases.splice(0).forEach(database => database.close()));
+const roots: string[] = [];
+afterEach(() => {
+  databases.splice(0).forEach(database => database.close());
+  roots.splice(0).forEach(root => rmSync(root, { recursive: true, force: true }));
+});
 const at = '2026-11-02T00:00:00.000Z';
 const url = 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.csv';
 const signal = () => new AbortController().signal;
@@ -20,10 +27,13 @@ const workbook = () => ({ name: 'Roster.xlsx', themes: ['original theme'], hasFo
     rows: [{ id: 'header', cells: [{ value: 'Label' }, { value: 'Date' }] },
       { id: 'row', cells: [{ value: 'Original', numFmt: '@' }, { value: new Date(at) }] }] }] });
 
-function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync, wrap = (repository: WorkbookLibraryRepository) => repository, clock = manualClock(new Date(at))) {
-  const database = new DatabaseSync(':memory:'); databases.push(database);
-  installCurrentWorkbookTables(database);
-  database.exec("CREATE TABLE runs (id TEXT PRIMARY KEY,state TEXT NOT NULL,lifecycle_json TEXT NOT NULL); CREATE TABLE run_requests (id TEXT PRIMARY KEY,payload_json TEXT NOT NULL)");
+function fixture(sync: WorkbookSyncDownload = unexpectedWorkbookSync, wrap = (repository: WorkbookLibraryRepository) => repository,
+  clock = manualClock(new Date(at)), { path = ':memory:', initialize = true } = {}) {
+  const database = new DatabaseSync(path); databases.push(database);
+  if (initialize) {
+    installCurrentWorkbookTables(database);
+    database.exec("CREATE TABLE runs (id TEXT PRIMARY KEY,state TEXT NOT NULL,lifecycle_json TEXT NOT NULL); CREATE TABLE run_requests (id TEXT PRIMARY KEY,payload_json TEXT NOT NULL)");
+  }
   let depth = 0;
   const transaction = <T>(work: () => T) => {
     const savepoint = `nested_${String(depth)}`, outer = depth === 0;
@@ -138,6 +148,84 @@ it('preserves a verified all-unmapped linked sheet and refuses a changed layout 
   expect(service.libraryActionRecord(id, 'changed-layout')).toBeUndefined();
   expect(service.journal(id)).toEqual(journal);
   expect(service.catalog()[0].sync).toMatchObject({ lastResult: 'failed', lastFailureCode: 'WORKBOOK_SYNC_LAYOUT_CHANGED' });
+});
+
+it('keeps an explicitly cleared last binding after linked Sync and reopening the saved workbook', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'relay-linked-mapping-')); roots.push(root);
+  const path = join(root, 'db.sqlite');
+  const sync: WorkbookSyncDownload = { async withDownload(command, use) {
+    const bytes = new TextEncoder().encode('Employee ID\n10000001\n').buffer;
+    return use({ name: 'Roster.csv', bytes }, { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+  } };
+  const service = fixture(sync, undefined, undefined, { path });
+  const { workbook: { libraryId: id } } = await service.importSharePoint({ source: 'sharepoint', url, name: 'Linked' }, signal());
+  const before = service.read(id), sheet = before.workbook.sheets[0];
+  expect(sheet.columnBindings?.map(binding => binding.fieldId)).toEqual(['eid']);
+  const unmapped = withSheetMapping(before.workbook, sheet.id, { eid: null });
+  const saved = service.save(id, before.version, unmapped);
+  expect(service.read(id).workbook).toEqual(unmapped);
+  await service.libraryAction(id, { operationId: 'sync-cleared', expectedVersion: saved.version,
+    expectedRevision: service.catalog()[0].state.revision, change: { kind: 'sync' } }, signal());
+  const reopened = fixture(undefined, undefined, undefined, { path, initialize: false });
+  expect(reopened.read(id)).toMatchObject({ version: saved.version + 1, workbook: unmapped });
+  expect(reopened.journal(id).at(-2)?.changes).toEqual([]);
+});
+
+async function duplicateLink(service: ReturnType<typeof fixture>, older: boolean) {
+  if (!older) return (await service.importSharePoint({ source: 'sharepoint', url, name: 'Linked' }, signal())).workbook.libraryId;
+  const book = workbook(), sheet = book.sheets[0];
+  const created = service.create({ ...book, sheets: [{ ...sheet, name: 'Sheet 1', width: 3, hidden: [], headerRow: 2,
+    rows: [['Heading', '', ''], [' Employee ID ', ' Employee ID ', 'Other'], ['10000001', '10000002', 'Original']].map((values, index) => ({
+      id: `old-${index}`, cells: values.map(value => ({ value })),
+    })),
+  }] });
+  const id = created.libraryId;
+  await service.libraryAction(id, { operationId: 'older-duplicate-link', expectedVersion: created.version,
+    expectedRevision: service.catalog()[0].state.revision, change: { kind: 'link', url } }, signal());
+  return id;
+}
+
+it.each([false, true])('retains the second duplicate header through linked Sync and reopening (older link: %s)', async older => {
+  const root = mkdtempSync(join(tmpdir(), 'relay-duplicate-mapping-')); roots.push(root);
+  const path = join(root, 'db.sqlite');
+  const csv = 'Heading\n Employee ID , Employee ID ,Other\n10000001,10000002,Original\n';
+  let incoming = csv;
+  let duringDownload = () => {};
+  const service = fixture({ async withDownload(command, use) {
+    duringDownload();
+    return use({ name: 'Roster.csv', bytes: new TextEncoder().encode(incoming).buffer },
+      { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+  } }, undefined, undefined, { path });
+  const id = await duplicateLink(service, older), before = service.read(id), sheet = before.workbook.sheets[0];
+  const prepared = initializeMissingColumnBindings(before.workbook, sheet.id);
+  expect(prepared.sheets[0].columnBindings?.map(binding => binding.fieldId)).toEqual([null, null, null]);
+  const selected = withSheetMapping(prepared, sheet.id, { eid: 'Employee ID (2)' });
+  const saved = service.save(id, before.version, selected), bindings = saved.workbook.sheets[0].columnBindings;
+  expect(service.read(id).workbook).toEqual(selected);
+  expect(bindings?.map(binding => binding.fieldId)).toEqual([null, 'eid', null]);
+  const sync = (operationId: string) => service.libraryAction(id, { operationId, expectedVersion: service.read(id).version,
+    expectedRevision: service.catalog()[0].state.revision, change: { kind: 'sync' } }, signal());
+  await sync('duplicate-sync');
+  const reopened = fixture(undefined, undefined, undefined, { path, initialize: false }).read(id);
+  expect(reopened).toMatchObject({ version: saved.version + 1,
+    workbook: { sheets: [{ headerRow: 2, sourceHeaderRow: 2, columnBindings: bindings }] } });
+  for (const [change, altered] of Object.entries({ raw: csv.replaceAll(' Employee ID ', 'Employee ID'),
+    order: csv.replace(' Employee ID , Employee ID ,Other', 'Other, Employee ID , Employee ID '),
+    row: `Title\n${csv}`, missing: 'Heading\n10000001,10000002,Original\n', width: csv.replace('Other\n', 'Other,Extra\n') })) {
+    incoming = altered;
+    await expect(sync(`duplicate-${change}`)).rejects.toMatchObject({ code: 'WORKBOOK_SYNC_LAYOUT_CHANGED' });
+    expect(service.read(id)).toEqual(reopened);
+    expect(service.libraryActionRecord(id, `duplicate-${change}`)).toBeUndefined();
+  }
+  incoming = csv;
+  const first = withSheetMapping(reopened.workbook, reopened.workbook.sheets[0].id, { eid: 'Employee ID' });
+  duringDownload = () => { service.save(id, reopened.version, first); };
+  await expect(sync('stale-duplicate-sync')).rejects.toMatchObject({ code: 'WORKBOOK_VERSION_CONFLICT' });
+  expect(service.read(id)).toMatchObject({ version: reopened.version + 1, workbook: first });
+  expect(service.libraryActionRecord(id, 'stale-duplicate-sync')).toBeUndefined();
+  duringDownload = () => {};
+  await sync('new-duplicate-sync');
+  expect(service.read(id)).toMatchObject({ version: reopened.version + 2, workbook: first });
 });
 
 it('repairs one saved worksheet explicitly and keeps every other mapping and source cell', async () => {

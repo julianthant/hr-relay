@@ -653,6 +653,10 @@ available with write access. Field pickers return after readback confirms the sa
 If the setup save remains unconfirmed, Back keeps the workbook open, even when chosen again.
 With write access, Reload saved columns reads the library version and reports whether it confirms
 the earlier save. A failed reload leaves the save unconfirmed and the reload action available.
+When a save becomes unconfirmed or access becomes read-only, a keyboard-focused field picker
+that disappears hands focus to Reload saved columns if enabled, or to the worksheet cells.
+The handoff preserves scroll and leaves focus alone after the operator moves to another control
+or selects cells with the pointer.
 
 The preview preserves source header text. An unmapped column with a competing field match is
 marked in the grid and in each field picker that offers the column. Ordinary unmapped columns show

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { PageBreadcrumbs, PageHeading, Skeleton } from '../../../ds/ui.js';
 import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
@@ -13,21 +13,51 @@ import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
 
-export function SheetDetail({ sheet, onBack, onMenu, children, focusRef }: {
-  sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode; focusRef: (element: HTMLElement | null) => void;
-}) {
-  return <div ref={focusRef} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
-    <V2Button look="plain" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onBack} onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Back</V2Button>
-    <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
-    <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-      {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
-      {sheet.sharePoint && onMenu
-        ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>
-        : <span>{sheet.sharePoint ? 'SharePoint' : sheet.run ? 'Run output' : 'Imported'}</span>}
-      <span aria-hidden>·</span><span className="truncate">Updated {stamp(sheet.updatedAt)}</span></span>}
-      actions={onMenu && <><PinButton sheet={sheet} onClick={() => onMenu('pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={onMenu} /></>} />
-    {children}
-  </div>;
+type SheetDetailProps = {
+  sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
+  focusRef: (element: HTMLElement | null) => void; mappingReadOnly: boolean;
+};
+
+export class SheetDetail extends Component<SheetDetailProps, object> {
+  private detail: HTMLDivElement | null = null;
+
+  private bindDetail = (element: HTMLDivElement | null) => {
+    this.detail = element;
+    this.props.focusRef(element);
+  };
+
+  override getSnapshotBeforeUpdate(previous: SheetDetailProps) {
+    if (previous.mappingReadOnly || !this.props.mappingReadOnly || !this.detail) return null;
+    const owner = this.detail.ownerDocument;
+    const { activeElement, documentElement } = owner;
+    return owner.hasFocus() && documentElement.dataset.hubInput !== 'pointer' && activeElement?.matches('button[data-mapping-field]')
+      && this.detail.contains(activeElement) ? activeElement : null;
+  }
+
+  override componentDidUpdate(_previous: SheetDetailProps, _state: object, removed: Element | null) {
+    if (!removed || removed.isConnected || !this.detail) return;
+    const { activeElement, body } = this.detail.ownerDocument;
+    if (activeElement && activeElement !== body) return;
+    const reload = this.detail.querySelector<HTMLElement>('[data-column-save] button:enabled:not([aria-disabled="true"])');
+    const preview = this.detail.querySelector<HTMLElement>('[aria-label="Worksheet cells"][tabindex="0"]');
+    (reload ?? preview)?.focus({ preventScroll: true });
+  }
+
+  override render() {
+    const { sheet, onBack, onMenu, children } = this.props;
+    return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
+      <V2Button look="plain" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onBack} onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Back</V2Button>
+      <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
+      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+        {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
+        {sheet.sharePoint && onMenu
+          ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>
+          : <span>{sheet.sharePoint ? 'SharePoint' : sheet.run ? 'Run output' : 'Imported'}</span>}
+        <span aria-hidden>·</span><span className="truncate">Updated {stamp(sheet.updatedAt)}</span></span>}
+        actions={onMenu && <><PinButton sheet={sheet} onClick={() => onMenu('pin')} /><SheetMenu sheet={sheet} label={sheet.name} onAction={onMenu} /></>} />
+      {children}
+    </div>;
+  }
 }
 
 export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, readOnly = false, repair, readOnlyReason, mappingUnavailable }: {

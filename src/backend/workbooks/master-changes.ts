@@ -9,11 +9,12 @@ export const WorkbookOwnershipSchema = z.record(z.string(), z.discriminatedUnion
 ]));
 export type WorkbookOwnership = z.infer<typeof WorkbookOwnershipSchema>;
 type WorkbookRowKeyWitness = WorkbookReplayContext["witnesses"][number];
-function workbookCells(workbook: EditableWorkbookWire, type: Pick<WorkbookType, 'keyFieldId' | 'fields'> | undefined) {
+function workbookCells(workbook: EditableWorkbookWire, type: Pick<WorkbookType, 'keyFieldId' | 'fields'> | undefined, unchangedSheets?: ReadonlySet<string>) {
   const cells = new Map<string, { sheetId: string; rowId: string; fieldId: string; key?: string; value: EditableWorkbookWire['sheets'][number]['rows'][number]['cells'][number]['value'] }>();
   const counts = new Map<string, number>();
   if (type?.keyFieldId) countKeys(workbook, type.keyFieldId, counts);
   for (const sheet of workbook.sheets) {
+    if (unchangedSheets?.has(sheet.id)) continue;
     const keyColumn = type?.keyFieldId ? columns(sheet, type.keyFieldId)[0] : undefined;
     sheet.rows.forEach((row, rowIndex) => row.cells.forEach((cell, column) => {
       const fieldId = sheet.columnBindings?.[column]?.fieldId ?? `column:${column}`;
@@ -35,8 +36,8 @@ function countKeys(workbook: EditableWorkbookWire, keyFieldId: string, counts: M
     }
   }
 }
-function journalChanges(before: EditableWorkbookWire, after: EditableWorkbookWire, type: Pick<WorkbookType, 'keyFieldId' | 'fields'> | undefined) {
-  const oldCells = workbookCells(before, type), newCells = workbookCells(after, type);
+function journalChanges(before: EditableWorkbookWire, after: EditableWorkbookWire, type: Pick<WorkbookType, 'keyFieldId' | 'fields'> | undefined, unchangedSheets?: ReadonlySet<string>) {
+  const oldCells = workbookCells(before, type, unchangedSheets), newCells = workbookCells(after, type, unchangedSheets);
   return [...new Set([...oldCells.keys(), ...newCells.keys()])].flatMap(id => {
     const previous = oldCells.get(id), next = newCells.get(id);
     if (same(previous?.value ?? null, next?.value ?? null)) return [];
@@ -94,15 +95,17 @@ function workbookLookup(workbook: EditableWorkbookWire) {
 export function replaceWorkbookContent(before: EditableWorkbookWire, next: EditableWorkbookWire, ownership: WorkbookOwnership,
   { priorWitnesses, preserveUnmappedPositions = false }: { priorWitnesses: WorkbookReplayContext['witnesses']; preserveUnmappedPositions?: boolean }) {
   const incoming = workbookLookup(next);
+  const unchangedSheets = new Set<string>();
   for (const sheet of before.sheets) {
     const nextSheet = incoming.sheet(sheet.id);
-    const sameGrid = preserveUnmappedPositions && nextSheet?.width === sheet.width && same(sheet.rows, nextSheet.rows);
+    if (preserveUnmappedPositions && nextSheet?.width === sheet.width && same(sheet.rows, nextSheet.rows)) {
+      unchangedSheets.add(sheet.id);
+      continue;
+    }
     for (const row of sheet.rows) {
       const nextRow = nextSheet === undefined ? undefined : incoming.row(nextSheet, row.id);
       row.cells.forEach((cell, col) => {
-        const mapped = sheet.columnBindings?.[col]?.fieldId;
-        if (sameGrid && (mapped === undefined || mapped === null)) return;
-        const field = mapped ?? `column:${col}`;
+        const field = sheet.columnBindings?.[col]?.fieldId ?? `column:${col}`;
         const nextCol = nextSheet?.columnBindings ? incoming.columns(nextSheet, field)[0] : col;
         const after = nextCol === undefined ? undefined : nextRow?.cells[nextCol];
         if (!same(cell, after ?? null)) {
@@ -117,7 +120,7 @@ export function replaceWorkbookContent(before: EditableWorkbookWire, next: Edita
     const keyColumns = sheet === undefined ? [] : incoming.columns(sheet, witness.keyFieldId);
     return row !== undefined && keyColumns.length === 1 && workbookKey(row.cells[keyColumns[0]]?.value) === witness.key;
   });
-  return { workbook: structuredClone(next), witnesses };
+  return { workbook: structuredClone(next), witnesses, unchangedSheets };
 }
 
 type Sheet = EditableWorkbookWire['sheets'][number];
@@ -289,6 +292,7 @@ function applyContent(edit: Edit, change: Exclude<WorkbookOperation['change'], {
       const saved = replaceWorkbookContent(workbook, change.workbook, ownership, { priorWitnesses: replay.witnesses, preserveUnmappedPositions });
       edit.workbook = saved.workbook;
       replay.witnesses = saved.witnesses;
+      receipt.changes = journalChanges(workbook, edit.workbook, type, saved.unchangedSheets);
     } else {
       if (!replay.captured && !type) return { reason: 'invalid' };
       const mapped = replay.captured || !type || type.keyFieldId === null
@@ -298,8 +302,8 @@ function applyContent(edit: Edit, change: Exclude<WorkbookOperation['change'], {
       edit.workbook = mapped.workbook;
       edit.ownership = mapped.ownership;
       replay.witnesses = mapped.witnesses;
+      receipt.changes = journalChanges(workbook, edit.workbook, type);
     }
-    receipt.changes = journalChanges(workbook, edit.workbook, type);
     return undefined;
   }
   return applyRow(edit, change, type, replay);

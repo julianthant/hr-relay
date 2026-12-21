@@ -88,6 +88,26 @@ it.each(['missing', 'duplicate'])('retains resolve-required Sync semantics for a
   expect(input).toEqual(before);
 });
 
+it('keeps a genuine operator edit when an exact duplicate-header layout proves the chosen key column', () => {
+  const owner = { owner: 'operator' } as const;
+  const input = syncInput({ '["people","first","roster.notes"]': owner });
+  if (input.operation.change.kind !== 'sync') throw new Error('Expected synthetic Sync operation');
+  const old = input.workbook.sheets[0], incoming = input.operation.change.workbook.sheets[0];
+  for (const sheet of [old, incoming]) {
+    sheet.width++;
+    sheet.rows.forEach((row, index) => row.cells.unshift({ value: index === 0 ? 'Key' : `unused-${index}` }));
+  }
+  old.columnBindings = [{ id: 'duplicate', sourceColumn: 0, sourceHeader: 'Key', fieldId: null, basis: 'unmapped' },
+    ...(old.columnBindings ?? []).map((binding, index) => ({ ...binding, sourceColumn: index + 1 }))];
+  incoming.rows[1].cells[0].value = 'unused-remote';
+  const result = applyMasterChange({ ...input, preserveUnmappedPositions: true });
+  expect(result.receipt).toMatchObject({ state: 'applied', version: 2 });
+  expect(result.workbook.sheets[0].columnBindings).toEqual(old.columnBindings);
+  expect(result.workbook.sheets[0].rows[1].cells.map(cell => cell.value)).toEqual(['unused-remote', 'synthetic-a', 'operator-note']);
+  expect(result.ownership).toEqual({ '["people","incoming-1","roster.notes"]': owner });
+  expect(input.context.witnesses).toEqual([{ sheetId: 'people', rowId: 'incoming-1', keyFieldId: 'eid', key: 'synthetic-a' }]);
+});
+
 function largeWorkbook(rows: number) {
   return EditableWorkbookWireSchema.parse({
     libraryId: 'synthetic-library', name: 'Large.xlsx', themes: [], hasFormulas: false,
@@ -118,6 +138,36 @@ it('saves a large workbook without searching the incoming rows for every cell', 
   expect(result.ownership).toEqual({ [JSON.stringify(['people', `row-${rows - 1}`, 'roster.notes'])]: { owner: 'operator' } });
   expect(result.receipt.changes).toEqual([expect.objectContaining({ rowId: `row-${rows - 1}`, oldValue: `note-${rows - 1}`, newValue: 'operator-edit' })]);
   expect(idReads).toBeLessThanOrEqual(4 * (rows + 1));
+});
+
+it('retains actual cell ownership when a later mapping-only save clears the binding', () => {
+  const { workbook, libraryId } = syncInput();
+  const edited = structuredClone(workbook);
+  edited.sheets[0].rows[1].cells[1].value = 'operator-change';
+  const relayOwner = JSON.stringify(['people', 'second', 'roster.notes']);
+  const owner = JSON.stringify(['people', 'first', 'roster.notes']);
+  const save = (before: typeof workbook, after: typeof workbook, version: number, ownership: WorkbookOwnership) => applyMasterChange({
+    workbook: before, ownership, version, type: undefined, libraryId, sequence: version, preserveUnmappedPositions: true,
+    operation: WorkbookOperationSchema.parse({ operationId: `save-${version}`, source: { kind: 'operator' },
+      at: '2026-11-02T00:00:00.000Z', change: { kind: 'save', expectedVersion: version, workbook: after } }),
+  });
+  const realEdit = save(workbook, edited, 1, { [relayOwner]: { owner: 'relay', value: null } });
+  expect(realEdit.ownership).toEqual({ [owner]: { owner: 'operator' }, [relayOwner]: { owner: 'relay', value: null } });
+  expect(realEdit.receipt.changes).toEqual([expect.objectContaining({ rowId: 'first', fieldId: 'roster.notes', newValue: 'operator-change' })]);
+  const unmapped = structuredClone(realEdit.workbook);
+  const notes = unmapped.sheets[0].columnBindings?.[1];
+  if (notes === undefined) throw new Error('Expected saved notes binding');
+  notes.fieldId = null;
+  notes.basis = 'unmapped';
+  const result = save(realEdit.workbook, unmapped, 2, realEdit.ownership);
+  expect(result.receipt).toMatchObject({ state: 'applied', changes: [] });
+  expect(result.ownership).toEqual(realEdit.ownership);
+  expect(result.workbook).toEqual(unmapped);
+  const sync = syncInput(result.ownership);
+  const refused = applyMasterChange({ ...sync, workbook: result.workbook, preserveUnmappedPositions: true });
+  expect(refused.receipt).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', changes: [] });
+  expect(refused.workbook).toEqual(unmapped);
+  expect(refused.ownership).toEqual(realEdit.ownership);
 });
 
 it('syncs operator-owned fields of a large keyed workbook with a bounded number of row scans', () => {

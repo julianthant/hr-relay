@@ -1,5 +1,5 @@
 import type { Locator, Page, Route } from "@playwright/test";
-import { mappingFocusCsv } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
+import { failMappingReadback, mappingFocusCsv } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
@@ -178,4 +178,59 @@ test("preserves a distant pointer-selected cell and its scroll position through 
   await expect(grid.locator('td[data-selected]')).toHaveCount(1);
   await updated.click();
   await expect(grid.getByRole("columnheader", { name: "Alternate key", exact: true })).toBeInViewport();
+});
+
+test("focuses Reload when a keyboard mapping loses its save reply and readback", async ({ dashboard, page, failures }) => {
+  const field = await openMappingWorkbook(page, dashboard, "Unconfirmed keyboard mapping", false);
+  const failure = await failMappingReadback(page, (pattern, reason) => failures.allow(pattern, reason));
+  const updated = page.getByRole("button", { name: "Employee ID column, Alternate key", exact: true });
+  const reload = page.getByRole("button", { name: "Reload saved columns", exact: true });
+  try {
+    await field.press("Enter");
+    await page.getByRole("menuitemradio", { name: /^Alternate key\b/u }).press("Enter");
+    expect(await failure.readback).toBe(200);
+    await expect(updated).toBeFocused();
+  } finally {
+    failure.release();
+  }
+  await expect(updated).toHaveCount(0);
+  await expect(page.getByRole("alert").getByText(/The column save is unconfirmed/u)).toBeVisible();
+  await expect(reload).toBeEnabled();
+  await expect(reload).toBeInViewport();
+  await expect(reload).toBeFocused();
+  await expect(reload).toHaveCSS("outline-style", "solid");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Column save confirmed", { exact: true })).toBeVisible();
+  await expect(reload).toHaveCount(0);
+  await expect(updated).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+});
+
+test("keeps a distant pointer selection when the mapping readback fails", async ({ dashboard, page, failures }) => {
+  const field = await openMappingWorkbook(page, dashboard, "Unconfirmed wide mapping", true);
+  const failure = await failMappingReadback(page, (pattern, reason) => failures.allow(pattern, reason));
+  const grid = page.getByRole("region", { name: "Worksheet cells", exact: true });
+  const selected = grid.getByRole("cell", { name: "Cell 40 x 52", exact: true });
+  const position = () => grid.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop, focused: element === document.activeElement }));
+  let before: Awaited<ReturnType<typeof position>>;
+  try {
+    await field.press("Enter");
+    await page.getByRole("menuitemradio", { name: /^Alternate key\b/u }).press("Enter");
+    expect(await failure.readback).toBe(200);
+    await grid.evaluate(element => { element.scrollTo(8_000, 1_040); });
+    await expect(selected).toBeInViewport();
+    await selected.click();
+    await expect(selected).toHaveAttribute("data-selected", "true");
+    before = await position();
+    expect(before.left).toBeGreaterThan(0);
+    expect(before.top).toBeGreaterThan(0);
+  } finally {
+    failure.release();
+  }
+  const reload = page.getByRole("button", { name: "Reload saved columns", exact: true });
+  await expect(reload).toBeEnabled();
+  await expect(reload).not.toBeFocused();
+  expect(await position()).toEqual(before);
+  await expect(selected).toBeInViewport();
+  await expect(grid.locator('td[data-selected]')).toHaveCount(1);
 });

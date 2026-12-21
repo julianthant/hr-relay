@@ -138,6 +138,29 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   assert.deepEqual([workbookLibraryAction, workbookImport, workbookCopyMapping, workbookSave, workbookClone].map(call => call.mock.calls.length), [0, 0, 0, 0, 0]);
 });
 
+it.each(['field', 'search', 'outside'] as const)('keeps focus in the operator’s chosen location on access loss (%s)', async location => {
+  const { client } = sheetsStoryServer();
+  await render(client);
+  await enterRow();
+  await readyPreview();
+  const field = host.querySelector<HTMLButtonElement>('button[aria-label*=" column,"]');
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Search this sheet"]');
+  assert.ok(field && search);
+  const outside = document.body.appendChild(document.createElement('button'));
+  const focused = { field, search, outside }[location];
+  field.focus();
+  focused.focus();
+  assert.equal(document.activeElement, focused);
+
+  await render(client, 'unavailable');
+  const preview = host.querySelector<HTMLElement>('[role="region"][aria-label="Worksheet cells"]');
+  assert.ok(preview?.classList.contains('ds-focus'));
+  assert.equal(preview?.tabIndex, 0);
+  assert.equal(field.isConnected, false);
+  assert.equal(button('Reload saved columns'), undefined);
+  assert.equal(document.activeElement, location === 'field' ? preview : focused);
+});
+
 it('preserves focus the operator moves outside while a workbook failure arrives', async () => {
   const { client } = sheetsStoryServer();
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();

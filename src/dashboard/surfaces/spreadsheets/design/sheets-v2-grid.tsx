@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties, type UIEventHandler } from 'react';
 import { SearchInput } from '../../../ds/ui.js';
 import { dsFocus, dsLayer } from '../../../ds/theme/tokens.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
@@ -82,6 +82,14 @@ function GridTable({ grid }: { grid: GridView }) {
   </table>;
 }
 
+function gridViewportProps(windowed: boolean, focusable: boolean, onScroll: UIEventHandler<HTMLDivElement>) {
+  return {
+    ...focusable && { tabIndex: 0, role: 'region', 'aria-label': 'Worksheet cells' },
+    onScroll: windowed ? onScroll : undefined,
+    className: `max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${focusable ? dsFocus : ''}`,
+  };
+}
+
 export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy, notice, headerReview }: {
   fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview;
 }) {
@@ -96,6 +104,7 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy,
   const rowCount = matches?.length ?? dataset.rows.length;
   const columnCount = dataset.headers.length;
   const windowed = dataset.rows.length > 32 || columnCount > 16;
+  const focusable = windowed || !onMap;
   const columnWidth = Math.min(160, Math.floor(MAX_SCROLL_WIDTH_PX / Math.max(1, columnCount)));
   const [field, setField] = useState<string>();
   const marked = field ? dataset.headers.indexOf(mapping[field] ?? '') : -1;
@@ -128,8 +137,7 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy,
     </div>
     {headerReview?.invalid && <p role="status" className="mb-2 ds-text-body text-[color:var(--warning)]">{headerReview.invalid}</p>}
     <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
-      <div ref={wrap} {...windowed && { tabIndex: 0, role: 'region', 'aria-label': 'Worksheet cells', onScroll }}
-        className={`max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? `[overflow-anchor:none] ${dsFocus}` : ''}`}>
+      <div ref={wrap} {...gridViewportProps(windowed, focusable, onScroll)}>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, pick, query: q, headerReview }} />
       </div>
       <ColumnsPanel fields={fields} dataset={dataset} mapping={mapping} onMap={onMap && ((key, header) => {
