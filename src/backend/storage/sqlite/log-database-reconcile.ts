@@ -1,15 +1,18 @@
 import { TimelineEventRecordSchema, timelineAppendContent, type TimelineAppend, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { RUN_EVIDENCE_SQL, timelineEventFromRow } from "./timeline-repository.js";
 import type { Sidecar } from "./profile-local-databases.js";
+import type { LogMutation } from "../events/log-mutations.js";
+import { existingDatabaseLocation } from "./authority-connection.js";
+import { fileStatus } from "../file-identity.js";
 
 export const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 export const LogStateSchema = z.strictObject({ cursor: z.number().int().nonnegative(), history: z.string() });
 const HistoryThroughSchema = z.strictObject({ history_through: z.number().int().nonnegative() });
-const LiveRunSchema = z.strictObject({ id: z.string() });
+const RunMembershipSchema = z.strictObject({ id: z.string() });
 export const rowKeySchema = z.strictObject({ cursor: z.number().int().positive(), id: z.uuid(), payload_json: z.string() });
 
 export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T): T {
@@ -25,7 +28,6 @@ export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMED
   }
 }
 
-/** An exact retry keeps the stored cursor and content. */
 export function appendNext(sidecar: Sidecar, record: TimelineAppend): Readonly<{ state: "inserted" | "existing"; record: TimelineEventRecord }> {
   const existing = sidecar.byId.get(record.eventId);
   if (existing !== undefined) {
@@ -40,7 +42,6 @@ export function appendNext(sidecar: Sidecar, record: TimelineAppend): Readonly<{
   return { state: "inserted", record: stored };
 }
 
-/** State evidence the timeline must hold: every kind but operation confirmations, less deleted runs and rows retention expired. */
 export function* loggedRunEvidence(state: DatabaseSync, timelineLog: Sidecar): Generator<TimelineAppend> {
   const expired = timelineLog.db.prepare("SELECT 1 FROM expired_run_evidence WHERE id=?");
   for (const raw of state.prepare(`SELECT evidence.* FROM main.run_evidence evidence
@@ -52,13 +53,11 @@ export function* loggedRunEvidence(state: DatabaseSync, timelineLog: Sidecar): G
   }
 }
 
-/** State survives a lost producer queue. Replay the same IDs without reviving rows removed by retention. */
 export const replayRunEvidence = (state: DatabaseSync, timelineLog: Sidecar) => inTransaction(state, "BEGIN", () =>
   inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
     for (const record of loggedRunEvidence(state, timelineLog)) appendNext(timelineLog, record);
   }));
 
-/** Archived history occupies the lowest timeline cursors; a changed archive replaces them and moves native rows above it. */
 export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, archive: boolean, archiveIdentity: string) => inTransaction(state, "BEGIN", () => inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
   const previous = LogStateSchema.parse(timelineLog.position.get());
   const history = archive ? `checkpoint-owner-v1:${archiveIdentity}` : archiveIdentity;
@@ -89,7 +88,6 @@ export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, arch
     .run(history, archived, shift, last);
 }));
 
-/** A run deleted before the writer handled its purge leaves a tombstone in state: its log rows go at the next reconcile. */
 export const purgeDeletedRuns = (state: DatabaseSync, opened: readonly Sidecar[]) => inTransaction(state, "BEGIN", () => {
   const tombstone = state.prepare("SELECT 1 FROM main.deleted_runs WHERE run_id=?");
   for (const sidecar of opened) {
@@ -108,20 +106,14 @@ export function purgeLogRuns(sidecar: Sidecar, runIds: readonly string[]): void 
   }
 }
 
-const refreshLiveRuns = (state: DatabaseSync, db: DatabaseSync) => {
-  db.exec("CREATE TEMP TABLE IF NOT EXISTS live_runs(id TEXT PRIMARY KEY) STRICT; DELETE FROM temp.live_runs");
+const refreshTerminalMembership = (state: DatabaseSync, db: DatabaseSync) => {
+  db.exec("DELETE FROM temp.live_runs");
   const insert = db.prepare("INSERT INTO temp.live_runs(id) VALUES(?)");
-  for (const raw of state.prepare("SELECT id FROM main.runs WHERE state<>'terminal'").iterate()) insert.run(LiveRunSchema.parse(raw).id);
+  for (const raw of state.prepare(`SELECT id FROM main.runs
+    WHERE state='terminal' AND json_extract(lifecycle_json,'$.lifecycle.state') IS 'terminal'`).iterate()) insert.run(RunMembershipSchema.parse(raw).id);
 };
-export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before: string) => {
-  refreshLiveRuns(state, timelineLog.db);
-  const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
-  timelineLog.db.exec(`CREATE TEMP TRIGGER remember_expired_run_evidence AFTER DELETE ON main.timeline_events
-    WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
-    BEGIN INSERT INTO expired_run_evidence VALUES(OLD.id,OLD.run_id); END`);
-  try {
-    // Pair adjacent span boundaries at their native identity before deleting either side.
-    timelineLog.db.prepare(`WITH span_peers AS MATERIALIZED (
+function prepareTimelinePrune(timelineLog: Sidecar) {
+  const remove = timelineLog.db.prepare(`WITH span_peers AS MATERIALIZED (
       SELECT cursor, CASE WHEN kind = 'span.ended'
         THEN lag(kind = 'span.ended' OR expires, 1, 1) OVER span
         ELSE lead(kind = 'span.ended' AND expires, 1, 0) OVER span
@@ -143,14 +135,20 @@ export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before:
     )
     DELETE FROM timeline_events WHERE retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2
       AND kind <> 'gate.resolved'
-      AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM temp.live_runs))
-      AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)`).run(before, through);
-  } finally { timelineLog.db.exec("DROP TRIGGER temp.remember_expired_run_evidence"); }
-};
-export const pruneDebug = (state: DatabaseSync, dashboardLog: Sidecar, before: string) => {
-  refreshLiveRuns(state, dashboardLog.db);
-  // An SSE start and its settle expire together, when the later of the two does.
-  dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
+      AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.live_runs))
+      AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)`);
+  return (before: string) => {
+    const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
+    timelineLog.db.exec(`CREATE TEMP TRIGGER remember_expired_run_evidence AFTER DELETE ON main.timeline_events
+      WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
+      BEGIN INSERT INTO expired_run_evidence VALUES(OLD.id,OLD.run_id); END`);
+    try { remove.run(before, through); }
+    finally { timelineLog.db.exec("DROP TRIGGER temp.remember_expired_run_evidence"); }
+  };
+}
+
+function prepareDebugPrune(dashboardLog: Sidecar) {
+  const remove = dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
       SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
       FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'
         AND json_extract(payload_json,'$.payload.event.phase') IN ('started', 'settled')
@@ -159,5 +157,61 @@ export const pruneDebug = (state: DatabaseSync, dashboardLog: Sidecar, before: s
     )
     DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
       AND COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
-      AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM temp.live_runs))`).run(before);
-};
+      AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.live_runs))`);
+  return (before: string) => { remove.run(before); };
+}
+
+function prepareLogPrune(sidecar: Sidecar, mutations: readonly LogMutation[]) {
+  const timeline = sidecar.table === "timeline_events";
+  if (!mutations.some(mutation => mutation.kind === "prune" &&
+    (timeline ? mutation.timelineBefore : mutation.debugBefore) !== undefined)) return undefined;
+  sidecar.db.exec("CREATE TEMP TABLE IF NOT EXISTS live_runs(id TEXT PRIMARY KEY) STRICT");
+  return timeline ? prepareTimelinePrune(sidecar) : prepareDebugPrune(sidecar);
+}
+
+type PruneAuthority = Readonly<{
+  path: string;
+  identity: Readonly<{ dev: number | bigint; ino: number | bigint }>;
+  validateFile: (path: string, required: boolean) => boolean;
+  verify: (state: DatabaseSync) => void;
+}>;
+
+function assertPrunePath({ path, identity, validateFile }: PruneAuthority): void {
+  validateFile(path, true);
+  for (const suffix of ["-wal", "-shm", "-journal"]) validateFile(path + suffix, false);
+  const current = fileStatus(path);
+  if (current.dev !== identity.dev || current.ino !== identity.ino) throw new Error("log-prune-authority-mismatch");
+}
+
+function writeBatch(db: DatabaseSync, write: () => void): void {
+  inTransaction(db, "BEGIN IMMEDIATE", write);
+}
+
+function withPruneAuthority(authority: PruneAuthority, work: (state: DatabaseSync) => void): void {
+  assertPrunePath(authority);
+  using state = new DatabaseSync(existingDatabaseLocation(authority.path), {
+    timeout: 5000, enableDoubleQuotedStringLiterals: false, allowExtension: false, defensive: true,
+  });
+  writeBatch(state, () => {
+    assertPrunePath(authority);
+    authority.verify(state);
+    work(state);
+  });
+}
+
+export function applyPrunableLogBatch(
+  sidecar: Sidecar,
+  mutations: readonly LogMutation[],
+  authority: PruneAuthority,
+  write: (prune: (before: string) => void) => void,
+): void {
+  const prune = prepareLogPrune(sidecar, mutations);
+  if (prune === undefined) {
+    writeBatch(sidecar.db, () => write(() => { throw new Error("log-prune-not-prepared"); }));
+    return;
+  }
+  withPruneAuthority(authority, state => writeBatch(sidecar.db, () => {
+    refreshTerminalMembership(state, sidecar.db);
+    write(prune);
+  }));
+}
