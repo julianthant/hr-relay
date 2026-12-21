@@ -44,7 +44,7 @@ export const I9ReadSection2Signer = defineTaskContract({
   id: taskId("i9/read-section2-signer"),
   title: "Read Section 2 signer",
   effect: "read",
-  input: I9LookupInputSchema,
+  input: I9LookupInputSchema.extend({ signerReadVersion: z.literal(2) }),
   output: I9SignerOutputSchema,
   errorCodes: lookupErrorCodes,
   subject: { kind: "none", reason: "Name discovery binds one exact displayed name and profile before reading its I-9 summary; I-9 employee IDs are not UCPath EIDs." },

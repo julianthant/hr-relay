@@ -56,6 +56,7 @@ export interface ChildRunBatchContext extends Omit<ChildRunContext, "node" | "sc
 }
 
 export interface ChildRunExecutor {
+  resolveTarget?(workflowId: string): AnyWorkflowDescriptor;
   verifyRetainedChild?(context: ChildRunContext, evidence: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }>): void;
   executeChildRuns(context: ChildRunBatchContext): Promise<unknown>;
 }

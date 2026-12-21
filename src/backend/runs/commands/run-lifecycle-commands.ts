@@ -15,7 +15,7 @@ import { activeRunsForItem, requireApplied, runTarget, type TargetReference, typ
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
 import { protectedSubjectDisplay } from "../start/protected-input.js";
-import { isSupersededFailureRetrySource, RerunRefusedError } from "../start/rerun.js";
+import { isSupersededOnboardingLookupFailure, RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
@@ -70,7 +70,7 @@ function retrySource(
       );
     }
   }
-  if (current.version === request.target.expectedVersion && isSupersededFailureRetrySource(repositories, current)) {
+  if (current.version === request.target.expectedVersion && isSupersededOnboardingLookupFailure(repositories, current)) {
     reject(request, "invalid-state", "A newer attempt replaced this failure. Open the latest attempt before retrying.");
   }
   return { current, filingAncestors, descriptor };

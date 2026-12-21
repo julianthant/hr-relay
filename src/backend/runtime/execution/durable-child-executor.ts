@@ -10,6 +10,9 @@ import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-
 import { assertDelegationReplayMatches, type DelegationPlan } from "../../../models/workflow/delegation.js";
 import { DelegationManifestRefSchema, type AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { OcrPageOutcomeSchema } from "../../../models/workflows/ocr/page-accounting.js";
+import { I9SignerOutputSchema } from "../../../models/systems/i9/read-section2-signer.js";
+import { isOnboardingI9LookupDelegation } from "../../../models/workflows/i9-lookup/input.js";
+import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { CommandIdSchema, DelegationManifestIdSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { DelegationManifestSchema, type DelegationManifest } from "../../../rules/workflow/dependencies.js";
@@ -37,6 +40,22 @@ export interface DelegationAuthority {
   readonly authority: Pick<AuthorityRepositories, "delegationManifests" | "dependencies" | "runResults" | "failures">
     & { readonly runs: Pick<AuthorityRepositories["runs"], "get"> };
   withAuthorityReadSnapshot<Result>(read: () => Result): Result;
+}
+
+export function assertCurrentSignerEvidence(parentWorkflow: string, evidence: DelegationTerminalEvidence,
+  executor: Pick<ChildRunExecutor, "resolveTarget"> | undefined) {
+  for (const { run, result } of evidence.children) {
+    const { envelope, lifecycle } = run;
+    if (!isOnboardingI9LookupDelegation(parentWorkflow, evidence.edgeId, envelope.workflow)
+      || lifecycle.state !== "terminal" || lifecycle.outcome !== "done") continue;
+    const signer = I9SignerOutputSchema.safeParse(result.result.value);
+    if (!signer.success || signer.data.i9Status !== "unsigned") continue;
+    const target = executor?.resolveTarget?.(envelope.workflow);
+    if (target?.id !== envelope.workflow || target.version !== envelope.descriptorVersion
+      || target.contractFingerprint !== envelope.contractFingerprint) {
+      throw new RunContinuationRefusedError("onboarding-i9-lookup-signer-revision-changed");
+    }
+  }
 }
 
 export function resolveExecutableChildOutput(evidence: DelegationTerminalEvidence, schema: z.ZodType,
@@ -233,7 +252,8 @@ function pendingRelease(authority: DelegationAuthority, batch: ChildRunBatchCont
     manifestId: manifest.manifestId, admissionCommandId: admitted.admissionCommandId });
 }
 
-function resolveBatch(authority: DelegationAuthority, batch: ChildRunBatchContext, planned: Planned[], admitted: Admission) {
+function resolveBatch(dependencies: Dependencies, batch: ChildRunBatchContext, planned: Planned[], admitted: Admission) {
+  const { authority } = dependencies;
   const parent = requireRun(authority, batch.run.envelope.runId);
   const values: Record<string, unknown> = {};
   for (const [index, childPlan] of planned.entries()) {
@@ -241,6 +261,7 @@ function resolveBatch(authority: DelegationAuthority, batch: ChildRunBatchContex
     const { node } = context;
     const member = admitted.entries[index];
     if (member?.state === "reused") {
+      assertCurrentSignerEvidence(parent.envelope.workflow, member.evidence, dependencies);
       values[node.id] = resolveExecutableChildOutput(member.evidence, node.target.result, authority.authority.failures,
         { parentEdgeId: parent.envelope.parent?.edgeId, schemaReader: authority.runLifecycle?.evidenceSchemaHash }).output;
       continue;
@@ -273,6 +294,7 @@ export function createDurableChildRunExecutor(dependencies: Readonly<{
 }>): ChildRunExecutor {
   const { authority, admission } = dependencies;
   return {
+    resolveTarget: workflowId => dependencies.resolveTarget(workflowId),
     verifyRetainedChild(context, evidence) {
       const [planned] = planChildren(dependencies, { ...context, owner: context.node, leaves: [context] });
       if (planned === undefined) throw new Error("delegation-plan-unavailable");
@@ -286,7 +308,7 @@ export function createDurableChildRunExecutor(dependencies: Readonly<{
       batch.signal.throwIfAborted();
       const admitted = admission.admitAndRelease(batch, planned.map(({ plan }) => plan));
       if (dependencies.diagnostics !== undefined) await flushSettlementDiagnostics(dependencies.diagnostics.flush, dependencies.diagnostics.log);
-      return authority.withAuthorityReadSnapshot(() => resolveBatch(authority, batch, planned, admitted));
+      return authority.withAuthorityReadSnapshot(() => resolveBatch(dependencies, batch, planned, admitted));
     },
   };
 }

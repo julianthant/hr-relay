@@ -13,6 +13,7 @@ import type { AuthorityRepositories } from "../../../../src/backend/storage/sqli
 import type { I9LookupInput } from "../../../../src/models/systems/i9/read-section2-signer.js";
 import type { I9Driver } from "../../../../src/models/ui/i9.js";
 import type { RunBrowserScreenshotCapture } from "../../../../src/workflow-kit/diagnostics.js";
+import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -52,6 +53,7 @@ type ExecutionOptions = {
   newHireReceiptEid?: Eid;
   i9?: Partial<Omit<Parameters<typeof createDeterministicI9Driver>[0], "now">>;
   readSigner?: I9Driver["readSection2Signer"];
+  i9LookupDescriptor?: () => AnyWorkflowDescriptor;
   screenshotCapture?: RunBrowserScreenshotCapture;
 };
 function onboardingSessions(f: Fixture, options: ExecutionOptions) {
@@ -123,7 +125,8 @@ async function executionFor(f: Fixture, { descriptor, managers }: World, options
     taskNotes: createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock }),
     clock: f.clock, ids: { uuid: randomUUID }, scheduler: new ManualScheduler(f.clock), taskDeadlineMs: 60_000,
     log: recordingLogger().log }, f.database, f.profilePath,
-    id => id === descriptor.id ? descriptor : id === "i9-lookup" ? childWorkflowModuleOf("onboarding", "i9-lookup").descriptor : undefined);
+    id => id === descriptor.id ? descriptor : id === "i9-lookup"
+      ? options.i9LookupDescriptor?.() ?? childWorkflowModuleOf("onboarding", "i9-lookup").descriptor : undefined);
   return { ...drivers, rawExecution };
 }
 

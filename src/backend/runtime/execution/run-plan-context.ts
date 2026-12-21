@@ -20,6 +20,7 @@ import { delegationEvidenceOutput, resolveDelegationEvidenceOutput } from "../..
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import type { ChildRunRuntimeNode, RunExecutionContext, RunExecutionState, TaskRuntimeNode } from "./run-execution-contract.js";
+import { assertCurrentSignerEvidence } from "./durable-child-executor.js";
 
 type PlanEntry =
   | Readonly<{ mode: "execute" }>
@@ -43,7 +44,10 @@ function childValue(context: RunExecutionContext, source: RunRecord, dependency:
   if (dependencyNode?.kind === "child-run") {
     const child = deps.authority.withAuthorityTransaction?.(repositories => AuthenticatedRunContinuation.authenticate(repositories, source.envelope)
       .dependency(String(dependency), String(dependencyNode.edgeId), true));
-    if (child !== undefined) return JsonValueSchema.parse(delegationEvidenceOutput(child, dependencyNode.target.result, deps.authority.runLifecycle?.evidenceSchemaHash));
+    if (child !== undefined) {
+      assertCurrentSignerEvidence(source.envelope.workflow, child, deps.childRuns);
+      return JsonValueSchema.parse(delegationEvidenceOutput(child, dependencyNode.target.result, deps.authority.runLifecycle?.evidenceSchemaHash));
+    }
   }
   throw new RunContinuationRefusedError("run-continuation-input-context-unavailable");
 }
@@ -143,6 +147,7 @@ function delegationReader(context: RunExecutionContext) {
       || evidence.children.some(child => child.run.envelope.workflow !== node.target.id || child.run.envelope.dryRun !== envelope.dryRun)) {
       throw new RunContinuationRefusedError("run-gate-resume-child-authority-unavailable");
     }
+    assertCurrentSignerEvidence(envelope.workflow, evidence, deps.childRuns);
     resolveDelegationEvidenceOutput(evidence, node.target.result, deps.authority.runLifecycle?.evidenceSchemaHash);
     return evidence;
   };

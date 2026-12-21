@@ -1,6 +1,10 @@
 import type { RunRecord } from "../../../models/run/record.js";
 import type { RerunPlanRefusalCode } from "../../../models/run/rerun.js";
+import { OnboardingReadI9Lookup } from "../../../models/workflows/onboarding/read-i9-lookup.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { validateNativeLifecycleRequest } from "../../storage/sqlite/native-lifecycle-request.js";
+import { CanonicalCreateRunRequestSchema, CanonicalRetrySourceRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { assertTrustEvidenceIdentity } from "../trust/run-reader.js";
 
 export class RerunRefusedError extends Error {
   constructor(readonly code: RerunPlanRefusalCode, message: string) {
@@ -8,12 +12,45 @@ export class RerunRefusedError extends Error {
   }
 }
 
-export function isSupersededFailureRetrySource(repositories: AuthorityRepositories, run: RunRecord): boolean {
-  const { envelope: { parent, workflow, itemId, attempt, runId }, lifecycle } = run;
-  if (parent !== undefined || lifecycle.state !== "terminal" || lifecycle.outcome !== "failed"
-    || lifecycle.failureId === undefined || repositories.runs.nextItemAttempt({ workflow, itemId }) <= attempt + 1) return false;
-  return repositories.failures.get(lifecycle.failureId)?.writeState === "not-attempted"
-    && repositories.writeIntents.listByRun(runId).length === 0;
+function isUnwrittenOnboardingLookupFailure(repositories: AuthorityRepositories, run: RunRecord): boolean {
+  const { envelope: { parent, workflow, runId }, lifecycle } = run;
+  if (workflow !== "onboarding" || parent !== undefined || lifecycle.state !== "terminal" || lifecycle.outcome !== "failed"
+    || lifecycle.failureId === undefined) return false;
+  const failure = repositories.failures.get(lifecycle.failureId);
+  if (failure?.code !== "ONBOARDING_I9_LOOKUP_UNRESOLVED" || failure.nodeId !== "i9-lookup"
+    || failure.taskId !== OnboardingReadI9Lookup.id || failure.writeState !== "not-attempted") return false;
+  assertTrustEvidenceIdentity(run, failure, "Onboarding I-9 lookup failure");
+  if (failure.failureId !== lifecycle.failureId) throw new Error("TRUST_EVIDENCE_IDENTITY_MISMATCH: Onboarding I-9 lookup failure ID");
+  return repositories.writeIntents.listByRun(runId).length === 0;
+}
+
+type SuccessorBinding = Pick<RunRecord["envelope"], "parent" | "retryOf" | "sourceBound">;
+
+function namesSource(binding: SuccessorBinding, sourceId: string): boolean {
+  return binding.parent === undefined && (binding.retryOf === sourceId || binding.sourceBound?.source.runId === sourceId);
+}
+
+function deletedSuccessor(repositories: AuthorityRepositories, run: RunRecord): boolean {
+  const { runId, workflow, itemId } = run.envelope;
+  return repositories.deletedRuns.list().some(deleted => {
+    if (deleted.workflow !== workflow) return false;
+    const origin = repositories.lifecycleJournal.findRunOrigin(deleted.runId);
+    if (origin === undefined) return false;
+    validateNativeLifecycleRequest(origin);
+    if (origin.operation === "create") {
+      const request = CanonicalCreateRunRequestSchema.parse(origin.request);
+      return request.workflow === workflow && namesSource(request, runId);
+    }
+    return deleted.itemId === itemId && (origin.operation === "retry" || origin.operation === "recover")
+      && CanonicalRetrySourceRequestSchema.parse(origin.request).runId === runId;
+  });
+}
+
+export function isSupersededOnboardingLookupFailure(repositories: AuthorityRepositories, run: RunRecord): boolean {
+  if (!isUnwrittenOnboardingLookupFailure(repositories, run)) return false;
+  const { workflow, runId } = run.envelope;
+  return repositories.runs.listByWorkflow(workflow).some(({ envelope }) => namesSource(envelope, runId))
+    || deletedSuccessor(repositories, run);
 }
 
 export function validateRerunSourcePlan(repositories: AuthorityRepositories, run: RunRecord) {

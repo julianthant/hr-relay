@@ -1,6 +1,6 @@
 import { failureCodeFromTaskCode } from "../../../../models/failures/error-catalog.js";
 import { StartPlanRequestSchema, type StartPlanRequest } from "../../../../models/dashboard/start-plan.js";
-import { isSupersededFailureRetrySource, RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
+import { isSupersededOnboardingLookupFailure, RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
 import { sourceBrowserMode } from "../../start/rerun-values.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { readStoredFailureEvidence, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
@@ -156,7 +156,7 @@ function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: Failure
       || source.state !== "present" || source.disposition !== "live"
       || run.input.parsed?.value === undefined || repositories.runs.admission().state !== "open"
       || repositories.writeIntents.listByRun(run.envelope.runId).length > 0) return undefined;
-    if (isSupersededFailureRetrySource(repositories, source.run)) return undefined;
+    if (isSupersededOnboardingLookupFailure(repositories, source.run)) return undefined;
     if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
       .some(attempt => attempt.envelope.runId !== run.envelope.runId && attempt.lifecycle.state !== "terminal")) return undefined;
     if (!failureRetryAllowedByParent(repositories, canonical, run)) return undefined;
