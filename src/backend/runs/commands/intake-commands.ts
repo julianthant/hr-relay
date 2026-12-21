@@ -44,7 +44,7 @@ export function executeIntake(
   }
 
   const target = intakeTarget(sessionId);
-  const noOp = (): CommandApplication => applied(request, [target], []);
+  const noOp = (): CommandApplication => applied(request, [target], [{ target, before: current.version, after: current.version }]);
   const applyUpdate = (next: unknown): CommandApplication => {
     const updated = repositories.intakeSessions.update(next);
     return applied(request, [target], [{ target, before: current.version, after: updated.version }]);
@@ -224,20 +224,26 @@ function correctRow(context: IntakeContext, request: Extract<IntakeCommand, { ty
   const projection = requireProjection(context, request);
   const layout = currentLayout(context, request);
   boundedSourceRow(context, request, layout, request.payload.sourceRow);
-  if (projection.target(request.payload.field) === undefined) {
+  const target = projection.target(request.payload.field);
+  if (target === undefined) {
     reject(
       request,
       "invalid-state",
       `${current.workflow} does not declare intake target ${request.payload.field}`,
     );
   }
-  if (!current.bindings.some((entry) => entry.targetFieldId === request.payload.field)) {
+  const binding = current.bindings.find((entry) => entry.targetFieldId === target.targetFieldId);
+  if (binding === undefined) {
     reject(
       request,
       "invalid-state",
       `${request.payload.field} has no bound column, so there is no cell to correct; `
       + "bind a column first",
     );
+  }
+  if (binding.canonicalFieldId !== target.canonicalFieldId
+    || layout.columns.filter((column) => column.sourceColumnId === binding.sourceColumnId).length !== 1) {
+    reject(request, "invalid-state", `the binding for ${request.payload.field} must match exactly one source column and the declared canonical field`);
   }
   const held = current.corrections.find((entry) =>
     entry.sourceRow === request.payload.sourceRow && entry.field === request.payload.field);

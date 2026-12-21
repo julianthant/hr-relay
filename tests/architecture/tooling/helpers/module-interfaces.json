@@ -2176,6 +2176,23 @@
         "src/dashboard/surfaces/intake/intake-client.ts"
       ],
       "private": [
+        "src/dashboard/surfaces/intake/intake-receipt.ts"
+      ],
+      "privateImporters": [
+        "src/dashboard/surfaces/intake/intake-command-effects.ts",
+        "src/dashboard/surfaces/intake/intake-command-model.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/dashboard/surfaces/intake",
+      "interfaces": [
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/intake-model.ts",
+        "src/dashboard/surfaces/intake/intake-command-model.ts",
+        "src/dashboard/surfaces/intake/intake-client.ts"
+      ],
+      "private": [
         "src/dashboard/surfaces/intake/intake-list-page-model.ts",
         "src/dashboard/surfaces/intake/intake-rerun-model.ts",
         "src/dashboard/surfaces/intake/intake-review-model.ts",

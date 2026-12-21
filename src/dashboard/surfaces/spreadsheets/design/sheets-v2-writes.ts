@@ -1,10 +1,13 @@
 import { useSyncExternalStore } from 'react';
+import { ZodError } from 'zod';
 import type { createSpreadsheetWiringAdapter, LibraryChangeResult } from '../../../state/spreadsheet-wiring-adapter.js';
 import { draftHasUnsavedWork } from '../../../state/spreadsheet-draft.js';
 import type { SpreadsheetSaveResult } from '../spreadsheet-editor-model.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
-import { withSheetMapping } from './sheets-v2-dataset-model.js';
+import { WorkbookLocalImportRequestSchema, type WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
+import { encodeEditableWorkbook } from '../../../../models/dashboard/workbooks.js';
+import { initializeMissingColumnBindings } from '../../../../rules/spreadsheets/column-mapping.js';
+import { mappingHeadersOf, withSheetMapping } from './sheets-v2-dataset-model.js';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
@@ -16,10 +19,22 @@ const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapt
 
 export type ImportOutcome = { state: 'added'; name: string; rowsWithoutEid: number } | { state: 'pending' | 'failed'; reason: string };
 
+function localImportRefusal(importId: string, document: EditableWorkbook, tags: readonly string[]): string | undefined {
+  try {
+    WorkbookLocalImportRequestSchema.parse({ importId, workbook: encodeEditableWorkbook(document), tags });
+  } catch (error) {
+    if (!(error instanceof ZodError)) throw error;
+    return 'Review the spreadsheet name, column mappings and tags before trying again.';
+  }
+  return undefined;
+}
+
 export function importWorkbook(adapter: Adapter, importId: string, document: EditableWorkbook, tags: readonly string[]): Promise<ImportOutcome> {
   const writes = writesOf(adapter);
-  if (writes.held && writes.held.importId !== importId) {
-    if (writes.held.running) return Promise.resolve({ state: 'pending', reason: 'Another spreadsheet is still being added.' });
+  if (writes.held?.importId !== importId) {
+    if (writes.held?.running) return Promise.resolve({ state: 'pending', reason: 'Another spreadsheet is still being added.' });
+    const reason = localImportRefusal(importId, document, tags);
+    if (reason) return Promise.resolve({ state: 'failed', reason });
     dropImport(adapter);
   }
   const held = writes.held ??= { importId, document, tags };
@@ -41,20 +56,36 @@ export function dropImport(adapter: Adapter): void {
 }
 export const pendingImportName = (adapter: Adapter): string | undefined => sessions.get(adapter)?.held?.document.name;
 
-export function editMapping(adapter: Adapter, id: string, worksheet: string, patch: Record<string, string | null>): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
-  const writes = writesOf(adapter), current = adapter.draft(id)?.document;
-  if (!current) return Promise.resolve({ latest: true });
-  adapter.change(id, withSheetMapping(current, worksheet, patch), true);
+export function editMapping(
+  adapter: Adapter,
+  id: string,
+  { worksheet, patch, canEdit }: { worksheet: string; patch: Record<string, string | null> | null; canEdit: () => boolean },
+): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
+  if (!canEdit()) return Promise.resolve({ latest: true });
+  const draft = adapter.draft(id);
+  if (draft?.phase === 'unconfirmed' || draft?.intent?.worksheetId !== undefined) {
+    return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Wait for the pending column change.' } });
+  }
+  const writes = writesOf(adapter), current = draft?.document;
+  const sheet = current?.sheets.find(candidate => candidate.id === worksheet);
+  if (!current || !sheet) return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Open the worksheet before mapping its columns.' } });
+  if (patch !== null) {
+    const headers = mappingHeadersOf(sheet);
+    if (!sheet.columnBindings || Object.values(patch).some(header => header !== null && !headers.includes(header))) {
+      return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'The selected column is unavailable. Open the worksheet again and review its columns.' } });
+    }
+  }
+  adapter.change(id, patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch), true);
   const mine = ++writes.edits;
   const turn = writes.queue.then(async () => {
     await settleEarlier(adapter, id);
     let result: SpreadsheetSaveResult | undefined;
     for (let attempt = 0; attempt < 5; attempt++) {
       const latest = adapter.draft(id);
-      if (!latest || !draftHasUnsavedWork(latest)) break;
+      if (!canEdit() || !latest || !draftHasUnsavedWork(latest)) break;
       result = await adapter.save(id, latest.document);
       const after = adapter.draft(id);
-      if (result.state !== 'uncertain' || after?.phase !== 'edited') break;
+      if (latest.phase === 'unconfirmed' || result.state !== 'uncertain' || after?.phase !== 'edited') break;
     }
     return { result, latest: mine === writes.edits };
   });
@@ -62,17 +93,32 @@ export function editMapping(adapter: Adapter, id: string, worksheet: string, pat
   return turn;
 }
 
-export async function closeDraft(adapter: Adapter, id: string, discard: boolean, current = () => true): Promise<boolean> {
-  await writesOf(adapter).queue;
+export async function closeDraft(
+  adapter: Adapter,
+  id: string,
+  discard: boolean,
+  { current = () => true, retainUnconfirmed = false }: { current?: () => boolean; retainUnconfirmed?: boolean } = {},
+): Promise<boolean> {
+  if (!retainUnconfirmed || adapter.draft(id)?.phase !== 'unconfirmed') await writesOf(adapter).queue;
   if (!current()) return false;
   const draft = adapter.draft(id);
+  if (retainUnconfirmed && draft?.phase === 'unconfirmed') return true;
   if (draft && !discard && draftHasUnsavedWork(draft)) return false;
-  adapter.close(id);
-  return true;
+  return adapter.close(id);
 }
 
-export function copyMapping(adapter: Adapter, id: string, worksheet: string): Promise<LibraryChangeResult> {
-  const writes = writesOf(adapter), turn = writes.queue.then(() => adapter.copyMapping(id, worksheet));
+export function reloadSavedMapping(adapter: Adapter, id: string, canEdit: () => boolean) {
+  const writes = writesOf(adapter), draft = adapter.draft(id);
+  const turn = writes.queue.then(() => canEdit() && draft?.phase === 'unconfirmed' && adapter.draft(id) === draft
+    ? adapter.reconcileSave(id, canEdit) : undefined);
+  writes.queue = turn;
+  return turn;
+}
+
+export function copyMapping(adapter: Adapter, id: string, worksheet: string, canEdit: () => boolean): Promise<LibraryChangeResult> {
+  const writes = writesOf(adapter), draft = adapter.draft(id);
+  const turn = writes.queue.then(() => canEdit() && draft?.phase === 'saved' && adapter.draft(id) === draft
+    ? adapter.copyMapping(id, worksheet) : changesUnavailable);
   writes.queue = turn;
   return turn;
 }
@@ -89,9 +135,12 @@ async function sendChange(adapter: Adapter, id: string, change: WorkbookLibraryA
   return result.state === 'uncertain' ? adapter.settleLibrary(id) : result;
 }
 
-export function writeLibrary(adapter: Adapter, id: string, change: WorkbookLibraryAction['change']): Promise<LibraryChangeResult> {
+export const changesUnavailable = { state: 'refused', message: 'Changes are unavailable. Try again when the library is ready.' } as const;
+
+export function writeLibrary(adapter: Adapter, id: string, change: WorkbookLibraryAction['change'], canEdit: () => boolean): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter);
-  const turn = settleEarlier(adapter, id).then(earlier => earlier?.state === 'uncertain' ? earlier : sendChange(adapter, id, change));
+  const turn = settleEarlier(adapter, id)
+    .then(earlier => earlier?.state === 'uncertain' ? earlier : canEdit() ? sendChange(adapter, id, change) : changesUnavailable);
   writes.library.set(id, turn);
   return turn;
 }
@@ -103,11 +152,11 @@ function showTags(writes: Writes, id: string, tags?: readonly string[]): void {
   for (const listener of writes.listeners) listener();
 }
 
-export async function writeTags(adapter: Adapter, id: string, tags: readonly string[]): Promise<LibraryChangeResult | undefined> {
+export async function writeTags(adapter: Adapter, id: string, { tags, canEdit }: { tags: readonly string[]; canEdit: () => boolean }): Promise<LibraryChangeResult | undefined> {
   const writes = writesOf(adapter);
   showTags(writes, id, tags);
   try {
-    const result = await writeLibrary(adapter, id, { kind: 'set-tags', tags: [...tags] });
+    const result = await writeLibrary(adapter, id, { kind: 'set-tags', tags: [...tags] }, canEdit);
     return writes.tags.get(id) === tags ? result : undefined;
   } finally {
     if (writes.tags.get(id) === tags) showTags(writes, id);

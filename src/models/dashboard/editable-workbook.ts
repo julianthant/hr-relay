@@ -123,12 +123,57 @@ export const WorkbookImportRequestSchema = z.strictObject({ workbook: EditableWo
 export const WorkbookImportResultSchema = z.strictObject({ workbook: SavedWorkbookWireSchema });
 export const WorkbookSaveRequestSchema = z.strictObject({ expectedVersion: z.number().int().positive(), workbook: EditableWorkbookWireSchema });
 export const WorkbookCopyMappingRequestSchema = z.strictObject({ expectedVersion: z.number().int().positive(), worksheetId: WorkbookIdSchema });
+const RecordedIntakeResultSchema = z.strictObject({
+  state: z.literal("recorded"), request: IntakeCommandRequestSchema, result: CommandResultSchema,
+  appliedVersion: z.number().int().positive().nullable(), noOpVersion: z.number().int().positive().optional(),
+});
+
+function explicitIntakeComparison(request: z.infer<typeof IntakeCommandRequestSchema>): boolean {
+  return request.type === "inspect-intake" && request.payload.comparisonManifestId !== undefined;
+}
+
+function intakeConflictVersionHolds(request: z.infer<typeof IntakeCommandRequestSchema>, currentVersion: number): boolean {
+  return currentVersion > 0 && currentVersion !== request.target.expectedVersion
+    && (request.type === "enqueue-intake-manifest" || explicitIntakeComparison(request));
+}
+
+function intakeResultTargetsHold({ request, result }: z.infer<typeof RecordedIntakeResultSchema>): boolean {
+  if (result.state !== "applied" && result.state !== "already-applied") return true;
+  const { affectedTargets } = result;
+  const hasRequestedIntake = affectedTargets.some(target =>
+    target.family === "intake" && target.intakeSessionId === request.target.intakeSessionId);
+  if (!hasRequestedIntake) return false;
+  if (request.type !== "enqueue-intake-manifest") return affectedTargets.length === 1;
+  const runIds = new Set(affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []));
+  return runIds.size > 0 && affectedTargets.length === runIds.size + 1;
+}
+
+function refusalVersionHolds({ request, result, appliedVersion, noOpVersion }: z.infer<typeof RecordedIntakeResultSchema>): boolean {
+  return appliedVersion === null && noOpVersion === undefined
+    && (result.state !== "conflict" || intakeConflictVersionHolds(request, result.currentVersion));
+}
+
+function intakeResultVersionHolds(record: z.infer<typeof RecordedIntakeResultSchema>): boolean {
+  const { request, result, appliedVersion, noOpVersion } = record;
+  if (result.state !== "applied" && result.state !== "already-applied") return refusalVersionHolds(record);
+  const comparison = explicitIntakeComparison(request);
+  if (request.type === "enqueue-intake-manifest" || comparison && appliedVersion !== null) {
+    return noOpVersion === undefined && appliedVersion === request.target.expectedVersion + 1;
+  }
+  if (request.type === "validate-intake") return noOpVersion === undefined && appliedVersion !== null;
+  return noOpVersion === undefined || appliedVersion === null && result.affectedTargets.length === 1
+    && (!comparison || noOpVersion === request.target.expectedVersion);
+}
 export const IntakeCommandResultWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unavailable") }),
-  z.strictObject({ state: z.literal("recorded"), request: IntakeCommandRequestSchema, result: CommandResultSchema }).superRefine((record, context) => {
+  RecordedIntakeResultSchema.superRefine((record, context) => {
+    if (!intakeResultVersionHolds(record)) {
+      context.addIssue({ code: "custom", path: ["appliedVersion"], message: "intake command result version mismatch" });
+    }
     if (record.request.commandId !== record.result.commandId || record.request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID
-      || record.result.state === "pending"
-      || ((record.result.state === "applied" || record.result.state === "already-applied") && (record.result.affectedTargets.filter(target => target.family === "intake").length !== 1 || record.result.affectedTargets.some(target => target.family === "intake" && target.intakeSessionId !== record.request.target.intakeSessionId)))) context.addIssue({ code: "custom", message: "intake command result identity mismatch" });
+      || record.result.state === "pending" || !intakeResultTargetsHold(record)) {
+      context.addIssue({ code: "custom", message: "intake command result identity mismatch" });
+    }
   }),
 ]);
 export type IntakeCommandResultWire = z.infer<typeof IntakeCommandResultWireSchema>;
