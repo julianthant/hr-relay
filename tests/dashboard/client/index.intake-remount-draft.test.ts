@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { formatTime } from "../../../src/dashboard/lib/date-format.js";
+import { IntakeSessionWireSchema } from "../../../src/models/intake/wire.js";
 import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { FIXTURE_INTAKE_MANIFEST, FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { flush, mountIntakeWorkspace, unmountIntakeWorkspace } from "../../support/helpers/dashboard/intake-workspace.js";
@@ -109,7 +110,7 @@ function setComparisonDraft(input: HTMLInputElement, manifestId: string): void {
 
 it("keeps editing and preparation locked below a recovered conflict version after reopening Intake", async () => {
   const current = FIXTURE_INTAKE_VALIDATED;
-  const before = { ...current, expectedVersion: 2 };
+  const before = IntakeSessionWireSchema.parse({ ...current, expectedVersion: 2 });
   const comparisonManifestId = FIXTURE_INTAKE_MANIFEST.intakeManifestId;
   assert.ok(comparisonManifestId);
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;

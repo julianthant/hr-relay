@@ -378,7 +378,8 @@ it.each([[true, false], [false, false], [true, true], [false, true]] as const)("
   await h.render();
   assert.equal(h.button("Validate").disabled, true);
   assert.equal(status(), "Could not read the latest session.");
-  const fresh = { ...(higher ? contradictory : checked), expectedVersion: checked.expectedVersion + Number(higher), rowCount: checked.rowCount + 2 };
+  const fresh = IntakeSessionWireSchema.parse({ ...(higher ? contradictory : checked),
+    expectedVersion: checked.expectedVersion + Number(higher), rowCount: checked.rowCount + 2 });
   serveReload(fresh);
   await flush(() => h.button("Retry reading the session").click());
   assert.equal(h.button("Validate").disabled, false);
