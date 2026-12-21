@@ -172,12 +172,12 @@ function refreshingRefusal({ settled, browseRequest }: ActivityBrowseState): Act
   if (!sameBrowseScope(previous, browseRequest) || previous.browse !== browseRequest.browse) return undefined;
   return settled.result;
 }
-function browseData(view: ActivityBrowseState, state: ReturnType<typeof useBrowseView>, history: Completed | undefined): ActivityDrilldownData | undefined {
+function browseData(view: ActivityBrowseState, state: ReturnType<typeof useBrowseView>, history: Completed | undefined, populationFailed: boolean): ActivityDrilldownData | undefined {
   if (history !== undefined) return history.browse;
   if (state.invalidBrowse) return { state: "unavailable", reason: ERROR_CATALOG.ACTIVITY_POPULATION_BROWSE_INVALID.text };
   if (state.failed) return view.cachedBrowse.value ?? view.settled?.result;
-  if (state.pending && !state.current && !state.retain) return refreshingRefusal(view);
-  return state.current || state.retain ? view.settled?.result : undefined;
+  if (state.current || state.retain) return view.settled?.result;
+  return state.pending || (populationFailed && view.settled?.request.selection === view.browseRequest.selection) ? refreshingRefusal(view) : undefined;
 }
 function activityNotice(range: ActivityRange, view: ActivityBrowseState, state: ReturnType<typeof useBrowseView>, history: Completed | undefined): string {
   if (range.base.state === "failed") return activityFailureText(range.base.error);
@@ -194,7 +194,7 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
   const exportCsv = useActivityExport(activityRange, state.blocked);
   const displayed = history?.selection ?? activityRange.selection ?? activityRange.held;
   const projected = useMemo(() => displayed === undefined ? undefined : projectActivityPopulation(displayed), [displayed]);
-  return { data: activityData(activityRange, projected), browse: browseData(view, state, history), pending: state.pending,
+  return { data: activityData(activityRange, projected), browse: browseData(view, state, history, activityRange.base.state === "failed"), pending: state.pending,
     reading: enabled && client !== undefined && activityRange.base.state === "loading", exportReady: !state.blocked,
     notice: activityNotice(activityRange, view, state, history), exportCsv, owner: activityRange.resource };
 }

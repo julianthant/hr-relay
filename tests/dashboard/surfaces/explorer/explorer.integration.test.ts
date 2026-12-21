@@ -215,31 +215,31 @@ it.each(["success", "repeated refusal", "moved focus", "retry during refresh"] a
   retry.focus();
   await act(async () => dropKeptResults(resetting));
   assert.equal(reads.length, 0);
-  assert.equal(document.activeElement, retry);
-  assert.equal(host.querySelector('[role="alert"]'), alert);
+  assert.equal(document.activeElement === retry, true);
+  assert.equal(host.querySelector('[role="alert"]') === alert, true);
   if (outcome === "retry during refresh") {
     await click(retry);
     assert.equal(retry.isConnected, false);
     assert.ok(host.querySelector('[aria-label="Loading workflow definition"]'));
-    assert.equal(document.activeElement, definition);
+    assert.equal(document.activeElement === definition, true);
     await act(async () => refreshed.reject(new Error("synthetic joined refusal")));
     assert.equal(host.querySelectorAll('[role="alert"]').length, 1);
     const returned = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
     assert.ok(returned);
-    assert.equal(document.activeElement, returned);
+    assert.equal(document.activeElement === returned, true);
     assert.equal(workflowExplorer.mock.calls.length, 2);
     return;
   }
   if (outcome === "repeated refusal") {
     await act(async () => refreshed.reject(new Error("synthetic reset failure")));
-    assert.equal(document.activeElement, retry);
-    assert.equal(host.querySelector('[role="alert"]'), alert);
+    assert.equal(document.activeElement === retry, true);
+    assert.equal(host.querySelector('[role="alert"]') === alert, true);
   } else {
     if (outcome === "moved focus") picker.focus();
     await act(async () => refreshed.resolve(FIXTURE_EXPLORER_WIRE));
     assert.ok(host.querySelector("#run-options"));
     assert.equal(retry.isConnected, false);
-    assert.equal(document.activeElement, outcome === "success" ? definition : picker);
+    assert.equal(document.activeElement === (outcome === "success" ? definition : picker), true);
   }
 });
 
@@ -258,15 +258,15 @@ it.each(["success", "failure"] as const)("keeps Explorer run options and their c
   option.focus();
   await act(async () => dropKeptResults(resetting));
   assert.equal(reads.length, 0);
-  assert.equal(host.querySelector(selector), option);
+  assert.equal(host.querySelector(selector) === option, true);
   assert.equal(option.getAttribute("data-value"), choice);
-  assert.equal(document.activeElement, option);
+  assert.equal(document.activeElement === option, true);
   await act(async () => {
     if (outcome === "failure") refresh.reject(new Error("synthetic definition refresh failure"));
     else refresh.resolve(FIXTURE_EXPLORER_WIRE);
   });
-  assert.equal(host.querySelector(selector), option);
+  assert.equal(host.querySelector(selector) === option, true);
   assert.equal(option.getAttribute("data-value"), choice);
-  assert.equal(document.activeElement, option);
+  assert.equal(document.activeElement === option, true);
   if (outcome === "failure") assert.match(host.textContent ?? "", /Workflow definition unavailable/);
 });

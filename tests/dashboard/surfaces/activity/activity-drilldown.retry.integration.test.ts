@@ -21,6 +21,7 @@ const runs = { metric: "completed", page: 0 } as const;
 const logsSelector = 'section[aria-label="Selected run logs"]';
 const loadingSelector = '[aria-label="Loading Analytics runs"][aria-busy="true"]';
 const headingSelector = '[aria-label="Analytics runs"] > h2';
+const resultsSelector = 'section[aria-label="Analytics results"]';
 const served = { fixture: "served" } as const;
 
 beforeEach(() => {
@@ -47,51 +48,73 @@ function mountReport(client: ActivityClient, selected: Population, initial: View
   };
 }
 
-it.each(["success", "repeated refusal", "moved focus", "temporary toolbar", "retry during refresh"] as const)("keeps Analytics population Retry mounted during an isolated reset: %s", async outcome => {
+it.each([
+  "success", "repeated refusal", "moved focus", "temporary toolbar", "surviving toolbar", "retry during refresh",
+] as const)("keeps Analytics population Retry mounted during an isolated reset: %s", async outcome => {
   const selected = selection([{ status: "done" }]);
   const client = clientOf(selected);
   const reply = Promise.withResolvers<Population>();
   const population = vi.mocked(client.activityPopulation);
+  const read = vi.mocked(client.readActivityPopulation);
+  const browse = Promise.withResolvers<BrowseReply>();
+  if (outcome === "temporary toolbar") read.mockReturnValueOnce(browse.promise);
   population.mockRejectedValueOnce(new Error("synthetic initial refusal")).mockReturnValueOnce(reply.promise);
-  const { host, render, dispose } = mountReport(client, selected);
+  const { host, render, dispose } = mountReport(client, selected, outcome === "surviving toolbar" ? null : runs);
   const outside = document.body.appendChild(document.createElement("button"));
   try {
     await render();
     const retry = button(host, "Retry");
     const alert = host.querySelector('[role="alert"]');
-    const results = host.querySelector('[aria-label="Analytics results"]');
+    const results = host.querySelector(resultsSelector);
     assert.ok(alert && results);
     retry.focus();
     await act(async () => dropKeptResults(client));
     assert.equal(population.mock.calls.length, 2);
-    assert.equal(vi.mocked(client.readActivityPopulation).mock.calls.length, 0);
-    assert.equal(document.activeElement, retry);
-    assert.equal(host.querySelector('[role="alert"]'), alert);
+    assert.equal(read.mock.calls.length, 0);
+    assert.equal(document.activeElement === retry, true);
+    assert.equal(host.querySelector('[role="alert"]') === alert, true);
     if (outcome === "repeated refusal") {
       await act(async () => reply.reject(new Error("synthetic reset refusal")));
-      assert.equal(button(host, "Retry"), retry);
-      assert.equal(document.activeElement, retry);
+      assert.equal(button(host, "Retry") === retry, true);
+      assert.equal(document.activeElement === retry, true);
       return;
     }
     if (outcome === "retry during refresh") {
       await act(async () => retry.click());
       assert.equal(retry.isConnected, false);
       assert.equal(results.getAttribute("aria-busy"), "true");
-      assert.equal(document.activeElement, results);
+      assert.equal(document.activeElement === results, true);
       await act(async () => reply.reject(new Error("synthetic joined refusal")));
-      assert.equal(document.activeElement, button(host, "Retry"));
+      assert.equal(document.activeElement === button(host, "Retry"), true);
       assert.equal(population.mock.calls.length, 2);
       return;
     }
     const period = host.querySelector<HTMLElement>('[aria-label="Previous period"]');
     assert.ok(period);
     if (outcome === "moved focus") outside.focus();
-    if (outcome === "temporary toolbar") period.focus();
+    if (outcome === "temporary toolbar" || outcome === "surviving toolbar") {
+      period.focus();
+      assert.equal(document.activeElement === period, true);
+    }
     await act(async () => reply.resolve(selected));
     assert.equal(retry.isConnected, false);
+    if (outcome === "surviving toolbar") {
+      assert.equal(host.querySelector('[aria-label="Previous period"]') === period, true);
+      assert.equal(document.activeElement === period, true);
+      assert.ok(host.querySelector('[aria-label="Runs"]'));
+      return;
+    }
+    assert.equal(period.isConnected, false);
+    assert.equal(document.activeElement === (outcome === "moved focus" ? outside : results), true);
+    assert.ok(results.matches('section[tabindex="-1"].ds-focus'));
+    if (outcome === "temporary toolbar") {
+      assert.ok(host.querySelector(loadingSelector));
+      const breadcrumb = button(host, "Analytics");
+      breadcrumb.focus();
+      await act(async () => browse.resolve({ selection: selected, browse: browseResult(selected, runs) }));
+      assert.equal(document.activeElement === breadcrumb, true);
+    }
     assert.ok(host.querySelector('input[aria-label="Search runs"]'));
-    const expected = outcome === "success" ? results : outcome === "moved focus" ? outside : document.body;
-    assert.equal(document.activeElement, expected);
   } finally {
     outside.remove();
     await dispose();
@@ -118,13 +141,13 @@ async function beginPassiveRefresh(client: ActivityClient, host: HTMLElement) {
   await act(async () => changeRunData(client, refreshed.report.from));
   assert.equal(population.mock.calls.length, 2);
   assert.equal(read.mock.calls.length, 1);
-  assert.equal(document.activeElement, retry);
-  assert.equal(button(host, "Retry"), retry);
+  assert.equal(document.activeElement === retry, true);
+  assert.equal(button(host, "Retry") === retry, true);
   await act(async () => populationReply.resolve(refreshed));
   assert.deepEqual(read.mock.calls[1]?.slice(0, 2), [refreshed, runs]);
-  assert.equal(document.activeElement, retry);
-  assert.equal(button(host, "Retry"), retry);
-  assert.equal(host.querySelector(loadingSelector), null);
+  assert.equal(document.activeElement === retry, true);
+  assert.equal(button(host, "Retry") === retry, true);
+  assert.equal(host.querySelector(loadingSelector) === null, true);
   return { retry, browseReply, refreshed };
 }
 
@@ -138,8 +161,8 @@ it.each(["success", "repeated refusal", "breadcrumb focus"] as const)("keeps foc
     const { retry, browseReply, refreshed } = await beginPassiveRefresh(client, host);
     if (outcome === "repeated refusal") {
       await act(async () => browseReply.reject(new Error("updated browse refusal")));
-      assert.equal(button(host, "Retry"), retry);
-      assert.equal(document.activeElement, retry);
+      assert.equal(button(host, "Retry") === retry, true);
+      assert.equal(document.activeElement === retry, true);
       return;
     }
     const breadcrumb = button(host, "Analytics");
@@ -147,7 +170,46 @@ it.each(["success", "repeated refusal", "breadcrumb focus"] as const)("keeps foc
     await act(async () => browseReply.resolve({ selection: refreshed, browse: browseResult(refreshed, runs) }));
     assert.match(host.querySelector("table")?.textContent ?? "", /Updated result/);
     assert.equal(retry.isConnected, false);
-    assert.equal(document.activeElement, outcome === "success" ? host.querySelector(headingSelector) : breadcrumb);
+    assert.equal(document.activeElement === (outcome === "success" ? host.querySelector(headingSelector) : breadcrumb), true);
+  } finally { await dispose(); }
+});
+
+it("keeps the focused Runs refusal through a population failure until the authoritative browse succeeds", async () => {
+  const selected = selection([{ status: "done" }]);
+  const next = selection([{ status: "done", title: "Recovered result" }]);
+  const refreshed = { ...next, snapshot: { ...next.snapshot, token: "ap1.recovered.signature" } };
+  const client = clientOf(selected);
+  const population = vi.mocked(client.activityPopulation);
+  const read = vi.mocked(client.readActivityPopulation);
+  const failed = Promise.withResolvers<Population>();
+  const recovered = Promise.withResolvers<BrowseReply>();
+  population.mockResolvedValueOnce(selected).mockReturnValueOnce(failed.promise).mockResolvedValueOnce(refreshed);
+  read.mockRejectedValueOnce(new Error("initial browse refusal")).mockReturnValueOnce(recovered.promise);
+  const { host, render, dispose } = mountReport(client, selected);
+  try {
+    await render();
+    const retry = button(host, "Retry");
+    const refusal = retry.closest('[role="alert"]');
+    assert.ok(refusal);
+    retry.focus();
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.equal(population.mock.calls.length, 2);
+    assert.equal(document.activeElement === retry, true);
+    await act(async () => failed.reject(new Error("passive population refusal")));
+    assert.equal(read.mock.calls.length, 1);
+    assert.equal(button(host, "Retry") === retry, true);
+    assert.equal(retry.closest('[role="alert"]') === refusal, true);
+    assert.equal(document.activeElement === retry, true);
+    assert.equal(host.querySelector('input[aria-label="Search runs"]') === null, true);
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.equal(population.mock.calls.length, 3);
+    assert.equal(read.mock.calls.length, 2);
+    assert.deepEqual(read.mock.calls[1]?.slice(0, 2), [refreshed, runs]);
+    assert.equal(document.activeElement === retry, true);
+    await act(async () => recovered.resolve({ selection: refreshed, browse: browseResult(refreshed, runs) }));
+    assert.equal(retry.isConnected, false);
+    assert.equal(document.activeElement === host.querySelector(headingSelector), true);
+    assert.match(host.querySelector("table")?.textContent ?? "", /Recovered result/);
   } finally { await dispose(); }
 });
 
@@ -161,7 +223,7 @@ it.each(["repeat refusal", "navigate away"] as const)("keyboard Retry joins the 
     await render();
     const { retry, browseReply, refreshed } = await beginPassiveRefresh(client, host);
     await act(async () => { retry.click(); retry.click(); });
-    assert.equal(document.activeElement, host.querySelector(headingSelector));
+    assert.equal(document.activeElement === host.querySelector(headingSelector), true);
     assert.equal(retry.isConnected, false);
     assert.ok(host.querySelector(loadingSelector));
     assert.equal(vi.mocked(client.activityPopulation).mock.calls.length, 2);
@@ -174,10 +236,10 @@ it.each(["repeat refusal", "navigate away"] as const)("keyboard Retry joins the 
       if (outcome === "repeat refusal") browseReply.reject(new Error("repeated browse refusal"));
       else browseReply.resolve({ selection: refreshed, browse: browseResult(refreshed, runs) });
     });
-    if (outcome === "repeat refusal") assert.equal(document.activeElement, button(host, "Retry"));
+    if (outcome === "repeat refusal") assert.equal(document.activeElement === button(host, "Retry"), true);
     else {
-      assert.equal(document.activeElement, outside);
-      assert.equal(host.querySelector('[aria-label="Analytics runs"]'), null);
+      assert.equal(document.activeElement === outside, true);
+      assert.equal(host.querySelector('[aria-label="Analytics runs"]') === null, true);
       assert.ok(host.querySelector('[aria-label="Runs"]'));
     }
   } finally { await dispose(); outside.remove(); }
@@ -229,27 +291,27 @@ it.each([
     await act(async () => dropKeptResults(client));
     assert.equal(vi.mocked(client.activityPopulation).mock.calls.length, 2);
     assert.equal(vi.mocked(client.readActivityPopulation).mock.calls.length, 1);
-    assert.equal(host.querySelector(selector), search);
-    assert.equal(document.activeElement, search);
-    assert.equal(host.querySelector(loadingSelector), null);
+    assert.equal(host.querySelector(selector) === search, true);
+    assert.equal(document.activeElement === search, true);
+    assert.equal(host.querySelector(loadingSelector) === null, true);
     const row = host.querySelector<HTMLAnchorElement>('a[aria-label^="Open logs for"]');
     assert.equal(search.value, "Person");
     if (surface === "Runs") {
       assert.ok(row);
       assert.equal(row.getAttribute("aria-disabled"), "true");
       await act(async () => row.click());
-      assert.equal(host.querySelector(logsSelector), null);
+      assert.equal(host.querySelector(logsSelector) === null, true);
     }
     await act(async () => population.resolve(refreshed));
     assert.deepEqual(vi.mocked(client.readActivityPopulation).mock.calls[1]?.slice(0, 2), [refreshed, browse]);
-    assert.equal(host.querySelector(selector), search);
-    assert.equal(document.activeElement, search);
+    assert.equal(host.querySelector(selector) === search, true);
+    assert.equal(document.activeElement === search, true);
     await act(async () => {
       if (outcome === "failure") read.reject(new Error("synthetic refreshed browse refusal"));
       else read.resolve({ selection: refreshed, browse: browseResult(refreshed, browse) });
     });
-    assert.equal(host.querySelector(selector), search);
-    assert.equal(document.activeElement, search);
+    assert.equal(host.querySelector(selector) === search, true);
+    assert.equal(document.activeElement === search, true);
     assert.equal(search.value, "Person");
     if (row) assert.equal(row.getAttribute("aria-disabled"), outcome === "failure" ? "true" : null);
   } finally { await dispose(); }
@@ -284,6 +346,7 @@ async function assertPaintedRecoveryRings(heading: string, logs: string) {
   const stylesheet = await buildRecoveryStylesheet();
   const origin = "http://report-retry.test";
   const states = [
+    { path: "/results", markup: heading, selector: resultsSelector },
     { path: "/runs", markup: heading, selector: headingSelector },
     { path: "/logs", markup: logs, selector: logsSelector },
   ];
@@ -333,12 +396,12 @@ it("paints the keyboard ring on the Runs heading and on the exact served Logs re
     await act(async () => { retry.focus(); retry.click(); });
     const heading = host.querySelector(headingSelector);
     assert.ok(heading);
-    assert.equal(document.activeElement, heading);
+    assert.equal(document.activeElement === heading, true);
     const headingMarkup = host.innerHTML;
     await act(async () => reply.resolve({ selection: selected, browse: browseResult(selected, browse) }));
     const logs = host.querySelector(logsSelector);
     assert.ok(logs);
-    assert.equal(document.activeElement, logs);
+    assert.equal(document.activeElement === logs, true);
     assert.equal(logs.querySelector("h2")?.textContent, run.title);
     assert.deepEqual(vi.mocked(client.runDetail).mock.calls.map(([id]) => id), [run.runId]);
     await assertPaintedRecoveryRings(headingMarkup, host.innerHTML);

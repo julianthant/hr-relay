@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { formatDuration } from "../../lib/date-format.js";
+import { useReportRetryFocus } from "../shared/report-retry-focus-model.js";
 import type { ActivityVolume } from "../../../models/dashboard/activity.js";
 import type { ActivityDateRange } from "./activity-model.js";
 import type { AnalyticsData } from "./analytics-model.js";
@@ -47,6 +48,31 @@ export type ActivityViewState =
   | { readonly state: "loaded"; readonly report: ActivitySummary }
   | { readonly state: "loading" }
   | { readonly state: "unavailable"; readonly reason: string };
+
+export function useActivityPopulationFocus(scope: string, { loaded, showRuns, owner, reading, onRetry }: {
+  loaded: boolean; showRuns: boolean; owner?: object; reading: boolean; onRetry?: () => void;
+}) {
+  const focus = useReportRetryFocus(scope, loaded, onRetry, { owner, reading });
+  const { identity, region } = focus;
+  const removed = useRef<{ identity: typeof identity; toolbar: HTMLDivElement; active: Element }>(undefined);
+  const menu = useRef<HTMLDivElement>(null);
+  const row = useCallback((toolbar: HTMLDivElement | null) => {
+    if (!toolbar) return;
+    return () => {
+      const active = document.activeElement;
+      if (active && (toolbar.contains(active) || menu.current?.contains(active))) {
+        removed.current = { identity, toolbar, active };
+      }
+    };
+  }, [identity]);
+  useLayoutEffect(() => {
+    const loss = removed.current;
+    removed.current = undefined;
+    if (showRuns && loss?.identity === identity && !loss.toolbar.isConnected && !loss.active.isConnected
+      && document.activeElement === document.body) region.current?.focus({ preventScroll: true });
+  });
+  return { focus, toolbarFocus: { row, menu } };
+}
 
 export const activityDuration = (seconds: number | null): string => seconds === null ? "Unavailable" : formatDuration(seconds);
 
