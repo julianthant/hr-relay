@@ -11,7 +11,9 @@ type ReviewCardFlags = Readonly<{ readOnly: boolean; settled?: boolean; disabled
 type EditField = (key: string, value: string) => void;
 
 const booleanText = (item: ReviewField) => item.value === "true" ? "Yes" : item.value === "false" ? "No" : item.value || "—";
-const readOnlyText = (item: ReviewField) => item.kind === "contact-address-mode" ? (item.value === "explicit" ? "Separate contact address" : item.value === "same-as-employee" ? "Use employee address" : "Unverified") : item.kind === "boolean" ? booleanText(item) : (item.kind === "date" ? displayExtractedDate(item.value) : item.value) || "—";
+const readOnlyText = (item: ReviewField) => item.kind === "contact-address-mode"
+  ? (item.value === "explicit" ? "Separate contact address" : item.value === "same-as-employee" ? "Use employee address" : "Unverified")
+  : item.kind === "boolean" ? booleanText(item) : (item.kind === "date" ? displayExtractedDate(item.value) : item.value) || "—";
 
 function renderControl(item: ReviewField, record: ReviewRecordView, disabled: boolean | undefined, onEdit: EditField) {
   const { multiline } = reviewFieldPresentation(item);

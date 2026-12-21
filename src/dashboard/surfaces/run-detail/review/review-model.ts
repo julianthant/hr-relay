@@ -79,7 +79,9 @@ function recordView(review: OcrReview, record: RevisionRecord, fields: readonly 
   const unconfirmed = record.assertedEid === null ? hold === undefined ? "Not confirmed" : IDENTITY_HOLD_LABELS[hold.reason] : undefined;
   const contactBlocker = review.revision.seed.review.formType === "emergency-contact" ? contactApprovalBlocker(record) : undefined;
   return { id: record.recordId, page: sourcePages[0],
-    ...(unconfirmed === undefined ? {} : { unconfirmed }), blockers: [...(unconfirmed === undefined ? [] : [unconfirmed]), ...record.fields.blockingPaths.map(path => `${label(path)} needs review`), ...(contactBlocker === undefined ? [] : [contactBlocker])],
+    ...(unconfirmed === undefined ? {} : { unconfirmed }), blockers: [...(unconfirmed === undefined ? [] : [unconfirmed]),
+      ...record.fields.blockingPaths.map(path => `${label(path)} needs review`),
+      ...(contactBlocker === undefined ? [] : [contactBlocker])],
     ...(record.provenance === undefined ? {} : { manualEntry: true, sourcePageCount: review.revision.seed.review.accounting.manifest.pages.length }),
     fields, warnings: recordWarnings(record, label) };
 }
@@ -124,7 +126,8 @@ export function ocrReviewCards(page: ReviewPage, sourcePageUrl: (runId: string, 
     if (record.provenance === undefined && original === undefined) throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
     const eidPath = eidPathOf(form);
     return { record: model, pages: sourcePagesOf(review, record, sourcePages, url), disposition: disposition(review, record),
-      original: source === undefined || original === undefined ? undefined : { ...model, fields: fields.filter(field => !contactAddressPath(field.key)).map(field => originalField(field, source, original, eidPath)) },
+      original: source === undefined || original === undefined ? undefined : { ...model,
+        fields: fields.filter(field => !contactAddressPath(field.key)).map(field => originalField(field, source, original, eidPath)) },
       name: ocrRecordName(record.fields) ?? (record.provenance === undefined ? `Page ${sourcePages[0]}` : "Unnamed record") };
   });
 }

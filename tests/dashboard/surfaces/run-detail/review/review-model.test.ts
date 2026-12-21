@@ -9,7 +9,8 @@ import { OcrOperatorPagesSchema } from "../../../../../src/models/ocr/review-rec
 import { EidSchema } from "../../../../../src/rules/identity/ids.js";
 
 it("re-admits operator corrections without changing other answers or original source evidence", () => {
-  const page = ocrReviewPageFixture(); assert.ok(page.ocr);
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
   const before = structuredClone(page), record = page.ocr.revision.records[0];
   const corrected = correctedOcrRecord(page, record.recordId, { "contact.name": "Edited Contact", "employee.employeeId": "10800000" });
   assert.equal(corrected.assertedEid, "10800000");
@@ -28,7 +29,8 @@ it("re-admits operator corrections without changing other answers or original so
 });
 
 it("keeps source identity stable across revisions and maps drafts without changing persisted fields", () => {
-  const page = ocrReviewPageFixture(); assert.ok(page.ocr);
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
   const record = page.ocr.revision.records[0];
   const url = (runId: string, revision: number, sourcePage: number) => `/runs/${runId}/pages/${sourcePage}?revision=${revision}`;
   const original = ocrReviewCards(page, url);
@@ -50,7 +52,8 @@ it("keeps source identity stable across revisions and maps drafts without changi
 });
 
 it("projects operator-added provenance and original page choices without inventing an extracted original", () => {
-  const page = ocrReviewPageFixture(); assert.ok(page.ocr);
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
   const previous = page.ocr.revision, commandId = "00000000-0000-4000-8000-000000000905";
   const pages = OcrOperatorPagesSchema.parse([{ pageKind: "emergency-contact", sourcePage: 1 }]);
   const manual = { recordId: operatorOcrRecordId(previous.seed, commandId), assertedEid: null, discarded: true,
@@ -72,7 +75,8 @@ it("projects operator-added provenance and original page choices without inventi
 });
 
 it("names why an unasserted record's identity is not confirmed and lists it as a blocker", () => {
-  const page = ocrReviewPageFixture(); assert.ok(page.ocr);
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
   const cards = ocrReviewCards(page, (_id, _revision, source) => `/source/${source}`);
   const [first] = cards; assert.ok(first);
   assert.equal(first.record.unconfirmed, "Not looked up");
@@ -85,7 +89,8 @@ it("names why an unasserted record's identity is not confirmed and lists it as a
 });
 
 it.each(["explicit", "same-as-employee"] as const)("keeps the reviewed %s address on a phone-only correction and reopen", kind => {
-  const page = ocrReviewPageFixture(); assert.ok(page.ocr);
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
   const record = page.ocr.revision.records[0];
   const corrected = correctedOcrRecord(page, record.recordId, { "employee.employeeId": "10800000",
     "contactAddress.kind": kind, "contactAddress.fields.address1": "1 Example Street",
@@ -104,7 +109,8 @@ it.each(["explicit", "same-as-employee"] as const)("keeps the reviewed %s addres
 });
 
 it("refuses old and contradictory address evidence until a new consistent explicit choice lands", () => {
-  const page = ocrReviewPageFixture(); assert.ok(page.ocr);
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
   const [record, other] = page.ocr.revision.records;
   other.discarded = true;
   Object.assign(record, correctedOcrRecord(page, record.recordId, { "employee.employeeId": "10800000",

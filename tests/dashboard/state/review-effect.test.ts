@@ -7,14 +7,16 @@ import { parseCommand } from "../../../src/rules/commands/parse-command.js";
 import { ocrReviewPageFixture } from "../../support/fixtures/dashboard/ocr-review.js";
 
 it.each(["exact", "missing", "kind", "address2", "country"] as const)("checks a correction's %s address readback", async variant => {
-  const page = ocrReviewPageFixture(); assert.ok(page.ocr);
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
   const record = page.ocr.revision.records[0];
   const payload = correctedOcrRecord(page, record.recordId, { "contactAddress.kind": "explicit",
     "contactAddress.fields.address2": "Unit 2", "contactAddress.fields.country": "Canada" });
   const request = parseCommand({ commandId: "00000000-0000-4000-8000-000000000701", requestedAt: "2026-12-07T05:45:21.400Z",
     requestedBy: "local-operator", source: "dashboard", family: "ocr-review", type: "correct-ocr-record",
     target: { runId: page.runId, expectedRevision: 1 }, payload });
-  const address = payload.contactAddress; assert.ok(address);
+  const address = payload.contactAddress;
+  assert.ok(address);
   Object.assign(record, payload);
   if (variant === "missing") delete record.contactAddress;
   else if (variant === "kind") record.contactAddress = { ...address, kind: "same-as-employee" };
