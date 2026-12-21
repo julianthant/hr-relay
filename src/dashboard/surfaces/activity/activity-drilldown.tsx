@@ -1,6 +1,6 @@
 import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
-import { useLayoutEffect, type MouseEventHandler, type Ref, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, type MouseEventHandler, type Ref, type ReactNode } from 'react';
 import { ArrowDownUp } from 'lucide-react';
 import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table } from '../../ds/ui.js';
 import { dsFocus, dsIcon } from '../../ds/theme/tokens.js';
@@ -85,16 +85,27 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
   </>;
 }
 
-function DrilldownBody({ result, onRetry, retryAction, logs, ...list }: Omit<RunsTableProps, 'result'> & Readonly<{
+function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: Omit<RunsTableProps, 'result'> & Readonly<{
   result: ActivityDrilldownData; onRetry?: MouseEventHandler<HTMLButtonElement>; retryAction: Ref<HTMLButtonElement>; logs: Ref<HTMLElement>
 }>) {
+  const header = useMemo(() => ({ exportsBlocked: locked }), [locked]);
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
   if (result.state === 'unavailable') return <FailureNotice sentence={result.reason} action={action} />;
   const { run } = result;
   if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice sentence="Run details are unavailable for this report." action={action} />;
-  if (run?.steps !== undefined && run.timeline !== undefined) return <div className="mt-3 flex h-[calc(var(--ds-space-base)*72)] min-w-0 flex-col"><LogPanel key={run.id} title={run.subject}
-    steps={run.steps} timeline={run.timeline} regionRef={logs} header={{ exportsBlocked: list.locked }} /></div>;
-  return <RunsList result={result} {...list} />;
+  if (run?.steps !== undefined && run.timeline !== undefined) {
+    return <div className="mt-3 flex h-[calc(var(--ds-space-base)*72)] min-w-0 flex-col">
+      <LogPanel
+        key={run.id}
+        title={run.subject}
+        steps={run.steps}
+        timeline={run.timeline}
+        regionRef={logs}
+        header={header}
+      />
+    </div>;
+  }
+  return <RunsList result={result} locked={locked} {...list} />;
 }
 
 function renderRefreshRefusal(reason: string | undefined, onRetry: MouseEventHandler<HTMLButtonElement> | undefined, retryAction: Ref<HTMLButtonElement>) {
