@@ -1,6 +1,6 @@
 import { taskId, TaskIdSchema } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
-import { InquiryTargetSchema, InquiryProofSchema, inquiryProofExample, inquiryErrors, inquiryScenarios, type InquiryProof, type InquiryTarget } from "./inquiry.js";
+import { InquiryTargetSchema, InquiryProofSchema, inquiryProofExample, inquiryErrors, inquiryScenarios, sameInquiry, type InquiryProof, type InquiryTarget } from "./inquiry.js";
 
 export const SubmitInquiry = defineTaskContract({
   id: taskId("servicenow/submit-inquiry"), title: "Submit the HR inquiry", effect: "commit",
@@ -9,6 +9,7 @@ export const SubmitInquiry = defineTaskContract({
   writeSafety: {
     completion: { kind: "receipt", proofSchema: InquiryProofSchema, proofFromOutput: (proof: InquiryProof) => proof,
       proofFromPresentProbe: ({ proof }: { proof: InquiryProof }) => proof, outputFromProof: (proof: InquiryProof) => proof },
+    matchesRetainedProof: sameInquiry,
     idempotency: { probe: { taskId: TaskIdSchema.parse("servicenow/match-inquiry"), effect: "read" },
       key: (target: InquiryTarget) => `servicenow:oath-upload|${InquiryTargetSchema.parse(target).document.sha256}`,
       repeat: "forbidden", recoveryAbsence: { kind: "unprovable", reason: "An absent receipt cannot establish that ServiceNow did not create an inquiry." } },

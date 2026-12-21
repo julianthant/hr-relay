@@ -120,7 +120,7 @@ export async function startReview(context: Review) {
 
 type Readings = Awaited<ReturnType<typeof uploadReview>>["readings"];
 
-export function reviewCommands({ database, clock }: Review, run: RunRecord, readings: Readings) {
+export function reviewCommands({ database, clock }: Pick<Review, "database" | "clock">, run: RunRecord, readings: Readings) {
   const command = (type: "correct-ocr-record" | "discard-ocr-record" | "restore-ocr-record", expectedRevision: number, recordIndex = 0) => {
     const review = database.authority.ocrReviews.latest(run.envelope.runId); assert.ok(review);
     const record = review.records[recordIndex], correctedRecord = readings[recordIndex]?.corrected; assert.ok(record && correctedRecord);

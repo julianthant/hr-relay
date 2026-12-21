@@ -44,6 +44,7 @@ it("uses the reviewed digest for duplicate prevention and rejects an invalid or 
   expect(InquiryProofSchema.safeParse({ ...inquiryProofExample, ticketNumber: "HRC0000002" }).success).toBe(false);
   expect(InquiryProofSchema.safeParse({ ticketNumber: "HRC0000001" }).success).toBe(false);
   expect(sameInquiry(inquiryExample, inquiryProofExample)).toBe(true);
+  expect(SubmitInquiry.writeSafety.matchesRetainedProof?.(inquiryExample, inquiryProofExample)).toBe(true);
   expect(sameInquiry({ ...inquiryExample, fileName: "Another.pdf" }, inquiryProofExample)).toBe(false);
   expect(SubmitInquiry.writeSafety.completion.proofSchema.parse(inquiryProofExample)).toEqual(inquiryProofExample);
   expect(SubmitInquiry.writeSafety.completion.outputFromProof(inquiryProofExample)).toEqual(inquiryProofExample);
@@ -59,6 +60,14 @@ it.each([
 ])("rejects independently observed attachment identity change %s", (_field, change) => {
   const proof = InquiryProofSchema.parse({ ...inquiryProofExample, attachment: { ...inquiryProofExample.attachment, ...change } });
   expect(sameInquiry(inquiryExample, proof)).toBe(false);
+});
+
+it.each([
+  ["artifact ID", InquiryTargetSchema.parse({ ...inquiryExample, document: { ...inquiryExample.document, id: randomUUID() } })],
+  ["file name", { ...inquiryExample, fileName: "Another.pdf" }],
+] as const)("refuses retained proof for the same PDF digest with a different %s", (_field, target) => {
+  expect(SubmitInquiry.writeSafety.idempotency.key(target)).toBe(SubmitInquiry.writeSafety.idempotency.key(inquiryExample));
+  expect(SubmitInquiry.writeSafety.matchesRetainedProof?.(target, inquiryProofExample)).toBe(false);
 });
 
 function signerCase() {

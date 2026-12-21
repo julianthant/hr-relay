@@ -472,9 +472,15 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
   Oath Upload declares this prerequisite for every live run, and Oath Signature declares it for
   delegated runs. Start planning, confirmation and execution enforce these workflow capabilities
   before any signer Save.
-  A lost reply or mismatched receipt parks the attempted write. Missing evidence cannot clear it.
-  Recheck currently fails before probing because resume cannot cross the completed OCR and
-  signer children. The original intent remains parked. Do not repeat the submission.
+  A retained receipt must match the complete artifact reference and filename. A different request
+  with the same digest cannot reuse that receipt or submit another inquiry.
+  A lost reply or mismatched receipt parks the attempted write. **Check again** queues Recheck for
+  the current parked intent. Recheck authenticates the completed
+  OCR and signer runs and the retained checkpoints before running the read-only inquiry probe.
+  If prerequisite verification fails, Recheck restores the park without probing. An inconclusive
+  lookup also leaves the original intent and attempt parked. An exact ticket and attachment
+  readback can settle that intent. The current ServiceNow driver returns an unknown lookup result,
+  so it cannot provide that readback. Recheck never uploads the attachment or submits another inquiry.
 - Separation workflow cutover still requires operator-approved controlled-write evidence for each write, safe target disposition, and measured probe-to-fence budgets.
 - Kuali finalization's configured stabilized policy still needs its own controlled-write propagation confirmation before production reliance.
 

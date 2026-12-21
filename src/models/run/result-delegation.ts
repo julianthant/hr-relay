@@ -5,11 +5,12 @@ import type { RunRecord } from "./record.js";
 import { RefreshedRunSettlementSchema } from "../../rules/workflow/dependencies.js";
 import { childRunOutcomeSchema } from "../workflow/graph.js";
 import { deriveSchemaHash } from "../validation/schema-bound-value.js";
+import { OathSignatureResultSchema } from "../workflows/oath-signature/result.js";
 
 import { RunResultRecordSchema, terminalEvidenceResult, type RunResultRecord } from "./result-record.js";
 import { ChildTerminalDependencySchema, DelegationTerminalDependencySchema } from "./terminal-dependencies.js";
 import { isRunPreviewSchemaHash, readRunPreviewResult } from "./result-preview.js";
-import type { DelegationTerminalEvidence, TerminalDependencyEvidence } from "./result.js";
+import type { DelegationTerminalEvidence, RunPreviewResult, TerminalDependencyEvidence } from "./result.js";
 
 function singleDelegationResult(evidence: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" | "child-resolved" }>) {
   if (evidence.state === "child-resolved") return isRunPreviewSchemaHash(evidence.result.resultSchemaHash) ? undefined : RunResultRecordSchema.parse(evidence.result);
@@ -20,6 +21,16 @@ function singleDelegationResult(evidence: Extract<TerminalDependencyEvidence, { 
 export const DelegationPreviewOutputSchema = z.strictObject({
   state: z.literal("delegation-preview"), nodeId: NodeIdSchema, parentRunId: RunIdSchema, manifestId: DelegationManifestIdSchema,
 });
+
+export function delegationPreviewSatisfied(edgeId: string, schema: z.ZodType, previews: readonly (RunPreviewResult | undefined)[]): boolean {
+  if (edgeId !== "approved-records" || schema !== OathSignatureResultSchema) return true;
+  return previews.every(preview => {
+    if (preview?.kind !== "dry-run-preview" || preview.coverage.state !== "full") return false;
+    const signature = preview.steps.filter(step => step.nodeId === "signature-save");
+    const step = signature[0];
+    return signature.length === 1 && step?.state === "transaction-preview" && step.preview.nodeId === step.nodeId;
+  });
+}
 
 export function refreshedRunSettlement(run: RunRecord, result: RunResultRecord): z.infer<typeof RefreshedRunSettlementSchema> | undefined {
   if (run.delegationRefresh === undefined) return undefined;
@@ -76,7 +87,7 @@ export function completedDelegationChild(child: Child, manifest: DelegationTermi
   const preview = readRunPreviewResult(result);
   if (preview !== undefined) {
     if (!envelope.dryRun) throw new Error("delegation-preview-dry-run-required");
-    return { state: "previewed" as const, ...identity };
+    return { state: "previewed" as const, ...identity, preview };
   }
   if (result.resultSchemaHash !== manifest.resultSchemaHash) throw new Error("delegation-outcome-result-mismatch");
   const expectedHash = deriveSchemaHash(schema, "output");
