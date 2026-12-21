@@ -420,7 +420,7 @@ the requested behavior. The linked pages own the contracts.
 | Skipping | Use `when` for a condition in the data and `manual` for a step the operator may switch off (§7). A skipped output is `undefined`, so the result schema needs an arm for it. |
 | Failure | A task failure ends its run. Return an expected business outcome, such as no match, as data. A batch puts each person in a child joined with `all-settled`, so one failure keeps the other results. |
 | Lookup | Carry zero, one and several matches as separate states. Compare the person the page displays with the person requested. |
-| Stale facts | Relay checks the age of replayed facts that can reach a transaction. A report has no transaction, so show when each fact was read. [Freshness](../reference/workflow-model.md#55-freshness-and-provenance). |
+| Stale facts | When resolving a gate, Relay refuses expired evidence from its direct `checkpoint` dependencies with finite freshness limits, including in read-only runs. Separately, Relay checks replayed facts that can reach a scheduled transaction. Stale checkpoint facts refuse replay unless an allowed audited override applies. Stale `always-rerun` reads run again. Derived facts age from the original observation. Show when report facts were read. [Freshness](../reference/workflow-model.md#55-freshness-and-provenance). |
 | Recovery | Retry, Resume and Rerun follow from `replay` and the delegation policy, subject to the graph's recovery eligibility. Decide how to recover a published partial report (§14). An unproved write parks as UNKNOWN and leaves only through [parked-write resolution](../reference/write-safety.md#41-parked-write-resolution). |
 | Preview | A transaction declares `stop-after-prepare`. A task that saves a workbook declares `dryRun: "stop-before-publish"`. A standalone graph with only reads offers no dry run. |
 | Approval | Add a gate when a person must choose or authorize. The gate shows the evidence it binds, and a later task checks the answer against that evidence. |
@@ -511,8 +511,10 @@ requires date-specific proof. Report it as Unknown when that proof is unavailabl
 | Roster and UCPath names differ | Both names, marked for review |
 
 Show when the facts were read and distinguish the requested detail date from the effective date.
-A failed child supplies a failure ID. Confirm `employee-not-found` in its failure details
-before recording that no job record was found.
+A failed child supplies a failure ID without the failure code, so the automatic report keeps
+`Not read`. During manual reconciliation, the operator opens the linked child in Logs and checks
+the failure details to distinguish `employee-not-found` from other failures. Automatic workbook
+classification would require typed failure evidence that the settled child outcome does not expose.
 
 **Optional reference check.** Use `workbookCheck: EMPLOYEE_REFERENCE_CHECK` on the parent
 and a matching `defineReferenceCheck` on the child to compare its own scalar ID and name.
@@ -521,13 +523,22 @@ and Full Name (`fullName`) mapped. Selecting the same worksheet revision for bot
 refuses Start. A distinct worksheet with only Employee ID mapped can pass Start, so check
 the Full Name mapping explicitly. With no optional pick, the comparison is skipped.
 
-For example, the fictional roster has employee 900000001, Rowan Vale, and employee 900000002,
-Taylor Reed. A distinct comparison worksheet maps both fields but lists 900000001 as Morgan
-Stone and 900000002 as Taylor Reed. If Job Summary returns Rowan Vale and Taylor Reed for
-their respective IDs, the 900000001 child waits at its own review gate, while the 900000002 child can finish.
+Use IDs `10000001` and `10000002` from the fictional
+[spreadsheet fixtures](../../tests/support/fixtures/dashboard/spreadsheets-story-fixtures.ts).
+In the example roster, assign `10000001` to Rowan Vale and `10000002` to Taylor Reed.
+A distinct comparison worksheet maps both fields but lists `10000001` as Morgan Stone and
+`10000002` as Taylor Reed. If Job Summary returns Rowan Vale and Taylor Reed for
+their respective IDs, the `10000001` child waits at its own review gate, while the `10000002`
+child can finish.
 Publication waits until the conflicting child's review is resolved and the child settles.
 The operator can resolve the review with Continue anyway or Cancel run. A cancelled child
 is accounted for as Not read. A completed child alone does not prove name agreement.
+
+The generated reference gate depends directly on the workbook comparison, which has no age
+limit. If the roster review must enforce Job Summary freshness, make the Job Summary read a
+direct `checkpoint` dependency of an explicit gate. If that gate refuses expired evidence, cancel
+the waiting run and start a fresh parent run to reread UCPath and compare the selected worksheet
+again. The refused decision leaves the gate waiting.
 
 **Publish and reconcile.** A dry run builds the table without saving it. An ordinary run
 publishes one workbook with one worksheet. As a separate manual check, reconcile every
@@ -572,8 +583,13 @@ release, cancel the original run and verify that it has reached Cancelled withou
 the records. Start a replacement with `Do not file` only after verifying cancellation.
 
 **Launch and approve.** Start Emergency Contact in Run or use its Assistant PDF proposal with a
-compatible saved roster. Map Employee ID and Full Name on the selected roster worksheets.
-Review the current PDF batch, roster and filing choice. Confirmation starts the run.
+compatible saved roster. Before attaching a PDF in Assistant, check that you can share the full,
+unredacted PDF with the model. Assistant sends it as model input during the proposal conversation,
+before you confirm the workflow start.
+
+Map Employee ID and Full Name on the selected roster worksheets. Review the current PDF batch,
+roster and filing choice. Confirmation starts the run. `Do not file` disables OnBase filing for
+the batch. The Assistant sends the PDF during the proposal conversation with either filing choice.
 Release the reviewed records in Logs only after the whole-page check when filing is enabled.
 
 **Separate the two effects.** Apply §13 to each effect and keep its evidence independent.
