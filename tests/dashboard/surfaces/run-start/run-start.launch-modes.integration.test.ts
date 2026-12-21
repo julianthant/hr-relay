@@ -220,7 +220,7 @@ async function remountRetainedLive(kind: "Rehire" | "Rehire from another session
   } };
 }
 
-it.each(["Rehire", "Rehire from another session"] as const)("retains the exact %s submission across remount when receipt evidence is unavailable", async kind => {
+async function checkRetainedRehire(kind: "Rehire" | "Rehire from another session") {
   const { dialog, checked, assertLocked } = await remountRetainedLive(kind);
   assert.equal(h.buttons().some(button => h.buttonName(button) === "Replay exact submission"), false);
   assert.equal(dialog.disabled("Check result"), false);
@@ -228,7 +228,13 @@ it.each(["Rehire", "Rehire from another session"] as const)("retains the exact %
   assert.equal(checked.mock.calls.length, kind === "Rehire" ? 1 : 0);
   assert.match(dialog.text(), /Rehire start could not be confirmed and stays locked/u);
   assertLocked();
-});
+}
+
+it("retains the exact live Rehire submission across remount when receipt evidence is unavailable",
+  () => checkRetainedRehire("Rehire"));
+
+it("retains the exact Rehire from another session submission across remount when receipt evidence is unavailable",
+  () => checkRetainedRehire("Rehire from another session"));
 
 it("keeps a held generic live submission locked across remount", async () => {
   const { dialog, checked, assertLocked } = await remountRetainedLive("held live");
