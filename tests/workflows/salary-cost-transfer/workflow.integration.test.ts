@@ -212,7 +212,13 @@ async function recheckAfterReopen(
   const original = intents.map(({ writeIntentId }) => ({
     writeIntentId, attempts: writeAttempts.listByIntent(writeIntentId), publication: writeIntents.getPublication(writeIntentId),
   }));
-  const reader = sctDriver({ ...options, reopened: true }, f.remote);
+  const draft = intents.find(intent => intent.taskId === SaveSctDraft.id && intent.status === "parked");
+  const attempt = draft?.status === "parked" ? original.find(item => item.writeIntentId === draft.writeIntentId)?.attempts
+    .find(attempt => attempt.writeAttemptId === draft.currentAttemptId) : undefined;
+  if (draft !== undefined) assert.ok(attempt);
+  const reader = sctDriver({ ...options, reopened: true, ...(attempt === undefined ? {} : {
+    draftAttempt: { generation: attempt.generation, bindingProofDigest: attempt.bindingProofDigest },
+  }) }, f.remote);
   const sessions = await sessionManagerFor(sessionFactoryHarness({ ucpath: () => reader.driver }), clock);
   f.h.closeDatabase();
   const reopened = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "transfer-recheck" }, { clock });
@@ -255,6 +261,55 @@ function reopenedExecutor(database: AuthorityDatabase, clock: Parameters<typeof 
 }
 
 const phases = ["draft", "run", "validate", "submit"] as const;
+
+it("recovers an interrupted Save after reopening with the original saved draft", async () => {
+  const f = await fixture({ lost: "draft" });
+  const initial = await f.run();
+  const [parked] = initial.intents;
+  assert.ok(parked?.status === "parked" && parked.taskId === SaveSctDraft.id);
+  const recovered = await recheckAfterReopen(f, initial);
+  expect(recovered.run?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+  expect(recovered.events).toEqual(["probe-draft", ...phases.slice(1).flatMap(phase =>
+    ["probe-" + phase, "stage-" + phase, "commit-" + phase, "probe-" + phase])]);
+  expect(recovered.counts).toEqual({ writeIntents: 4, writeAttempts: 4, confirmedOperations: 4 });
+  expect(recovered.recheckedPublication?.ledger.proofSource).toBe("recovery-probe");
+  expect(recovered.intents.find(intent => intent.writeIntentId === parked.writeIntentId)).toMatchObject({
+    status: "committed", currentAttemptId: parked.currentAttemptId, generation: parked.generation,
+    bindingProofDigest: parked.bindingProofDigest, completionProof: { value: { draftId: "SCT900001", observedAt: sctReopenedReadAt } },
+  });
+});
+
+it.each(["a replaced draft ID", "stale saved membership"] as const)("keeps Save parked after reopening with %s", async change => {
+  const f = await fixture({ lost: "draft" });
+  const initial = await f.run();
+  const [parked] = initial.intents;
+  assert.ok(parked?.status === "parked" && parked.taskId === SaveSctDraft.id);
+  expect(f.events.filter(event => event.startsWith("commit-"))).toEqual(["commit-draft"]);
+  const record = f.remote.savedDraft?.record;
+  const search = structuredClone(f.remote.payroll);
+  if (change === "a replaced draft ID") {
+    f.remote.draft.draftId = "SCT900002";
+  } else if (record !== undefined) {
+    const [earned, retro] = record.payroll.rows;
+    assert.notEqual(earned.payEndDate, retro.payEndDate);
+    [earned.payEndDate, retro.payEndDate] = [retro.payEndDate, earned.payEndDate];
+  }
+  expect(f.remote.saved.has("draft")).toBe(true);
+  expect(f.remote.payroll).toEqual(search);
+
+  const held = await recheckAfterReopen(f, initial);
+  expect(held.run?.lifecycle).toMatchObject({ state: "parked-write", writeIntentId: parked.writeIntentId });
+  assert.ok(record);
+  expect(held.events).toEqual(["probe-draft"]);
+  expect(held.counts).toEqual({ writeIntents: 1, writeAttempts: 1, confirmedOperations: 0 });
+  expect(held.recheckedPublication).toBeUndefined();
+  const [retained] = held.intents;
+  assert.ok(retained?.status === "parked" && retained.recheck === undefined);
+  expect(held.intents).toMatchObject([{
+    writeIntentId: parked.writeIntentId, currentAttemptId: parked.currentAttemptId,
+    generation: parked.generation, bindingProofDigest: parked.bindingProofDigest,
+  }]);
+});
 
 function groupBothPayrollMembers() {
   const remote = sctRemote();

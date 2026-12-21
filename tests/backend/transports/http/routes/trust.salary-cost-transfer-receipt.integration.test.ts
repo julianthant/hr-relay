@@ -138,10 +138,7 @@ it("serves the Transfer warning count in Queue without the retained warning text
   assert.deepEqual(h.database.authority.evidenceReceipts.findByRun(runId), stored);
 });
 
-it.each([
-  { phase: "run", taskId: CreateSctRedistribution.id, paths: ["draft", "groups"] },
-  { phase: "submit", taskId: SubmitSct.id, paths: ["validation"] },
-] as const)("serves value-free parked $phase proof metadata and keeps the settled receipt unavailable", async ({ phase, taskId, paths }) => {
+async function assertParkedProof(phase: "run" | "submit", taskId: string, paths: readonly string[]) {
   const h = await fixture(phase);
   assert.equal(h.run.lifecycle.state, "parked-write");
   using logs = bindFixtureLogFiles(h.database, { path: h.path, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.path) }, true);
@@ -158,4 +155,12 @@ it.each([
     paths.map(path => ({ kind: "structured", path })));
   assert.equal(section.payload.acceptsTransactionId, false);
   assert.equal(h.database.authority.evidenceReceipts.findByRun(h.run.envelope.runId), undefined);
+}
+
+it("serves value-free parked proof metadata and keeps the settled receipt unavailable", async () => {
+  await assertParkedProof("submit", SubmitSct.id, ["validation"]);
+});
+
+it("serves value-free parked redistribution proof metadata and keeps the settled receipt unavailable", async () => {
+  await assertParkedProof("run", CreateSctRedistribution.id, ["draft", "groups"]);
 });
