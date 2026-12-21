@@ -112,7 +112,7 @@ describe("UCPath Oath Signature source-backed page operations", () => {
       expect(f.state.saves).toBe(0);
     } finally { await f.browser.close(); }
   });
-  it("refuses Save when the staged employee changes on pointerdown", async () => {
+  it.each(["pointerdown", "pointerup", "mouseup", "click"])("refuses Save when the staged employee changes on %s", async eventType => {
     const f = await browserFixture();
     try {
       const prepared = await f.driver.stageOathSignature(OATH_TARGET);
@@ -120,18 +120,18 @@ describe("UCPath Oath Signature source-backed page operations", () => {
 
       const frame = f.page.frameLocator("#ptifrmtgtframe");
       const save = frame.getByRole("button", { name: "Save", exact: true });
-      await save.evaluate((button, emplId) => {
+      await save.evaluate((button, { emplId, eventType }) => {
         const doc = button.ownerDocument;
         const displayedId = doc.getElementById("JPM_PROFILE_EMPLID$1$");
         const displayedName = doc.getElementById("PERSON_NAME_NAME_DISPLAY");
         const formSubject = doc.querySelector<HTMLInputElement>('input[name="emplId"]');
         if (!displayedId || !displayedName || !formSubject) throw new Error("missing fixture employee fields");
-        button.addEventListener("pointerdown", () => {
+        button.addEventListener(eventType, () => {
           displayedId.textContent = emplId;
           displayedName.textContent = "Example, Blair";
           formSubject.value = emplId;
         }, { once: true });
-      }, foreignEmplId);
+      }, { emplId: foreignEmplId, eventType });
 
       const [result] = await Promise.allSettled([f.driver.saveOathSignature(OATH_TARGET, capability())]);
       expect(f.state.saves).toBe(0);
@@ -144,6 +144,7 @@ describe("UCPath Oath Signature source-backed page operations", () => {
         },
       });
       expect(await frame.locator('[id="JPM_PROFILE_EMPLID$1$"]').textContent()).toBe(foreignEmplId);
+      expect(await frame.locator('input[name="emplId"]').inputValue()).toBe(foreignEmplId);
       await expect(f.driver.saveOathSignature(OATH_TARGET, capability())).rejects.toMatchObject({ code: "OATH_DATE_CONFLICT" });
       expect(f.state.saves).toBe(0);
     } finally { await f.browser.close(); }

@@ -25,20 +25,17 @@ function guardOathSave(button: Element, expected: OathSaveExpected) {
   if (!view) throw new Error("commit control has no active window");
   const snapshot = () => {
     const value = (selector: string) => {
-      const nodes = [...doc.querySelectorAll(selector)];
-      const node = nodes[0];
-      if (nodes.length !== 1 || !(node instanceof HTMLElement) || node.hidden) return;
+      const [node, ...duplicates] = Array.from(doc.querySelectorAll(selector));
+      if (duplicates.length !== 0 || !(node instanceof HTMLElement) || node.hidden) return;
       const style = view.getComputedStyle(node);
       if (style.display === "none" || style.display === "contents" || style.visibility === "hidden"
         || node.getClientRects().length === 0) return;
-      const text = node.innerText.trim();
-      return text.length > 0 ? text : undefined;
+      return node.innerText.trim() || undefined;
     };
     const forms = [...doc.querySelectorAll('input[name="emplId"]')];
     const rawDate = value(expected.dateSelector);
     const match = rawDate?.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u);
-    const date = match === undefined || match === null ? rawDate
-      : `${match[3]}-${match[1]?.padStart(2, "0")}-${match[2]?.padStart(2, "0")}`;
+    const date = match ? `${match[3]}-${match[1]?.padStart(2, "0")}-${match[2]?.padStart(2, "0")}` : rawDate;
     const formOk = forms.length === 0 || (forms.length === 1 && forms[0] instanceof HTMLInputElement
       && forms[0].value === expected.emplId);
     return value(expected.eidSelector) === expected.emplId
@@ -59,13 +56,18 @@ function guardOathSave(button: Element, expected: OathSaveExpected) {
         dispatch = "refused";
         event.preventDefault();
         event.stopImmediatePropagation();
-      } else if (event.type === "click") dispatch = "accepted";
+      } else if (event.type === "click" && event.eventPhase === Event.BUBBLING_PHASE) dispatch = "accepted";
       if (dispatch !== "pending") verdict.resolve(dispatch);
     }
   };
-  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
     view.addEventListener(type, inspect, { capture: true, signal: listen.signal });
-  }
+  view.addEventListener("click", inspect, { signal: listen.signal });
+  view.addEventListener("submit", event => {
+    if (event.submitter !== button || dispatch === "accepted") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true, signal: listen.signal });
   return { verdict: verdict.promise, stop() { listen.abort(); verdict.resolve(dispatch); } };
 }
 
