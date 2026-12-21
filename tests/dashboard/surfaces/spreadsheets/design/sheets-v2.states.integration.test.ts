@@ -228,6 +228,54 @@ it('maps a draft\'s columns in the side panel, copies them to the worksheets wit
   assert.ok(host.querySelector('li[aria-label="Roster.xlsx"]'), 'back on the library');
 });
 
+it('shows competing and blank headers separately from ordinary unmapped columns', async () => {
+  const sheet = (id: string, name: string, headers: string[]) => ({
+    id, name, width: headers.length, hidden: [], headerRow: 2,
+    columnBindings: headers.map((sourceHeader, column) => ({
+      id: `${id}-${column}`, sourceColumn: column, sourceHeader, fieldId: null, basis: 'unmapped' as const,
+    })),
+    rows: [
+      { id: 'intro', cells: ['Title', '', ''].map(value => ({ value })) },
+      { id: 'header', cells: headers.map(value => ({ value })) },
+      { id: 'row', cells: ['10000001', '10000002', 'Review later'].map(value => ({ value })) },
+    ],
+  });
+  const workbook: EditableWorkbook = { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [
+    sheet('people', 'People', [' Employee ID ', 'UCPath ID', 'Other']),
+    sheet('blank', 'Blank', ['', ' ', '']),
+  ] };
+  wiring.draft = { document: workbook, opened: { workbook } };
+  wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['eid'] }] };
+  wiring.adapter.change = vi.fn();
+  wiring.adapter.save = vi.fn();
+  await render();
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  const headers = () => [...host.querySelectorAll('th[scope="col"]')];
+  assert.deepEqual(headers().map(header => header.textContent?.includes('Competing field match')), [true, true, false]);
+  assert.equal(headers()[0]?.firstElementChild?.textContent, ' Employee ID ');
+  const field = host.querySelector('button[aria-label="Employee ID column, not mapped"]');
+  await click(field);
+  const options = [...document.body.querySelectorAll('[role="menuitemradio"]')];
+  const competing = options.filter(option => option.textContent?.includes('Competing field match'));
+  assert.equal(competing.length, 2);
+  assert.ok(competing[0].textContent?.startsWith('Employee ID'));
+  assert.ok(competing[1].textContent?.startsWith('UCPath ID'));
+  const ordinary = options.find(option => option.textContent?.startsWith('Other'));
+  assert.ok(ordinary);
+  assert.doesNotMatch(ordinary.textContent ?? '', /Competing field match/u);
+
+  await render(undefined, 'sample');
+  assert.equal(host.contains(field), false);
+  assert.match(headers()[1]?.textContent ?? '', /Competing field match/u);
+  await click(host.querySelector('button[aria-label="Worksheet"]'));
+  await click([...host.querySelectorAll('ul[aria-label="Worksheets"] button')].find(item => item.textContent?.startsWith('Blank')));
+  assert.equal(host.querySelector('section[aria-label="Preview"] [role="status"]')?.textContent, 'Invalid header row. All header cells are blank.');
+  assert.deepEqual(headers().map(header => header.textContent), ['Column A', 'Column B', 'Column C']);
+  assert.match(host.querySelector('tbody')?.textContent ?? '', /Review later/u);
+  assert.equal(wiring.adapter.change.mock.calls.length, 0);
+  assert.equal(wiring.adapter.save.mock.calls.length, 0);
+});
+
 it('bounds a large preview while reaching, finding, mapping and copying rows outside its first view', async () => {
   const rowCount = 3_000;
   const rows = [{ id: 'header', cells: [{ value: 'Contact' }, { value: 'Note' }] }, ...Array.from({ length: rowCount }, (_, index) => ({

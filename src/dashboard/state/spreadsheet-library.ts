@@ -13,6 +13,7 @@ export type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'wor
 type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string;
   openFailure?: { id: string; cause: unknown }; error: string;
   catalog: readonly WorkbookLibraryEntry[]; compatibility?: WorkbookCompatibility; types: readonly WorkbookType[]; typesError: string;
+  mappingFieldIds?: readonly WorkbookCompatibility['workflows'][number]['requiredWorkbookFields'][number][];
   catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean;
   pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
 export type CatalogRead = { state: 'ready'; catalog: readonly WorkbookLibraryEntry[] } | { state: 'failed'; error: unknown };

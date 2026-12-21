@@ -96,16 +96,16 @@ it('imports SharePoint once as one linked spreadsheet with a synced version and 
 
 it('saves linked workbook mappings at their original column and row positions', async () => {
   const service = fixture({ async withDownload(command, use) {
-    const bytes = new TextEncoder().encode('Heading\nNotes,Comments,Legal name,Source\nOpen,Review,Example,Test\n').buffer;
+    const bytes = new TextEncoder().encode('Heading\nNotes,Comments, Legal name ,Source\nOpen,Review,Example,Test\n').buffer;
     return use({ name: 'Roster.csv', bytes }, { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
   } });
   const result = await service.importSharePoint({ source: 'sharepoint', url, name: 'Linked' }, signal());
   const before = service.read(result.workbook.libraryId), sheet = before.workbook.sheets[0];
   expect(before.version).toBe(3);
-  expect(sheet).toMatchObject({ id: 'csv', name: 'Sheet 1', width: 4, headerRow: 2 });
+  expect(sheet).toMatchObject({ id: 'csv', name: 'Sheet 1', width: 4, headerRow: 2, sourceHeaderRow: 2 });
   expect(sheet.columnBindings?.map(binding => [binding.sourceColumn, binding.sourceHeader, binding.fieldId, binding.basis])).toEqual([
     [0, 'Notes', null, 'unmapped'], [1, 'Comments', null, 'unmapped'],
-    [2, 'Legal name', 'fullName', 'header'], [3, 'Source', null, 'unmapped'],
+    [2, ' Legal name ', 'fullName', 'header'], [3, 'Source', null, 'unmapped'],
   ]);
   const mapped = withSheetMapping(before.workbook, sheet.id, { 'roster.notes': 'Comments' });
   service.save(before.libraryId, before.version, mapped);
@@ -113,8 +113,31 @@ it('saves linked workbook mappings at their original column and row positions', 
   expect(service.read(before.libraryId).workbook.sheets[0].rows).toEqual(sheet.rows);
   await service.libraryAction(before.libraryId, { operationId: 'sync-mapped', expectedVersion: 4,
     expectedRevision: service.catalog()[0].state.revision, change: { kind: 'sync' } }, signal());
-  expect(service.read(before.libraryId).workbook.sheets[0].columnBindings?.map(binding => binding.fieldId))
-    .toEqual([null, 'roster.notes', 'fullName', null]);
+  expect(service.read(before.libraryId)).toMatchObject({ version: 5, workbook: mapped });
+});
+
+it('preserves a verified all-unmapped linked sheet and refuses a changed layout for review', async () => {
+  let csv = 'Heading\n Employee ID ,UCPath ID,Other\n10000001,10000002,Remote\n';
+  const service = fixture({ async withDownload(command, use) {
+    return use({ name: 'Roster.csv', bytes: new TextEncoder().encode(csv).buffer },
+      { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+  } });
+  const imported = await service.importSharePoint({ source: 'sharepoint', url, name: 'Linked' }, signal());
+  const id = imported.workbook.libraryId, before = service.read(id);
+  expect(before.workbook.sheets[0]).toMatchObject({ headerRow: 2, sourceHeaderRow: 2 });
+  expect(before.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId)).toEqual([null, null, null]);
+  const sync = (operationId: string) => service.libraryAction(id, { operationId, expectedVersion: service.read(id).version,
+    expectedRevision: service.catalog()[0].state.revision, change: { kind: 'sync' } }, signal());
+
+  await sync('unchanged-layout');
+  const verified = service.read(id), journal = service.journal(id);
+  expect(verified).toMatchObject({ version: before.version + 1, workbook: before.workbook });
+  csv = csv.replace(' Employee ID ', 'Employee ID');
+  await expect(sync('changed-layout')).rejects.toMatchObject({ code: 'WORKBOOK_SYNC_LAYOUT_CHANGED' });
+  expect(service.read(id)).toEqual(verified);
+  expect(service.libraryActionRecord(id, 'changed-layout')).toBeUndefined();
+  expect(service.journal(id)).toEqual(journal);
+  expect(service.catalog()[0].sync).toMatchObject({ lastResult: 'failed', lastFailureCode: 'WORKBOOK_SYNC_LAYOUT_CHANGED' });
 });
 
 it('repairs one saved worksheet explicitly and keeps every other mapping and source cell', async () => {
@@ -140,6 +163,32 @@ it('repairs one saved worksheet explicitly and keeps every other mapping and sou
     { id: 'people:column:1', sourceColumn: 1, sourceHeader: 'Date', fieldId: null, basis: 'unmapped' },
   ] });
   expect(reopened.workbook.sheets[1]).toEqual(mapped);
+});
+
+it('preserves all-unmapped setup when an older linked sheet syncs the same stored header row', async () => {
+  const service = fixture({ async withDownload(command, use) {
+    const bytes = new TextEncoder().encode('Heading\nOther,Other\nRemote,Ready\n').buffer;
+    return use({ name: 'Roster.csv', bytes }, { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+  } });
+  const book = workbook(), sheet = book.sheets[0];
+  const created = service.create({ ...book, sheets: [{ ...sheet, name: 'Sheet 1', hidden: [], headerRow: 2,
+    rows: [['Heading', ''], ['Other', 'Other'], ['Remote', 'Ready']].map((values, index) => ({
+      id: `old-${index}`, sourceRow: index + 1, cells: values.map(value => ({ value })),
+    })),
+  }] });
+  const id = created.libraryId;
+  const act = (operationId: string, change: unknown) => service.libraryAction(id, { operationId, expectedVersion: service.read(id).version,
+    expectedRevision: service.catalog()[0].state.revision, change }, signal());
+  await act('older-link', { kind: 'link', url });
+  const linked = service.read(id);
+  const repaired = service.save(id, linked.version, initializeMissingColumnBindings(linked.workbook, sheet.id));
+  await act('repaired-sync', { kind: 'sync' });
+  const current = service.read(id);
+  expect(current.version).toBe(repaired.version + 1);
+  expect(current.workbook.sheets[0]).toMatchObject({
+    headerRow: 2, sourceHeaderRow: 2, columnBindings: repaired.workbook.sheets[0].columnBindings,
+    rows: repaired.workbook.sheets[0].rows.map((row, index) => ({ ...row, id: `row-${index}` })),
+  });
 });
 
 it.each(['download', 'parse', 'abort', 'revoked'] as const)('creates nothing when a SharePoint import fails during %s', async failure => {

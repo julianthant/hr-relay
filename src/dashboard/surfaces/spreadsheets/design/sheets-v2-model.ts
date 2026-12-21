@@ -71,5 +71,5 @@ export function addTag(tags: readonly string[], text: string): readonly string[]
   return [...tags, tag];
 }
 
-export const fieldsOf = (compatibility: WorkbookCompatibility): readonly Field[] =>
-  [...new Set(compatibility.workflows.flatMap(workflow => workflow.requiredWorkbookFields))].map(key => ({ key, label: spreadsheetField(key).label }));
+export const fieldsOf = (ids: readonly WorkbookCompatibility['workflows'][number]['requiredWorkbookFields'][number][]): readonly Field[] =>
+  [...new Set(ids)].map(key => ({ key, label: spreadsheetField(key).label }));

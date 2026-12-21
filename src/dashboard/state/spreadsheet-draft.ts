@@ -17,6 +17,7 @@ export type DraftEvent =
   | { readonly type: 'changed'; readonly document: EditableWorkbook; readonly dirty: boolean }
   | { readonly type: 'save-started'; readonly document: EditableWorkbook; readonly saving: Saving; readonly readReady: boolean; readonly libraryPending: boolean }
   | { readonly type: 'rejected' | 'unknown' | 'readback-mismatch' | 'released' | 'closed' | 'library-settled' }
+  | { readonly type: 'reconciled'; readonly opened: SavedWorkbook }
   | { readonly type: 'confirmed'; readonly opened: SavedWorkbook; readonly refreshes: boolean };
 export type DraftRefusal = { readonly refusal: 'read-not-ready' | 'library-pending' | 'save-held' | 'out-of-phase' };
 
@@ -29,7 +30,7 @@ const matchesOpened = (document: EditableWorkbook, opened: SavedWorkbook) => spr
 const settled = (document: EditableWorkbook, opened: SavedWorkbook | undefined, dirty: boolean): SpreadsheetDraft =>
   !dirty && opened ? { phase: 'saved', document, opened, dirty: false } : { phase: 'edited', document, opened, dirty: true };
 
-type SettlementEvent = Exclude<DraftEvent, { readonly type: 'opened' | 'created' | 'changed' | 'save-started' }>;
+type SettlementEvent = Exclude<DraftEvent, { readonly type: 'opened' | 'created' | 'changed' | 'save-started' | 'reconciled' }>;
 
 function startDraft(event: DraftEvent): SpreadsheetDraft | DraftRefusal {
   if (event.type === 'opened') return { phase: 'saved', document: event.opened.workbook, opened: event.opened, dirty: false };
@@ -75,6 +76,7 @@ export function draftTransition(draft: SpreadsheetDraft | undefined, event: Draf
     case 'changed': return changeDraft(draft, event);
     case 'save-started': return startSave(draft, event);
     case 'closed': return draftHoldsSave(draft) ? refuse('save-held') : undefined;
+    case 'reconciled': return draft.phase === 'unconfirmed' ? settled(event.opened.workbook, event.opened, false) : refuse('out-of-phase');
     case 'library-settled': return draft.phase === 'saved' ? undefined : draft;
     default: return settleDraft(draft, event);
   }

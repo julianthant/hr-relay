@@ -11,18 +11,32 @@ import { useSheetView } from './sheets-v2-focus-model.js';
 import { useSheetFilter } from './sheets-v2-filter-model.js';
 import '../spreadsheet-library.css';
 
+function columnSavePresentation(saveUnconfirmed: boolean, readOnly: boolean, onReload: () => void) {
+  if (!saveUnconfirmed) return { readOnly, notice: null };
+  return {
+    readOnly: true,
+    notice: <FailureNotice className="mb-3" sentence="The column save is unconfirmed, and reloading replaces local edits with the library version." action={readOnly ? undefined : {
+      label: 'Reload saved columns', onClick: onReload,
+    }} />,
+  };
+}
+
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
   const { openId, setOpenId, wiring, focus, access } = useSheetView();
   const { adapter, catalogLoading, catalogError, openFailure, draft } = wiring;
-  const { sheets, fields, catalogSettled } = useSheetCatalog(wiring);
+  const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
   const { importDraft, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
-  const { back, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
+  const { back, mapping, repair, reloadMapping } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
   const { menu, tags, dialog } = useLibraryActions(adapter, sheets, { setOpenId, access }, toasts);
   const { tables, search, tagFilter } = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
   const bank = tagFilter.groups.tags;
   const readOnly = access.notice !== undefined;
+  const columnSave = columnSavePresentation(draft?.phase === 'unconfirmed', readOnly, () => {
+    focus.hold();
+    reloadMapping();
+  });
   const rows: RowActions = {
     open: id => {
       focus.open(id);
@@ -43,7 +57,8 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
       focus.leave();
       back();
     }} onMenu={readOnly ? undefined : action => menu(open.id, action)} focusRef={focus.detail}>
-      {draft ? <SheetDetailGrid sheet={open} document={draft.document} fields={fields} {...mapping} {...setup} readOnly={readOnly} />
+      {columnSave.notice}
+      {draft ? <SheetDetailGrid sheet={open} document={draft.document} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
         : openFailure?.id === open.id ? <div ref={element => focus.failure(element)} onKeyDown={event => {
           if (event.key === 'Enter' && event.repeat) event.preventDefault();
         }}>

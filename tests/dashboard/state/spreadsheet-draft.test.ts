@@ -27,7 +27,7 @@ const saving = () => arm(edited(), start());
 const unconfirmed = () => arm(saving(), { type: 'unknown' });
 const settling = () => arm(saving(), { type: 'confirmed', opened: v4, refreshes: true });
 const phases = { saved, edited, saving, unconfirmed, settling } as const;
-const events: readonly DraftEvent['type'][] = ['opened', 'created', 'changed', 'save-started', 'rejected', 'unknown', 'readback-mismatch', 'confirmed', 'released', 'closed', 'library-settled'];
+const events: readonly DraftEvent['type'][] = ['opened', 'created', 'changed', 'save-started', 'rejected', 'unknown', 'readback-mismatch', 'confirmed', 'reconciled', 'released', 'closed', 'library-settled'];
 
 describe('spreadsheet draft transition table', () => {
   it('none: opened reads back as saved and created is an unopened edited draft', () => {
@@ -123,6 +123,11 @@ describe('spreadsheet draft transition table', () => {
     assert.equal(step(saved(), { type: 'closed' }), undefined); assert.equal(step(edited(), { type: 'closed' }), undefined);
     for (const make of [saving, unconfirmed, settling]) assert.deepEqual(draftTransition(make(), { type: 'closed' }), { refusal: 'save-held' });
   });
+  it('reconciliation replaces the held draft with the verified library document', () => {
+    const next = arm(unconfirmed(), { type: 'reconciled', opened: v3 });
+    assert.deepEqual(next, saved());
+    assert.equal(draftHasUnsavedWork(next), false);
+  });
   it('library-settled reopens only a saved draft', () => {
     assert.equal(step(saved(), { type: 'library-settled' }), undefined);
     for (const make of [edited, saving, unconfirmed, settling]) { const from = make(); assert.equal(draftTransition(from, { type: 'library-settled' }), from); }
@@ -133,7 +138,7 @@ describe('spreadsheet draft transition table', () => {
       saved: ['opened', 'changed', 'save-started', 'closed', 'library-settled'],
       edited: ['opened', 'changed', 'save-started', 'closed', 'library-settled'],
       saving: ['opened', 'changed', 'save-started', 'rejected', 'unknown', 'readback-mismatch', 'confirmed', 'closed', 'library-settled'],
-      unconfirmed: ['opened', 'changed', 'save-started', 'closed', 'library-settled'],
+      unconfirmed: ['opened', 'changed', 'save-started', 'closed', 'library-settled', 'reconciled'],
       settling: ['opened', 'changed', 'save-started', 'released', 'closed', 'library-settled'],
     };
     const sample = (type: DraftEvent['type']): DraftEvent => {
@@ -142,6 +147,7 @@ describe('spreadsheet draft transition table', () => {
         case 'created': case 'changed': return type === 'created' ? { type, document: edit } : { type, document: edit, dirty: true };
         case 'save-started': return { type, document: edit, saving: pending, readReady: true, libraryPending: false };
         case 'confirmed': return { type, opened: v4, refreshes: true };
+        case 'reconciled': return { type, opened: v3 };
         default: return { type };
       }
     };

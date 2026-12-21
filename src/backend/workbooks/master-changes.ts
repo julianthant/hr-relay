@@ -292,7 +292,7 @@ function applyContent(edit: Edit, change: Exclude<WorkbookOperation['change'], {
     } else {
       if (!replay.captured && !type) return { reason: 'invalid' };
       const mapped = replay.captured || !type || type.keyFieldId === null
-        ? syncByCapturedKeys(workbook, change.workbook, ownership, replay.witnesses)
+        ? syncByCapturedKeys(workbook, change.workbook, { ownership, witnesses: replay.witnesses, verifyLayout: preserveUnmappedPositions })
         : syncByType(workbook, change.workbook, { ...type, keyFieldId: type.keyFieldId }, { ownership, witnesses: replay.witnesses });
       if (!mapped) return { reason: 'sync-ambiguous', resolve: true };
       edit.workbook = mapped.workbook;

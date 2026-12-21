@@ -7,7 +7,8 @@ import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { useDashboardReadOnlyReason } from '../../../state/client-context-model.js';
 import { MappingGrid } from './sheets-v2-grid.js';
-import { sameHeaderWorksheets } from '../../../../rules/spreadsheets/column-mapping.js';
+import { sameHeaderWorksheets, spreadsheetHeaderDiagnostics } from '../../../../rules/spreadsheets/column-mapping.js';
+import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
 import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
 import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
@@ -29,19 +30,32 @@ export function SheetDetail({ sheet, onBack, onMenu, children, focusRef }: {
   </div>;
 }
 
-export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, readOnly = false, repair, readOnlyReason }: {
+export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, readOnly = false, repair, readOnlyReason, mappingUnavailable }: {
   document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void;
   copying?: boolean; readOnly?: boolean; repair?: { missing: ReadonlySet<string>; onRepair: (worksheet: string) => void }; readOnlyReason?: string;
+  mappingUnavailable?: { reason: string; catalogReadFailed?: boolean };
 }) {
   const [tab, setTab] = useState(document.sheets[0].id);
   const worksheet = document.sheets.find(item => item.id === tab) ?? document.sheets[0];
   const dataset = useMemo(() => datasetOf(worksheet), [worksheet]);
+  const headerReview = useMemo(() => {
+    const diagnostics = spreadsheetHeaderDiagnostics(worksheet);
+    const original = worksheet.rows[(worksheet.headerRow ?? 1) - 1].cells.map(cellText);
+    if (diagnostics.kind === 'invalid-header') return {
+      original, invalid: diagnostics.reason === 'blank-header' ? 'Invalid header row. All header cells are blank.' : 'Invalid header row.',
+    };
+    const competing = new Map(diagnostics.ambiguities
+      .filter(({ column }) => (worksheet.columnBindings?.[column]?.fieldId ?? null) === null)
+      .map(({ column }) => [column, 'Competing field match'] as const));
+    return { original, competing };
+  }, [worksheet]);
   const mapping = mappingOf(worksheet, fields);
   const needsRepair = !readOnly && repair?.missing.has(worksheet.id);
-  const notice = readOnlyReason ? { reason: readOnlyReason } : needsRepair
-    ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) } : undefined;
-  return <MappingGrid notice={notice} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping} onMap={readOnly ? undefined : patch => onMap(worksheet.id, patch)}
-    copy={readOnly ? undefined : { count: sameHeaderWorksheets(document, worksheet.id).length, busy: copying, onCopy: () => onCopy(worksheet.id) }}
+  const notice = readOnlyReason ? { reason: readOnlyReason } : needsRepair && !mappingUnavailable?.catalogReadFailed
+    ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
+    : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
+  return <MappingGrid notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping} onMap={readOnly ? undefined : patch => onMap(worksheet.id, patch)}
+    copy={readOnly || mappingUnavailable?.catalogReadFailed ? undefined : { count: sameHeaderWorksheets(document, worksheet.id).length, busy: copying, onCopy: () => onCopy(worksheet.id) }}
     worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, item === worksheet ? mapping : mappingOf(item, fields)) })), current: worksheet.name,
       onSelect: name => setTab(document.sheets.find(item => item.name === name)!.id) }} />;
 }

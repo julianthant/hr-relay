@@ -80,8 +80,15 @@ export async function closeDraft(adapter: Adapter, id: string, discard: boolean,
   if (!current()) return false;
   const draft = adapter.draft(id);
   if (draft && !discard && draftHasUnsavedWork(draft)) return false;
-  adapter.close(id);
-  return true;
+  return adapter.close(id);
+}
+
+export function reloadSavedMapping(adapter: Adapter, id: string, canEdit: () => boolean) {
+  const writes = writesOf(adapter), draft = adapter.draft(id);
+  const turn = writes.queue.then(() => canEdit() && draft?.phase === 'unconfirmed' && adapter.draft(id) === draft
+    ? adapter.reconcileSave(id, canEdit) : undefined);
+  writes.queue = turn;
+  return turn;
 }
 
 export function copyMapping(adapter: Adapter, id: string, worksheet: string, canEdit: () => boolean): Promise<LibraryChangeResult> {

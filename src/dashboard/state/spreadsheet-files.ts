@@ -63,19 +63,21 @@ export function markFileRegistered(library: SpreadsheetLibrary, id: string, vers
   showDraft(library, key, draft);
 }
 
-export function closeFile(library: SpreadsheetLibrary, id: string): void {
+export function closeFile(library: SpreadsheetLibrary, id: string): boolean {
   if (library.snapshot.opening === id) {
     library.opening++;
     publishLibrary(library, { opening: undefined });
   }
   const key = draftKey(library, id), draft = library.drafts.get(key);
-  if (!draft || isDraftRefusal(moveDraft(library, key, { type: 'closed' }))) return;
+  if (!draft) return true;
+  if (isDraftRefusal(moveDraft(library, key, { type: 'closed' }))) return false;
   const { opened } = draft, { files } = library.snapshot;
   if (opened) {
     library.aliases.delete(opened.libraryId);
     const reopened = withOrigin(library, libraryRow(opened.libraryId, opened.workbook, opened.createdAt, opened.version), opened.libraryId);
     publishLibrary(library, { files: files.map(file => file.id === key ? reopened : file) });
   } else publishLibrary(library, { files: files.filter(file => file.id !== key) });
+  return true;
 }
 
 export function discardFiles(library: SpreadsheetLibrary): void {

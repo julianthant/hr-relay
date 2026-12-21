@@ -4,6 +4,7 @@ import { WorkbookLibraryError } from './workbook-library-error.js';
 import type { EditableWorkbookWire } from '../../models/dashboard/workbooks.js';
 import type { WorkbookOwnership } from './master-changes.js';
 import { canonicalJsonStringify } from '../../rules/validation/canonical-json.js';
+import { spreadsheetSourceHeader } from '../../rules/spreadsheets/column-mapping.js';
 type WorkbookRowKeyWitness = WorkbookReplayContext["witnesses"][number];
 export const same = (a: unknown, b: unknown) => canonicalJsonStringify(JSON.parse(JSON.stringify(a ?? null))) === canonicalJsonStringify(JSON.parse(JSON.stringify(b ?? null)));
 export const address = (sheet: string, row: string, field: string) => JSON.stringify([sheet, row, field]);
@@ -18,6 +19,12 @@ export function workbookKey(value: unknown): string | undefined {
 type Sheet = EditableWorkbookWire['sheets'][number];
 type Row = Sheet['rows'][number];
 type SheetMap = Map<string, { old: Sheet; current: Sheet }>;
+type Binding = NonNullable<Sheet['columnBindings']>[number];
+type SyncProof = {
+  owners: ReturnType<typeof capturedOwners>['owners'];
+  witnesses: readonly WorkbookRowKeyWitness[];
+  verifyLayout: boolean;
+};
 
 function capturedOwners(workbook: EditableWorkbookWire, ownership: WorkbookOwnership) {
   const addressSchema = z.tuple([z.string(), z.string(), z.string()]);
@@ -36,32 +43,106 @@ function capturedOwners(workbook: EditableWorkbookWire, ownership: WorkbookOwner
   return { owners, indexes };
 }
 
-function bindSheet(old: Sheet, current: Sheet, owners: ReturnType<typeof capturedOwners>['owners'], witnesses: readonly WorkbookRowKeyWitness[]) {
-  const mapped = old.columnBindings?.filter(binding => binding.fieldId !== null) ?? [];
-  if (!old.columnBindings || mapped.length === 0) {
-    if (owners.some(owner => owner.sheetId === old.id) || witnesses.some(witness => witness.sheetId === old.id)) return false;
-    return 'skip';
+function isUnmapped(sheet: Sheet) {
+  return sheet.columnBindings?.every(binding => binding.fieldId === null) === true;
+}
+
+function unmappedHeader(old: Sheet, current: Sheet): number | undefined {
+  const row = old.headerRow ?? 1;
+  const header = old.rows[row - 1];
+  const sourceRow = old.sourceHeaderRow ?? header.sourceRow ?? row;
+  if (old.width !== current.width || (header.sourceRow !== undefined && header.sourceRow !== sourceRow)) return undefined;
+  const isSourceRow = (entry: Row, index: number) => (entry.sourceRow ?? index + 1) === sourceRow;
+  const incoming = current.rows.findIndex(isSourceRow);
+  if (incoming < 0 || incoming !== current.rows.findLastIndex(isSourceRow)) return undefined;
+  if (current.headerRow !== undefined && current.headerRow !== incoming + 1) return undefined;
+  if (header.cells.every(cell => spreadsheetSourceHeader(cell.value).trim() === '')) return undefined;
+  return header.cells.every((cell, column) => same(cell.value, current.rows[incoming].cells[column].value)) ? incoming : undefined;
+}
+
+export function preparedSheetLayoutsMatch(workbook: EditableWorkbookWire, incoming: EditableWorkbookWire): boolean {
+  return workbook.sheets.filter(sheet => sheet.columnBindings !== undefined).every(old => {
+    const current = incoming.sheets.find(sheet => sheet.name === old.name);
+    return current !== undefined && (!isUnmapped(old) || unmappedHeader(old, current) !== undefined);
+  });
+}
+
+function bindUnmapped(old: Sheet, current: Sheet, bindings: Binding[]) {
+  const index = unmappedHeader(old, current);
+  if (index === undefined) return false;
+  const header = current.rows[index];
+  current.headerRow = index + 1;
+  current.sourceHeaderRow = header.sourceRow ?? index + 1;
+  current.columnBindings = bindings.map((binding, column) => ({ ...binding, sourceHeader: spreadsheetSourceHeader(header.cells[column].value) }));
+  return true;
+}
+
+function newBindingId(sheet: Sheet, column: number, reserved: ReadonlySet<string>) {
+  let id = `${sheet.id}:column:${column}`;
+  while (reserved.has(id)) id += ':sync';
+  return id;
+}
+
+type HeaderText = (cell: Row['cells'][number]) => Row['cells'][number]['value'];
+
+function mappedColumns(current: Sheet, bindings: Binding[], header: Row, { text, verifyLayout }: { text: HeaderText; verifyLayout: boolean }) {
+  const positional = verifyLayout && bindings.length === header.cells.length &&
+    bindings.every((binding, index) => binding.sourceHeader === text(header.cells[index]));
+  const reserved = new Set(verifyLayout ? bindings.map(binding => binding.id) : []);
+  const repeated = new Set<Row['cells'][number]['value']>();
+  const seen = new Set<Row['cells'][number]['value']>();
+  for (const cell of header.cells) {
+    const value = text(cell);
+    if (seen.has(value)) repeated.add(value);
+    seen.add(value);
   }
+  return header.cells.map((cell, index) => {
+    const value = text(cell);
+    const matches = positional ? [bindings[index]] : bindings.filter(binding => binding.sourceHeader === value);
+    if (matches.length === 1 && (!verifyLayout || !repeated.has(value) || positional)) return { ...matches[0], sourceColumn: index };
+    return { id: newBindingId(current, index, reserved), sourceColumn: index, sourceHeader: typeof value === 'string' ? value : '',
+      fieldId: null, basis: 'unmapped' as const };
+  });
+}
+
+function mappedHeadersMatch(old: Sheet, bindings: Binding[], header: Row, mapped: Binding[]) {
+  const original = old.rows[(old.headerRow ?? 1) - 1];
+  return mapped.every(binding => {
+    const source = bindings.filter(candidate => candidate.sourceHeader === binding.sourceHeader);
+    const matches = header.cells.filter(cell => spreadsheetSourceHeader(cell.value) === binding.sourceHeader);
+    if (source.length !== 1 || matches.length > 1) return false;
+    if (matches.length === 0) return true;
+    const value = original.cells[bindings.indexOf(binding)].value;
+    return spreadsheetSourceHeader(value) === binding.sourceHeader ? same(value, matches[0].value)
+      : matches[0].value === binding.sourceHeader;
+  });
+}
+
+function bindMapped(old: Sheet, current: Sheet, bindings: Binding[], { owners, witnesses, verifyLayout }: SyncProof) {
+  const mapped = bindings.filter(binding => binding.fieldId !== null);
   const ownedFields = new Set(owners.filter(owner => owner.sheetId === old.id).map(owner => owner.fieldId));
   const keyFields = new Set(witnesses.filter(witness => witness.sheetId === old.id).map(witness => witness.keyFieldId));
   const anchors = mapped.filter(binding => binding.fieldId !== null && (!ownedFields.has(binding.fieldId) || keyFields.has(binding.fieldId)));
   if (anchors.length === 0 || new Set(mapped.map(binding => binding.sourceHeader)).size !== mapped.length) return false;
-  const headers = current.rows.flatMap((row, index) => anchors.every(binding => row.cells.filter(cell => cell.value === binding.sourceHeader).length === 1) ? [index] : []);
+  const text = (cell: Row['cells'][number]) => verifyLayout ? spreadsheetSourceHeader(cell.value) : cell.value;
+  const headers = current.rows.flatMap((row, index) => anchors.every(binding => row.cells.filter(cell => text(cell) === binding.sourceHeader).length === 1) ? [index] : []);
   if (headers.length !== 1) return false;
-  current.headerRow = headers[0] + 1;
-  current.sourceHeaderRow = current.headerRow;
   const header = current.rows[headers[0]];
-  current.columnBindings = header.cells.map((cell, index) => {
-    const matches = old.columnBindings?.filter(binding => binding.sourceHeader === cell.value) ?? [];
-    const binding = matches.length === 1 ? matches[0] : undefined;
-    return binding === undefined ? { id: `${current.id}:column:${index}`, sourceColumn: index,
-      sourceHeader: typeof cell.value === 'string' ? cell.value : '', fieldId: null, basis: 'unmapped' as const }
-      : { ...binding, sourceColumn: index };
-  });
+  if (verifyLayout && !mappedHeadersMatch(old, bindings, header, mapped)) return false;
+  current.headerRow = headers[0] + 1;
+  current.sourceHeaderRow = (verifyLayout ? header.sourceRow : undefined) ?? current.headerRow;
+  current.columnBindings = mappedColumns(current, bindings, header, { text, verifyLayout });
   return true;
 }
 
-function mapSheets(workbook: EditableWorkbookWire, next: EditableWorkbookWire, owners: ReturnType<typeof capturedOwners>['owners'], witnesses: readonly WorkbookRowKeyWitness[]) {
+function bindSheet(old: Sheet, current: Sheet, proof: SyncProof) {
+  const { columnBindings } = old;
+  if (columnBindings && !isUnmapped(old)) return bindMapped(old, current, columnBindings, proof);
+  if (proof.owners.some(owner => owner.sheetId === old.id) || proof.witnesses.some(witness => witness.sheetId === old.id)) return false;
+  return proof.verifyLayout && columnBindings ? bindUnmapped(old, current, columnBindings) : 'skip';
+}
+
+function mapSheets(workbook: EditableWorkbookWire, next: EditableWorkbookWire, proof: SyncProof) {
   const sheets: SheetMap = new Map();
   for (const current of next.sheets) {
     const sources = workbook.sheets.filter(sheet => sheet.name === current.name);
@@ -72,11 +153,12 @@ function mapSheets(workbook: EditableWorkbookWire, next: EditableWorkbookWire, o
     if (sources.length !== 1 || current.columnBindings !== undefined) return undefined;
     const old = sources[0];
     if (sheets.has(old.id)) return undefined;
-    const bound = bindSheet(old, current, owners, witnesses);
+    const bound = bindSheet(old, current, proof);
     if (!bound) return undefined;
     if (bound === 'skip') continue;
     sheets.set(old.id, { old, current });
   }
+  if (proof.verifyLayout && workbook.sheets.some(sheet => sheet.columnBindings !== undefined && !sheets.has(sheet.id))) return undefined;
   return sheets;
 }
 
@@ -189,10 +271,10 @@ function copyOwnedCell(owner: ReturnType<typeof capturedOwners>['owners'][number
 }
 
 export function syncByCapturedKeys(workbook: EditableWorkbookWire, incoming: EditableWorkbookWire,
-  ownership: WorkbookOwnership, witnesses: readonly WorkbookRowKeyWitness[]) {
+  { ownership, witnesses, verifyLayout }: Pick<SyncProof, 'witnesses' | 'verifyLayout'> & { ownership: WorkbookOwnership }) {
   const next = structuredClone(incoming), relocated: WorkbookOwnership = {}, movedWitnesses: WorkbookRowKeyWitness[] = [];
   const { owners, indexes } = capturedOwners(workbook, ownership);
-  const sheets = mapSheets(workbook, next, owners, witnesses);
+  const sheets = mapSheets(workbook, next, { owners, witnesses, verifyLayout });
   if (!sheets) return undefined;
   const index = rowIndex();
   const locate = targetLocator(sheets, indexes, witnesses, index);

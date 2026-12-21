@@ -100,7 +100,7 @@ export function useCellSelection() {
   return { box, pick, clear: () => setSelection(undefined) };
 }
 
-export function useGridScroll(windowed: boolean, marked: number, columnWidth: number, { rowCount, columnCount }: { rowCount: number; columnCount: number }) {
+export function useGridScroll(windowed: boolean, columnWidth: number, { rowCount, columnCount }: { rowCount: number; columnCount: number }) {
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [viewportWidth, setViewportWidth] = useState(1024);
   const wrap = useRef<HTMLDivElement>(null), heads = useRef<(HTMLTableCellElement | null)[]>([]);
@@ -113,18 +113,19 @@ export function useGridScroll(windowed: boolean, marked: number, columnWidth: nu
     observer.observe(box);
     return () => observer.disconnect();
   }, [windowed]);
-  useLayoutEffect(() => {
+  const toColumn = (column: number) => {
     const box = wrap.current;
-    if (!box || marked < 0) return;
+    if (!box || column < 0) return;
     if (windowed) {
-      box.scrollLeft = Math.max(0, PREVIEW_GUTTER_WIDTH + marked * columnWidth - (box.clientWidth - columnWidth) / 2);
-      setScroll(current => ({ ...current, left: box.scrollLeft }));
+      box.scrollLeft = Math.max(0, PREVIEW_GUTTER_WIDTH + column * columnWidth - (box.clientWidth - columnWidth) / 2);
+      const left = box.scrollLeft;
+      setScroll(current => ({ ...current, left }));
     } else {
-      const head = heads.current[marked];
+      const head = heads.current[column];
       if (head) box.scrollLeft = head.offsetLeft - (box.clientWidth - head.offsetWidth) / 2;
     }
-  }, [columnWidth, marked, windowed]);
-  return { wrap, heads,
+  };
+  return { wrap, heads, toColumn,
     rows: windowed ? previewWindow(rowCount, scroll.top, 640, PREVIEW_ROW_HEIGHT) : { start: 0, end: rowCount, before: 0, after: 0 },
     columns: previewWindow(columnCount, windowed ? scroll.left : 0, windowed ? viewportWidth : columnCount * columnWidth, columnWidth),
     onScroll: ({ currentTarget }: UIEvent<HTMLElement>) => setScroll({ top: currentTarget.scrollTop, left: currentTarget.scrollLeft }),

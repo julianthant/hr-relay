@@ -650,16 +650,28 @@ Origin-wide browser preferences are never read or adopted.
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.
+If the setup save remains unconfirmed, Back keeps the workbook open, even when chosen again.
+With write access, Reload saved columns reads the library version and reports whether it confirms
+the earlier save. A failed reload leaves the save unconfirmed and the reload action available.
+
+The preview preserves source header text. An unmapped column with a competing field match is
+marked in the grid and in each field picker that offers the column. Ordinary unmapped columns show
+their headers without a warning. A blank header row shows an invalid-header message above the grid.
+These diagnostics also appear in read-only previews, where the Columns panel shows available field
+labels and mappings as text.
 
 The sample dashboard and an unavailable environment allow library search, tag filtering, workbook reads
 and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
 an installed environment. Queued changes check access again before sending. On an installed environment,
 Import stays available while the library list loads, refreshes or fails to load. Field pickers on imports
-and opened workbooks list the fields served workflows require, so they need a current compatibility read.
-While the list loads or refreshes, or when the compatibility read fails or disagrees with the list, the
-Columns panel lists no fields; Set up column mapping and Use for all worksheets stay available. When the
-library list read itself fails, an opened workbook keeps its grid preview and worksheet picker, and its
-Columns panel is read-only with a reload notice until a new list read starts.
+and opened workbooks use a current compatibility read to offer the fields served workflows require.
+When compatibility refreshes, fails or disagrees with the list, an opened workbook retains the last
+verified field labels and shows their worksheet mappings. Existing field triggers stay focusable with
+their choices disabled until compatibility is current. An initial load has no fields to show. Eligible
+Set up column mapping and Use for all worksheets actions stay available during compatibility refresh.
+If the library list read fails, the grid preview and worksheet picker stay available, and the Columns
+panel shows a reload notice and holds mapping changes until a new list read starts.
+
 Library changes, including pins, tags, renames, links, Sync, clones and removals, wait for a current list.
 If a catalog refresh fails, the last loaded entries, search and list actions stay visible beside Retry.
 A retained entry cannot authorize a change until a current list is served. A rename completion
@@ -670,6 +682,10 @@ A failed open announces the problem and offers Retry.
 Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
 focus where the operator moved it.
+
+Opening a field picker scrolls to its mapped column when it has one. Choosing a column scrolls to
+that column. Compatibility refresh settling preserves the grid scroll position, selected cells and
+current focus.
 
 A tag change shows at once and saves in order. If it is refused or stays unconfirmed, the served
 tags return and a toast says why. The page checks an unconfirmed library change by reading its

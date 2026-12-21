@@ -302,7 +302,7 @@ it.each(STALE_CATALOG)('refuses a tag change visibly without showing or sending 
 
 it('restores the list scroll and the opened row focus when Back is chosen while the spreadsheet is still opening', async () => {
   wiring.adapter.draft = vi.fn(() => undefined);
-  wiring.adapter.close = vi.fn();
+  wiring.adapter.close = vi.fn(() => true);
   Object.defineProperty(host, 'scrollTop', { configurable: true, writable: true, value: 240 });
   await render();
   await click(host.querySelector('li[aria-label="Keys.xlsx"]'));
@@ -390,6 +390,47 @@ it('keeps focus on the library background when the catalog renders again', async
   } finally {
     focus.mockRestore();
   }
+});
+
+it.each([true, false])('reconciles a lost setup reply after a failed readback and repeated Back (committed: %s)', async committed => {
+  wiring.actual = true;
+  const { client } = sheetsStoryServer({ seed: 'few' });
+  const served = { ...client };
+  const open = vi.spyOn(served, 'workbookOpen').mockImplementation(async id => {
+    const original = await client.workbookOpen(id);
+    return { ...original, workbook: { ...original.workbook, sheets: original.workbook.sheets.map(sheet => ({ ...sheet, columnBindings: undefined })) } };
+  });
+  const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async (...args) => {
+    if (committed) {
+      await client.workbookSave(...args);
+      open.mockImplementation(id => client.workbookOpen(id));
+    }
+    open.mockRejectedValueOnce(new Error('Readback unavailable'));
+    throw new Error('Save reply lost');
+  });
+  await render(served);
+  const row = () => host.querySelector('li[aria-label="Onboarding list.xlsx"]');
+  const button = (name: string) => byText('button', name);
+  await vi.waitFor(() => assert.ok(row()));
+  await click(row());
+  await click(button('Set up column mapping'));
+  const reload = () => button('Reload saved columns');
+  await vi.waitFor(() => assert.ok(reload()));
+  assert.equal(button('Set up column mapping'), undefined);
+  await click(button('Back'));
+  await click(button('Back'));
+  assert.ok(reload());
+  assert.doesNotMatch(document.body.textContent ?? '', /Back again to discard/u);
+  assert.equal(open.mock.calls.length, 2);
+  await click(reload());
+  assert.match(document.body.textContent ?? '', committed ? /Column save confirmed/u : /The earlier save remains unconfirmed/u);
+  assert.equal(save.mock.calls.length, 1);
+  await click(button('Back'));
+  await click(row());
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  assert.equal(reload(), undefined);
+  assert.equal(Boolean(button('Set up column mapping')), !committed);
+  assert.equal(open.mock.calls.length, 4);
 });
 
 it('keeps a small grid selection and background focus after a pending mapping save confirms', async () => {

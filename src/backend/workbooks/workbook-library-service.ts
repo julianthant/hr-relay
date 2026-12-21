@@ -12,6 +12,7 @@ import { referenceCapture } from "./reference-capture.js";
 import { readReferenceRows } from "./reference-rows.js";
 import { projectWorkbookCompatibility, WorkbookActiveSnapshotRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionStatusSchema, type WorkbookCompatibilitySource, type WorkflowWorkbookSelectionRecord, type WorkbookLibraryActionRecord, type WorkbookLibraryActionResult, type WorkbookLibraryEntry, type WorkbookLibraryState, type WorkbookLibrarySyncRecord, type WorkbookLibraryOriginSchema, type WorkflowWorkbookRequirementInput } from "../../models/dashboard/workbook-library.js";
 import { WorkbookCloneRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema, workbookLocalImportLibraryId } from "../../models/dashboard/workbook-library.js";
+import { preparedSheetLayoutsMatch } from "./captured-key-sync.js";
 
 export interface WorkbookLibraryRepository {
   lastUsed(workflowId: string): WorkflowWorkbookSelectionRecord | undefined;
@@ -262,17 +263,17 @@ function actions(deps: LibraryDeps, { read, running, tracked, withDownloadedWork
       const record = read(libraryId), state = deps.repository.libraryState(libraryId);
       if (record.version !== action.expectedVersion || state.revision !== action.expectedRevision) throw new WorkbookLibraryError('WORKBOOK_VERSION_CONFLICT');
       signal.throwIfAborted();
-      const apply = (workbook?: EditableWorkbookWire) => {
-        assertCurrent();
-        return deps.repository.libraryAction(libraryId, action, deps.clock.now().toISOString(), workbook);
-      };
       if (action.change.kind === 'sync') return tracked(libraryId, finish =>
         withDownloadedWorkbook(libraryId, action.operationId, signal, workbook => deps.repository.atomically(() => {
-          const result = apply(workbook);
+          assertCurrent();
+          if (deps.repository.read(libraryId)?.version === record.version && deps.repository.libraryState(libraryId).revision === state.revision &&
+            !preparedSheetLayoutsMatch(encodeSavedWorkbook(record).workbook, workbook)) throw new WorkbookLibraryError('WORKBOOK_SYNC_LAYOUT_CHANGED');
+          const result = deps.repository.libraryAction(libraryId, action, deps.clock.now().toISOString(), workbook);
           finish({ result: 'ok' });
           return result;
         })));
-      return apply();
+      assertCurrent();
+      return deps.repository.libraryAction(libraryId, action, deps.clock.now().toISOString());
     },
   };
 }
