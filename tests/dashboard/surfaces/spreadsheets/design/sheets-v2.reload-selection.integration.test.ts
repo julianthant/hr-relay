@@ -160,7 +160,7 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     await vi.waitFor(() => assert.equal(save.mock.calls.length, 1));
     await click(legalName());
     await click(menuChoice('None'));
-    assert.equal(legalName(), null, 'The in-flight edit clears Legal name');
+    assert.equal(legalName() === null, true, 'The in-flight edit clears Legal name');
     assert.ok(employeeNotes());
     await act(async () => finish.resolve());
     const reload = () => view.button('Reload saved columns');
@@ -179,8 +179,8 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
       .map(row => [...row.children].map(cell => cell.textContent?.trim()));
     assert.deepEqual(heldMappings.filter(([label]) => label === 'Employee ID'), [['Employee ID', 'Notes']]);
     assert.deepEqual(heldMappings.filter(([label]) => label === 'Legal name'), [], 'The held draft omits the cleared optional mapping');
-    assert.equal(employeeNotes(), null, 'The held mapping is read-only until the save is reconciled');
-    assert.equal(heldPanel.querySelector('button[data-mapping-field]'), null);
+    assert.equal(employeeNotes() === null, true, 'The held mapping is read-only until the save is reconciled');
+    assert.equal(heldPanel.querySelector('button[data-mapping-field]') === null, true);
     assert.equal(save.mock.calls.length, 1);
     await click(view.button('Back'));
     await click(view.row());
@@ -190,7 +190,7 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     assert.match(pageText(), /There are unsaved column changes/u);
     assert.match(pageText(), /Earlier column save confirmed/u);
     assert.doesNotMatch(pageText(), /(?:^|[^a-z])Column save confirmed/u);
-    assert.equal(panel()?.querySelector('button[aria-label^="Legal name column,"]'), null, 'Legal name remains cleared after recovery');
+    assert.equal(panel()?.querySelector('button[aria-label^="Legal name column,"]') === null, true, 'Legal name remains cleared after recovery');
     await click(employeeNotes());
     assert.equal(menuChoice('Name')?.getAttribute('aria-checked'), 'false', 'The cleared Name column is available in the recovered draft');
     assert.equal(menuChoice('Notes')?.getAttribute('aria-checked'), 'true', 'Employee ID still uses Notes');

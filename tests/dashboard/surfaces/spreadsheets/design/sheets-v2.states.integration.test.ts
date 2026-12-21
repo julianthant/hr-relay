@@ -117,13 +117,13 @@ it('offers column setup only with installed access and keeps the selected previe
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   assert.match(host.textContent ?? '', /Sample dashboard is read-only/u);
-  assert.equal(button('Set up column mapping'), undefined);
+  assert.equal(button('Set up column mapping') === undefined, true);
   await render(undefined, 'unavailable');
   assert.match(host.textContent ?? '', /Dashboard environment is unavailable/u);
-  assert.equal(button('Set up column mapping'), undefined);
+  assert.equal(button('Set up column mapping') === undefined, true);
   await render();
   assert.match(host.textContent ?? '', /Column mapping has not been set up/u);
-  assert.equal(host.querySelector('button[aria-label="Email column, not mapped"]'), null);
+  assert.equal(host.querySelector('button[aria-label="Email column, not mapped"]') === null, true);
   await click(button('Set up column mapping'));
   assert.equal(wiring.adapter.change.mock.calls.length, 1);
   const cell = host.querySelector('tbody td:last-child');
@@ -136,7 +136,7 @@ it('offers column setup only with installed access and keeps the selected previe
   });
   wiring.draft = { document: stored, opened: { workbook: stored } };
   await render();
-  assert.equal(host.querySelector('tbody td[data-selected]'), cell);
+  assert.equal(host.querySelector('tbody td[data-selected]') === cell, true);
   assert.ok(host.querySelector('button[aria-label="Email column, not mapped"]'));
 });
 

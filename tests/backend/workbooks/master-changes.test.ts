@@ -137,17 +137,9 @@ it('keeps a genuine operator edit when an exact duplicate-header layout proves t
 });
 
 function largeWorkbook(rows: number) {
-  return EditableWorkbookWireSchema.parse({
-    libraryId: 'synthetic-library', name: 'Large.xlsx', themes: [], hasFormulas: false,
-    sheets: [{ id: 'people', name: 'People', width: 2, hidden: [], headerRow: 1,
-      columnBindings: [
-        { id: 'key', sourceColumn: 0, sourceHeader: 'Key', fieldId: 'eid', basis: 'manual' },
-        { id: 'notes', sourceColumn: 1, sourceHeader: 'Notes', fieldId: 'roster.notes', basis: 'manual' },
-      ],
-      rows: [{ id: 'header', cells: [{ value: 'Key' }, { value: 'Notes' }] },
-        ...Array.from({ length: rows }, (_, index) => ({ id: `row-${index}`, cells: [{ value: `synthetic-${index}` }, { value: `note-${index}` }] }))],
-    }],
-  });
+  const workbook = syncInput().workbook; workbook.name = 'Large.xlsx';
+  workbook.sheets[0].rows = [workbook.sheets[0].rows[0], ...Array.from({ length: rows }, (_, index) => ({ id: `row-${index}`, cells: [{ value: `synthetic-${index}` }, { value: `note-${index}` }] }))];
+  return workbook;
 }
 
 it('saves a large workbook without searching the incoming rows for every cell', () => {
@@ -243,6 +235,18 @@ it('refuses an exact-version clear of a captured key binding before its witness 
   expect(result.receipt).toMatchObject({ state: 'refused', reason: 'invalid', version: 1, changes: [] });
   expect(result.workbook).toEqual(before.workbook);
   expect(input.context).toEqual(before.context);
+});
+
+it('applies an unowned mapped worksheet removal and refuses one that still has owners', () => {
+  const input = syncInput(), archive = { ...structuredClone(input.workbook.sheets[0]), id: 'archive', name: 'Archive' };
+  const workbook = { ...input.workbook, sheets: [archive, input.workbook.sheets[0]] };
+  const ownership = WorkbookOwnershipSchema.parse({ '["archive","first","roster.notes"]': { owner: 'operator' } });
+  const operation = WorkbookOperationSchema.parse({ ...input.operation, source: { kind: 'operator' },
+    change: { kind: 'save', expectedVersion: 1, workbook: { ...workbook, sheets: workbook.sheets.slice(1) } } });
+  const save = (next: WorkbookOwnership, witnesses: typeof input.context.witnesses = []) => applyMasterChange({ ...input, workbook, ownership: next, operation, preserveUnmappedPositions: true, context: { captured: true, witnesses } });
+  expect(save({}, [{ sheetId: 'people', rowId: 'first', keyFieldId: 'eid', key: 'synthetic-a' }])).toMatchObject({ receipt: { state: 'applied', version: 2 }, ownership: {}, workbook: { sheets: [workbook.sheets[1]] } });
+  expect(save(ownership)).toMatchObject({ receipt: { state: 'refused', reason: 'invalid', version: 1 }, workbook, ownership });
+  expect(save({}, [{ sheetId: 'archive', rowId: 'first', keyFieldId: 'eid', key: 'synthetic-a' }])).toMatchObject({ receipt: { state: 'refused', reason: 'invalid', version: 1 }, workbook });
 });
 
 it('keeps ownership created by a legacy mapping-only clear when current evidence cannot prove the original column', () => {

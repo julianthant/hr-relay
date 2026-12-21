@@ -149,8 +149,9 @@ async function fixture(duplicate = false, full = false) {
   };
   const edit = (change: (workbook: ReturnType<typeof library.read>["workbook"]) => void) => {
     const current = library.read(saved.libraryId), workbook = structuredClone(current.workbook); change(workbook);
-    library.operatorOperation(saved.libraryId, randomUUID(), { kind: "save", expectedVersion: current.version,
+    const receipt = library.operatorOperation(saved.libraryId, randomUUID(), { kind: "save", expectedVersion: current.version,
       workbook: encodeEditableWorkbook(workbook) });
+    assert.equal(receipt.state, "applied");
   };
   return { ...h, repository, library, id: saved.libraryId, planner, makePlanner, selection, request, plan, start, running,
     runs, runReferenceDigest, section, choice, edit };

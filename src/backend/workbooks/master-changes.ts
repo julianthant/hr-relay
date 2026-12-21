@@ -162,7 +162,7 @@ export function replaceWorkbookContent(before: EditableWorkbookWire, next: Edita
         const field = sheet.columnBindings?.[col]?.fieldId ?? `column:${col}`;
         const nextCol = nextSheet?.columnBindings ? incoming.columns(nextSheet, field)[0] : col;
         const after = nextCol === undefined ? undefined : nextRow?.cells[nextCol];
-        if (!same(cell, after ?? null)) {
+        if (nextSheet !== undefined && !same(cell, after ?? null)) {
           ownership[address(sheet.id, row.id, field)] = { owner: 'operator' };
         }
       });

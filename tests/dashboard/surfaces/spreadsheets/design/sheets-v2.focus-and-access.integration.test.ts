@@ -174,15 +174,15 @@ it.each(['field', 'search', 'outside'] as const)('keeps focus in the operator’
   const focused = { field, search, outside }[location];
   field.focus();
   focused.focus();
-  assert.equal(document.activeElement, focused);
+  assert.equal(document.activeElement === focused, true);
 
   await render(client, 'unavailable');
   const preview = host.querySelector<HTMLElement>('[role="region"][aria-label="Worksheet cells"]');
   assert.ok(preview?.classList.contains('ds-focus'));
   assert.equal(preview?.tabIndex, 0);
   assert.equal(field.isConnected, false);
-  assert.equal(button('Reload saved columns'), undefined);
-  assert.equal(document.activeElement, location === 'field' ? preview : focused);
+  assert.equal(button('Reload saved columns') === undefined, true);
+  assert.equal(document.activeElement === (location === 'field' ? preview : focused), true);
 });
 
 async function failMappingReadback(moveFocusToSearch: boolean) {

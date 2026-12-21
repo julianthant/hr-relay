@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
+import { useRef, useState, type FocusEvent } from 'react';
 import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import { useSheetAccess } from './sheets-v2-access-model.js';
@@ -166,28 +166,26 @@ export function mappingPickerFinalFocus(trigger: HTMLButtonElement | null, popup
   return activeElement === body || activeElement === trigger || popup?.contains(activeElement) ? trigger : false;
 }
 
+function restoreClearedPicker(pending: { current: ClearedPicker | null }, picker: ClearedPicker, mapping: Mapping) {
+  if (pending.current !== picker || picker.trigger.isConnected) return;
+  pending.current = null;
+  if (Object.hasOwn(mapping, picker.key) || !picker.heading.isConnected) return;
+  const active = document.activeElement;
+  if (active === document.body || picker.popup?.contains(active)) picker.heading.focus({ preventScroll: true });
+}
+
 export function useClearedMappingFocus(mapping: Mapping) {
   const pending = useRef<ClearedPicker | null>(null);
-  useLayoutEffect(() => {
-    const trackFocus = ({ target }: globalThis.FocusEvent) => {
-      const picker = pending.current;
-      if (picker && target instanceof Node && target !== picker.trigger && !picker.popup?.contains(target)) pending.current = null;
-    };
-    document.addEventListener('focusin', trackFocus, true);
-    return () => document.removeEventListener('focusin', trackFocus, true);
-  }, []);
-  useLayoutEffect(() => {
-    const picker = pending.current;
-    if (!picker || picker.trigger.isConnected) return;
-    pending.current = null;
-    if (Object.hasOwn(mapping, picker.key) || !picker.heading.isConnected) return;
-    const active = document.activeElement;
-    if (active === document.body || picker.popup?.contains(active)) picker.heading.focus({ preventScroll: true });
-  });
+  const mappingRef = useRef(mapping);
+  mappingRef.current = mapping;
+  const picker = pending.current;
+  if (picker !== null && !Object.hasOwn(mapping, picker.key)) {
+    queueMicrotask(() => restoreClearedPicker(pending, picker, mappingRef.current));
+  }
   return (key: string, trigger: HTMLButtonElement | null, popup: HTMLElement | null) => {
     const heading = trigger?.closest('aside')?.querySelector('h3');
     const active = document.activeElement;
-    if (trigger && heading && (active === document.body || active === trigger || popup?.contains(active))) {
+    if (trigger && heading instanceof HTMLElement && (active === document.body || active === trigger || popup?.contains(active))) {
       pending.current = { key, trigger, popup, heading };
     }
   };
