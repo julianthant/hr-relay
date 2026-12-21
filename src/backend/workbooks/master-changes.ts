@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { WorkbookReplayContext } from '../../models/dashboard/workbook-library.js';
 import { EditableWorkbookWireSchema, WorkbookOperationReceiptSchema, type EditableWorkbookWire, type WorkbookType, type WorkbookOperation, type WorkbookOperationReceipt } from '../../models/dashboard/workbooks.js';
-import { addOwnedColumn, address, bindKeyedSheet, columns, same, syncByCapturedKeys, workbookKey } from './captured-key-sync.js';
+import { addOwnedColumn, address, bindKeyedSheet, columns, hasDuplicateHeader, same, syncByCapturedKeys, workbookKey } from './captured-key-sync.js';
 
 export { workbookKey };
 export const WorkbookOwnershipSchema = z.record(z.string(), z.discriminatedUnion('owner', [
@@ -209,7 +209,6 @@ function bindLegacyIncoming(workbook: EditableWorkbookWire, incoming: Sheet, key
   if (columns(incoming, keyFieldId).length !== 1) return false;
   return true;
 }
-
 function copyField(source: { sheet: Sheet; row: Row; verifyLayout: boolean }, target: Match, field: string, owner: WorkbookOwnership[string]) {
   const { sheet, row, verifyLayout } = source;
   let targetColumns = columns(target.sheet, field);
@@ -220,6 +219,7 @@ function copyField(source: { sheet: Sheet; row: Row; verifyLayout: boolean }, ta
     if (index === undefined) return false;
     targetColumns = [index];
   }
+  if (verifyLayout && (hasDuplicateHeader(sheet, sourceColumns[0]) || hasDuplicateHeader(target.sheet, targetColumns[0]))) return false;
   const cell = target.row.cells[targetColumns[0]], original = row.cells[sourceColumns[0]];
   if (owner.owner === 'relay' && !same(original.value, owner.value)) return false;
   Object.assign(cell, structuredClone(original));

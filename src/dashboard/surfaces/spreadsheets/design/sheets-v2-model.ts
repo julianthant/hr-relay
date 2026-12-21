@@ -84,11 +84,17 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
   const selected = useRef(selection);
   selected.current = selection;
   const [offer, setOffer] = useState<{ result: DiscardOffer; confirming: boolean }>();
+  const reloadRequest = useRef<object | undefined>(undefined);
+  const pending = useRef<object | undefined>(undefined);
   const active = offer?.result.current() ? offer : undefined;
   const receipt = `sheets-save-${openId}`;
   const reload = () => {
-    const current = () => selected.current === selection && canEdit();
-    if (!openId || !current()) return;
+    if (!openId || selected.current !== selection || !canEdit()) return;
+    const request = {};
+    reloadRequest.current = request;
+    const current = () => reloadRequest.current === request && selected.current === selection && canEdit();
+    pending.current = undefined;
+    setOffer(undefined);
     void reloadSavedMapping(adapter, openId, current).then(result => {
       if (!result || !current()) return;
       if (result.state === 'discard-available') setOffer({ result, confirming: false });
@@ -100,11 +106,24 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
   };
   const discard = active && {
     open: active.confirming,
-    setOpen: (confirming: boolean) => setOffer(held => held === active ? { ...held, confirming } : held),
+    setOpen: (confirming: boolean) => {
+      if (!confirming) pending.current = undefined;
+      setOffer(held => held === active ? { ...held, confirming } : held);
+    },
     confirm: () => {
-      setOffer(undefined);
-      if (active.result.discard()) added('Opened saved columns', 'The earlier save remains unconfirmed.', receipt);
+      if (pending.current || !active.confirming) return;
+      const attempt = {};
+      pending.current = attempt;
+      const confirming = () => pending.current === attempt && selected.current === selection && canEdit();
+      void active.result.discard(confirming).then(discarded => {
+        if (pending.current !== attempt) return;
+        pending.current = undefined;
+        if (selected.current !== selection || !canEdit()) return;
+        setOffer(undefined);
+        if (discarded) added('Opened saved columns', 'The earlier save remains unconfirmed.', receipt);
+        else failed('Column save unconfirmed', 'Could not verify the offered version. Your edits are still pending. Reload the saved columns again.', receipt);
+      });
     },
   };
-  return { reload, discard, leave: () => setOffer(undefined) };
+  return { reload, discard, leave: () => { reloadRequest.current = undefined; pending.current = undefined; setOffer(undefined); } };
 }

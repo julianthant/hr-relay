@@ -42,6 +42,57 @@ it('syncs General mapped rows only with captured key proof and retains operator 
   expect(f.repository.operation(f.id, operation)).toMatchObject({ state: 'applied' });
   expect(f.service.read(f.id)).toEqual(synced);
 });
+it.each(['General', 'keyed'] as const)('refuses %s Sync when source values swap between identical owned and unowned headers', type => {
+  const f = open();
+  const created = f.service.create({ name: 'Duplicate notes.xlsx', themes: [], hasFormulas: false,
+    sheets: [{ id: 'people', name: 'People', width: 4, hidden: [], headerRow: 1,
+      columnBindings: [
+        { id: 'key', sourceColumn: 0, sourceHeader: 'Employee ID', fieldId: 'eid', basis: 'manual' },
+        { id: 'result', sourceColumn: 1, sourceHeader: 'Result', fieldId: 'roster.result', basis: 'manual' },
+        { id: 'first-note', sourceColumn: 2, sourceHeader: 'Notes', fieldId: 'roster.otherNotes', basis: 'manual' },
+        { id: 'second-note', sourceColumn: 3, sourceHeader: 'Notes', fieldId: 'roster.notes', basis: 'manual' },
+      ], rows: [
+        { id: 'header', cells: ['Employee ID', 'Result', 'Notes', 'Notes'].map(value => ({ value })) },
+        { id: 'person', cells: ['synthetic-001', null, 'source-left', 'source-right'].map(value => ({ value })) },
+      ] }] });
+  const id = created.libraryId;
+  if (type === 'General') {
+    expect(f.repository.operation(id, { operationId: 'capture-key', at,
+      source: { kind: 'run-reference', runId: '10000000-0000-4000-8000-000000000001', referenceDigest: 'a'.repeat(64),
+        authority: { contentRevision: 1, sheetId: 'people', keyFieldId: 'eid', requiredFields: ['eid', 'roster.result'], writableFields: ['roster.result'] } },
+      change: { kind: 'patch', key: 'synthetic-001', values: { 'roster.result': 'complete' }, expectedVersion: 1,
+        selection: { sheetId: 'people', rowId: 'person', expectedVersion: 1 } } })).toMatchObject({ state: 'applied' });
+  } else {
+    f.service.putType({ id: 'keyed', name: 'Keyed', keyFieldId: 'eid', fields: ['eid', 'roster.result', 'roster.otherNotes', 'roster.notes'], defaultWorkbookId: null });
+    expect(f.service.operatorOperation(id, 'select-keyed', { kind: 'metadata', expectedVersion: 1,
+      metadata: { typeId: 'keyed', sharePoint: null } })).toMatchObject({ state: 'applied' });
+  }
+  const current = f.service.read(id), edited = structuredClone(current.workbook);
+  edited.sheets[0].rows[1].cells[3].value = 'operator-note';
+  const saved = f.service.save(id, current.version, edited);
+  expect(f.service.journal(id).at(-1)?.changes).toEqual([expect.objectContaining({ fieldId: 'roster.notes', oldValue: 'source-right', newValue: 'operator-note' })]);
+  const cleared = structuredClone(saved.workbook), binding = cleared.sheets[0].columnBindings?.[2];
+  if (binding === undefined) throw new Error('Expected first Notes binding');
+  binding.fieldId = null;
+  binding.basis = 'unmapped';
+  const before = f.service.save(id, saved.version, cleared), incoming = encodeSavedWorkbook(created).workbook;
+  expect(f.service.journal(id).at(-1)?.changes).toEqual([]);
+  const sheet = incoming.sheets[0], row = sheet.rows[1];
+  delete sheet.columnBindings;
+  row.id = 'incoming-person';
+  row.cells = [row.cells[0], row.cells[1], row.cells[3], row.cells[2]];
+  const persisted = f.database.prepare('SELECT ownership_json, sync_context_json FROM workbook_library WHERE id=?');
+  const ownership = persisted.get(id), state = f.repository.libraryState(id), journal = f.service.journal(id);
+  const operation = { operationId: 'swapped-notes', at, source: { kind: 'sync' as const, syncId: 'swapped-notes' },
+    change: { kind: 'sync' as const, expectedVersion: before.version, workbook: incoming } };
+  const receipt = f.repository.operation(id, operation);
+  expect(receipt).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: before.version, changes: [] });
+  expect(f.service.read(id)).toEqual(before);
+  expect(persisted.get(id)).toEqual(ownership);
+  expect(f.repository.libraryState(id)).toEqual(state);
+  expect(f.repository.operation(id, operation)).toEqual(receipt);
+  expect(f.service.journal(id)).toEqual([...journal, receipt]);
+});
 it('refuses General owned sync when a captured key is removed or duplicated without changing the workbook', () => {
   const f = generalFixture(); f.repository.operation(f.id, f.captured('captured-fill'));
   const before = f.service.read(f.id);

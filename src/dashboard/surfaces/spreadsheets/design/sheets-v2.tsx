@@ -31,7 +31,10 @@ function renderDiscardConfirmation(open: Sheet | undefined, discard: Discard, re
   return open && discard?.open && <ConfirmDialog open onOpenChange={discard.setOpen} title="Discard unsaved column edits?"
     description="Your unsaved column edits will be lost when you open the newer saved version."
     confirmLabel="Discard edits and open saved version" destructive onConfirm={discard.confirm}
-    onCloseAutoFocus={event => { event.preventDefault(); restoreFocus(); }} />;
+    onCloseAutoFocus={event => {
+      event.preventDefault();
+      restoreFocus();
+    }} />;
 }
 
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {

@@ -498,7 +498,9 @@ by position when the download proves
 the stored source header row, column count and raw typed header values in order. A legacy worksheet
 with missing bindings keeps those bindings absent and retains the header position after the same
 proof. A failed positional proof stops Sync for review. Carrying owned cells forward still requires
-unique row keys and the evidence required by the workbook's Sync path.
+unique row keys and the evidence required by the workbook's Sync path. Identical typed headers
+at multiple column positions cannot prove the continuity of an owned column. Sync refuses in
+that case and preserves the saved workbook for review.
 When a download omits an owned output column and Sync can still prove the row keys and layout,
 Relay carries the original typed header cell and binding with the owned values. A later download
 can match that column by the original header type and value.

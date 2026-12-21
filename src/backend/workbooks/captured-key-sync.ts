@@ -119,6 +119,13 @@ function sameHeaderValue(left: HeaderValue, right: HeaderValue) {
   return left === right || (left !== null && right !== null && typeof left === 'object' && typeof right === 'object' && left.value === right.value);
 }
 
+export function hasDuplicateHeader(sheet: Sheet, column: number) {
+  const cells = sheet.rows[(sheet.headerRow ?? 1) - 1]?.cells;
+  if (cells === undefined) return false;
+  const cell = cells[column];
+  return cell !== undefined && cells.some((candidate, index) => index !== column && sameHeaderValue(candidate.value, cell.value));
+}
+
 function capturedHeaders(old: Sheet, bindings: Binding[], mapped: Binding[]) {
   const original = old.rows[(old.headerRow ?? 1) - 1];
   if (original === undefined) return undefined;
@@ -324,6 +331,11 @@ export function addOwnedColumn(source: Sheet, column: number, sheet: Sheet, mode
   return index;
 }
 
+function copyCellContent(cell: Row['cells'][number], oldCell: Row['cells'][number]) {
+  Object.assign(cell, structuredClone(oldCell));
+  for (const name of ['richText', 'hyperlink', 'tooltip'] as const) if (oldCell[name] === undefined) delete cell[name];
+}
+
 function copyOwnedCell(owner: ReturnType<typeof capturedOwners>['owners'][number], source: Sheet, target: { sheet: Sheet; row: Row },
   { index, verifyLayout }: { index: ReturnType<typeof rowIndex>; verifyLayout: boolean }) {
   const { indexedColumns, columnsBySheet, rowFor } = index;
@@ -340,9 +352,8 @@ function copyOwnedCell(owner: ReturnType<typeof capturedOwners>['owners'][number
     targetColumns = [added];
     columnsBySheet.get(target.sheet)?.set(owner.fieldId, targetColumns);
   }
-  const cell = target.row.cells[targetColumns[0]];
-  Object.assign(cell, structuredClone(oldCell));
-  for (const name of ['richText', 'hyperlink', 'tooltip'] as const) if (oldCell[name] === undefined) delete cell[name];
+  if (verifyLayout && (hasDuplicateHeader(source, sourceColumns[0]) || hasDuplicateHeader(target.sheet, targetColumns[0]))) return false;
+  copyCellContent(target.row.cells[targetColumns[0]], oldCell);
   return true;
 }
 

@@ -299,7 +299,10 @@ describe('spreadsheet page writes', () => {
     const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
     const sheet = adapter.draft('saved')!.document.sheets[0], headers = datasetOf(sheet).headers;
     let store = saved(3), release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
-    client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => { await gate; return (store = savedFromPayload(version + 1, workbook)); });
+    client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => {
+      await gate;
+      return (store = savedFromPayload(version + 1, workbook));
+    });
     client.workbookSave.mockImplementation(async (_id, version, workbook) => (store = savedFromPayload(version + 1, workbook)));
     client.workbookOpen.mockImplementation(async () => store);
     const a = editMapping(adapter, 'saved', { worksheet: sheet.id, patch: { eid: headers[0] }, canEdit: () => true });

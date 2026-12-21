@@ -150,32 +150,50 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     throw new Error('Save reply lost');
   });
   await withOnboarding(served, async view => {
-    const field = (name: string) => view.host.querySelector(`button[aria-label="${name}"]`);
-    await vi.waitFor(() => assert.ok(field('Legal name column, Name')));
-    await click(field('Legal name column, Name'));
-    await click(menuChoice('None'));
-    await vi.waitFor(() => assert.equal(save.mock.calls.length, 1));
+    const panel = () => view.host.querySelector('aside[aria-label="Columns"]');
+    const field = (name: string) => panel()?.querySelector(`button[aria-label="${name}"]`);
+    const legalName = () => field('Legal name column, Name');
+    const employeeNotes = () => field('Employee ID column, Notes');
+    await vi.waitFor(() => assert.ok(legalName()));
     await click(field('Employee ID column, Employee ID'));
     await click(menuChoice('Notes'));
-    const later = () => field('Employee ID column, Notes');
-    assert.ok(later());
+    await vi.waitFor(() => assert.equal(save.mock.calls.length, 1));
+    await click(legalName());
+    await click(menuChoice('None'));
+    assert.equal(legalName(), null, 'The in-flight edit clears Legal name');
+    assert.ok(employeeNotes());
     await act(async () => finish.resolve());
     const reload = () => view.button('Reload saved columns');
     await vi.waitFor(() => assert.ok(reload()));
     assert.equal(open.mock.calls.length, 3);
     const committed = await client.workbookOpen('plain');
-    assert.deepEqual(committed.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId), ['eid', null, null]);
-    assert.deepEqual(save.mock.calls, [['plain', committed.version - 1, committed.workbook]]);
+    assert.equal(committed.version, original.version + 1);
+    assert.deepEqual(committed.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId), [null, 'fullName', 'eid']);
+    assert.deepEqual(save.mock.calls, [['plain', original.version, committed.workbook]]);
     open.mockResolvedValueOnce({ ...committed, workbook: original.workbook });
     await click(reload());
-    assert.ok(reload(), 'A matching revision with different content leaves the draft held');
+    assert.ok(view.button('Discard edits and open saved version'), 'A divergent successor offers explicit discard');
+    const heldPanel = panel();
+    assert.ok(heldPanel);
+    const heldMappings = [...heldPanel.querySelectorAll(':scope > div')]
+      .map(row => [...row.children].map(cell => cell.textContent?.trim()));
+    assert.deepEqual(heldMappings.filter(([label]) => label === 'Employee ID'), [['Employee ID', 'Notes']]);
+    assert.deepEqual(heldMappings.filter(([label]) => label === 'Legal name'), [], 'The held draft omits the cleared optional mapping');
+    assert.equal(employeeNotes(), null, 'The held mapping is read-only until the save is reconciled');
+    assert.equal(heldPanel.querySelector('button[data-mapping-field]'), null);
     assert.equal(save.mock.calls.length, 1);
+    await click(view.button('Back'));
+    await click(view.row());
     await click(reload());
-    await vi.waitFor(() => assert.ok(later(), 'The later mapping stays visible as a draft'));
+    await vi.waitFor(() => assert.ok(employeeNotes(), 'The confirmed Employee ID mapping is editable again'));
     assert.equal(reload() === undefined, true, 'Reload action disappears after confirming the first save');
     assert.match(pageText(), /There are unsaved column changes/u);
     assert.match(pageText(), /Earlier column save confirmed/u);
     assert.doesNotMatch(pageText(), /(?:^|[^a-z])Column save confirmed/u);
+    assert.equal(panel()?.querySelector('button[aria-label^="Legal name column,"]'), null, 'Legal name remains cleared after recovery');
+    await click(employeeNotes());
+    assert.equal(menuChoice('Name')?.getAttribute('aria-checked'), 'false', 'The cleared Name column is available in the recovered draft');
+    assert.equal(menuChoice('Notes')?.getAttribute('aria-checked'), 'true', 'Employee ID still uses Notes');
     assert.equal(open.mock.calls.length, 5);
     assert.equal(save.mock.calls.length, 1);
     assert.deepEqual(await client.workbookOpen('plain'), committed);
@@ -190,9 +208,8 @@ it('keeps later mapping edits until the operator discards them and opens a newer
   const original = await client.workbookOpen('plain'), served = { ...client };
   const finish = Promise.withResolvers<void>();
   const open = vi.spyOn(served, 'workbookOpen');
-  const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async (...request) => {
+  const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async () => {
     await finish.promise;
-    await client.workbookSave(...request);
     open.mockRejectedValueOnce(new Error('First readback lost')).mockRejectedValueOnce(new Error('Second readback lost'));
     throw new Error('Save reply lost');
   });
@@ -215,25 +232,39 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     await act(async () => finish.resolve());
     await vi.waitFor(() => assert.ok(reload()));
 
+    assert.deepEqual([...open.mock.calls], [['plain'], ['plain'], ['plain']]);
     open.mockResolvedValueOnce(original);
     await click(reload());
+    assert.equal([...open.mock.calls].length, 4, 'Reload reads the original revision after both failed readbacks');
     assert.ok(reload());
     assert.equal(discard() === undefined, true, 'The original revision offers no discard action');
     assert.match(panel(), /Employee IDNotes/u);
 
-    const committed = await client.workbookOpen('plain');
-    assert.equal(committed.version, original.version + 1);
-    const latest = await client.workbookSave('plain', committed.version, original.workbook);
-    assert.equal(latest.version, original.version + 2);
+    const conflicting = await client.workbookSave('plain', original.version, original.workbook);
+    assert.equal(conflicting.version, original.version + 1);
     await click(reload());
     await vi.waitFor(() => assert.ok(discard()));
     assert.match(panel(), /Employee IDNotes/u);
     assert.equal(field('Employee ID column, Employee ID') === null, true, 'The saved mapping remains unopened');
-    await click(button('Back'));
+    const back = button('Back');
+    assert.ok(back);
+    await act(async () => back.focus());
+    await click(back);
     assert.equal(document.activeElement === row(), true, 'Back returns focus to the workbook row');
     await click(row());
     assert.match(panel(), /Employee IDNotes/u);
+    assert.equal([...open.mock.calls].length, 5, 'Reopening retains the held draft without another read');
+    const earlierReload = Promise.withResolvers<Opened>(), latestReload = Promise.withResolvers<Opened>();
+    open.mockReturnValueOnce(earlierReload.promise).mockReturnValueOnce(latestReload.promise);
+    const beforeReloads = open.mock.calls.length;
     await click(reload());
+    await vi.waitFor(() => assert.equal(open.mock.calls.length, beforeReloads + 1));
+    await click(reload());
+    await act(async () => earlierReload.resolve(conflicting));
+    await vi.waitFor(() => assert.equal(open.mock.calls.length, beforeReloads + 2));
+    assert.equal(discard() === undefined, true, 'A superseded reload cannot offer discard while the current reload is pending');
+    assert.match(panel(), /Employee IDNotes/u);
+    await act(async () => latestReload.resolve(conflicting));
     const trigger = discard();
     assert.ok(trigger);
     await act(async () => trigger.focus());
@@ -257,7 +288,65 @@ it('keeps later mapping edits until the operator discards them and opens a newer
       assert.ok(control, 'The discard dialog contains the confirmation button');
       return control;
     });
+    const confirmationRead = Promise.withResolvers<Opened>();
+    open.mockReturnValueOnce(confirmationRead.promise);
+    const beforeConfirmation = open.mock.calls.length;
     await click(confirm);
+    await click(confirm);
+    assert.equal(open.mock.calls.length, beforeConfirmation + 1, 'Repeated confirmation shares the pending read');
+    await act(async () => confirm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    await vi.waitFor(() => {
+      assert.equal(dialog() === undefined, true);
+      assert.equal(document.activeElement === trigger, true, 'Escape restores focus to the discard action while confirmation is pending');
+    });
+    await act(async () => confirmationRead.resolve(conflicting));
+    assert.match(panel(), /Employee IDNotes/u);
+    assert.ok(discard());
+    await click(discard());
+    const advancedConfirm = await vi.waitFor(() => {
+      const control = [...(dialog()?.querySelectorAll('button') ?? [])].find(node => node.textContent?.trim() === discardLabel);
+      assert.ok(control);
+      return control;
+    });
+    const latest = await client.workbookSave('plain', conflicting.version, original.workbook);
+    assert.equal(latest.version, original.version + 2);
+    const reads = open.mock.calls.length;
+    await click(advancedConfirm);
+    await vi.waitFor(() => {
+      assert.equal(dialog() === undefined, true, 'Changed revision closes the confirmation');
+      assert.ok(reload(), 'Changed revision requires a fresh Reload');
+      assert.equal(document.activeElement === reload(), true, 'Changed revision restores focus to Reload');
+    });
+    assert.equal(open.mock.calls.length, reads + 1);
+    assert.match(panel(), /Employee IDNotes/u);
+    assert.equal(save.mock.calls.length, 1);
+    for (const inconclusive of [undefined, conflicting, { ...latest, workbook: { ...latest.workbook, name: 'Conflicting synthetic content' } }]) {
+      await click(reload());
+      await click(discard());
+      const action = await vi.waitFor(() => {
+        const control = [...(dialog()?.querySelectorAll('button') ?? [])].find(node => node.textContent?.trim() === discardLabel);
+        assert.ok(control);
+        return control;
+      });
+      if (inconclusive) open.mockResolvedValueOnce(inconclusive);
+      else open.mockRejectedValueOnce(new Error('Synthetic confirmation read unavailable'));
+      await click(action);
+      await vi.waitFor(() => {
+        assert.equal(dialog() === undefined, true);
+        assert.ok(reload());
+        assert.equal(document.activeElement === reload(), true, 'Inconclusive confirmation restores focus to Reload');
+      });
+      assert.match(panel(), /Employee IDNotes/u);
+      assert.equal(save.mock.calls.length, 1);
+    }
+    await click(reload());
+    await click(discard());
+    const finalConfirm = await vi.waitFor(() => {
+      const control = [...(dialog()?.querySelectorAll('button') ?? [])].find(node => node.textContent?.trim() === discardLabel);
+      assert.ok(control);
+      return control;
+    });
+    await click(finalConfirm);
     await vi.waitFor(() => assert.ok(field('Employee ID column, Employee ID')));
     assert.ok(field('Legal name column, Name'));
     assert.equal(discard() === undefined, true, 'The discard action disappears after opening the saved revision');
@@ -278,12 +367,15 @@ it('holds a queued worksheet copy across duplicate activation, Back, reopen and 
   const initial = await client.workbookOpen('plain');
   const response = Promise.withResolvers<void>();
   const open = vi.spyOn(served, 'workbookOpen');
-  const copy = vi.spyOn(served, 'workbookCopyMapping').mockImplementationOnce(async () => {
+  let queued: Parameters<DashboardClient['workbookCopyMapping']> | undefined;
+  const copy = vi.spyOn(served, 'workbookCopyMapping').mockImplementationOnce(async (...request) => {
+    queued = request;
     await response.promise;
     throw new DashboardClientError({ kind: 'http', status: 500, code: 'WORKBOOK_STORAGE_FAILED', message: 'Receipt unavailable.' });
   });
-  const proof = vi.spyOn(served, 'workbookSaveState').mockResolvedValue({
-    libraryId: initial.libraryId, createdAt: initial.createdAt, version: initial.version, hasQueuedOperation: true,
+  const proof = vi.spyOn(served, 'workbookSaveState').mockImplementation(async id => {
+    const { libraryId, createdAt, version } = await client.workbookOpen(id);
+    return { libraryId, createdAt, version, hasQueuedOperation: queued !== undefined };
   });
   await withOnboarding(served, async view => {
     const button = () => view.button('Use for all 3 worksheets');
@@ -301,7 +393,10 @@ it('holds a queued worksheet copy across duplicate activation, Back, reopen and 
     const reload = () => view.button('Reload saved columns');
     await vi.waitFor(() => assert.ok(reload()));
     assert.equal(button() === undefined, true, 'Copy while the previous copy is held');
-    await click(view.button('Back'));
+    const back = view.button('Back');
+    assert.ok(back);
+    await act(async () => back.focus());
+    await click(back);
     assert.equal(document.activeElement === view.row(), true, 'Back returns focus to the workbook row');
     await click(view.row());
     assert.ok(reload());
@@ -311,12 +406,17 @@ it('holds a queued worksheet copy across duplicate activation, Back, reopen and 
     assert.ok(reload());
     assert.equal(button() === undefined, true, 'Copy after a Reload that finds a queued operation');
     assert.equal(open.mock.calls.length, 3);
-    const completed = await client.workbookCopyMapping(initial.libraryId, initial.version, initial.workbook.sheets[0].id);
+    assert.deepEqual(queued, calls[0]);
+    assert.ok(queued);
+    const completed = await client.workbookCopyMapping(...queued);
+    queued = undefined;
+    assert.equal(completed.version, initial.version + 1);
     await click(reload());
     await vi.waitFor(() => assert.ok(button()));
     assert.equal(reload() === undefined, true, 'Reload action disappears after confirming the copy');
     assert.deepEqual(copy.mock.calls, calls);
     assert.equal(open.mock.calls.length, 4);
+    assert.deepEqual(proof.mock.calls, [[initial.libraryId]]);
     assert.deepEqual(await client.workbookOpen('plain'), completed);
   });
 });

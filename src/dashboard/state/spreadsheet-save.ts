@@ -8,13 +8,12 @@ import { spreadsheetSaveMatches, type SpreadsheetSaveResult } from '../surfaces/
 import { refreshCatalog } from './spreadsheet-catalog.js';
 import { hasLaterEdits, isDraftRefusal, type SpreadsheetDraft } from './spreadsheet-draft.js';
 import type { LibraryChangeResult } from './spreadsheet-changes.js';
-import { listFiles } from './spreadsheet-files.js';
+import { listFiles, rereadDiscard } from './spreadsheet-files.js';
 import { draftKey, errorMessage, moveDraft, publishLibrary, refusedRequest, showDraft, stepDraft, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
 type SaveIntent = Extract<SpreadsheetDraft, { phase: 'saving' }>['intent'];
 type SaveReceipt = Extract<SpreadsheetSaveResult, { state: 'confirmed' }>;
 type WriteOutcome = { kind: 'written'; opened: SavedWorkbook } | { kind: 'failed'; error: unknown };
-
 const changedIntent = 'The pending save changed before it could be verified.';
 const changedAuthority = 'Save not confirmed. The dashboard authority changed.';
 const writtenLibraryId = (written: WriteOutcome | undefined) => written?.kind === 'written' ? written.opened.libraryId : undefined;
@@ -84,7 +83,7 @@ async function readBackSave(library: SpreadsheetLibrary, key: string, intent: Sa
 
 export type ReconcileSaveResult =
   | { state: 'confirmed' | 'reloaded' | 'draft-retained'; version: number }
-  | { state: 'discard-available'; current: () => boolean; discard: () => boolean }
+  | { state: 'discard-available'; current: () => boolean; discard: (confirming: () => boolean) => Promise<boolean> }
   | { state: 'uncertain'; reason: string };
 
 async function readSaveReload(library: SpreadsheetLibrary, previous: SavedWorkbook, intent: SaveIntent, authority: object) {
@@ -116,15 +115,16 @@ export async function reconcileSave(library: SpreadsheetLibrary, id: string, can
   if (!safe) return { state: 'uncertain', reason: 'The earlier column save is still unconfirmed. Reload the saved columns again to check it.' };
   const state = confirmsSave(draft.intent, libraryId, opened) ? 'confirmed' : 'reloaded';
   if (state === 'reloaded' && hasLaterEdits(draft)) {
-    if (opened.version > draft.intent.expectedVersion + 1) {
-      return { state: 'discard-available', current, discard: () => {
-        if (!current()) return false;
-        showDraft(library, key, stepDraft(library, key, { type: 'reconciled', opened, discardLaterEdits: true }));
-        if (canRefreshCatalog(library)) void refreshCatalog(library);
-        return true;
-      } };
-    }
-    return { state: 'uncertain', reason: 'The library version does not match the earlier save. Your later column changes are still pending.' };
+    if (opened.version <= draft.intent.expectedVersion) return { state: 'uncertain', reason: 'The library version does not match the earlier save. Your later column changes are still pending.' };
+    return { state: 'discard-available', current, discard: async confirming => {
+      const valid = () => current() && confirming();
+      if (!valid()) return false;
+      const latest = await rereadDiscard(library, opened);
+      if (latest.state !== 'verified' || !valid()) return false;
+      showDraft(library, key, stepDraft(library, key, { type: 'reconciled', opened: latest.opened, discardLaterEdits: true }));
+      if (canRefreshCatalog(library)) void refreshCatalog(library);
+      return true;
+    } };
   }
   const reconciled = stepDraft(library, key, { type: 'reconciled', opened });
   showDraft(library, key, reconciled);

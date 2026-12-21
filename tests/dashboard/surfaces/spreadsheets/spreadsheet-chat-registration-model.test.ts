@@ -15,7 +15,10 @@ const summaryOf = (record: SavedWorkbook): WorkbookSummary => ({ libraryId: reco
     ...(sheet.columnBindings === undefined ? {} : { columnBindings: sheet.columnBindings }) })) });
 function world() {
   const versions: SavedWorkbook[] = [];
-  const record = (workbook: unknown, version: number) => SavedWorkbookSchema.parse({ libraryId: 'library-id', version, createdAt: '2026-10-01T00:00:00Z', savedAt: '2026-10-01T00:00:00Z', workbook: { ...EditableWorkbookSchema.parse(workbook), libraryId: 'library-id' } });
+  const record = (workbook: unknown, version: number) => SavedWorkbookSchema.parse({
+    libraryId: 'library-id', version, createdAt: '2026-10-01T00:00:00Z', savedAt: '2026-10-01T00:00:00Z',
+    workbook: { ...EditableWorkbookSchema.parse(workbook), libraryId: 'library-id' }
+  });
   const client = {
     workbookClone: vi.fn<WorkbookLibraryQueries['workbookClone']>(async () => { throw new Error('Unexpected workbookClone call'); }),
     workbookImport: vi.fn<WorkbookLibraryQueries['workbookImport']>(async () => { throw new Error('Unexpected workbookImport call'); }),

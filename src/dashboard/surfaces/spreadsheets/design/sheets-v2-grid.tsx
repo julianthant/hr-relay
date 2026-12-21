@@ -152,7 +152,8 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
       <div ref={wrap} {...gridViewportProps(windowed, saved, Boolean(onMap), onScroll)}>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
       </div>
-      <ColumnsPanel fields={fields} dataset={dataset} bindings={{ mapping, used: new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null)) }} onMap={onMap && ((key, header) => {
+      <ColumnsPanel fields={fields} dataset={dataset} bindings={{ mapping,
+        used: new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null)) }} onMap={onMap && ((key, header) => {
         clear();
         toColumn(dataset.headers.indexOf(header ?? ''));
         onMap({ [key]: header });
@@ -160,8 +161,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
         setField(key);
         toColumn(dataset.headers.indexOf(mapping[key] ?? ''));
       }} worksheets={worksheets} copy={copy} notice={notice} competing={headerReview?.competing} />
-    </div>
-  </section>;
+    </div></section>;
 }
 function SpacerRow({ height, columns }: { height: number; columns: number }) {
   return height > 0 && <tr aria-hidden="true"><td colSpan={columns} className="p-0" style={{ height }} /></tr>;
@@ -185,7 +185,8 @@ function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing
     <span className="min-w-0 truncate">{field.label}</span>
     <span className={`inline-flex min-w-0 items-center gap-1 ds-text-body ${value ? 'text-[color:var(--ds-fg-secondary)]' : 'text-ui-muted'}`}><span className="truncate">{value ?? 'Choose'}</span><ChevronDown aria-hidden className={`${dsIcon.sm} shrink-0`} /></span>
   </button>} />
-    <DropdownMenuContent ref={popup} data-mapping-popup={pickerId} finalFocus={interaction => mappingPickerFinalFocus(trigger.current, popup.current, interaction)} align="end" className={`min-w-[340px] ${MENU}`}><DropdownMenuGroup><DropdownMenuLabel>{field.label} column</DropdownMenuLabel>
+    <DropdownMenuContent ref={popup} data-mapping-popup={pickerId} finalFocus={interaction => mappingPickerFinalFocus(trigger.current, popup.current, interaction)}
+      align="end" className={`min-w-[340px] ${MENU}`}><DropdownMenuGroup><DropdownMenuLabel>{field.label} column</DropdownMenuLabel>
       <DropdownMenuRadioGroup value={value ?? ''} onValueChange={next => {
         if (onClear && next !== '') return;
         if (onChange) onClear?.(trigger.current, popup.current);
@@ -197,8 +198,7 @@ function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing
           <Grey className="ml-auto truncate">{samplesOf(dataset, column)}</Grey>
         </span></DropdownMenuRadioItem>)}
         <DropdownMenuRadioItem closeOnClick value="">None</DropdownMenuRadioItem>
-      </DropdownMenuRadioGroup></DropdownMenuGroup>
-    </DropdownMenuContent></DropdownMenu>;
+      </DropdownMenuRadioGroup></DropdownMenuGroup></DropdownMenuContent></DropdownMenu>;
 }
 interface WorksheetControl { items: readonly { name: string; matched: number }[]; current: string; onSelect: (name: string) => void }
 interface CopyControl { count: number; busy: boolean; onCopy: () => void }

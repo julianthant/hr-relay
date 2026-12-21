@@ -163,8 +163,14 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
   wiring.draft = { document: stored, opened: { workbook } };
   wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['eid'] }] };
   wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored }));
-  wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => { stored = next; dirty = true; });
-  wiring.adapter.save = vi.fn(async () => { dirty = false; return { state: 'confirmed' }; }).mockImplementationOnce(async () => {
+  wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => {
+    stored = next;
+    dirty = true;
+  });
+  wiring.adapter.save = vi.fn(async () => {
+    dirty = false;
+    return { state: 'confirmed' };
+  }).mockImplementationOnce(async () => {
     const result = await settling.promise;
     dirty = false;
     return result;
@@ -222,7 +228,10 @@ it('preserves focus moved to worksheet search while saving a cleared reserved co
   wiring.draft = { document: workbook, opened: { workbook } };
   wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['eid'] }] };
   wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored }));
-  wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => { stored = next; dirty = true; });
+  wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => {
+    stored = next;
+    dirty = true;
+  });
   wiring.adapter.save = vi.fn(() => settling.promise);
 
   await render();

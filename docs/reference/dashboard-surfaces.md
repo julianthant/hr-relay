@@ -657,9 +657,11 @@ With write access, Reload saved columns checks whether Relay can confirm the ear
 safely reopen the saved version. After a lost reply, the original revision keeps the draft held
 even when the operation queue is empty. A newer revision can release a draft with no later edits.
 When a read confirms the earlier write, later edits stay visible with an unsaved notice.
-When the same workbook has advanced past the earlier save's expected next revision, Relay keeps
-the later edits visible and offers **Discard edits and open saved version**. Confirming opens
-the verified revision and releases the held draft. Canceling keeps the draft and its save held.
+When the same workbook has advanced beyond the revision used by the earlier save and the read
+does not confirm that save, Relay keeps the later edits visible and offers **Discard edits and open
+saved version**. Confirming reads the workbook again and opens it only if the offered revision and
+content still match. If the revision changed or the latest read is inconclusive, Relay retains the
+draft and offers Reload again. Canceling keeps the draft and its save held.
 If the read fails or the proof is incomplete, Relay keeps the draft held and leaves Reload available.
 Use for all worksheets stays unavailable while the write is held. Reload only reads the library.
 When a save becomes unconfirmed or access becomes read-only, a keyboard-focused field picker

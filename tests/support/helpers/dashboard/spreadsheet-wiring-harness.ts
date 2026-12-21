@@ -7,7 +7,9 @@ import { EditableWorkbookSchema, SavedWorkbookSchema, WorkbookSaveStateSchema, t
 import type { EditableWorkbook } from "../../../../src/rules/spreadsheets/workbook-io.js";
 
 export const book = () => ({ ...newEditableWorkbook(), libraryId: 'saved' });
-export const saved = (version = 3, workbook: EditableWorkbook & { libraryId: string } = book()): SavedWorkbook => SavedWorkbookSchema.parse({ libraryId: workbook.libraryId, version, createdAt: '2026-10-01T00:00:00Z', savedAt: '2026-10-15T00:00:00Z', workbook });
+export const saved = (version = 3, workbook: EditableWorkbook & { libraryId: string } = book()): SavedWorkbook => SavedWorkbookSchema.parse({
+  libraryId: workbook.libraryId, version, createdAt: '2026-10-01T00:00:00Z', savedAt: '2026-10-15T00:00:00Z', workbook
+});
 
 export function savedFromPayload(version: number, payload: unknown): SavedWorkbook {
   const workbook = EditableWorkbookSchema.parse(payload);

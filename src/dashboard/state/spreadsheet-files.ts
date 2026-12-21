@@ -1,5 +1,6 @@
 import { ERROR_CATALOG } from '../../models/failures/error-catalog.js';
 import type { SavedWorkbook } from '../../models/dashboard/workbooks.js';
+import { spreadsheetSaveMatches } from '../surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { isDraftRefusal } from './spreadsheet-draft.js';
 import { draftKey, draftRow, libraryRow, moveDraft, publishLibrary, showDraft, summaryRow, withOrigin, type OriginStatus, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
@@ -54,6 +55,16 @@ export async function readFileVersion({ client }: SpreadsheetLibrary, libraryId:
   const saved = await client.workbookOpen(libraryId);
   if (saved.version !== version) throw new Error('SPREADSHEET_CHANGED_SINCE_SAVED');
   return saved;
+}
+
+export async function rereadDiscard(library: SpreadsheetLibrary, offered: SavedWorkbook): Promise<{ state: 'verified'; opened: SavedWorkbook } | { state: 'uncertain' }> {
+  try {
+    const latest = await library.client.workbookOpen(offered.libraryId);
+    if (latest.libraryId === offered.libraryId && latest.createdAt === offered.createdAt
+      && latest.version === offered.version && latest.savedAt === offered.savedAt
+      && spreadsheetSaveMatches(offered.workbook, { state: 'confirmed', version: latest.version, readback: latest.workbook })) return { state: 'verified', opened: latest };
+  } catch { return { state: 'uncertain' }; }
+  return { state: 'uncertain' };
 }
 
 export function markFileRegistered(library: SpreadsheetLibrary, id: string, version: number, status: OriginStatus): void {
