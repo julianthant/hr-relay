@@ -5,7 +5,7 @@ import { canonicalJsonStringify } from '../../rules/validation/canonical-json.js
 import { refreshCatalog } from './spreadsheet-catalog.js';
 import { draftHasUnsavedWork, draftHoldsSave, draftTransition } from './spreadsheet-draft.js';
 import { closeFile, listFiles, openFile } from './spreadsheet-files.js';
-import { draftKey, errorMessage, moveDraft, publishLibrary, refusedRequest, showDraft, stepDraft, type SpreadsheetLibrary } from './spreadsheet-library.js';
+import { draftKey, errorMessage, moveDraft, publishLibrary, refusedRequest, showDraft, stepDraft, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
 export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string }>;
 
@@ -39,7 +39,7 @@ export async function saveType(library: SpreadsheetLibrary, type: WorkbookType):
     library.typeIntents.delete(type.id);
     showPendingTypes(library);
     return { state: 'confirmed' };
-  } catch (error) { return { state: 'uncertain', message: `The type change is unconfirmed. ${errorMessage(error)}` }; }
+  } catch (error) { return { state: 'uncertain', message: unconfirmedMessage('The type change is unconfirmed.', error) }; }
 }
 
 function changeShows({ change }: WorkbookLibraryAction, { result }: WorkbookLibraryActionResult, current: WorkbookLibraryEntry | undefined): boolean {
@@ -88,7 +88,7 @@ export async function settleLibrary(library: SpreadsheetLibrary, libraryId: stri
   try {
     const record = known ?? await retainedRecord(library, change);
     return 'state' in record ? record : await confirmRecord(library, change, record);
-  } catch (error) { return { state: 'uncertain', message: `The library change is unconfirmed. ${errorMessage(error)}` }; }
+  } catch (error) { return { state: 'uncertain', message: unconfirmedMessage('The library change is unconfirmed.', error) }; }
 }
 
 function changeRefusal(library: SpreadsheetLibrary, entry: WorkbookLibraryEntry, change: WorkbookLibraryAction['change']): string | undefined {
@@ -128,7 +128,7 @@ export async function addLibrary(library: SpreadsheetLibrary, write: () => Promi
   try { await write(); }
   catch (error) {
     if (refusedRequest(error) && error.code) return { state: 'refused', message: errorMessage(error) };
-    return { state: 'uncertain', message: `The spreadsheet may not have been added. Check the list before trying again. ${errorMessage(error)}` };
+    return { state: 'uncertain', message: unconfirmedMessage('The spreadsheet may not have been added. Check the list before trying again.', error) };
   }
   await refreshCatalog(library);
   await listFiles(library);

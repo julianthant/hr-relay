@@ -11,16 +11,16 @@ export const INTAKE_REVIEW_COPY = Object.freeze({
   tableLabel: "Rejected rows",
   columns: Object.freeze(["Row", "Kind", "Field / column", "Why", "Resolve"]),
   noRejectionsTitle: "No rejections",
-  noRejectionsDescription: "Every source row coerced and parsed cleanly against the bound fields. There is no list to review, so the plan is ready.",
+  noRejectionsDescription: "Every row passed the checks for the matched columns. Nothing needs review, so these rows can run.",
   fixCell: "Fix cell",
   exclude: "Exclude…",
   correctedValue: "Corrected value",
-  correctionDescription: "The source file is never rewritten. The correction is recorded in the manifest with the original beside it, and the value is re-coerced and re-parsed before it can become valid.",
+  correctionDescription: "Your file is not changed. Relay keeps your correction beside the original value and checks it again before the row can run.",
   cancel: "Cancel",
-  reCoerce: "Re-coerce this cell",
+  reCoerce: "Save and recheck",
   reason: "Reason",
   exclusionError: "An exclusion without a reason is a row that vanished. Say why.",
-  exclusionDescription: "Recorded in the manifest with a timestamp, so the receipt can never imply every source row ran.",
+  exclusionDescription: "Relay saves your reason with the time, so the run record shows this row was skipped on purpose.",
   exclusionPlaceholder: "duplicate export line — already filed last week",
   excludeWithReason: "Exclude with this reason",
   corrections: "Corrections",
@@ -121,12 +121,21 @@ export const REJECT_KIND_LABEL: Record<RowReject["kind"], string> = {
   "cross-field": "fields disagree",
 };
 
+export const REJECT_KIND_NEXT_STEP: Record<RowReject["kind"], string> = {
+  "unmapped-required": "Match a column to this field on Mapping, then validate again.",
+  "cell-coercion": "Fix the cell, or exclude the row with a reason.",
+  "field-schema": "Fix the cell, or exclude the row with a reason.",
+  "workflow-schema": "Exclude the row with a reason, or correct the file and upload it again.",
+  "duplicate-identity": "Keep one copy and exclude the others with a reason.",
+  "cross-field": "Exclude the row with a reason, or correct the file and upload it again.",
+};
+
 export function intakeReadinessBlockers(session: IntakeSessionWire): string[] {
   const assigned = new Set([...session.bindings.map(row => row.targetFieldId), ...session.constants.map(row => row.targetFieldId)]);
   const missing = session.targets.filter(target => target.required && !assigned.has(target.targetFieldId));
-  const blockers = missing.map(target => `${target.label} is not bound`);
-  if (session.headerRowIndex === null) blockers.push("no header row is settled");
-  if (session.validation.state === "none") blockers.push("mapping has not been validated");
+  const blockers = missing.map(target => `${target.label} has no matched column`);
+  if (session.headerRowIndex === null) blockers.push("no header row is chosen");
+  if (session.validation.state === "none") blockers.push("rows have not been validated");
   else {
     if (session.validation.unresolvedRows.length > 0) blockers.push(plural(session.validation.unresolvedRows.length, "unresolved source row"));
     if (session.validation.validRows === 0) blockers.push("no valid rows");

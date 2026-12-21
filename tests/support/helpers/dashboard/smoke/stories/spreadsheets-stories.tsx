@@ -1,6 +1,3 @@
-/** Spreadsheets surface stories: the library's read, its two tables, every row action and what comes of it, a spreadsheet opened with its
- * Columns panel, worksheet list and Use for all, and import as a menu, a draft page and a SharePoint link. The real page runs on an in-page library server that answers the reads and applies the
- * library actions. */
 import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
@@ -8,13 +5,14 @@ import { defineSurface, type Story } from "../story-catalogue.js";
 import { SpreadsheetsHost } from "./spreadsheets-story-host.js";
 
 interface Scene {
+  readonly sample?: boolean;
   readonly server?: SheetsStoryServerOptions;
   readonly play?: (page: Page) => Promise<void>;
   readonly story?: Partial<Story>;
 }
 
 function scene(title: string, input: Scene = {}): Story {
-  return { title, render: () => <SpreadsheetsHost server={sheetsStoryServer(input.server)} />, ready: 'ul[aria-label="Spreadsheets"]',
+  return { title, render: () => <SpreadsheetsHost server={sheetsStoryServer(input.server)} sample={input.sample} />, ready: 'ul[aria-label="Spreadsheets"]',
     ...(input.play === undefined ? {} : { play: input.play }), ...input.story };
 }
 
@@ -27,20 +25,18 @@ const then = (...steps: readonly ((page: Page) => Promise<void>)[]) => async (pa
 const fill = (label: string, value: string) => async (page: Page): Promise<void> => { await page.getByLabel(label, { exact: true }).fill(value); };
 const openRow = (name: string) => async (page: Page): Promise<void> => { await page.locator(`li[aria-label="${name}"]`).getByText(name, { exact: true }).first().click(); };
 const backToLibrary = async (page: Page): Promise<void> => { await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").first().click(); };
-/** The button just pressed is still under the pointer, which fills it in its hover color; move the pointer off it and let the fill settle,
- * so the story is measured at the button's resting accent. */
 const still = async (page: Page): Promise<void> => {
   await page.mouse.move(1, 1);
   await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined))));
 };
 const loaded = async (page: Page): Promise<void> => { await page.locator('ul[aria-label="Spreadsheets"]').waitFor(); };
-/** Opens a row's actions menu and chooses one. */
 const menu = (item: string, sheet = SHEET) => then(loaded, click(`Actions for ${sheet}`), click(item, "menuitem"));
 const act = (item: string, ready: string, server: SheetsStoryServerOptions = {}, ...more: readonly ((page: Page) => Promise<void>)[]): Story =>
   scene(`${item} chosen from a row's menu`, { server, play: then(menu(item), ...more), story: { ready } });
 
-type Catalog = "loaded" | "loading" | "error" | "empty" | "no-match" | "tag-filter";
+type Catalog = "sample" | "loaded" | "loading" | "error" | "empty" | "no-match" | "tag-filter";
 const CATALOG = {
+  sample: scene("A read-only sample library", { sample: true }),
   loaded: scene("The library with spreadsheets"),
   loading: scene("The library being read", { server: { catalog: "never" }, story: { ready: 'text="Spreadsheets"', slowFetch: { region: '[aria-label="Loading spreadsheets"]' } } }),
   error: scene("The library could not be read", { server: { catalog: "fail" }, story: { ready: 'text="Couldn\'t load spreadsheets."' } }),
@@ -72,7 +68,7 @@ type Outcome = "cloned" | "clone-refused" | "renamed" | "tagged" | "linked" | "d
 const done = (...steps: readonly ((page: Page) => Promise<void>)[]) => then(...steps);
 const OUTCOME = {
   cloned: scene("A clone added", { play: done(menu("Clone"), click("Clone", "button")), story: { ready: 'text=/Cloned/' } }),
-  "clone-refused": scene("A clone the library refused", { server: { add: "refused" }, play: done(menu("Clone"), click("Clone", "button"), still), story: { ready: 'text="That spreadsheet is no longer in the library."' } }),
+  "clone-refused": scene("A clone the library refused", { server: { add: "refused" }, play: done(menu("Clone"), click("Clone", "button"), still), story: { ready: 'text="The saved workbook was not found."' } }),
   renamed: scene("A spreadsheet renamed", { play: done(menu("Rename"), fill("Name", "Onboarding 2026.xlsx"), click("Rename")), story: { ready: 'text="Onboarding 2026.xlsx"' } }),
   tagged: scene("A tag created from a row's tag menu", { play: done(tagMenu(TAGLESS), fill("Find or create a tag", "Priority"), async page => { await page.getByLabel("Find or create a tag", { exact: true }).press("Enter"); }),
     story: { ready: `li[aria-label="${TAGLESS}"] >> text="Priority" >> visible=true` } }),

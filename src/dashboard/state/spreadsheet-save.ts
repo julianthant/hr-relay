@@ -5,7 +5,7 @@ import { spreadsheetSaveMatches, type SpreadsheetSaveResult } from '../surfaces/
 import { refreshCatalog } from './spreadsheet-catalog.js';
 import { isDraftRefusal, type SpreadsheetDraft } from './spreadsheet-draft.js';
 import { listFiles } from './spreadsheet-files.js';
-import { draftKey, errorMessage, moveDraft, publishLibrary, refusedRequest, showDraft, stepDraft, type SpreadsheetLibrary } from './spreadsheet-library.js';
+import { draftKey, errorMessage, moveDraft, publishLibrary, refusedRequest, showDraft, stepDraft, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
 type SaveIntent = Extract<SpreadsheetDraft, { phase: 'saving' }>['intent'];
 
@@ -33,7 +33,7 @@ async function readBackSave(library: SpreadsheetLibrary, key: string, intent: Sa
   } catch (error) {
     intent.error = error;
     moveDraft(library, key, { type: 'unknown' });
-    return { state: 'uncertain', reason: `Save not confirmed. ${errorMessage(error)}` };
+    return { state: 'uncertain', reason: unconfirmedMessage('Save not confirmed.', error) };
   }
 }
 
@@ -47,7 +47,7 @@ async function executeSave(library: SpreadsheetLibrary, key: string, intent: Sav
   if (!libraryId) {
     await listFiles(library);
     moveDraft(library, key, { type: 'unknown' });
-    return { state: 'uncertain', reason: `Save not confirmed.${intent.error === undefined ? '' : ` ${errorMessage(intent.error)}`}` };
+    return { state: 'uncertain', reason: unconfirmedMessage('Save not confirmed.', intent.error) };
   }
   intent.libraryId = libraryId;
   return readBackSave(library, key, intent, libraryId);
