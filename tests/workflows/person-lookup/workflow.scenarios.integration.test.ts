@@ -6,8 +6,10 @@ import { WorkerSessionManager } from "../../../src/backend/runtime/workers/worke
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
-import { projectResultOutcome, projectResultSubtitle } from "../../../src/backend/runs/projections/run-queue-projection/projection-row-evidence.js";
-import { projectReceiptForOperator } from "../../../src/models/trust/evidence.js";
+import { createOperatorProjection } from "../../../src/backend/app/composition/dashboard/queue.js";
+import { descriptorSetHash } from "../../../src/backend/app/registries/workflow-registry.js";
+import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { executeClaimedRun } from "../../../src/backend/runtime/execution/run-executor.js";
 import { planStart } from "../../../src/backend/runs/start/plan.js";
 import { queuedRunFixture } from "../../support/fixtures/backend/queued-run.js";
@@ -391,20 +393,26 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(output.activeStatus.details.startDate, null);
     assert.equal(output.activeStatus.datesEid, null);
     assert.deepEqual(output.crmDates, { state: "not-requested" });
-    const run = harness.authority.database.authority.runs.get(runId);
-    assert.ok(run);
-    const descriptor = personLookupDescriptor;
-    const receipt = projectReceiptForOperator(deriveRunEvidenceReceipt({ descriptor, run, result: terminal, checkpoints }).receipt);
-    assert.equal(projectResultOutcome(run, receipt, descriptor.outcomeProjection)?.label, "Not found");
-    assert.equal(projectResultSubtitle(run, descriptor, receipt, "activeStatus.details.eid").state, "absent");
+    const { database, clock, stateRoot } = harness.authority;
+    const reader = testRunService(database, clock);
+    createReceiptService({ database, runReader: reader, descriptors: [personLookupDescriptor] }).ensureReceipt(runId);
+    const projection = createOperatorProjection({ database, reader, clock, stateRoot, appVersion: "0.1.0",
+      descriptorSetHash: descriptorSetHash([personLookupDescriptor.contractFingerprint]), ledger: createTransactionHistory(database.authority),
+      descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined } });
+    const row = projection.queueSurface(runId);
+    assert.ok(row);
+    assert.equal(row.outcome?.label, "Not found");
+    assert.equal(row.subtitle.state, "absent");
   });
   it("keeps the OCR record on hold when the selected CRM record cannot reopen", async () => {
     const { manifest, inputs } = sourceFixture(1);
-    const page = inputs[0]; assert.ok(page);
+    const page = inputs[0];
+    assert.ok(page);
     const review = buildOcrReviewSeed({ accounting: accountOcrPages(manifest, READING_ID, [donePage(page, candidate.name)]), roster: null });
     const requests = ocrPersonLookupRequests(review);
     assert.equal(requests.length, 1);
-    const request = requests[0]; assert.ok(request);
+    const request = requests[0];
+    assert.ok(request);
     assert.equal(request.input.mode, "search");
     assert.equal("emplId" in request.input, false);
     assert.equal(request.input.includeCrmDates, false);
