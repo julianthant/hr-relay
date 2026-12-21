@@ -110,10 +110,26 @@ describe("profile session", () => {
     assert.equal(Object.hasOwn(intent.operation, "emailKey"), false);
     assert.equal(Object.hasOwn(intent.operation, "relay"), false);
     for (const key of ["pepper", "priorVerifiers", "verifiers"]) assert.equal(Object.hasOwn(intent, key), false);
+    const registryPath = join(root, "machine", "profiles.json");
+    const witnessPath = join(dirname(intentPath), "profile-registry.json");
+    const operationPath = join(root, "machine", "operations", `${draft.operationId}.json`);
+    const pendingIntent = readFileSync(intentPath);
+    const pendingRegistry = readFileSync(registryPath);
+    const pendingWitness = readFileSync(witnessPath);
+    const pendingOperation = readFileSync(operationPath);
+    const observed = machine.readProfileRegistry();
+    assert.equal(observed.activeProfileId, null);
+    assert.deepEqual(observed.profiles, []);
+    assert.equal(readFileSync(intentPath).equals(pendingIntent), true);
+    assert.equal(readFileSync(registryPath).equals(pendingRegistry), true);
+    assert.equal(readFileSync(witnessPath).equals(pendingWitness), true);
+    assert.equal(readFileSync(operationPath).equals(pendingOperation), true);
     await session.close();
     await createProfileSession({ machineRoot: root }).recoverOnboarding();
     assert.equal(existsSync(intentPath), false);
+    assert.equal(existsSync(operationPath), false);
     assert.equal(machine.readProfileRegistry().activeProfileId, draft.profileId);
+    assert.equal(readFileSync(witnessPath).equals(pendingWitness), false);
     assert.equal(existsSync(join(root, "machine", "profile-verifiers.json")), false);
   });
 

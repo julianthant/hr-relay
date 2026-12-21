@@ -212,9 +212,30 @@ describe("draft document observations around native authority awaits", () => {
       const failure = w.failures[0]; assert.ok(failure instanceof ProfileOnboardingDuoProviderError); assert.equal(failure.kind, "refused");
     } finally { await w.cleanup(); }
   });
+
+  it("withholds the owner binder when the owned provider tab observation fails", async () => {
+    const w = world();
+    try {
+      await w.provider.start(w.attempt, w.bind, w.reportFailure);
+      assert.equal(w.launches(), 1);
+      assert.equal(w.observed(), undefined);
+      assert.equal(w.workerCalls.includes("assertContext"), false);
+      w.drift();
+      assert.deepEqual(await w.send("bind", BIND), { ok: false });
+      assert.equal(w.observed(), undefined);
+      assert.deepEqual(w.calls, []);
+      assert.equal(w.workerCalls.includes("assertContext"), true);
+      assert.equal(w.failures.length, 1);
+      const failure = w.failures[0];
+      if (!(failure instanceof ProfileOnboardingDuoProviderError)) assert.fail("owned tab observation did not fail");
+      assert.equal(failure.kind, "refused");
+      if (!(failure.cause instanceof Error)) assert.fail("owned tab observation did not fail");
+      assert.equal(failure.cause.message, "synthetic document drift");
+    } finally { await w.cleanup(); }
+  });
 });
 
-for (const phase of ["prelaunch", "clean-setup", "unproved-setup"] as const) it(`proves old recovery before independent replacement failure: ${phase}`, async () => {
+it.each(["prelaunch", "clean-setup", "unproved-setup"] as const)("proves old recovery before independent replacement failure: %s", async (phase) => {
   const w = world(), original = new Error("persistent replacement fixture failure");
   try {
     const recover = w.rawProvider.recoverBrowser?.bind(w.rawProvider), readState = w.rawProvider.browserState?.bind(w.rawProvider);
@@ -223,9 +244,10 @@ for (const phase of ["prelaunch", "clean-setup", "unproved-setup"] as const) it(
     const oldDirectory = w.profile();
     await assert.rejects(recover(w.owner, 0));
     await assert.rejects(recover({ ...w.owner, operationId: randomUUID() }, 1));
-    assert.equal(w.nativeProbes(), 0); assert.equal(w.launches(), 1);
+    assert.equal(w.nativeProbes(), 0); assert.equal(w.launches(), 1); assert.equal(existsSync(oldDirectory), true);
     await recover(w.owner, 1);
     assert.equal(w.nativeProbes(), 1); assert.equal(existsSync(oldDirectory), false); assert.equal(w.launches(), 1);
+    assert.deepEqual(readState(w.owner.operationId), { state: "closed", generation: 1 });
     if (phase === "prelaunch") w.refuseCapture(original);
     else { w.refuseBrowserSetup(original, 0); if (phase === "unproved-setup") w.refuseNative(); }
     await assert.rejects(w.rawProvider.showBrowser(w.owner), error => {
