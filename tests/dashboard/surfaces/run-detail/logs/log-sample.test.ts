@@ -16,6 +16,9 @@ import { initialMockDraft,type MockRun } from '../../../../support/fixtures/dash
 import { mockQueueSurface } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
 import { QueueSurfaceWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { queueParentFixture } from "../../../../support/helpers/dashboard/queue-parent-fixture.js";
+import { buildWorkflowCatalog } from "../../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
+import { launchWorkflows } from "../../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
+import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../../support/helpers/dashboard/mock-world/fixture-start.js";
 import { DryRunPreviewWireSchema } from '../../../../../src/models/dashboard/run-detail.js';
 
 const { useRunWiring, projectRunLogs } = vi.hoisted(() => ({ useRunWiring: vi.fn(), projectRunLogs: vi.fn() }));
@@ -28,9 +31,7 @@ vi.mock('../../../../../src/dashboard/surfaces/run-detail/review/review.js', () 
 
 type Arrival = Parameters<Parameters<InboxWiring['onPublication']>[0]>[0];
 const sample = (props: ComponentProps<typeof LogSample>) => createElement(TooltipProvider, null, createElement(LogSample, props));
-
 type PreviewState = 'none' | 'pending' | 'available' | 'unavailable';
-
 function previewOf(previewState: PreviewState) {
   if (previewState === 'none') return undefined;
   if (previewState === 'available') {
@@ -38,7 +39,6 @@ function previewOf(previewState: PreviewState) {
   }
   return DryRunPreviewWireSchema.parse(previewState === 'unavailable' ? { state: 'unavailable', reason: 'preview-not-completed' } : { state: 'pending' });
 }
-
 function assertFoundTransactions(container: HTMLElement): void {
   const table = container.querySelector('[aria-label="UCPath found transactions"]'); assert.ok(table);
   assert.equal(container.querySelectorAll('[aria-label="UCPath found transactions"]').length, 1);
@@ -51,7 +51,6 @@ function assertFoundTransactions(container: HTMLElement): void {
   const check = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === 'Check again');
   assert.ok(check); assert.equal(check.disabled, false);
 }
-
 function assertPreviewPlacement({ container, markup, previewState, trailingStep }: { container: HTMLElement; markup: string; previewState: PreviewState; trailingStep: boolean }): void {
   assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, previewState === 'available' ? 1 : 0);
   if (previewState === 'available') assert.match(container.querySelector('[aria-label="Full dry-run preview"]')?.textContent ?? '', /Not clicked/);
@@ -61,7 +60,6 @@ function assertPreviewPlacement({ container, markup, previewState, trailingStep 
   assert.ok(markup.indexOf('aria-label="UCPath found transactions"') < tail);
   if (previewState === 'available') assert.ok(markup.indexOf('aria-label="Full dry-run preview"') > tail);
 }
-
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -73,7 +71,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('compact run headers', () => {
-  it.each(['current', 'stale retry', 'stale link', 'no link', 'unknown write', 'held', 'child', 'different run'] as const)(
+  it.each(['current', 'stale retry', 'stale link', 'no link', 'unknown write', 'held', 'child', 'different run', 'no catalog', 'wrong catalog'] as const)(
     'opens the served Rerun review from Retry step only for the current failed run (%s)', state => {
       const run: MockRun = { id: 'failed-lookup', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
       const link = { key: 'rerun', label: 'Rerun', kind: 'navigation', navigate: { kind: 'rerun', expectedVersion: state === 'stale link' ? 2 : 3 },
@@ -83,11 +81,13 @@ describe('compact run headers', () => {
         status: 'failed', rowRevision: 3, actions: state === 'no link' ? [] : [link] });
       const send = { via: 'action', actionKey: 'retry-failed-step' };
       const served = { type: 'failed-retryable', title: 'A step failed', options: [{ id: 'retry', label: 'Retry step', hint: 'Nothing was written.', send }] };
-      const failure = { failureId: 'failed', runId: state === 'different run' ? 'other' : row.runId, writeState: state === 'unknown write' ? 'unknown' : 'not-attempted',
-        decision: served, retry: { key: send.actionKey, expectedVersion: state === 'stale retry' ? 2 : 3 } };
+      const failure = { failureId: 'failed', workflowId: row.workflowId, attempt: row.attempt, traceId: row.traceId, runId: state === 'different run' ? 'other' : row.runId, writeState: state === 'unknown write' ? 'unknown' : 'not-attempted',
+        decision: served, retry: { kind: 'command', command: 'retry', key: send.actionKey, expectedVersion: state === 'stale retry' ? 2 : 3 } };
+      const catalog = buildWorkflowCatalog(launchWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows));
+      const workflow = catalog.find(entry => entry.id === (state === 'wrong catalog' ? 'emergency-contact' : row.workflowId));
       const onAction = vi.fn(), onDecision = vi.fn();
-      useRunWiring.mockReturnValue({ state: 'loaded', failure, onDecision: state === 'held' ? undefined : onDecision,
-        snapshot: { detail: { header: { title: 'Lookup' }, availableSections: ['logs', 'failure'] }, logs: {}, unavailableEvidence: [] } });
+      useRunWiring.mockReturnValue({ state: 'loaded', failure, workflow: state === 'no catalog' ? undefined : workflow, onDecision: state === 'held' ? undefined : onDecision,
+        snapshot: { detail: { runId: row.runId, rowRevision: row.rowRevision, header: { ...row, title: 'Lookup' }, availableSections: ['logs', 'failure'] }, logs: {}, unavailableEvidence: [] } });
       projectRunLogs.mockReturnValue({ timeline: [], steps: [{ id: 'failed', time: '09:00', title: 'Lookup', entries: [
         { kind: 'decision', id: 'failed', time: '09:00', decision: { title: 'Lookup', state: 'failed', served } }] }] });
       const host = document.createElement('div');

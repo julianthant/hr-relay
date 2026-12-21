@@ -1,7 +1,7 @@
 import type { UploadRunSurface } from "../../../models/workflow/ingress.js";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { WorkbookActiveSelectionSchema } from "../../../models/dashboard/workbook-library.js";
-import { StandaloneOcrCanonicalValue } from "../../../models/workflows/standalone-ocr/input.js";
+import { StandaloneOcrCanonicalValue } from "../../../models/workflows/standalone-ocr/canonical-value.js";
 import type { LaunchDraft, ReferenceSelection } from "./run-launch-draft-model.js";
 import { localLibraries, type useRunStartSpreadsheets } from "./run-start-spreadsheets-model.js";
 

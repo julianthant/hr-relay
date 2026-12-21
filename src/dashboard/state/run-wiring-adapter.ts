@@ -147,7 +147,9 @@ function useDecisionAnswers(input: Readonly<{ session: RunCommandSession; facts:
 
 type RunHandlers = ReturnType<typeof useRetries> & ReturnType<typeof useDecisionAnswers>;
 
-function offeredHandlers({ detail, batchRetry, parked }: RunDecisionFacts, handlers: RunHandlers): Partial<RunHandlers> {
+function offeredHandlers(facts: RunDecisionFacts, handlers: RunHandlers, answerable: boolean, shown: RunCommandAttempt | undefined): Partial<RunHandlers> {
+  if (!answerable || shown !== undefined && commandBlocksDecision(facts, shown)) return {};
+  const { detail, batchRetry, parked } = facts;
   const checksParkedWrite = parked?.actions.some(action => action.kind === "command" && action.command === "check-parked-write") === true;
   return { onDecision: handlers.onDecision,
     ...(detail?.childRetry === undefined ? {} : { onChildRetry: handlers.onChildRetry }),
@@ -168,20 +170,20 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const { session, command } = useCommandSession(client, row, binding);
   const { snapshot } = value, { corrections, live } = session;
   const loaded = value.state === "loaded", dayLoaded = binding?.authority.dayState.day.state === "loaded";
-  const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections }), [row, snapshot, loaded, corrections]);
+  const workflow = binding?.authority.catalog.find(entry => entry.id === row.workflowId);
+  const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections, workflow }), [row, snapshot, loaded, corrections, workflow]);
   const writable = binding?.scope.readOnlyReason === undefined;
   const answerable = writable && facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
   const route = binding?.authority.selection.route, executor = binding?.executor, { owner } = session;
   const { runId, rowRevision, traceId, attempt } = row;
-  const retryView = useMemo(() => ({ owner, route, executor, answerable, runId, rowRevision, traceId, attempt }),
-    [owner, route, executor, answerable, runId, rowRevision, traceId, attempt]);
+  const retryView = useMemo(() => ({ owner, route, executor, answerable, runId, rowRevision, traceId, attempt, workflow }),
+    [owner, route, executor, answerable, runId, rowRevision, traceId, attempt, workflow]);
   const current = { session, facts, answerable, command, retryView };
   live.current = current;
   const shown = useShownCommand(session, facts, command);
   const handlers = { ...useRetries(session, facts, loaded && writable), ...useDecisionAnswers({ session, facts, loaded, workflowLabel, confirm }) };
   const replay = useReplay(session, facts, shown, dayLoaded);
   const checkOutcome = useRetryCheck(current, shown);
-  const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
-  const offered: Partial<RunHandlers> = open ? offeredHandlers(facts, handlers) : {};
-  return { ...value, ...offered, command: shown, replay: writable ? replay : undefined, checkOutcome, failure: facts.failure };
+  const offered = offeredHandlers(facts, handlers, answerable, shown);
+  return { ...value, ...offered, command: shown, replay: writable ? replay : undefined, checkOutcome, failure: facts.failure, workflow: facts.workflow };
 }

@@ -2,6 +2,7 @@ import type { DashboardDayWire, QueueSurfaceWire } from "../../../models/dashboa
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import type { CommandResult, DashboardCommandRequest } from "../../../rules/commands/commands.js";
 import type { DashboardClient } from "../../client/index.js";
+import type { WorkflowCatalogEntry } from "../../surfaces/workflows/workflow-catalog-model.js";
 import { affectedTargets, matchedWhen, mismatch, type CommandReply, type RunRequest } from "./command-effect-reply.js";
 import type { CommandReadbackVerification } from "./command-executor.js";
 import { readbackClient } from "./command-readback.js";
@@ -74,20 +75,20 @@ function verifyGrouping(current: DashboardDayWire, { target, payload }: RequestO
 }
 
 async function verifyRun(client: DashboardClient, request: RunRequest, reply: CommandReply, {
-  day, standalone,
-}: Readonly<{ day: string; standalone?: QueueSurfaceWire | undefined }>): Promise<CommandReadbackVerification> {
+  day, standalone, workflow,
+}: Readonly<{ day: string; standalone?: QueueSurfaceWire | undefined; workflow?: WorkflowCatalogEntry | undefined }>): Promise<CommandReadbackVerification> {
   switch (request.type) {
     case "resolve-workbook-reference-row": return verifyReferenceRow(client, request, reply);
     case "resolve-workbook-row": return verifyWorkbookRow(client, request, reply);
     case "recheck-write": case "resolve-write-absent": case "fail-read-back": return verifyWriteDecision(client, request, reply);
-    case "retry": return verifyRetry(client, request, reply, { openQueue: () => openQueueReadback(client, day), standalone });
+    case "retry": return verifyRetry(client, request, reply, { openQueue: () => openQueueReadback(client, day), standalone, workflow });
     case "delete": return verifyDelete(client, request, reply);
     default: return verifyRunRow(client, request, reply, await openQueueReadback(client, day));
   }
 }
 
 export async function verifyShellCommandEffect(
-  served: DashboardClient, scope: string | Readonly<{ day: string; standalone: QueueSurfaceWire }>, request: DashboardCommandRequest, reply: CommandReply,
+  served: DashboardClient, scope: string | Readonly<{ day: string; standalone: QueueSurfaceWire; workflow?: WorkflowCatalogEntry | undefined }>, request: DashboardCommandRequest, reply: CommandReply,
 ): Promise<CommandReadbackVerification> {
   const client = readbackClient(served);
   const day = typeof scope === "string" ? scope : scope.day;

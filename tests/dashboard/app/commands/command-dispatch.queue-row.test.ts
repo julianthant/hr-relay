@@ -1,8 +1,11 @@
+import { readingRetryCapability, standaloneRetrySourceMatches } from "../../../../src/dashboard/app/commands/retry-source.js";
+import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
+import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { composeCommandRequest } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { PHASE1_ACTIVE_COMMAND_ARMS } from "../../../../src/backend/runs/commands/command-arms.js";
 import { queueRowActions, type QueueRowActionFacts } from "../../../../src/backend/runs/projections/queue-row-actions.js";
 import { ActionCommandKeySchema, ActionDescriptorWireSchema, type ActionDescriptorWire } from "../../../../src/models/dashboard/actions.js";
-import { QueueStatusSchema } from "../../../../src/models/dashboard/projection.js";
+import { QueueStatusSchema, QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import assert from "node:assert/strict";
@@ -151,4 +154,32 @@ it("requires the exact projected cancelled Standalone OCR Retry action and targe
     assert.deepEqual(request.target, source);
     assert.equal(request.source, origin);
   }
+});
+
+
+it.each(["current", "missing", "foreign", "unavailable", "different version", "other PDF root"] as const)("requires exact failed reading capability for Retry and source proof (%s)", async evidence => {
+  const fixture = selectiveOcrRetryFixture("current");
+  const catalog = buildWorkflowCatalog(launchWorkflows(fixture.profile.bootstrap.workflows));
+  const reading = catalog.find(entry => entry.id === fixture.row.workflowId);
+  const other = catalog.find(entry => entry.id === "emergency-contact");
+  assert.ok(reading?.served && other?.served?.uploadRun?.pdfInput);
+  const workflow = {
+    current: reading,
+    missing: undefined,
+    foreign: other,
+    unavailable: { ...reading, launch: { state: "unavailable" as const, label: "Unavailable", reason: "Synthetic refusal" } },
+    "different version": { ...reading, served: { ...reading.served, version: reading.served.version + 1 } },
+    "other PDF root": other,
+  }[evidence];
+  const original = await fixture.retryReads.runDetail(fixture.row.runId);
+  const section = await fixture.retryReads.runSection(fixture.row.runId, "failure");
+  assert.ok(section.section === "failure" && section.payload.state === "available");
+  const row = evidence === "other PDF root" ? QueueSurfaceWireSchema.parse({ ...fixture.row, workflowId: other.served.workflowId, descriptorVersion: other.served.version }) : fixture.row;
+  const detail = { ...original, header: { ...original.header, workflowId: row.workflowId } };
+  const failure = { ...section.payload.value, workflowId: row.workflowId };
+  assert.ok(failure.retry);
+  assert.equal(readingRetryCapability(row, workflow), evidence === "current" ? true : evidence === "other PDF root" ? false : undefined);
+  assert.equal(standaloneRetrySourceMatches(row, detail, fixture.source, workflow), evidence === "current");
+  assert.equal(composeCommandRequest(failure.retry, fixture.source, { actorId: "local-operator", source: "run-detail",
+    standaloneRetry: { row, detail, failure, workflow } }).state, evidence === "current" ? "ready" : "refused");
 });

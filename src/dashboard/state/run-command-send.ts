@@ -100,7 +100,7 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
   setCommand(() => ({ owner, envelope, state: "pending" }));
   const publish = publishRunCommand(session, binding, envelope);
   const day = binding.authority.day;
-  const readbackScope = isStandaloneRetry(live.current.facts, envelope) ? { day, standalone: row } : day;
+  const readbackScope = isStandaloneRetry(live.current.facts, envelope) ? { day, standalone: row, workflow: live.current.facts.workflow } : day;
   const options: CommandExecutionOptions = { scope: typeof readbackScope === "string" ? binding.scope : { ...binding.scope, standaloneRetrySource: row }, publish,
     readback: (input, reply) => verifyShellCommandEffect(client, readbackScope, input, reply) };
   if (envelope.family === "start" && launch !== undefined) await launch.submit(envelope, binding, corrections?.get(row.runId)?.plan, publish);

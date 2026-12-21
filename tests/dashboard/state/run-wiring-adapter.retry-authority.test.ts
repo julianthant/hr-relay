@@ -19,7 +19,7 @@ import { selectiveOcrRetryFixture } from "../../support/fixtures/dashboard/stand
 
 const harness = authorityHarness(RUN, AT);
 const ocr = selectiveOcrRetryFixture("current");
-const ocrHarness = authorityHarness(ocr.row.runId, ocr.row.updatedAt);
+const ocrHarness = authorityHarness(ocr.row.runId, ocr.row.updatedAt, ocr.profile.bootstrap);
 const ocrSelection = { row: ocr.row, workflowLabel: "Standalone OCR" };
 
 function logsButton(label: string) {
@@ -346,3 +346,43 @@ it("continues a reference choice inline and retains its exact uncertain command 
 function servedReferenceOption(f: ReturnType<typeof workbookReferenceChoice>) {
   assert.ok(f.choice.resolution.state === "available" && f.choice.resolution.decision?.options[0]); return f.choice.resolution.decision.options[0];
 }
+
+
+it("refuses Retry and retained outcome checks when the source catalog is missing", async () => {
+  const { client, sent, reads, prove } = ocrRetryClient("current");
+  const h = await ocrHarness(client, undefined, true);
+  h.catalog = [];
+  await h.render(ocrSelection);
+  const unavailable = logsButton("Retry step");
+  assert.ok(unavailable?.disabled);
+  await act(async () => unavailable.click());
+  assert.equal(sent.length, 0);
+  h.catalog = undefined;
+  await h.render(ocrSelection);
+  const retry = logsButton("Retry step");
+  assert.ok(retry && !retry.disabled);
+  await act(async () => retry.click());
+  assert.equal(sent.length, 1);
+  assert.equal(h.outcomes.at(-1)?.kind, "uncertain");
+  await h.render(ocrSelection);
+  const checkOutcome = () => h.state?.checkOutcome;
+  const check = checkOutcome();
+  assert.ok(check);
+  h.catalog = [];
+  await h.render(ocrSelection);
+  assert.equal(checkOutcome(), undefined);
+  assert.equal(logsButton("Check outcome"), undefined);
+  assert.equal(logsButton("Retry step")?.disabled, true);
+  assert.equal(logsButton("Replay exact decision"), undefined);
+  const previousReads = [...reads];
+  prove("exact");
+  await act(async () => check());
+  assert.deepEqual(reads, previousReads);
+  h.catalog = undefined;
+  await h.render(ocrSelection);
+  const restored = checkOutcome();
+  assert.ok(restored);
+  await act(async () => restored());
+  assert.equal(h.outcomes.at(-1)?.kind, "confirmed");
+  assert.equal(sent.length, 1);
+});

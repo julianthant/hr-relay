@@ -1,6 +1,7 @@
 import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
 import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import type { DashboardClient } from "../../client/index.js";
+import type { WorkflowCatalogEntry } from "../../surfaces/workflows/workflow-catalog-model.js";
 import { affectedTargets, mismatch, matchedWhen, type CommandReply, type RunRequest } from "./command-effect-reply.js";
 import type { CommandReadbackVerification } from "./command-executor.js";
 import type { QueueReadback } from "./queue-readback.js";
@@ -23,7 +24,8 @@ function replacementMatches({ source, next }: RetriedRun, nextId: string): boole
     && next.header.parentRunId === source.header.parentRunId && next.header.workflowId === source.header.workflowId && next.header.attempt > source.header.attempt;
 }
 
-async function readRetry(client: DashboardClient, { target, source: origin }: RunRequest, reply: CommandReply, standalone: QueueSurfaceWire | undefined): Promise<RetryRead> {
+async function readRetry(client: DashboardClient, { target, source: origin }: RunRequest, reply: CommandReply, proof: Readonly<{ standalone?: QueueSurfaceWire | undefined; workflow?: WorkflowCatalogEntry | undefined }>): Promise<RetryRead> {
+  const { standalone, workflow } = proof;
   const ids = retriedRunIds(target.runId, reply);
   if (ids === undefined) return settled(mismatch(reply));
   const source = await client.runDetail(target.runId);
@@ -34,7 +36,7 @@ async function readRetry(client: DashboardClient, { target, source: origin }: Ru
   const next = await client.runDetail(nextId), retried = { source, next }, details = [source, next];
   if (!replacementMatches(retried, nextId)) return settled(mismatch(details));
   if (standalone !== undefined) return settled(matchedWhen((origin === "run-detail" || origin === "queue" && standalone.status === "cancelled") && ids.length === 2
-    && standaloneRetrySourceMatches(standalone, source, target), details));
+    && standaloneRetrySourceMatches(standalone, source, target, workflow), details));
   if (parentId !== undefined) return settled(matchedWhen(childRetrySourceMatches(source, target), details));
   return source.rowRevision.valueOf() === target.expectedVersion.valueOf() && source.header.status === "failed"
     ? { state: "batch", retried } : settled(mismatch(details));
@@ -52,9 +54,9 @@ function batchReplacementMatches(next: QueueSurfaceWire, root: QueueSurfaceWire,
 }
 
 export async function verifyRetry(client: DashboardClient, request: RunRequest, reply: CommandReply, {
-  openQueue, standalone,
-}: Readonly<{ openQueue: () => Promise<QueueReadback>; standalone?: QueueSurfaceWire | undefined }>): Promise<CommandReadbackVerification> {
-  const read = await readRetry(client, request, reply, standalone);
+  openQueue, standalone, workflow,
+}: Readonly<{ openQueue: () => Promise<QueueReadback>; standalone?: QueueSurfaceWire | undefined; workflow?: WorkflowCatalogEntry | undefined }>): Promise<CommandReadbackVerification> {
+  const read = await readRetry(client, request, reply, { standalone, workflow });
   if (read.state === "settled") return read.verification;
   const { retried } = read;
   const queue = await openQueue();

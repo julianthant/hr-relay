@@ -2,7 +2,7 @@ import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { sameAuthority } from "../app/commands/command-attempt.js";
 import type { RetainedCommandAttempt } from "../app/commands/command-executor.js";
 import { attemptUnresolved, commandAttemptView } from "../app/commands/command-outcome.js";
-import { standaloneRetrySourceMatches } from "../app/commands/retry-source.js";
+import { rootRetrySourceMatches, standaloneRetrySourceMatches } from "../app/commands/retry-source.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import { runCommandState, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { commandApplies, isStandaloneRetry, matchesDecision, type RunDecisionFacts } from "./run-decision-match.js";
@@ -18,9 +18,9 @@ function decidesRun(envelope: DashboardCommandRequest, { row, corrections }: Run
 }
 
 function retainedStandaloneSource(attempt: RetainedCommandAttempt, envelope: DashboardCommandRequest, facts: RunDecisionFacts): boolean {
-  const source = attempt.scope.standaloneRetrySource, { detail, row } = facts;
+  const source = attempt.scope.standaloneRetrySource, { detail, row, workflow } = facts;
   return source !== undefined && detail !== undefined && envelope.family === "run" && envelope.type === "retry"
-    && standaloneRetrySourceMatches(source, detail, envelope.target) && standaloneRetrySourceMatches(row, detail, envelope.target);
+    && standaloneRetrySourceMatches(source, detail, envelope.target, workflow) && rootRetrySourceMatches(row, detail, envelope.target);
 }
 
 export function newestDecision(binding: DashboardCommandBinding | undefined, facts: RunDecisionFacts): RetainedDecision | undefined {

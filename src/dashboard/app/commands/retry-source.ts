@@ -2,21 +2,27 @@ import type { FailureDetailWire, RunDetailWire } from "../../../models/dashboard
 import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import type { ActionTarget } from "../../surfaces/shared/actions/actions.js";
 import { lookupBatchId } from "../../surfaces/queue/queue-items-model.js";
+import { hasPdfRosterChoice } from "../../surfaces/run-start/run-start-roster-model.js";
+import type { WorkflowCatalogEntry } from "../../surfaces/workflows/workflow-catalog-model.js";
 import type { CommandAction } from "./command-dispatch.js";
 
 export type StandaloneRetryFacts = Readonly<{
   row: QueueSurfaceWire;
   detail: RunDetailWire | undefined;
   failure: FailureDetailWire | undefined;
+  workflow: WorkflowCatalogEntry | undefined;
 }>;
 
-export function isStandaloneOcrRoot(row: QueueSurfaceWire): boolean {
-  return row.workflowId === "standalone-ocr" && row.parent === null;
+export function readingRetryCapability(row: QueueSurfaceWire, workflow: WorkflowCatalogEntry | undefined): boolean | undefined {
+  if (row.parent !== null || row.workflowUnavailable === true || workflow?.id !== row.workflowId
+    || workflow.source !== "served" || workflow.launch.state !== "served" || workflow.served?.workflowId !== row.workflowId
+    || workflow.served.version !== row.descriptorVersion) return undefined;
+  return hasPdfRosterChoice(workflow.served.uploadRun);
 }
 
-export function standaloneRetrySourceMatches(row: QueueSurfaceWire, detail: RunDetailWire, target: ActionTarget): boolean {
+export function rootRetrySourceMatches(row: QueueSurfaceWire, detail: RunDetailWire, target: ActionTarget): boolean {
   const { header } = detail;
-  return isStandaloneOcrRoot(row) && (row.status === "failed" || row.status === "cancelled") && row.workflowUnavailable !== true
+  return row.parent === null && (row.status === "failed" || row.status === "cancelled") && row.workflowUnavailable !== true
     && row.runId === target.runId && row.rowRevision === target.expectedVersion
     && detail.runId === row.runId && header.runId === row.runId && detail.rowRevision === row.rowRevision
     && header.workflowId === row.workflowId && header.parentRunId === undefined && header.status === row.status
@@ -24,24 +30,34 @@ export function standaloneRetrySourceMatches(row: QueueSurfaceWire, detail: RunD
 }
 
 export function cancelledStandaloneRetryAction(row: QueueSurfaceWire, target: ActionTarget): CommandAction | undefined {
-  if (!isStandaloneOcrRoot(row) || row.status !== "cancelled" || row.workflowUnavailable === true
+  if (row.parent !== null || row.status !== "cancelled" || row.workflowUnavailable === true
     || row.runId !== target.runId || row.rowRevision !== target.expectedVersion) return undefined;
   return row.actions.find((action): action is CommandAction => action.kind === "command" && action.command === "retry"
     && action.key === "retry" && action.expectedVersion === target.expectedVersion
     && action.placement.includes("footer") && action.placement.includes("menu"));
 }
 
-export function standaloneRetryAction({ row, detail, failure }: StandaloneRetryFacts, target: ActionTarget) {
-  if (row.status !== "failed" || detail === undefined || !standaloneRetrySourceMatches(row, detail, target) || failure === undefined) return undefined;
+export function standaloneRetrySourceMatches(row: QueueSurfaceWire, detail: RunDetailWire, target: ActionTarget, workflow?: WorkflowCatalogEntry): boolean {
+  return rootRetrySourceMatches(row, detail, target) && (row.status === "cancelled"
+    ? cancelledStandaloneRetryAction(row, target) !== undefined : readingRetryCapability(row, workflow) === true);
+}
+
+export function standaloneRetryAction(facts: StandaloneRetryFacts, target: ActionTarget) {
+  return readingRetryCapability(facts.row, facts.workflow) === true ? failedRootRetryAction(facts, target) : undefined;
+}
+
+export function failedRootRetryAction({ row, detail, failure }: Pick<StandaloneRetryFacts, "row" | "detail" | "failure">, target: ActionTarget) {
+  if (row.status !== "failed" || detail === undefined || !rootRetrySourceMatches(row, detail, target) || failure === undefined) return undefined;
   const retry = failure.retry;
-  if (retry === undefined || retry.expectedVersion !== target.expectedVersion || !offersFailureRetry(failure, retry.key)) return undefined;
+  if (retry === undefined || retry.expectedVersion !== target.expectedVersion || !offersFailureRetry(failure)) return undefined;
   return failure.runId === row.runId && failure.workflowId === row.workflowId && failure.attempt === row.attempt
     && failure.traceId === row.traceId && failure.writeState === "not-attempted" && failure.recovery === undefined ? retry : undefined;
 }
 
-function offersFailureRetry({ decision }: FailureDetailWire, key: string): boolean {
-  return decision?.type === "failed-retryable" && decision.answer === undefined
-    && decision.options.some(({ id, send, input, confirm }) => id === "retry" && send.via === "action" && send.actionKey === key
+function offersFailureRetry({ decision, retry }: FailureDetailWire): boolean {
+  return retry?.kind === "command" && retry.command === "retry" && retry.key === "retry-failed-step"
+    && decision?.type === "failed-retryable" && decision.answer === undefined
+    && decision.options.some(({ id, send, input, confirm }) => id === "retry" && send.via === "action" && send.actionKey === retry.key
       && input === undefined && confirm === undefined);
 }
 

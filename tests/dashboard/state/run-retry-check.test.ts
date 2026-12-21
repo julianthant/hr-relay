@@ -9,7 +9,7 @@ import { selectiveOcrRetryFixture } from "../../support/fixtures/dashboard/stand
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
 
 const ocr = selectiveOcrRetryFixture("lost");
-const harness = authorityHarness(ocr.row.runId, ocr.row.updatedAt);
+const harness = authorityHarness(ocr.row.runId, ocr.row.updatedAt, ocr.profile.bootstrap);
 const selection = { row: ocr.row, workflowLabel: "Standalone OCR" };
 const OTHER_COMMAND = "838b193e-2d63-463c-9e7f-9f0691b65820";
 const OTHER_RUN = "5a000000-0000-4000-8000-000000000009";

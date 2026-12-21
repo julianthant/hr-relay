@@ -306,6 +306,8 @@ Paths in this table are relative to `src/backend/`.
 | `src/models/workflow/presentation.ts` | Timeline and action declarations. `presentation-projections.ts` defines display and artifact projections. |
 | `src/models/workflow/step-omission.ts` | Manual declarations and field compatibility. `omission-facts.ts` validates forms, `omission-entries.ts` defines Start rows and requests, and `omission-plan.ts` plans omissions and cascades. |
 | `src/models/workflows/ocr/review-seed.ts` | Review checkpoints and retained evidence. `review-records.ts` derives page dispositions, grouping and roster matches. |
+| `src/models/workflows/ocr/parent-input.ts` | Parent document, roster and reading fields. `input.ts` owns reader ingress, examples and canonical registration. |
+| `src/models/workflows/standalone-ocr/canonical-value.ts` | Form and roster-mode value schemas. `input.ts` owns canonical registration and the OCR child binding. |
 | `src/models/workflow/review-spec.ts` | Strict step-owned Explorer page, line, field-source and branch-label declarations. `src/models/dashboard/explorer-review-spec.ts` owns their generated wire shape. |
 | `src/models/workflow/dry-run.ts` | Browser-safe preview stage accounting, typed sample provenance and reserved sample detection. |
 | `src/workflow-kit/fingerprints.ts` | Pure, browser-safe workflow contract and task implementation fingerprints, and `WORKFLOW_KIT_VERSION`. `backend/runtime/build-id.ts` owns the worker-scoped app build id. |
@@ -395,7 +397,10 @@ lists every registration by hand; no dashboard entry imports it.
 `state/review-wiring-adapter.ts` owns its lazy exact-run reads and saves, its private `state/review-draft.ts`, `state/review-edit.ts` and `state/review-effect.ts` build review commands, apply edits and verify a saved result, `state/review-read.ts` fetches the run detail and review in parallel and remembers the last page per run revision so a reopen paints it at once while the read refreshes, `review/review-progressive.ts` renders long card lists in chunks, and its private `state/ocr-review-command-state.ts` keeps each OCR run's draft, command attempt and owed row refresh while Records is closed. The command binding provider hands every new binding to the reviews held for its client, epoch, actor and day, and a retired day request releases their row watches. Workflow mocks supply their own data and editing rules to the same cards.
 
 `src/workflows/standalone-ocr/` owns the public PDF entry and delegates one review-only document to
-the private reader. `src/models/workflows/standalone-ocr/input.ts` owns form and roster-mode ingress.
+the private reader. `src/models/workflows/standalone-ocr/canonical-value.ts` owns form and
+roster-mode value schemas; `standalone-ocr/input.ts` owns canonical registration and the OCR child
+binding. `src/models/workflows/ocr/parent-input.ts` owns parent document, roster and reading fields;
+`ocr/input.ts` owns reader ingress, examples and canonical registration.
 The child-only `src/workflows/ocr/` and `src/workflows/ocr-page/` folders use the same layout.
 Their indexes generate production child modules and task stores; OCR delegates page readings to
 OCR Page and form-specific identity lookups to Person Lookup or I-9 Lookup. Only declared parent edges admit these children;

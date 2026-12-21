@@ -1,11 +1,12 @@
 import type { FailureDetailWire, ParkedWriteDetailWire, RunDetailWire, RunWorkbookWritesWire } from "../../models/dashboard/run-detail.js";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, isStandaloneOcrRoot, standaloneRetryAction, type CommandAction, type CommandContext } from "../app/commands/command-dispatch.js";
-import { cancelledStandaloneRetryAction } from "../app/commands/retry-source.js";
+import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, standaloneRetryAction, type CommandAction, type CommandContext } from "../app/commands/command-dispatch.js";
+import { cancelledStandaloneRetryAction, readingRetryCapability } from "../app/commands/retry-source.js";
 import type { IdentityGateAvailable } from "../surfaces/run-detail/identity/identity-ceremony.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import { workbookReferenceMatchesReplay, workbookWriteMatchesReplay, type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
+import type { WorkflowCatalogEntry } from "../surfaces/workflows/workflow-catalog-model.js";
 import type { CorrectionLaunches, RunCommandAttempt } from "./run-command-model.js";
 import { sameHeldOccurrence, type RunLogSnapshot } from "./run-log-adapter.js";
 
@@ -14,6 +15,7 @@ type FamilyRequest<Family extends DashboardCommandRequest["family"]> = Extract<D
 export interface RunDecisionFacts {
   readonly row: LogSelection["row"];
   readonly detail: RunDetailWire | undefined;
+  readonly workflow: WorkflowCatalogEntry | undefined;
   readonly workflowAvailable: boolean;
   readonly batchRetry: CommandAction | undefined;
   readonly gate: IdentityGateAvailable | undefined;
@@ -36,10 +38,10 @@ function sectionFacts(sections: RunLogSnapshot["sections"]): SectionFacts {
   return facts;
 }
 
-export function runDecisionFacts(input: Readonly<{ row: LogSelection["row"]; snapshot: RunLogSnapshot | undefined; loaded: boolean; corrections: CorrectionLaunches | undefined }>): RunDecisionFacts {
+export function runDecisionFacts(input: Readonly<{ row: LogSelection["row"]; snapshot: RunLogSnapshot | undefined; loaded: boolean; corrections: CorrectionLaunches | undefined; workflow: WorkflowCatalogEntry | undefined }>): RunDecisionFacts {
   const { row, snapshot, corrections } = input;
   const detail = snapshot?.detail;
-  return { row, detail, corrections, batchRetry: batchMemberRetryAction(row),
+  return { row, detail, corrections, workflow: input.workflow, batchRetry: batchMemberRetryAction(row),
     workflowAvailable: row.workflowUnavailable !== true && detail?.header.workflowUnavailable !== true,
     ...sectionFacts(input.loaded ? snapshot?.sections ?? [] : []) };
 }
@@ -73,9 +75,11 @@ function matchesRetry(facts: RunDecisionFacts, envelope: FamilyRequest<"run">): 
   return current && failure?.recovery !== undefined && failure.recovery.expectedVersion === row.rowRevision;
 }
 
-export function isStandaloneRetry({ row, failure }: RunDecisionFacts, envelope: DashboardCommandRequest): boolean {
+export function isStandaloneRetry({ row, failure, workflow }: RunDecisionFacts, envelope: DashboardCommandRequest): boolean {
   return envelope.family === "run" && envelope.type === "retry" && (envelope.source === "queue" || envelope.source === "run-detail")
-    && envelope.target.runId === row.runId && isStandaloneOcrRoot(row) && failure?.recovery === undefined;
+    && envelope.target.runId === row.runId && failure?.recovery === undefined
+    && (row.status === "cancelled" ? cancelledStandaloneRetryAction(row, envelope.target) !== undefined
+      : row.status === "failed" && envelope.source === "run-detail" && readingRetryCapability(row, workflow) === true);
 }
 
 type WorkbookResolution = WorkbookWrite["resolution"] | WorkbookReferenceChoice["resolution"];

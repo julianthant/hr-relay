@@ -12,7 +12,7 @@ import { composeParkedCheck, composeReferenceRowChoice, composeWorkbookRowChoice
 import type { StandaloneRetryFacts } from "./retry-source.js";
 
 export { verifyShellCommandEffect } from "./command-effect.js";
-export { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, isStandaloneOcrRoot, standaloneRetryAction } from "./retry-source.js";
+export { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, standaloneRetryAction } from "./retry-source.js";
 export { composeStopWorkerCommand, composePlanWorkerCountCommand, composeSpawnWorkerCommand } from "./worker-command-dispatch.js";
 
 export type CommandAction = Extract<ActionDescriptorWire, { kind: "command" }>;
