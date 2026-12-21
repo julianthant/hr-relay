@@ -27,7 +27,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Sessions | `surfaces/sessions/session-panel.tsx`, `surfaces/sessions/sessions-view.tsx` | The served day through `createSessionPreviewPort`; the harness supplies `sessionsSampleHarness` |
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
-| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library and revision-bound mapping saves through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
+| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
@@ -456,8 +456,23 @@ still waiting on the operator. An unsettled recovery-command notice and read-onl
 No notifications and no unread notifications are separate empty states.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
-closes the popover; a target that cannot open raises a toast without navigating to an approximate workflow, and a deleted run says so
-on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a
+closes the popover. An open failure appears in the panel's status region, with focus and unread state
+preserved for another attempt. Each refusal updates the same mounted status region, including repeated
+refusals with identical text. An enabled recovery notice without a destination announces a refusal.
+While a row is opening, activating it again does nothing. If Settings
+asks whether to discard a draft, replacing the confirmation cancels its previous attempt. Keep editing cancels the current attempt and restores the original focus. The panel stays open with the
+same filter and the row is ready to retry. Closing the panel discards the failure and invalidates a pending open.
+Clearing a row, removing it from the inbox or changing its destination cancels a pending open.
+A refresh that retains the same notice and destination lets it continue. If a refresh removes
+the focused row, focus returns to the panel header. If the route or notice changes while Settings
+asks for confirmation, confirming the obsolete exit keeps both drafts. After Discard changes,
+the run destination is read again. Both drafts stay in the mounted Settings page until the validated
+navigation leaves it. Browser Back cancels that read's navigation as soon as the history event arrives,
+before the Settings entry is restored. Back then receives its own confirmation. A failed or cancelled
+read keeps Settings and its drafts.
+When confirmation closes without navigation, focus returns to the row if it can receive focus,
+or to the Notifications panel if the row is gone or disabled.
+A deleted run says so on its own row. Storage notices show their details in place. Their Clear button stays visible while the latest warning awaits a
 health observation. During that interval the server refuses Clear and any Clear all selection that includes the warning.
 If the health write fails, the warning remains protected until a saved observation covers it. The operator can then dismiss it
 without opening Settings. Clear all skips the warning while the condition is still active.
@@ -648,6 +663,66 @@ Origin-wide browser preferences are never read or adopted.
 ## Spreadsheets
 
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
+available with write access. Field pickers return after readback confirms the saved setup.
+If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
+library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
+pending workbook in the same dashboard session restores its draft and read-only mapping preview.
+With write access, Reload saved columns checks whether Relay can confirm the earlier save or
+safely reopen the saved version. After a lost reply, the original revision keeps the draft held
+even when the operation queue is empty. A newer revision can release a draft with no later edits.
+When a read confirms the earlier write, later edits stay visible with an unsaved notice.
+When the same workbook has advanced beyond the revision used by the earlier save and the read
+does not confirm that save, Relay keeps the later edits visible and offers **Discard edits and open
+saved version**. Confirming reads the workbook again and opens it only if the offered revision and
+content still match. If the revision changed or the latest read is inconclusive, Relay retains the
+draft and offers Reload again. Canceling keeps the draft and its save held.
+If the read fails or the proof is incomplete, Relay keeps the draft held and leaves Reload available.
+Use for all worksheets stays unavailable while the write is held. Reload only reads the library.
+When a save becomes unconfirmed or access becomes read-only, a keyboard-focused field picker
+that disappears hands focus to Reload saved columns if enabled, or to the worksheet cells.
+The handoff preserves scroll and leaves focus alone after the operator moves to another control
+or selects cells with the pointer.
+
+Selection follows the worksheet preview that Reload accepts. Keeping a selection does not
+confirm the save, and clearing it does not prevent later edits to the accepted version.
+Pointer selection stays in place through failed reads, same-revision refreshes and confirmed
+mapping saves when the selected cells retain their positions in the filtered preview. A reload
+clears selection and Copy when it moves, removes or replaces a selected cell, or when Relay
+cannot establish continuity with the new revision. The worksheet viewport stays mounted.
+
+The preview preserves source header text. An unmapped column with a competing field match is
+marked in the grid and in each field picker that offers the column. Ordinary unmapped columns show
+their headers without a warning. A blank header row shows an invalid-header message above the grid.
+These diagnostics also appear in read-only previews, where the Columns panel shows available field
+labels and mappings as text.
+
+The sample dashboard and an unavailable environment allow library search, tag filtering, workbook reads
+and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
+an installed environment. Queued changes check access again before sending. On an installed environment,
+Import stays available while the library list loads, refreshes or fails to load. Field pickers on imports
+and opened workbooks use a current compatibility read to offer the fields served workflows require.
+When compatibility refreshes, fails or disagrees with the list, an opened workbook retains the last
+verified field labels and shows their worksheet mappings. Existing field triggers stay focusable with
+their choices disabled until compatibility is current. An initial load has no fields to show. Eligible
+Set up column mapping and Use for all worksheets actions stay available during compatibility refresh.
+If the library list read fails, the grid preview and worksheet picker stay available, and the Columns
+panel shows a reload notice and holds mapping changes until a new list read starts.
+
+Library changes, including pins, tags, renames, links, Sync, clones and removals, wait for a current list.
+If a catalog refresh fails, the last loaded entries, search and list actions stay visible beside Retry.
+A retained entry cannot authorize a change until a current list is served. A rename completion
+closes only the dialog that submitted it, and preserves any newer typed value.
+
+Opening a row moves focus to Back. Repeated Enter keydowns on Back, list rows and the failed-open Retry are consumed.
+A failed open announces the problem and offers Retry.
+Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
+When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
+focus where the operator moved it.
+
+Opening a field picker scrolls to its mapped column when it has one. Choosing a column scrolls to
+that column. Compatibility refresh settling preserves the grid scroll position, selected cells and
+current focus.
 
 A tag change shows at once and saves in order. If it is refused or stays unconfirmed, the served
 tags return and a toast says why. The page checks an unconfirmed library change by reading its
@@ -656,6 +731,9 @@ result, without sending it again, and checks it again before the next change to 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 If the result is unconfirmed, choosing Add to library again retries the original request with
 the same import ID so the workbook appears only once.
+
+The SharePoint import dialog handles completion and feedback only while the submitting dialog is open.
+Dismissal ends that dialog's feedback and preserves the fields and submission state of a later dialog.
 
 CSV/XLSX parsing and export run in real workers. Import chooses the header row and kept sheets/columns,
 then optionally binds retained columns to known fields. Unbound columns and roster tracker fields keep
@@ -684,11 +762,26 @@ Editing a cell clears its old rich text and hyperlink metadata. Formulas import 
 and retain a presence flag. Master edits, keyed writes and Sync refuse formula-bearing workbooks
 or metadata the editable model cannot preserve, including table structures and non-cell styles.
 Saving replaces the spreadsheet content at its current revision.
-`spreadsheet-fields-model.ts` reuses canonical intake field IDs and namespaces roster-only IDs.
+`spreadsheet-fields-model.ts` reuses canonical intake field IDs and namespaces roster-only IDs. Header and field
+suggestions are shared by both import paths through `rules/spreadsheets/column-mapping.ts`.
 Canonical value checks use the intake field coercers and schemas without rewriting stored values.
 Roster-only fields remain tracker text; workflow-specific transaction rules belong to execution admission.
 
-Import previews a local file before adding it to the library. The served workbook actions include cloning, download and SharePoint Sync. Action receipts and exact readback drive settlement. Column-save failures keep the draft available for retry or explicit discard.
+Import previews a local file before adding it to the library. The served workbook actions include
+cloning, download and SharePoint Sync. Action receipts and exact readback drive settlement.
+A refused column save keeps the draft available for explicit discard. An unconfirmed column save
+keeps its pending intent and blocks conflicting changes to that workbook while the operator
+browses the library. A reply from a superseded authority leaves the save
+unconfirmed. When editing is available again, **Reload saved columns** reads the same workbook
+without resending the save or settling or canceling queued operations. Reload confirms the save
+only if the expected next version matches the pending content exactly. A newer version prevents
+the earlier save from applying at its original version, even if the new content cannot confirm it.
+At the original version, Relay releases the draft only after an explicit storage failure response
+from the same authority and a matching read snapshot that shows an empty operation queue. After a
+lost or unreadable reply, an empty queue at that version cannot rule out admission still in flight.
+When Relay reopens the saved workbook, later mapping edits use the accepted version.
+A full dashboard reload ends custody of the in-memory draft. Queued workbook operations can
+outlast the dashboard session.
 
 ## Intake workspace
 
@@ -706,12 +799,42 @@ The outcome band states run blockers once.
 Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
 `validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
 The enqueue payload carries explicit `dryRun` and optional `reviewBinding`. Failed/refused/uncertain
-commands retain their distinct state and draft. A missing session reports its service error.
+commands retain their distinct state and draft. **Check what happened** reads the retained
+command's receipt without resubmitting it. A receipt at the served revision still requires the
+requested effect in readback. A qualifying earlier receipt can settle against a newer session
+while preserving later edits. Incompatible evidence keeps editing and submission locked.
+The dashboard retains the highest verified session revision and any higher recorded conflict version
+under the same command authority, including across closes and reopens. A fresh read at or above both
+versions is required to unlock editing after reopening or reloading. At the same revision, durable
+session facts must agree. A matching read refreshes fetched details such as row samples and suggestions.
+A failed read keeps the last verified session available for reference and keeps command dispatch locked.
+See the [Intake receipt contract](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out).
+A missing session reports its service error.
 Successful enqueue closes the takeover to the dashboard; navigation alone is not enqueue evidence.
 
 ## Analytics
 
-The displayed label is Analytics; its source folder and route IDs remain `activity`.
+The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
+focus in the report results during recovery and returns to Retry on a repeated refusal of the same
+report read. The named results section accepts scripted focus and stays outside the Tab order.
+A same-authority reset keeps the population refusal and Retry mounted. A successful passive read
+moves focus to Analytics results only when it removes the focused Retry.
+A passive refresh keeps the drilldown refusal and Retry in place until the read settles. Activating
+Retry joins a refresh already in progress or starts a new retry, and replaces the refusal with the
+Runs loading region. Loaded Runs and Logs keep their search controls mounted during this read.
+Keyboard Retry moves focus to the visible Runs heading. A repeated refusal
+returns focus to Retry if the same selection is still active and the heading still has focus. If
+success removes a focused Retry or opens Logs while the heading holds focus, focus moves to the
+Runs heading or the visible Logs region. Both targets show the keyboard focus ring.
+When a population retry first reveals a retained Runs selection, focus stays on any control that
+remains mounted. If breadcrumbs replace the toolbar while focus is on one of its controls or in its
+workflow menu, focus moves to Analytics results. Tab can reach Search runs once the browse settles.
+A cold link to a Runs selection reveals the Analytics failure and Retry when its population read
+fails. The dependent browse waits for a population snapshot and the selection remains in the route.
+If a reset interrupts the first selected Runs or Logs read and the population refresh fails,
+Analytics keeps the selection and shows the population failure with one Retry in the Runs region.
+Retry reads the population again before resuming the selected read. Rows and Logs for that
+selection appear only after its authoritative read settles.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
@@ -721,7 +844,12 @@ coverage/performance sections, and snapshot-bound browse. The server filters and
 20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
 and appear in its drilldown. Screen readers announce each summary label once. The colored dots
 are decorative. Pending filter reads retain
-controls and settled rows, mark stale authority, and refuse row navigation/export until settlement.
+controls and settled rows, mark stale authority, and refuse row navigation and export until settlement.
+A same-authority reset keeps the last complete report and browse together, including the focused
+Runs or Logs control. The browser reads the current population before refreshing its browse.
+If a population or browse refresh fails, loaded Runs and Logs keep the retained pair visible with
+the failure reason and one Retry. Paging, opening Logs from stale rows, and exporting retained data
+remain blocked until a fresh read succeeds. An authority change clears the retained pair.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
 unavailable; production and test transactions remain separate from run counts.
@@ -741,7 +869,17 @@ Explorer mounts in Settings and reads the current registered definition through 
 
 In Explorer and Logs, Tab enters a pick table at the selected radio or the first option. Arrow keys move focus and selection together and wrap at either end. The text field remains a separate Tab stop.
 
-The served review spec renders options, steps, field disclosures and source details. Loading and unavailable definitions have their own states. After a refused refresh, a previously loaded definition can remain visible with an unavailable notice. The Explorer route is read-only.
+The served review spec renders options, steps, field disclosures and source details. Loading and
+unavailable definitions have their own states. A same-authority reset keeps the mounted definition
+and its local choices while revalidating it. A failed refresh leaves an unavailable notice with
+Retry beside the retained definition. Cross-workflow links from that definition require a current
+read. An authority change clears the retained definition. The Explorer route is read-only.
+A refused initial read announces the definition failure. Keyboard Retry moves focus to the named
+Workflow definition section while reading. The section accepts scripted focus and stays outside
+the Tab order. On repeat refusal, Retry takes focus if the same definition is still active and the
+section still holds focus. During a passive refresh the refusal and Retry stay mounted until
+success. Success moves focus to Workflow definition only when it removes the focused Retry.
+Recovery, a workflow change or moving focus ends the focus request.
 
 ## Removed routes and specimen
 

@@ -34,7 +34,6 @@ const preferencesPort = (notifications: Partial<PersonPreferences["notifications
 type Alert = { id: string; sound: boolean };
 type Probe = { alerts: Alert[]; sounds: number; unread: number | undefined; listed: string[]; open: (next: boolean) => void };
 
-/** Mounts the served rail model with its real alert delivery; `show` swaps the served snapshot, `publish` delivers one publication. */
 async function mount(initial: NotificationsState, notifications: Partial<PersonPreferences["notifications"]> = {}) {
   const probe: Probe = { alerts: [], sounds: 0, unread: undefined, listed: [], open: () => undefined };
   let setState: (next: NotificationsState) => void = () => undefined;
@@ -43,7 +42,7 @@ async function mount(initial: NotificationsState, notifications: Partial<PersonP
     const [state, set] = useState(initial); setState = set;
     const [open, setOpen] = useState(false);
     const deliver = useNotificationAlert(() => { probe.sounds += 1; });
-    const model = useNotificationRailModel({ open, setOpen, onRefused: () => undefined, onOpenNotification: () => undefined, served: served(state, listeners),
+    const model = useNotificationRailModel({ open, setOpen, onOpenNotification: () => undefined, served: served(state, listeners),
       onAlert: (arrived, sound) => { probe.alerts.push({ id: arrived.id, sound }); deliver(arrived, sound); } });
     probe.unread = model.unread; probe.open = model.changeOpen;
     probe.listed = model.state.state === "ready" ? model.state.items.map(entry => entry.id) : [];

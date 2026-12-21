@@ -9,6 +9,10 @@ import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fi
 import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/first-screen.js";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
+import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
+import { browseResult, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
+import { ActivityPopulationBrowseSchema } from "../../../../src/models/dashboard/activity.js";
+import { parseRoute } from "../../../../src/dashboard/app/navigation/url-state.js";
 
 const ASSISTANT_PROFILE_ID = "00000000-0000-4000-8000-000000000001";
 import { active, dashboardServer, delayed, never, READ_DELAY_MS, start } from "./startup-harness.js";
@@ -16,6 +20,102 @@ import { active, dashboardServer, delayed, never, READ_DELAY_MS, start } from ".
 afterEach(disposeHttpRouteHarness);
 
 const servedAnalytics: typeof MOCK_WORKFLOW_COMPOSITION = workflows => ({ ...MOCK_WORKFLOW_COMPOSITION(workflows), useActivityReport: undefined });
+
+async function focusWorkflowMenu(app: ParentNode, toolbar: HTMLElement): Promise<HTMLElement> {
+  const trigger = [...app.querySelectorAll("button")].find(button => button.textContent === "All workflows");
+  assert(trigger);
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "ArrowDown" }));
+  });
+  const item = document.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+  assert(item);
+  assert.equal(toolbar.contains(item), false);
+  await act(async () => item.focus());
+  return item;
+}
+
+it.each([
+  ["HTTP 503 refusal", "results", 503],
+  ["HTTP 503 refusal with moved focus", "outside", 503],
+  ["HTTP 503 refusal with focus on Previous period", "toolbar", 503],
+  ["malformed successful response", "results", 200],
+  ["HTTP 503 refusal with focus in the workflow menu", "menu", 503],
+] as const)("reveals a cold Analytics Failed runs link and recovers on Retry after %s", async (_case, moveFocus, status) => {
+  const selected = selection(undefined, "2026-08-04");
+  assert.ok(selected.report.from > FIXTURE_DAY_WIRE.day);
+  const browse = { metric: "failed", page: 0 } as const;
+  const at = `/?settings=activity&activity=${selected.report.from}..${selected.report.to}&view=${encodeURIComponent(JSON.stringify({ activityBrowse: browse }))}`;
+  const server = dashboardServer();
+  const retryResponse = Promise.withResolvers<Response>();
+  const populationPath = "/api/v1/reports/activity/population";
+  const browsePath = `${populationPath}/selected`;
+  const firstResponse = status === 503
+    ? Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic read failure", retryable: true }, { status })
+    : Response.json({});
+  let reads = 0;
+  const app = await start({}, (url, init) => {
+    const request = new URL(url);
+    if (request.pathname === "/api/v1/profile/state") return Response.json(active);
+    if (request.pathname === populationPath) {
+      reads += 1;
+      return reads === 1 ? firstResponse : retryResponse.promise;
+    }
+    if (request.pathname === browsePath) {
+      const requested = ActivityPopulationBrowseSchema.parse(JSON.parse(request.searchParams.get("browse") ?? "null"));
+      assert.deepEqual(requested, browse);
+      return Response.json({ selection: selected, browse: browseResult(selected, requested) });
+    }
+    return server(url, init);
+  }, at, servedAnalytics);
+  try {
+    await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(app.frames, ["loading", "dashboard"]);
+    assert.match(app.firstDashboard(), /Couldn't load Analytics\./u);
+    const region = app.host.querySelector<HTMLElement>('[aria-label="Analytics results"]');
+    assert.ok(region);
+    assert.equal(region.hasAttribute("aria-busy"), false);
+    assert.match(region.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't load Analytics\./u);
+    assert.doesNotMatch(region.textContent ?? "", /No runs/u);
+    assert.equal(reads, 1);
+    assert.equal(app.paths.includes(browsePath), false);
+    assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
+    const retry = [...region.querySelectorAll("button")].find(button => button.textContent === "Retry");
+    assert.ok(retry);
+    const outside = app.host.querySelector<HTMLButtonElement>('button[aria-label="Close settings"]');
+    assert.ok(outside);
+    await act(async () => {
+      retry.focus();
+      retry.click();
+    });
+    assert.equal(document.activeElement === region, true);
+    assert.equal(region.getAttribute("aria-busy"), "true");
+    const period = app.host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]');
+    assert.ok(period);
+    const toolbar = period.closest<HTMLElement>(".ds-toolbar-row");
+    assert(toolbar);
+    const destination = moveFocus === "menu" ? await focusWorkflowMenu(app.host, toolbar)
+      : { toolbar: period, outside, results: region }[moveFocus];
+    if (moveFocus !== "menu" && destination !== region) destination.focus();
+    assert.equal(document.activeElement === destination, true);
+    await act(async () => retryResponse.resolve(Response.json(selected)));
+    await vi.waitFor(() => {
+      assert.equal(region.hasAttribute("aria-busy"), false);
+      assert.ok(region.querySelector('table[aria-label="Failed runs"]')?.textContent?.includes("Person 2"));
+    }, { timeout: 10_000, interval: 50 });
+    assert.equal(region.querySelector('[role="alert"]') === null, true);
+    assert.equal(reads, 2);
+    assert.equal(app.paths.filter(path => path === browsePath).length, 1);
+    assert.deepEqual(parseRoute(window.location.search).view?.activityBrowse, browse);
+    assert.equal(parseRoute(window.location.search).settings, "activity");
+    assert.equal(period.isConnected, false);
+    if (moveFocus === "menu") assert.equal(destination.isConnected, false);
+    assert.equal(document.activeElement === (moveFocus === "outside" ? outside : region), true);
+    assert.ok(region.matches('section[tabindex="-1"].ds-focus'));
+    const search = region.querySelector<HTMLInputElement>('input[aria-label="Search runs"]');
+    assert.ok(search && search.tabIndex === 0 && !search.disabled);
+  } finally { await app.stop(); }
+}, 30_000);
 
 async function delayedStart(at: string) {
   const backend = await harness();

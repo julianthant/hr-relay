@@ -12,7 +12,7 @@ import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import {
   correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
-  REJECT_KIND_LABEL, rejectionReviewLabel, rejectRawText,
+  REJECT_KIND_LABEL, REJECT_KIND_NEXT_STEP, rejectionReviewLabel, rejectRawText,
 } from "./intake-review-model.js";
 
 type RowReject = z.infer<typeof RowRejectSchema>;
@@ -40,12 +40,12 @@ function RejectSource({ reject, labelOf }: Readonly<{ reject: RowReject; labelOf
   );
 }
 
-function RejectRow({ reject, locked, labelOf, opener, onEdit }: Readonly<{
-  reject: RowReject; locked: boolean; labelOf: LabelOf; opener: Opener; onEdit: (next: Editing) => void;
+function RejectRow({ reject, locked, correctionLocked, labelOf, opener, onEdit }: Readonly<{
+  reject: RowReject; locked: boolean; correctionLocked: boolean; labelOf: LabelOf; opener: Opener; onEdit: (next: Editing) => void;
 }>) {
   const { sourceRow } = reject;
   const open = (label: string, text: string, field?: string) => (
-    <Button ref={opener(editKey({ sourceRow, field }))} size="sm" variant="outline" className={HIT_AREA} disabled={locked}
+    <Button ref={opener(editKey({ sourceRow, field }))} size="sm" variant="outline" className={HIT_AREA} disabled={field === undefined ? locked : correctionLocked}
       aria-label={label} onClick={() => onEdit({ sourceRow, field, text: "" })}>
       {text}
     </Button>
@@ -61,7 +61,8 @@ function RejectRow({ reject, locked, labelOf, opener, onEdit }: Readonly<{
       <TD><RejectSource reject={reject} labelOf={labelOf} /></TD>
       <TD className="max-w-[420px]">
         <span className="block">{reject.reason}</span>
-        <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{`code ${reject.code}`}</span>
+        <span className={cn(dsText.meta, "block text-[color:var(--ds-fg-secondary)]")}>{REJECT_KIND_NEXT_STEP[reject.kind]}</span>
+        <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{`reason code ${reject.code}`}</span>
       </TD>
       <TD align="right">
         <span className="flex justify-end gap-[var(--ds-space-tight)]">
@@ -83,8 +84,8 @@ function EditorPanel({ id, heading, children }: Readonly<{ id: string; heading: 
   );
 }
 
-function ReviewEditor({ editing, locked, pending, labelOf, onChange, onCancel, onCorrect, onExclude }: ReviewCommands & Readonly<{
-  editing: Editing; locked: boolean; pending: string | null; labelOf: LabelOf; onChange: (next: Editing) => void; onCancel: () => void;
+function ReviewEditor({ editing, locked, correctionLocked, pending, labelOf, onChange, onCancel, onCorrect, onExclude }: ReviewCommands & Readonly<{
+  editing: Editing; locked: boolean; correctionLocked: boolean; pending: string | null; labelOf: LabelOf; onChange: (next: Editing) => void; onCancel: () => void;
 }>) {
   const { sourceRow, field, text } = editing;
   const fixing = field !== undefined;
@@ -105,7 +106,7 @@ function ReviewEditor({ editing, locked, pending, labelOf, onChange, onCancel, o
           autoComplete="off"
           name={INTAKE_REVIEW_CONTROL_NAMES[fixing ? "correctedValue" : "exclusionReason"]}
           value={text}
-          disabled={locked}
+          disabled={fixing ? correctionLocked : locked}
           placeholder={fixing ? undefined : INTAKE_REVIEW_COPY.exclusionPlaceholder}
           onChange={(event) => onChange({ ...editing, text: event.currentTarget.value })}
         />
@@ -123,8 +124,8 @@ function ReviewEditor({ editing, locked, pending, labelOf, onChange, onCancel, o
   );
 }
 
-function RejectedRowsTable({ rejects, locked, pending, labelOf, onCorrect, onExclude }: ReviewCommands & Readonly<{
-  rejects: readonly RowReject[]; locked: boolean; pending: string | null; labelOf: LabelOf;
+function RejectedRowsTable({ rejects, locked, correctionLocked, pending, labelOf, onCorrect, onExclude }: ReviewCommands & Readonly<{
+  rejects: readonly RowReject[]; locked: boolean; correctionLocked: boolean; pending: string | null; labelOf: LabelOf;
 }>) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const openers = useRef(new Map<string, HTMLButtonElement>());
@@ -145,13 +146,13 @@ function RejectedRowsTable({ rejects, locked, pending, labelOf, onCorrect, onExc
           </THead>
           <TBody>
             {rejects.map((reject) => (
-              <RejectRow key={reject.rejectId} reject={reject} locked={locked} labelOf={labelOf} opener={opener} onEdit={setEditing} />
+              <RejectRow key={reject.rejectId} reject={reject} locked={locked} correctionLocked={correctionLocked} labelOf={labelOf} opener={opener} onEdit={setEditing} />
             ))}
           </TBody>
         </Table>
       </div>
       {editing !== null && (
-        <ReviewEditor key={editKey(editing)} editing={editing} locked={locked} pending={pending} labelOf={labelOf} onChange={setEditing}
+        <ReviewEditor key={editKey(editing)} editing={editing} locked={locked} correctionLocked={correctionLocked} pending={pending} labelOf={labelOf} onChange={setEditing}
           onCorrect={onCorrect} onExclude={onExclude}
           onCancel={() => {
             openers.current.get(editKey(editing))?.focus();
@@ -191,12 +192,13 @@ function ReviewHistory({ session, validation, labelOf }: Readonly<{ session: Int
 }
 
 type ReviewProps = ReviewCommands & Readonly<{
-  session: IntakeSessionWire; busy: boolean; pending: string | null; reviewed: boolean; onReviewed: (next: boolean) => void;
+  session: IntakeSessionWire; busy: boolean; canDraftCorrection: boolean; readConfirmed: boolean; pending: string | null; reviewed: boolean; onReviewed: (next: boolean) => void;
 }>;
 
-function ValidatedReview({ session, validation, busy, pending, reviewed, onReviewed, onCorrect, onExclude }: ReviewProps & Readonly<{ validation: Validated }>) {
+function ValidatedReview({ session, validation, busy, canDraftCorrection, pending, reviewed, onReviewed, onCorrect, onExclude }: ReviewProps & Readonly<{ validation: Validated }>) {
   const rejects = [...validation.rejected].sort((left, right) => left.sourceRow - right.sourceRow);
-  const locked = busy || session.state === "enqueued" || session.state === "discarded";
+  const closed = session.state === "enqueued" || session.state === "discarded";
+  const locked = busy || closed;
   const labelOf = (targetFieldId: string): string =>
     session.targets.find((target) => target.targetFieldId === targetFieldId)?.label ?? targetFieldId;
 
@@ -209,7 +211,8 @@ function ValidatedReview({ session, validation, busy, pending, reviewed, onRevie
   return <>
     {rejects.length > 0 && (
       <>
-        <RejectedRowsTable rejects={rejects} locked={locked} pending={pending} labelOf={labelOf} onCorrect={onCorrect} onExclude={onExclude} />
+        <RejectedRowsTable rejects={rejects} locked={locked} correctionLocked={closed || (busy && !canDraftCorrection)}
+          pending={pending} labelOf={labelOf} onCorrect={onCorrect} onExclude={onExclude} />
         <Switch checked={reviewed} disabled={locked} className="min-h-11 items-center" onCheckedChange={onReviewed}
           label={rejectionReviewLabel(new Set(rejects.map((reject) => reject.sourceRow)).size)}
           description={INTAKE_REVIEW_COPY.reviewDescription} />
@@ -226,18 +229,18 @@ export function ValidationReview(props: ReviewProps) {
     return (
       <EmptyState
         icon={<ListChecks aria-hidden className={dsIcon.lg} />}
-        title="This mapping has not been validated"
+        title="Rows not checked yet"
         description={
           session.bindings.length === 0
-            ? "Bind at least one column, then validate to see which rows this file can actually run."
-            : "Every mapping change clears the previous result, so the review below always describes the current mapping. Validate to rebuild it."
+            ? "Match at least one column on Mapping, then press Validate to see which rows can run."
+            : "A mapping change clears the last check. Press Validate to check every row against the current mapping."
         }
       />
     );
   }
   return (
     <div className="flex flex-col gap-[var(--ds-space-loose)]">
-      <MetaLine items={[`validated ${formatTime(validation.validatedAt)}`, `values read as of ${formatTime(validation.readAt)}`]} />
+      {props.readConfirmed && <MetaLine items={[`validated ${formatTime(validation.validatedAt)}`, `values read as of ${formatTime(validation.readAt)}`]} />}
       <ValidatedReview {...props} validation={validation} />
     </div>
   );

@@ -6,6 +6,56 @@ import { expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { MappingGrid } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.js';
 
+it.each(['row order', 'row removal', 'column order', 'column removal', 'middle filtered row'])('clears a selected range when its %s changes', async change => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const headers = ['Name', 'Code'];
+  const rows = [['Match A', 'A'], ['Hidden', 'H'], ['Match B', 'B'], ['Match C', 'C']];
+  const render = (labels: string[], cells: string[][]) => act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, {
+    fields: [], mapping: {}, onMap: vi.fn(),
+    dataset: { headers: labels, rows: cells.map(row => row.map(text => ({ text }))) },
+  }))));
+  const selected = () => [...host.querySelectorAll('[data-selected="true"]')].map(cell => cell.textContent);
+  const copy = () => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Copy');
+  const cellAt = (row: number, column: number) => host.querySelector(`tbody tr:nth-child(${row}) td:nth-child(${column + 1})`);
+  try {
+    await render(headers, rows);
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search this sheet"]');
+    assert.ok(search);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Match');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => cellAt(1, 1)?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    await act(async () => cellAt(3, 2)?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true })));
+    await render(headers, rows);
+    expect(selected()).toEqual(['Match A', 'A', 'Match B', 'B', 'Match C', 'C']);
+    expect(copy()).toBeDefined();
+
+    if (change === 'row order') await render(headers, [rows[3], rows[1], rows[2], rows[0]]);
+    if (change === 'row removal') await render(headers, rows.slice(0, -1));
+    if (change === 'column order') await render([...headers].reverse(), rows.map(row => [...row].reverse()));
+    if (change === 'column removal') await render(headers.slice(0, 1), rows.map(row => row.slice(0, 1)));
+    if (change === 'middle filtered row') await render(headers, [rows[0], rows[1], ['Match replacement', 'B'], rows[3]]);
+    const first = cellAt(1, 1), second = cellAt(2, 1);
+    assert.ok(first && second);
+    expect.soft(selected()).toEqual([]);
+    expect.soft(copy()).toBeUndefined();
+    const shortcut = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+    await act(async () => first.dispatchEvent(shortcut));
+    expect.soft(shortcut.defaultPrevented).toBe(false);
+    await act(async () => second.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    expect.soft(selected()).toEqual([]);
+    await act(async () => second.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true })));
+    expect(selected()).toEqual([second.textContent]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('copies the selected filtered cells and clears their selection when the search is cleared', async () => {
   const write = vi.fn(async (_items: { formats: Record<string, Blob> }[]) => {});
   vi.stubGlobal('ClipboardItem', class {

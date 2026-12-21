@@ -1,0 +1,151 @@
+import type { Page, Response } from "@playwright/test";
+import { SavedWorkbookWireSchema, WorkbookImportResultSchema } from "../../src/models/dashboard/workbooks.js";
+import type { WorkbookSyncCommand } from "../../src/backend/workbooks/workbook-library-service.js";
+import { sheetsStoryServer } from "../support/fixtures/dashboard/spreadsheets-story-fixtures.js";
+import { MOCK_DIST_DIR } from "../support/helpers/dashboard/served-fixtures/bundle.js";
+import { startSeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
+import { expect, test as base } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
+
+const name = "Synthetic linked workbook";
+const importPath = "/api/v1/workbooks/import";
+const headers = ["Legal name", "Employee ID", "Alternate key"];
+const data = [
+  ["Fixture Alpha", "10000001", "10-000101"],
+  ["Fixture Beta", "10000002", "10-000102"],
+];
+const sourceRows = [["Synthetic export", "", ""], headers, ...data];
+
+type LinkRequests = { link: string; importPosts: number; downloads: WorkbookSyncCommand[] };
+type SavedWorkbookWire = ReturnType<typeof SavedWorkbookWireSchema.parse>;
+
+const test = base.extend<{ linkRequests: LinkRequests }>({
+  linkRequests: async ({ page }, use) => {
+    const catalog = await sheetsStoryServer().client.workbookCatalog();
+    const link = catalog.find(entry => entry.libraryId === "linked")?.metadata.sharePoint?.url;
+    if (!link) throw new Error("Missing synthetic workbook link in the story catalog");
+    const requests: LinkRequests = { link, importPosts: 0, downloads: [] };
+    page.on("request", request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === importPath) requests.importPosts++;
+    });
+    await use(requests);
+  },
+  seeded: async ({ linkRequests, page }, use) => {
+    const server = await startSeededServer({
+      distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, productApp: true,
+      workbookSync: {
+        async withDownload(command, useDownload) {
+          linkRequests.downloads.push(command);
+          if (command.link.url !== linkRequests.link) throw new Error("Unexpected synthetic workbook link");
+          command.signal.throwIfAborted();
+          const bytes = new TextEncoder().encode(sourceRows.map(row => row.join(",")).join("\n")).buffer;
+          return useDownload({ name: "linked.csv", bytes },
+            { signal: command.signal, assertCurrent: () => command.signal.throwIfAborted() });
+        },
+      },
+    });
+    try {
+      await page.route(url => url.origin !== server.baseUrl, route => route.abort());
+      await use(server);
+    } finally {
+      await server.close();
+    }
+  },
+});
+
+test.use({ actionTimeout: 10_000 });
+
+function matches(response: Response, method: string, path: string): boolean {
+  return response.request().method() === method && new URL(response.url()).pathname === path;
+}
+
+async function importLinkedWorkbook(page: Page, link: string) {
+  await page.getByRole("button", { name: "Import", exact: true }).first().click();
+  await page.getByRole("menuitem", { name: /^SharePoint link/u }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a SharePoint link", exact: true });
+  await dialog.getByRole("textbox", { name: "Workbook link", exact: true }).fill(link);
+  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => matches(reply, "POST", importPath)),
+    dialog.getByRole("button", { name: "Add", exact: true }).click(),
+  ]);
+  expect(response.status()).toBe(201);
+  await expect(dialog).toBeHidden();
+  return WorkbookImportResultSchema.parse(await response.json()).workbook;
+}
+
+async function expectSourceGrid(page: Page) {
+  const grid = page.getByRole("region", { name: "Worksheet cells", exact: true });
+  await expect(grid.locator('th[scope="col"]')).toHaveText(headers);
+  const rows = grid.locator("tbody tr");
+  await expect(rows).toHaveCount(data.length);
+  for (const [index, cells] of data.entries()) {
+    await expect(rows.nth(index).getByRole("cell")).toHaveText([String(index + 1), ...cells]);
+  }
+}
+
+function expectImportedSheet(sheets: SavedWorkbookWire["workbook"]["sheets"]) {
+  expect(sheets).toHaveLength(1);
+  const [sheet] = sheets;
+  expect(sheet).toMatchObject({ name: "Sheet 1", width: headers.length, headerRow: 2, sourceHeaderRow: 2 });
+  expect(sheet.rows.map(row => ({ sourceRow: row.sourceRow, cells: row.cells.map(cell => cell.value) })))
+    .toEqual(sourceRows.map((cells, index) => ({ sourceRow: index + 1, cells })));
+  expect(sheet.columnBindings).toMatchObject([
+    { sourceColumn: 0, sourceHeader: headers[0], fieldId: "fullName" },
+    { sourceColumn: 1, sourceHeader: headers[1], fieldId: "eid" },
+    { sourceColumn: 2, sourceHeader: headers[2], fieldId: null },
+  ]);
+  return sheet;
+}
+
+test("imports a linked workbook and retains its mapping and source positions after reopening", async ({ dashboard, page, linkRequests }) => {
+  const { link } = linkRequests;
+  await dashboard.open();
+  await dashboard.openDataPage("Spreadsheets");
+  const imported = await importLinkedWorkbook(page, link);
+  const sheet = expectImportedSheet(imported.workbook.sheets);
+  const entry = page.getByRole("listitem", { name, exact: true });
+  await expect(entry).toHaveCount(1);
+  await entry.click();
+  await expect(dashboard.pageHeading(name)).toBeVisible();
+  await expect(page.getByRole("link", { name: "SharePoint", exact: true })).toHaveAttribute("href", link);
+  await expectSourceGrid(page);
+
+  const workbookPath = `/api/v1/workbooks/${encodeURIComponent(imported.libraryId)}`;
+  const field = page.getByRole("button", { name: "Employee ID column, Employee ID", exact: true });
+  await expect(field).toBeEnabled();
+  await field.press("Enter");
+  const [save] = await Promise.all([
+    page.waitForResponse(reply => matches(reply, "POST", `${workbookPath}/save`)),
+    page.getByRole("menuitemradio", { name: /^Alternate key\b/u }).press("Enter"),
+  ]);
+  expect(save.status()).toBe(200);
+  const saved = SavedWorkbookWireSchema.parse(await save.json());
+  expect(saved.libraryId).toBe(imported.libraryId);
+  expect(saved.version).toBe(imported.version + 1);
+  const mapped = page.getByRole("button", { name: "Employee ID column, Alternate key", exact: true });
+  await expect(mapped).toBeEnabled();
+
+  await dashboard.open();
+  await dashboard.openDataPage("Spreadsheets");
+  await expect(entry).toHaveCount(1);
+  const [read] = await Promise.all([
+    page.waitForResponse(reply => matches(reply, "GET", workbookPath)),
+    entry.click(),
+  ]);
+  expect(read.status()).toBe(200);
+  const reopened = SavedWorkbookWireSchema.parse(await read.json());
+  expect(reopened).toEqual(saved);
+  expect(reopened.workbook.sheets).toEqual([{
+    ...sheet,
+    columnBindings: sheet.columnBindings?.map((binding, column) => {
+      if (column === 1) return { ...binding, fieldId: null, basis: "unmapped" };
+      if (column === 2) return { ...binding, fieldId: "eid", basis: "manual" };
+      return binding;
+    }),
+  }]);
+  await expect(dashboard.pageHeading(name)).toBeVisible();
+  await expect(mapped).toBeEnabled();
+  await expectSourceGrid(page);
+  expect(linkRequests.importPosts).toBe(1);
+  expect(linkRequests.downloads).toMatchObject([{ libraryId: imported.libraryId, link: { url: link } }]);
+});

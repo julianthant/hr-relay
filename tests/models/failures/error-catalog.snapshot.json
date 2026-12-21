@@ -493,6 +493,7 @@
   {"code":"WORKBOOK_INVALID","text":"The workbook is malformed and cannot be saved.","parameterKeys":[]},
   {"code":"WORKBOOK_LIBRARY_EMPTY","text":"Import a Library spreadsheet before choosing a source.","parameterKeys":[]},
   {"code":"WORKBOOK_LIBRARY_IN_USE","text":"A run or pending change uses this spreadsheet. Finish that first.","parameterKeys":[]},
+  {"code":"WORKBOOK_MAPPING_SAVE_REFUSED","text":"The column mapping was not saved. Reload saved columns by discarding the unsaved changes and reopening the spreadsheet. Keep fields with saved edits or captured keys on their original columns. If you can’t verify a cleared field’s original column, keep this spreadsheet and import a verified source separately.","parameterKeys":[]},
   {"code":"WORKBOOK_MERGE_INVALID","text":"These spreadsheets cannot merge that way. Check their types, layouts and keys.","parameterKeys":[]},
   {"code":"WORKBOOK_METADATA_UNSUPPORTED","text":"This workbook has formulas, error cells or metadata Relay cannot keep.","parameterKeys":[]},
   {"code":"WORKBOOK_NAME_EXISTS","text":"A spreadsheet with this name already exists. Choose a different name.","parameterKeys":[]},

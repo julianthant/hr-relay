@@ -22,16 +22,16 @@ describe("rejection review uses the demo's one vocabulary and one eligibility do
       tableLabel: "Rejected rows",
       columns: ["Row", "Kind", "Field / column", "Why", "Resolve"],
       noRejectionsTitle: "No rejections",
-      noRejectionsDescription: "Every source row coerced and parsed cleanly against the bound fields. There is no list to review, so the plan is ready.",
+      noRejectionsDescription: "Every row passed the checks for the matched columns. Nothing needs review, so these rows can run.",
       fixCell: "Fix cell",
       exclude: "Exclude…",
       correctedValue: "Corrected value",
-      correctionDescription: "The source file is never rewritten. The correction is recorded in the manifest with the original beside it, and the value is re-coerced and re-parsed before it can become valid.",
+      correctionDescription: "Your file is not changed. Relay keeps your correction beside the original value and checks it again before the row can run.",
       cancel: "Cancel",
-      reCoerce: "Re-coerce this cell",
+      reCoerce: "Save and recheck",
       reason: "Reason",
       exclusionError: "An exclusion without a reason is a row that vanished. Say why.",
-      exclusionDescription: "Recorded in the manifest with a timestamp, so the receipt can never imply every source row ran.",
+      exclusionDescription: "Relay saves your reason with the time, so the run record shows this row was skipped on purpose.",
       exclusionPlaceholder: "duplicate export line — already filed last week",
       excludeWithReason: "Exclude with this reason",
       corrections: "Corrections",
@@ -146,23 +146,23 @@ describe("intake evidence lists stay locally bounded without hiding rows", () =>
 });
 
 describe("ranks header candidates beside their mapping", () => {
-  it("prints the row 1-based, the rank at two places, and the row's own cells after it", () => {
+  it("prints the row 1-based, the row's own cells first, and the rank at two places after them", () => {
     assert.equal(
       headerCandidateOptionLabel({ rowIndex: 3, cells: ["Employee ID", "", "Legal Name"], confidence: 0.9612 }),
-      "row 4 · confidence 0.96 — Employee ID · Legal Name",
+      "row 4 — Employee ID · Legal Name (header score 0.96)",
     );
   });
 
   it("keeps the rank a RANK — 1 reads 1.00, never 100%", () => {
     const label = headerCandidateOptionLabel({ rowIndex: 0, cells: ["A"], confidence: 1 });
-    assert.ok(label.includes("confidence 1.00"), label);
+    assert.ok(label.includes("header score 1.00"), label);
     assert.ok(!label.includes("%"), label);
   });
 
   it("draws every candidate the mock fixture serves, each carrying its rank", () => {
     assert.ok(FIXTURE_INTAKE_MAPPING.headerCandidates.length > 0);
     for (const candidate of FIXTURE_INTAKE_MAPPING.headerCandidates) {
-      assert.match(headerCandidateOptionLabel(candidate), /^row \d+ · confidence \d\.\d\d — /u);
+      assert.match(headerCandidateOptionLabel(candidate), /^row \d+ — .* \(header score \d\.\d\d\)$/u);
     }
   });
 });

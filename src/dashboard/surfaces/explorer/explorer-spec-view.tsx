@@ -14,7 +14,6 @@ import { fieldSource, resolveExplorer, rowValue, systemName, visible, type SpecB
 
 type ExplorerWorkflowOption = Pick<ExplorerPickerEntry, "id" | "title"> & Partial<Pick<ExplorerPickerEntry, "depth">>;
 
-/** One step in the numbered list: the circle hangs in the gutter beside it and a line joins the circles. */
 function ExplorerStep({ number, title, system, titleId, children }: { number: number; title: string; system?: string; titleId: string; children: ReactNode }) {
   return <li aria-labelledby={titleId} className="relative border-b border-ui-stroke pb-6 pt-6 first:pt-0 last:border-b-0">
     <time className={`absolute -left-10 flex size-7 items-center justify-center rounded-full border border-ui-stroke bg-ui-panel text-caption tabular-nums text-ui-secondary ${number === 1 ? "top-0" : "top-6"}`}>{number}</time>
@@ -24,7 +23,6 @@ function ExplorerStep({ number, title, system, titleId, children }: { number: nu
   </li>;
 }
 
-// A step toggle is an option the served definition names `skip-<step>`; the page words it as the step's inclusion.
 const isStepToggle = (id: string) => id.startsWith("skip-");
 const TOGGLE_WORDS: Readonly<Record<string, string>> = { run: "Included", skip: "Typed by hand" };
 
@@ -59,13 +57,12 @@ function Pick({ pick }: { pick: Extract<SpecBlock, { kind: "pick" }> }) {
     chosen={chosen} onChoose={setChosen} onText={value => { setTyped(value); setChosen("typed"); }} />;
 }
 
-/** One line naming the workflow a step starts; choosing it shows that workflow's steps. */
-function Starts({ block, onWorkflow }: { block: Extract<SpecBlock, { kind: "starts" }>; onWorkflow: (id: string) => void }) {
+function Starts({ block, onWorkflow, blocked }: { block: Extract<SpecBlock, { kind: "starts" }>; onWorkflow: (id: string) => void; blocked: boolean }) {
   return <p className="m-0 flex items-center gap-3 text-body text-ui-secondary"><Workflow aria-hidden className="size-3.5 shrink-0 text-ui-muted" />
-    <span>{block.each} starts <button type="button" className={`rounded-sm font-medium text-ui-info hover:underline ${dsFocus}`} onClick={() => onWorkflow(block.workflowId)}>{block.title}</button></span></p>;
+    <span>{block.each} starts <button type="button" aria-disabled={blocked || undefined} className={`rounded-sm font-medium text-ui-info hover:underline ${dsFocus}`}
+      onClick={() => { if (!blocked) onWorkflow(block.workflowId); }}>{block.title}</button></span></p>;
 }
 
-/** The Explorer page: heading with the workflow picker, then the spec or the state that stands in for it. */
 export function ExplorerPage({ workflowId, workflows, onWorkflow, children }: { workflowId: string; workflows: readonly ExplorerWorkflowOption[]; onWorkflow: (id: string) => void; children: ReactNode }) {
   return <section aria-label="Workflow explorer preview" className="settings-reference-page settings-data-section ui-theme-scope text-ui-primary">
     <PageHeading title="Explorer" description="Browse workflows, their steps and field sources." className="settings-heading-actions" actions={
@@ -77,15 +74,13 @@ export function ExplorerPage({ workflowId, workflows, onWorkflow, children }: { 
   </section>;
 }
 
-/** The spec below the page heading; the caller keeps one ExplorerPage around it and keys this by workflow. */
-export function ExplorerSpecView({ spec, onWorkflow }: { spec: ExplorerReviewSpec; onWorkflow: (id: string) => void }) {
+export function ExplorerSpecView({ spec, onWorkflow, blocked = false }: { spec: ExplorerReviewSpec; onWorkflow: (id: string) => void; blocked?: boolean }) {
   const [chosen, setChosen] = useState<SpecValues>({});
   const [decisions, setDecisions] = useState<SpecValues>({});
   const [source, setSource] = useState<Source>();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const resolved = useMemo(() => resolveExplorer(spec, chosen, decisions), [spec, chosen, decisions]);
   const { values, options, sessions, steps, stop } = resolved;
-  // Step 1 is the browser sessions the run signs in to; it exists only when the chosen run signs in anywhere.
   const offset = sessions.length > 0 ? 1 : 0;
   const numberOf = (id: string) => { const index = steps.findIndex(step => step.id === id); return index < 0 ? undefined : index + 1 + offset; };
   const stepId = (number: number) => `explorer-step-${number}`;
@@ -117,7 +112,7 @@ export function ExplorerSpecView({ spec, onWorkflow }: { spec: ExplorerReviewSpe
           {visible(step.checks, values).map(line => <NoteLine key={line.text} message={line.text} icon={<CheckCheck aria-hidden className="size-3.5 self-start translate-y-0.5 text-ui-positive" />} />)}
           {visible(step.blocks, values).map((block, position) => {
             if (block.kind === "click") return <ClickLine key={`click:${position}`} label={`Clicks ${block.target}`} />;
-            if (block.kind === "starts") return <Starts key={`starts:${position}`} block={block} onWorkflow={onWorkflow} />;
+            if (block.kind === "starts") return <Starts key={`starts:${position}`} block={block} onWorkflow={onWorkflow} blocked={blocked} />;
             if (block.kind === "pick") return <Pick key={`pick:${position}`} pick={block} />;
             if (block.kind === "decision") return <Decision key={block.id} decision={block} values={values} onChoose={outcome => decide(block.id, outcome)} />;
             return <Card key={block.id} card={block} values={values} onSource={openSource(step.id, block.title)} />;

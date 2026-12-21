@@ -1,10 +1,11 @@
 import { createErrorCatalogFailure,formatErrorCatalogFailure,type ErrorCatalogMessage } from "../../../models/failures/error-catalog.js";
 import { bulkChildEffect,commandResultEffect,type BulkChildClass,type CommandEffect } from "../../../rules/commands/command-lifecycle.js";
+import type { CommandResult } from "../../../rules/commands/commands.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { DashboardClientError } from "../../client/errors.js";
 import type { CommandExecutionReply,CommandOutcome,RetainedCommandAttempt,RetainedCommandRequest } from "./command-executor.js";
 
 type RefusedOutcome = Extract<CommandOutcome, { kind: "refused" }>;
-
 export type CommandAttemptView =
   | { readonly view: "pending" }
   | { readonly view: "landed"; readonly replayed: boolean; readonly children?: readonly CommandAttemptView[] }
@@ -19,23 +20,33 @@ export type CommandAttemptView =
       readonly children: readonly CommandAttemptView[]; readonly classes: readonly (BulkChildClass | "not-attempted")[] };
 
 export class CommandOutcomeInvalidError extends Error {
-  constructor(readonly commandId: string, readonly problem: "vector-without-children" | "child-without-reply" | "effect-contradicts-reply") {
+  constructor(readonly commandId: string, readonly problem: "vector-without-children" | "child-without-reply" | "effect-contradicts-reply" | "check-contradicts-reply") {
     super(`command-outcome-invalid: ${problem} for command ${commandId}`);
     this.name = "CommandOutcomeInvalidError";
   }
 }
-
 const UNKNOWN_OUTCOME_TEXT = "Not confirmed yet.";
 function feedback(code: "COMMAND_OUTCOME_UNCERTAIN" | "COMMAND_RESULT_IDENTITY_MISMATCH"): ErrorCatalogMessage {
   return { ...formatErrorCatalogFailure(createErrorCatalogFailure(code, {})), text: UNKNOWN_OUTCOME_TEXT };
 }
-
 export function uncertainOutcome(commandId: string, cause: unknown, reply?: CommandExecutionReply): CommandOutcome {
   const code = cause instanceof DashboardClientError && cause.code === "COMMAND_RESULT_IDENTITY_MISMATCH"
     ? "COMMAND_RESULT_IDENTITY_MISMATCH" : "COMMAND_OUTCOME_UNCERTAIN";
   return { kind: "uncertain", commandId, feedback: feedback(code), cause, ...(reply === undefined ? {} : { reply }) };
 }
-
+type AppliedReply = Extract<CommandResult, { affectedTargets: unknown }>;
+export function retainedAppliedIntakeReply(family: RetainedCommandRequest["family"] | undefined, reply: CommandExecutionReply | undefined): AppliedReply | undefined {
+  return family === "intake" && reply !== undefined && "affectedTargets" in reply ? reply : undefined;
+}
+export function checkedAppliedObservation(retained: AppliedReply | undefined, observed: CommandResult): CommandResult {
+  if (retained === undefined) return observed;
+  const targets = new Set(retained.affectedTargets.map(canonicalJsonStringify));
+  if (!("affectedTargets" in observed) || observed.affectedTargets.length !== retained.affectedTargets.length
+    || !observed.affectedTargets.every(target => targets.has(canonicalJsonStringify(target)))) {
+    throw new CommandOutcomeInvalidError(observed.commandId, "check-contradicts-reply");
+  }
+  return observed;
+}
 export function bulkOutcome(
   parent: Readonly<{ commandId: string; reply: CommandExecutionReply; children: readonly CommandOutcome[] }>, refusal: ErrorCatalogMessage,
 ): CommandOutcome {
@@ -46,7 +57,6 @@ export function bulkOutcome(
     ? { ...parent, kind: "confirmed", readback: children.map(child => child.kind === "confirmed" ? child.readback : undefined) }
     : { ...parent, kind: "refused", feedback: refusal };
 }
-
 function replyEffect(outcome: CommandOutcome): CommandEffect {
   const reply = outcome.reply;
   if (reply === undefined) return "none";
@@ -57,7 +67,6 @@ function replyEffect(outcome: CommandOutcome): CommandEffect {
     default: return commandResultEffect(reply);
   }
 }
-
 export function outcomeEffect(outcome: CommandOutcome): CommandEffect | "mixed" {
   if (outcome.kind === "uncertain") return "unknown";
   if (outcome.children !== undefined) {
@@ -70,24 +79,20 @@ export function outcomeEffect(outcome: CommandOutcome): CommandEffect | "mixed" 
   if (outcome.kind === "confirmed") return "landed";
   return replyEffect(outcome);
 }
-
 function replayed(reply: CommandExecutionReply | undefined): boolean {
   if (reply === undefined) return false;
   return "outcome" in reply ? reply.outcome === "applied" && reply.replayed : reply.state === "already-applied";
 }
-
 function childClass(child: CommandOutcome): BulkChildClass | "not-attempted" {
   if (child.reply !== undefined && "outcome" in child.reply) return child.reply.outcome;
   if (child.kind === "refused" && child.reason === "not-attempted") return "not-attempted";
   throw new CommandOutcomeInvalidError(child.commandId, "child-without-reply");
 }
-
 function currentVersion(reply: CommandExecutionReply | undefined): { readonly currentVersion?: number } {
   if (reply === undefined) return {};
   if ("outcome" in reply) return reply.outcome === "conflict" ? { currentVersion: reply.currentVersion } : {};
   return reply.state === "conflict" ? { currentVersion: reply.currentVersion } : {};
 }
-
 function rejectionCode(outcome: RefusedOutcome, reply: CommandExecutionReply): string {
   if ("outcome" in reply) return reply.outcome === "refused" ? reply.code : outcome.feedback.code;
   return reply.state === "rejected" || reply.state === "refused" ? reply.code : outcome.feedback.code;
@@ -135,7 +140,10 @@ export type AttemptEvent =
   | { readonly type: "create" }
   | { readonly type: "dispatch"; readonly origin: "execute" | "replay" }
   | { readonly type: "check"; readonly retained: CommandAttemptView }
-  | { readonly type: "reply"; readonly via: "dispatch" | "check"; readonly outcome: CommandOutcome; readonly scopeCurrent: boolean }
+  | {
+      readonly type: "reply"; readonly via: "dispatch" | "check"; readonly family?: RetainedCommandRequest["family"];
+      readonly outcome: CommandOutcome; readonly scopeCurrent: boolean; readonly retainedReply?: AppliedReply | undefined;
+    }
   | { readonly type: "resolve"; readonly retained: CommandAttemptView; readonly outcome: CommandOutcome };
 export type AttemptSettlement = { readonly phase: "settled"; readonly outcome: CommandOutcome; readonly release: "all" | "settled-children" | "none" };
 export type AttemptMove = { readonly phase: "absent" | "pending"; readonly release: "none" } | AttemptSettlement;
@@ -158,14 +166,19 @@ function unknownAttemptRefusal(phase: AttemptPhase, retained: CommandAttemptView
   if (phase === "absent") return { refused: "attempt-unavailable" };
   return phase === "pending" || retained.view !== "unknown" ? { refused: "locked" } : undefined;
 }
-
-function replySettlement({ via, outcome, scopeCurrent }: Extract<AttemptEvent, { type: "reply" }>): AttemptSettlement {
-  if (via === "dispatch") return { phase: "settled", outcome, release: "settled-children" };
-  if (!scopeCurrent) return { phase: "settled", outcome: uncertainOutcome(outcome.commandId, "scope-replaced"), release: "none" };
-  if (outcome.kind === "confirmed" || (outcome.kind === "refused" && outcomeEffect(outcome) === "none")) return { phase: "settled", outcome, release: "all" };
-  return { phase: "settled", outcome: uncertainOutcome(outcome.commandId, outcome, outcome.reply), release: "none" };
+function isIntakeConflict(family: RetainedCommandRequest["family"] | undefined, outcome: CommandOutcome): boolean {
+  return family === "intake" && outcome.kind === "conflict" && outcome.reply !== undefined
+    && "state" in outcome.reply && outcome.reply.state === "conflict";
 }
-
+function replySettlement({ via, family, outcome, scopeCurrent, retainedReply }: Extract<AttemptEvent, { type: "reply" }>): AttemptSettlement {
+  if (via === "dispatch") return { phase: "settled", outcome, release: "settled-children" };
+  const applied = retainedReply ?? (outcome.kind === "confirmed" || outcome.kind === "uncertain" && outcome.feedback.code !== "COMMAND_READBACK_MISMATCH"
+    ? retainedAppliedIntakeReply(family, outcome.reply) : undefined);
+  if (!scopeCurrent) return { phase: "settled", outcome: uncertainOutcome(outcome.commandId, "scope-replaced", applied), release: "none" };
+  const intakeConflict = isIntakeConflict(family, outcome);
+  if (outcome.kind === "confirmed" || intakeConflict || (outcome.kind === "refused" && outcomeEffect(outcome) === "none")) return { phase: "settled", outcome, release: "all" };
+  return { phase: "settled", outcome: uncertainOutcome(outcome.commandId, outcome, family === "intake" ? applied : outcome.reply), release: "none" };
+}
 function attemptStep(phase: AttemptPhase, event: AttemptEvent): AttemptStep | undefined {
   switch (event.type) {
     case "create": return phase === "absent" ? { phase: "absent", release: "none" } : undefined;

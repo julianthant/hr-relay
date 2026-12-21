@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
+import { useDashboardNavigation, type SettingsExitGuard } from "../../../../src/dashboard/app/navigation/navigation-model.js";
+import type { NativeRouteHistory, PopstateRouteHandler, RouteHistoryTarget } from "../../../../src/dashboard/app/navigation/route-history-model.js";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
@@ -86,5 +88,57 @@ it("accepts browser Back from Settings while Duo setup is open", async () => {
     await act(async () => root.unmount());
     host.remove();
     window.history.replaceState(previousState, "", previousUrl);
+  }
+});
+
+it("restores Settings before running its exit guard on a dirty popstate", async () => {
+  const accept = vi.fn<NativeRouteHistory["accept"]>();
+  const restore = vi.fn<NativeRouteHistory["restore"]>();
+  const replay = vi.fn<NativeRouteHistory["replay"]>();
+  const nativeHistory: NativeRouteHistory = { accept, restore, replay };
+  const guard = vi.fn<SettingsExitGuard>();
+  const onPopstateRef: { current: PopstateRouteHandler | undefined } = { current: undefined };
+  const target: RouteHistoryTarget = { route: { start: false }, cursor: 0 };
+
+  function Harness() {
+    const { onSettingsExitGuardChange } = useDashboardNavigation({
+      route: { start: false, settings: "account" },
+      onPopstateRef,
+      nativeHistory,
+    });
+    useLayoutEffect(() => {
+      onSettingsExitGuardChange(guard);
+    }, [onSettingsExitGuardChange]);
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(Harness)));
+    const popstate = onPopstateRef.current;
+    assert.ok(popstate);
+    popstate(target);
+
+    assert.equal(restore.mock.calls.length, 1);
+    const [restoreCall] = restore.mock.calls;
+    assert.ok(restoreCall);
+    const [restoredTarget, afterRestore] = restoreCall;
+    assert.equal(restoredTarget, target);
+    assert.equal(guard.mock.calls.length, 0);
+    assert.equal(replay.mock.calls.length, 0);
+
+    afterRestore();
+    assert.equal(guard.mock.calls.length, 1);
+    const [guardCall] = guard.mock.calls;
+    assert.ok(guardCall);
+    const [proceed] = guardCall;
+    assert.equal(replay.mock.calls.length, 0);
+
+    proceed();
+    assert.equal(replay.mock.calls.length, 1);
+    assert.equal(replay.mock.calls[0]?.[0], target);
+    assert.equal(accept.mock.calls.length, 0);
+  } finally {
+    await act(async () => root.unmount());
   }
 });

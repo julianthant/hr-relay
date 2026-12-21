@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { formatDuration } from "../../lib/date-format.js";
+import { useReportRetryFocus } from "../shared/report-retry-focus-model.js";
 import type { ActivityVolume } from "../../../models/dashboard/activity.js";
 import type { ActivityDateRange } from "./activity-model.js";
 import type { AnalyticsData } from "./analytics-model.js";
@@ -44,9 +45,37 @@ export interface ActivitySummary {
 }
 
 export type ActivityViewState =
-  | { readonly state: "loaded"; readonly report: ActivitySummary }
+  | { readonly state: "loaded"; readonly report: ActivitySummary; readonly populationRefusal?: string }
   | { readonly state: "loading" }
   | { readonly state: "unavailable"; readonly reason: string };
+
+export function useActivityPopulationFocus(scope: string, { loaded, showRuns, owner, reading, refusal, onRetry }: {
+  loaded: boolean; showRuns: boolean; owner?: object; reading: boolean; refusal?: string; onRetry?: () => void;
+}) {
+  const settledWithoutRetry = loaded && (showRuns || (!reading && refusal === undefined));
+  const focus = useReportRetryFocus(scope, settledWithoutRetry, onRetry, { owner, reading });
+  const { identity } = focus;
+  const removed = useRef<{ identity: typeof identity; toolbar: HTMLDivElement; active: Element }>(undefined);
+  const menu = useRef<HTMLDivElement>(null);
+  const row = useCallback((toolbar: HTMLDivElement | null) => {
+    if (!toolbar) return;
+    return () => {
+      const active = document.activeElement;
+      if (active && (toolbar.contains(active) || menu.current?.contains(active))) {
+        removed.current = { identity, toolbar, active };
+      }
+    };
+  }, [identity]);
+  const attachRegion = (node: HTMLElement | null) => {
+    focus.attachRegion(node);
+    if (!node) return;
+    const loss = removed.current;
+    removed.current = undefined;
+    if (showRuns && loss?.identity === identity && !loss.toolbar.isConnected && !loss.active.isConnected
+      && document.activeElement === document.body) node.focus({ preventScroll: true });
+  };
+  return { focus: { ...focus, attachRegion }, toolbarFocus: { row, menu } };
+}
 
 export const activityDuration = (seconds: number | null): string => seconds === null ? "Unavailable" : formatDuration(seconds);
 
@@ -58,29 +87,34 @@ export function activityFailureRate(failed: number, terminal: number): string {
   return terminal === 0 ? "No terminal runs" : `${failed} of ${terminal} terminal runs · ${Math.round(failed / terminal * 100)}%`;
 }
 
-export type CsvExport = Readonly<{ exporting: boolean; error?: string; exportCsv: () => Promise<void> }>;
+export type CsvExport = Readonly<{ disabled: boolean; exporting: boolean; error?: string; exportCsv: () => Promise<void> }>;
 
 export function useCsvExport(data: ActivityViewState, onExport: ((format: "csv" | "xlsx") => void | Promise<void>) | undefined): CsvExport {
   const [exporting, setExporting] = useState<object>();
   const [exportError, setExportError] = useState<{ report: ActivityViewState; reason: string }>();
-  const latest = useRef(data);
-  latest.current = data;
+  const latest = useRef({ data, onExport });
+  latest.current = { data, onExport };
   const requestRef = useRef<object | undefined>(undefined);
   const exportCsv = async () => {
-    if (!onExport || data.state !== 'loaded' || requestRef.current) return;
+    if (!onExport || data.state !== "loaded" || latest.current.onExport !== onExport
+      || latest.current.data !== data || requestRef.current) return;
     const report = data;
     const request = {};
     requestRef.current = request;
     setExporting(request);
     setExportError(undefined);
-    try { await onExport('csv'); }
-    catch { if (requestRef.current === request && latest.current === report) setExportError({ report, reason: 'CSV export unavailable. Try again from this report.' }); }
-    finally {
+    try {
+      await onExport("csv");
+    } catch {
+      if (requestRef.current === request && latest.current.data === report) {
+        setExportError({ report, reason: "CSV export unavailable. Try again from this report." });
+      }
+    } finally {
       if (requestRef.current === request) {
         requestRef.current = undefined;
         setExporting(undefined);
       }
     }
   };
-  return { exporting: !!exporting, error: exportError?.report === data ? exportError.reason : undefined, exportCsv };
+  return { disabled: !onExport || !!exporting, exporting: !!exporting, error: exportError?.report === data ? exportError.reason : undefined, exportCsv };
 }

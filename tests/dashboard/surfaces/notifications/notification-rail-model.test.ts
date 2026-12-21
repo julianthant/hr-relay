@@ -25,20 +25,23 @@ function Harness({ notifications, onOpenNotification }: {
   onOpenNotification: (destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [refused, setRefused] = useState("");
   const [reads, setReads] = useState<Readonly<Record<string, boolean>>>({});
   const served = useMemo(() => sampleInbox(applyNotificationReads(notifications, reads), notifications, setReads), [notifications, reads]);
-  const model = useNotificationRailModel({ served, setOpen, onRefused: item => setRefused(item.id), onOpenNotification });
+  const model = useNotificationRailModel({ open, served, setOpen, onOpenNotification });
   const readMarks = model.state.state === "ready" ? Object.fromEntries(model.state.items.map(item => [item.id, item.read])) : {};
-  const completed = model.state.state === "ready" ? model.state.items.find(item => item.title === "Run completed") : undefined;
+  const items = model.state.state === "ready" ? model.state.items : [];
+  const completed = items.find(item => item.title === "Run completed");
+  const other = items.find(item => item !== completed && item.destination.kind === "run");
   return createElement("div", {
-    "data-open": String(open), "data-refused": refused, "data-unread": String(model.unread),
+    "data-open": String(open), "data-refused": model.openError?.message ?? "", "data-unread": String(model.unread),
     "data-reads": JSON.stringify(readMarks),
   }, [
     createElement("button", { key: "read", onClick: () => model.onControl("sample-verification", "read") }, "Mark read"),
     createElement("button", { key: "unread", onClick: () => model.onControl("sample-completed", "unread") }, "Mark unread"),
     createElement("button", { key: "all", onClick: model.onReadAll }, "Read all"),
     createElement("button", { key: "panel", onClick: () => model.changeOpen(true) }, "Open panel"),
+    createElement("button", { key: "close", onClick: () => model.changeOpen(false) }, "Close panel"),
+    createElement("button", { key: "other", onClick: () => { if (other) model.onOpenItem(other); } }, "Open other run"),
     createElement("button", { key: "item", onClick: () => { if (completed) model.onOpenItem(completed); } }, "Open completed"),
   ]);
 }
@@ -79,13 +82,30 @@ describe("notification rail producer", () => {
     click("Open panel");
     click("Open completed");
     assert.deepEqual(destinations[0], { kind: "run", runId: "00000000-0003-4000-8000-000000000003", day: "2026-08-03" });
-    assert.equal(model().dataset.refused, "sample-completed", "a refused open names its item");
+    assert.equal(model().dataset.refused, "Couldn't open this notification. This notification is unavailable.");
     assert.equal(model().dataset.open, "true");
     assert.equal(model().dataset.unread, "1");
+    click("Close panel");
+    click("Open panel");
+    assert.equal(model().dataset.refused, "");
     allowOpen = true;
     click("Open completed");
     assert.equal(model().dataset.open, "false", "opening an item closes the list");
     assert.equal(model().dataset.unread, "0");
     assert.equal(model().dataset.reads?.includes('"sample-completed":true'), true);
+  });
+  it("keeps a superseded sample row from replacing the current refusal or changing unread state", () => {
+    const finish: (() => void)[] = [];
+    mount((_destination, opened, refused) => {
+      finish.push(finish.length === 0 ? opened : () => refused("This sample run is unavailable."));
+    });
+    click("Open panel");
+    click("Open completed");
+    click("Open other run");
+    act(() => finish[1]());
+    act(() => finish[0]());
+    assert.equal(model().dataset.refused, "Couldn't open this notification. This sample run is unavailable.");
+    assert.equal(model().dataset.open, "true");
+    assert.equal(model().dataset.unread, "3");
   });
 });
