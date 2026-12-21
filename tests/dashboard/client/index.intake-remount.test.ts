@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { formatTime } from "../../../src/dashboard/lib/date-format.js";
+import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../src/models/intake/wire.js";
 import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { flush, mountIntakeWorkspace, unmountIntakeWorkspace } from "../../support/helpers/dashboard/intake-workspace.js";
@@ -298,5 +299,90 @@ it("explains why Check cannot verify a lost reply after actor and authority repl
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.button("Re-validate").disabled, true);
   assert.ok(h.readUrls.every(url => !url.includes("/commands/")));
+  assert.equal(h.calls.length, 1);
+});
+
+async function reopenDuringCorrectionCheck() {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  const check = Promise.withResolvers<Response>();
+  const reopen = Promise.withResolvers<Response>();
+  let reload: IntakeSessionWire | undefined;
+  const h = await mountIntakeWorkspace(before, {
+    post: async () => { throw new Error("Synthetic delivery loss"); },
+    read: async (count, url) => {
+      if (url.includes("/commands/")) {
+        const request = IntakeCommandRequestSchema.parse(h.calls[0]);
+        assert.ok(checked);
+        return Response.json({ state: "recorded", request, appliedVersion: checked.expectedVersion,
+          result: { state: "applied", commandId: request.commandId, affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] } });
+      }
+      if (count === 1) return Response.json(before);
+      if (count === 3) return check.promise;
+      if (count === 4) return reopen.promise;
+      assert.ok(reload);
+      return Response.json(reload);
+    },
+  });
+  await flush(() => h.button("Fix cell").click());
+  const input = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]');
+  assert.ok(input);
+  await flush(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "10456712");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await flush(() => h.button("Save and recheck").click());
+  const request = IntakeCommandRequestSchema.parse(h.calls[0]);
+  assert.ok(request.type === "correct-intake-row");
+  const correctedAt = "2026-08-03T17:10:00.000Z";
+  const checked = IntakeSessionWireSchema.parse({
+    ...before, expectedVersion: before.expectedVersion + 1, updatedAt: correctedAt, state: "mapping",
+    validation: { state: "none" }, reviewBinding: undefined, corrections: [{ ...request.payload, correctedAt }],
+  });
+  await flush(() => h.button("Check what happened").click());
+  await h.render(false);
+  await h.render();
+  assert.equal(h.button("Check what happened").disabled, true);
+  const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
+  assert.deepEqual(h.readUrls, [sessionUrl, `${sessionUrl}/commands/${request.commandId}`, sessionUrl, sessionUrl]);
+  return { h, checked, check, reopen, sessionUrl, serveReload: (session: IntakeSessionWire) => { reload = session; } };
+}
+
+it.each([true, false])("blocks conflicting same-version correction reads (Check first: %s)", async checkFirst => {
+  const { h, checked, check, reopen, sessionUrl, serveReload } = await reopenDuringCorrectionCheck();
+  const contradictory = IntakeSessionWireSchema.parse({ ...checked, corrections: [], rowCount: checked.rowCount + 1 });
+  const finishCheck = () => flush(() => check.resolve(Response.json(checked)));
+  if (checkFirst) await finishCheck();
+  await flush(() => reopen.resolve(Response.json(contradictory)));
+  if (!checkFirst) {
+    assert.equal(h.button("Validate").disabled, true);
+    await finishCheck();
+  }
+  const status = () => h.host.querySelector('[data-intake-status] [role="status"]')?.textContent;
+  assert.equal(status(), "Could not read the latest session.");
+  assert.match(h.host.textContent ?? "", new RegExp(`\\b${checked.rowCount} rows read\\b`, "u"));
+  assert.equal(h.button("Validate").disabled, true);
+  serveReload(contradictory);
+  await flush(() => h.button("Retry reading the session").click());
+  assert.equal(h.button("Validate").disabled, true);
+  assert.equal(status(), "Could not read the latest session.");
+  await h.render(false);
+  await h.render();
+  assert.equal(h.button("Validate").disabled, true);
+  assert.equal(status(), "Could not read the latest session.");
+  serveReload(checked);
+  await flush(() => h.button("Retry reading the session").click());
+  assert.equal(h.button("Validate").disabled, false);
+  assert.equal(status(), "");
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.readUrls.slice(4), [sessionUrl, sessionUrl, sessionUrl]);
+});
+
+it("accepts same-version correction reads with different fetched overlays", async () => {
+  const { h, checked, check, reopen } = await reopenDuringCorrectionCheck();
+  await flush(() => check.resolve(Response.json(checked)));
+  await flush(() => reopen.resolve(Response.json({ ...checked, rowCount: checked.rowCount + 1, suggestions: [] })));
+  assert.equal(h.button("Validate").disabled, false);
+  assert.match(h.host.textContent ?? "", new RegExp(`\\b${checked.rowCount + 1} rows read\\b`, "u"));
+  assert.equal(h.readUrls.length, 4);
   assert.equal(h.calls.length, 1);
 });

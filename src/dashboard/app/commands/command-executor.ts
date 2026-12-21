@@ -5,7 +5,7 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { checkedBulkCommandResult,checkedCommandResult,type SharedCommands } from "../../client/commands/shared-commands.js";
 import { AttemptReservations,draftAttempt,enter,retainedAttempt,sameAuthority,sameScope,type Attempt } from "./command-attempt.js";
 import { commandsOf,lockKey } from "./command-lock.js";
-import { attemptTransition,bulkOutcome,commandAttemptView,uncertainOutcome } from "./command-outcome.js";
+import { attemptTransition,bulkOutcome,checkedAppliedObservation,commandAttemptView,retainedAppliedIntakeReply,uncertainOutcome } from "./command-outcome.js";
 import { commandFeedback,refusalFeedback,staleWorkerRefusal,unlandedOutcome } from "./command-reply.js";
 import { beforeEffectRefusal } from "./command-result.js";
 
@@ -94,12 +94,12 @@ export class CommandExecutor {
     if (!sameScope(this.currentScope(), options.scope) || !sameAuthority(attempt.scope, options.scope)) return this.publish(this.refuse(commandId, "scope-replaced"), options);
     const opened = attemptTransition(attempt.state, { type: "check", retained: commandAttemptView(attempt) });
     if ("refused" in opened) return this.publish(this.refuse(commandId, opened.refused), options);
-    const request = attempt.request, key = lockKey(request);
+    const request = attempt.request, key = lockKey(request), retainedReply = retainedAppliedIntakeReply(request, attempt.outcome?.reply);
     if (!this.reservations.holds(key, attempt)) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
     enter(attempt, opened);
     const release = this.reservations.settling([key]);
-    const outcome = staleWorkerRefusal(request, await this.observe(request, options));
-    const settled = attemptTransition(attempt.state, { type: "reply", via: "check", outcome, family: request.family, scopeCurrent: sameScope(this.currentScope(), options.scope) });
+    const outcome = staleWorkerRefusal(request, await this.observe(request, options, retainedReply));
+    const settled = attemptTransition(attempt.state, { type: "reply", via: "check", outcome, retainedReply, family: request.family, scopeCurrent: sameScope(this.currentScope(), options.scope) });
     enter(attempt, settled);
     release(settled);
     return this.publish(settled.outcome, options);
@@ -131,13 +131,13 @@ export class CommandExecutor {
     return { kind: "refused", commandId, reason, feedback: commandFeedback(reason === "scope-replaced" ? "DASHBOARD_AUTHORITY_REPLACED" : "COMMAND_REFUSED") };
   }
 
-  private async observe(request: DashboardCommandRequest, options: CheckOptions): Promise<CommandOutcome> {
+  private async observe(request: DashboardCommandRequest, options: CheckOptions, retainedReply: ReturnType<typeof retainedAppliedIntakeReply>): Promise<CommandOutcome> {
     const { commandId } = request;
     try {
       const observed = await options.observe(request);
       if (!sameScope(this.currentScope(), options.scope)) return uncertainOutcome(commandId, "scope-replaced");
       if (observed === undefined) return uncertainOutcome(commandId, "readback-unavailable");
-      return await this.settle(request, checkedCommandResult(request, observed), options);
+      return await this.settle(request, checkedAppliedObservation(retainedReply, checkedCommandResult(request, observed)), options);
     } catch (cause) { return uncertainOutcome(commandId, cause); }
   }
 
