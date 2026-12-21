@@ -4,6 +4,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, it } from "vitest";
 import { workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { ProfileSessionRefusedError } from "../../../../src/backend/profiles/profile-errors.js";
 import { createOcrSourceService } from "../../../../src/backend/runs/commands/ocr-source-service.js";
 import { createStartPlanService, type StartPlanWire } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { createContentAddressedArtifactWriter, inspectArtifactDeletionFile } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
@@ -24,7 +25,7 @@ import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workboo
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-async function plannerFixture() {
+async function plannerFixture(assertCurrent?: () => void) {
   const { descriptor } = workflowModuleOf("standalone-ocr");
   const harness = await world.executorHarness({ descriptor });
   const { database, clock, path, profile: { admission } } = harness.authority;
@@ -34,7 +35,10 @@ async function plannerFixture() {
   const resolve = (id: string) => id === descriptor.id ? descriptor : undefined;
   const workbooks = createWorkbookLibraryService({ repository: authority.workbooks, clock, sync: unexpectedWorkbookSync });
   const ocrProviderAvailable = () => true;
-  const verifyOcrRerunPdf = (ref: ArtifactRef) => { inspectArtifactDeletionFile(admission, ref); };
+  const verifyOcrRerunPdf = (ref: ArtifactRef) => {
+    assertCurrent?.();
+    inspectArtifactDeletionFile(admission, ref);
+  };
   const canonical = canonicalChildExecution(harness.deps, database, path, { resolve, options: { workbooks, ocrProviderAvailable, verifyOcrRerunPdf } });
   const plannedIds: string[] = [];
   const service = createStartPlanService({
@@ -117,7 +121,7 @@ it.each(["unknown", "mismatched"] as const)("refuses Start planning for a PDF re
   assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
 });
 
-it.each(["missing", "changed"] as const)("refuses Start confirmation when the PDF bytes are %s after planning", async kind => {
+it("distinguishes corrupt and missing PDF bytes at Start confirmation", async () => {
   const { authority, descriptor, plan, confirmation, kernel, upload, file } = await plannerFixture();
   const reviewed = plan("none");
   assert.deepEqual(reviewed.refused, []);
@@ -126,12 +130,14 @@ it.each(["missing", "changed"] as const)("refuses Start confirmation when the PD
   assert.ok(stored);
   const timeline = authority.timelineEvents.highWaterMark();
 
-  if (kind === "missing") unlinkSync(file);
-  else {
-    const changed = Buffer.from(STANDALONE_START_PDF.replace("Synthetic", "synthetic"));
-    assert.equal(changed.byteLength, upload.artifact.bytes);
-    writeFileSync(file, JSON.stringify({ ref: upload.artifact, payloadBase64: changed.toString("base64") }));
-  }
+  const changed = Buffer.from(STANDALONE_START_PDF.replace("Synthetic", "synthetic"));
+  assert.equal(changed.byteLength, upload.artifact.bytes);
+  writeFileSync(file, JSON.stringify({ ref: upload.artifact, payloadBase64: changed.toString("base64") }));
+  await assert.rejects(kernel.executeStart(confirmation(reviewed)), /content digest does not match/u);
+  assert.deepEqual(authority.startPlans.get(reviewed.startPlanId), stored);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
+
+  unlinkSync(file);
   const refused = await kernel.executeStart(confirmation(reviewed));
   assert.ok(refused.state === "rejected" && refused.code === "replan-required");
   assert.match(refused.message, /uploaded PDF could not be verified/u);
@@ -142,12 +148,30 @@ it.each(["missing", "changed"] as const)("refuses Start confirmation when the PD
   assert.equal(authority.workbooks.lastUsed(descriptor.id), undefined);
 });
 
+it("propagates stale profile custody at Start planning and confirmation", async () => {
+  const stale = new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+  let current = true;
+  const { authority, descriptor, plan, plannedIds, confirmation, kernel } = await plannerFixture(() => {
+    if (!current) throw stale;
+  });
+  const reviewed = plan("none");
+  const stored = authority.startPlans.get(reviewed.startPlanId);
+  assert.ok(stored);
+  current = false;
+  assert.throws(() => plan("none"), error => error === stale);
+  assert.equal(plannedIds.length, 2);
+  assert.equal(authority.startPlans.get(plannedIds[1]), undefined);
+  await assert.rejects(kernel.executeStart(confirmation(reviewed)), error => error === stale);
+  assert.deepEqual(authority.startPlans.get(reviewed.startPlanId), stored);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
+});
+
 it("requires the upload owner for Start and replays the accepted command after the PDF is removed", async () => {
   const { authority, descriptor, plan, confirmation, kernel, file } = await plannerFixture();
   const reviewed = plan("none");
   const foreign = await kernel.executeStart({ ...confirmation(reviewed), requestedBy: "other-actor" });
   assert.ok(foreign.state === "rejected" && foreign.code === "replan-required");
-  assert.match(foreign.message, /uploaded PDF could not be verified/u);
+  assert.match(foreign.message, /local operator who reviewed this plan/u);
   assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
   assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
 

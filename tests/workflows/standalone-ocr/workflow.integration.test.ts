@@ -592,9 +592,9 @@ it("retries a cancelled Standalone OCR from its committed page reading without a
     payload.kind === "checkpoint-replayed" && payload.checkpoint.nodeId === "read-page-reading" && payload.checkpoint.runId === pageId));
   assert.equal(ocrCalls(), 1);
   assert.deepEqual(authority.runs.get(cancelled.envelope.runId), cancelled);
-  assert.ok(action());
+  assert.equal(action(), undefined);
+  assert.partialDeepStrictEqual(canonical.kernel.execute(retryCommand(context, cancelled, served.expectedVersion)), { state: "rejected", code: "policy-refused" });
   activateDifferentSettings(context, cancelled);
   assert.equal(action(), undefined);
-  const stale = canonical.kernel.execute(retryCommand(context, cancelled, served.expectedVersion));
-  assert.partialDeepStrictEqual(stale, { state: "rejected", code: "schema-mismatch" });
+  assert.partialDeepStrictEqual(canonical.kernel.execute(retryCommand(context, cancelled, served.expectedVersion)), { state: "rejected", code: "schema-mismatch" });
 });

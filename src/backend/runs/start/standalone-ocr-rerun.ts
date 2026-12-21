@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+import { z } from "zod";
 import type { ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { bindRunWorkbookReference, parseCurrentRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import type { StartPlanIngress } from "../../../models/dashboard/start-plan.js";
@@ -14,6 +16,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { descriptorRuntimeNodes, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
+import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 import { createWorkbookReferenceCapture } from "../../workbooks/workbook-library-service.js";
 import { RerunRefusedError } from "./rerun-source.js";
 
@@ -28,6 +31,17 @@ export class StandaloneOcrRerunRefusedError extends RerunRefusedError {
 
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
 const unavailable = (): never => { throw new StandaloneOcrRerunRefusedError(); };
+
+function readEvidence<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof z.ZodError || error instanceof SyntaxError) {
+      throw new Error("Standalone OCR evidence could not be decoded.", { cause: error });
+    }
+    throw error;
+  }
+}
 
 export function isCompletedStandaloneOcr(descriptor: AnyWorkflowDescriptor, run: RunRecord): boolean {
   return descriptor.canonicalInput === StandaloneOcrCanonicalInput && run.envelope.workflow === descriptor.id
@@ -63,35 +77,57 @@ function sourceEntry(repositories: AuthorityRepositories, run: RunRecord, descri
   return StandaloneOcrCanonicalValue.parse(run.input.parsed.value);
 }
 
-function verifyPdf(repositories: AuthorityRepositories, { document }: CanonicalInput, verify: VerifyOcrRerunPdf | undefined) {
+function verifyPdf(repositories: AuthorityRepositories, { document }: CanonicalInput, verify: VerifyOcrRerunPdf | undefined,
+  retained: boolean) {
   const upload = repositories.ocrReviews.source(document.id);
-  if (verify === undefined || upload?.uploadedBy !== LOCAL_OPERATOR_ACTOR_ID || !same(upload.artifact, document)) return unavailable();
-  verify(document);
-}
-
-function verifyPlannedPdfs(repositories: AuthorityRepositories, plan: StartPlanRecord, source: RunRecord | undefined,
-  verify: VerifyOcrRerunPdf | undefined) {
-  const original = plan.rerun === undefined ? undefined : StandaloneOcrCanonicalValue.parse(source?.input.parsed.value).document;
-  for (const { input } of plan.planned) {
-    const next = StandaloneOcrCanonicalValue.parse(input.value);
-    if (original !== undefined && !same(original, next.document)) return unavailable();
-    verifyPdf(repositories, next, verify);
+  if (verify === undefined || upload === undefined) return unavailable();
+  if (upload.uploadedBy !== LOCAL_OPERATOR_ACTOR_ID || !same(upload.artifact, document)) {
+    if (retained) throw new Error("Standalone OCR retained PDF upload binding is inconsistent.");
+    return unavailable();
+  }
+  try {
+    verify(document);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT" && "syscall" in error && error.syscall === "open"
+      && "path" in error && typeof error.path === "string" && basename(error.path) === `${document.sha256}.artifact`) return unavailable();
+    throw error;
   }
 }
 
+export function verifyInterruptedStandaloneOcrPdf(repositories: AuthorityRepositories, run: RunRecord,
+  descriptor: AnyWorkflowDescriptor, verify: VerifyOcrRerunPdf | undefined) {
+  readEvidence(() => verifyPdf(repositories, sourceEntry(repositories, run, descriptor), verify, true));
+}
+
+function verifyPlannedPdfs(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor,
+  plan: StartPlanRecord, verify: VerifyOcrRerunPdf | undefined) {
+  if (plan.rerun !== undefined) {
+    const source = repositories.runs.get(plan.rerun.source.runId);
+    if (source === undefined) return unavailable();
+    if (isCompletedStandaloneOcr(descriptor, source)) return;
+    if (plan.rerun.continuation !== undefined) return verifyInterruptedStandaloneOcrPdf(repositories, source, descriptor, verify);
+    const original = StandaloneOcrCanonicalValue.parse(source.input.parsed.value);
+    if (plan.planned.some(({ input }) => !same(original.document, StandaloneOcrCanonicalValue.parse(input.value).document))) return unavailable();
+    return verifyPdf(repositories, original, verify, true);
+  }
+  for (const { input } of plan.planned) verifyPdf(repositories, StandaloneOcrCanonicalValue.parse(input.value), verify, false);
+}
+
+export function standaloneOcrStartActorRefusal(descriptor: AnyWorkflowDescriptor, plan: StartPlanRecord, actor: string) {
+  if (descriptor.canonicalInput === StandaloneOcrCanonicalInput && (actor !== LOCAL_OPERATOR_ACTOR_ID || actor !== plan.plannedBy))
+    return "Standalone OCR requires the local operator who reviewed this plan.";
+}
+
 export function standaloneOcrStartPdfRefusal(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor,
-  plan: StartPlanRecord, { actor, verify }: { actor: string; verify: VerifyOcrRerunPdf | undefined }): string | undefined {
-  if (descriptor.canonicalInput !== StandaloneOcrCanonicalInput || plan.rerun?.continuation !== undefined || plan.planned.length === 0) return;
-  const source = plan.rerun === undefined ? undefined : repositories.runs.get(plan.rerun.source.runId);
-  if (source !== undefined && isCompletedStandaloneOcr(descriptor, source)) return;
-  const refusal = plan.rerun === undefined
-    ? "The uploaded PDF could not be verified. Select an available PDF and open Start again."
-    : "The original uploaded PDF could not be verified. Open Rerun again when the PDF is available.";
-  if (actor !== LOCAL_OPERATOR_ACTOR_ID || actor !== plan.plannedBy) return refusal;
+  plan: StartPlanRecord, verify: VerifyOcrRerunPdf | undefined): string | undefined {
+  if (descriptor.canonicalInput !== StandaloneOcrCanonicalInput || plan.planned.length === 0) return;
   try {
-    verifyPlannedPdfs(repositories, plan, source, verify);
-  } catch {
-    return refusal;
+    readEvidence(() => verifyPlannedPdfs(repositories, descriptor, plan, verify));
+  } catch (error) {
+    if (!(error instanceof StandaloneOcrRerunRefusedError)) throw error;
+    return plan.rerun === undefined
+      ? "The uploaded PDF could not be verified. Select an available PDF and open Start again."
+      : "The original uploaded PDF could not be verified. Open Rerun again when the PDF is available.";
   }
 }
 
@@ -107,7 +143,14 @@ function rosterMetadata(repositories: AuthorityRepositories, run: RunRecord, inp
     const retained = parseCurrentRunWorkbookReference(bound);
     if (retained === undefined || !("mode" in retained.request) || retained.request.typeId !== OCR_ROSTER_TYPE_ID) return unavailable();
     const { request } = retained;
-    const snapshot = capture({ ...request, kind: "selected-source", keyFieldId: "eid", writableFields: [], keys: [] });
+    let snapshot;
+    try {
+      snapshot = capture({ ...request, kind: "selected-source", keyFieldId: "eid", writableFields: [], keys: [] });
+    } catch (error) {
+      if (error instanceof WorkbookLibraryError && (error.code === "WORKBOOK_NOT_FOUND" || error.code === "WORKBOOK_VERSION_CONFLICT"
+        || error.code === "WORKBOOK_INVALID" && error.cause === undefined)) return unavailable();
+      throw error;
+    }
     if (!same(bindRunWorkbookReference(request, snapshot), bound)) return unavailable();
     return { typeId: request.typeId, libraryId: snapshot.libraryId, sheetId: request.sheetId, version: snapshot.version };
   });
@@ -118,13 +161,11 @@ function rosterMetadata(repositories: AuthorityRepositories, run: RunRecord, inp
 
 export function completedStandaloneOcrEvidence(repositories: AuthorityRepositories, run: RunRecord,
   descriptor: AnyWorkflowDescriptor, verify: VerifyOcrRerunPdf | undefined) {
-  try {
+  return readEvidence(() => {
     const input = sourceEntry(repositories, run, descriptor);
-    verifyPdf(repositories, input, verify);
+    verifyPdf(repositories, input, verify, true);
     return { input, spreadsheets: rosterMetadata(repositories, run, input) };
-  } catch {
-    return unavailable();
-  }
+  });
 }
 
 function originalInput({ readingId: _readingId, roster, ...input }: CanonicalInput) {
