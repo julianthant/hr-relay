@@ -72,7 +72,6 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
   return { request, resource, base, selection, owner, rangeKey, reset, refusal, held: refusal === undefined ? settled?.selection : undefined };
 }
 type ActivityRange = ReturnType<typeof useActivityRange>;
-
 type Completed = { resource: SettingsRead<ActivityPopulationSelection>; selection: ActivityPopulationSelection; browse: Extract<ActivityDrilldownData, { state: "loaded" }> };
 type BrowseResult = { selection: ActivityPopulationSelection; data: ActivityDrilldownData };
 function expirePopulation(client: ActivityClient, owner: ActivityRange["owner"], rangeKey: string, selection: ActivityPopulationSelection): void {
@@ -121,13 +120,15 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
     return () => { active = false; };
   }, [base, client, selection, browseInput, browseRequest, sources, browseResource, owner, rangeKey, resource, reset]);
   const retainedRefusal = refusal !== undefined && sameBrowseSelection(refusal.request, browseRequest) ? refusal.result : undefined;
-  return { browseInput, browseRequest, cachedBrowse, settled, loaded, retainedRefusal };
+  const currentFailure = useMemo(() => base.state === "loaded" && cachedBrowse.state === "failed"
+    ? { state: "unavailable" as const, reason: activityFailureText(cachedBrowse.error) } : undefined, [base.state, cachedBrowse]);
+  return { browseInput, browseRequest, cachedBrowse, settled, loaded, retainedRefusal, currentFailure };
 }
 type ActivityBrowseState = ReturnType<typeof useActivityBrowse>;
 function useBrowseView(range: ActivityRange, view: ActivityBrowseState, browse: ActivityBrowse | null) {
   const { base, selection, resource } = range;
   const { browseInput, browseRequest, cachedBrowse, settled, loaded } = view;
-  const current = loaded || (base.state === "loaded" && cachedBrowse.state === "failed");
+  const current = loaded || view.currentFailure !== undefined;
   const retain = !current && retainedBrowse(settled, browseRequest, browse);
   const invalidBrowse = browseInput?.success === false;
   const pending = browseInput?.success === true && (base.state === "loading" || (base.state === "loaded" && !current));
@@ -174,8 +175,8 @@ function browseData(view: ActivityBrowseState, state: ReturnType<typeof useBrows
   if (history !== undefined) return history.browse;
   if (state.invalidBrowse) return { state: "unavailable", reason: ERROR_CATALOG.ACTIVITY_POPULATION_BROWSE_INVALID.text };
   if (state.completed !== undefined) return state.completed.browse;
-  if (view.retainedRefusal !== undefined) return view.retainedRefusal;
-  if (view.cachedBrowse.state === "failed") return { state: "unavailable", reason: activityFailureText(view.cachedBrowse.error) };
+  const refusal = view.currentFailure ?? view.retainedRefusal;
+  if (refusal !== undefined) return refusal;
   if (state.current || state.retain) return view.settled?.result;
   return undefined;
 }

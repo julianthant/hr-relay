@@ -19,7 +19,6 @@ export function sameBrowseSelection(previous: BrowseRequest, current: BrowseRequ
   return sameBrowseScope(previous, current) && previous.browse === current.browse;
 }
 export function rememberRefusal(previous: SettledBrowse | undefined, next: SettledBrowse): SettledBrowse | undefined {
-  const same = previous !== undefined && sameBrowseSelection(previous.request, next.request);
-  if (next.result.state === "loaded") return same ? undefined : previous;
-  return same ? previous : next;
+  if (next.result.state === "unavailable") return next;
+  return previous !== undefined && sameBrowseSelection(previous.request, next.request) ? undefined : previous;
 }

@@ -247,6 +247,39 @@ it.each(["repeat refusal", "navigate away"] as const)("keyboard Retry joins the 
   } finally { await dispose(); outside.remove(); }
 });
 
+it("announces and retains the latest cold Runs refusal for the exact requested page", async () => {
+  const selected = selection([{ status: "done" }]);
+  const client = clientOf(selected);
+  const browse = { ...runs, workflow: "fixture", query: "Person", page: 1 };
+  const replacement = Promise.withResolvers<BrowseReply>();
+  const refresh = Promise.withResolvers<Population>();
+  const read = vi.mocked(client.readActivityPopulation);
+  const code = "ACTIVITY_POPULATION_PAGE_UNAVAILABLE";
+  const unavailable = httpError(503, { state: "error", code: "DASHBOARD_READ_FAILED", message: "Selected read unavailable", retryable: true });
+  read.mockRejectedValueOnce(unavailable).mockReturnValueOnce(replacement.promise);
+  const { host, render, dispose } = mountReport(client, selected, browse);
+  const alerts = () => [...host.querySelectorAll('[role="alert"]')].map(node => node.querySelector("span[title]")?.textContent);
+  try {
+    await render();
+    assert.deepEqual(alerts(), ["This could not load."]);
+    const retry = button(host, "Retry");
+    retry.focus();
+    await activateLoadedRetry(host, retry);
+    assert.deepEqual(read.mock.calls.map(call => call.slice(0, 2)), [[selected, browse], [selected, browse]]);
+    await act(async () => replacement.reject(httpError(409, { state: "error", code, message: ERROR_CATALOG[code].text, retryable: false })));
+    assert.deepEqual(alerts(), [ERROR_CATALOG[code].text]);
+    const nextRetry = button(host, "Retry");
+    assert.ok(document.activeElement === nextRetry);
+    vi.mocked(client.activityPopulation).mockReturnValueOnce(refresh.promise);
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.deepEqual(alerts(), [ERROR_CATALOG[code].text]);
+    assert.ok(document.activeElement === nextRetry);
+    await act(async () => refresh.reject(unavailable));
+    assert.deepEqual(alerts(), [ERROR_CATALOG[code].text]);
+    assert.ok(document.activeElement === nextRetry);
+  } finally { await dispose(); }
+});
+
 function logsClient(selected: Population) {
   const client = clientOf(selected);
   const [run] = selected.population;

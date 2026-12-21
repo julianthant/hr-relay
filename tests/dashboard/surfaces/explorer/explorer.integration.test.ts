@@ -295,26 +295,26 @@ it("offers persistent keyboard Retry after a retained Explorer HTTP 503", async 
   const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
   assert.equal(host.querySelectorAll('[role="alert"]').length, 1);
   assert.equal(retry()?.tabIndex, 0);
-  assert.equal(document.activeElement, option);
+  assert.equal(document.activeElement === option, true);
   await click(retry() ?? null);
-  assert.equal(document.activeElement, region);
-  assert.equal(retry(), undefined);
+  assert.equal(document.activeElement === region, true);
+  assert.equal(retry() === undefined, true);
   await act(async () => failedRetry.resolve(Response.json({}, { status: 503 })));
   assert.ok(retry());
-  assert.equal(document.activeElement, retry());
+  assert.equal(document.activeElement === retry(), true);
   assert.equal(host.querySelectorAll('[role="alert"]').length, 1);
   const focusedRetry = retry();
   await act(async () => dropKeptResults(resetting));
-  assert.equal(retry(), focusedRetry);
-  assert.equal(document.activeElement, focusedRetry);
+  assert.equal(retry() === focusedRetry, true);
+  assert.equal(document.activeElement === focusedRetry, true);
   picker.focus();
   await act(async () => recovery.resolve(Response.json(FIXTURE_EXPLORER_WIRE)));
   assert.equal(reads.length, 0);
-  assert.equal(retry(), undefined);
+  assert.equal(retry() === undefined, true);
   assert.equal(host.querySelectorAll('[role="alert"]').length, 0);
-  assert.equal(document.activeElement, picker);
+  assert.equal(document.activeElement === picker, true);
   assert.equal(picker.getAttribute("data-value"), "person-lookup");
-  assert.equal(host.querySelector(selector), option);
+  assert.equal(host.querySelector(selector) === option, true);
   assert.equal(option.getAttribute("data-value"), choice);
 });
 
@@ -337,29 +337,29 @@ it.each(["match", "missing after moving focus", "retry during refresh"] as const
   retry.focus();
   await act(async () => dropKeptResults(resetting));
   assert.equal(workflowExplorer.mock.calls.length, 3);
-  assert.equal(retryButton(), retry);
-  assert.equal(host.querySelector('[role="alert"]'), alert);
-  assert.equal(document.activeElement, retry);
+  assert.equal(retryButton() === retry, true);
+  assert.equal(host.querySelector('[role="alert"]') === alert, true);
+  assert.equal(document.activeElement === retry, true);
   assert.equal(host.querySelectorAll('[role="alert"]').length, 1);
   if (outcome === "retry during refresh") {
     await click(retry);
     assert.equal(retry.isConnected, false);
-    assert.equal(document.activeElement, region);
+    assert.equal(document.activeElement === region, true);
     assert.equal(workflowExplorer.mock.calls.length, 3, "Retry joins the active refresh");
   }
   await act(async () => refresh.resolve(mismatched));
   const returned = retryButton();
   assert.ok(returned);
-  assert.equal(document.activeElement, returned);
+  assert.equal(document.activeElement === returned, true);
   assert.equal(workflowExplorer.mock.calls.length, 3);
   if (outcome === "retry during refresh") {
     await click(returned);
     assert.equal(returned.isConnected, false);
-    assert.equal(document.activeElement, region);
+    assert.equal(document.activeElement === region, true);
   } else {
-    assert.equal(returned, retry);
+    assert.equal(returned === retry, true);
     await act(async () => dropKeptResults(resetting));
-    assert.equal(document.activeElement, retry);
+    assert.equal(document.activeElement === retry, true);
   }
   assert.equal(workflowExplorer.mock.calls.length, 4, "recovery starts before settlement");
   const missing = outcome === "missing after moving focus";
@@ -368,7 +368,7 @@ it.each(["match", "missing after moving focus", "retry during refresh"] as const
   assert.equal(workflowExplorer.mock.calls.length, 4);
   assert.equal(returned.isConnected, false);
   assert.equal(host.querySelectorAll('[role="alert"]').length, 0);
-  assert.equal(document.activeElement, missing ? picker : region);
+  assert.equal(document.activeElement === (missing ? picker : region), true);
   assert.equal(picker.getAttribute("data-value"), "person-lookup");
   if (missing) assert.match(region.textContent ?? "", /Workflow unavailable/);
   else assert.ok(region.querySelector("#run-options"));
