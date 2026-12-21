@@ -17,9 +17,24 @@ export const ProfileVerifierDocumentSchema = z.strictObject({
 
 export const StoppedRow = ProfileRegistryRowSchema.extend({ lastSignedInAt: ProfileRegistryRowSchema.shape.createdAt });
 export const StoppedRegistryV5Schema = ProfileRegistryDocumentSchema.omit({ retiredFirstDuo: true }).extend({ schemaVersion: z.literal(5),
-  profiles: z.array(StoppedRow.extend({ registration: ProfileRegistryRowSchema.shape.registration.extend({
-    onboardingCompletion: ProfileOnboardingCompletionSchema.extend({ loginFree: z.literal(true).optional() }).optional(),
-  }), relayEmail: z.string().min(1).max(254).optional() })) });
+  profiles: z.array(z.strictObject({
+    profileId: StoppedRow.shape.profileId,
+    registration: ProfileRegistryRowSchema.shape.registration.extend({
+      onboardingCompletion: ProfileOnboardingCompletionSchema.extend({ loginFree: z.literal(true).optional() }).optional(),
+    }),
+    relayEmail: z.string().min(1).max(254).optional(),
+    firstName: StoppedRow.shape.firstName,
+    lastName: StoppedRow.shape.lastName,
+    initials: StoppedRow.shape.initials,
+    timekeeperName: StoppedRow.shape.timekeeperName,
+    timekeeperInitials: StoppedRow.shape.timekeeperInitials,
+    createdAt: StoppedRow.shape.createdAt,
+    lastSignedInAt: StoppedRow.shape.lastSignedInAt,
+    credentialState: StoppedRow.shape.credentialState,
+    duoState: StoppedRow.shape.duoState,
+    lifecycle: StoppedRow.shape.lifecycle,
+    migratedFromLegacy: StoppedRow.shape.migratedFromLegacy,
+  })) });
 
 export function registryWithoutLogin(prior: z.infer<typeof StoppedRegistryV5Schema>) {
   return ProfileRegistryDocumentSchema.parse({ ...prior, schemaVersion: 6,
