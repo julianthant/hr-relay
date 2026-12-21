@@ -15,7 +15,7 @@ import { TypedInput } from "./run-start-typed-input.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
 import { WorkflowPdfInput } from "./run-start-pdf-input.js";
 import type { usePdfRunInput } from "./run-start-pdfs.js";
-import { PDF_ROSTER_DESCRIPTIONS, PDF_ROSTER_FIELD, PDF_ROSTER_OPTIONS, pdfRosterMode } from "./run-start-roster-model.js";
+import { PDF_ROSTER_DESCRIPTIONS, PDF_ROSTER_FIELD, PDF_ROSTER_OPTIONS, hasPdfRosterChoice, pdfRosterMode } from "./run-start-roster-model.js";
 import { localLibraries, newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { WORKBOOK_ROW_UNAVAILABLE_TEXT, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
@@ -177,14 +177,15 @@ function InputSource({ scope }: { scope: InputScope }) {
 export function RunStartInput({ view, update, referencesOnly = false }: { view: RunStartInputView; update: InputUpdate; referencesOnly?: boolean }) {
   const { spreadsheets: { compatibilityMissing, requiredTypes }, savedRows: { rowCapability } } = view;
   const locked = referencesOnly || view.sending;
-  if (compatibilityMissing) return <RetryNotice sentence="Spreadsheets can't be checked." onRetry={locked ? undefined : refreshLibrary(view)} />;
+  const refusal = compatibilityMissing ? <RetryNotice sentence="Spreadsheets can't be checked." onRetry={locked ? undefined : refreshLibrary(view)} /> : null;
+  if (refusal !== null && (referencesOnly || !hasPdfRosterChoice(view.pdfSurface))) return refusal;
   const scope: InputScope = { view, update, referencesOnly, locked };
   if (referencesOnly) return <ReferenceControls scope={scope} types={requiredTypes} withCheck={false} />;
   return (
     <section aria-label="Input" className="launch-form-sections flex min-h-0 flex-1 flex-col">
       <InputSource scope={scope} />
       <RosterChoice scope={scope} />
-      <ReferenceControls scope={scope} types={requiredTypes.filter(typeId => typeId !== rowCapability?.typeId)} withCheck={rowCapability === undefined} />
+      {refusal ?? <ReferenceControls scope={scope} types={requiredTypes.filter(typeId => typeId !== rowCapability?.typeId)} withCheck={rowCapability === undefined} />}
     </section>
   );
 }

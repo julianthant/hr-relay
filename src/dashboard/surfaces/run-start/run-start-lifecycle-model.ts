@@ -11,6 +11,7 @@ import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lif
 import { workflowById } from "./run-start-model.js";
 import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
 import { restorePdfRun } from "./run-start-pdfs.js";
+import { hasPdfRosterChoice, hasCompletedOcrSource } from "./run-start-roster-model.js";
 
 export const RERUN_INPUT_GONE = formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text;
 
@@ -18,10 +19,10 @@ type Draft = ReturnType<typeof useRunStartDraft>;
 type Machine = ReturnType<typeof useRunDialogMachine>;
 type Refs = ReturnType<typeof useOpenRefs>;
 type WarningFacts = () => Readonly<{ snapshot: ReturnType<typeof lifecycleView>["snapshot"]; workflowId: string; selectedStepKeys: readonly string[] }>;
-
-function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource"]>[0], form: Draft, options: RunStartLifecycleOptions, refs: Refs): void {
+function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource"]>[0], form: Draft, options: RunStartLifecycleOptions, refs: Refs): boolean {
   const sourceWorkflow = workflowById(form.workflows, restored.source.workflow);
   if (sourceWorkflow === undefined) throw new Error("RERUN_WORKFLOW_UNAVAILABLE");
+  if (hasPdfRosterChoice(sourceWorkflow.uploadRun) && restored.source.outcome === "done" && !hasCompletedOcrSource(restored)) throw new Error(RERUN_INPUT_GONE);
   if (restored.retainedSteps === undefined && sourceWorkflow.uploadRun?.pdfInput !== undefined) {
     const pdfs = restored.sourceInput.state === "available" ? restorePdfRun(sourceWorkflow.uploadRun, restored.sourceInput.value, options.actorId) : null;
     if (pdfs === null) throw new Error(RERUN_INPUT_GONE);
@@ -32,6 +33,7 @@ function restoreRerunSource(restored: Parameters<RunDialogEffects["restoreSource
   form.setWorkflowId(sourceWorkflow.workflowId);
   form.draftRef.current = next;
   form.setDraft(next);
+  return hasPdfRosterChoice(sourceWorkflow.uploadRun);
 }
 
 function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: Refs, warningFacts: WarningFacts): Omit<RunDialogEffects, "autoStart"> {

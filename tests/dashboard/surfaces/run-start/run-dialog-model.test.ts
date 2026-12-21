@@ -279,7 +279,7 @@ describe("useRunDialogMachine", () => {
     function Probe() {
       const [stage, setStage] = useState<RunStartStage>("Start");
       const effects: RunDialogEffects = {
-        loadSource: () => Promise.reject(new Error("unused")), restoreSource: () => {},
+        loadSource: () => Promise.reject(new Error("unused")), restoreSource: () => false,
         requestPlan: request => { calls.push(`plan ${String(request.dryRun)}`); return Promise.resolve(plan(PLAN_A)); },
         checkWarnings: () => Promise.reject(new Error("unused")),
         retain: retained => { calls.push(`retain ${retained.target.startPlanId}`); return undefined; },

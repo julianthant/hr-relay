@@ -23,15 +23,16 @@ const messageOf = (caught: unknown) => caught instanceof Error ? caught.message 
 function sourceLoaded(machine: Machine, request: number, snapshot: RerunValuesSnapshot): void {
   const now = machine.live.source;
   if (now.kind !== "rerun" || now.load.state !== "loading" || now.load.request !== request) return;
+  let requiresReview = false;
   if (snapshot.source.runId === now.request.runId && snapshot.source.version === now.request.expectedVersion) {
     try {
-      machine.latest.effects.restoreSource(snapshot);
+      requiresReview = machine.latest.effects.restoreSource(snapshot);
     } catch (caught) {
       dispatch(machine, { type: "source-failed", request, ...sourceFailure(caught) });
       return;
     }
   }
-  dispatch(machine, { type: "source-loaded", request, snapshot });
+  dispatch(machine, { type: "source-loaded", request, snapshot, requiresReview });
 }
 
 function retainAndSubmit(machine: Machine, fx: RunDialogEffects, effect: Extract<RunDialogEffect, { kind: "retain-and-submit" }>): void {

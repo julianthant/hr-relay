@@ -150,6 +150,7 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   submitRef.current = submit;
   const refusable = canRefuseStart(options, explicit, checks, derived);
   autoStart.current = allowed && continuing.current ? submit : refusedStart(refusable && submit !== null, derived, send);
-  useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
+  const finalRosterReview = derived.dialogView.onLastStage && derived.dialogView.originalRosterMode !== null;
+  useEnterToSubmit(lifecycle.drawn && !finalRosterReview, derived.dialogView.onLastStage, submitRef);
   return { lifecycle, checks, fixCheck, submit, ...derived };
 }

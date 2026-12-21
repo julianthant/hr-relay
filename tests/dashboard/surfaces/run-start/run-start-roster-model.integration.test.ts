@@ -1,42 +1,26 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { act } from "react";
-import { afterEach, expect, it } from "vitest";
+import { act, createElement } from "react";
+import { afterEach, expect, it, vi } from "vitest";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
-import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
-import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
+import { projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
-import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../../../src/models/workflows/ocr/roster.js";
 import { StandaloneOcrInput } from "../../../../src/models/workflows/standalone-ocr/input.js";
-import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
-import { standaloneOcrWorkflow } from "../../../../src/workflows/standalone-ocr/workflow.js";
+import { completedOcrFixture, descriptor, ROSTER_READS } from "../../../support/fixtures/dashboard/standalone-ocr-roster.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
-const descriptor = compileWorkflow(standaloneOcrWorkflow).descriptor;
 const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
   steps: projectStartSteps(descriptor), inputRun: { state: "absent", reason: "PDF input" }, uploadRun: descriptor.surfaces.uploadRun,
   requiredWorkbookFields: descriptor.requiredWorkbookFields, workbookReference: descriptor.workbookReference };
-const roster = WorkbookLibraryEntrySchema.parse({ libraryId: "roster", version: 2, name: "Roster.xlsx", updatedAt: "2026-11-01T00:00:00Z", rowCount: 2,
-  worksheets: [{ id: "people", name: "People" }], metadata: { typeId: OCR_ROSTER_TYPE_ID, sharePoint: null },
-  type: { id: OCR_ROSTER_TYPE_ID, name: "OCR roster", keyFieldId: "eid", fields: [...OCR_ROSTER_FIELDS], defaultWorkbookId: "roster" },
-  state: { libraryId: "roster", revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } });
-const savedRoster = SavedWorkbookSchema.parse({ libraryId: "roster", version: roster.version, createdAt: roster.updatedAt, savedAt: roster.updatedAt, workbook: {
-  name: roster.name, libraryId: "roster", themes: [], hasFormulas: false, sheets: [{ id: "people", name: "People", width: OCR_ROSTER_FIELDS.length, hidden: [],
-    columnBindings: OCR_ROSTER_FIELDS.map((fieldId, column) => ({ id: `binding-${column}`, sourceColumn: column, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
-    rows: [{ id: "header", cells: OCR_ROSTER_FIELDS.map(value => ({ value })) }, { id: "person", cells: [{ value: "10800000" }, { value: "Example Person" }] }] }] } });
-const ROSTER_READS: Partial<DashboardClient> = {
-  workbookCatalog: async () => [roster], workbookTypes: async () => [roster.type], workbookOpen: async () => savedRoster,
-  workbookCompatibility: async () => projectWorkbookCompatibility([descriptor], [{ libraryId: roster.libraryId, version: roster.version, origin: { kind: "local" }, removed: false,
-    sheets: [{ id: "people", name: "People", mappings: OCR_ROSTER_FIELDS.map((fieldId, column) => ({ fieldId, column, basis: "manual" as const })) }] }]),
-};
 const UNREAD_LIBRARY: Partial<DashboardClient> = {
-  workbookCatalog: () => new Promise(() => undefined), workbookCompatibility: () => new Promise(() => undefined), workbookTypes: async () => [roster.type],
+  workbookCatalog: () => new Promise(() => undefined), workbookCompatibility: () => new Promise(() => undefined), workbookTypes: async () => [],
 };
 
 function served(plans: unknown[], reads: Partial<DashboardClient> = ROSTER_READS, commands: unknown[] = []) {
@@ -115,4 +99,91 @@ it("waits for the spreadsheet library only while the saved roster is chosen", as
   expect(dialog.disabled("Next")).toBe(false);
   await choose("Roster", "saved");
   expect(dialog.disabled("Next")).toBe(true);
+});
+
+it.each(["missing", "failed"] as const)("retains the PDF and the explicit roster choice after a %s compatibility read", async failure => {
+  const plans: unknown[] = [], commands: unknown[] = [];
+  const dialog = await openWithPdf(plans, {
+    ...ROSTER_READS, workbookCatalog: async () => [],
+    workbookCompatibility: async () => {
+      if (failure === "failed") throw new Error("Synthetic compatibility failure");
+      return projectWorkbookCompatibility([], []);
+    },
+  }, commands);
+  const fileInput = document.querySelector('input[type="file"]');
+  expect(fileInput).not.toBeNull();
+  expect(dialog.text()).toContain("form.pdf");
+  expect(dialog.text()).toContain(failure === "missing" ? "Spreadsheets can't be checked." : "Couldn't load spreadsheets.");
+  expect(dialog.disabled("Next")).toBe(true);
+  const [saved, none] = radios("Roster");
+  assert.ok(saved?.checked && none);
+  none.focus();
+  expect(document.activeElement).toBe(none);
+  expect(await dialog.enter({ on: none })).toBe(false);
+  expect(saved.checked).toBe(true);
+  await act(async () => none.click());
+  expect(none.checked).toBe(true);
+  expect(document.activeElement).toBe(none);
+  expect(dialog.disabled("Next")).toBe(false);
+  await choose("Roster", "saved");
+  expect(saved.checked).toBe(true);
+  expect(dialog.disabled("Next")).toBe(true);
+  expect(document.querySelector('input[type="file"]')).toBe(fileInput);
+  expect(dialog.text()).toContain("form.pdf");
+  expect([plans, commands]).toEqual([[], []]);
+});
+
+it("names Saved roster on final confirmation before planning", async () => {
+  const plans: unknown[] = [];
+  const dialog = await openWithPdf(plans);
+  await h.chooseReference("Roster.xlsx", "People");
+  await dialog.press("Next");
+  await choose("Form", "oath");
+  expect(dialog.text()).toContain("Saved roster");
+  expect(dialog.text()).toContain("Roster.xlsx");
+  expect(dialog.disabled("Start run")).toBe(false);
+  expect(plans).toEqual([]);
+});
+
+it("keeps completed OCR Rerun attended across restored access, Settings and reopening", async () => {
+  const plans: unknown[] = [], commands: unknown[] = [];
+  const { source, snapshot } = completedOcrFixture("none");
+  const warnings = vi.fn(async () => { throw new Error("Unexpected warning request"); });
+  let access: "installed" | "unavailable" = "installed";
+  const dialog = await h.openDialog({ ...served(plans, ROSTER_READS, commands), previewRerunWarnings: warnings,
+    rerunValues: async () => ({ state: "available", snapshot }) },
+    { workflows: [flow], panelWorkflowId: flow.workflowId, rerunSource: source, rerunInOneClick: true },
+    undefined, child => createElement(DashboardAccessContext.Provider, { value: access }, child));
+  await h.settle();
+  expect(dialog.stage()).toBe("Steps");
+  await dialog.press("Next");
+  expect(dialog.disabled("Start run")).toBe(false);
+  access = "unavailable";
+  await dialog.rerender({});
+  expect(dialog.disabled("Start run")).toBe(true);
+  access = "installed";
+  await dialog.rerender({});
+  expect(dialog.disabled("Start run")).toBe(false);
+  await dialog.rerender({ hidden: true });
+  await dialog.rerender({ hidden: false });
+  expect(dialog.disabled("Start run")).toBe(false);
+  expect(dialog.text()).toContain("No roster");
+  await dialog.rerender({ open: false });
+  await dialog.rerender({ open: true });
+  expect(dialog.stage()).toBe("Steps");
+  expect([warnings.mock.calls, plans, commands]).toEqual([[], [], []]);
+});
+
+it.each(["saved", "none"] as const)("shows the retained %s choice for interrupted OCR Rerun", async mode => {
+  const { source, snapshot } = completedOcrFixture(mode);
+  const plans: unknown[] = [];
+  const dialog = await h.openDialog({ ...served(plans), rerunValues: async () => ({
+    state: "available", snapshot: { ...snapshot, source: { ...snapshot.source, outcome: "interrupted" }, retainedSteps: [] },
+  }) }, { workflows: [flow], panelWorkflowId: flow.workflowId, rerunSource: source });
+  await h.settle();
+  await dialog.press("Next");
+  expect(dialog.stage()).toBe("Start");
+  expect(dialog.text()).toContain(mode === "saved" ? "Saved roster" : "No roster");
+  expect(dialog.disabled("Start run")).toBe(false);
+  expect(plans).toEqual([]);
 });

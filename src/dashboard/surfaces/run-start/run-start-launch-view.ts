@@ -7,6 +7,7 @@ import * as launchOptions from "./run-launch-draft-options.js";
 import { RERUN_INPUT_GONE, type useRunStartLifecycle } from "./run-start-lifecycle-model.js";
 import { runStartGates } from "./run-start-gates.js";
 import { runStartPlanRequest, type useRunStartInputPreview } from "./run-start-request-model.js";
+import { rerunRosterMode, rerunRosterReferences } from "./run-start-roster-model.js";
 import { runStartSpreadsheetReadiness } from "./run-start-spreadsheets-model.js";
 import { stepEntries, type OpenStepRow } from "./run-steps-model.js";
 
@@ -50,13 +51,16 @@ type DerivedInputs = Readonly<{
 
 export function runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef }: DerivedInputs) {
   const stepOmissions = stepEntries(openRows);
-  const { draft, spreadsheets } = lifecycle;
+  const { draft, spreadsheets, snapshot } = lifecycle;
   const priority = launchOptions.effectivePriority(draft.priority, preview.entries.length);
-  const planRequest = runStartPlanRequest({ ...lifecycle, preview, openRows, stepOmissions, priority });
-  const readiness = runStartSpreadsheetReadiness(spreadsheets, draft.referenceSelections, lifecycle.isRerun, lifecycle.snapshot);
-  const gates = runStartGates({ ...lifecycle, readiness, preview, openRows, stepOmissions, handOffReason: handOffReasonOf(lifecycle), checks });
+  const readiness = runStartSpreadsheetReadiness(spreadsheets, draft.referenceSelections, lifecycle.isRerun, snapshot);
+  const originalRosterMode = rerunRosterMode(lifecycle.workflow?.uploadRun, snapshot);
+  const rosterReferences = rerunRosterReferences(snapshot, originalRosterMode, spreadsheets, draft.referenceSelections);
+  const savedRosterUnavailable = rosterReferences === null;
+  const planRequest = runStartPlanRequest({ ...lifecycle, preview, openRows, stepOmissions, priority, rosterReferences });
+  const gates = runStartGates({ ...lifecycle, readiness, savedRosterUnavailable, preview, openRows, stepOmissions, handOffReason: handOffReasonOf(lifecycle), checks });
   const dialogView = runDialogView(lifecycle.view, gates.gates, lifecycle.fingerprint, {
-    ...lifecycle, ...gates, priority, typedOcr, browserMode: draft.browserMode, checks: checks.state,
+    ...lifecycle, ...gates, originalRosterMode, savedRosterUnavailable, priority, typedOcr, browserMode: draft.browserMode, checks: checks.state,
     input: { ...lifecycle, typedInputRef, preview },
     stepsView: { ...lifecycle, ...gates, openRows, manualRows: draft.manualRows, copiedOmissions: draft.copiedOmissions },
   });

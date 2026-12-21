@@ -358,11 +358,17 @@ to its trigger while leaving the Run or Rerun dialog open. Enter selects the foc
 
 Rerun prefills safe source identity fields in Values, using the declared input parser. Protected
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun
-uses the source run's retained input and workbook references. Ordinary Rerun preselects the source
-spreadsheet and worksheets when they are still available. The operator inspects them in Steps and
-confirms a new capture of their current content. Ordinary Onboarding Rerun keeps the source input
+uses the source run's retained input and workbook references. When the workflow allows a fresh workbook
+capture, ordinary Rerun preselects the source spreadsheet and worksheets if they are still available.
+The operator inspects them in Steps and confirms a new capture of their current content. Ordinary Onboarding Rerun keeps the source input
 identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
+
+Standalone OCR shows the original roster choice in Rerun and requires activation of **Start run**
+on the final review. Completed Rerun keeps the original PDF and form. Saved roster requires the same active
+workbook version and sends the source worksheet IDs in their original order. Missing or changed
+evidence blocks Start. An explicit **No roster** sends no workbook references. Read-only review
+shows the served choice with Start disabled.
 
 A Rerun whose source read fails outside the error contract says "Couldn't read the earlier run. Try again." with Retry, which reads the source again. A failure that carries the contract keeps its own sentence and shows Retry only when the server marks it retryable. A reply outside the contract reads "The dashboard could not read the server's reply." everywhere else.
 

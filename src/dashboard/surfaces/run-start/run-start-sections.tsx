@@ -43,10 +43,10 @@ function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, s
   });
 }
 
-function rosterFacts({ input: { pdfSurface, pdfInput } }: RunDialogView): Fact[] {
-  const mode = pdfRosterMode(pdfSurface, pdfInput.picks);
+function rosterFacts({ input: { pdfSurface, pdfInput }, isRerun, originalRosterMode }: RunDialogView): Fact[] {
+  const mode = isRerun ? originalRosterMode : pdfRosterMode(pdfSurface, pdfInput.picks);
   const option = PDF_ROSTER_OPTIONS.find(candidate => candidate.value === mode);
-  return mode === "none" && option !== undefined ? [{ key: "Roster", value: option.label }] : [];
+  return option === undefined ? [] : [{ key: "Roster", value: option.label }];
 }
 
 function launchFieldFacts({ launchFields, input: { pdfInput } }: RunDialogView): Fact[] {
@@ -55,6 +55,11 @@ function launchFieldFacts({ launchFields, input: { pdfInput } }: RunDialogView):
     const option = field.options.find(candidate => candidate.value === pdfInput.picks[field.field]);
     return option === undefined ? [] : [{ key: field.label, value: option.label }];
   });
+}
+
+function reviewFactsOf(view: RunDialogView): Fact[] {
+  if (view.onLastStage) return [...typedDateFacts(view), ...rosterFacts(view), ...referenceFacts(view), ...launchFieldFacts(view)];
+  return view.isRerun ? rosterFacts(view) : [];
 }
 
 function stepLabelOf(steps: RunDialogView["steps"]) {
@@ -110,12 +115,13 @@ function FiledBySource({ view, stepLabel }: { view: RunDialogView; stepLabel: (k
 }
 
 function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][number]; view: RunDialogView }) {
-  const { input: { pdfInput, sending } } = view;
+  const { input: { pdfInput, sending }, originalRosterMode, stepsView: { snapshot } } = view;
+  const locked = sending || originalRosterMode !== null && snapshot?.source.outcome === "done";
   if (field.kind === "boolean") {
-    return <RunSwitchRow label={field.label} description={field.description} locked={sending} checked={pdfRunSwitchValue(field, pdfInput.picks)} onChange={next => pdfInput.pick(field.field, next)} />;
+    return <RunSwitchRow label={field.label} description={field.description} locked={locked} checked={pdfRunSwitchValue(field, pdfInput.picks)} onChange={next => pdfInput.pick(field.field, next)} />;
   }
   return <RunListRow title={field.label}>
-    <RunChoice locked={sending} label={field.label} value={pdfRunSelectValue(field, pdfInput.picks)} onChange={value => pdfInput.pick(field.field, value)} options={field.options} />
+    <RunChoice locked={locked} label={field.label} value={pdfRunSelectValue(field, pdfInput.picks)} onChange={value => pdfInput.pick(field.field, value)} options={field.options} />
   </RunListRow>;
 }
 
@@ -154,7 +160,7 @@ export function RunStartSections({ view, actions }: { view: RunDialogView; actio
   const { update, fixCheck, recheck } = actions;
   const { workflow, sending } = input;
   const stepLabel = stepLabelOf(steps);
-  const lastStageFacts = [...typedDateFacts(view), ...referenceFacts(view), ...rosterFacts(view), ...launchFieldFacts(view)];
+  const reviewFacts = reviewFactsOf(view);
   return (
     <DialogBody key={currentStage} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
@@ -165,7 +171,8 @@ export function RunStartSections({ view, actions }: { view: RunDialogView; actio
         {currentStage === "Start" && <StartOptions view={view} actions={actions} />}
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
         {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
-        {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
+        {reviewFacts.length > 0 && <KeyValueList items={reviewFacts} />}
+        {view.savedRosterUnavailable && <FailureNotice sentence="Rerun requires the original roster snapshot, which could not be verified." />}
         {onLastStage && plan !== null && <PlanSection view={view} />}
       </div>
     </DialogBody>
