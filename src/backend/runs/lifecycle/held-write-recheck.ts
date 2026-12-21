@@ -1,6 +1,5 @@
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
 import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
@@ -10,6 +9,7 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
+import { authenticatedRenameAudit } from "../commands/command-replay.js";
 import { launchRefusal } from "../start/launch-modes.js";
 import { journalRun } from "./run-lifecycle-outcome.js";
 import type { RunRecordOperationPort } from "./run-record-service.js";
@@ -150,15 +150,8 @@ function authenticatedPriorRestore(repositories: AuthorityRepositories, runId: s
 
 function authenticatedRename(repositories: AuthorityRepositories, runId: string, version: number): boolean {
   const expectedVersion = version - 1;
-  const target = { family: "run", runId };
   return repositories.commands.listRunRenames(runId, expectedVersion).filter(source => {
-    if (source.family !== "run" || source.type !== "rename" || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || source.target.runId !== runId
-      || source.target.expectedVersion !== expectedVersion) return false;
-    const audit = repositories.commandAudits.findByCommand(source.commandId);
-    if (audit?.result.state !== "applied" || audit.result.commandId !== source.commandId
-      || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)
-      || canonicalJsonStringify(audit.result.affectedTargets) !== canonicalJsonStringify([target])
-      || canonicalJsonStringify(audit.versionChanges) !== canonicalJsonStringify([{ target, before: expectedVersion, after: version }])) return false;
+    if (!authenticatedRenameAudit(repositories, source, runId, version)) return false;
     const commandId = lifecycleCommandId("operator-rename", source.commandId);
     const request = { commandId, runId, expectedVersion, displayName: source.payload.displayName.trim() || null };
     return authenticatedVersionTransition(repositories, request);

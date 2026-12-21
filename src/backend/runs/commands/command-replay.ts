@@ -1,6 +1,6 @@
 import { ProtectedSettingsReadbackSchema } from "../../../models/config/protected-settings.js";
 import { type CommandRequest, type CommandResult, CommandResultSchema, deriveSettingsCommandFingerprint } from "../../../rules/commands/commands.js";
-import { FingerprintSchema } from "../../../rules/identity/ids.js";
+import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -16,13 +16,30 @@ const OrdinarySettingsReplayVerificationSchema = z.strictObject({
 
 const ProtectedSettingsReplayVerificationSchema = ProtectedSettingsReadbackSchema;
 
+function readAudit(repositories: AuthorityRepositories, commandId: string) {
+  return repositories.commandAudits.findByCommand(commandId);
+}
+
+export function authenticatedRenameAudit(repositories: AuthorityRepositories, source: CommandRequest, runId: string,
+  version: number): source is Extract<CommandRequest, { family: "run"; type: "rename" }> {
+  const expectedVersion = version - 1;
+  const target = { family: "run", runId };
+  if (source.family !== "run" || source.type !== "rename" || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || source.target.runId !== runId
+    || source.target.expectedVersion !== expectedVersion) return false;
+  const audit = readAudit(repositories, source.commandId);
+  return audit?.result.state === "applied" && audit.result.commandId === source.commandId
+    && canonicalJsonStringify(audit.request) === canonicalJsonStringify(source)
+    && canonicalJsonStringify(audit.result.affectedTargets) === canonicalJsonStringify([target])
+    && canonicalJsonStringify(audit.versionChanges) === canonicalJsonStringify([{ target, before: expectedVersion, after: version }]);
+}
+
 export function replay(
   dependencies: Pick<CommandKernelDependencies, "settings"> & Partial<Pick<CommandKernelDependencies, "lifecycle">>,
   repositories: AuthorityRepositories,
   request: CommandRequest,
   now: string,
 ): CommandResult {
-  const audit = repositories.commandAudits.findByCommand(request.commandId);
+  const audit = readAudit(repositories, request.commandId);
   if (audit === undefined) {
     throw new Error(
       `command ${request.commandId} is journaled but has no recorded outcome; refusing to guess what it did`,
