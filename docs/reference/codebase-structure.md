@@ -433,8 +433,8 @@ In `src/dashboard/surfaces/spreadsheets/design/`, `sheets-v2-access-model.ts` ad
 using dashboard access, `sheets-v2-library-actions.ts` sends pin, tag and menu changes only while the
 catalog is fresh and reports a refusal otherwise, `sheets-v2-filter-model.ts` owns the library search, filters and expanded group,
 and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the library and a workbook.
-`sheets-v2-grid.tsx` renders the preview and handles grid interactions. Its private
-`sheets-v2-columns.tsx` renders the Columns panel, worksheet selector and field pickers.
+`sheets-v2-grid.tsx` renders the preview, handles grid interactions and owns the Columns panel,
+worksheet selector and field pickers.
 `sheets-v2-dataset-model.ts` owns the preview dataset, cell selection and grid scroll state.
 
 Person Lookup has five chunk harnesses at `src/workflows/person-lookup/steps/<step>/step.ts`:
