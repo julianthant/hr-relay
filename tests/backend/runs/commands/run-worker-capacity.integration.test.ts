@@ -362,6 +362,8 @@ it("restores the original parked check after cold Preflight when spawn rejects",
     assert.equal((await cold.commands.submit(request)).state, "already-applied");
     assert.equal(preparations, 1);
     assert.deepEqual(runs.get(parked.envelope.runId), restored);
-    assert.equal(writes.parkedIntent(database).recheck, undefined);
+    const replayed = writes.parkedIntent(database);
+    assert.ok(replayed.status === "parked");
+    assert.equal(replayed.recheck, undefined);
   } finally { await cold.close(); }
 }, 15_000);

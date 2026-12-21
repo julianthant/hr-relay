@@ -55,8 +55,8 @@ async function openedDemand(ensure: (member: ReturnType<typeof workerPoolMember>
 }
 
 it.each([
-  ["spawn rejects", async () => { throw spawnFailed; }, spawnFailed],
-  ["start settles without a worker", async () => undefined, startFailed],
+  ["spawn rejects", async (): Promise<void> => { throw spawnFailed; }, spawnFailed],
+  ["start settles without a worker", async (): Promise<void> => undefined, startFailed],
 ] as const)("restores the pre-spawn recheck snapshot when %s", async (_title, ensure, expected) => {
   const { demand, queued, restored } = await openedDemand(ensure);
   await assert.rejects(demand.ensureRunning(WORKFLOW_ID), expected);
