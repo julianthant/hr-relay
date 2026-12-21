@@ -11,6 +11,7 @@ export type NotificationItem = Readonly<{
   id: string; title: string; subject: string; workflow: string; detail: string;
   tone: "danger" | "warning" | "positive" | "info"; age: string;
   read: boolean; action: string; destination: NotificationDestination;
+  targetKey?: string;
   readOnlyHistory?: true;
   quiet?: true;
   kind?: NotificationKind;

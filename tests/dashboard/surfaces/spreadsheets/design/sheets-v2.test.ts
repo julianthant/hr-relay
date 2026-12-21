@@ -39,5 +39,6 @@ it('shows a skeleton while an opened spreadsheet loads', async () => {
   const row = host.querySelector<HTMLElement>('li[aria-label="Roster.xlsx"]'); assert.ok(row);
   await act(async () => row.click());
   assert.ok(host.querySelector('[role="status"][aria-busy="true"][aria-label="Opening Roster.xlsx"]'), 'a labelled loading region');
-  assert.doesNotMatch(host.textContent ?? '', /Opening…|Back/u);
+  assert.ok([...host.querySelectorAll('button')].some(node => node.textContent?.trim() === 'Back'));
+  assert.doesNotMatch(host.textContent ?? '', /Opening…/u);
 });

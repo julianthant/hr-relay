@@ -443,6 +443,8 @@ displays its reason. An unknown workflow still fails the read.
 One-click Rerun requires installed access from the original click through submission.
 Losing access or opening Settings ends automatic launch. Returning to the dialog requires
 an explicit Start and a fresh provider check when the run needs OCR.
+An explicit Start without a usable command binding keeps the dialog and its inputs and shows the
+`DASHBOARD_AUTHORITY_REPLACED` alert. It sends and retains no submission.
 The environment also gates Start and Rerun submission, readiness preparation, queue and Logs mutations, decision commands, notification changes and Assistant commands. A refused environment never dispatches these writes or records a new command attempt. Assistant History reads saved conversations without importing, creating or selecting on the server. The displayed selection is local while the dashboard is read-only.
 
 An access transition invalidates the Assistant History resource. After access returns, History waits for a fresh read. Run command and rename dialogs close when their command scope changes. Focus returns to the launching control if it can receive focus, or to the dashboard main region. After recovery the operator opens a new confirmation or rename dialog. An open inline queue rename also discards its draft on access loss, including blur during field removal, and requires a new edit after recovery.
@@ -590,6 +592,11 @@ Dashboard bootstrap upgrades supported registered READY person databases before 
 admission, HTTP listeners, notification producers or account providers. The same lifetime listener
 retains stopped exclusive custody through source inspection, verified backup, migration and current
 readback. A person-specific upgrade refusal holds that profile while boot continues for other people. Unproved native closure or unavailable machine maintenance custody can stop startup.
+
+`GET /api/v1/environment` and `GET /api/v1/profile/state` require a loopback Host on the
+registered backend or frontend port and accept only an absent or matching Origin. This also
+applies to seeded dashboards. The environment read returns runtime classification without
+opening a workspace or issuing session credentials.
 
 Successful password sign-in or authenticated onboarding completion returns two headers. The dashboard sends
 `x-relay-session` on protected requests to its exact origin. It stores `x-relay-resume` in that

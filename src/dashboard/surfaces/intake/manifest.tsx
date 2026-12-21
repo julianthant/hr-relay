@@ -108,16 +108,16 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
   if (stage.kind === "unavailable") {
     return (
       <EmptyState
-        title="No manifest identity is available"
-        description="This older intake session was created before manifest identities were reserved. No manifest is invented for it."
+        title="This older session cannot start runs"
+        description="It was created before Relay saved run plans. Upload the file again to start a new session."
       />
     );
   }
   if (stage.kind === "reserved") {
     return (
       <section className="flex flex-col gap-[var(--ds-space-cozy)]">
-        <Banner tone="info" title="Manifest identity reserved">
-          This identity is reserved for this session. It is not a committed manifest, and no runs have been enqueued.
+        <Banner tone="info" title="No runs started yet">
+          Relay has set aside a plan ID for this session. Nothing runs until you confirm the plan and press Start.
         </Banner>
         <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
           <KeyValueList items={[{ key: "reserved plan id", value: stage.manifestId }]} className="min-w-0 flex-1" />
@@ -133,8 +133,7 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
   return (
     <section className="flex flex-col gap-[var(--ds-space-cozy)]">
       <Banner tone="success" title={`${String(stage.rows.filter((row) => row.disposition === "valid").length)} of ${String(stage.rows.length)} source rows will run`}>
-        Every source row below has exactly one disposition. The counts are derived from those dispositions, never summed from the
-        rejection history — a row that was rejected and then corrected is counted once, as valid.
+        Each row below shows whether it runs, was rejected or was excluded. A rejected row you corrected counts once, as valid.
       </Banner>
       <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
         <KeyValueList items={stage.facts} className="min-w-0 flex-1" />
