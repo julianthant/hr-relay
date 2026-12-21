@@ -20,7 +20,7 @@ const laneStart = vi.hoisted((): { mode: "parallel" | "staggered"; hosts: Dashbo
 vi.mock("../../src/backend/storage/sqlite/dashboard-read-host.js", async importOriginal => {
   const original = await importOriginal<typeof import("../../src/backend/storage/sqlite/dashboard-read-host.js")>();
   return { ...original, createDashboardReadHost: (input: Parameters<typeof original.createDashboardReadHost>[0]) => {
-    const host = original.createDashboardReadHost({ ...input, lanes: ["navigation", "search"], start: laneStart.mode });
+    const host = original.createDashboardReadHost({ ...input, start: laneStart.mode });
     laneStart.hosts.push(host);
     return host;
   } };
