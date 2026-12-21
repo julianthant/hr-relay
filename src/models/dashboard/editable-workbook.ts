@@ -128,9 +128,13 @@ const RecordedIntakeResultSchema = z.strictObject({
   appliedVersion: z.number().int().positive().nullable(), noOpVersion: z.number().int().positive().optional(),
 });
 
+function explicitIntakeComparison(request: z.infer<typeof IntakeCommandRequestSchema>): boolean {
+  return request.type === "inspect-intake" && request.payload.comparisonManifestId !== undefined;
+}
+
 function intakeConflictVersionHolds(request: z.infer<typeof IntakeCommandRequestSchema>, currentVersion: number): boolean {
   return currentVersion > 0 && currentVersion !== request.target.expectedVersion
-    && (request.type === "enqueue-intake-manifest" || request.type === "inspect-intake" && request.payload.comparisonManifestId !== undefined);
+    && (request.type === "enqueue-intake-manifest" || explicitIntakeComparison(request));
 }
 
 function intakeResultTargetsHold({ request, result }: z.infer<typeof RecordedIntakeResultSchema>): boolean {
@@ -144,16 +148,21 @@ function intakeResultTargetsHold({ request, result }: z.infer<typeof RecordedInt
   return runIds.size > 0 && affectedTargets.length === runIds.size + 1;
 }
 
-function intakeResultVersionHolds({ request, result, appliedVersion, noOpVersion }: z.infer<typeof RecordedIntakeResultSchema>): boolean {
-  if (result.state !== "applied" && result.state !== "already-applied") {
-    if (appliedVersion !== null || noOpVersion !== undefined) return false;
-    if (result.state !== "conflict") return true;
-    return intakeConflictVersionHolds(request, result.currentVersion);
+function refusalVersionHolds({ request, result, appliedVersion, noOpVersion }: z.infer<typeof RecordedIntakeResultSchema>): boolean {
+  return appliedVersion === null && noOpVersion === undefined
+    && (result.state !== "conflict" || intakeConflictVersionHolds(request, result.currentVersion));
+}
+
+function intakeResultVersionHolds(record: z.infer<typeof RecordedIntakeResultSchema>): boolean {
+  const { request, result, appliedVersion, noOpVersion } = record;
+  if (result.state !== "applied" && result.state !== "already-applied") return refusalVersionHolds(record);
+  const comparison = explicitIntakeComparison(request);
+  if (request.type === "enqueue-intake-manifest" || comparison && appliedVersion !== null) {
+    return noOpVersion === undefined && appliedVersion === request.target.expectedVersion + 1;
   }
-  if (request.type === "enqueue-intake-manifest") return noOpVersion === undefined && appliedVersion === request.target.expectedVersion + 1;
   if (request.type === "validate-intake") return noOpVersion === undefined && appliedVersion !== null;
   return noOpVersion === undefined || appliedVersion === null && result.affectedTargets.length === 1
-    && (request.type !== "inspect-intake" || request.payload.comparisonManifestId === undefined || noOpVersion === request.target.expectedVersion);
+    && (!comparison || noOpVersion === request.target.expectedVersion);
 }
 export const IntakeCommandResultWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unavailable") }),

@@ -11,17 +11,19 @@ function enqueueTargetsHold(audit: CommandAuditRecord, targets: Extract<CommandA
     && runs.size === 0;
 }
 
-function intakeVersion(change: CommandAuditRecord["versionChanges"][number] | undefined, session: string) {
+function intakeVersion(change: CommandAuditRecord["versionChanges"][number] | undefined, session: string, expectedVersion?: number) {
   if (change === undefined) return { appliedVersion: null };
   if (change.target.family !== "intake" || change.target.intakeSessionId !== session) throw new Error("intake-command-result-target-mismatch");
   const before: number = change.before;
+  if (expectedVersion !== undefined && before !== expectedVersion) throw new Error("intake-command-result-version-mismatch");
   if (change.after === before) return { appliedVersion: null, noOpVersion: change.after };
   if (change.after !== before + 1) throw new Error("intake-command-result-version-mismatch");
   return { appliedVersion: change.after };
 }
 
-function auditedVersion(audit: CommandAuditRecord, session: string, enqueue: boolean) {
+function auditedVersion(audit: CommandAuditRecord, request: ReturnType<typeof IntakeCommandRequestSchema.parse>) {
   const { result } = audit;
+  const enqueue = request.type === "enqueue-intake-manifest";
   const applied = result.state === "applied" || result.state === "already-applied";
   const changes = audit.versionChanges.filter(change => change.target.family === "intake");
   const otherVersionChanges = audit.versionChanges.length !== changes.length;
@@ -33,7 +35,8 @@ function auditedVersion(audit: CommandAuditRecord, session: string, enqueue: boo
   if (applied && enqueue && !enqueueTargetsHold(audit, result.affectedTargets)) {
     throw new Error("intake-command-result-target-mismatch");
   }
-  return intakeVersion(changes[0], session);
+  const exactRevision = enqueue || request.type === "inspect-intake" && request.payload.comparisonManifestId !== undefined;
+  return intakeVersion(changes[0], request.target.intakeSessionId, exactRevision ? request.target.expectedVersion : undefined);
 }
 
 export function createIntakeCommandResultQuery(database: AuthorityDatabase) {
@@ -49,7 +52,7 @@ export function createIntakeCommandResultQuery(database: AuthorityDatabase) {
       if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(request.data)) throw new Error("intake-command-result-request-mismatch");
       return IntakeCommandResultWireSchema.parse({
         state: "recorded", request: request.data, result: audit.result,
-        ...auditedVersion(audit, session, request.data.type === "enqueue-intake-manifest"),
+        ...auditedVersion(audit, request.data),
       });
     });
   };

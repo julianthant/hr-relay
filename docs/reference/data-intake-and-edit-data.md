@@ -349,10 +349,11 @@ and each valid manifest item must appear exactly once among that manifest's Queu
 When a receipt names the served revision, the served session must satisfy the command's typed
 postcondition. Mapping, correction, exclusion, validation, and enqueue require a settled served
 layout. A mapping must name a column in that layout. A correction or exclusion must name a row
-within the layout's row count, and a correction must show the requested value for a declared,
-bound field. A save was evaluated at `appliedVersion - 1`. A recorded no-op was evaluated at
-`noOpVersion`. When that evaluation revision equals the submitted revision, the submitted view
-must support admission and the recorded change or no-op. Check uses the retained layout, target,
+within the layout's row count, and a correction must show the requested value for a bound field.
+Every binding used in the retained or served layout must resolve to one source column and match
+the declared target's canonical field. A save was evaluated at `appliedVersion - 1`. A recorded
+no-op was evaluated at `noOpVersion`. When that evaluation revision equals the submitted revision,
+the submitted view must support admission and the recorded change or no-op. Check uses the retained layout, target,
 binding, and row facts for that revision as applicable to the command. If the audit identifies a
 different evaluation revision, Check uses the exact receipt and the applicable served readback.
 If an eligible preparation receipt proves an effect at an earlier revision, Check can adopt the
@@ -374,7 +375,9 @@ produces `noOpVersion` and `appliedVersion: null`. An admitted audit with no ver
 `appliedVersion: null` with `noOpVersion` omitted. The query reads the audit inside the authority
 snapshot. For a successful enqueue receipt, the audited run version changes must name exactly
 the same unique run IDs as the result's affected targets, in any order. The query rejects
-substituted, missing, or duplicate run targets and any recorded dependency effects.
+substituted, missing, or duplicate run targets and any recorded dependency effects. The query and
+wire schema both reject explicit comparison and enqueue saves at any revision other than
+`expectedVersion + 1`.
 
 Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
 

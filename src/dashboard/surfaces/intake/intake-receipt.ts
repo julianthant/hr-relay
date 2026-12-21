@@ -17,6 +17,17 @@ function settledLayout(session: IntakeSessionWire): boolean {
     && session.sheets.includes(session.sheet);
 }
 
+export function snapshotBindingsResolve(session: IntakeSessionWire): boolean {
+  const { bindings, columns, targets } = session;
+  if (bindings.length === 0) return true;
+  if (!settledLayout(session) || new Set(bindings.map(binding => binding.targetFieldId)).size !== bindings.length) return false;
+  return bindings.every(binding => {
+    const declared = targets.filter(target => target.targetFieldId === binding.targetFieldId);
+    return declared.length === 1 && declared[0].canonicalFieldId === binding.canonicalFieldId
+      && columns.filter(column => column.sourceColumnId === binding.sourceColumnId).length === 1;
+  });
+}
+
 function selectionIsAvailable(request: Extract<IntakeRequest, { type: "inspect-intake" }>, session: IntakeSessionWire): boolean {
   const { sheet } = resolveInspectSelection(session, request.payload);
   const { comparisonManifestId } = request.payload;
@@ -46,8 +57,8 @@ export function evaluatedRevision({ appliedVersion, noOpVersion }: IntakeReceipt
 }
 
 export function retainedSnapshotHolds(receipt: IntakeReceipt, request: IntakeRequest, before: IntakeSessionWire): boolean {
-  return evaluatedRevision(receipt) !== before.expectedVersion || request.type === "enqueue-intake-manifest"
-    || openSession(before) && snapshotAdmits(request, before);
+  return evaluatedRevision(receipt) !== before.expectedVersion || snapshotBindingsResolve(before)
+    && (request.type === "enqueue-intake-manifest" || openSession(before) && snapshotAdmits(request, before));
 }
 
 async function matchingIntakeReceipt(client: DashboardClient, request: IntakeRequest, sent: DashboardCommandRequest = request): Promise<IntakeReceipt | undefined> {
