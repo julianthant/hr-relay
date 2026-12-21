@@ -13,7 +13,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 
 export async function withStoppedMachineStorage<Result>(workspace: string, lifetime: RuntimeLifetimeLock,
   work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>, repairAtStartup?: StartupPredecessorRepair): Promise<Result> {
-  const machine = await StorageAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime, { convertPredecessor: true, repairAtStartup });
+  const machine = await StorageAdmission.issue.convertStoppedMachineControl(workspace, lifetime, { convertPredecessor: true, repairAtStartup });
   const owned: RuntimeAdmission[] = [];
   let outcome: { value: Result } | undefined, primary: { error: unknown } | undefined;
   try {

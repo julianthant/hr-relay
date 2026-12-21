@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
-import { Dialog, DialogBody, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageBreadcrumbs, PageHeading } from '../../../ds/ui.js';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageBreadcrumbs, PageHeading } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
 import { SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
+import { SpreadsheetDialog } from './sheets-v2-dialogs.js';
 import type { Field, ImportDraft } from './sheets-v2-model.js';
 import { withSheetMapping } from './sheets-v2-dataset-model.js';
 import { Grey, Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
@@ -20,7 +21,7 @@ export function ImportMenu({ onFile, onSharePoint, canEdit }: { canEdit: () => b
     <DropdownMenu><DropdownMenuTrigger render={<V2Button icon={<Plus aria-hidden className={dsIcon.md} />} iconAfter={<ChevronDown aria-hidden className={`${dsIcon.md} text-ui-muted`} />}>Import</V2Button>} />
       <DropdownMenuContent align="end" className="w-[260px]">
         <DropdownMenuItem onSelect={() => { if (canEdit()) input.current?.click(); }}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
-        <DropdownMenuItem onSelect={onSharePoint}><Option icon={Link2} title="SharePoint link" note="Stays in sync" /></DropdownMenuItem>
+        <DropdownMenuItem onSelect={onSharePoint}><Option icon={Link2} title="SharePoint link" note="Sync manually" /></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   </>;
@@ -66,12 +67,12 @@ export function SharePointImport({ onClose, onAdd }: {
     if (added) close();
     else setWorking(false);
   };
-  return <Dialog open onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" className="sv2-dialog" title="Add a SharePoint link">
-    <DialogBody><div ref={active} className="grid gap-3">
+  const footer = <><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
+    onClick={() => void add()}>Add</V2Button></>;
+  return <SpreadsheetDialog title="Add a SharePoint link" sharePoint onClose={close} footer={footer}>
+    <div ref={active} className="grid gap-3">
       <FormField label="Workbook link"><Input aria-label="Workbook link" placeholder="https://…sharepoint.com/…" value={link} onChange={event => setLink(event.target.value)} /></FormField>
       <FormField label="Name"><Input aria-label="Name" value={name} onChange={event => setName(event.target.value)} /></FormField>
-    </div></DialogBody>
-    <DialogFooter><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
-      onClick={() => void add()}>Add</V2Button></DialogFooter>
-  </DialogContent></Dialog>;
+    </div>
+  </SpreadsheetDialog>;
 }

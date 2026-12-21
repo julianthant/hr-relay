@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runRelease } from "../../../scripts/release/release.js";
-import { verifyToolingTree } from "../../../scripts/release/tooling-tree.js";
+import { cleanCheckoutTree, gitInCheckout, verifyToolingTree } from "../../../scripts/release/tooling-tree.js";
 
 const checkout = realpathSync(resolve(import.meta.dirname, "../../.."));
 const tree = "a".repeat(40);
@@ -26,6 +26,15 @@ function proof(status = "", headTree = tree, index = "H tracked.ts") {
     if (command === "ls-files -v") return index;
     throw new Error("Unexpected Git command.");
   });
+}
+
+function expectGitRoutingRefusal() {
+  const run = proof();
+  const refusal = /^Release tooling requires an unambiguous Git environment\. Remove Git environment overrides first\.$/u;
+  expect(() => verifyToolingTree(tree, checkout, run)).toThrow(refusal);
+  expect(() => cleanCheckoutTree(checkout, "production", run)).toThrow(refusal);
+  expect(() => gitInCheckout(checkout, ["rev-parse", "HEAD"], run)).toThrow(refusal);
+  expect(run).not.toHaveBeenCalled();
 }
 
 describe("release tooling tree", () => {
@@ -70,11 +79,12 @@ describe("release tooling tree", () => {
 
   it("rejects Git routing ambiguity without exposing its value", () => {
     vi.stubEnv("GIT_DIR", "private-value");
-    const run = proof();
-    expect(() => verifyToolingTree(tree, checkout, run)).toThrow(
-      /^Release tooling requires an unambiguous Git environment\. Remove Git environment overrides first\.$/u,
-    );
-    expect(run).not.toHaveBeenCalled();
+    expectGitRoutingRefusal();
+  });
+
+  it("rejects an empty Git environment override before running Git", () => {
+    vi.stubEnv("GIT_RELAY_SYNTHETIC", "");
+    expectGitRoutingRefusal();
   });
 
   it("fails closed with a safe report when Git proof cannot be read", () => {
@@ -92,6 +102,35 @@ describe("release tooling tree", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+});
+
+it("imports release tooling with Git overrides without launching or reading runtime state", async () => {
+  vi.stubEnv("GIT_RELAY_SYNTHETIC", "");
+  const unexpected = vi.fn(() => { throw new Error("Unexpected effect during import."); });
+  vi.resetModules();
+  vi.doMock("node:child_process", () => ({ execFileSync: unexpected, fork: unexpected }));
+  vi.doMock("node:net", async original => ({
+    ...await original<typeof import("node:net")>(), createServer: unexpected, createConnection: unexpected,
+  }));
+  vi.doMock("node:fs", async original => ({
+    ...await original<typeof import("node:fs")>(), readFileSync: unexpected, realpathSync: unexpected,
+  }));
+  const messages = process.listenerCount("message");
+  const disconnects = process.listenerCount("disconnect");
+  const exitCode = process.exitCode;
+  try {
+    const tooling = await import("../../../scripts/release/tooling-tree.js");
+    expect(tooling.verifyToolingTree).toBeTypeOf("function");
+    expect(unexpected).not.toHaveBeenCalled();
+    expect(process.listenerCount("message")).toBe(messages);
+    expect(process.listenerCount("disconnect")).toBe(disconnects);
+    expect(process.exitCode).toBe(exitCode);
+  } finally {
+    vi.doUnmock("node:fs");
+    vi.doUnmock("node:net");
+    vi.doUnmock("node:child_process");
+    vi.resetModules();
+  }
 });
 
 it("blocks every release mutation when initial tooling proof fails", async () => {

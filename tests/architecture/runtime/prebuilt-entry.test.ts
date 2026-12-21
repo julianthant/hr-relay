@@ -7,9 +7,9 @@ import { z } from "zod";
 import { REPO_ROOT, repoRelative, walkFiles } from "../support/helpers/guard-files.js";
 
 const PRODUCTION_ROOTS = ["src/backend", "src/workflow-kit", "src/workflows", "src/models", "src/rules", "scripts/dev", "scripts/release", "electron"];
-// The resolver names tsx for source runs only; the build id digests it as the source run's loader.
 const TSX_OWNERS = new Set(["src/backend/app/host/backend-entry.ts", "src/backend/runtime/build-id.ts"]);
 const RELAY_START = "scripts/dev/relay-start.ts";
+const RELEASE = "scripts/release/production.ts";
 const STARTERS = new Set(["spawn", "spawnSync", "fork", "execFile", "execFileSync", "Worker"]);
 
 function calleeName(node: ts.Expression): string | undefined {
@@ -18,7 +18,6 @@ function calleeName(node: ts.Expression): string | undefined {
   return undefined;
 }
 
-/** Process and thread starts whose arguments, followed through local bindings and starter aliases, name a module without the entry resolver; and literal tsx loaders. */
 export function entryViolations(path: string, text: string): string[] {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const found: string[] = [];
@@ -33,10 +32,8 @@ export function entryViolations(path: string, text: string): string[] {
   };
   collect(source);
   const at = (node: ts.Node) => `${path}:${String(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)}`;
-  // Each start follows a binding once, so shared names cannot multiply the walk.
   const unresolved = (node: ts.Node, start: ts.Node, followed: Set<string>): void => {
     if (ts.isCallExpression(node) && calleeName(node.expression) === "backendEntry") return;
-    // relay-start.ts imports only Node builtins, so plain Node runs it by type stripping.
     if (ts.isStringLiteralLike(node) && /\.[cm]?ts$/u.test(node.text) && !/(?:^|\/)relay-start\.ts$/u.test(node.text)) found.push(`${at(start)} starts a .ts entry`);
     if (ts.isMetaProperty(node) || ts.isStringLiteralLike(node) && node.text === "tsx") found.push(`${at(start)} starts a module without backendEntry`);
     if (ts.isIdentifier(node) && !followed.has(node.text) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
@@ -47,7 +44,6 @@ export function entryViolations(path: string, text: string): string[] {
   };
   const visit = (node: ts.Node): void => {
     if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && starters.has(calleeName(node.expression) ?? "")) {
-      // The options object holds cwd and env, not the entry; a tsx loader there is still caught as a name.
       for (const argument of node.arguments ?? []) if (!ts.isObjectLiteralExpression(argument)) unresolved(argument, node, new Set());
     }
     if (ts.isStringLiteralLike(node) && (node.text === "tsx" || /^tsx\s/u.test(node.text)) && !TSX_OWNERS.has(path)) found.push(`${at(node)} names tsx`);
@@ -55,6 +51,44 @@ export function entryViolations(path: string, text: string): string[] {
   };
   visit(source);
   return found;
+}
+
+function rebinds(node: ts.Node, name: string): boolean {
+  if (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) return ts.isIdentifier(node.name) && node.name.text === name;
+  return ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    && ts.isIdentifier(node.left) && node.left.text === name;
+}
+
+function rebound(scope: ts.Node, name: string): boolean {
+  return rebinds(scope, name) || (ts.forEachChild(scope, child => rebound(child, name) || undefined) ?? false);
+}
+
+function boundBuildCall(call: ts.CallExpression): string {
+  const caller = ts.findAncestor(call.parent, ts.isFunctionLike);
+  if (caller === undefined || !ts.isFunctionDeclaration(caller) || caller.name === undefined || caller.body === undefined) return `unowned ${call.getText()}`;
+  const parameters = caller.parameters.map(parameter => parameter.name.getText()).join(", ");
+  const [root] = call.arguments;
+  const moved = root !== undefined && ts.isIdentifier(root) && rebound(caller.body, root.text) ? " rebinds its root" : "";
+  return `${caller.name.text}(${parameters}) ${call.parent.getText()}${moved}`;
+}
+
+function boundBuildUse(node: ts.Node): string {
+  const { parent } = node;
+  if (ts.isFunctionDeclaration(parent) && parent.name === node) return "declares";
+  if (ts.isImportSpecifier(parent) && parent.propertyName === undefined) return `imports from ${ts.findAncestor(parent, ts.isImportDeclaration)?.moduleSpecifier.getText() ?? "nowhere"}`;
+  if (ts.isCallExpression(parent) && parent.expression === node) return boundBuildCall(parent);
+  return `references ${parent.getText()}`;
+}
+
+function boundBuildUses(path: string, text: string): string[] {
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const uses: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === "forkBoundBuild") uses.push(`${path} ${boundBuildUse(node)}`);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return uses;
 }
 
 it("detects tsx and unresolved entries in a process or thread start", () => {
@@ -76,7 +110,6 @@ it("detects tsx and unresolved entries in a process or thread start", () => {
   ]);
 });
 
-// The release smoke re-runs itself under tsx once per deploy, in the checkout it verifies; it is not a dashboard process.
 const RELEASE_SMOKE = "scripts/release/production-smoke.ts";
 
 function releaseSmokeProbeLines(text: string): string[] {
@@ -97,11 +130,66 @@ it("starts every production process and thread from the resolver, never through 
 
 it("lets relay-start.ts start only its short-lived tsx build, and keeps the launcher free of the build", () => {
   const text = readFileSync(join(REPO_ROOT, RELAY_START), "utf8");
-  const builds = text.split("\n").flatMap((line, index) => /\bfork\(join\(ROOT, "scripts", "build", "backend\.ts"\), \["bound"\], \{.*execArgv: \["--import", "tsx"\]/u.test(line) ? [`${RELAY_START}:${String(index + 1)}`] : []);
+  const lines = text.split("\n");
+  const boundBuild = [
+    "export function forkBoundBuild(root: string): ChildProcess {",
+    '  return fork(join(root, "scripts", "build", "backend.ts"), ["bound"], { cwd: root, execArgv: ["--import", "tsx"], stdio: ["ignore", "inherit", "inherit", "ipc"] });',
+    "}",
+  ];
+  const builds = lines.flatMap((_, index) => boundBuild.every((line, offset) => lines[index + offset] === line) ? [`${RELAY_START}:${String(index + 2)}`] : []);
   assert.equal(builds.length, 1);
   assert.deepEqual([...new Set(entryViolations(RELAY_START, text).map(found => found.replace(/ (?:starts|names).*$/u, "")))], builds);
+  assert.equal(lines.filter(line => line === 'const ROOT = resolve(import.meta.dirname, "../..");').length, 1, "the launcher builds its own checkout");
   assert.doesNotMatch(text, /^import .* from "(?!node:)/mu, "plain Node runs it: Node builtins only");
   assert.doesNotMatch(readFileSync(join(REPO_ROOT, "scripts/dev/relay.ts"), "utf8"), /build\/backend/u, "the launcher never builds");
+});
+
+it("reports every bound build use with its caller, argument and reference form", () => {
+  assert.deepEqual(boundBuildUses("x.ts", [
+    'import { forkBoundBuild as build } from "../dev/relay-start.js";',
+    'import * as start from "../dev/relay-start.js";',
+    'import { forkBoundBuild } from "./elsewhere.js";',
+    "function a(checkout: string) { const child = start.forkBoundBuild(checkout); }",
+    "function b(checkout: string) { checkout = other; const child = forkBoundBuild(checkout); }",
+    'function appended(checkout: string) { checkout += "/elsewhere"; const child = forkBoundBuild(checkout); }',
+    "function shadow() { const ROOT = other; const child = forkBoundBuild(ROOT); }",
+    "function destructured() { const { checkout } = other; const child = forkBoundBuild(checkout); }",
+    "function c(lock: Server) { const child = forkBoundBuild(TOOLING); }",
+    "function d(checkout: string) { return forkBoundBuild(checkout); }",
+    "const e = () => forkBoundBuild(ROOT);",
+    'export { forkBoundBuild } from "../dev/relay-start.js";',
+    'start["forkBoundBuild"](ROOT);',
+    "function forkBoundBuild(root: string) { return fork(root); }",
+    "function compile(lock: Server) { const child = forkBoundBuild(ROOT); }",
+  ].join("\n")), [
+    "x.ts references forkBoundBuild as build",
+    'x.ts imports from "./elsewhere.js"',
+    "x.ts references start.forkBoundBuild",
+    "x.ts b(checkout) child = forkBoundBuild(checkout) rebinds its root",
+    "x.ts appended(checkout) child = forkBoundBuild(checkout) rebinds its root",
+    "x.ts shadow() child = forkBoundBuild(ROOT) rebinds its root",
+    "x.ts destructured() child = forkBoundBuild(checkout) rebinds its root",
+    "x.ts c(lock) child = forkBoundBuild(TOOLING)",
+    "x.ts d(checkout) return forkBoundBuild(checkout);",
+    "x.ts unowned forkBoundBuild(ROOT)",
+    "x.ts references forkBoundBuild",
+    'x.ts references start["forkBoundBuild"]',
+    "x.ts declares",
+    "x.ts compile(lock) child = forkBoundBuild(ROOT)",
+  ]);
+});
+
+it("lets only the launcher and the release fork the bound build, each for its own checkout", () => {
+  const uses = ["src", "scripts", "electron"].flatMap(root => walkFiles(join(REPO_ROOT, root))).flatMap(file => {
+    const text = readFileSync(file, "utf8");
+    return text.includes("forkBoundBuild") ? boundBuildUses(repoRelative(file), text) : [];
+  });
+  assert.deepEqual(uses, [
+    `${RELAY_START} declares`,
+    `${RELAY_START} compile(lock, lockPort, outdir, write) child = forkBoundBuild(ROOT)`,
+    `${RELEASE} imports from "../dev/relay-start.js"`,
+    `${RELEASE} buildUnderLauncher(checkout, server) child = forkBoundBuild(checkout)`,
+  ]);
 });
 
 it("runs the production entries from the built bundle", () => {

@@ -49,7 +49,7 @@ async function versionThreeMachine() {
 }
 
 async function startup(machine: { workspace: string; lifetime: RuntimeLifetimeLock }): Promise<void> {
-  const admission = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(machine.workspace, machine.lifetime, { convertPredecessor: true });
+  const admission = await RuntimeAdmission.issue.convertStoppedMachineControl(machine.workspace, machine.lifetime, { convertPredecessor: true });
   admission.release();
 }
 

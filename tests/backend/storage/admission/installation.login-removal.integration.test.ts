@@ -97,7 +97,7 @@ async function fixture(history = false, loginFree = false, blank = false) {
   const paths = stoppedLoginStore(world.machineRoot, workspace, loginFree);
   const census = vi.spyOn(processClosure, "proveProfileRootsUnused").mockImplementation(() => {});
   onTestFinished(() => census.mockRestore());
-  const convert = async () => (await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime, { convertPredecessor: true })).release();
+  const convert = async () => (await RuntimeAdmission.issue.convertStoppedMachineControl(workspace, lifetime, { convertPredecessor: true })).release();
   const backupDirectory = join(world.machineRoot, "profiles", active.profileId, "backups", "authority");
   const start = () => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime).release();
   const open = () => acquireEntrypointAdmission(workspace, "shared", lifetime);

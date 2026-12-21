@@ -92,7 +92,7 @@ function releaseAdmissionPlacementHolds(reader: ReleaseAdmissionCandidate): bool
   const admission = reader.targets.kind === "bulk-pass-through" && reader.targets.boundary === "secure-local-environment-admission";
   if (!releaseTooling && !admission) return true;
   return releaseTooling && admission && reader.accessKind === "bulk"
-    && reader.path === "scripts/release/tooling-tree.ts" && reader.enclosingSymbol === "assertGitEnvironment";
+    && reader.path === "scripts/dev/relay-start.ts" && reader.enclosingSymbol === "assertGitEnvironment";
 }
 
 export const ComputedEnvironmentReaderSchema = z.strictObject({

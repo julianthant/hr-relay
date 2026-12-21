@@ -188,7 +188,7 @@ it("converts a complete supported inline-key predecessor only through stopped co
       assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
       unchanged(witnessBefore);
     } finally { maintenance.release(); }
-    const converted = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime, { convertPredecessor: true });
+    const converted = await RuntimeAdmission.issue.convertStoppedMachineControl(f.workspace, f.lifetime, { convertPredecessor: true });
     try {
       assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 11 });
       const child = converted.stopped.forStoppedIncompleteProfileInventory(f.profileId);

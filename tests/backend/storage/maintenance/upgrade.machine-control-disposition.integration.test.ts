@@ -109,14 +109,14 @@ it("finishes older control before backed login removal and leaves the restart un
   onTestFinished(() => markerTenLifetime.close());
   assert.throws(() => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, markerTenLifetime), /profile-login-upgrade-verified-authority-backup-required/u);
   assertNoStoppedStoreWitness(f);
-  const convertedOwner = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, markerTenLifetime, { convertPredecessor: true });
+  const convertedOwner = await RuntimeAdmission.issue.convertStoppedMachineControl(f.workspace, markerTenLifetime, { convertPredecessor: true });
   try { assertBackedCurrentRegistry(f, convertedOwner, [f.profileId]); }
   finally { convertedOwner.release(); }
   const converted = storageTree(f.workspace);
   await markerTenLifetime.close();
   const restarted = await RuntimeLifetimeLock.acquire(0);
   onTestFinished(() => restarted.close());
-  maintenance = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, restarted, { convertPredecessor: true });
+  maintenance = await RuntimeAdmission.issue.convertStoppedMachineControl(f.workspace, restarted, { convertPredecessor: true });
   const current = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
     composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
   assert.deepEqual(current, { state: "current", runtimeAccess: "onboarding-incomplete", profileCount: 1 });
@@ -155,7 +155,7 @@ it("converts stopped schema2 only with authenticated empty suspect membership an
       assertCanonicalCredentialConversion(f, result.receiptId, maintenance);
       for (const source of original) assert.deepEqual(readFileSync(source.path), source.bytes);
     } finally { maintenance.release(); }
-    const converted = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime, { convertPredecessor: true });
+    const converted = await RuntimeAdmission.issue.convertStoppedMachineControl(f.workspace, f.lifetime, { convertPredecessor: true });
     try {
       assertBackedCurrentRegistry(f, converted, prior.duo.map(row => row.profileId));
       assert.deepEqual(readFileSync(f.databasePath), database);
@@ -260,7 +260,7 @@ for (const boundary of ["registry", "control", "marker"] as const) it(`retains t
   assertCanonicalCredentialConversion(f, recovered.receiptId, cold);
   for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
   cold.release();
-  cold = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, coldLifetime, { convertPredecessor: true });
+  cold = await RuntimeAdmission.issue.convertStoppedMachineControl(f.workspace, coldLifetime, { convertPredecessor: true });
   try {
     assertBackedCurrentRegistry(f, cold, [f.profileId]);
     const current = await upgradeStoppedMachineControl(cold, { plan: false, hostFacts }, { clock: systemClock,

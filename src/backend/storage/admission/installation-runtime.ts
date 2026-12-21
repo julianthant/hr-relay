@@ -13,7 +13,7 @@ import { inspectFlatOfflineRunMaintenance as inspectFlatCustody } from "./flat-w
 import { fixedLayoutAdmits, readFixedLayoutIntent, type FixedLayoutIntent } from "../maintenance/fixed-layout.js";
 import { createAuthorityRestore } from "./installation/authority-restore-lease.js";
 import { fixedLayoutBindings as readFixedLayoutBindings, prepareFixedLayoutPublication as prepareLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
-import type { ExclusiveInstallationLease, InstallationLease, InstallationLeaseIdentity, InstallationMode } from "./installation/installation-types.js";
+import type { ExclusiveInstallationLease, InstallationLease, InstallationLeaseIdentity, InstallationMode, StoppedControlInspection } from "./installation/installation-types.js";
 import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, type FreshInitializer } from "./installation/installation-adoption.js";
 import { createStoppedProfileUpgrade } from "./installation/stopped-profile-upgrade.js";
 import { createFlatStartClean } from "./installation/flat-start-clean.js";
@@ -26,10 +26,9 @@ import { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeC
 import { bindWorkspaceRegistration } from "./workspace-registration-custody.js";
 import { openPredecessorRestore, type PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
 
-export type { ExclusiveInstallationLease, InstallationLease } from "./installation/installation-types.js";
+export type { ExclusiveInstallationLease, InstallationLease, StoppedControlInspection } from "./installation/installation-types.js";
 export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 export type { PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
-export type StoppedControlInspection = ReturnType<typeof acquireStoppedControlInspection>;
 export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
 export { consumeFixedLayoutPublication, recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
 export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
@@ -256,7 +255,7 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
     },
     acquireLease: workspace => acquireInstallation(workspace, "exclusive", lifetime, { stoppedControlForward: true, offlineOperation: restore }) });
 }
-function acquireStoppedControlInspection(workspace: string, lifetime: InstallationLifetime, options: unknown) {
+function acquireStoppedControlInspection(workspace: string, lifetime: InstallationLifetime, options: unknown): StoppedControlInspection {
   if (options !== undefined || !(lifetime instanceof RuntimeLifetimeLock)) fail("profile-control-inspection-requires-stopped-custody");
   if (resolve(workspace) !== workspace || realpathSync(workspace) !== workspace) fail("installation workspace must be canonical");
   if (!fixedLayoutAdmits(readFixedLayoutIntent(workspace)?.phase ?? "absent", true)) fail("fixed-layout-startup-recovery-required");

@@ -36,7 +36,7 @@ async function cold(pending = false) {
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     try {
       const machine = convert
-        ? await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime, { convertPredecessor: true })
+        ? await RuntimeAdmission.issue.convertStoppedMachineControl(f.workspace, lifetime, { convertPredecessor: true })
         : RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime);
       try { if (inspect) machine.machine.readStartupProfileIds(); } finally { machine.release(); }
     } finally { await lifetime.close(); }
@@ -410,7 +410,7 @@ async function erasedAbortPublication() {
   const start = async (convert = false) => {
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     try {
-      const admission = convert ? await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime, { convertPredecessor: true })
+      const admission = convert ? await RuntimeAdmission.issue.convertStoppedMachineControl(f.workspace, lifetime, { convertPredecessor: true })
         : RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, lifetime);
       admission.release();
     } finally { await lifetime.close(); }

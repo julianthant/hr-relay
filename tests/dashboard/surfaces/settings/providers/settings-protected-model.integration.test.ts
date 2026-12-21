@@ -25,7 +25,7 @@ async function unlocked(h: Awaited<ReturnType<typeof mountRecovery>>) {
   await vi.waitFor(async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); }); assert.equal(h.controller().locked, false); }, { timeout: 5000, interval: 50 });
 }
 
-async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | undefined) {
+async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | undefined, discard?: Parameters<typeof useProtectedSettings>[1]) {
   const authority = await syntheticSettingsAuthority(); cleanups.push(authority.close);
   const sent: string[] = [];
   let loseReply = true;
@@ -56,7 +56,7 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | u
     binding = originalBindingHook();
     controller = useProtectedSettings({ actorId: "local-operator", readReady: true, editable: true, document: documentWire,
       refresh: async () => authority.read(), readCurrent: async (signal?: AbortSignal) => read?.(signal) ?? authority.read(),
-      acceptReadback: value => { documentWire = value; }, onSaveProblem: problem => { problems.push(problem.title); } });
+      acceptReadback: value => { documentWire = value; }, onSaveProblem: problem => { problems.push(problem.title); } }, discard);
     return createElement("div", null, controller.save.state);
   }
   const host = document.createElement("div"); document.body.append(host);
@@ -92,6 +92,37 @@ async function mountRecovery(read?: (signal?: AbortSignal) => Promise<never> | u
     restoreReply() { loseReply = false; },
   };
 }
+
+it("blocks protected submit and autosave during discard checks, then resumes only the autosave draft", async () => {
+  const discard = { pending: false, ref: { current: false } };
+  const h = await mountRecovery(undefined, discard);
+  h.restoreReply();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await h.action(() => {
+      h.controller().update("ucpathPassword", "synthetic-explicit-password", true);
+      h.controller().update("ucpathUserId", "synthetic-operator");
+    });
+    discard.ref.current = true;
+    await h.action(() => h.controller().submit("ucpathPassword"));
+    discard.pending = true;
+    await h.render();
+    await h.action(() => { vi.advanceTimersByTime(1200); });
+    assert.equal(h.sent.length, 0);
+    discard.ref.current = false;
+    discard.pending = false;
+    await h.render();
+    await h.action(() => { vi.advanceTimersByTime(1200); });
+    assert.equal(h.sent.length, 1);
+    const [body] = h.sent;
+    assert.ok(body);
+    assert.deepEqual(ProtectedSettingsCommandRequestSchema.parse(JSON.parse(body)).payload.entries,
+      { ucpathUserId: { set: "synthetic-operator" } });
+    assert.equal(h.controller().dirtyCount, 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("retains marked-only pseudonym recovery without a render throw or a metadata replay", async () => {
   const entries = { activityPersonPseudonym: { set: "<set>" } };

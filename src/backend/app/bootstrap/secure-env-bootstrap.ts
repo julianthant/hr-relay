@@ -240,20 +240,22 @@ function writeStorageOutcome({ output, exitCode }: Readonly<{ output: string; ex
 async function upgradeControl(workspace: string, rootLifetime: () => RuntimeLifetimeLock, entrypointArgs: readonly string[]) {
   const admission = entrypointArgs.includes("--plan")
     ? RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, rootLifetime(), { inspectOnly: true })
-    : await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, rootLifetime(), { convertPredecessor: true });
+    : await RuntimeAdmission.issue.convertStoppedMachineControl(workspace, rootLifetime(), { convertPredecessor: true });
   let retainCustody = false;
-  try {
-    const { composeStorageCommand } = await import("../../transports/cli/storage-command.js");
-    writeStorageOutcome(await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, { admission }));
-  } catch (error) {
-    if (hasUnprovedSourceClosure(error)) {
-      retainCustody = true;
-      throw retainAuthoritySourceClosure([error], { admission });
+    try {
+      const { composeStorageCommand } = await import("../../transports/cli/storage-command.js");
+      const outcome = await composeStorageCommand(rebuildRuntimeIsolation, entrypointArgs.slice(1), systemClock, { admission });
+      process.stdout.write(outcome.output.endsWith("\n") ? outcome.output : `${outcome.output}\n`);
+      if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode;
+    } catch (error) {
+      if (hasUnprovedSourceClosure(error)) {
+        retainCustody = true;
+        throw retainAuthoritySourceClosure([error], { admission });
+      }
+      throw error;
+    } finally {
+      if (!retainCustody) admission.release();
     }
-    throw error;
-  } finally {
-    if (!retainCustody) admission.release();
-  }
 }
 
 function admissionMode(bootDiagnostics: boolean, entrypoint: SecureEnvironmentEntrypoint, entrypointArgs: readonly string[]) {

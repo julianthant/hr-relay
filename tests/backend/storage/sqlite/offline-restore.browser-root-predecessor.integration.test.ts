@@ -104,7 +104,7 @@ it.each(["staged", "renamed", "invalidating", "published"] as const)("cold-resum
     assert.deepEqual(JSON.parse(readFileSync(paths.marker, "utf8")), { schemaVersion: 10 });
     assert.deepEqual(withReadonlyAuthoritySnapshot(f.f.path, readRestoreWriteFences), f.fences);
     const start = async () => {
-      const machine = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.f.workspace, f.lifetime, { convertPredecessor: true });
+      const machine = await RuntimeAdmission.issue.convertStoppedMachineControl(f.f.workspace, f.lifetime, { convertPredecessor: true });
       machine.release();
     };
     await start();

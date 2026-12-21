@@ -39,12 +39,14 @@ describe("development task push", () => {
     expect(job(development, "docs")).toContain("run: npm run docs:check");
   });
 
-  it("runs the source guards once before Development starts any test or package proof", () => {
-    for (const name of ["red-on-base", "ubuntu", "smoke", "windows", "mac-package", "mac-update-pair"]) {
+  it("runs Ubuntu alongside checks and requires checks before extra proofs", () => {
+    for (const name of ["red-on-base", "smoke", "windows", "mac-package", "mac-update-pair"]) {
       const body = job(development, name);
       expect(body).toContain("needs: [changes, checks]");
       expect(body.match(/^ {4}if: (.+)$/mu)?.[1]).not.toMatch(/always\(|cancelled\(|failure\(/u);
     }
+    expect(job(development, "ubuntu")).toContain("needs: changes");
+    expect(job(development, "ubuntu")).not.toContain("needs: [changes, checks]");
     const checks = job(development, "checks");
     const paths = ["exception-growth", "touched-file-comments", "child-process-imports", "module-interface-lock"]
       .map(name => `tests/architecture/tooling/${name}.test.ts`);
@@ -53,6 +55,7 @@ describe("development task push", () => {
     expect(checks).toContain("SOURCE_GUARDS: &source-guards >-");
     expect(checks).toContain('npm run test:architecture -- "${guards[@]}" --reporter=verbose --maxWorkers=3');
     const ubuntu = job(development, "ubuntu", false);
+    expect(ubuntu.match(/^ {4}if: (.+)$/mu)?.[1]).not.toMatch(/always\(|cancelled\(|failure\(/u);
     expect(ubuntu).toContain("SOURCE_GUARDS: *source-guards");
     const runner = readFileSync("scripts/test/ci-run.sh", "utf8");
     expect(runner).toContain('read -ra checked <<< "$SOURCE_GUARDS"');
@@ -78,7 +81,21 @@ describe("development task push", () => {
     expect(header).toContain("cancel-in-progress: true");
   });
 
-  it.each([{ landing: false, offset: 3, cap: 1 }, { landing: true, offset: 4, cap: 6 }])(
+  it.each([{ pastCap: [], excluded: [] }, { pastCap: [], excluded: ["tests/native.integration.test.ts"] },
+    { pastCap: ["tests/native.integration.test.ts"], excluded: ["tests/native.integration.test.ts"] },
+    { pastCap: ["tests/scheduled.integration.test.ts"], excluded: [] }])(
+    "rejects underfilled selection with invalid cap omissions $pastCap and exclusions $excluded", ({ pastCap, excluded }) => {
+      const script = development.match(/id: affected\n[\s\S]*?\| node -e '([^']+)'/u)?.[1];
+      assert.ok(script);
+      const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", input: JSON.stringify({
+        core: true, shardCount: 2, shards: [["tests/scheduled.integration.test.ts"]], underfilled: true,
+        pastCap, excluded,
+      }) });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Invalid omitted shard evidence.");
+    });
+
+  it.each([{ landing: false, offset: 8, cap: 2 }, { landing: true, offset: 4, cap: 6 }])(
     "selects affected shards for landing=$landing and rejects pull requests", ({ landing, offset, cap }) => {
       expect(selectUsingAdapter("fast", "push", { head: taskBranch }, filters)).toEqual(planFor("fast"));
       expect(selectUsingAdapter("fast", "push", { head: "fix/ci" }, filters)).toMatchObject({ redOnBase: false });
@@ -123,7 +140,7 @@ describe("development task push", () => {
       done
     `], { encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim().split("\n")).toEqual(["1", "6", "1", "6"]);
+    expect(result.stdout.trim().split("\n")).toEqual(["2", "6", "2", "6"]);
   });
 
   it("runs affected shards by their file lists and other shards through ci-run", () => {
@@ -147,7 +164,9 @@ describe("development task push", () => {
       return !condition || expression(condition, needs, { event_name: "push", ref_name: "docs/guide" }, "fast");
     });
     expect(started).toEqual(["changes", "docs", "checks", ...(!markdown ? ["ubuntu"] : []), "development"]);
-    expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : ["unit", "unit", "architecture"]);
+    expect(plan.ubuntu.include.map(row => row.suite)).toEqual(markdown ? [] : [
+      "unit", "unit", "unit", "unit", "unit", "architecture", "architecture", "architecture",
+    ]);
   });
 
   it("rejects failed, cancelled, skipped and missing proofs in development", () => {

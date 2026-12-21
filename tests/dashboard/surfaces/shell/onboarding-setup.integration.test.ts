@@ -92,10 +92,10 @@ it.each(["owned", "moved", "stale", "passive"])("settles Reopen with %s focus ow
     const portal = f.button("Open Duo");
     assert.ok(portal);
     assert.equal(portal.disabled, false);
-    assert.equal(f.button("Reopen"), undefined);
+    assert.equal(f.button("Reopen") === undefined, true);
     assert.equal(requests, ownership === "passive" ? 0 : 1);
     assert.equal(document.activeElement === portal, ownership === "owned");
-    if (ownership === "moved") assert.equal(document.activeElement, cancel);
+    if (ownership === "moved") assert.equal(document.activeElement === cancel, true);
   } finally {
     late.resolve(opened);
     await f.close();

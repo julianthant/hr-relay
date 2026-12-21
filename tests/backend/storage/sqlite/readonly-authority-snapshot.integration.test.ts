@@ -232,7 +232,7 @@ it("reads a closed incomplete profile inventory without changing source database
   assert.deepEqual(JSON.parse(fs.readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
   f.assertStoreWitnessAbsent();
   const databaseDigest = digest(f.databasePath);
-  const machine = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime, { convertPredecessor: true });
+  const machine = await RuntimeAdmission.issue.convertStoppedMachineControl(f.workspace, f.lifetime, { convertPredecessor: true });
   using _machine = { [Symbol.dispose]() { machine.release(); } };
   assert.deepEqual(JSON.parse(fs.readFileSync(f.markerPath, "utf8")), { schemaVersion: 11 });
   const backupRoot = join(f.profileRoot, "backups", "authority");

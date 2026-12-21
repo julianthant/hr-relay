@@ -18,7 +18,7 @@ concurrency:
 jobs:
   changes:
     name: plan
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     outputs:
       development: ${{ steps.merge.outputs.development }}
       plan: ${{ steps.select.outputs.plan }}
@@ -83,6 +83,18 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
+            let archive;
+            try {
+              archive = (await github.rest.actions.listArtifactsForRepo({
+                ...context.repo, name: 'ci-timings', per_page: 1,
+              }))?.data;
+            } catch {
+              core.info('Could not check the timing archive; searching successful workflow runs.');
+            }
+            if (archive?.total_count === 0 && Array.isArray(archive.artifacts) && archive.artifacts.length === 0) {
+              core.info('The timing archive is empty; using committed file timings.');
+              return;
+            }
             const { execFileSync } = require('node:child_process');
             const policy = (command, payload) => JSON.parse(execFileSync('node', [
               '--import', 'tsx', 'scripts/test/ci-plan.ts', command, JSON.stringify(payload),
@@ -136,7 +148,7 @@ jobs:
           base=$(git merge-base origin/development HEAD)
           parents=$(git show -s --format=%P "$GITHUB_SHA")
           read -r first second rest <<< "$parents"
-          cap=1
+          cap=2
           if [[ -n "$second" ]]; then
             if git merge-base --is-ancestor "$second" origin/development; then
               cap=6
@@ -150,6 +162,12 @@ jobs:
             const { readFileSync, appendFileSync } = require("node:fs");
             const { pastCap, excluded, ...scheduled } = JSON.parse(readFileSync(0, "utf8"));
             const { core, shards, shardCount } = scheduled;
+            if (scheduled.underfilled && (!Array.isArray(pastCap) || pastCap.length < shardCount - shards.length
+              || pastCap.length === 0 || new Set(pastCap).size !== pastCap.length
+              || pastCap.some(file => typeof file !== "string" || !file.startsWith("tests/")
+                || !file.endsWith(".integration.test.ts") || excluded.includes(file) || shards.flat().includes(file)))) {
+              throw new Error("Invalid omitted shard evidence.");
+            }
             console.log(`core=${core} shards=${shards.length}/${shardCount}`);
             shards.forEach((s, i) => console.log(`shard ${i + 1}: ${s.join(" ")}`));
             const hasOmissions = pastCap.length > 0 || excluded.length > 0;
@@ -163,7 +181,7 @@ jobs:
             const summary = lines.join("\n") + "\n";
             appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
             console.log(summary);
-            appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(scheduled)}\n`);
+            appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify({ ...scheduled, pastCapCount: pastCap.length })}\n`);
           '
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter
@@ -288,7 +306,7 @@ jobs:
         run: node --import tsx scripts/test/red-on-base.ts --prove "$GITHUB_STEP_SUMMARY"
 
   ubuntu:
-    needs: [changes, checks]
+    needs: changes
     name: ubuntu ${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }}
     if: ${{ fromJSON(needs.changes.outputs.plan).ubuntu.include[0] != null }}
     runs-on: ubuntu-latest
@@ -470,7 +488,7 @@ jobs:
     name: development
     needs: [changes, checks, docs, red-on-base, ubuntu, smoke, mac-package, mac-update-pair, windows]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:

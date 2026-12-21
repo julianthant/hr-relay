@@ -77,7 +77,7 @@ const FACETS = {
 };
 const STATICS = [
   "acquireDashboard", "acquireInitial", "acquireMachine",
-  "acquireStoppedMachineControlMaintenance", "acquireWorker", "forFixedLayoutProfile",
+  "acquireStoppedMachineControlMaintenance", "acquireWorker", "convertStoppedMachineControl", "forFixedLayoutProfile",
   "forReadLane", "forStoppedControlInventory", "fromInstallationLease",
   "syntheticFixture", "syntheticRoots",
 ];

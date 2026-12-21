@@ -54,7 +54,11 @@ the profile launcher bind; any other build goes to a private folder outside `dis
 only then imports and runs that generation's launcher on it. A generation is written in a staging folder, renamed to its name and never
 changed again; replacing the `current` pointer file is the one switch. A running Relay starts every process from its own generation. A start
 that loses the bind waits on the bind for the generation the owner names, reopens the owner from it, and never launches. A release-controller start requires its own bind. `relay-start.ts` checks the pinned checkout across the build and generation load and owns the IPC proof through smoke acknowledgement. The production backend runs with plain Node and development runs the TypeScript source through tsx. The checkout launcher and the release listener check use
-`backendBundle` in `scripts/dev/relay-start.ts` to locate the backend entry in that generation. The backend resolves its child process and thread entries through `backend-entry.ts`.
+`backendBundle` in `scripts/dev/relay-start.ts` to locate the backend entry in that generation.
+`relay-start.ts` owns the single bound-build fork. The release uses it for the verified target checkout
+under its stopped launcher bind. The launcher also owns `assertGitEnvironment`, which pinned release launches and
+`scripts/release/tooling-tree.ts` use to refuse inherited `GIT_` keys before Git verification.
+The backend resolves its child process and thread entries through `backend-entry.ts`.
 Briefs, receipts, and task evidence live in the main checkout's gitignored `.work/` folder. The [Conventions](../../AGENTS.md#pr-instructions) own worktree naming and lifecycle.
 
 `scripts/release/production.ts` calls `src/backend/storage/admission/release-control.ts` after

@@ -1,4 +1,4 @@
-import { execFileSync, fork } from "node:child_process";
+import { execFileSync, fork, type ChildProcess } from "node:child_process";
 import type { EventEmitter } from "node:events";
 import { readFileSync, realpathSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
@@ -53,14 +53,15 @@ export const GENERATION = /^[a-f0-9]{64}$/u;
 export function backendBundle(checkout: string, outdir = join(checkout, "dist", "backend")) {
   return { outdir, entry: (generation: string) => join(outdir, generation, "relay-backend.js") };
 }
-
 export function publishedGeneration(outdir: string): string | undefined {
   try { const id = readFileSync(join(outdir, "current"), "utf8").split("\n")[0] ?? ""; return GENERATION.test(id) ? join(outdir, id) : undefined; }
   catch { return undefined; }
 }
-
+export function forkBoundBuild(root: string): ChildProcess {
+  return fork(join(root, "scripts", "build", "backend.ts"), ["bound"], { cwd: root, execArgv: ["--import", "tsx"], stdio: ["ignore", "inherit", "inherit", "ipc"] });
+}
 function compile(lock: Server, lockPort: number, outdir: string, write: (message: string) => void): Promise<string> {
-  const child = fork(join(ROOT, "scripts", "build", "backend.ts"), ["bound"], { cwd: ROOT, execArgv: ["--import", "tsx"], stdio: ["ignore", "inherit", "inherit", "ipc"] });
+  const child = forkBoundBuild(ROOT);
   let built: string | undefined;
   child.on("message", message => {
     if (typeof message === "object" && message !== null && "type" in message && message.type === "relay-built" && "generation" in message
@@ -110,7 +111,6 @@ function startOptions(options: RelayStartOptions, release?: { pin: ReleasePin; c
 export async function startRelayFromCheckout(args: readonly string[], options: RelayStartOptions = {}): Promise<number> {
   return await startRelay(args, startOptions(options));
 }
-
 async function startRelay(args: readonly string[], start: ReturnType<typeof startOptions>): Promise<number> {
   const { outdir, lockPort, writeError, launcher, launcherOptions } = start;
   if (args.length > 1 || args[0] !== undefined && !["start", "serve", "stop"].includes(args[0])) { writeError("Relay accepts no argument, start, serve or stop."); return 1; }
@@ -134,15 +134,15 @@ async function startRelay(args: readonly string[], start: ReturnType<typeof star
     await sleep(100);
   }
 }
-
+export function assertGitEnvironment(message: string): void {
+  if (Object.keys(process.env).some(key => key.startsWith("GIT_"))) throw new Error(message);
+}
 function requireProductionRelease(pin?: ReleasePin): void {
   const controls = pin === undefined ? [] : ["--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"];
   const git = (...args: string[]) => execFileSync("git", [...controls, ...args], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   let head = "unknown";
   try {
-    if (pin !== undefined && Object.keys(process.env).some(key => key.startsWith("GIT_"))) {
-      throw new Error("Remove Git environment overrides before starting the approved release.");
-    }
+    if (pin !== undefined) assertGitEnvironment("Remove Git environment overrides before starting the approved release.");
     head = git("rev-parse", "--verify", "HEAD");
     const expected = join(realpathSync(homedir()), "Projects", "hr-relay-production");
     if (ROOT !== expected || realpathSync(git("rev-parse", "--show-toplevel")) !== ROOT) {

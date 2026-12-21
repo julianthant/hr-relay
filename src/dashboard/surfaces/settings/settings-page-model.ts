@@ -51,13 +51,14 @@ type PendingExit = {
   checking: boolean;
 };
 
-function cancelExit(latest: RefObject<PendingExit | undefined>): void {
+function cancelExit(latest: RefObject<PendingExit | undefined>, setDiscardChecking: Editor["setDiscardChecking"]): void {
   const cancelled = latest.current;
   latest.current = undefined;
+  if (cancelled?.checking) setDiscardChecking(false);
   cancelled?.cancel?.();
 }
 
-function confirmExit(latest: RefObject<PendingExit | undefined>, closeConfirmation: () => void, keepEditing: () => void, discard: () => void): void {
+function confirmExit(latest: RefObject<PendingExit | undefined>, closeConfirmation: () => void, keepEditing: () => void, editor: Editor): void {
   const confirmed = latest.current;
   if (confirmed === undefined) throw new Error("Settings discard was confirmed without a pending exit");
   if (confirmed.checking) return;
@@ -67,12 +68,14 @@ function confirmExit(latest: RefObject<PendingExit | undefined>, closeConfirmati
     return;
   }
   if (prepare === undefined) {
-    discard();
+    editor.discard();
+    editor.protectedEditor.discard();
     closeConfirmation();
     proceed();
     return;
   }
   confirmed.checking = true;
+  editor.setDiscardChecking(true);
   const stillPending = () => latest.current === confirmed;
   void prepare(stillPending).then(navigate => {
     if (!stillPending()) return;
@@ -85,6 +88,7 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
   const [pendingExit, setPendingExit] = useState<PendingExit>();
   const latestExit = useRef<typeof pendingExit>(undefined);
   const exitFocusTarget = useRef<{ element: HTMLElement; fallback: HTMLElement | null } | null>(null);
+  const { setDiscardChecking } = editor;
   const totalDirty = editor.dirtyCount + editor.protectedEditor.dirtyCount;
   const hasDirtyDraft = totalDirty > 0;
   const dirtyNow = useRef(hasDirtyDraft);
@@ -92,7 +96,7 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
   useBeforeUnload(hasDirtyDraft);
   const requestExit = useCallback<SettingsExitGuard>((proceed, cancel, current, prepare) => {
     const replacing = latestExit.current !== undefined;
-    cancelExit(latestExit);
+    cancelExit(latestExit, setDiscardChecking);
     const next = dirtyNow.current ? { proceed, cancel, current, prepare, checking: false } : undefined;
     if (next === undefined || !replacing) {
       const element = document.activeElement;
@@ -104,29 +108,27 @@ export function useExitGuard(editor: Editor, onClose: () => void, onExitGuardCha
     if (next !== undefined) return;
     if (prepare === undefined) proceed();
     else void prepare(() => true).then(navigate => { if (current?.() !== false) navigate?.(); });
-  }, []);
+  }, [setDiscardChecking]);
   useExitShortcut(onClose, pendingExit !== undefined, requestExit);
   useEffect(() => {
     onExitGuardChange?.(requestExit);
     return () => {
-      cancelExit(latestExit);
+      cancelExit(latestExit, setDiscardChecking);
       onExitGuardChange?.(undefined);
     };
-  }, [onExitGuardChange, requestExit]);
+  }, [onExitGuardChange, requestExit, setDiscardChecking]);
   const keepEditing = (): void => {
     setPendingExit(undefined);
-    cancelExit(latestExit);
+    cancelExit(latestExit, setDiscardChecking);
   };
   const closeConfirmation = (): void => {
     exitFocusTarget.current = null;
+    if (latestExit.current?.checking) setDiscardChecking(false);
     latestExit.current = undefined;
     setPendingExit(undefined);
   };
   return { pendingExit, keepEditing, exitFocusTarget, totalDirty, requestExit,
-    discardAndExit: () => confirmExit(latestExit, closeConfirmation, keepEditing, () => {
-      editor.discard();
-      editor.protectedEditor.discard();
-    }) };
+    discardAndExit: () => confirmExit(latestExit, closeConfirmation, keepEditing, editor) };
 }
 
 type Arrival = Readonly<{

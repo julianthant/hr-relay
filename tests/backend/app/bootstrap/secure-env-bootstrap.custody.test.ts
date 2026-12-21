@@ -96,12 +96,14 @@ it.each([
   const f = await fixture(), failure = new Error("fixture stopped admission");
   const workspace = "/synthetic-workspace";
   vi.spyOn(isolation, "applicationDataWorkspace").mockReturnValue(workspace);
-  const acquire = vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance").mockRejectedValue(failure);
+  const acquire = vi.spyOn(RuntimeAdmission.issue, "convertStoppedMachineControl").mockRejectedValue(failure);
+  const inspect = vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance");
   try {
     await assert.rejects(runSecureEnvironmentBootstrap(["cli", "storage", "upgrade", ...flags], {
       acquireLifetimeLock: async () => f.lock, acquireAdmission: () => { throw new Error("unexpected ordinary admission"); },
     }), error => error === failure);
     assert.deepEqual(acquire.mock.calls, [[workspace, f.lock, { convertPredecessor: true }]]);
+    assert.equal(inspect.mock.calls.length, 0);
   } finally { await f.close(); }
 });
 
@@ -113,6 +115,7 @@ it.each([
 ])("rejects machine-control options $flags before custody or layout preparation", async ({ flags, reason }) => {
   const acquireLifetimeLock = vi.fn<() => Promise<RuntimeLifetimeLock>>().mockRejectedValue(new Error("unexpected lifetime"));
   const acquire = vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance");
+  const convert = vi.spyOn(RuntimeAdmission.issue, "convertStoppedMachineControl");
   const prepareLayout = vi.spyOn(startup, "prepareLayout");
   const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   await runSecureEnvironmentBootstrap(["cli", "storage", "upgrade", "--machine-control", ...flags], { acquireLifetimeLock });
@@ -120,6 +123,7 @@ it.each([
   assert.ok(String(output.mock.calls[0]?.[0]).includes(`unsupported storage upgrade argument: ${reason}`));
   assert.equal(acquireLifetimeLock.mock.calls.length, 0);
   assert.equal(acquire.mock.calls.length, 0);
+  assert.equal(convert.mock.calls.length, 0);
   assert.equal(prepareLayout.mock.calls.length, 0);
 });
 
@@ -143,6 +147,7 @@ it.each([10, 11])("inspects a cold empty marker %i installation without publishi
       vi.mocked(composeStorageCommand).mockImplementation(compose);
       vi.spyOn(isolation, "applicationDataWorkspace").mockReturnValue(workspace);
       const acquire = vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance");
+      const convert = vi.spyOn(RuntimeAdmission.issue, "convertStoppedMachineControl");
       const prepareLayout = vi.spyOn(startup, "prepareLayout").mockRejectedValue(new Error("unexpected layout preparation"));
       const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
       const before = storageTree(workspace), members = readdirSync(workspace, { recursive: true }).sort();
@@ -159,6 +164,7 @@ it.each([10, 11])("inspects a cold empty marker %i installation without publishi
       assert.deepEqual(readdirSync(workspace, { recursive: true }).sort(), members);
       assert.equal(prepareLayout.mock.calls.length, 0);
       assert.deepEqual(acquire.mock.calls, [[workspace, cold.lock, { inspectOnly: true }]]);
+      assert.equal(convert.mock.calls.length, 0);
       assert.equal(cold.closes(), 1);
     } finally { await cold.close(); }
   } finally {
@@ -172,7 +178,7 @@ for (const phase of ["ordinary", "maintenance"] as const) {
     it(`${phase} bootstrap ${uncertain ? "retains" : "releases"} admission and listener for ${uncertain ? "nested closure uncertainty" : "ordinary refusal"}`, async () => {
       const f = await fixture(), failure = uncertain ? lockReleaseFailure() : new Error("fixture body refused");
       if (phase === "maintenance") {
-        vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance").mockResolvedValue(f.admission);
+        vi.spyOn(RuntimeAdmission.issue, "convertStoppedMachineControl").mockResolvedValue(f.admission);
         vi.mocked(composeStorageCommand).mockRejectedValue(failure);
       }
       try {

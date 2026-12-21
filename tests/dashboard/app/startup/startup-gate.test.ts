@@ -46,7 +46,7 @@ it.each(["deadline", "unmount"])("cancels a pending startup read on %s", async o
       await vi.advanceTimersByTimeAsync(2_000);
     });
     assert.deepEqual(app.paths, ["/api/v1/profile/state"]);
-    assert.equal(app.host.querySelector(".dashboard-shell"), null);
+    assert.equal(app.host.querySelector(".dashboard-shell") === null, true);
     if (!stopped) assert.match(app.host.querySelector('[role="alert"]')?.textContent ?? "", /couldn’t read the workspace status/u);
   } finally {
     if (!stopped) await app.stop();
@@ -104,7 +104,7 @@ it.each([
     const cause = alerts[0]?.querySelector("[data-start-failure-cause]");
     assert.equal(cause?.textContent, expected);
     const reload = app.host.querySelector("button");
-    if (code === "PROFILE_RUNTIME_START_FAILED" || code === "PROFILE_ACCOUNT_DELETION_REFUSED") assert.equal(reload, null);
+    if (code === "PROFILE_RUNTIME_START_FAILED" || code === "PROFILE_ACCOUNT_DELETION_REFUSED") assert.equal(reload === null, true);
     else {
       assert.equal(reload?.textContent, "Reload");
       assert.equal(reload?.getAttribute("aria-describedby"), cause?.id);
@@ -123,7 +123,7 @@ it("shows the existing failure state, not an endless loader, when the session re
     const reload = app.host.querySelector("button");
     assert.equal(reload?.textContent, "Reload");
     assert.equal(reload?.getAttribute("aria-describedby"), cause?.id);
-    assert.equal(app.host.querySelector(".dashboard-shell"), null);
+    assert.equal(app.host.querySelector(".dashboard-shell") === null, true);
     assert.equal(app.signInFrames(), 0);
   } finally { await app.stop(); }
 });

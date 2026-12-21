@@ -225,7 +225,7 @@ it.each([
     } else {
       assert.equal(begins(), 0);
     }
-    assert.equal(app.host.querySelector(".hub-duo-setup"), null);
+    assert.equal(app.host.querySelector(".hub-duo-setup") === null, true);
     assert.match(document.body.textContent ?? "", /Discard changes\?/u);
     assert.match(document.body.textContent ?? "", /1 unsaved change will be lost/u);
     await act(async () => accountButton(discard ? "Discard changes" : "Keep editing").click());
@@ -236,7 +236,7 @@ it.each([
     if (discard) {
       assert.ok(app.host.querySelector(".hub-duo-setup"));
     } else {
-      assert.equal(app.host.querySelector(".hub-duo-setup"), null);
+      assert.equal(app.host.querySelector(".hub-duo-setup") === null, true);
       assert.ok(app.host.querySelector(".settings-takeover"));
       if (!first) await act(async () => accountButton("Edit UCSD username").click());
       assert.equal(document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]')?.value, "synthetic-draft");

@@ -33,8 +33,10 @@ function findUnavailableProfile(plan: PredecessorRestoreClaim["plan"]) {
       return false;
     }
     catch (error) {
-      if (!(error instanceof AggregateError) && isSqliteDamage(error)) return true;
-      throw error;
+      if (error instanceof AggregateError) throw error;
+      const damaged = isSqliteDamage(error);
+      if (!damaged) throw error;
+      return damaged;
     }
   })[0];
 }

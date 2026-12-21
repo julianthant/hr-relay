@@ -5,7 +5,7 @@ import type { StoppedBackupClosure } from "../../maintenance/profile-inventory.j
 import type { AuthorityDatabase } from "../../sqlite/authority-database.js";
 import type { StartupLogoutConversion } from "../../sqlite/authority-upgrades.js";
 import type { RuntimeAdmission, StartupRegistrationProof } from "../admission.js";
-import type { RuntimeLocator } from "../installation.js";
+import type { RuntimeLocator, StoppedProfileControlUpgradeAdmission } from "../installation.js";
 import type { ProfilePublicationRead } from "./machine-registry.js";
 import type { CanonicalCredentialPublicationSourceSchema, CanonicalCredentialRestoreSnapshotSchema } from "../../configuration/canonical-credential-store.js";
 import type { PrivateFileLock } from "../../configuration/credential-safe-file.js";
@@ -75,3 +75,9 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   readInstallationContext(): Readonly<{ workspace: string; locator: RuntimeLocator }>;
   release(): void }>;
 export type ExclusiveInstallationLease = InstallationLease & AuthorityRestoreMethods;
+
+export type StoppedControlInspection = Pick<InstallationLease, "assertHeld" | "release" | "retainSourceClosure" | "readInstallationContext" | "assertFixedProcessLockRoot"> & Readonly<{
+  locator: RuntimeLocator;
+  operation: OfflineMaintenanceOperation;
+  beginUpgrade(held: OfflineMaintenanceOperation): StoppedProfileControlUpgradeAdmission;
+}>;

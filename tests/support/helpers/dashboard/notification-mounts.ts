@@ -28,11 +28,12 @@ export function rowAction(title: string, label: string): HTMLButtonElement {
 
 type Intercept = (path: string, respond: () => Promise<Response>, init?: RequestInit) => Promise<Response>;
 
-async function editSettings() {
+async function editSettings(beforeEdit?: () => void) {
   await loadLazyPages();
   const input = document.querySelector<HTMLInputElement>('[data-settings-path="annualDates.FY2027.jobEndDate"] input[type="date"]');
   assert(input);
   const value = input.value === "2027-06-29" ? "2027-06-28" : "2027-06-29";
+  beforeEdit?.();
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -89,7 +90,7 @@ function inboxClient(requested: RequestTarget, missing: boolean, mixed: boolean,
   return { client, reads, refreshInbox, refuseInboxStatus };
 }
 
-export function notificationMounts(createHost: () => { host: HTMLElement; root: Root }) {
+export function notificationMounts(createHost: () => { host: HTMLElement; root: Root }, beforeSettingsEdit?: () => void) {
   const requested: RequestTarget = {};
   async function mountInbox(missing: boolean, mixed: boolean, view?: Readonly<Record<string, string>> | "settings", intercept?: Intercept) {
     const sources: WorkflowSourcePolicy = PRODUCT_WORKFLOW_COMPOSITION.sources;
@@ -102,7 +103,7 @@ export function notificationMounts(createHost: () => { host: HTMLElement; root: 
     }
     const { host, root } = createHost();
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: () => workflowComposition(sources) }) })));
-    const draft = view === "settings" ? await editSettings() : undefined;
+    const draft = view === "settings" ? await editSettings(beforeSettingsEdit) : undefined;
     const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]');
     assert(bell);
     await act(async () => bell.click());

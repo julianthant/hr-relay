@@ -86,7 +86,7 @@ function usePencilSave() {
   return [open, open ? undefined : pencilSave, setPencilSave, setExplicitSave] as const;
 }
 
-export function useProtectedSettings(input: ProtectedInput) {
+export function useProtectedSettings(input: ProtectedInput, { pending: discardPending, ref: discardRef }: Readonly<{ pending?: boolean; ref?: RefObject<boolean> }> = {}) {
   const binding = useDashboardCommandBinding();
   const scope = binding?.scope;
   const live = useRef(true);
@@ -107,7 +107,7 @@ export function useProtectedSettings(input: ProtectedInput) {
   const [publish, settleUnknown, release] = createProtectedSaver(binding, input, [live, pending, readingBack], [setSave, clearDraft, markFailed]);
   const submit = (name?: ProtectedSettingsName): void => {
     const selected = selectedDraft(draft, name);
-    if (!validDraft(selected, errors) || busy.current || pending.current !== undefined || available?.state !== "available") return;
+    if (discardRef?.current || !validDraft(selected, errors) || busy.current || pending.current !== undefined || available?.state !== "available") return;
     if (name !== undefined) setPencilSave(input.readReady ? undefined : name);
     if (!input.readReady) return;
     if (binding === undefined) { setSave(commandSaveState(undefined)); return; }
@@ -120,11 +120,11 @@ export function useProtectedSettings(input: ProtectedInput) {
   };
   const autosave = useEffectEvent(() => { if (!explicitSave) submit(deferredField); });
   useEffect(() => {
-    if (!input.readReady || explicitSave || available?.state !== "available" || save.state !== "idle" || !validDraft(selectedDraft(draft, deferredField), errors)
+    if (discardPending || !input.readReady || explicitSave || available?.state !== "available" || save.state !== "idle" || !validDraft(selectedDraft(draft, deferredField), errors)
       || failedNames.some(name => deferredField === undefined ? Object.hasOwn(draft, name) : name === deferredField)) return;
     const timer = window.setTimeout(() => autosave(), 1200);
     return () => window.clearTimeout(timer);
-  }, [available, deferredField, draft, errors, explicitSave, failedNames, input.readReady, save.state]);
+  }, [available, deferredField, discardPending, draft, errors, explicitSave, failedNames, input.readReady, save.state]);
   const adopted = useEffectEvent(() => {
     if (!busy.current || attemptScope.current !== scope) adoptRetained(binding, retained, settleUnknown, (commandId, confirmed, names) => {
       if (!live.current || pending.current !== commandId) return;

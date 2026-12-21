@@ -1,19 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { assertGitEnvironment } from "../dev/relay-start.js";
+
+const GIT_ENVIRONMENT_ERROR = "Release tooling requires an unambiguous Git environment. Remove Git environment overrides first.";
 
 function runGit(args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 }
 
-function assertGitEnvironment(): void {
-  if (Object.keys(process.env).some(key => key.startsWith("GIT_"))) {
-    throw new Error("Release tooling requires an unambiguous Git environment. Remove Git environment overrides first.");
-  }
-}
-
 export function gitInCheckout(checkout: string, args: string[], run = runGit): string {
-  assertGitEnvironment();
+  assertGitEnvironment(GIT_ENVIRONMENT_ERROR);
   return run([
     "--no-replace-objects", "--no-optional-locks", "-C", checkout,
     "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", ...args,
@@ -21,7 +18,7 @@ export function gitInCheckout(checkout: string, args: string[], run = runGit): s
 }
 
 export function cleanCheckoutTree(checkout: string, role: "release tooling" | "production", run = runGit): string {
-  assertGitEnvironment();
+  assertGitEnvironment(GIT_ENVIRONMENT_ERROR);
   let tree: string;
   let status: string;
   let index: string;
