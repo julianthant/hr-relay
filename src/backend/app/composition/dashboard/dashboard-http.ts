@@ -6,6 +6,7 @@ import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-clo
 import { CHATGPT_OCR_MODEL, createChatGptOcrPageTest } from "../../../processing/providers/chatgpt-ocr-adapter.js";
 import { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
 import { createResumeCommandResultQuery } from "../../../runs/queries/resume-command-result.js";
+import { createRetryCommandResultQuery } from "../../../runs/queries/retry-command-result.js";
 import { createIntakeCommandResultQuery } from "../../../runs/queries/intake-command-result.js";
 import { createPreflightReportService } from "../../../runtime/preflight/report-service.js";
 import { startDashboardHttpServer, type DashboardHttpServer } from "../../../transports/http/http-server.js";
@@ -50,6 +51,13 @@ function accountRoutes(ctx: Http) {
   return routes;
 }
 
+function retryCommandResult(ctx: Http): NonNullable<DashboardAppDeps["retryCommandResult"]> {
+  return {
+    hasCurrentSessionCredential: request => ctx.input.applicationTransport?.hasCurrentSessionCredential(request) === true,
+    read: createRetryCommandResultQuery(ctx.database, ctx.lifecycle, ctx.readableDescriptors),
+  };
+}
+
 export function dashboardApp(ctx: Http) {
   const { shell, projection, runDetailDeps, dataQueries, trustReads, commands, composedAssistant, database, samples, protectedSettingsAuthority, assertCurrent, startPlans, applicationLifecycle, intake, ocrSources, descriptors, workbookLibrary, workbookReadPosition, settingsBoundary, context, admission, repoRoot, stateRoot, backupDirectory, clock, backupServiceState, runHistory, confirmedHistoryCommand, explorerBoundary, activity, activityPopulation } = ctx;
   const app = createDashboardApp({
@@ -85,6 +93,7 @@ export function dashboardApp(ctx: Http) {
     intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
     resumeCommandResult: createResumeCommandResultQuery(database),
+    retryCommandResult: retryCommandResult(ctx),
     workbooks: { library: workbookLibrary, workflows: shell.bootstrap.modules.map(module => module.descriptor),
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => {
         assertCurrent(); const response = serve(workbookReadPosition()); assertCurrent(); return response; }),
@@ -94,8 +103,7 @@ export function dashboardApp(ctx: Http) {
     runHistory: { clear: request => runHistory.clear(confirmedHistoryCommand(request)),
       check: request => runHistory.check(confirmedHistoryCommand(request)) },
     ...explorerBoundary,
-    activity,
-    activityPopulation,
+    activity, activityPopulation,
   });
   const assistantSurface = assistantSurfaceCoverage(app.routes);
   return { app, assistantSurface };

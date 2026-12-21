@@ -45,5 +45,6 @@ export function registerDashboardFeatures(app: DashboardApp, deps: DashboardAppD
     resolveGateArmAnswer: (answer, journaled) => resolveGateArmAnswer(deps.runDetail, answer, journaled),
     ...(deps.workerCommandResult === undefined ? {} : { workerCommandResult: deps.workerCommandResult }),
     ...(deps.resumeCommandResult === undefined ? {} : { resumeCommandResult: deps.resumeCommandResult }),
+    ...(deps.retryCommandResult === undefined ? {} : { retryCommandResult: deps.retryCommandResult }),
     ...(deps.refuseSampleCommand === undefined ? {} : { refuseSampleCommand: deps.refuseSampleCommand }) });
 }

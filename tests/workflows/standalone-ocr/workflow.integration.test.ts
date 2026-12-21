@@ -20,10 +20,11 @@ import { ocrReviewDigest } from "../../../src/models/ocr/review.js";
 import { hostConfigFacts } from "../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../src/models/config/settings.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
+import { FailureRecordSchema } from "../../../src/models/trust/failure.js";
 import { OcrPageReadingSchema } from "../../../src/models/workflows/ocr/page-accounting.js";
 import { OcrCanonicalInputSchema } from "../../../src/models/workflows/ocr/input.js";
 import { StandaloneOcrCanonicalValue, StandaloneOcrInput } from "../../../src/models/workflows/standalone-ocr/input.js";
-import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { CommandRequestSchema, RunCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import type { RunId } from "../../../src/rules/identity/ids.js";
 import { reviewCommands } from "../../support/helpers/backend/ocr-review-input.js";
 import { prepareReview, type ReviewOptions } from "../../support/helpers/backend/ocr-review-runtime.js";
@@ -58,7 +59,6 @@ async function fixture(record: boolean | readonly number[], partial = false, sav
 }
 
 type Standalone = Awaited<ReturnType<typeof fixture>>;
-
 function operatorDetail({ database, harness, clock, canonical, resolve, parent }: Standalone) {
   const reader = canonical.lifecycle, { stateRoot } = harness.authority;
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
@@ -209,7 +209,6 @@ function startWithSavedRoster({ canonical, roster, workbooks, submission, parent
   ] });
   return { run, roster, expectedVersion };
 }
-
 it("standalone-ocr/saved-roster-match — captures the selected roster and enriches the review from its matched row", async () => {
   const context = await fixture(true, false, true);
   const { canonical, database, image } = context;
@@ -237,7 +236,6 @@ it("standalone-ocr/saved-roster-match — captures the selected roster and enric
   assert.deepEqual(accounting.manifest.pages[0]?.image, image);
   assert.deepEqual(authority.ocrReviews.snapshots(child.envelope.runId), []);
 });
-
 it("standalone-ocr/roster-admission — requires the selected roster version and refuses caller-supplied release", async () => {
   const { canonical, database, roster, workbooks, input, submission, parent } = await fixture(false);
   assert.ok(roster);
@@ -257,7 +255,6 @@ it("standalone-ocr/roster-admission — requires the selected roster version and
   assert.equal(captured.workbookId, pick.libraryId);
   assert.equal(captured.workbookVersion, pick.expectedVersion);
 });
-
 it("standalone-ocr/blank-document — fails a blank document while retaining the original page reading", async () => {
   const context = await fixture(false), { canonical, database: { authority }, input, parent } = context;
   const run = canonical.start(parent.descriptor, input, { dryRun: false }), signal = new AbortController().signal;
@@ -275,7 +272,6 @@ it("standalone-ocr/blank-document — fails a blank document while retaining the
   assert.ok(refused.state === "rejected" && refused.code === "invalid-state" && /Rerun/u.test(refused.message), JSON.stringify(refused));
   assert.deepEqual(retryWork(context), original);
 });
-
 async function executeCompletedRetry({ canonical, database: { authority }, ocrCalls }: Standalone, retry: RunRecord, signal: AbortSignal) {
   const { run: finished, outcomes } = await canonical.execute(retry, signal);
   const failureCode = (id: string | undefined) => id === undefined ? undefined : authority.failures.get(id)?.code;
@@ -292,7 +288,6 @@ async function executeCompletedRetry({ canonical, database: { authority }, ocrCa
   }));
   return finished;
 }
-
 async function failedBlankSibling() {
   const context = await fixture([2], true);
   const { canonical, database: { authority }, input, parent, resolve, ocrCalls } = context;
@@ -323,16 +318,13 @@ async function failedBlankSibling() {
   assert.equal(ocrChildRetryAvailable(authority, canonical.lifecycle, failedPage, resolve), false);
   return { context, signal, failed, child, blank, failedPage, original };
 }
-
-function retryCommand({ clock }: Standalone, run: RunRecord, expectedVersion = run.version) {
-  return { commandId: randomUUID(), family: "run", type: "retry", requestedBy: "local-operator", source: "run-detail",
-    requestedAt: clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion } };
+function retryCommand({ clock }: Standalone, run: RunRecord, expectedVersion: number = run.version) {
+  return RunCommandRequestSchema.parse({ commandId: randomUUID(), family: "run", type: "retry", requestedBy: "local-operator", source: "run-detail",
+    requestedAt: clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion } });
 }
-
 function retryWork({ database: { authority }, ocrCalls }: Standalone) {
   return { runs: ["standalone-ocr", "ocr", "ocr-page"].map(workflow => authority.runs.listByWorkflow(workflow)), calls: ocrCalls() };
 }
-
 it.each(["missing", "unrelated", "stale", "unknown"] as const)("refuses public Standalone OCR Retry with a %s failure receipt", async scenario => {
   const { context: { database: { authority }, resolve }, failed, failedPage } = await failedBlankSibling();
   const failureId = failed.lifecycle.state === "terminal" ? failed.lifecycle.failureId : undefined;
@@ -342,15 +334,14 @@ it.each(["missing", "unrelated", "stale", "unknown"] as const)("refuses public S
   assert.ok(failure && pageFailure);
   const receipts = {
     missing: undefined,
-    unrelated: { ...pageFailure, failureId },
-    stale: { ...failure, occurredAt: "2000-01-01T00:00:00.000Z" },
-    unknown: { ...failure, writeState: "unknown", action: { operation: "commit" } },
-  } as const;
+    unrelated: FailureRecordSchema.parse({ ...pageFailure, failureId }),
+    stale: FailureRecordSchema.parse({ ...failure, occurredAt: "2000-01-01T00:00:00.000Z" }),
+    unknown: FailureRecordSchema.parse({ ...failure, writeState: "unknown", action: { operation: "commit" } }),
+  };
   assert.equal(standaloneOcrRetryRefusal(authority, failed, resolve), undefined);
   const repositories = { ...authority, failures: { ...authority.failures, get: () => receipts[scenario] } };
   assert.deepEqual(standaloneOcrRetryRefusal(repositories, failed, resolve), { reason: "policy-refused" });
 });
-
 it.each(["current", "superseded"] as const)("requires Rerun for completed Standalone OCR with a %s roster revision", async revision => {
   const context = await fixture(true, false, true);
   const { canonical, workbooks, database: { authority } } = context;
@@ -374,14 +365,12 @@ it.each(["current", "superseded"] as const)("requires Rerun for completed Standa
   assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
   assert.match(refused.message, /Rerun/u);
   assert.deepEqual(retryWork(context), before);
-
   const { projection } = operatorDetail(context);
   const row = projection.queueSurface(completed.envelope.runId);
   assert.ok(row);
   assert.ok(row.actions.some(action => action.kind === "navigation" && action.navigate.kind === "rerun"));
   assert.ok(row.actions.every(action => action.kind !== "command" || action.command !== "retry"));
 });
-
 function activateDifferentSettings({ database, clock }: Standalone, failed: RunRecord) {
   const { runtimeConfig } = database.authority;
   const before = runtimeConfig.get();
@@ -405,7 +394,6 @@ function activateDifferentSettings({ database, clock }: Standalone, failed: RunR
   assert.equal(before.configFingerprint, failed.envelope.configFingerprint);
   assert.notEqual(after.configFingerprint, failed.envelope.configFingerprint);
 }
-
 it.each(["before presentation", "after presentation"] as const)("refuses public Standalone OCR Retry after settings activate %s", async timing => {
   const { context, failed } = await failedBlankSibling();
   const detail = operatorDetail(context);
@@ -422,7 +410,6 @@ it.each(["before presentation", "after presentation"] as const)("refuses public 
   assert.equal(servedRetry(detail, failed), undefined);
   assert.deepEqual(retryWork(context), before);
 });
-
 it("retries the public Standalone OCR run when the successful page was blank and the failed page contains a record", async () => {
   const { context, signal, failed, child, blank, failedPage, original } = await failedBlankSibling();
   const { canonical, database: { authority }, parent, ocrCalls } = context;
@@ -461,7 +448,6 @@ it("retries the public Standalone OCR run when the successful page was blank and
   correctWithoutApproval(context, finished);
   assert.equal(ocrCalls(), 3, "Retry must read the failed page once and retain the successful blank reading");
 });
-
 it("standalone-ocr/page-recovery — retains successful pages and refreshes Records only from the current failed page replacement", async () => {
   const context = await fixture(true, true);
   const { canonical, database, input, parent, resolve, clock, ocrCalls } = context;
@@ -514,7 +500,6 @@ it("standalone-ocr/page-recovery — retains successful pages and refreshes Reco
   assert.deepEqual(read(), records);
   correctWithoutApproval(context, run);
 });
-
 it("standalone-ocr/cancel — cascades a dashboard cancellation to the private OCR child", async () => {
   const { canonical, database, input, parent, clock, ocrCalls } = await fixture(true);
   const { authority } = database;
@@ -532,7 +517,6 @@ it("standalone-ocr/cancel — cascades a dashboard cancellation to the private O
   assert.equal(ocrCalls(), 0);
   assert.deepEqual(authority.ocrReviews.snapshots(child.envelope.runId), []);
 });
-
 it("retries a cancelled Standalone OCR from its committed page reading without another provider read", async () => {
   const publicationHook: { onPublication?: (runId: string) => void } = {};
   const context = await fixture(true, false, false, event => {
@@ -546,7 +530,7 @@ it("retries a cancelled Standalone OCR from its committed page reading without a
     const page = authority.runs.get(pageId), root = authority.runs.get(run.envelope.runId);
     if (page?.lifecycle.state !== "running" || root === undefined || authority.runResults.get(pageId) !== undefined) return;
     const checkpoint = authority.runCheckpoints.listByAttempt("ocr-page", page.envelope.itemId, "read-page-reading", page.envelope.attempt)
-      .find(row => row.runId === pageId && row.claimGeneration === page.claimGeneration);
+      .find(row => row.runId === pageId && Number(row.claimGeneration) === Number(page.claimGeneration));
     if (checkpoint === undefined) return;
     const { extractionId } = OcrPageReadingSchema.parse(checkpoint.output.value);
     if (authority.ocrExtractions.get(extractionId) === undefined) return;
@@ -582,10 +566,20 @@ it("retries a cancelled Standalone OCR from its committed page reading without a
   for (const repositories of [missingCompletion, staleClaim, missingArtifact]) {
     assert.deepEqual(standaloneOcrRetryRefusal(repositories, cancelled, resolve), { reason: "policy-refused" });
   }
-  const command = canonical.kernel.execute(retryCommand(context, cancelled));
+  const { projection } = operatorDetail(context);
+  const action = () => projection.queueSurface(cancelled.envelope.runId)?.actions
+    .find(candidate => candidate.kind === "command" && candidate.command === "retry");
+  const served = action();
+  assert.ok(served?.kind === "command" && served.command === "retry");
+  assert.equal(served.expectedVersion, cancelled.version);
+  const command = canonical.kernel.execute(retryCommand(context, cancelled, served.expectedVersion));
   assert.equal(command.state, "applied", JSON.stringify(command));
   const retry = authority.runs.listByWorkflow(parent.descriptor.id).find(attempt => attempt.envelope.retryOf === run.envelope.runId);
   assert.ok(retry);
+  assert.deepEqual(retry.input, cancelled.input);
+  assert.equal(action(), undefined);
+  const active = canonical.kernel.execute(retryCommand(context, cancelled, served.expectedVersion));
+  assert.partialDeepStrictEqual(active, { state: "rejected", code: "policy-refused" });
   const completed = await executeCompletedRetry(context, retry, signal);
   const document = hostedOcrRun(authority, completed);
   assert.ok(document);
@@ -597,4 +591,10 @@ it("retries a cancelled Standalone OCR from its committed page reading without a
   assert.ok(authority.timelineEvents.page({ runId: replayed.envelope.runId, after: 0, limit: 1000 }).some(({ payload }) =>
     payload.kind === "checkpoint-replayed" && payload.checkpoint.nodeId === "read-page-reading" && payload.checkpoint.runId === pageId));
   assert.equal(ocrCalls(), 1);
+  assert.deepEqual(authority.runs.get(cancelled.envelope.runId), cancelled);
+  assert.ok(action());
+  activateDifferentSettings(context, cancelled);
+  assert.equal(action(), undefined);
+  const stale = canonical.kernel.execute(retryCommand(context, cancelled, served.expectedVersion));
+  assert.partialDeepStrictEqual(stale, { state: "rejected", code: "schema-mismatch" });
 });

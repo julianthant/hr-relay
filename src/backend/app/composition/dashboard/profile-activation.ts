@@ -17,6 +17,20 @@ const selectedPath = (request: Request): boolean => {
   return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/") && path !== "/api/v1/environment") || path.startsWith("/events") || path.startsWith("/artifacts");
 };
 
+function hasCurrentSessionCredential(ctx: ProfileContext, mounted: ActiveProfileSession, request: Request): boolean {
+  try {
+    const selected = ctx.authenticatedSelection(request);
+    if (selected.token !== mounted.token || selected.profileId !== mounted.profileId || selected.epoch !== mounted.epoch
+      || !ctx.carries(request, selected.sessionId)) return false;
+    const registry = ctx.machine.readProfileRegistry();
+    return registry.activeProfileId === mounted.profileId && registry.sessionGeneration === mounted.epoch
+      && !ctx.sessions.transitioning && ctx.sessions.selection === selected;
+  } catch (error) {
+    if (!(error instanceof ProfileSessionRefusedError)) throw error;
+  }
+  return false;
+}
+
 function guardedTransport(ctx: ProfileContext, result: ActiveProfileSession): NonNullable<DashboardComposeInput["applicationTransport"]> {
   const { sessions, machine, authenticatedSelection, assertAdmitted, debugEvents, publicFailure, demo } = ctx;
   const guarded = new Hono<{ Variables: { requestActorId: ReturnType<ReturnType<typeof createSoloRequestIdentityCheckpoint>["identify"]> } }>();
@@ -52,6 +66,7 @@ function guardedTransport(ctx: ProfileContext, result: ActiveProfileSession): No
   });
   const listener = ctx.listener();
   return { listener: { ...listener, mount: (activeApp, accepts) => { selectedApp = activeApp; return listener.mount(guarded, accepts); } }, accepts: selectedPath,
+    hasCurrentSessionCredential: request => hasCurrentSessionCredential(ctx, result, request),
     consumeAdmission: request => { if (!admitted.delete(request)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE"); } };
 }
 

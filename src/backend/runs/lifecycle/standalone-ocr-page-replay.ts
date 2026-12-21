@@ -243,7 +243,7 @@ function currentUnwrittenFailure(repositories: AuthorityRepositories, run: RunRe
   const { envelope, lifecycle, completion } = run;
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed" || lifecycle.failureId === undefined
     || completion?.kind !== "failed" || completion.failureId !== lifecycle.failureId
-    || completion.claim.claimGeneration !== run.claimGeneration) return;
+    || Number(completion.claim.claimGeneration) !== Number(run.claimGeneration)) return;
   const failure = unwrittenFailureRecord(repositories, envelope, lifecycle.failureId);
   if (failure === undefined || !hasCurrentFailedResult(repositories, envelope, completion)) return;
   const { claim } = claimFacts(repositories, run, run.claimGeneration);
