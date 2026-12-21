@@ -651,6 +651,26 @@ Spreadsheets lists the served library and workflow outputs. The list supports se
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.
 
+The sample dashboard and an unavailable environment allow library search, tag filtering, workbook reads
+and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
+an installed environment. Queued changes check access again before sending. On an installed environment,
+Import stays available while the library list loads, refreshes or fails to load. Field pickers on imports
+and opened workbooks list the fields served workflows require, so they need a current compatibility read.
+While the list loads or refreshes, or when the compatibility read fails or disagrees with the list, the
+Columns panel lists no fields; Set up column mapping and Use for all worksheets stay available. When the
+library list read itself fails, an opened workbook keeps its grid preview and worksheet picker, and its
+Columns panel is read-only with a reload notice until a new list read starts.
+Library changes, including pins, tags, renames, links, Sync, clones and removals, wait for a current list.
+If a catalog refresh fails, the last loaded entries, search and list actions stay visible beside Retry.
+A retained entry cannot authorize a change until a current list is served. A rename completion
+closes only the dialog that submitted it, and preserves any newer typed value.
+
+Opening a row moves focus to Back. Repeated Enter keydowns on Back, list rows and the failed-open Retry are consumed.
+A failed open announces the problem and offers Retry.
+Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
+When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
+focus where the operator moved it.
+
 A tag change shows at once and saves in order. If it is refused or stays unconfirmed, the served
 tags return and a toast says why. The page checks an unconfirmed library change by reading its
 result, without sending it again, and checks it again before the next change to that spreadsheet.
@@ -658,6 +678,9 @@ result, without sending it again, and checks it again before the next change to 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
 If the result is unconfirmed, choosing Add to library again retries the original request with
 the same import ID so the workbook appears only once.
+
+The SharePoint import dialog handles completion and feedback only while the submitting dialog is open.
+Dismissal ends that dialog's feedback and preserves the fields and submission state of a later dialog.
 
 CSV/XLSX parsing and export run in real workers. Import chooses the header row and kept sheets/columns,
 then optionally binds retained columns to known fields. Unbound columns and roster tracker fields keep

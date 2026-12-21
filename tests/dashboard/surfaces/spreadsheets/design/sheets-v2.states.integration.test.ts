@@ -45,10 +45,10 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
 afterEach(disposeHttpRouteHarness);
-const render = (client?: DashboardClient, access: "installed" | "sample" | "unavailable" = "installed") => act(async () => {
-  const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
-  root?.render(createElement(DashboardAccessContext.Provider, { value: access },
-    client ? createElement(DashboardClientProvider, { client, children: page }) : page));
+const render = (client?: DashboardClient, access: 'installed' | 'sample' | 'unavailable' = 'installed') => act(async () => {
+  const view = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
+  const page = createElement(DashboardAccessContext.Provider, { value: access }, view);
+  root?.render(client ? createElement(DashboardClientProvider, { client, children: page }) : page);
 });
 const click = (element: Element | null | undefined) => { assert.ok(element); return act(async () => { (element as HTMLElement).click(); }); };
 
@@ -384,4 +384,27 @@ it('offers Import inside an empty library', async () => {
 it('hides the search box in an empty library', async () => {
   wiring.catalog = []; await render();
   assert.equal(host.querySelector('input[aria-label="Search spreadsheets"]') === null, true);
+});
+
+it('returns to a nearby row when the opened spreadsheet leaves the library', async () => {
+  wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true }), make('keys', 'Keys.xlsx')];
+  await render();
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  assert.equal(document.activeElement === button('Back'), true);
+  wiring.catalog = [make('keys', 'Keys.xlsx')];
+  await render();
+  assert.equal(host.querySelector('li[aria-label="Roster.xlsx"]') === null, true);
+  assert.equal(document.activeElement === host.querySelector('li[aria-label="Keys.xlsx"]'), true);
+});
+
+it.each([{ catalogRefreshing: true }, { catalogError: 'down' }])('copies an installed mapping while the catalog reports %o', async state => {
+  wiring.adapter.snapshot = vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: [], ...state }));
+  wiring.adapter.copyMapping = vi.fn(async () => ({ state: 'confirmed' }));
+  const sheet = (id: string) => ({ id, name: id, width: 1, hidden: [], headerRow: 1, rows: [{ id: `${id}-h`, cells: [{ value: 'Email' }] }],
+    columnBindings: [{ id: `${id}-email`, sourceColumn: 0, sourceHeader: 'Email', fieldId: 'email', basis: 'manual' as const }] });
+  wiring.draft = { document: { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [sheet('a'), sheet('b')] } };
+  await render();
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  await click(button('Use for all 2 worksheets'));
+  await vi.waitFor(() => assert.deepEqual(wiring.adapter.copyMapping.mock.calls, [['roster', 'a']]));
 });

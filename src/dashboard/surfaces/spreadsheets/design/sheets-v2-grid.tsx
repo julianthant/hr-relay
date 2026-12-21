@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { SearchInput } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
@@ -42,16 +42,14 @@ function WorksheetItem({ item, current, total, onPick }: { item: { name: string;
   </button></li>;
 }
 
-function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, worksheets, copy, notice }: { fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap: (patch: Patch) => void;
+function keepPanelFocus(button: HTMLButtonElement | null) {
+  const heading = button?.closest('aside')?.querySelector<HTMLElement>('h3');
+  return () => { if (button !== null && document.activeElement === button) heading?.focus(); };
+}
+
+function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, worksheets, copy, notice }: { fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
   field?: string; onField: (key: string) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice }) {
   const [listing, setListing] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null), repairFocused = useRef(false);
-  useLayoutEffect(() => {
-    if (!notice?.repair && repairFocused.current) {
-      repairFocused.current = false;
-      heading.current?.focus();
-    }
-  }, [notice?.repair]);
   const [query, setQuery] = useState('');
   const matched = matchedCount(fields, mapping), partial = (count: number) => count < fields.length;
   const current = worksheets?.items.find(item => item.name === worksheets.current);
@@ -65,14 +63,14 @@ function ColumnsPanel({ fields, dataset, mapping, onMap, field, onField, workshe
       <ul aria-label="Worksheets" className="mt-1">{worksheets.items.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase())).map(item =>
         <WorksheetItem key={item.name} item={item} current={worksheets.current} total={fields.length} onPick={() => { worksheets.onSelect(item.name); close(); }} />)}</ul>
     </> : <>
-      <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 ref={heading} tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
+      <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
       {notice && <div className="grid gap-1 px-1.5 pb-2">
         <Grey className="ds-text-body">{notice.reason}</Grey>
-        {notice.repair && <V2Button look="plain" onClick={notice.repair} onFocus={() => { repairFocused.current = true; }}
-          onBlur={() => { repairFocused.current = false; }}>Set up column mapping</V2Button>}
+        {notice.repair && <V2Button ref={keepPanelFocus} look="plain" onClick={notice.repair}>Set up column mapping</V2Button>}
       </div>}
-      {!notice && fields.map(item => <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used} on={field === item.key} onOpen={() => onField(item.key)}
-        onChange={header => onMap({ [item.key]: header })} />)}
+      {fields.map(item => onMap && !notice ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used} on={field === item.key} onOpen={() => onField(item.key)}
+        onChange={header => onMap({ [item.key]: header })} />
+        : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key] ?? 'Not mapped'}</Grey></div>)}
       {!notice && copy && copy.count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2"><V2Button look="plain" disabled={copy.busy} onClick={copy.onCopy}>Use for all {copy.count} worksheets</V2Button></div>}
     </>}
   </aside>;
@@ -140,8 +138,10 @@ function GridTable({ grid }: { grid: GridView }) {
     </tbody>
   </table>;
 }
+
 export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy, notice }: {
-  fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice }) {
+  fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice;
+}) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => {
@@ -175,23 +175,23 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy,
     catch { toast({ tone: 'danger', title: "Couldn't copy the cells" }); }
   };
   return <section aria-label="Preview" onKeyDown={event => {
-    if (event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey) || event.key !== 'c' || !box) return;
+    if (!onMap || event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey) || event.key !== 'c' || !box) return;
     event.preventDefault();
     void copyCells();
   }}>
     <div className="ds-toolbar-row mb-2 flex items-center gap-2">
       <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, updateQuery)} className="min-w-0 flex-1" />
-      {box && <V2Button onClick={() => void copyCells()}>Copy</V2Button>}
+      {onMap && box && <V2Button onClick={() => void copyCells()}>Copy</V2Button>}
     </div>
     <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
       <div ref={wrap} {...windowed && { tabIndex: 0, role: 'region', 'aria-label': 'Worksheet cells', onScroll }}
         className={`max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? `[overflow-anchor:none] ${dsFocus}` : ''}`}>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, pick, query: q }} />
       </div>
-      <ColumnsPanel fields={fields} dataset={dataset} mapping={mapping} onMap={patch => {
+      <ColumnsPanel fields={fields} dataset={dataset} mapping={mapping} onMap={onMap && (patch => {
         clear();
         onMap(patch);
-      }} field={field} onField={setField} worksheets={worksheets} copy={copy} notice={notice} />
+      })} field={field} onField={setField} worksheets={worksheets} copy={copy} notice={notice} />
     </div>
   </section>;
 }

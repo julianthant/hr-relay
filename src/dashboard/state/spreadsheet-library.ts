@@ -1,5 +1,6 @@
 import type { DashboardClient } from '../client/index.js';
 import { DashboardClientError } from '../client/errors.js';
+import { ERROR_CATALOG, ErrorCatalogCodeSchema } from '../../models/failures/error-catalog.js';
 import type { WorkbookSummary, WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookCompatibility, WorkbookLibraryAction, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import { cellText } from '../../rules/spreadsheets/cell-text.js';
@@ -9,7 +10,8 @@ import { draftTransition, isDraftRefusal, type DraftEvent, type SpreadsheetDraft
 
 export type WorkbookLibraryQueries = Pick<DashboardClient, 'workbookList' | 'workbookOpen' | 'workbookCreate' | 'workbookSave' | 'workbookCopyMapping'
   | 'workbookCatalog' | 'workbookCompatibility' | 'workbookLibraryAction' | 'workbookLibraryActionStatus' | 'workbookTypes' | 'workbookPutType' | 'workbookClone' | 'workbookImport'>;
-type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string; error: string;
+type LibrarySnapshot = { files: readonly RegisteredSpreadsheet[]; loading: boolean; refreshing: boolean; opening?: string; openError: string;
+  openFailure?: { id: string; cause: unknown }; error: string;
   catalog: readonly WorkbookLibraryEntry[]; compatibility?: WorkbookCompatibility; types: readonly WorkbookType[]; typesError: string;
   catalogLoading: boolean; catalogRefreshing: boolean; catalogError: string; catalogReadFailed: boolean;
   pendingLibraries: readonly string[]; pendingTypes: readonly WorkbookType[] };
@@ -45,7 +47,19 @@ export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): Spread
     snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listed: false, opening: 0, catalogRequest: 0 };
 }
 
-export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+function operatorReason(error: unknown): string | undefined {
+  if (!(error instanceof DashboardClientError) || error.kind !== 'http') return undefined;
+  const code = ErrorCatalogCodeSchema.safeParse(error.code);
+  if (!code.success) return undefined;
+  return ERROR_CATALOG[code.data].text;
+}
+
+export const errorMessage = (error: unknown): string => operatorReason(error) ?? ERROR_CATALOG.INTERNAL_FAILURE.text;
+
+export function unconfirmedMessage(sentence: string, error: unknown): string {
+  const reason = operatorReason(error);
+  return reason === undefined ? sentence : `${sentence} ${reason}`;
+}
 
 export function refusedRequest(error: unknown): error is DashboardClientError {
   return error instanceof DashboardClientError && error.kind === 'http' && error.status !== undefined && error.status >= 400 && error.status < 500;
