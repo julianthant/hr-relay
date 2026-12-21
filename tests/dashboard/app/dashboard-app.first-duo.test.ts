@@ -5,7 +5,6 @@ import { it, vi } from "vitest";
 import { firstDuoIdle, firstDuoReplies } from "../../support/fixtures/dashboard/first-duo-ceremony.js";
 import { settingsStoryServer, type SettingsCredentials } from "../../support/fixtures/dashboard/settings-story-fixtures.js";
 import { active, dashboardServer, start } from "./startup/startup-harness.js";
-
 const operationId = "00000000-0000-4000-8000-000000000003";
 const ready = { state: "duo-reenrol", profileId: active.profileId, operationId, step: "ready", browser: { state: "open", generation: 1 },
   methods: { key: { state: "complete", operatorConfirmed: true, ceremonyObserved: true, portalAccepted: false, exactCredentialRequestObserved: false } } } as const;
@@ -15,7 +14,6 @@ const button = (label: string) => {
   return control;
 };
 const click = (label: string) => act(async () => button(label).click());
-
 async function mount(credentials: SettingsCredentials, outcome = "commit", at = "/?settings=account") {
   const story = settingsStoryServer({ credentials, save: outcome === "reject" ? "rejected" : "applied" });
   const fallback = dashboardServer();
@@ -42,18 +40,30 @@ async function mount(credentials: SettingsCredentials, outcome = "commit", at = 
   }, at);
   return { ...app, calls: duo.calls, story, late: duo.late, reveal };
 }
-
-it.each(["cancel", "commit"])("keeps the launch workspace mounted during first Duo %s", async outcome => {
-  const app = await mount("saved", outcome, "/?start=1&settings=account&settingsFrom=run");
+it.each(["cancel", "commit", "cancel-back"])("keeps the launch workspace mounted during first Duo %s", async outcome => {
+  const back = outcome === "cancel-back";
+  const app = await mount("saved", back ? "cancel" : outcome, "/?start=1&settings=" + (back ? "general" : "account") + "&settingsFrom=run");
   try {
+    if (back) {
+      const account = await vi.waitFor(() => {
+        const link = app.host.querySelector<HTMLAnchorElement>('nav[aria-label="Settings sections"] a[href="?settings=account"]');
+        assert.ok(link); return link;
+      });
+      await act(async () => account.click());
+    }
     await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
     const workspace = app.host.querySelector(".dashboard-shell");
     assert.ok(workspace);
     await click("Set up Duo");
     assert.ok(app.host.querySelector(".hub-duo-setup"));
     assert.equal(workspace.isConnected, true);
-    await click(outcome === "cancel" ? "Cancel setup" : "Use this key");
-    await vi.waitFor(() => assert.ok(button(outcome === "cancel" ? "Set up Duo" : "Rename Test key")));
+    if (back) {
+      const popped = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
+      await act(async () => { window.history.back(); await popped; });
+      await vi.waitFor(() => assert.equal(new URLSearchParams(location.search).get("settings"), "account"));
+    }
+    await click(outcome === "commit" ? "Use this key" : "Cancel setup");
+    await vi.waitFor(() => assert.ok(button(outcome === "commit" ? "Rename Test key" : "Set up Duo")));
     assert.ok(app.host.querySelector(".dashboard-shell") === workspace);
     await click("Close settings");
     await vi.waitFor(() => assert.ok(document.querySelector(".launch-dialog")));
@@ -63,7 +73,6 @@ it.each(["cancel", "commit"])("keeps the launch workspace mounted during first D
     await app.stop();
   }
 });
-
 it.each(["open", "refused", "lost"])("opens the first Duo browser explicitly and settles Open Duo from its %s reply", async outcome => {
   const app = await mount("saved", `ceremony-${outcome}`);
   const alert = () => app.host.querySelector(".hub-duo-setup main [role=alert]")?.textContent;

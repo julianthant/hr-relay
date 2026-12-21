@@ -68,6 +68,8 @@ function canOpenAccount({ currentStage, view, snapshot, workflowId }: Lifecycle,
 }
 
 function focusReview(check: string) {
+  const focused = document.activeElement;
+  if (focused !== document.body && !focused?.matches(".launch-dialog, .launch-dialog .ds-dialog-close")) return;
   const fix = document.querySelector<HTMLElement>(`[data-run-check-fix="${check}"]`);
   const row = document.querySelector<HTMLElement>(`[data-run-check="${check}"]`);
   (fix ?? row ?? document.querySelector<HTMLElement>(".launch-dialog"))?.focus();

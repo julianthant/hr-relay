@@ -49,6 +49,45 @@ it("opens the username from keyboard review once and preserves input after cance
   assert.equal(window.sessionStorage.length, 0);
 });
 
+it.each([false, true])("keeps keyboard landing after delayed Account return (focus moved %s)", async moved => {
+  const open = vi.fn();
+  const planned = vi.fn(async () => { throw new Error("Unexpected plan"); });
+  const executed = vi.fn(async () => { throw new Error("Unexpected command"); });
+  const pending = Promise.withResolvers<ReturnType<typeof h.readiness>>();
+  const settings = settingsStoryServer({ credentials: "saved" });
+  const report = h.readiness([duo]);
+  const readPreflight = vi.fn<() => Promise<typeof report>>()
+    .mockResolvedValueOnce(report).mockImplementation(() => pending.promise);
+  const props = { settingsFix: { duoNotSetUp: true, open } };
+  const dialog = await h.openDialog(h.stubClient({
+    readPreflight, editableSettings: options => settings.client.editableSettings(options),
+    submitStartPlan: planned, executeCommand: executed,
+  }));
+  await dialog.rerender(props);
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  assert.deepEqual(open.mock.calls, [["account", "security.duo"]]);
+  await dialog.rerender({ ...props, hidden: true });
+  await dialog.rerender(props);
+  assert.equal(readPreflight.mock.calls.length, 2);
+  assert.match(dialog.text(), /Checking/u);
+  const option = h.buttons().find(button => h.buttonName(button) === "1 Input");
+  assert.ok(option);
+  if (moved) {
+    option.focus();
+    assert.equal(document.activeElement === option, true);
+  }
+  await act(async () => pending.resolve(report));
+  await settleAll();
+  const fix = document.querySelector('[data-run-check-fix="browser.duo-key"]');
+  assert.ok(fix);
+  assert.equal(document.activeElement === (moved ? option : fix), true);
+  assert.equal(dialog.disabled("Start run"), true);
+  assert.deepEqual([planned.mock.calls, executed.mock.calls, h.closed], [[], [], []]);
+  await dialog.press("1 Input");
+  assert.equal(dialog.typedInput().value, h.TYPED);
+});
+
 it("opens the password before Duo when only the username is present", async () => {
   const settings = await settingsStoryServer().client.editableSettings();
   const store = settings.protectedSettings;

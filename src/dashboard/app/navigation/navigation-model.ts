@@ -35,6 +35,10 @@ export function useDashboardNavigation({ route, onPopstateRef, nativeHistory, sh
     duoSetupOpen.current = showingDuoSetup;
     const handlePopstate = (target: RouteHistoryTarget): void => {
       popstateRevision.current++;
+      if (showingDuoSetup && route.settingsFrom === "run") {
+        nativeHistory.restore(target, () => undefined);
+        return;
+      }
       if (route.settings === undefined || target.route.settings !== undefined) {
         nativeHistory.accept(target);
         return;
@@ -45,7 +49,7 @@ export function useDashboardNavigation({ route, onPopstateRef, nativeHistory, sh
     return () => {
       if (onPopstateRef.current === handlePopstate) onPopstateRef.current = undefined;
     };
-  }, [leaveSettings, nativeHistory, onPopstateRef, route.settings, showingDuoSetup]);
+  }, [leaveSettings, nativeHistory, onPopstateRef, route.settings, route.settingsFrom, showingDuoSetup]);
 
   return { leaveSettings, onSettingsExitGuardChange, popstateRevision };
 }
