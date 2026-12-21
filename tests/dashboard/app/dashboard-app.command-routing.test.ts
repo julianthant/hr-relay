@@ -31,7 +31,6 @@ afterEach(async () => {
 const REFUSAL = "the run already finished or changed";
 const settle = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
-/** Every command is refused as invalid-state, so each action also shows its feedback strip. */
 async function mountApp(url: string, composition: typeof MOCK_WORKFLOW_COMPOSITION, logs = false, day = FIXTURE_DAY_WIRE) {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
@@ -188,7 +187,6 @@ const failedRun = RunIdSchema.parse(FIXTURE_IDS.failedRun);
 const bulk = (type: "cancel" | "pause") => NotificationTargetSchema.parse({ kind: "bulk-result", bulkCommandId: "00000000-0000-4000-8000-000000000779", type, requestedCount: 1, notAttempted: [],
   days: { [failedRun]: FIXTURE_DAY_WIRE.day }, results: [{ outcome: "applied", runId: failedRun, commandId: "00000000-0000-4000-8000-00000000077a", replayed: false, detail: "Done." }] });
 
-/** Opens the one served notice, whose server target is `target`. */
 async function openNotice(notice: unknown, target: NotificationTarget) {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
@@ -204,11 +202,28 @@ async function openNotice(notice: unknown, target: NotificationTarget) {
   await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: () => PRODUCT_WORKFLOW_COMPOSITION }) })); await settle(); });
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]'); assert.ok(bell);
   await click(bell);
-  const open = document.querySelector<HTMLButtonElement>("button.notice-main"); assert.ok(open);
+  const open = document.querySelector<HTMLButtonElement>("button.notice-main");
+  assert.ok(open);
+  open.focus();
   await click(open);
   await act(async () => { await settle(30); });
+  return open;
 }
 const toasts = () => [...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent ?? "");
+
+function assertPanelRefusal(open: HTMLButtonElement, expected: RegExp) {
+  const panel = document.querySelector('[role="dialog"][aria-label="Notifications"]');
+  assert.ok(panel !== null);
+  const statuses = [...panel.querySelectorAll('[role="status"]')].filter(status => status.textContent !== "");
+  assert.equal(statuses.length, 1);
+  const status = statuses[0];
+  assert.match(status.textContent ?? "", expected);
+  assert.ok(status.closest('[aria-hidden="true"], [inert]') === null);
+  assert.deepEqual(toasts(), []);
+  assert.equal(document.body.textContent?.split(status.textContent ?? "").length, 2);
+  assert.ok(document.activeElement === open);
+  assert.equal(open.closest("li")?.dataset.unread, "true");
+}
 
 it("a cancel bulk result opens its result dialog in place", async () => {
   const target = bulk("cancel");
@@ -219,26 +234,25 @@ it("a cancel bulk result opens its result dialog in place", async () => {
 
 it("a pause bulk result has no destination and says so", async () => {
   const target = bulk("pause");
-  await openNotice(commandNotice({ kind: "bulk-result", bulkCommandId: target.kind === "bulk-result" ? target.bulkCommandId : "" }), target);
+  const notice = commandNotice({ kind: "bulk-result", bulkCommandId: target.kind === "bulk-result" ? target.bulkCommandId : "" });
+  const open = await openNotice(notice, target);
   assert.ok(document.querySelector("[data-queue-bulk-result]") === null);
   assert.equal(new URLSearchParams(location.search).get("run"), null);
-  assert.deepEqual(toasts(), ["Couldn't open this notification"]);
+  assertPanelRefusal(open, /^Couldn't open this notification$/u);
 });
 
 it("a recovery notice has no destination and says so", async () => {
   const commandId = "00000000-0000-4000-8000-000000000780";
   const request = RunCommandRequestSchema.parse({ commandId, requestedAt: "2026-08-03T17:00:00.000Z", requestedBy: "local-operator", source: "dashboard",
     family: "run", type: "cancel", target: { runId: failedRun, expectedVersion: 1 } });
-  await openNotice(commandNotice({ kind: "recovery", commandId }), { kind: "recovery", commandId: request.commandId, request });
+  const open = await openNotice(commandNotice({ kind: "recovery", commandId }), { kind: "recovery", commandId: request.commandId, request });
   assert.equal(new URLSearchParams(location.search).get("run"), null);
-  assert.deepEqual(toasts(), ["Couldn't open this notification"]);
+  assertPanelRefusal(open, /^Couldn't open this notification$/u);
 });
 
 it("an archive notice is retired and says so", async () => {
   const notice = { ...NOTICE, kind: "notification", trigger: "failed", severity: "error", title: "Run failed", sourceEvent: { state: "available", kind: "run-failed" }, link: { kind: "run", runId: failedRun } };
-  await openNotice(notice, NotificationTargetSchema.parse({ kind: "archive", runId: failedRun, reportDigest: "b".repeat(64) }));
+  const open = await openNotice(notice, NotificationTargetSchema.parse({ kind: "archive", runId: failedRun, reportDigest: "b".repeat(64) }));
   assert.equal(new URLSearchParams(location.search).get("run"), null);
-  const shown = toasts();
-  assert.equal(shown.length, 1);
-  assert.match(shown[0], /^Couldn't open this .*Archived notification targets are no longer available\.$/u);
+  assertPanelRefusal(open, /^Couldn't open this .*Archived notification targets are no longer available\.$/u);
 });

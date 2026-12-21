@@ -45,8 +45,10 @@ export function WorkspaceNavigationRail({ workspace }: { workspace: Workspace })
     onStart: openStartFor,
     canStart: canStartRun,
   }), [workflowCatalog, servedCounts, activeWorkflowId, select, openStartFor, canStartRun]);
+  const notificationScope = useMemo(() => ({ route: workspace.route, scope: workspace.commandScope.scope }),
+    [workspace.route, workspace.commandScope.scope]);
   return <WorkspaceRail rail={rail} profile={profile} settingsOpen={workspace.pageCovered}
-    inbox={workspace.inbox} onOpenNotification={workspace.openNotification}
+    notificationScope={notificationScope} inbox={workspace.inbox} onOpenNotification={workspace.openNotification}
     searchData={workspace.search} onSearch={searchActions.onSearch} onSearchAction={searchActions.onSearchAction} />;
 }
 
