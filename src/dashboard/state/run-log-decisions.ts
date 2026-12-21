@@ -32,21 +32,34 @@ function parkedWriteStep(write: ParkedWriteDetailWire, detail: RunDetailWire): P
   return { step: { id, time, title: "Write parked", system: write.system, entries: [{ kind: "decision", id, time, decision }] }, order, nodeId };
 }
 
-function failureDecision(failure: FailureDetailWire, title: string): LogDecision {
-  const observation = failure.code === "CRM_SIGN_IN_FAILED" ? failure.display?.observation : undefined;
+function failureObservation(failure: FailureDetailWire, detail: RunDetailWire): string | undefined {
+  const observation = failure.display?.observation;
+  if (failure.code === "CRM_SIGN_IN_FAILED") return observation;
+  if (failure.code !== "ONBOARDING_I9_LOOKUP_UNRESOLVED" || failure.workflowId !== "onboarding"
+    || detail.header.workflowId !== failure.workflowId || detail.header.workflowUnavailable === true
+    || detail.header.status !== "failed" || detail.header.traceId !== failure.traceId
+    || failure.nodeId !== "i9-lookup" || failure.writeState !== "not-attempted") return undefined;
+  return ["I9_AUDIT_INCONCLUSIVE", "I9_SEARCH_INCOMPLETE_RECORD"].some(code =>
+    observation === `${operatorFailureSentence(code)} No profile was created.`) ? observation : undefined;
+}
+
+function failureDecision(failure: FailureDetailWire, detail: RunDetailWire, title: string): LogDecision {
   const noScreenshot = failureScreenshotReason(failure);
+  const observation = failureObservation(failure, detail);
+  const served = failure.decision === undefined || observation === undefined || failure.code !== "ONBOARDING_I9_LOOKUP_UNRESOLVED"
+    ? failure.decision : { ...failure.decision, context: observation };
   return { title, state: failure.writeState === "unknown" && failure.code !== "RUN_READ_BACK_FAILED" ? "unconfirmed" : "failed",
     message: observation ?? operatorFailureSentence(failure.code), ...failureCardFacts(failure.display),
     ...(failure.writeState === "not-attempted" ? { footer: writeStateNote(failure.writeState) } : { caution: writeStateNote(failure.writeState) }),
     ...(noScreenshot === undefined ? {} : { unavailableCapture: noScreenshot }),
-    ...(failure.decision === undefined ? {} : { served: failure.decision }) };
+    ...(served === undefined ? {} : { served }) };
 }
 
-function failureStep(failure: FailureDetailWire): PlacedStep {
+function failureStep(failure: FailureDetailWire, detail: RunDetailWire): PlacedStep {
   const { order, nodeId } = requireNative(failure.native);
   const id = failure.failureId, time = formatTimeWithSeconds(failure.occurredAt);
   const title = failure.display?.title ?? projectFailureDisplay(failure).title;
-  return { step: { id, time, title, entries: [{ kind: "decision", id, time, decision: failureDecision(failure, title) }] }, order, nodeId };
+  return { step: { id, time, title, entries: [{ kind: "decision", id, time, decision: failureDecision(failure, detail, title) }] }, order, nodeId };
 }
 
 function identityDecision(gate: IdentityGateDetailWire, detail: RunDetailWire): LogDecision {
@@ -72,7 +85,7 @@ function sectionSteps(section: RunDetailSectionResponse, detail: RunDetailWire):
     ...(section.payload.referenceChoices ?? []).map(choice => referenceStep(choice, detail)),
   ];
   if (section.section === "parked-write") return [parkedWriteStep(section.payload, detail)];
-  if (section.section === "failure" && section.payload.state === "available") return [failureStep(section.payload.value)];
+  if (section.section === "failure" && section.payload.state === "available") return [failureStep(section.payload.value, detail)];
   if (section.section === "identity-gate" && section.payload.state === "available") return [identityGateStep(section.payload.value, detail)];
   return [];
 }

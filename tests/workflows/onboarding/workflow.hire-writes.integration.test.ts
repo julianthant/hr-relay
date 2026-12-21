@@ -15,7 +15,7 @@ import { previewRerunWarnings } from "../../../src/backend/runs/start/rerun.js";
 import { composeDataQueries } from "../../../src/backend/app/composition/dashboard/data.js";
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
 import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
-import { buildRunSection, readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
+import { buildRunDetail, buildRunSection, readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { preselectionBadge, sourceBadge, startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
@@ -177,8 +177,9 @@ describe("public onboarding write execution", () => {
       runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } };
     assert.deepEqual(h.rawExecution.lifecycle.claimNext(request),
       { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
-    const parent = assertCancelled(authority, root.envelope.runId);
-    assert.equal(parent.claimGeneration, yielded.claim.claimGeneration);
+    assert.equal(assertCancelled(authority, root.envelope.runId).claimGeneration, yielded.claim.claimGeneration);
+    const detail = buildRunDetail(operatorRunDetail(h), root.envelope.runId);
+    assert.deepEqual([detail.header.status, detail.availableSections.includes("failure"), detail.childRetry], ["cancelled", false, undefined]);
     assert.deepEqual(h.rawExecution.lifecycle.claimNext(request), { state: "refused", refusal: { reason: "none-eligible" } });
     assert.equal(h.calls.filter(call => call.system === "i9").length, 1);
     assert.deepEqual(h.database.custody.readProfileResourceCustody().writeIntents, []);

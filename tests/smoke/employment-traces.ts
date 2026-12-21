@@ -2,11 +2,15 @@ import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-
 import { answerScriptedGate, seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
 import { ONBOARDING_EMAIL, ONBOARDING_SCRIPT, SEPARATIONS_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
 import { COMPOSITION_EID } from "../support/helpers/separations-composition-fixtures.js";
-import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
+import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
+import { StartPlanRequestSchema } from "../../src/models/dashboard/start-plan.js";
+import { I9LookupError } from "../../src/models/systems/i9/read-section2-signer.js";
+import { CommandResultSchema } from "../../src/rules/commands/commands.js";
+import { singleAppliedRunId } from "../support/fixtures/operator-command-fixtures.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
 import { createDashboardTransport } from "../../src/dashboard/client/transport.js";
 import type { SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { SEEDED_PREFERENCE_WRITE, type PageFailures } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema } from "../../src/models/workflows/onboarding/read-write-plan.js";
@@ -120,6 +124,84 @@ export async function failHireRead({ dashboard, seeded, page, failures }: TraceF
   await expect(row).toContainText("Failed");
   await expect(row).not.toContainText("Running");
   expect(seeded.scripted.writes()).toHaveLength(0);
+}
+
+export function retryHireSigner(code: "I9_AUDIT_INCONCLUSIVE" | "I9_SEARCH_INCOMPLETE_RECORD", reason: string) {
+  return async ({ dashboard, seeded, page, failures }: TraceFixtures) => {
+    const { request, runId, row } = await onboardingStarted({ dashboard, seeded, page, failures });
+    const run = await seeded.scripted.drive(runId);
+    expect(run.position).toEqual({ at: "step", nodeId: "crm-source" });
+    expect(await run.advance()).toEqual({ at: "step", nodeId: "ucpath-source" });
+    expect(await run.advance()).toEqual({ at: "step", nodeId: "lookup-source" });
+    expect(await run.fail(new I9LookupError(code))).toEqual({ at: "step", nodeId: "crm-source" });
+    expect(await run.advance()).toEqual({ at: "step", nodeId: "ucpath-source" });
+    expect(await run.advance()).toMatchObject({ at: "settled", outcome: { state: "failed", runId } });
+    await expect(row).toContainText("Failed");
+    const { rowRevision } = RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`));
+    const failure = RunDetailSectionResponseSchema.parse(await request(`/api/v1/runs/${runId}/failure`));
+    expect(failure).toMatchObject({ section: "failure", payload: { state: "available", value: {
+      runId, workflowId: "onboarding", nodeId: "i9-lookup", code: "ONBOARDING_I9_LOOKUP_UNRESOLVED",
+      writeState: "not-attempted", display: { observation: reason }, retry: { command: "retry", expectedVersion: rowRevision },
+    } } });
+    await dashboard.openRun(runId);
+    const message = dashboard.runPanel.getByText(reason, { exact: true });
+    const retry = dashboard.runPanel.getByRole("button", { name: "Retry step", exact: true });
+    await expect(message).toBeVisible();
+    await expect(retry).toBeEnabled();
+    await dashboard.expectNoSidewaysScroll();
+    const replacement = await retryFromLogs({ dashboard, page, retry, source: { runId, expectedVersion: rowRevision } });
+    const detail = RunDetailWireSchema.parse(await request(`/api/v1/runs/${replacement}`));
+    expect(detail.header).toMatchObject({ retryOf: runId, status: "queued", workflowId: "onboarding" });
+    expect(await (await seeded.scripted.drive(replacement)).finish())
+      .toMatchObject({ state: "parked-gate", gateId: ONBOARDING_WRITE_REVIEW_GATE });
+    const replacementRow = dashboard.queue.locator(`[data-demo-row-id="${replacement}"]`);
+    const attemptsName = /^Attempts for /u;
+    const attempts = replacementRow.getByRole("button", { name: attemptsName });
+    await expect(attempts).toBeVisible();
+    await attempts.press("Enter");
+    const originalAttempt = page.getByRole("menu", { name: attemptsName })
+      .getByRole("menuitemradio", { name: /^#1(?:\s|$)/u });
+    await expect(originalAttempt).toBeVisible();
+    await originalAttempt.press("Enter");
+    await dashboard.expectRunOpen(runId);
+    await expect(message).toBeVisible();
+    await expect(retry).toBeHidden();
+    expect(seeded.scripted.writes()).toHaveLength(0);
+  };
+}
+
+async function retryFromLogs({ dashboard, page, retry, source }: {
+  dashboard: DashboardPage; page: Page; retry: Locator; source: { runId: string; expectedVersion: number };
+}) {
+  const commands: unknown[] = [];
+  const plans: unknown[] = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/commands") commands.push(request.postDataJSON());
+    if (path === "/api/v1/start-plans") plans.push(request.postDataJSON());
+  });
+  const dialog = page.getByRole("dialog", { name: "Rerun", exact: true });
+  await retry.press("Enter");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(retry).toBeFocused();
+  await retry.press("Space");
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
+  const start = dialog.getByRole("button", { name: "Start live run", exact: true });
+  await expect(start).toBeEnabled();
+  await dashboard.expectNoSidewaysScroll();
+  expect(commands).toEqual([]);
+  const reply = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/commands"
+    && response.request().method() === "POST");
+  await start.press("Enter");
+  const replacement = singleAppliedRunId(CommandResultSchema.parse(await (await reply).json()));
+  await expect(dialog).toBeHidden();
+  expect(commands).toEqual([expect.objectContaining({ family: "start", type: "start-run" })]);
+  expect(plans.length).toBeGreaterThan(0);
+  for (const plan of plans) expect(StartPlanRequestSchema.parse(plan).rerunSource).toMatchObject(source);
+  return replacement;
 }
 
 async function holdDayCursor(seeded: SeededServer): Promise<Record<string, string>> {

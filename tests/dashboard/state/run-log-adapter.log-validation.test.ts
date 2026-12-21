@@ -7,6 +7,7 @@ import { createRowStore, type DashboardClient } from "../../../src/dashboard/cli
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import { keptRunLogsState, readRunLogs, type RunLogSnapshot } from "../../../src/dashboard/state/run-log-adapter.js";
 import { projectRunLogs, useRunWiring } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 import { NotePageSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
@@ -93,7 +94,7 @@ const GATE_EVENTS = [event(50, native(50, { nodeId: "identity-approval" }), { ca
 const parkedWrite = (change: Fields = {}) => panel({ sections: { "parked-write": { ...FIXTURE_PARKED_WRITE, runId: RUN, runAttempt: 2, native: native(50), ...change } } });
 
 const failureNative = (change: Fields = {}) => native(50, { nodeId: "job-summary", ...change });
-const failure = (change: Fields = {}, detail: Fields = {}) => panel({ detail, sections: { failure: { state: "available", value: { runId: RUN, traceId: TRACE, attempt: 2,
+const failure = (change: Fields = {}, detail: Fields = {}, steps?: readonly Fields[]) => panel({ detail, steps, sections: { failure: { state: "available", value: { runId: RUN, traceId: TRACE, attempt: 2,
   workflowId: "separations", failureId: uuid(60), nodeId: "job-summary", taskId: "ucpath/read-job-summary", fingerprint: "a".repeat(64), code: "EMPLOYEE_NOT_FOUND",
   summary: "Employee absent", transient: false, writeState: "not-attempted", subject: { state: "absent", reason: "No subject" },
   causeChain: [{ code: "EMPLOYEE_NOT_FOUND", summary: "Employee absent", role: "primary", transient: false }],
@@ -240,6 +241,30 @@ const PROJECTION_CASES: readonly (readonly [...Case, readCode: string])[] = [
 ];
 
 describe("readRunLogs", () => {
+  it("shows only the catalog signer reason served for the matching Onboarding failure", () => {
+    const code = "ONBOARDING_I9_LOOKUP_UNRESOLVED";
+    const reason = "The I-9 audit did not establish whether Section 2 was signed. No profile was created.";
+    const fallback = "The I-9 lookup did not establish a result for this hire. No profile was created.";
+    const nodeId = "i9-lookup";
+    const display = { title: "Look up I-9 profile", observation: reason };
+    const failed = header({ workflowId: "onboarding", status: "failed" });
+    const text = (fields: Fields = {}, detailHeader = failed) => logPlainText(projectRunLogs(failure({
+      workflowId: "onboarding", code, nodeId, native: failureNative({ nodeId }), display, ...fields,
+    }, { header: detailHeader }, [...STEPS, step(nodeId)]), { artifactUrl: () => "unused" }).steps);
+
+    assert.ok(text().includes(reason));
+    for (const historical of [
+      text({ display: undefined, summary: reason }),
+      text({ display: { ...display, observation: `${reason} Untrusted record text.` } }),
+      text({ nodeId: "job-summary", native: failureNative() }),
+      text({}, { ...failed, workflowUnavailable: true }),
+    ]) {
+      assert.ok(historical.includes(fallback));
+      assert.ok(!historical.includes(reason));
+      assert.ok(!historical.includes("Untrusted record text."));
+    }
+  });
+
   for (const [name, snapshot] of ACCEPTED) it(`accepts ${name}`, async () => {
     assert.deepEqual(await read(clientOf(snapshot())), snapshot());
   });
