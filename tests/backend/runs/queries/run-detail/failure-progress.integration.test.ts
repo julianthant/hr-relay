@@ -87,11 +87,12 @@ it.each([
   assert.ok(parentRun?.lifecycle.state === "terminal" && parentRun.lifecycle.outcome === "failed" && parentRun.lifecycle.failureId);
   const parentFailed = authority.failures.get(parentRun.lifecycle.failureId);
   assert.ok(parentFailed);
+  const delayMs = "delayMs" in patch ? patch.delayMs : undefined;
   const observed = FailureRecordSchema.parse({
     ...failed,
-    ...("delayMs" in patch
-      ? { occurredAt: IsoInstantSchema.parse(new Date(Date.parse(parentFailed.occurredAt) + patch.delayMs).toISOString()) }
-      : patch),
+    ...(delayMs === undefined
+      ? patch
+      : { occurredAt: IsoInstantSchema.parse(new Date(Date.parse(parentFailed.occurredAt) + delayMs).toISOString()) }),
   });
   const failures = { ...authority.failures, get: (id: string) =>
     id === failed.failureId ? observed : authority.failures.get(id) };

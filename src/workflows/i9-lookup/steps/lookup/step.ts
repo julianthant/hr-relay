@@ -137,9 +137,10 @@ const lookup = entries.task("lookup", ReadI9LookupResult, { replay: "always-reru
 
 export function buildStep(author: WorkflowAuthor<typeof I9LookupWorkflowInputSchema>) {
   const { task, result } = author;
-  const source = task(signer, [], ({ input: { firstName, lastName, ssn } }) => ({
-    firstName, lastName, ...(ssn === undefined ? {} : { ssn }), signerReadVersion: 2,
-  }));
+  const source = task(signer, [], ({ input: { firstName, lastName, ssn } }) => {
+    const signerReadVersion = 2;
+    return { firstName, lastName, ...(ssn === undefined ? {} : { ssn }), signerReadVersion };
+  });
   const read = task(lookup, [source], ({ outputs }) => ({ signer: outputs["lookup-source"] }));
   return { steps: [[I9_LOOKUP_STEP, [source, read]]] as const, result: result(I9SignerOutputSchema, [read], ({ outputs }) => outputs.lookup) };
 }
