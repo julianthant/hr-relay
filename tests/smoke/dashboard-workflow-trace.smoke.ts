@@ -7,7 +7,7 @@ import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
 import { SEEDED_PREFERENCE_WRITE } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
 import { lookupPerson, downloadDocuments, failDownload, saveContacts, failContact, parkContactSave, checkI9, failI9 } from "./document-traces.js";
-import { completeSeparation, submitHire, failHireRead, parkHireSubmit, failSeparation } from "./employment-traces.js";
+import { completeSeparation, submitHire, failHireRead, parkHireSubmit, refuseUnsupportedHire, failSeparation } from "./employment-traces.js";
 
 test.use({ scenario: "live-lifecycle" });
 
@@ -294,3 +294,4 @@ for (const [step, writesBefore] of [["resolve-action", 0], ["document", 0], ["na
 }
 test("Onboarding: a failed first read shows Failed on the row and writes nothing", failHireRead);
 test("Onboarding: a hire submit whose answer is lost parks the run and is asked for once", parkHireSubmit);
+test("Onboarding: unsupported new-hire input is refused and starts nothing", refuseUnsupportedHire);
