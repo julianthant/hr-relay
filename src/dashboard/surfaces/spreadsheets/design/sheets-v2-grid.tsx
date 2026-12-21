@@ -140,8 +140,8 @@ function GridTable({ grid }: { grid: GridView }) {
     </tbody>
   </table>;
 }
-
-export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy, notice }: { fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice }) {
+export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy, notice }: {
+  fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice }) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => {

@@ -27,7 +27,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Sessions | `surfaces/sessions/session-panel.tsx`, `surfaces/sessions/sessions-view.tsx` | The served day through `createSessionPreviewPort`; the harness supplies `sessionsSampleHarness` |
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
-| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library and revision-bound mapping saves through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
+| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
@@ -648,6 +648,8 @@ Origin-wide browser preferences are never read or adopted.
 ## Spreadsheets
 
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
+available with write access. Field pickers return after readback confirms the saved setup.
 
 A tag change shows at once and saves in order. If it is refused or stays unconfirmed, the served
 tags return and a toast says why. The page checks an unconfirmed library change by reading its
@@ -684,7 +686,8 @@ Editing a cell clears its old rich text and hyperlink metadata. Formulas import 
 and retain a presence flag. Master edits, keyed writes and Sync refuse formula-bearing workbooks
 or metadata the editable model cannot preserve, including table structures and non-cell styles.
 Saving replaces the spreadsheet content at its current revision.
-`spreadsheet-fields-model.ts` reuses canonical intake field IDs and namespaces roster-only IDs.
+`spreadsheet-fields-model.ts` reuses canonical intake field IDs and namespaces roster-only IDs. Header and field
+suggestions are shared by both import paths through `rules/spreadsheets/column-mapping.ts`.
 Canonical value checks use the intake field coercers and schemas without rewriting stored values.
 Roster-only fields remain tracker text; workflow-specific transaction rules belong to execution admission.
 

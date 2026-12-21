@@ -53,10 +53,13 @@ export function spreadsheetHeaderRow(sheet: EditableSheet): number {
 }
 export function setSpreadsheetHeaderRow(sheet: EditableSheet, row: number) {
   if (!Number.isSafeInteger(row) || row < 1 || row > sheet.rows.length) throw new Error('SPREADSHEET_HEADER_ROW_INVALID');
-  return { ...sheet, headerRow: row, sourceHeaderRow: sheet.sourceHeaderRow === undefined ? undefined : sheet.sourceHeaderRow + row - spreadsheetHeaderRow(sheet), columnBindings: columnBindingsAt(sheet, row).map((binding, column) => {
-    const samples = sheet.rows.slice(row, row + 25).map(entry => cellText(entry.cells[column]));
-    return { ...binding, ...suggestSpreadsheetField(binding.sourceHeader, samples) };
-  }) };
+  return { ...sheet, headerRow: row,
+    sourceHeaderRow: sheet.sourceHeaderRow === undefined ? undefined : sheet.sourceHeaderRow + row - spreadsheetHeaderRow(sheet),
+    columnBindings: columnBindingsAt(sheet, row).map((binding, column) => {
+      const samples = sheet.rows.slice(row, row + 25).map(entry => cellText(entry.cells[column]));
+      return { ...binding, ...suggestSpreadsheetField(binding.sourceHeader, samples) };
+    }),
+  };
 }
 function suggestedHeaderRow(sheet: EditableSheet): number {
   let header = 1, best = 0;

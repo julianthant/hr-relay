@@ -11,7 +11,9 @@ import { DashboardAccessContext } from '../../../../../src/dashboard/state/clien
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { disposeHttpRouteHarness, harness } from '../../../../support/helpers/backend/http-route-harness.js';
 
-const wiring = vi.hoisted(() => ({ live: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], loading: false, error: undefined as string | undefined, pending: [] as string[], draft: undefined as { document: EditableWorkbook; opened?: { workbook: EditableWorkbook } } | undefined,
+const wiring = vi.hoisted(() => ({ live: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>,
+  catalog: [] as unknown[], loading: false, error: undefined as string | undefined, pending: [] as string[],
+  draft: undefined as { document: EditableWorkbook; opened?: { workbook: EditableWorkbook } } | undefined,
   compatibility: undefined as unknown, read: (): Promise<EditableWorkbook> => new Promise<never>(() => {}) }));
 const LINK = 'https://relay-audit-fixture-six-1.sharepoint.com/sites/hr/roster.xlsx';
 const make = (libraryId: string, name: string, options: { pinned?: boolean; linked?: boolean } = {}) => WorkbookLibraryEntrySchema.parse({ libraryId, version: 2, name, updatedAt: '2026-11-02T00:00:00Z', rowCount: 1,
@@ -106,7 +108,10 @@ it('offers column setup only with installed access and keeps the selected previe
   let dirty = false;
   const settling = Promise.withResolvers<{ state: 'confirmed' }>();
   wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored }));
-  wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => { stored = next; dirty = true; });
+  wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => {
+    stored = next;
+    dirty = true;
+  });
   wiring.adapter.save = vi.fn(() => settling.promise);
   wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['email'] }] };
   await render(undefined, 'sample');

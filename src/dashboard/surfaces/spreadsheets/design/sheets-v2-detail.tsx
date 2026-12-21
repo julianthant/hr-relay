@@ -24,7 +24,11 @@ export function SheetDetail({ sheet, onBack, onMenu, children }: { sheet: Sheet;
   </div>;
 }
 
-export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, repair, readOnlyReason }: { document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void; copying?: boolean; repair?: { missing: ReadonlySet<string>; onRepair: (worksheet: string) => void }; readOnlyReason?: string }) {
+export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, repair, readOnlyReason }: {
+  document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void;
+  onCopy: (worksheet: string) => void; copying?: boolean;
+  repair?: { missing: ReadonlySet<string>; onRepair: (worksheet: string) => void }; readOnlyReason?: string;
+}) {
   const [tab, setTab] = useState(document.sheets[0].id);
   const worksheet = document.sheets.find(item => item.id === tab) ?? document.sheets[0];
   const dataset = useMemo(() => datasetOf(worksheet), [worksheet]);

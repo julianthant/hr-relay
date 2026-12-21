@@ -2,7 +2,12 @@
 import { default as assert_m0,default as assert_m1 } from 'node:assert/strict';
 import { afterEach as afterEach_m0,afterEach as afterEach_m1,describe as describe_m0,describe as describe_m1,it as it_m0,it as it_m1 } from 'vitest';
 import { prepareSpreadsheetColumns as prepareSpreadsheetColumns_m0, prepareSpreadsheetColumns as prepareSpreadsheetColumns_m1, setSpreadsheetHeaderRow as setSpreadsheetHeaderRow_m1 } from '../../../../src/rules/spreadsheets/column-mapping.js';
-import { selectSpreadsheetColumns as selectSpreadsheetColumns_m0, selectSpreadsheetColumns as selectSpreadsheetColumns_m1, setSpreadsheetColumnField as setSpreadsheetColumnField_m0, setSpreadsheetColumnField as setSpreadsheetColumnField_m1, spreadsheetColumnErrors as spreadsheetColumnErrors_m0, spreadsheetColumnErrors as spreadsheetColumnErrors_m1, spreadsheetColumnValueIssues, spreadsheetRowsWithoutEid } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
+import {
+  selectSpreadsheetColumns as selectSpreadsheetColumns_m0, selectSpreadsheetColumns as selectSpreadsheetColumns_m1,
+  setSpreadsheetColumnField as setSpreadsheetColumnField_m0, setSpreadsheetColumnField as setSpreadsheetColumnField_m1,
+  spreadsheetColumnErrors as spreadsheetColumnErrors_m0, spreadsheetColumnErrors as spreadsheetColumnErrors_m1,
+  spreadsheetColumnValueIssues, spreadsheetRowsWithoutEid,
+} from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
 import { newEditableWorkbook as newEditableWorkbook_m0 } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { type EditableWorkbook as EditableWorkbook_m0, type EditableWorkbook as EditableWorkbook_m1 } from '../../../../src/rules/spreadsheets/workbook-io.js';
 import { registerLocalSpreadsheet as registerLocalSpreadsheet_m0,registeredSpreadsheetWorkbook as registeredSpreadsheetWorkbook_m0,resetSpreadsheetMocks as resetSpreadsheetMocks_m0,resetSpreadsheetMocks as resetSpreadsheetMocks_m1,searchMockSpreadsheet as searchMockSpreadsheet_m0 } from '../../../support/fixtures/dashboard/spreadsheet-mock-model.js';
@@ -72,10 +77,13 @@ afterEach_m1(_afterEachFixture0);
     assert_m1.equal(selected.sheets[0].columnBindings![1].sourceHeader, 'UCPath ID');
     const changedHeader = setSpreadsheetHeaderRow_m1(selected.sheets[0], 2);
     assert_m1.equal(changedHeader.sourceHeaderRow, 4);
-    assert_m1.deepEqual(changedHeader.columnBindings!.map(binding => binding.id), selected.sheets[0].columnBindings!.map(binding => binding.id));
+    assert_m1.deepEqual(
+      changedHeader.columnBindings.map(binding => binding.id),
+      selected.sheets[0].columnBindings!.map(binding => binding.id),
+    );
     assert_m1(!JSON.stringify(selected).includes('discarded'));
     const manual = setSpreadsheetColumnField_m1(sheet, 3, 'roster.notes');
-    assert_m1.equal(setSpreadsheetHeaderRow_m1(manual, 2).columnBindings![3].fieldId, null);
+    assert_m1.equal(setSpreadsheetHeaderRow_m1(manual, 2).columnBindings[3].fieldId, null);
     assert_m1.throws(() => setSpreadsheetHeaderRow_m1(sheet, 99), /SPREADSHEET_HEADER_ROW_INVALID/);
   });
   it_m1('checks all data rows and rejects duplicate mappings only among kept columns', () => {
