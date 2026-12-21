@@ -17,7 +17,8 @@ import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ProfileDatabaseBindingSchema, type ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
-import { appendNext, applyPrunableLogBatch, inTransaction, LogPositionSchema, LogStateSchema, purgeDeletedRuns, loggedRunEvidence, purgeLogRuns, reconcileHistory, replayRunEvidence, rowKeySchema } from "./log-database-reconcile.js";
+import { appendNext, applyPrunableLogBatch, inTransaction, LogPositionSchema, LogStateSchema, purgeDeletedRuns,
+  loggedRunEvidence, purgeLogRuns, reconcileHistory, replayRunEvidence, rowKeySchema } from "./log-database-reconcile.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { attachHistoryArchive, historyArchivePath } from "./isolated-history-store.js";
@@ -68,7 +69,6 @@ function isUcsdIdentity(value: string | undefined): boolean {
     return text.endsWith("@ucsd.edu") || text.endsWith(".ucsd.edu");
   }
 }
-
 
 export function readProfileDatabaseBinding(path: string):
   { readonly schemaVersion: UnboundPredecessorAuthoritySchemaVersion; readonly state: "unbound" } | { readonly schemaVersion: BoundAuthoritySchemaVersion; readonly state: "bound"; readonly binding: ProfileDatabaseBinding } {

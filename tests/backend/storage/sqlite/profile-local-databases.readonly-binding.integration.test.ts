@@ -199,7 +199,11 @@ it("keeps a caller's actual SQLite writer lock held across live binding observat
       assert.equal(args[0], "--input-type=commonjs");
       assert.equal(args.at(-1), "live");
       assert.equal(prepare.mock.calls.length, 0);
-    } finally { prepare.mockRestore(); observer.mockRestore(); syncBuiltinESMExports(); }
+    } finally {
+      prepare.mockRestore();
+      observer.mockRestore();
+      syncBuiltinESMExports();
+    }
     const peer = spawnSync(process.execPath, ["--input-type=commonjs", "-e", `
       const { DatabaseSync } = require("node:sqlite");
       const db = new DatabaseSync(process.argv[1], { timeout: 250 });

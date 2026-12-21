@@ -94,7 +94,10 @@ function openLogReaders(stateRoot: string, binding: Parameters<typeof openTimeli
   const timeline = openTimelineLogReader(stateRoot, binding, 500);
   try {
     const dashboard = openDashboardLogReader(stateRoot, binding, 500);
-    return { timeline, dashboard, close() { timeline.close(); dashboard.close(); } };
+    return { timeline, dashboard, close() {
+      timeline.close();
+      dashboard.close();
+    } };
   } catch (error) {
     timeline.close();
     throw error;
@@ -185,7 +188,10 @@ async function withActivePruneScene(proof: (scene: Scene) => void): Promise<void
   const { database, clock, path, stateRoot, profile, dispose } = await openAuthorityHarness();
   const binding = profile.admission.profileBinding;
   let logs: LogReaders | undefined;
-  const current = () => { assert.ok(logs); return logs; };
+  const current = () => {
+    assert.ok(logs);
+    return logs;
+  };
   const reopen = () => {
     logs?.close();
     logs = undefined;
