@@ -34,16 +34,16 @@ describe("affected integration job summary", () => {
     roots.push(root);
     const output = join(root, "output");
     const jobSummary = join(root, "summary");
-    const scheduled = { core: false, shardCount: 1, shards: [["tests/scheduled.integration.test.ts"]] };
+    const scheduled = { core: pastCap.length > 0, shardCount: pastCap.length + 1,
+      shards: [["tests/scheduled.integration.test.ts"]], ...(pastCap.length ? { underfilled: true } : {}) };
     execFileSync(process.execPath, ["-e", script], {
       input: JSON.stringify({ ...scheduled, pastCap, excluded }),
       env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
     });
-    expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
+    expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify({ ...scheduled, pastCapCount: pastCap.length })}\n`);
     expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
   });
 });
-
 const policy = (native: string[]) => `export const NATIVE_FILES: readonly string[] = ${JSON.stringify(native)};
 export const SERIAL_FILES: readonly string[] = [];
 export const SERIAL_STORAGE_FILES: readonly string[] = [];
@@ -108,7 +108,7 @@ describe("affected integration tests", () => {
     const head = commit();
     const groups = ["ab", "c", "de", "fg", "hi", "jk", "lm", "no", "pq", "r"].map(group => [...group].map(name));
     const entry = fileURLToPath(new URL("../../../scripts/test/affected-tests.ts", import.meta.url));
-    for (const cap of [1, 6]) {
+    for (const cap of [2, 6]) {
       const output = execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), entry, base, head, String(cap)],
         { cwd: root, encoding: "utf8" });
       expect(JSON.parse(output)).toEqual({ core: true, landing: cap === 6, shardCount: 10, excluded: [],
@@ -277,11 +277,11 @@ describe("affected integration tests", () => {
     });
   });
 
-  it("keeps mandatory groups together above target, omits ordinary files and preserves landing packing", () => {
+  it("keeps mandatory tests above target, omits ordinary files and preserves landing packing", () => {
     const projection = "tests/backend/runs/queries/queue-summaries.integration.test.ts";
     const schema = "tests/models/config/authority.integration.test.ts";
     const ordinary = "tests/a.integration.test.ts";
-    const { root, write, commit } = fixture({ [projection]: 320, [schema]: 200, [ordinary]: 10 });
+    const { root, write, commit } = fixture({ [projection]: 320, [schema]: 310, [ordinary]: 10 });
     const source = "src/backend/storage/sqlite/run-state-facts.ts";
     write(source, "export const value = 1;");
     write(projection, "");
@@ -294,9 +294,14 @@ describe("affected integration tests", () => {
     expect(plan(base, head, 1)).toEqual({
       core: true, shardCount: 2, shards: [[projection, schema]], pastCap: [ordinary], excluded: [],
     });
-    expect(plan(base, head, 6)).toEqual({
-      core: false, shardCount: 2, shards: [[projection], [schema, ordinary]], ...nothingOmitted,
+    expect(plan(base, head, 2)).toEqual({
+      core: true, shardCount: 3, shards: [[projection], [schema]], pastCap: [ordinary], excluded: [],
     });
+    expect(plan(base, head, 6)).toEqual({
+      core: false, shardCount: 3, shards: [[projection], [schema], [ordinary]], ...nothingOmitted,
+    });
+    write(ordinary, 'import "../src/backend/storage/sqlite/run-state-facts.js"; export const changed = true;');
+    expect(plan(base, commit(), 2).shards).toEqual([[ordinary, schema], [projection]]);
   });
 
   it("fills coder capacity around an oversized importer and preserves its own landing and full shard", () => {
@@ -312,9 +317,12 @@ describe("affected integration tests", () => {
     write("src/large.ts", "export const value = 2;");
     expect(createAffectedTestsPlanner(root)(head, commit())).toEqual({ core: true, shardCount: 1, shards: [], pastCap: [name("b")], excluded: [] });
     const expected = [["a"], ["b"], ["c"]].map(group => group.map(name));
-    expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
+    const coder = {
       core: true, shardCount: 2, shards: [[name("a"), name("c")]], pastCap: [name("b")], excluded: [],
-    });
+    };
+    expect(createAffectedTestsPlanner(root)(base, head)).toEqual(coder);
+    expect(createAffectedTestsPlanner(root)(base, head, 1)).toEqual(coder);
+    expect(createAffectedTestsPlanner(root)(base, head, 2)).toEqual(coder);
     expect(createAffectedTestsPlanner(root)(base, head, 6).shards).toEqual(expected);
     expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({ core: false, shardCount: 3, shards: expected, ...nothingOmitted });
   });

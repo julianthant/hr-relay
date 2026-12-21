@@ -50,7 +50,7 @@ function useProtectedDrafts(input: ProtectedInput, busy: RefObject<boolean>, pen
   return [{ draft, errors, failedNames, dirtyCount: Object.keys(draft).length, update, clear, reset, discard }, clearDraft, setFailedNames] as const;
 }
 
-export function useProtectedSettings(input: ProtectedInput) {
+export function useProtectedSettings(input: ProtectedInput, discard?: Readonly<{ pending: boolean; ref: RefObject<boolean> }>) {
   const binding = useDashboardCommandBinding();
   const scope = binding?.scope;
   const live = useRef(true);
@@ -78,16 +78,16 @@ export function useProtectedSettings(input: ProtectedInput) {
   };
   const ready = input.readReady && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
   const submit = (): void => {
-    if (!ready || busy.current || pending.current !== undefined || available?.state !== "available") return;
+    if (discard?.ref.current || !ready || busy.current || pending.current !== undefined || available?.state !== "available") return;
     if (binding === undefined) { setSave(commandSaveState(undefined)); return; }
     try { void perform(protectedCommand(binding, available, draft)); } catch { setSave(codedState("refused", "PROTECTED_SETTINGS_DRAFT_INVALID")); }
   };
   const autosave = useEffectEvent(submit);
   useEffect(() => {
-    if (!ready || explicitSave || available?.state !== "available" || save.state !== "idle" || Object.keys(draft).some(name => failedNames.includes(name))) return;
+    if (discard?.pending || !ready || explicitSave || available?.state !== "available" || save.state !== "idle" || Object.keys(draft).some(name => failedNames.includes(name))) return;
     const timer = window.setTimeout(() => autosave(), 1200);
     return () => window.clearTimeout(timer);
-  }, [available, draft, errors, explicitSave, failedNames, ready, save.state]);
+  }, [available, discard, draft, errors, explicitSave, failedNames, ready, save.state]);
   const adopted = useEffectEvent(() => {
     if (!busy.current || attemptScope.current !== scope) adoptRetained(binding, retained, settleUnknown, (commandId, confirmed) => {
       if (!live.current || pending.current !== commandId) return;
