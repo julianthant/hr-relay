@@ -338,22 +338,33 @@ session and shows any refusal from the same authority.
 A failed read or a missing receipt leaves an unknown result unresolved. An exact receipt for a
 version conflict with no effects offers **Reload the session** and keeps edits disabled until the
 session read succeeds. For preparation commands that evaluate against current authority, Check
-accepts an exact receipt whose audited applied version follows the submitted version and is at
-or before the served session version. An explicit comparison or enqueue receipt for a save
-requires the submitted version plus one. A successful no-op requires an audited evaluation
-version, which can be newer than the view that submitted the correction. For either confirmation,
-Check adopts the latest session with later edits intact. Missing or incompatible evidence keeps
-the attempt locked.
+can confirm a save whose audited `appliedVersion` is after the submitted revision and at or before
+the served revision. An explicit comparison or enqueue receipt for a save requires the submitted
+revision plus one. Enqueue also requires exact manifest and Queue readback.
+
+When a receipt names the served revision, the served session must satisfy the command's typed
+postcondition. For example, a correction must show the requested value for the specified row and
+field. If an eligible preparation receipt proves an effect at an earlier revision, Check can adopt
+the latest session with later edits intact. If the request is already a no-op in the submitted
+view and the served revision is unchanged, Check can settle from a matching successful receipt
+with no audited version changes when the typed readback matches. Once the served revision
+advances past the submitted revision, no-op recovery requires
+an audited `noOpVersion` between those revisions, inclusive. If the audit names the submitted
+revision, the submitted view must already satisfy the no-op request. Missing or incompatible
+evidence keeps the attempt locked.
+
 If the active operator or dashboard authority has changed, Check explains that the result is
 still unknown and asks the operator to verify it through the original session or get help.
 
 Mapping changes clear validation. Content-identical mapping, correction, and exclusion actions can be no-ops. Preparation commands use current authority rather than applying a general expected-version CAS. Selecting a comparison explicitly checks its observed version. Enqueue always checks `expectedVersion`.
 
 The exact Intake command result query exposes `appliedVersion` from the matching audit's
-Intake version advance. When a command accepts a no-op, its audit records the same Intake version
-before and after evaluation. The receipt exposes this revision as `noOpVersion` and carries
-`appliedVersion: null`. An audit without that entry provides no no-op proof. The query reads both
-versions from the audit inside the authority snapshot.
+Intake version advance. An audit entry with the same Intake version before and after evaluation
+produces `noOpVersion` and `appliedVersion: null`. An admitted audit with no version changes yields
+`appliedVersion: null` with `noOpVersion` omitted. The query reads the audit inside the authority
+snapshot. For a successful enqueue receipt, the audited run version changes must name exactly
+the same unique run IDs as the result's affected targets, in any order. The query rejects
+substituted, missing, or duplicate run targets.
 
 Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
 

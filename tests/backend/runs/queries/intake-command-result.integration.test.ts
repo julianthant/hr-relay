@@ -47,6 +47,39 @@ it("rejects a comparison conflict audit that records an effect on another target
   } finally { await f.dispose(); }
 });
 
+it.each(["substituted", "missing", "duplicate"] as const)("rejects %s enqueue audit run targets with a valid Intake advance", async mode => {
+  const f = await foundationFixture();
+  try {
+    const requestedAt = f.clock.now().toISOString();
+    const intakeSessionId = randomUUID();
+    const intake = { family: "intake" as const, intakeSessionId };
+    const runs = [UUID_1, randomUUID()].map(runId => ({ family: "run" as const, runId }));
+    const query = createIntakeCommandResultQuery(f.db);
+    const contradicted = {
+      substituted: [runs[0], { ...runs[1], runId: randomUUID() }],
+      missing: [runs[0]],
+      duplicate: [runs[0], runs[0]],
+    }[mode];
+    for (const [targets, matches] of [[contradicted, false], [[...runs].reverse(), true]] as const) {
+      const request = IntakeCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt, requestedBy: "local-operator",
+        source: "dashboard", family: "intake", type: "enqueue-intake-manifest", target: { intakeSessionId, expectedVersion: 2 },
+        payload: { dryRun: true } });
+      const result = CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [intake, ...runs] });
+      f.db.authority.commands.insert(request);
+      f.db.authority.commandAudits.insert({ auditId: randomUUID(), request, result, completedAt: requestedAt, affectedDependencyIds: [],
+        versionChanges: [{ target: intake, before: 2, after: 3 }, ...targets.map(target => ({ target, before: 0, after: 1 }))] });
+      const generation = f.db.getMeta().authorityGeneration;
+      const read = () => query(intakeSessionId, request.commandId);
+      if (matches) {
+        assert.deepEqual(read(), { state: "recorded", request, result, appliedVersion: 3 });
+      } else {
+        assert.throws(read, /intake-command-result-target-mismatch/u);
+      }
+      assert.equal(f.db.getMeta().authorityGeneration, generation);
+    }
+  } finally { await f.dispose(); }
+});
+
 describe("intake command readback", () => {
   it("reads only the actual recorded intake request and result for its exact session without effects", async () => {
     const h = await surface(), id = (await uploadRoster(h.intake)).session.intakeSessionId;
@@ -59,7 +92,8 @@ describe("intake command readback", () => {
     const audit = h.database.authority.commandAudits.findByCommand(outcome.commandId);
     assert.ok(audit);
     const change = audit.versionChanges[0];
-    assert.equal(readback.appliedVersion, change === undefined || change.before === change.after ? null : change.after);
+    const before: number | undefined = change?.before;
+    assert.equal(readback.appliedVersion, change === undefined || before === change.after ? null : change.after);
     assert.deepEqual(readback.request, h.database.authority.commands.get(outcome.commandId));
     assert.deepEqual(query(commandId(), outcome.commandId), { state: "unavailable" });
     assert.deepEqual(query(id, commandId()), { state: "unavailable" });

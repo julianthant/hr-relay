@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { act } from "react";
 import { afterEach, it } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
@@ -52,6 +53,12 @@ async function receiptAt(authority: Authority, url: string): Promise<Receipt> {
   const receipt = IntakeCommandResultWireSchema.parse(await (await authority.app.request(url)).json());
   assert.ok(receipt.state === "recorded");
   return receipt;
+}
+
+function assertReceiptMismatch(session: IntakeSessionWire, receipt: Receipt) {
+  const outcome = capturedExecutor()?.retainedAttempts()[0]?.outcome;
+  assert.ok(outcome?.kind === "uncertain" && typeof outcome.cause === "object" && outcome.cause !== null && "cause" in outcome.cause);
+  assert.deepEqual(outcome.cause.cause, { state: "mismatch", evidence: { session, reply: receipt.result } });
 }
 
 it("releases an audited stale comparison to Reload and keeps edits locked through a failed read", async () => {
@@ -111,12 +118,13 @@ it("releases an audited stale comparison to Reload and keeps edits locked throug
   assert.equal(authority.database.getMeta().authorityGeneration, generation);
 });
 
-const proofModes = ["exact", "missing proof", "revision ahead", "wrong evaluation revision", "wrong target", "wrong correction"] as const;
+const proofModes = ["exact", "missing proof", "revision ahead", "wrong evaluation revision", "wrong target", "wrong correction",
+  "contradicted current no-op", "existing exact no-op", "contradicted existing no-op"] as const;
 
 function servedReceipt(mode: (typeof proofModes)[number], receipt: Receipt, latest: IntakeSessionWire) {
   assert.ok(receipt.result.state === "applied" && receipt.request.type === "correct-intake-row");
   switch (mode) {
-    case "exact": return receipt;
+    case "exact": case "contradicted current no-op": case "existing exact no-op": case "contradicted existing no-op": return receipt;
     case "missing proof": return { ...receipt, noOpVersion: undefined };
     case "revision ahead": return { ...receipt, noOpVersion: latest.expectedVersion + 1 };
     case "wrong evaluation revision": return { ...receipt, noOpVersion: receipt.request.target.expectedVersion };
@@ -136,6 +144,11 @@ it.each(proofModes)("checks a lost identical correction from a stale view with %
   assert.equal(latest.expectedVersion, staleView.expectedVersion + 1);
   assert.equal(latest.corrections[0]?.correctedValue, correction.payload.correctedValue);
   assert.ok(latest.reservedManifestId);
+  const existingAudit = ["existing exact no-op", "contradicted existing no-op"].includes(mode);
+  const submitted = existingAudit ? latest : staleView;
+  const contradicted = ["contradicted current no-op", "contradicted existing no-op"].includes(mode);
+  const served = contradicted
+    ? { ...latest, corrections: latest.corrections.map(row => ({ ...row, correctedValue: "10998801" })) } : latest;
   const sent: IntakeRequest[] = [];
   const reads: string[] = [];
   const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {
@@ -143,42 +156,50 @@ it.each(proofModes)("checks a lost identical correction from a stale view with %
       assert.ok(typeof init.body === "string");
       const request = IntakeCommandRequestSchema.parse(JSON.parse(init.body));
       sent.push(request);
-      assert.equal(CommandResultSchema.parse(await (await authority.post(request)).json()).state, "applied");
+      if (existingAudit) {
+        const journal = authority.database.authority;
+        journal.commands.insert(request);
+        journal.commandAudits.insert({ auditId: randomUUID(), request, result: applied(request),
+          completedAt: authority.clock.now().toISOString(), versionChanges: [], affectedDependencyIds: [] });
+      } else {
+        assert.equal(CommandResultSchema.parse(await (await authority.post(request)).json()).state, "applied");
+      }
       throw new Error("lost response");
     }
     reads.push(url);
-    if (!url.includes("/commands/")) return authority.app.request(url);
+    if (!url.includes("/commands/")) return contradicted ? Response.json(served) : authority.app.request(url);
     return Response.json(servedReceipt(mode, await receiptAt(authority, url), latest));
   } });
   let model!: ReturnType<typeof useIntakeCommands>;
   const adopted: IntakeSessionWire[] = [];
   await mount(client, value => { model = value; }, session => { adopted.push(session); }, { sessionId: staleView.intakeSessionId });
-  await act(async () => model.issue(staleView, correction, "correct"));
+  await act(async () => model.issue(submitted, correction, "correct"));
   assert.ok(model.recovery);
-  assert.equal(sent[0]?.target.expectedVersion, staleView.expectedVersion);
+  assert.equal(sent[0]?.target.expectedVersion, submitted.expectedVersion);
   assert.deepEqual(reads, []);
   assert.deepEqual(await authority.intake.read(staleView.intakeSessionId), latest);
   const generation = authority.database.getMeta().authorityGeneration;
   const sessionUrl = `http://intake.test/api/v1/intake/${staleView.intakeSessionId}`;
   const receiptUrl = `${sessionUrl}/commands/${sent[0].commandId}`;
   await act(async () => model.recovery?.retry());
-  const confirmed = mode === "exact";
+  const confirmed = ["exact", "existing exact no-op"].includes(mode);
   assert.equal(capturedExecutor()?.retainedAttempts()[0]?.outcome?.kind, confirmed ? "confirmed" : "uncertain");
   assert.equal(model.recovery === null, confirmed);
   assert.equal(model.busy, !confirmed);
   assert.deepEqual(adopted, confirmed ? [latest] : []);
-  assert.deepEqual(reads, mode === "wrong target" || mode === "wrong correction" ? [receiptUrl] : [receiptUrl, sessionUrl]);
+  assert.deepEqual(reads, ["wrong target", "wrong correction"].includes(mode) ? [receiptUrl] : [receiptUrl, sessionUrl]);
   const receipt = await receiptAt(authority, receiptUrl);
   assert.deepEqual(receipt.request, { ...sent[0], requestedAt: receipt.request.requestedAt });
   assert.equal(receipt.appliedVersion, null);
-  assert.equal(receipt.noOpVersion, latest.expectedVersion);
+  assert.equal(receipt.noOpVersion, existingAudit ? undefined : latest.expectedVersion);
+  if (contradicted) assertReceiptMismatch(served, receipt);
   assert.equal(sent.length, 1);
   assert.equal(authority.database.getMeta().authorityGeneration, generation);
   if (confirmed) authority.restart();
   assert.deepEqual(await receiptAt(authority, receiptUrl), receipt);
 });
 
-const advanceModes = ["lost", "delayed", "later edit", "ahead", "at submitted", "missing", "saved and no-op", "fractional"] as const;
+const advanceModes = ["lost", "delayed", "later edit", "ahead", "at submitted", "missing", "saved and no-op", "fractional", "contradicted current save"] as const;
 
 function advancedReceipt(mode: (typeof advanceModes)[number], receipt: Receipt) {
   switch (mode) {
@@ -227,6 +248,10 @@ it.each(advanceModes)("settles a v2 correction applied at v4 after a second view
       throw new Error("lost response");
     }
     reads.push(url);
+    if (!url.includes("/commands/") && mode === "contradicted current save") {
+      const current = await authority.intake.read(staleView.intakeSessionId);
+      return Response.json({ ...current, corrections: [] });
+    }
     if (!url.includes("/commands/")) return authority.app.request(url);
     return Response.json(advancedReceipt(mode, await receiptAt(authority, url)));
   } });
@@ -270,6 +295,7 @@ it.each(advanceModes)("settles a v2 correction applied at v4 after a second view
   await act(async () => model.recovery?.retry());
   const confirmed = mode === "lost" || mode === "later edit";
   assertAdvancedReceiptOutcome(confirmed, latest, receipt);
+  if (mode === "contradicted current save") assertReceiptMismatch({ ...latest, corrections: [] }, receipt);
   assert.deepEqual([model.recovery === null, model.busy, adopted], [confirmed, !confirmed, confirmed ? [latest] : []]);
   assert.deepEqual(reads, mode === "saved and no-op" || mode === "fractional" ? [receiptUrl] : [receiptUrl, sessionUrl]);
   assert.equal(sent.length, 1);

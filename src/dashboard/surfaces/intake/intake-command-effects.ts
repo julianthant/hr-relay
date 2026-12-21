@@ -57,14 +57,14 @@ function identityHolds(request: IntakeRequest, before: IntakeSessionWire, next: 
     && keeps(before, next, "intakeSessionId", "targets", "workflow", "sourceName", "reservedManifestId", "artifact");
 }
 
-function inspectEffect(payload: Payload<"inspect-intake">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
+function inspectEffect(payload: Payload<"inspect-intake">, before: IntakeSessionWire, next: IntakeSessionWire, layoutChanged = false): boolean {
   const { sheet, headerRowIndex, comparisonManifestId } = payload;
   const headerHolds = headerRowIndex === undefined ? next.sheet !== before.sheet || next.headerRowIndex === before.headerRowIndex
     : next.headerRowIndex === headerRowIndex;
   const comparisonHolds = comparisonManifestId === undefined ? next.comparisonManifestId === before.comparisonManifestId
     : next.comparisonManifestId === comparisonManifestId && next.rerun?.intakeManifestId === comparisonManifestId;
   return next.sheet === (sheet ?? before.sheet) && headerHolds && comparisonHolds
-    && (layoutKept(before, next) ? keeps(before, next, "state", "validation", "bindings", "corrections", "exclusions")
+    && (!layoutChanged && layoutKept(before, next) ? keeps(before, next, "state", "validation", "bindings", "corrections", "exclusions")
       : reviewCleared(next) && next.bindings.length + next.corrections.length + next.exclusions.length === 0);
 }
 
@@ -133,11 +133,11 @@ async function enqueueEffect(client: DashboardClient, { request, before, next, r
     && items.size === 0;
 }
 
-async function typedEffect(client: DashboardClient, input: EffectInput): Promise<boolean> {
+async function typedEffect(client: DashboardClient, input: EffectInput, atReceiptRevision = false): Promise<boolean> {
   const { request, before, next, changed } = input;
   const rowHolds = () => changed ? reviewCleared(next) : keeps(before, next, "state", "validation");
   switch (request.type) {
-    case "inspect-intake": return inspectEffect(request.payload, before, next);
+    case "inspect-intake": return inspectEffect(request.payload, before, next, atReceiptRevision && changed);
     case "confirm-intake-mapping": return mappingEffect(request.payload, before, next) && rowHolds();
     case "correct-intake-row": return correctionEffect(request.payload, before, next) && rowHolds();
     case "exclude-intake-row": return exclusionEffect(request.payload, before, next) && rowHolds();
@@ -149,7 +149,8 @@ async function typedEffect(client: DashboardClient, input: EffectInput): Promise
 async function commandEffect(client: DashboardClient, input: EffectInput, receipt: IntakeReceipt | undefined): Promise<boolean> {
   const { request, before, next, reply, changed } = input;
   const version = request.target.expectedVersion + (changed ? 1 : 0);
-  return next.expectedVersion === version && (receipt === undefined || (changed ? receipt.appliedVersion === version : receipt.noOpVersion === version))
+  return next.expectedVersion === version && (receipt === undefined || (changed ? receipt.appliedVersion === version
+    : receipt.appliedVersion === null && (receipt.noOpVersion === undefined || receipt.noOpVersion === version)))
     && same(before.constants, next.constants) && await typedEffect(client, input)
     && (request.type === "inspect-intake" || layoutKept(before, next) && keeps(before, next, "headerFingerprint", "comparisonManifestId"))
     && (request.type === "enqueue-intake-manifest" || reply.affectedTargets.length === 1);
@@ -165,23 +166,24 @@ function noOpHolds({ request, before, next }: EffectInput, version: number): boo
     && (comparisonManifestId === undefined || comparisonManifestId === before.comparisonManifestId);
 }
 
-function earlierReceiptMatches({ appliedVersion, noOpVersion, result }: IntakeReceipt, input: EffectInput): boolean {
-  const { request, next, reply } = input;
-  const firstAdvance = request.target.expectedVersion + 1;
-  return (appliedVersion === null
+function earlierReceiptVersionHolds({ appliedVersion, noOpVersion }: IntakeReceipt, input: EffectInput): boolean {
+  const { request, next } = input, firstAdvance = request.target.expectedVersion + 1;
+  return appliedVersion === null
     ? noOpVersion !== undefined && noOpHolds(input, noOpVersion)
     : noOpVersion === undefined && (appliedVersion === firstAdvance ? appliedVersion < next.expectedVersion
       : appliedVersion > firstAdvance && appliedVersion <= next.expectedVersion
-        && (request.type !== "inspect-intake" || request.payload.comparisonManifestId === undefined)))
-    && (result.state === "applied" || result.state === "already-applied")
-    && same(result.affectedTargets, reply.affectedTargets) && reply.affectedTargets.length === 1;
+        && (request.type !== "inspect-intake" || request.payload.comparisonManifestId === undefined));
 }
 
-function earlierReceipt(input: EffectInput, receipt: IntakeReceipt | undefined): IntakeReceipt | "unproved" | undefined {
-  if (receipt === undefined) return undefined;
-  const { request, before, next } = input;
-  const eligible = request.type !== "enqueue-intake-manifest" && same(before.constants, next.constants);
-  return eligible && earlierReceiptMatches(receipt, input) ? receipt : "unproved";
+async function earlierReceiptMatches(client: DashboardClient, input: EffectInput, receipt: IntakeReceipt): Promise<boolean> {
+  const { request, before, next, reply } = input;
+  const { result, appliedVersion, noOpVersion } = receipt;
+  return request.type !== "enqueue-intake-manifest" && same(before.constants, next.constants)
+    && (result.state === "applied" || result.state === "already-applied") && reply.affectedTargets.length === 1
+    && same(result.affectedTargets, reply.affectedTargets) && earlierReceiptVersionHolds(receipt, input)
+    && ((appliedVersion ?? noOpVersion) !== next.expectedVersion
+      || (appliedVersion !== null || next.state === "mapping" || next.state === "validated")
+        && await typedEffect(client, { ...input, before: next, changed: appliedVersion !== null }, true));
 }
 
 type VerifyBasis = Readonly<{ before: IntakeSessionWire; zone: string; receipt?: IntakeReceipt | undefined }>;
@@ -190,11 +192,9 @@ export async function verifyIntakeCommand(client: DashboardClient, { before, zon
   const next = IntakeSessionWireSchema.parse(await client.intakeSession(request.target.intakeSessionId));
   const evidence = { session: next, reply };
   if (!identityHolds(request, before, next, reply)) return { state: "mismatch", evidence };
-  const changed = commandChanged(request, before, next);
-  const input = { request, before, next, reply, zone, changed };
+  const input = { request, before, next, reply, zone, changed: commandChanged(request, before, next) };
   if (await commandEffect(client, input, receipt)) return { state: "matched", evidence };
-  const earlier = earlierReceipt(input, receipt);
-  if (typeof earlier === "object") return { state: "matched", evidence: { ...evidence, earlierReceipt: earlier } };
-  const newer = next.expectedVersion > request.target.expectedVersion + (changed ? 1 : 0);
-  return { state: earlier === undefined && newer ? "conflict" : "mismatch", evidence };
+  if (receipt && await earlierReceiptMatches(client, input, receipt)) return { state: "matched", evidence: { ...evidence, earlierReceipt: receipt } };
+  const newer = next.expectedVersion > request.target.expectedVersion + (input.changed ? 1 : 0);
+  return { state: receipt === undefined && newer ? "conflict" : "mismatch", evidence };
 }
