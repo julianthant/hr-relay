@@ -50,13 +50,15 @@ function pdfBlockedReason(pdfInput: GateFacts["pdfInput"], preview: RunInputPrev
   return referenceMissing ? MISSING_REFERENCE_REASON : null;
 }
 
-function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInput, preview, inputRun }: GateFacts): string | null {
+function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInput, preview, inputRun, readiness }: GateFacts): string | null {
   const referenceMissing = spreadsheets.requiredTypes.some(typeId => draft.referenceSelections[typeId] === undefined);
   if (pdfSurface !== undefined) return pdfBlockedReason(pdfInput, preview, referenceMissing);
   if (inputRun.state !== "present") return inputRun.reason;
   if (preview.problem !== null) return preview.dateProblems === undefined ? "Fix the refused entry first." : "Fix the date first.";
   if (preview.entries.length === 0) return savedRows.rowCapability === undefined ? "Type at least one value." : "Select at least one saved row.";
-  return referenceMissing ? MISSING_REFERENCE_REASON : null;
+  if (referenceMissing) return MISSING_REFERENCE_REASON;
+  if (inputRun.surface.worksheetInput !== undefined && (readiness.referencesUnavailable || readiness.spreadsheetGone)) return "Choose an available worksheet.";
+  return null;
 }
 
 function rerunInputBlockedOf({ pdfSurface, preview, declaredInput }: GateFacts, blockedReason: string | null): boolean {

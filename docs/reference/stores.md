@@ -359,6 +359,30 @@ _No tasks registered._
 | `workflow:onboarding/read-i9-lookup` | Retain delegated I-9 lookup | read | read | — (sessionless) | — | `subject`, `expectedItemId`, `outcomes` | `state="not-required"` + `subjectState` / `state="checked"` + `childRunId`, `result` | ∞ | bound |
 | `workflow:onboarding/read-i9-profile-plan` | Plan I-9 profile creation | read | read | — (sessionless) | — | `plan`, `lookup` | `state="not-required"` + `subjectState` / `state="existing-profile"` + `profileId`, `i9Status` / `state="review-required"` + `reason` / `state="creation-required"` + `request` | ∞ | bound |
 
+### `workflow:process-eid` and `workflow:process-eid-row`
+
+Process EID reads approved all-row spreadsheet captures and delegates one read-only child per
+eligible row. The parent publishes a new results workbook through `workbooks/read-result`; it
+never patches a source workbook. A hidden `process-eid-results` child binds the exact result table to its own immutable publication.
+A recovered member produces a fresh publication child and workbook while preserving the earlier
+workbook. Retry retains successful upstream reads. Restart reads a changed transaction again.
+
+Process EID refuses pre-existing no-match, detail or grid evidence before submitting the search.
+It accepts an explicit no-match banner only when processing made the search form unavailable
+and the plain search form returns with the requested transaction number. An unproven banner
+keeps the search pending within its 45-second response budget. An exact hire detail with a
+pending ID is a separate result. It checks the Smart HR counter against the rows and expands
+partial results with View All. It rechecks the complete ordered transaction list and counter
+before opening a unique exact transaction and reads the complete detail binding twice. At 300 rows the search may be capped, so Process EID
+refuses the grid before opening any transaction. Missing or contradictory evidence stops the lookup.
+
+| Task ID | Purpose | Freshness |
+| --- | --- | --- |
+| `workflow:process-eid/read-roster` | Retain the approved captured roster and skipped rows | ∞ |
+| `workflow:process-eid-row/verify-row` | Reject repeated transaction bindings before acquisition | ∞ |
+| `ucpath/read-transaction-employee` | Read the exact transaction, sole hire name, ID, approval and date | 0 |
+| `workflow:process-eid-row/match-employee` | Compare both roster names and withhold mismatched IDs | ∞ |
+
 ### `workflow:person-lookup`
 
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 2 (2 read · 0 prepare · 0 commit)
@@ -424,6 +448,7 @@ Each registry imports implementations from its adjacent `tasks/` folder.
 | `normalization` | Contact normalization rules and optional Census or Nominatim geocode advice for operator review. It does not apply changes to an HR system. |
 | `ocr` | Form-page instruction construction, `ocr.extract` provider invocation, and response admission through `admitOcrExtraction`. A partial or mismatched form answer refuses. |
 | `roster` | Spreadsheet mapping verification, canonical cell coercion, and subject matching. |
+| `workflow:process-eid`, `workflow:process-eid-row` | Captured roster validation and name comparison without external writes. |
 | `workflow:person-lookup` | Active-status fold over UCPath and CRM facts. |
 | `workflow:separations` | Termination type, identity, identity approval, department option, separation plan, subject, active employment, dates, and termination receipt folds. |
 
@@ -456,6 +481,8 @@ namespaces. These examples show two of those compositions.
 
 | Workflow | Stores used | Composition |
 | --- | --- | --- |
+| `process-eid` | `workbooks`, `workflow:process-eid` | Captured-roster delegation and separate results publication. |
+| `process-eid-row` | `ucpath`, `workflow:process-eid-row` | Exact transaction lookup, duplicate refusal and lived/legal name comparison. |
 | `person-lookup` | `ucpath`, `crm`, `workbooks`, `workflow:person-lookup` | UCPath search, CRM cross-verification, active-status fold, conditional CRM dates, and the optional reference spreadsheet check. The active-status fold uses `always-rerun`; page reads use checkpoints. |
 | `separations` | `kuali`, `ucpath`, `new-kronos`, `workbooks`, `workflow:separations` | Kuali document facts, subject and employment resolution, timecard reads, date reconciliation, identity authority, pending termination sweep, termination filing, receipt validation, and Kuali field save. |
 

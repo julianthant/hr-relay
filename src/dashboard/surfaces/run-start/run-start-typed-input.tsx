@@ -1,6 +1,7 @@
 import type { RefObject, ReactNode } from "react";
 import { CircleAlert, X } from "lucide-react";
 import { startTransition, useId } from "react";
+import { splitPeopleBatch } from "../../../models/workflow/ingress-parser.js";
 import type { InputRunSurface, TypedDateControl, TypedInputDraft } from "../../../models/workflow/ingress.js";
 import { cn } from "../../lib/class-names.js";
 import { DateInput, IconButton, Textarea } from "../../ds/ui.js";
@@ -67,11 +68,13 @@ function refusedEntry(preview: RunInputPreview, index: number): boolean {
   return preview.problem !== null && (preview.refusedIndexes === undefined || preview.refusedIndexes.includes(index));
 }
 
-function ParsedInput({ preview, editable, locked, onRemove }: {
-  preview: RunInputPreview; editable: boolean; locked: boolean; onRemove: (index: number) => void;
+function ParsedInput({ preview, editable, locked, onRemove, peopleBatch }: {
+  preview: RunInputPreview; peopleBatch: boolean; editable: boolean; locked: boolean; onRemove: (index: number) => void;
 }) {
   if (preview.entries.length === 0) return null;
-  return <RunList title="Parsed input" label="Parsed input" aside={`${preview.entries.length} ${preview.entries.length === 1 ? "run" : "runs"}`}>
+  const count = peopleBatch ? splitPeopleBatch(preview.entries[0].sourceText).length : preview.entries.length;
+  const summary = peopleBatch ? `${count} ${count === 1 ? "person" : "people"} · 1 batch` : `${count} ${count === 1 ? "run" : "runs"}`;
+  return <RunList title="Parsed input" label="Parsed input" aside={summary}>
     {preview.entries.map(entry => <RunListRow key={entry.index} title={<span className={cn("font-mono", refusedEntry(preview, entry.index) && "text-ui-danger")}>{entry.sourceText}</span>}>
       {preview.problem !== null && preview.refusedIndexes?.includes(entry.index) === true && <span className="flex items-center gap-2 text-body text-ui-secondary"><CircleAlert aria-hidden className={`${dsIcon.md} text-ui-danger`} />Not valid</span>}
       {editable && <IconButton size="xs" label={`Remove ${entry.sourceText}`} disabled={locked} icon={<X aria-hidden className={dsIcon.md} />} onClick={() => onRemove(entry.index)} />}
@@ -84,7 +87,15 @@ function dateControlsOf(declaration: TypedDeclaration | undefined, mode: TypedMo
 }
 
 function inputLabelOf(surface: InputRunSurface, mode: TypedMode): string {
+  if (surface.peopleBatch) return "Employee IDs or email addresses";
   return mode?.inputLabel ?? inputRunFieldLabel(surface.parser);
+}
+
+function typedSelection(surface: InputRunSurface, draft: TypedInputDraft) {
+  const declaration = surface.typedInput;
+  const values = declaration === undefined ? draft : { ...typedInputDefaults(declaration), ...draft };
+  const mode = declaration === undefined ? undefined : typedInputMode(declaration, values);
+  return { declaration, values, mode };
 }
 
 export function TypedInput({ surface, workflowId, text, onText, preview, inputRef, draft = {}, locked = false, onValue, rows }: {
@@ -102,9 +113,7 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
   const errorBase = useId();
   const inputError = preview.dateProblems === undefined ? preview.problem : null;
   const inputErrorId = inputError === null ? undefined : `${errorBase}-input`;
-  const declaration = surface.typedInput;
-  const values = declaration === undefined ? draft : { ...typedInputDefaults(declaration), ...draft };
-  const mode = declaration === undefined ? undefined : typedInputMode(declaration, values);
+  const { declaration, values, mode } = typedSelection(surface, draft);
   const dates = dateControlsOf(declaration, mode);
   const editableParser = editableParserOf(surface, mode);
   const separator = entrySeparator(editableParser, declaration);
@@ -127,13 +136,13 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
       </RunList>}
     </>}
     {rows === undefined
-      ? <RunSection title="Input" description={`${inputLabel}.`}>
+      ? <RunSection title="Input" description={surface.peopleBatch ? "Separate employee IDs or email addresses with commas, semicolons or new lines." : `${inputLabel}.`}>
         <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
           aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={inputErrorId}
           placeholder={typedPlaceholder(surface, mode)} onChange={event => onText(event.target.value)} onBlur={normalize} />
         {inputError !== null && <p id={inputErrorId} role="alert" className="m-0 text-caption text-ui-danger">{inputError}</p>}
       </RunSection>
       : <>{rows.input}{preview.problem !== null && !rows.ownNotice && <FailureNotice sentence={preview.problem} />}</>}
-    {rows === undefined && <ParsedInput preview={preview} editable={editableParser !== undefined} locked={locked} onRemove={removeEntry} />}
+    {rows === undefined && <ParsedInput preview={preview} peopleBatch={surface.peopleBatch === true} editable={editableParser !== undefined} locked={locked} onRemove={removeEntry} />}
   </>;
 }

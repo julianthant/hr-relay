@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
+import { seedDemoContent } from "../../../../scripts/seeds/everyday.js";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { act } from "react";
@@ -8,6 +10,8 @@ import { createStartPlanService } from "../../../../src/backend/runs/commands/st
 import { projectStartRows, projectStartSteps, startRowWire } from "../../../../src/backend/runs/start/step-selection.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
+import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
+import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { parseRunWorkbookReference } from "../../../../src/models/dashboard/workbooks.js";
 import { CRM_DOCUMENT_ROSTER_FIELDS } from "../../../../src/models/workflows/crm-doc-download/documents.js";
@@ -74,7 +78,14 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(node => node.textContent === "Nov 2"); assert.ok(item);
   await act(async () => { item.click(); }); await h.settle();
   await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-  await dialog.type(manual ? `${EMAIL}; ${SECOND_EMAIL}` : EMAIL); await dialog.press("Next");
+  assert.match(dialog.text(), /commas, semicolons or new lines/u);
+  const mixed = `10000001, ${EMAIL}; 10000002\n${SECOND_EMAIL}`;
+  await dialog.type(mixed);
+  assert.match(dialog.text(), /4 people · 1 batch/u);
+  assert.equal(dialog.typedInput().value, mixed);
+  await dialog.type(manual ? `${EMAIL}; ${SECOND_EMAIL}` : EMAIL);
+  assert.match(dialog.text(), manual ? /2 people · 1 batch/u : /1 person · 1 batch/u);
+  await dialog.press("Next");
   const firstRecord = `fixture | | ${EMAIL} |`;
   const typedRecords = `${firstRecord}; second | | ${SECOND_EMAIL} |`;
   if (manual) {
@@ -121,4 +132,77 @@ it.each([false, true])("captures each chosen worksheet when starting CRM Documen
   const references = (runs[0].input.workbookReferences ?? []).map(bound => parseRunWorkbookReference(bound));
   assert.deepEqual(references.map(reference => reference.snapshot.worksheets.map(worksheet => worksheet.sheetId)), [["Nov 2"], ["Nov 16"]]);
   assert.deepEqual(references.map(reference => reference.snapshot.rows[0]?.matches.length), [1, 1]);
+});
+
+it("selects the mapped sample roster without typing, keeps its version on return and blocks Next after removal", async () => {
+  const flow = DESCRIPTORS.find(candidate => candidate.id === "process-eid");
+  assert.ok(flow?.surfaces.inputRun && flow.workbookReference);
+  assert.deepEqual(previewRunInput(flow.surfaces.inputRun, "").submissions, [{ source: "roster" }]);
+  const f = await world.createHarness(undefined, { descriptors: [flow] });
+  const { authority } = f.database;
+  f.database.bindAssistantEpoch(() => 1);
+  seedDemoContent(authority, { now: f.clock.now(), profileId: f.database.getMeta().profileId });
+  const library = createWorkbookLibraryService({ repository: authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
+  const workflow = { ...crmFlow, workflowId: flow.id, label: flow.label, version: flow.version,
+    requiredWorkbookFields: [...flow.requiredWorkbookFields], workbookReference: flow.workbookReference,
+    steps: projectStartSteps(flow), rows: projectStartRows(flow).map(startRowWire), inputRun: { state: "present" as const, surface: flow.surfaces.inputRun } };
+  const catalog = authority.workbooks.catalog();
+  const book = catalog.find(entry => entry.name === "Sample Onboarding Tracker.xlsx");
+  assert.ok(book);
+  const compatible = library.compatibility([crm, flow]);
+  for (const id of [crm.id, flow.id]) {
+    const sources = compatible.workflows.find(item => item.workflowId === id)?.sources;
+    assert.deepEqual(sources?.map(source => [source.libraryId, source.sheetId, source.version]), [[book.libraryId, "roster", book.version]]);
+  }
+  const client = h.stubClient({
+    workbookList: async () => [], workbookCatalog: async () => catalog, workbookTypes: async () => authority.workbooks.types(),
+    workbookCompatibility: async () => library.compatibility([flow]),
+    readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: "Sample dashboard" }),
+    submitStartPlan: async () => assert.fail("sample planning is unavailable"),
+    executeCommand: async () => assert.fail("sample execution is unavailable"),
+  });
+  const dialog = await h.openDialog(client, { workflows: [workflow], panelWorkflowId: flow.id });
+  await h.settle();
+  assert.equal(document.querySelectorAll("textarea").length, 0);
+  assert.match(dialog.text(), /Lived name.*Transaction.*Employee ID/iu);
+  assert.match(dialog.text(), /Optional: Legal name/iu);
+  assert.equal(dialog.disabled("Next"), true);
+  await dialog.press("Add spreadsheet");
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Find a spreadsheet"]');
+  assert.ok(search);
+  const disabled = document.querySelector('[aria-label="Sample Work Study Roster.xlsx"] [role="menuitem"]');
+  assert.equal(disabled?.getAttribute("aria-disabled"), "true");
+  await act(async () => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  assert.equal(dialog.stage(), "Input");
+  await h.chooseReference(book.name);
+  assert.equal(dialog.disabled("Next"), false);
+  await dialog.press("Next");
+  await h.settle();
+  assert.equal(dialog.stage(), "Start");
+  assert.ok(dialog.text().includes(book.name));
+  assert.match(dialog.text(), /Worksheets.*Roster/u);
+  assert.equal(dialog.disabled("Start run"), true);
+  await dialog.press("1 Input");
+  assert.ok(dialog.text().includes(book.name));
+  await dialog.press(`Remove ${book.name}`);
+  assert.equal(dialog.disabled("Next"), true);
+  assert.equal(library.read(book.libraryId).version, book.version);
+  await h.cleanup();
+  const snapshot = RerunValuesSnapshotSchema.parse({
+    source: { runId: RUN_DIALOG_RERUN_SOURCE.runId, version: RUN_DIALOG_RERUN_SOURCE.expectedVersion, workflow: flow.id,
+      descriptorVersion: flow.version, contractFingerprint: h.HASH, outcome: "done", dryRun: false, priority: "interactive", browserMode: "headless" },
+    sourceInput: { state: "available", value: { source: "roster" } },
+    spreadsheets: [{ typeId: flow.workbookReference.id, libraryId: book.libraryId, sheetId: "roster" }],
+    steps: [], values: [], transactions: [],
+  });
+  const rerun = await h.openDialog({ ...client, rerunValues: async () => ({ state: "available", snapshot }) },
+    { workflows: [workflow], panelWorkflowId: flow.id, rerunSource: RUN_DIALOG_RERUN_SOURCE });
+  for (let wait = 0; wait < 6; wait += 1) await h.settle();
+  assert.equal(rerun.stage(), "Steps");
+  assert.ok(rerun.text().includes(book.name));
+  assert.equal(document.querySelectorAll("textarea").length, 0);
+  await rerun.press("Next");
+  assert.equal(rerun.stage(), "Start");
+  assert.ok(rerun.text().includes(book.name));
+  assert.equal(rerun.disabled("Start run"), true);
 });

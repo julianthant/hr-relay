@@ -1,4 +1,3 @@
-/** Contract identity, computed in memory from declared shapes only: browser-safe, no source reads. Code-only edits are covered by the build id on writes. */
 import type { z } from "zod";
 import type { AnyTaskContract } from "../models/task/task-contract.js";
 import { deriveSchemaHash } from "../models/validation/schema-bound-value.js";
@@ -6,7 +5,6 @@ import { FingerprintSchema, type Fingerprint } from "../rules/identity/ids.js";
 import { canonicalJsonStringify, type JsonValue } from "../rules/validation/canonical-json.js";
 import { sha256Hex } from "../rules/validation/sha256.js";
 
-/** Bump by hand when kit semantics change; it invalidates every stored contract identity. */
 export const WORKFLOW_KIT_VERSION = 1;
 
 type ContractShape = Pick<AnyTaskContract, "id" | "effect"> & Readonly<{ input: z.ZodType; output: z.ZodType }>;
@@ -41,7 +39,7 @@ export function workflowContractFingerprint(input: Readonly<{
   graph: readonly Readonly<{ id: string; kind: string; dependsOn: readonly string[] }>[];
   contracts: readonly ContractShape[];
   requiredWorkbookFields?: readonly string[];
-  workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[] }>;
+  workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[]; optionalFields?: readonly string[] }>;
   workbookCheck?: Readonly<{ id: string; keyFieldId: string }>;
   referenceFields?: Readonly<{ key: string; input?: Readonly<Record<string, string | readonly string[]>>;
     outputs: Readonly<Record<string, Readonly<Record<string, string | readonly string[]>>>> }>;

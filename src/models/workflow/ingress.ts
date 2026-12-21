@@ -114,6 +114,8 @@ export type TypedInputSurface = z.infer<typeof TypedInputSurfaceSchema>;
 export type TypedInputDraft = Readonly<Record<string, string | boolean>>;
 
 export const InputRunSurfaceSchema = z.strictObject({
+  worksheetInput: z.literal("roster").optional(),
+  peopleBatch: z.literal(true).optional(),
   placeholder: z.string().min(1),
   parser: InputParserSpecSchema,
   assistantOnly: z.literal(true).optional(),

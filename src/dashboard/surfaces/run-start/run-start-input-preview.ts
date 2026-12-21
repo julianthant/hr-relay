@@ -116,6 +116,7 @@ function refusedPreview(surface: InputRunSurface, text: string, draft: TypedInpu
 }
 
 export function previewRunInput(surface: InputRunSurface, text: string, draft: TypedInputDraft = {}, sourceInput?: JsonValue): RunInputPreview {
+  if (surface.worksheetInput !== undefined) return previewPlain(surface.parser, surface.worksheetInput);
   if (text.trim().length === 0) return emptyPreview(surface, draft);
   try {
     if (surface.typedInput !== undefined) return previewTyped(surface.typedInput, text, draft, sourceInput);

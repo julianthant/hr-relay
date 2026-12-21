@@ -91,7 +91,7 @@ function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typ
   const { library, selectedWorkflow, checkSheets, worksheetSources } = spreadsheets;
   const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
   return <RunSpreadsheets check={check !== undefined && checkSheets.length > 0 ? check : undefined} {...libraryProps(scope)} inspectWorksheets={referencesOnly}
-    reference={{ requiredFields, sheets: referenceSheets(spreadsheets),
+    reference={{ requiredFields, optionalFields: spreadsheets.workbookReference?.optionalFields?.map(id => spreadsheetField(id).label), sheets: referenceSheets(spreadsheets),
       chosenLibraryId: referenceDrafts[typeId]?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
       worksheets: worksheetSources.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })),
       onPick: libraryId => {
@@ -144,6 +144,7 @@ function InputSource({ scope }: { scope: InputScope }) {
       <EmptyState className="p-[var(--ds-space-base)]" icon={<Keyboard aria-hidden className={dsIcon.lg} />} title="No typed start for this workflow" description={inputRun.reason} />
     </Well>;
   }
+  if (inputRun.surface.worksheetInput !== undefined) return null;
   return <TypedInput
     surface={inputRun.surface}
     workflowId={view.workflowId}

@@ -32,7 +32,7 @@ export interface RunStartWorkflow {
     | { readonly state: "absent"; readonly reason: string };
   readonly spreadsheetIntake: boolean;
   readonly requiredWorkbookFields: readonly string[];
-  readonly workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[] }>;
+  readonly workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[]; optionalFields?: readonly string[] }>;
   readonly workbookCheck?: Readonly<{ id: string; keyFieldId: string }>;
 }
 

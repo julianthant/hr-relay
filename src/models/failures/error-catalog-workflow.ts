@@ -1,6 +1,10 @@
 import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 
 export const WORKFLOW_ERRORS = Object.freeze({
+  PROCESS_EID_ROSTER_INVALID: catalogEntry("The local roster could not be read. Check its worksheet, headers and values.", EmptyParametersSchema),
+  PROCESS_EID_ROSTER_CONFLICT: catalogEntry("The roster repeats this transaction. Correct the conflicting rows. No employee ID was assigned.", EmptyParametersSchema),
+  PROCESS_EID_TRANSACTION_UNREADABLE: catalogEntry("The exact UCPath transaction could not be read. No employee ID was assigned.", EmptyParametersSchema),
+  PROCESS_EID_NAME_MISMATCH: catalogEntry("The UCPath transaction name matches neither roster spelling. No employee ID was assigned.", EmptyParametersSchema),
   DELEGATION_CONFIG_UNAVAILABLE: catalogEntry("Saved settings could not be checked, so the next workflow stopped.", EmptyParametersSchema),
   AMBIGUOUS_ACTION_LIST_MATCH: catalogEntry("More than one Kuali Action List item matches this document.", EmptyParametersSchema),
   BLANK_TERMINATION_TYPE: catalogEntry("The separation document has no termination type.", EmptyParametersSchema),

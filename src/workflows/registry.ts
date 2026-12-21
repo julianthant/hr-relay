@@ -9,14 +9,17 @@ import { registration as ocr } from "./ocr/index.js";
 import { registration as ocrPage } from "./ocr-page/index.js";
 import { registration as onbase } from "./onbase/index.js";
 import { registration as onboarding } from "./onboarding/index.js";
+import { registration as processEid } from "./process-eid/index.js";
+import { registration as processEidResults } from "./process-eid-results/index.js";
+import { registration as processEidRow } from "./process-eid-row/index.js";
 import { registration as personLookup } from "./person-lookup/index.js";
 import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
 import { registration as workStudy } from "./work-study/index.js";
 
-/** Public standalone workflows, in dashboard order. */
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
+  processEid,
   separations,
   onboarding,
   workStudy,
@@ -27,8 +30,9 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
 
-/** Workflows that run only as a parent's delegated children. */
 export const CHILD_ONLY_WORKFLOWS = Object.freeze([
+  processEidRow,
+  processEidResults,
   emergencyContactMember,
   i9Check,
   i9Lookup,

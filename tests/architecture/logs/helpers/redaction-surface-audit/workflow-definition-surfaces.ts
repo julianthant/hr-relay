@@ -42,7 +42,7 @@ export const workflowDefinitionCatalog: {
     ],
     bootstrapWorkbookContracts: [
       { surface: 'wire/bootstrap', path: 'workflows[].start.requiredWorkbookFields[]', origin: 'repository-authored' },
-      ...['id', 'keyFieldId', 'writableFields[]'].map(path => ({ surface: 'wire/bootstrap', path: `workflows[].start.workbookReference.${path}`, origin: 'repository-authored' as const })),
+      ...['id', 'keyFieldId', 'writableFields[]', 'optionalFields[]'].map(path => ({ surface: 'wire/bootstrap', path: `workflows[].start.workbookReference.${path}`, origin: 'repository-authored' as const })),
       ...['id', 'keyFieldId'].map(path => ({ surface: 'wire/bootstrap', path: `workflows[].start.workbookCheck.${path}`, origin: 'repository-authored' as const })),
     ],
     bootstrapReadiness: [
@@ -79,7 +79,6 @@ export const workflowDefinitionCatalog: {
       { surface: "wire/bootstrap", path: "preflight[].remediation", origin: "repository-authored" },
 
       { surface: "wire/bootstrap", path: "workflows[].availability.reason", origin: "repository-authored" },
-      // WorkflowCodeSchema limits values to lowercase short codes, so no free-text disposition is required.
       { surface: "wire/bootstrap", path: "workflows[].label", origin: "repository-authored" },
 
       { surface: "wire/bootstrap", path: "workflows[].start.summary", origin: "repository-authored" },
