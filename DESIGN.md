@@ -575,6 +575,7 @@ The history icon opens History, with two tabs: Chats (the chat list) and Activit
 
 Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notifications/`.
 
+- Spreadsheets opens References with a segmented choice for Records. Records uses the same compact controls and a scrollable read-only worksheet. It shows the served scope and counts, with explicit evidence disclosure, paging and export controls.
 - Spreadsheets: in the dark theme a workbook cell fill is drawn as an 18% tint with the normal text colour; the light theme draws it in full.
 - Spreadsheets access: sample and unavailable environments show a read-only notice on the library and the open workbook. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
 - Spreadsheets navigation: focus moves to Back on open. Back is the first control, before the breadcrumb. Held Enter cannot activate Back, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. Back and the breadcrumb restore the focused row and list position.

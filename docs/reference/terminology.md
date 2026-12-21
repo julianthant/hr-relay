@@ -18,4 +18,6 @@
 | Parent / delegated rows / member list | A parent delegates work to child runs. The Queue displays children as delegated rows. The member list contains approved records in source order. Children are not independent operator-started runs. |
 | Settled parent | A parent whose members have all finished. An eligible member failure can still admit Retry. A finished Emergency Contact batch can also admit Retry for a failed OnBase filing when the original Save is proved and Import has not been issued. [Dashboard contract](dashboard-surfaces.md#emergency-contact-filing) |
 | SharePoint Download | Sync of one SharePoint `.xlsx` or `.csv` into the Spreadsheets library, rather than a workflow. |
+| Records (Spreadsheets) | Read-only workflow history organized into Pacific daily worksheets, with selection-bound counts, evidence and exports. |
+| References (Spreadsheets) | The existing workbook library and its editable worksheets. |
 | Spreadsheets library | The typed workbook store, with one current content revision per spreadsheet. [Backend instructions](../../src/backend/AGENTS.md#product-boundaries) own workflow-output placement. |

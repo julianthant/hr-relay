@@ -436,6 +436,9 @@ In `src/dashboard/surfaces/spreadsheets/design/`, `sheets-v2-access-model.ts` ad
 using dashboard access, `sheets-v2-library-actions.ts` sends pin, tag and menu changes only while the
 catalog is fresh and reports a refusal otherwise, `sheets-v2-filter-model.ts` owns the library search, filters and expanded group,
 and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the library and a workbook.
+`daily-records.tsx` renders read-only workflow worksheets beside References, and
+`daily-records-model.ts` owns their selection, read lifetime and export state. The client reads
+and downloads the selected population through `src/dashboard/client/queries/daily-records-queries.ts`.
 `sheets-v2-grid.tsx` renders the preview, handles grid interactions and owns the Columns panel,
 worksheet selector and field pickers.
 `sheets-v2-dataset-model.ts` owns the preview dataset, cell selection and grid scroll state.

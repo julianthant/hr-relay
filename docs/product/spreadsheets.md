@@ -8,7 +8,7 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 
 ![The Spreadsheets page in Settings lists seven sample workbooks. Two are pinned at the top. Each row shows when the workbook was updated, its tags and its source: six are marked Imported and one, tagged Person Lookup, is marked Run output. Each row has a tag button, a pin and a menu.](../images/screen-spreadsheets.png)
 
-## The library
+## References
 
 - An XLSX or CSV file, or a synced SharePoint workbook link, becomes one spreadsheet in the library.
 - A run captures the sheet content it started with and checks its values against that capture, so
@@ -16,6 +16,15 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 - Writes back to a sheet are ordered, keyed patches to cells the run owns, each with a receipt.
 - Each distinct workbook is stored once, as canonical JSON addressed by its hash.
 - A run can also produce a results workbook or a ZIP.
+
+## Records
+
+Records in Settings → Spreadsheets opens workflow workbooks with a worksheet for each Pacific day.
+The worksheet picker shows retained source runs for each day in the selected workflow. Select a
+workflow, day or date range and outcome to see the matching record, distinct-person and unidentified
+counts. Rows mark restricted identities explicitly. Page through the records, expand the evidence or
+open the run in Logs. Export the selected day, range or all dates in the selected workflow workbook
+as Excel or CSV. Records is read-only.
 
 ## Intake
 

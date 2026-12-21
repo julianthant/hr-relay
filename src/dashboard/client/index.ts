@@ -28,6 +28,9 @@ export type {
 export type { NotificationQueries } from "./queries/notification-queries.js";
 export type { RerunQueries } from "./queries/rerun-queries.js";
 export { StartPlanRefusalError } from "./commands/start-commands.js";
+export { sameDailyRecordsSelection } from "./queries/daily-records-queries.js";
+export type { DailyRecordsExportRequest } from "../../models/dashboard/daily-records.js";
+export type { SelectionDownload } from "./queries/selection-download.js";
 export type { WorkbookLibraryQueries } from "./queries/workbook-library-queries.js";
 export { unslottedReads } from "./unslotted-reads.js";
 export type { AssistantQueries } from "./queries/assistant-queries.js";

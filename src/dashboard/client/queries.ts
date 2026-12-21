@@ -1,3 +1,4 @@
+import { createDailyRecordsQueries, type DailyRecordsQueries } from "./queries/daily-records-queries.js";
 import { createAssistantQueries, type AssistantQueries } from "./queries/assistant-queries.js";
 import { createChatGptAccountQueries, type ChatGptAccountQueries } from "./queries/chatgpt-account-queries.js";
 import { createWorkbookLibraryQueries, type WorkbookLibraryQueries } from "./queries/workbook-library-queries.js";
@@ -22,9 +23,9 @@ import { createShellQueries } from "./queries/shell-queries.js";
 import type { DashboardTransport } from "./transport.js";
 
 
-export interface DashboardQueries extends AssistantQueries, ChatGptAccountQueries, WorkbookLibraryQueries, RerunQueries, NotificationQueries, ShellQueries, QueueQueries, DetailQueries, SettingsQueries, PreflightQueries, IntakeQueries, ExplorerQueries, ActivityQueries {}
+export interface DashboardQueries extends DailyRecordsQueries, AssistantQueries, ChatGptAccountQueries, WorkbookLibraryQueries, RerunQueries, NotificationQueries, ShellQueries, QueueQueries, DetailQueries, SettingsQueries, PreflightQueries, IntakeQueries, ExplorerQueries, ActivityQueries {}
 
-export function createDashboardQueries(transport: DashboardTransport): DashboardQueries {return Object.freeze({...createAssistantQueries(transport),...createChatGptAccountQueries(transport),...createWorkbookLibraryQueries(transport),...createRerunQueries(transport),...createNotificationQueries(transport),...createShellQueries(transport),...createQueueQueries(transport),...createDetailQueries(transport),...createSettingsQueries(transport),...createPreflightQueries(transport),...createIntakeQueries(transport),...createExplorerQueries(transport),...createActivityQueries(transport)});}
+export function createDashboardQueries(transport: DashboardTransport): DashboardQueries {return Object.freeze({...createDailyRecordsQueries(transport),...createAssistantQueries(transport),...createChatGptAccountQueries(transport),...createWorkbookLibraryQueries(transport),...createRerunQueries(transport),...createNotificationQueries(transport),...createShellQueries(transport),...createQueueQueries(transport),...createDetailQueries(transport),...createSettingsQueries(transport),...createPreflightQueries(transport),...createIntakeQueries(transport),...createExplorerQueries(transport),...createActivityQueries(transport)});}
 export { createActivityQueries } from "./queries/activity-queries.js";
 export type { ActivityQueries } from "./queries/activity-queries.js";
 export { createDetailQueries } from "./queries/detail-queries.js";

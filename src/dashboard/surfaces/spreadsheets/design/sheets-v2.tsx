@@ -1,4 +1,6 @@
-import { ConfirmDialog, FailureNotice, PageHeading, SearchInput } from '../../../ds/ui.js';
+import { useState } from 'react';
+import { DailyRecords } from './daily-records.js';
+import { ConfirmDialog, SegmentedChoice, FailureNotice, PageHeading, SearchInput } from '../../../ds/ui.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
 import { mappingSetup, useOpenSheetActions, useSheetCatalog, useSheetImport, useSheetToasts } from './sheets-v2-library-model.js';
@@ -37,7 +39,7 @@ function renderDiscardConfirmation(open: Sheet | undefined, discard: Discard, re
     }} />;
 }
 
-export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
+function References({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
   const { openId, setOpenId, wiring, focus, access } = useSheetView();
   const { adapter, catalogLoading, catalogError, openFailure, draft } = wiring;
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
@@ -104,4 +106,14 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     {renderDiscardConfirmation(open, discard, focus.columnSave)}
     {sharePoint && <SharePointImport {...sharePoint} />}
   </section>;
+}
+
+export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
+  const [view, setView] = useState<"references" | "records">("references");
+  return <>
+    <div className="mb-3"><SegmentedChoice label="Spreadsheets view" hideLabel value={view} onChange={setView}
+      options={[{ value: "references", label: "References" }, { value: "records", label: "Records" }]} /></div>
+    <div hidden={view !== "references"} inert={view !== "references"}><References onOpenRun={onOpenRun} /></div>
+    {view === "records" && <DailyRecords onOpenRun={onOpenRun} />}
+  </>;
 }

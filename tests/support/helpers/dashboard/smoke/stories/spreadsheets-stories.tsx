@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
+import { dailyRecordsFixture } from "../../../../fixtures/dashboard/daily-records-fixture.js";
 import { SpreadsheetsHost } from "./spreadsheets-story-host.js";
 
 interface Scene {
@@ -116,11 +117,35 @@ const IMPORT = {
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";
+type RecordsState = "loading" | "loaded" | "empty" | "failed";
+function recordsScene(state: RecordsState, ready: string): Story {
+  return {
+    title: `Daily records · ${state}`,
+    render: () => {
+      const server = sheetsStoryServer();
+      return <SpreadsheetsHost server={{ ...server, client: { ...server.client, dailyRecords: async query => {
+        if (state === "loading") return new Promise<never>(() => {});
+        if (state === "failed") throw new Error("Synthetic records refusal");
+        const wire = dailyRecordsFixture(query);
+        return state === "empty" ? { ...wire, rows: [], workflows: wire.workflows.map(workflow => ({ ...workflow, days: [] })), nextOffset: null, totals: { records: 0, distinctPeople: 0, unidentified: 0 } } : wire;
+      } } }} />;
+    },
+    play: async page => { await page.getByText("Records", { exact: true }).click(); },
+    ready,
+  };
+}
+const RECORDS = {
+  loading: recordsScene("loading", 'text="Loading records…"'),
+  loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
+  empty: recordsScene("empty", 'text="No records match this selection."'),
+  failed: recordsScene("failed", "text=\"Couldn't load records.\""),
+} satisfies Record<RecordsState, Story>;
+
 const KNOWN_BREAKS = {
   "detail/mapping-menu": ["named-and-focusable"],
   "import/menu": ["named-and-focusable"],
 } as const;
 
 export const SPREADSHEETS_STORIES = withKnownBreaks(
-  defineSurface("spreadsheets", { catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT }),
+  defineSurface("spreadsheets", { catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT, records: RECORDS }),
   "spreadsheets", AUDIT_FIXES, KNOWN_BREAKS);
