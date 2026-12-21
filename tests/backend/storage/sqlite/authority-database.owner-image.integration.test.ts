@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import childProcesses, { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os, { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { PREFLIGHT_CHECKS } from "../../../../src/models/runtime/runtime-dependencies.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { captureCanonicalProfileBinding } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createReadonlyAuthoritySnapshot, withActiveAuthorityObservation } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -32,7 +33,7 @@ async function openOwner(migrationOwner: string) {
   cleanups.push(() => { database.close(); });
   const directory = mkdtempSync(join(tmpdir(), "owner-image-"));
   cleanups.push(() => { rmSync(directory, { recursive: true, force: true }); });
-  return { path, database, destination: join(directory, "authority.sqlite") };
+  return { path, database, binding: admission.profileBinding, destination: join(directory, "authority.sqlite") };
 }
 
 function readImage(path: string) {
@@ -60,6 +61,18 @@ it("refuses to write the owner image over an existing destination", async () => 
   const before = readFileSync(destination);
   assert.throws(() => database.backup.writeCommittedImage(destination), /authority-image-backup-failed/u);
   assert.ok(readFileSync(destination).equals(before));
+});
+
+it("accepts source timestamp changes on the same file after capturing an owner image binding", async () => {
+  const { path, database, binding } = await openOwner("owner-image-binding");
+  await withActiveAuthorityObservation(path, database.backup, async () => {
+    const captured = captureCanonicalProfileBinding(path, binding);
+    try {
+      const before = statSync(path);
+      utimesSync(path, before.atime, new Date(before.mtimeMs - 60_000));
+      assert.doesNotThrow(captured.assertUnchanged);
+    } finally { captured.dispose(); }
+  });
 });
 
 it("uses an independent file copy when the owner cannot provide a Windows image", async () => {
