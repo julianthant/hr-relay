@@ -116,8 +116,21 @@ export function snapshotAdmits(request: IntakeRequest, session: IntakeSessionWir
   }
 }
 
-export function evaluatedRevision({ appliedVersion, noOpVersion }: IntakeReceipt): number | undefined {
+function evaluatedRevision({ appliedVersion, noOpVersion }: IntakeReceipt): number | undefined {
   return appliedVersion === null ? noOpVersion : appliedVersion - 1;
+}
+
+export function receiptEvaluationHolds(receipt: IntakeReceipt, request: IntakeRequest, changed: boolean): boolean {
+  const revision = evaluatedRevision(receipt), submitted: number = request.target.expectedVersion;
+  if (revision === undefined || (receipt.appliedVersion !== null && receipt.noOpVersion !== undefined)) return false;
+  return revision === submitted ? changed === (receipt.appliedVersion !== null)
+    : revision > submitted && (request.type !== "inspect-intake" || request.payload.comparisonManifestId === undefined);
+}
+
+export function earlierReceiptVersionHolds(receipt: IntakeReceipt, request: IntakeRequest, changed: boolean, servedVersion: number): boolean {
+  const settled = receipt.appliedVersion ?? receipt.noOpVersion;
+  return settled !== undefined && settled <= servedVersion && receiptEvaluationHolds(receipt, request, changed)
+    && (evaluatedRevision(receipt) !== request.target.expectedVersion || settled < servedVersion);
 }
 
 export function retainedSnapshotHolds(receipt: IntakeReceipt, request: IntakeRequest, before: IntakeSessionWire): boolean {

@@ -24,11 +24,11 @@ function displayedSession(resource: IntakeResource): IntakeSessionWire | undefin
   if (resource.state === "failed") return resource.retained;
   return resource.state === "loaded" ? resource.session : undefined;
 }
-function refreshing(snapshot: IntakeSnapshot, owner: IntakeOwner): IntakeResource {
-  const previous = snapshot.owner?.commandView;
-  const view = owner.commandView;
-  const session = previous?.sessionId === view.sessionId && sameReadAuthority(previous, view)
-    ? displayedSession(snapshot.resource) : undefined;
+const ownsRead = ({ owner }: IntakeSnapshot, view: IntakeCommandView) =>
+  owner?.commandView.sessionId === view.sessionId && sameReadAuthority(owner.commandView, view);
+function refreshing(snapshot: IntakeSnapshot, view: IntakeCommandView): IntakeResource {
+  const session = ownsRead(snapshot, view) ? displayedSession(snapshot.resource)
+    ?? (snapshot.checked === undefined ? retainedRead(view) : undefined) : undefined;
   return session === undefined ? { state: "loading" } : { state: "loaded", session, stale: true };
 }
 function failedResource(cause: unknown, retained?: IntakeSessionWire, message = intakeFailureMessage()): IntakeResource {
@@ -114,8 +114,8 @@ function acceptSettledRead(owner: IntakeOwner, session: IntakeSessionWire, { set
 }
 function observeIntakeRead(owner: IntakeOwner, acceptRead: (owner: IntakeOwner, session: IntakeSessionWire) => void,
   setSnapshot: SetSnapshot): () => void {
-  setSnapshot(current => ({ owner, resource: refreshing(current, owner),
-    ...(current.owner?.commandView === owner.commandView && current.checked !== undefined ? { checked: current.checked } : {}) }));
+  setSnapshot(current => ({ owner, resource: refreshing(current, owner.commandView),
+    checked: ownsRead(current, owner.commandView) ? current.checked : undefined }));
   return observeResource(() => owner.commandView.client.intakeSession(owner.commandView.sessionId),
     session => acceptRead(owner, session), cause => setSnapshot(current => current.owner !== owner ? current : {
       ...current, resource: failedResource(cause, displayedSession(current.resource)),
@@ -123,7 +123,7 @@ function observeIntakeRead(owner: IntakeOwner, acceptRead: (owner: IntakeOwner, 
 }
 function correctionDraft(snapshot: IntakeSnapshot, view: IntakeCommandView, resource: IntakeResource, commandLocked: boolean) {
   const served = displayedSession(resource);
-  const checked = snapshot.owner?.commandView === view && served === undefined ? snapshot.checked : undefined;
+  const checked = served === undefined && ownsRead(snapshot, view) ? snapshot.checked : undefined;
   const retained = resource.state === "failed" ? retainedRead(view) : undefined;
   return { session: served ?? checked ?? retained, draftOnly: checked !== undefined, canDraftCorrection: !commandLocked && checked !== undefined };
 }
@@ -152,7 +152,7 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     refresh();
   }, [problem, refresh, setProblem]);
   const owner = useMemo(() => ({ commandView, generation }), [commandView, generation]);
-  const resource = snapshot.owner === owner ? snapshot.resource : refreshing(snapshot, owner);
+  const resource = snapshot.owner === owner ? snapshot.resource : refreshing(snapshot, commandView);
   const acceptRead = useEffectEvent((request: IntakeOwner, session: IntakeSessionWire) => {
     if (request !== owner || latest.current.owner !== owner) return;
     if (!acceptSettledRead(owner, session, { setSnapshot, problem, setProblem })) return;

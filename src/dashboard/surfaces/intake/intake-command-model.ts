@@ -15,7 +15,6 @@ import {
   rememberIntakeBasis, retainedIntake, takeIntakeConfirmation, type IntakeAttemptEvidence, type IntakeAttemptView, type IntakeConfirmation, type IntakeReceipt,
 } from "./intake-receipt.js";
 import { intakeCommandProblem, type CommandProblem } from "./intake-model.js";
-
 export { verifyIntakeCommand, type IntakeConfirmation };
 export type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;
@@ -25,14 +24,18 @@ export type IntakeCommand = IntakeCommandFor<IntakeCommandInput>;
 export const intakeFailureMessage = () => formatErrorCatalogFailure(createErrorCatalogFailure("TASK_UNHANDLED_FAILURE", {})).text;
 type AdoptSession = (session: IntakeSessionWire, command: IntakeRequest | undefined, settlement: Readonly<{ keepRead: boolean; version: number }>) => void;
 const checkScopes = new WeakMap<IntakeAttemptEvidence, DashboardCommandBinding["scope"]>();
-function intakeCheckScope(executor: IntakeAttemptView["executor"], id: string) {
-  const basis = intakeBasis(executor, id);
+function intakeCheckScope(executor: IntakeAttemptView["executor"], id: string | undefined) {
+  const basis = id === undefined ? undefined : intakeBasis(executor, id);
   return basis === undefined ? undefined : checkScopes.get(basis);
+}
+function openCommandView(view: IntakeAttemptView) {
+  const opened = openIntakeAttempt(view);
+  return Object.freeze({ ...opened, openedCheckScope: intakeCheckScope(view.executor, opened.openedAttempt) });
 }
 type CommandContext = Readonly<{
   live: () => boolean;
   inFlight: RefObject<object | undefined>;
-  view: IntakeAttemptView;
+  view: IntakeAttemptView & { readonly openedCheckScope: DashboardCommandBinding["scope"] | undefined };
   binding: DashboardCommandBinding | undefined;
   adopt: AdoptSession;
   setPending: Dispatch<SetStateAction<string | null>>;
@@ -60,7 +63,6 @@ function publishOutcome(
   }
   setProblem(intakeCommandProblem(outcome));
 }
-
 function canPublishCheck({ setProblem }: CommandContext, outcome: CommandOutcome): boolean {
   if (outcome.kind === "refused" && outcome.reason === "scope-replaced") {
     setProblem({ kind: "unverified", message: outcome.feedback.text, checkBlocked: true });
@@ -135,18 +137,16 @@ function retryIntake(ctx: CommandContext, id: string): void {
   const basis = intakeBasis(view.executor, id);
   if (basis !== undefined) performIntake(ctx, request, basis, true);
 }
-
 function settleObservedIntake(ctx: CommandContext, attempt: RetainedCommandAttempt | undefined, refresh: () => void): void {
   if (attempt?.outcome === undefined) return refresh();
   const { outcome, scope, request } = attempt;
-  const { client, sessionId, executor } = ctx.view;
+  const { client, sessionId, openedCheckScope: checkScope } = ctx.view;
   if (!("family" in request) || request.family !== "intake" || request.target.intakeSessionId !== sessionId || scope.client !== client) return refresh();
-  const checkScope = outcome.kind === "confirmed" ? intakeCheckScope(executor, request.commandId) : undefined;
   if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome, { keepRead: true });
   if (sameAuthority(ctx.view.scope, scope) && outcome.kind !== "confirmed") {
     ctx.setProblem(intakeCommandProblem(outcome));
   }
-  refresh();
+  if (checkScope === undefined) refresh();
 }
 
 export function useIntakeCommands(client: DashboardClient, sessionId: string, adopt: AdoptSession, refresh: () => void) {
@@ -156,7 +156,7 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   const [publication, setPublication] = useState<{ view: IntakeAttemptView; confirmation: IntakeConfirmation | null }>();
   const [observed, setObserved] = useState<IntakeAttemptView>();
   const { scope, executor } = binding ?? {};
-  const view = useMemo(() => openIntakeAttempt({ client, sessionId, scope, executor }), [client, sessionId, scope, executor]);
+  const view = useMemo(() => openCommandView({ client, sessionId, scope, executor }), [client, sessionId, scope, executor]);
   const current = useRef(view);
   current.current = view;
   const active = useRef(false);

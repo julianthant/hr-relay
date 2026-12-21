@@ -94,7 +94,7 @@ export class CommandExecutor {
     if (!sameScope(this.currentScope(), options.scope) || !sameAuthority(attempt.scope, options.scope)) return this.publish(this.refuse(commandId, "scope-replaced"), options);
     const opened = attemptTransition(attempt.state, { type: "check", retained: commandAttemptView(attempt) });
     if ("refused" in opened) return this.publish(this.refuse(commandId, opened.refused), options);
-    const request = attempt.request, key = lockKey(request), retainedReply = retainedAppliedIntakeReply(request, attempt.outcome?.reply);
+    const request = attempt.request, key = lockKey(request), retainedReply = retainedAppliedIntakeReply(request.family, attempt.outcome?.reply);
     if (!this.reservations.holds(key, attempt)) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
     enter(attempt, opened);
     const release = this.reservations.settling([key]);
