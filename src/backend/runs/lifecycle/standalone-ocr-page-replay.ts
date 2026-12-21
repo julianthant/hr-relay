@@ -1,3 +1,4 @@
+import type { RunRecordRefusal } from "../../../models/config/authority.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, type RunResultRecord } from "../../../models/run/result.js";
 import { ExtractFormPage } from "../../../models/processing/ocr/extract-form-page.js";
@@ -11,9 +12,12 @@ import { ocrExtractionId } from "../../../models/workflows/ocr/source-manifest.j
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { runSettingsAvailable } from "../settings/run-settings.js";
 import { verifyPublication } from "./ocr-review-checkpoints.js";
 
 type PageNode = "extract" | "read-page-reading";
@@ -43,15 +47,16 @@ export function standaloneOcrPageRetryRoot(runs: Pick<AuthorityRepositories["run
   return root;
 }
 
-function priorPage(repositories: AuthorityRepositories, root: RunRecord, page: RunRecord) {
+function documentPages(repositories: AuthorityRepositories, root: RunRecord) {
   const document = repositories.dependencies.groups(root.envelope.runId)
     .find(({ group }) => group.invocation.nodeId === "read-document" && group.invocation.edgeId === "document-ocr");
   const parent = document?.group.children[0]?.child;
   if (parent?.envelope.workflow !== "ocr" || OcrInputSchema.parse(parent.input.parsed.value).approval !== "review-only") return;
-  const pages = repositories.dependencies.groups(parent.envelope.runId)
+  return repositories.dependencies.groups(parent.envelope.runId)
     .find(({ group }) => group.invocation.nodeId === "read-pages" && group.invocation.edgeId === "ocr-pages");
-  return pages?.group.children.find(({ child }) => child.envelope.itemId === page.envelope.itemId);
 }
+
+type PageMember = NonNullable<ReturnType<typeof documentPages>>["group"]["children"][number];
 
 function sourceCheckpoint(repositories: AuthorityRepositories, run: RunRecord, nodeId: PageNode) {
   return repositories.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId, nodeId, run.envelope.attempt)
@@ -66,7 +71,7 @@ function citesReading(result: RunResultRecord, checkpoint: RunCheckpointRecord) 
     && dependency.provenanceDigest === deriveCheckpointProvenanceDigest(checkpoint.provenance));
 }
 
-function completedReading({ child, terminal }: NonNullable<ReturnType<typeof priorPage>>, page: RunRecord, stored: StoredReading) {
+function completedReading({ child, terminal }: PageMember, page: RunRecord, stored: StoredReading) {
   if (terminal?.state !== "satisfied" || terminal.kind !== "ordinary") return;
   if (terminal.result.resultSchemaHash !== deriveSchemaHash(OcrPageReadingSchema, "output")) throw refuse();
   if (child.envelope.workflow !== page.envelope.workflow || child.envelope.descriptorVersion !== page.envelope.descriptorVersion
@@ -78,7 +83,7 @@ function completedReading({ child, terminal }: NonNullable<ReturnType<typeof pri
   return { reading, result: terminal.result };
 }
 
-function publishedPage(repositories: AuthorityRepositories, member: NonNullable<ReturnType<typeof priorPage>>,
+function publishedPage(repositories: AuthorityRepositories, member: PageMember,
   { page, stored, nodeId }: { page: RunRecord; stored: StoredReading; nodeId: PageNode }) {
   const completed = completedReading(member, page, stored);
   if (completed === undefined) return;
@@ -99,15 +104,17 @@ export function readStandaloneOcrPageReplay(repositories: AuthorityRepositories,
   { root, page, nodeId }: { root: RunRecord; page: RunRecord; nodeId: PageNode }): RunCheckpointRecord | undefined {
   const own = sourceCheckpoint(repositories, page, nodeId);
   if (own !== undefined) return own;
+  return retainedPageCheckpoint(repositories, root.envelope.retryOf, page, nodeId);
+}
+
+function retainedPageCheckpoint(repositories: AuthorityRepositories, previous: string | undefined, page: RunRecord, nodeId: PageNode) {
   const input = OcrPageWorkflowInputSchema.parse(page.input.parsed.value);
   const stored = repositories.ocrExtractions.get(ocrExtractionId(input.page));
   if (stored === undefined) return;
   if (input.reading.kind !== "subscription" || !authenticateDescendantHome(repositories, page, "standalone-ocr")) throw refuse();
-  let previous = root.envelope.retryOf;
   for (let depth = 0; previous !== undefined && depth < 32; depth++) {
-    const source = repositories.runs.get(previous);
-    if (source === undefined || repositories.deletedRuns.get(previous) !== undefined) throw refuse();
-    const member = priorPage(repositories, source, page);
+    const source = retrySource(repositories, previous);
+    const member = documentPages(repositories, source)?.group.children.find(({ child }) => child.envelope.itemId === page.envelope.itemId);
     if (member !== undefined) {
       const checkpoint = publishedPage(repositories, member, { page, stored, nodeId });
       if (checkpoint !== undefined) return checkpoint;
@@ -115,4 +122,56 @@ export function readStandaloneOcrPageReplay(repositories: AuthorityRepositories,
     previous = source.envelope.retryOf;
   }
   throw refuse();
+}
+
+function retrySource(repositories: AuthorityRepositories, runId: string) {
+  const source = repositories.runs.get(runId);
+  if (source === undefined || repositories.deletedRuns.get(runId) !== undefined) throw refuse();
+  return source;
+}
+
+function latestDocumentPages(repositories: AuthorityRepositories, run: RunRecord) {
+  let previous: string | undefined = run.envelope.runId;
+  for (let depth = 0; previous !== undefined && depth < 32; depth++) {
+    const source = retrySource(repositories, previous);
+    const pages = documentPages(repositories, source);
+    if (pages !== undefined) return pages.group.children;
+    previous = source.envelope.retryOf;
+  }
+  if (previous !== undefined) throw refuse();
+  return [];
+}
+
+function assertRetainedPageReplay(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
+  for (const { child } of latestDocumentPages(repositories, run)) {
+    if (descriptor === undefined || child.envelope.workflow !== descriptor.id || child.envelope.descriptorVersion !== descriptor.version
+      || child.envelope.contractFingerprint !== descriptor.contractFingerprint
+      || child.envelope.configFingerprint !== run.envelope.configFingerprint || child.envelope.dryRun !== run.envelope.dryRun) throw refuse();
+    retainedPageCheckpoint(repositories, run.envelope.runId, child, "extract");
+    retainedPageCheckpoint(repositories, run.envelope.runId, child, "read-page-reading");
+  }
+}
+
+function retryRuntimeCurrent(repositories: AuthorityRepositories, envelope: RunRecord["envelope"]): boolean {
+  const active = repositories.runtimeConfig.get();
+  if (active === undefined || active.configFingerprint !== envelope.configFingerprint || !runSettingsAvailable(repositories, envelope)) return false;
+  const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
+  return repositories.runtimeConfig.matchesClaim({ generation, settingsRevision, settingsFingerprint, configFingerprint });
+}
+
+export function standaloneOcrRetryRefusal(repositories: AuthorityRepositories, run: RunRecord,
+  resolveDescriptor: ((workflowId: string) => AnyWorkflowDescriptor | undefined) | undefined): RunRecordRefusal | undefined {
+  const { envelope, lifecycle } = run;
+  if (envelope.workflow !== "standalone-ocr" || envelope.parent !== undefined) return;
+  if (!retryRuntimeCurrent(repositories, envelope)) return { reason: "runtime-stale" };
+  if (lifecycle.state === "terminal" && lifecycle.outcome === "failed"
+    && (lifecycle.failureId === undefined || repositories.failures.get(lifecycle.failureId)?.writeState !== "not-attempted")) {
+    return { reason: "policy-refused" };
+  }
+  try {
+    assertRetainedPageReplay(repositories, run, resolveDescriptor?.("ocr-page"));
+  } catch (error) {
+    if (error instanceof RunContinuationRefusedError || error instanceof OcrReviewRefusedError) return { reason: "policy-refused" };
+    throw error;
+  }
 }

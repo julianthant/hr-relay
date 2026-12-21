@@ -4,6 +4,9 @@ import { afterEach, it } from "vitest";
 import { childWorkflowModuleOf, descriptorSetHash, workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createOperatorProjection } from "../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/run-detail.js";
+import { resolveConfigWithProvenance } from "../../../src/backend/app/config/resolve.js";
+import { executeSettingsCommand } from "../../../src/backend/runs/commands/settings-command.js";
+import { createSettingsApplicationExecutor } from "../../../src/backend/runs/commands/settings-service.js";
 import { hostedOcrRun } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import { buildOcrReviewSection } from "../../../src/backend/runs/queries/ocr-review.js";
 import { buildReceiptFailureSection } from "../../../src/backend/runs/queries/run-detail/receipts-failures.js";
@@ -13,11 +16,14 @@ import { ocrChildRetryAvailable, readOcrReviewAuthority } from "../../../src/bac
 import { authenticateRootRun } from "../../../src/backend/storage/sqlite/delegation-root-authority.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { ocrReviewDigest } from "../../../src/models/ocr/review.js";
+import { hostConfigFacts } from "../../../src/models/config/host-display.js";
+import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../src/models/config/settings.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { OcrPageReadingSchema } from "../../../src/models/workflows/ocr/page-accounting.js";
 import { OcrCanonicalInputSchema } from "../../../src/models/workflows/ocr/input.js";
 import { StandaloneOcrCanonicalValue, StandaloneOcrInput } from "../../../src/models/workflows/standalone-ocr/input.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import type { RunId } from "../../../src/rules/identity/ids.js";
 import { reviewCommands } from "../../support/helpers/backend/ocr-review-input.js";
 import { prepareReview } from "../../support/helpers/backend/ocr-review-runtime.js";
 import { createRunExecutorTestWorld } from "../../support/helpers/backend/run-executor-world.js";
@@ -108,7 +114,7 @@ function correctWithoutApproval(context: Standalone, run: RunRecord) {
   const [record] = initial.ocr.revision.records;
   assert.ok(record);
   const { revision } = initial.ocr.revision;
-  const correction = (runId: string) => correctionDraft(initial, clock, runId);
+  const correction = (runId: RunId) => correctionDraft(initial, clock, runId);
   const misdirected = canonical.kernel.execute(correction(run.envelope.runId));
   assert.ok(misdirected.state === "rejected" && misdirected.code === "OCR_REVIEW_REFUSED");
   assert.equal(canonical.kernel.execute(correction(initial.runId)).state, "applied");
@@ -276,9 +282,9 @@ async function executeCompletedRetry({ canonical, database: { authority }, ocrCa
   return finished;
 }
 
-it("retries the public Standalone OCR run when the successful page was blank and the failed page contains a record", async () => {
+async function failedBlankSibling() {
   const context = await fixture([2], true);
-  const { canonical, database: { authority }, input, parent, clock, resolve, ocrCalls } = context;
+  const { canonical, database: { authority }, input, parent, resolve, ocrCalls } = context;
   const run = canonical.start(parent.descriptor, input, { dryRun: false });
   const signal = new AbortController().signal;
   const pageOutcome = (await canonical.execute(run, signal)).outcomes.at(-1);
@@ -304,14 +310,75 @@ it("retries the public Standalone OCR run when the successful page was blank and
   assert.equal(extraction.record, null);
   assert.equal(ocrCalls(), 2);
   assert.equal(ocrChildRetryAvailable(authority, canonical.lifecycle, failedPage, resolve), false);
+  return { context, signal, failed, child, blank, failedPage, original };
+}
+
+function retryCommand({ clock }: Standalone, run: RunRecord, expectedVersion = run.version) {
+  return { commandId: randomUUID(), family: "run", type: "retry", requestedBy: "local-operator", source: "run-detail",
+    requestedAt: clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion } };
+}
+
+function retryWork({ database: { authority }, ocrCalls }: Standalone) {
+  return { runs: ["standalone-ocr", "ocr", "ocr-page"].map(workflow => authority.runs.listByWorkflow(workflow)), calls: ocrCalls() };
+}
+
+function activateDifferentSettings({ database, clock }: Standalone, failed: RunRecord) {
+  const { runtimeConfig } = database.authority;
+  const before = runtimeConfig.get();
+  assert.ok(before);
+  const patch = { "actor.label": { set: "Synthetic OCR retry operator" } } as const;
+  const unexpected = (): never => { throw new Error("Unexpected credential operation during ordinary Settings Apply"); };
+  const settings = createSettingsApplicationExecutor(value => resolveConfigWithProvenance(value, hostConfigFacts({}), clock), {
+    read: unexpected, acceptedAt: unexpected, ownsCommandId: unexpected, apply: unexpected,
+    lastEntryWriters: unexpected, verifyReplay: unexpected,
+  });
+  const result = executeSettingsCommand({ authority: database, clock, ids: { uuid: randomUUID }, settings }, {
+    commandId: randomUUID(), family: "settings", type: "apply-settings", requestedAt: clock.now().toISOString(),
+    requestedBy: "local-operator", source: "settings-surface", target: { expectedRevision: before.settingsRevision },
+    payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+  });
+  assert.equal(result.state, "applied", JSON.stringify(result));
+  runtimeConfig.requireSettingsCurrent();
+  const after = runtimeConfig.get();
+  assert.ok(after);
+  assert.equal(after.settingsRevision, before.settingsRevision + 1);
+  assert.equal(before.configFingerprint, failed.envelope.configFingerprint);
+  assert.notEqual(after.configFingerprint, failed.envelope.configFingerprint);
+}
+
+it.each(["before presentation", "after presentation"] as const)("refuses public Standalone OCR Retry after settings activate %s", async timing => {
+  const { context, failed } = await failedBlankSibling();
+  const detail = operatorDetail(context);
+  const before = retryWork(context);
+  const presented = timing === "after presentation" ? servedRetry(detail, failed) : undefined;
+  if (timing === "after presentation") {
+    assert.ok(presented?.command === "retry");
+    assert.equal(presented.expectedVersion, failed.version);
+  }
+  activateDifferentSettings(context, failed);
+  if (timing === "before presentation") assert.equal(servedRetry(detail, failed), undefined);
+  const refused = context.canonical.kernel.execute(retryCommand(context, failed, presented?.expectedVersion));
+  assert.ok(refused.state === "rejected" && refused.code === "schema-mismatch", JSON.stringify(refused));
+  assert.equal(servedRetry(detail, failed), undefined);
+  assert.deepEqual(retryWork(context), before);
+});
+
+it("retries the public Standalone OCR run when the successful page was blank and the failed page contains a record", async () => {
+  const { context, signal, failed, child, blank, failedPage, original } = await failedBlankSibling();
+  const { canonical, database: { authority }, parent, ocrCalls } = context;
   const detail = operatorDetail(context);
   assert.equal(servedRetry(detail, failedPage), undefined);
   assert.equal(servedRetry(detail, child), undefined);
+  const before = retryWork(context);
+  for (const privateRun of [failedPage, child]) {
+    const refused = canonical.kernel.execute(retryCommand(context, privateRun));
+    assert.ok(refused.state === "rejected" && refused.code === "RUN_CONTINUATION_REFUSED", JSON.stringify(refused));
+  }
+  assert.deepEqual(retryWork(context), before);
   const action = servedRetry(detail, failed);
-  assert.ok(action);
+  assert.ok(action?.command === "retry");
   assert.equal(action.expectedVersion, failed.version);
-  const command = canonical.kernel.execute({ commandId: randomUUID(), family: "run", type: action.command, requestedBy: "local-operator", source: "run-detail",
-    requestedAt: clock.now().toISOString(), target: { runId: failed.envelope.runId, expectedVersion: action.expectedVersion } });
+  const command = canonical.kernel.execute(retryCommand(context, failed, action.expectedVersion));
   assert.equal(command.state, "applied", JSON.stringify(command));
   const retry = authority.runs.listByWorkflow(parent.descriptor.id).find(attempt => attempt.envelope.retryOf === failed.envelope.runId);
   assert.ok(retry);
@@ -319,6 +386,9 @@ it("retries the public Standalone OCR run when the successful page was blank and
   const finished = await executeCompletedRetry(context, retry, signal);
   const recovered = hostedOcrRun(authority, finished);
   assert.ok(recovered && recovered.envelope.runId !== child.envelope.runId);
+  assert.equal(recovered.envelope.parent?.runId, retry.envelope.runId);
+  assert.equal(recovered.envelope.retryOf, undefined);
+  for (const run of [child, blank, failedPage]) assert.deepEqual(authority.runs.get(run.envelope.runId), run);
   const review = readOcrReviewAuthority(authority, canonical.lifecycle, recovered.envelope.runId);
   assert.ok(review);
   const { pages: recoveredPages, accounting: { outcomes: [replayedBlank] } } = review.revision.seed.review;

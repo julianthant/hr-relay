@@ -13,7 +13,7 @@ import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuati
 import { reviewedRunSettingsCurrent } from "../settings/run-settings.js";
 import { workflowPreflightScope } from "../start/preflight-scope.js";
 import { requiresOcrForStart, assertOcrStartReady } from "../start/ocr-readiness.js";
-import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
+import { buildRerunPlan, isCompletedStandaloneOcr, RerunRefusedError, StandaloneOcrRerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
@@ -106,11 +106,11 @@ function reviewRerun(dependencies: CommandKernelDependencies, repositories: Auth
     let current;
     try {
       current = buildRerunPlan(repositories, descriptor, plan.rerun.source, { planned: plan.planned, acknowledgment: plan.rerun.acknowledgment, stepOmissions: plan.stepOmissions,
-        schemaReader: dependencies.authority.runLifecycle?.evidenceSchemaHash });
+        schemaReader: dependencies.authority.runLifecycle?.evidenceSchemaHash, ocr: { dryRun: plan.dryRun, verify: dependencies.verifyOcrRerunPdf } });
     } catch (error) {
       if (error instanceof RunContinuationRefusedError) reject(request, "RUN_CONTINUATION_REFUSED", ERROR_CATALOG.RUN_CONTINUATION_REFUSED.text);
       if (!(error instanceof RerunRefusedError)) throw error;
-      reject(request, error.code === "source-stale" ? "replan-required" : error.code, error.message);
+      reject(request, error.code === "source-stale" || error instanceof StandaloneOcrRerunRefusedError ? "replan-required" : error.code, error.message);
     }
     if (canonicalJsonStringify(current.continuation ?? null) !== canonicalJsonStringify(plan.rerun.continuation ?? null)) {
       reject(request, "replan-required", "Interrupted run evidence changed. Review the steps again.");
@@ -144,7 +144,9 @@ function readStartPlan(
     }
   }
   if (plan.rerun?.continuation !== undefined) return { descriptor, plan, selectedSources: undefined };
-  return { descriptor, plan, selectedSources: selectedWorkbooks(repositories, request, descriptor, plan) };
+  const selectedSources = selectedWorkbooks(repositories, request, descriptor, plan);
+  const source = plan.workflowId === "standalone-ocr" && plan.rerun !== undefined ? repositories.runs.get(plan.rerun.source.runId) : undefined;
+  return { descriptor, plan, selectedSources: source !== undefined && isCompletedStandaloneOcr(source) ? undefined : selectedSources };
 }
 
 function startOptions(dependencies: CommandKernelDependencies, request: StartRequest, plan: StartPlanRecord) {

@@ -23,6 +23,7 @@ import { applyStartStepSelection } from "../start/step-selection.js";
 import { TargetNotFoundError } from "./refusals.js";
 import { assertOcrStartReady, requiresOcrForStart } from "../start/ocr-readiness.js";
 import { startSelection, assertRetainedCanaryInputs } from "./start-plan-selection.js";
+import type { VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 
 export type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 
@@ -30,6 +31,7 @@ export interface StartPlanServiceDeps {
   readonly workbooks?: StartPlannerDeps["workbooks"];
   readonly preflight?: PreflightAdmission;
   readonly ocrProviderAvailable?: () => boolean;
+  readonly verifyOcrRerunPdf?: VerifyOcrRerunPdf;
   readonly prepareOcrProvider?: (signal: AbortSignal) => Promise<void>;
   readonly recovery?: RunRecoveryMode;
   readonly protectedSecrets?: ProtectedSecretSource;
@@ -155,7 +157,8 @@ function bind(deps: StartPlanServiceDeps, repositories: AuthorityRepositories, {
   deps.preflight?.assertReady(workflowPreflightScope(descriptor, { ...record, resolvedInstance: record.resolvedInstance }));
   if (ingress.rerunSource !== undefined) {
     const rerun = buildRerunPlan(repositories, descriptor, ingress.rerunSource, { planned: record.planned,
-      acknowledgment: ingress.warningAcknowledgment, stepOmissions: record.stepOmissions, schemaReader: deps.authorityRead.runLifecycle?.evidenceSchemaHash });
+      acknowledgment: ingress.warningAcknowledgment, stepOmissions: record.stepOmissions, schemaReader: deps.authorityRead.runLifecycle?.evidenceSchemaHash,
+      ocr: { dryRun: record.dryRun, verify: deps.verifyOcrRerunPdf } });
     record = StartPlanRecordSchema.parse({ ...record, rerun, inputFingerprint: derivePlannedInputFingerprint(
       record.planned, record.ingressSchemaHash, record.canonicalInputSchemaHash, { ...record, rerun }) });
   } else if (ingress.warningAcknowledgment !== undefined) {

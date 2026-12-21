@@ -15,6 +15,7 @@ import { serveRunProjection, type ServedRunProjection } from "../projections/ser
 import { SourceRefused, refuse, readSource, type RerunValuesDependencies, type ValueSource } from "./rerun-value-source.js";
 import { childSteps, nodeFacts, type NodeFact } from "./rerun-value-steps.js";
 import { readProtection, containsProtected, mappedValues, typedOmissions, projectedInput, type ProtectedSource } from "./rerun-value-input.js";
+import { completedStandaloneOcrEvidence, isCompletedStandaloneOcr } from "./standalone-ocr-rerun.js";
 
 export function sourceBrowserMode(repositories: AuthorityDatabase["authority"], { envelope }: RunRecord): BrowserPresentationMode | undefined {
   if (envelope.browserMode !== undefined) return envelope.browserMode;
@@ -76,20 +77,28 @@ function timelineSteps({ descriptor, older }: ValueSource, facts: ReadonlyMap<st
   return steps;
 }
 
+function sourceSpreadsheets(source: ProtectedSource, sourceInput: RerunValuesSnapshot["sourceInput"]) {
+  const { run, repositories, descriptor, deps } = source;
+  if (isCompletedStandaloneOcr(run)) {
+    if (sourceInput.state !== "available") refuse("source-invalid");
+    return completedStandaloneOcrEvidence(repositories, run, descriptor, deps.verifyOcrRerunPdf).spreadsheets;
+  }
+  return (run.input.workbookReferences ?? []).flatMap((bound) => {
+    const { request: picked, snapshot } = parseRunWorkbookReference(bound);
+    return snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId, libraryId: snapshot.libraryId, sheetId }));
+  });
+}
+
 function projectedValues(source: ProtectedSource): { state: "available"; snapshot: ServedRunProjection<RerunValuesSnapshot> } {
   const { run, descriptor, repositories, request, lifecycle, older } = source;
+  const sourceInput = projectedInput(source);
+  const spreadsheets = sourceSpreadsheets(source, sourceInput);
   const facts = nodeFacts(source);
   const transactions = transactionEvidence(source, facts);
   const values = mappedValues(source, facts);
   const steps = timelineSteps(source, facts);
   const { children, failedMembers } = childSteps(source);
   const typed = typedOmissions(source);
-  const sourceInput = projectedInput(source);
-  const references = run.input.workbookReferences ?? [];
-  const spreadsheets = references.flatMap((bound) => {
-    const { request: picked, snapshot } = parseRunWorkbookReference(bound);
-    return snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId, libraryId: snapshot.libraryId, sheetId }));
-  });
   const browserMode = sourceBrowserMode(repositories, run);
   const retainedSteps = !older && isInterruptedRerunSource(repositories, run) && run.envelope.parent === undefined
     ? interruptedRetainedSteps(repositories, descriptor, run) : undefined;

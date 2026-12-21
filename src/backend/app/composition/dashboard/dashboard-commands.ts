@@ -12,6 +12,8 @@ import { createDashboardCommandService } from "../../../runs/commands/command-se
 import type { createOcrSourceService } from "../../../runs/commands/ocr-source-service.js";
 import { createRunWorkerCapacity } from "../../../runs/commands/run-worker-capacity.js";
 import { createStartPlanService } from "../../../runs/commands/start-plan-service.js";
+import type { VerifyOcrRerunPdf } from "../../../runs/start/standalone-ocr-rerun.js";
+import { inspectArtifactDeletionFile } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
 import { createApplicationLifecycle } from "../../../runs/lifecycle/application-lifecycle.js";
 import { createRunWorkbookService } from "../../../runs/workbooks.js";
 import type { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
@@ -50,7 +52,12 @@ function applicationServices(ctx: Ready) {
   const settingsChanges = new Set<() => void>();
   const publishSettingsChanged = () => { for (const listener of [...settingsChanges]) listener(); };
   const ocrReadiness = createOcrStartReadiness(ocrAccount, CHATGPT_OCR_MODEL);
-  return { explorerBoundary, assistantDescriptors, factsSha256, assistantFacts, shutdownRequested, applicationLifecycle, settingsChanges, publishSettingsChanged, ocrReadiness };
+  const verifyOcrRerunPdf: VerifyOcrRerunPdf = ref => {
+    ctx.assertCurrent();
+    inspectArtifactDeletionFile(ctx.admission, ref);
+    ctx.assertCurrent();
+  };
+  return { explorerBoundary, assistantDescriptors, factsSha256, assistantFacts, shutdownRequested, applicationLifecycle, settingsChanges, publishSettingsChanged, ocrReadiness, verifyOcrRerunPdf };
 }
 
 type Application = Ready & ReturnType<typeof applicationServices>;
@@ -88,6 +95,7 @@ function commandKernel(ctx: Application, deferred: Deferred) {
     applicationQuitAvailable: true,
     preflight: runtimePreflight.admission,
     ...ocrReadiness,
+    verifyOcrRerunPdf: ctx.verifyOcrRerunPdf,
     assistantSurface: () => { const assistantSurface = deferred.surface(); if (assistantSurface === undefined) throw new Error("assistant-surface-unavailable"); return assistantSurface; },
     workflowSources,
     assistantFactsSha256: () => factsSha256,
@@ -124,6 +132,7 @@ function startPlanning(ctx: Application, deferred: Deferred) {
       ocr: deferred.ocr(), mintReadingId: ids.uuid, assertCurrent })(ingress, signal),
     preflight: runtimePreflight.admission,
     ...ocrReadiness,
+    verifyOcrRerunPdf: ctx.verifyOcrRerunPdf,
     protectedSecrets,
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(repositories => { assertCurrent(); const result = work(repositories); assertCurrent(); return result; }) },
     authorityRead: database,

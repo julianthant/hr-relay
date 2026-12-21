@@ -340,10 +340,11 @@ The workbook catalogue serves rename, pin, tags, source and type changes, Sync, 
 Catalogue actions check both the catalogue and content revisions. The immutable action record
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 Runs with a workbook source bind its library ID, worksheet ID and content revision at planning.
-Start confirmation and live row choices check that revision. An explicit Standalone OCR no-roster
-entry plans and confirms with zero workbook references. Named-roster entries require the captured
-selection and revalidate it at confirmation. Old run reference envelopes keep their original bytes
-for historical evidence.
+Start confirmation and live row choices check that revision. Bootstrap reports Standalone OCR
+workbook readiness when the local library is empty and there is no saved source selection.
+An explicit Standalone OCR no-roster entry plans and confirms with zero workbook references.
+Named-roster entries require the captured selection and revalidate it at confirmation. Old run
+reference envelopes keep their original bytes for historical evidence.
 
 Runs with captured workbook references advertise the lazy `workbook-writes` section. Native receipt
 events order its existing Logs decision rows. Row choices carry the original receipt digest and live
@@ -743,6 +744,20 @@ each accepted entry before confirmation.
 Interrupted Rerun submits the source run ID, revision and step selection with no submissions or
 workbook picks. Planning and Start authenticate the retained input, manual values and workbook
 references against that run. These plans describe one subject.
+
+Completed Standalone OCR Rerun binds one fresh review attempt to the source run ID and revision.
+The values response serves the original PDF reference, form and roster mode in `sourceInput`, with
+roster values cleared. Each saved roster worksheet appears in source order in `spreadsheets` with
+`typeId`, `libraryId`, `sheetId` and numeric content `version`. Use that version as the selection's
+`expectedVersion`. Explicit no-roster sources have zero worksheet selections. Protected sources
+receive a refusal without worksheet metadata.
+
+Planning and confirmation check the local profile's PDF upload and verified bytes, the original
+form, reading mode and dry-run setting, and the complete ordered workbook captures against the
+source run. Every referenced worksheet must still be active at its original content revision.
+Changed, removed or incomplete evidence requires a fresh review and cannot substitute rows from
+another revision. The response carries no workbook rows, row identifiers, snapshot contents or
+snapshot digests. Confirmation leaves last-used worksheet preferences and the source run intact.
 
 A workflow declares `plannedOutputs(input, references)` to project output facts from parsed input and captured references. These become `planned[].outputs` in the retained plan and public response and are bound into its input fingerprint. `src/models/dashboard/run-outputs.ts` owns the closed vocabulary: `workbook` with a known row count or `after-review`, a concrete `worksheet-archive` with its worksheet/row membership, or `worksheet-archives` with `after-row-choice` when packaging membership is unresolved. Confirm renders those served facts; absence never creates an output placeholder. A plan describes intended output, not a produced artifact.
 

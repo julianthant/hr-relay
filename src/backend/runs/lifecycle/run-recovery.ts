@@ -31,6 +31,7 @@ import { assertRunRecoveryCommandScope, planDelegatedRetry, planRunRecovery } fr
 import { assertOcrChildRetryCurrent, assertOcrRecoverySnapshotCurrent } from "./ocr-review-authority.js";
 import { runRuntimeMatches } from "./run-claim-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
+import { standaloneOcrRetryRefusal } from "./standalone-ocr-page-replay.js";
 import type {
   RelatedRunChange,
   RunMutationOutcome,
@@ -188,7 +189,6 @@ export function retry(
 }
 
 type AttemptSource = { dependencies: RecoveryDependencies; port: RecoveryPort; repositories: AuthorityRepositories; run: RunRecord; descriptor: AnyWorkflowDescriptor };
-
 function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRetrySourceRequestSchema>,
   command: z.infer<typeof RunLifecycleCommandRecordSchema>, publication?: RunQueuedPublication): RunMutationOutcome {
   const { dependencies, repositories, run, descriptor } = source;
@@ -201,6 +201,8 @@ function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRe
     return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
   }
   if (!runRuntimeMatches(dependencies.database.authority, request.runtimeConfig)) return refused({ reason: "runtime-stale" });
+  const ocrRefusal = standaloneOcrRetryRefusal(repositories, run, dependencies.resolveDescriptor);
+  if (ocrRefusal !== undefined) return refused(ocrRefusal);
   const continuation = delegation === undefined || delegation.scope !== undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, {
     sourceCommandId: delegation.source.commandId,
     schemaReader: dependencies.database.runLifecycle.evidenceSchemaHash.bind(dependencies.database.runLifecycle),
@@ -209,7 +211,6 @@ function retryAttempt(source: AttemptSource, request: z.infer<typeof CanonicalRe
     kind: "retry", command, delegation, continuation, appVersion: request.appVersion, publication,
   });
 }
-
 export function recover(
   dependencies: RecoveryDependencies,
   port: RecoveryPort,
@@ -291,7 +292,6 @@ type SuccessorAttempt = {
     continuationOwner: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"];
   }
 );
-
 function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttempt): RunMutationOutcome {
   const { dependencies, port, repositories, run, descriptor } = source;
   const { command, delegation, continuation, appVersion, publication } = attempt;

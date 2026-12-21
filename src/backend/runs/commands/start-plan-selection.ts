@@ -12,6 +12,7 @@ import { type PlannedRun, type StartPlanRecord } from "../../../models/run/start
 import { StartStepOmissionRefusedError, resolveStartStepOmissions } from "../start/step-selection.js";
 import { isInterruptedRerunSource } from "../start/recovery-plan.js";
 import type { StartPlanServiceDeps } from "./start-plan-service.js";
+import { isCompletedStandaloneOcr } from "../start/standalone-ocr-rerun.js";
 
 interface RerunInput {
   readonly input: RunRecord["input"]["parsed"];
@@ -53,12 +54,20 @@ function assertInterruptedSource(run: RunRecord, rerunSource: NonNullable<StartP
   if (ingress.stepOmissions !== undefined) throw new RerunRefusedError("invalid-value", "Interrupted rerun keeps the original manual values.");
 }
 
+function assertCompletedOcrSelection(run: RunRecord, ingress: StartPlanIngress, source: NonNullable<StartPlanIngress["rerunSource"]>) {
+  if (run.version !== source.expectedVersion) throw new RerunRefusedError("source-stale", "Rerun source revision changed; replan");
+  if (ingress.submissions.length !== 1 || ingress.dryRun !== run.envelope.dryRun || ingress.stepOmissions !== undefined
+    || source.failureCorrection !== undefined || source.gateCorrection !== undefined || (source.copiedFrom?.length ?? 0) > 0)
+    throw new RerunRefusedError("invalid-value", "Completed Standalone OCR requires one new review attempt in its original mode.");
+}
+
 function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descriptor: AnyWorkflowDescriptor) {
   const rerunSource = ingress.rerunSource;
   return rerunSource === undefined ? undefined : deps.authority.withAuthorityTransaction((repositories): RerunInput => {
     if (repositories.deletedRuns.get(rerunSource.runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
     const run = repositories.runs.get(rerunSource.runId);
     if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
+    if (descriptor.id === "standalone-ocr" && isCompletedStandaloneOcr(run)) assertCompletedOcrSelection(run, ingress, rerunSource);
     const testSubject = validateRerunSourcePlan(repositories, run)?.testSubject;
     if (testSubject !== undefined && !ingress.dryRun)
       throw new RerunRefusedError("invalid-value", "A test subject can only be rerun as a dry run.");
