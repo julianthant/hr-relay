@@ -16,6 +16,7 @@ import { oathSessions } from "../../support/helpers/backend/oath-signature-world
 import { OATH_PROFILE, OATH_TARGET } from "../../support/fixtures/oath-signature.js";
 import { assertMintedMutationCapability } from "../../../src/workflow-kit/mutation-capability.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
+import { deriveWriteAuthorityReason } from "../../../src/rules/write-safety/write-authority-reason.js";
 import { AuthenticatedRunContinuation } from "../../../src/backend/storage/sqlite/run-continuation-delegation.js";
 import { OathUploadInputSchema } from "../../../src/models/workflows/oath-upload/input.js";
 import { reviewCommands } from "../../support/helpers/backend/ocr-review-input.js";
@@ -24,7 +25,22 @@ const world = createOcrReviewWorld();
 afterEach(world.cleanup);
 
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
-type Recheck = "unproved-child" | "unknown" | "present";
+const HELD_RECHECKS = {
+  "unproved-child": { parkCode: "unknown", reason: "recovery-probe-unknown" },
+  unknown: { parkCode: "unknown", reason: "inline-recovery-unknown" },
+  unlinked: { parkCode: "present-proof-invalid", reason: "inline-recovery-present-proof-schema-failure" },
+  conflicting: { parkCode: "present-proof-invalid", reason: "inline-recovery-present-proof-schema-failure" },
+} as const;
+type Recheck = keyof typeof HELD_RECHECKS | "present";
+type MemberEvidence = ReturnType<Fixture["database"]["authority"]["dependencies"]["evidence"]>;
+
+function foundInquiry(recheck: "present" | "unlinked" | "conflicting", saved: InquiryTarget, bindingDigest: string) {
+  const ticketNumber = recheck === "present" ? "HRC0000001" : "HRC0000002";
+  const attachment = { ...saved.document, fileName: saved.fileName, ticketNumber };
+  if (recheck === "unlinked") return InquiryProofSchema.parse({ ticketNumber, attachment });
+  const submission = { ticketNumber, bindingDigest: recheck === "present" ? bindingDigest : "f".repeat(64) };
+  return InquiryProofSchema.parse({ ticketNumber, attachment, submission });
+}
 
 function approveReview({ canonical }: Fixture, review: Pick<Fixture, "command" | "approval">) {
   const command = review.command("correct-ocr-record", 1);
@@ -34,7 +50,29 @@ function approveReview({ canonical }: Fixture, review: Pick<Fixture, "command" |
   assert.equal(approval.state, "applied", JSON.stringify(approval));
 }
 
-async function recheckInquiry({ database, clock, canonical, parentRun, root }: Fixture, recheck: Recheck, signal: AbortSignal) {
+async function executeWithUnprovedMember({ canonical }: Fixture, parked: Fixture["parentRun"], members: MemberEvidence, signal: AbortSignal) {
+  const prototype = AuthenticatedRunContinuation.prototype;
+  const { value: dependency } = Object.getOwnPropertyDescriptors(prototype).dependency;
+  assert.ok(dependency);
+  let withheld: MemberEvidence | undefined;
+  const read = vi.spyOn(prototype, "dependency").mockImplementation(function (
+    this: AuthenticatedRunContinuation, ...args: Parameters<typeof dependency>
+  ) {
+    const retained = dependency.call(this, ...args);
+    if (args[0] !== members.nodeId || args[1] !== members.edgeId || retained?.parentRunId !== members.parentRunId) return retained;
+    withheld = retained;
+    return undefined;
+  });
+  try {
+    await canonical.execute(parked, signal);
+  } finally {
+    read.mockRestore();
+  }
+  expect(withheld).toEqual(members);
+}
+
+async function recheckInquiry(fixture: Fixture, recheck: Recheck, signal: AbortSignal) {
+  const { database, clock, canonical, parentRun, root } = fixture;
   const { runId, attempt } = parentRun.envelope;
   const parked = database.authority.runs.get(runId);
   assert.ok(parked?.lifecycle.state === "parked-write");
@@ -44,27 +82,23 @@ async function recheckInquiry({ database, clock, canonical, parentRun, root }: F
   const attempts = database.authority.writeAttempts.listByIntent(writeIntentId);
   expect(attempts).toMatchObject([{ writeAttemptId: intent.currentAttemptId, outcome: { state: "parked" } }]);
   const children = database.authority.runs.listChildren(runId);
+  const document = database.authority.dependencies.evidence(runId, "read-document");
+  const members = database.authority.dependencies.evidence(runId, "members");
+  expect(document.children).toMatchObject([{ run: { envelope: { workflow: "ocr" }, lifecycle: { state: "terminal", outcome: "done" } } }]);
+  expect(members.children).toMatchObject([{
+    run: { envelope: { workflow: "oath-signature" }, lifecycle: { state: "terminal", outcome: "done" } },
+    result: { result: { value: { disposition: "committed", emplId: OATH_TARGET.emplId } } },
+  }]);
   requestOathRecheck({ database, clock, parked, descriptor: root.descriptor });
 
-  const prototype = AuthenticatedRunContinuation.prototype;
-  const { value: dependency } = Object.getOwnPropertyDescriptors(prototype).dependency;
-  assert.ok(dependency);
-  const read = recheck === "unproved-child" ? vi.spyOn(prototype, "dependency").mockImplementation(function (
-    this: AuthenticatedRunContinuation, ...args: Parameters<typeof dependency>
-  ) {
-    const retained = dependency.call(this, ...args);
-    return args[0] === "members" && retained?.parentRunId === runId ? undefined : retained;
-  }) : undefined;
-  try {
-    await canonical.execute(parked, signal);
-    if (read !== undefined) expect(read).toHaveBeenCalledWith("members", expect.any(String));
-  } finally {
-    read?.mockRestore();
-  }
+  if (recheck === "unproved-child") await executeWithUnprovedMember(fixture, parked, members, signal);
+  else await canonical.execute(parked, signal);
 
   const settled = database.authority.runs.get(runId);
   expect(settled?.envelope.attempt).toBe(attempt);
   expect(database.authority.runs.listChildren(runId)).toEqual(children);
+  expect(database.authority.dependencies.evidence(runId, "read-document")).toEqual(document);
+  expect(database.authority.dependencies.evidence(runId, "members")).toEqual(members);
   expect(database.authority.writeAttempts.listByIntent(writeIntentId)).toEqual(attempts);
   expect(database.authority.writeIntents.listByRun(runId)).toMatchObject([{
     taskId: "servicenow/submit-inquiry", writeIntentId, generation: intentGeneration, currentAttemptId: intent.currentAttemptId, runAttempt: attempt,
@@ -73,14 +107,19 @@ async function recheckInquiry({ database, clock, canonical, parentRun, root }: F
   const checked = database.authority.writeIntents.get(writeIntentId);
   if (recheck === "present") {
     expect(settled?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
-    expect(checked).toMatchObject({ status: "committed", resolution: { decision: "present", writeAttemptId: intent.currentAttemptId } });
+    expect(checked).toMatchObject({ status: "committed", resolution: { decision: "present", writeAttemptId: intent.currentAttemptId },
+      completionProof: { value: { submission: { ticketNumber: "HRC0000001", bindingDigest: intent.bindingProofDigest } } } });
     expect(database.authority.writeIntents.getPublication(writeIntentId)?.checkpoint.output.value)
       .toMatchObject({ disposition: "committed", proofSource: "recovery-probe" });
   } else {
-    expect(settled?.lifecycle).toMatchObject({ state: "parked-write", writeIntentId, intentGeneration, code: "unknown" });
+    const held = HELD_RECHECKS[recheck];
+    expect(settled?.lifecycle).toMatchObject({ state: "parked-write", writeIntentId, intentGeneration, code: held.parkCode });
     assert.ok(checked?.status === "parked");
     expect(checked.recheck).toBeUndefined();
-    expect(checked.authorityReason?.code).toBe(recheck === "unknown" ? "inline-recovery-unknown" : "recovery-probe-unknown");
+    expect(database.authority.writeIntents.getPublication(writeIntentId)).toBeUndefined();
+    expect(checked.authorityReason?.code).toBe(held.reason);
+    if (recheck === "unproved-child") expect(checked.authorityReason).toEqual(
+      deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-prerequisite-unproved"));
   }
 }
 
@@ -88,6 +127,7 @@ async function run(mode: "success" | "lost" | "preview" | "missing" | "wrong" | 
   events: string[] = [], recheck?: Recheck) {
   let now = () => OATH_PROFILE.observedAt;
   let saved: InquiryTarget | undefined;
+  let submittedUnder: string | undefined;
   const verification = mode === "disabled" || mode === "preview" ? {} : { inquiryReceipt: { async readAttachment(ticketNumber: string) {
     if (mode === "missing") return null;
     assert.ok(saved);
@@ -103,12 +143,9 @@ async function run(mode: "success" | "lost" | "preview" | "missing" | "wrong" | 
     async stage() { events.push("stage"); },
     async lookup() {
       events.push("probe");
-      if (recheck === "present") {
-        assert.ok(saved);
-        const ticketNumber = "HRC0000001";
-        return { state: "present", proof: InquiryProofSchema.parse({
-          ticketNumber, attachment: { ...saved.document, fileName: saved.fileName, ticketNumber },
-        }) };
+      if (recheck === "present" || recheck === "unlinked" || recheck === "conflicting") {
+        assert.ok(saved && submittedUnder);
+        return { state: "present", proof: foundInquiry(recheck, saved, submittedUnder) };
       }
       return { state: "unknown", reason: "No reliable attachment lookup", observedAt: now() };
     },
@@ -116,6 +153,7 @@ async function run(mode: "success" | "lost" | "preview" | "missing" | "wrong" | 
       assertMintedMutationCapability(capability);
       events.push("submit");
       saved = target;
+      submittedUnder = capability.bindingDigest;
       if (mode === "lost") throw new Error("Lost response");
       return "HRC0000001";
     },
@@ -234,16 +272,23 @@ it("rejects a prepared live Start command after the receipt reader is withdrawn"
 });
 
 
-it.each(["unproved-child", "unknown"] as const)("preserves the original inquiry park after %s Recheck", async recheck => {
-  const events: string[] = [];
-  const f = await run("lost", events, recheck);
+it("preserves the original parked inquiry when Recheck refuses to cross the completed children", async () => {
+  const f = await run("lost", [], "unproved-child");
   expect(f.failures).toEqual([]);
-  expect(events.filter(event => ["save", "attachment", "stage", "submit", "probe"].includes(event)))
-    .toEqual(["save", "attachment", "stage", "submit", ...(recheck === "unknown" ? ["probe"] : [])]);
+  expect(f.events.filter(event => ["save", "attachment", "stage", "submit", "probe"].includes(event)))
+    .toEqual(["save", "attachment", "stage", "submit"]);
   expect(f.result).toBeUndefined();
 });
 
-it("settles the original inquiry by matching Recheck readback without a second submission", async () => {
+it.each(["unknown", "unlinked", "conflicting"] as const)("preserves the original inquiry park after %s Recheck", async recheck => {
+  const f = await run("lost", [], recheck);
+  expect(f.failures).toEqual([]);
+  expect(f.events.filter(event => ["save", "attachment", "stage", "submit", "probe"].includes(event)))
+    .toEqual(["save", "attachment", "stage", "submit", "probe"]);
+  expect(f.result).toBeUndefined();
+});
+
+it("settles the original inquiry by Recheck readback linked to its submission without a second submission", async () => {
   const f = await run("lost", [], "present");
   expect(f.failures).toEqual([]);
   expect(f.events.filter(event => ["save", "attachment", "stage", "submit", "probe"].includes(event)))

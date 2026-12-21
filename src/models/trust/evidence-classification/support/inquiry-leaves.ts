@@ -8,7 +8,8 @@ function target(scope: EvidenceValueScope, prefix: string) {
 }
 function proof(scope: EvidenceValueScope, prefix: string) {
   return [...privateHr(scope, `${prefix}ticketNumber`, `${prefix}attachment.ticketNumber`,
-    `${prefix}attachment.id`, `${prefix}attachment.sha256`, `${prefix}attachment.fileName`),
+    `${prefix}attachment.id`, `${prefix}attachment.sha256`, `${prefix}attachment.fileName`,
+    `${prefix}submission.ticketNumber`, `${prefix}submission.bindingDigest`),
     ...open(scope, `${prefix}attachment.bytes`, `${prefix}attachment.mediaType`)];
 }
 const probe = taskOutput("servicenow/match-inquiry");

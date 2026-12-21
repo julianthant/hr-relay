@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "1c444dbec011210d915c6a818bf444c1ec16d404bd1e73697dbc133a4764a14c";
+const EXPECTED_DIGEST = "29f735b62355f2f180fd7de177e65bcfeb3b08bda5588fb6c87dd1de8a90c047";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4047);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4057);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -139,7 +139,8 @@ it.each([
   ["workflow-result:oath-upload", "proof."],
   ["workflow-result:oath-upload-inquiry", "proof."],
 ])("protects the complete inquiry identity in %s", (scope, prefix) => {
-  for (const path of ["ticketNumber", "attachment.ticketNumber", "attachment.id", "attachment.sha256", "attachment.fileName"]) {
+  for (const path of ["ticketNumber", "attachment.ticketNumber", "attachment.id", "attachment.sha256", "attachment.fileName",
+    "submission.ticketNumber", "submission.bindingDigest"]) {
     assert.deepEqual(classification(scope, prefix + path), ["sensitive-hr", "drop"]);
   }
   for (const path of ["attachment.bytes", "attachment.mediaType"]) {

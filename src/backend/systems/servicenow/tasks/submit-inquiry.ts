@@ -15,7 +15,8 @@ export const submitInquiryTask = defineTask(servicenowDriver, SubmitInquiry, {
     const observed = InquiryObservedAttachmentSchema.safeParse(await ctx.driver.inquiryReceipt.readAttachment(ticketNumber));
     if (!observed.success) return ctx.fail("OATH_INQUIRY_UNPROVED", "The ticket and its attachment could not be verified.");
     const { document, ...attachment } = observed.data;
-    const receipt = SubmitInquiry.output.safeParse({ ticketNumber, attachment: { ...attachment, ...document } });
+    const receipt = SubmitInquiry.output.safeParse({ ticketNumber, attachment: { ...attachment, ...document },
+      submission: { ticketNumber, bindingDigest: ctx.mutation.bindingDigest } });
     if (!receipt.success || !sameInquiry(input, receipt.data)) return ctx.fail("OATH_INQUIRY_UNPROVED", "The ticket and its attachment could not be verified.");
     ctx.recordData({ direction: "read", field: "attachment", value: receipt.data.attachment });
     return receipt.data;

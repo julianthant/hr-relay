@@ -51,8 +51,9 @@ The effect adds these fields and capabilities.
 For a one-time commit, set `writeSafety.idempotency.repeat` to `"forbidden"`.
 The natural key must cover every attempt at that operation. A repeat acknowledgment cannot
 authorize another submission. If the key omits requested details, declare
-`writeSafety.matchesRetainedProof(input, proof)` to check the validated request against every
-positive receipt before accepting the effect. See [Write safety](write-safety.md) for receipt and replay rules.
+`writeSafety.matchesRetainedProof(input, proof, heldBindingDigest)` to check the validated request against every
+positive receipt before accepting the effect. The digest names the fenced attempt and is absent when
+no attempt is held. See [Write safety](write-safety.md) for receipt and replay rules.
 
 `src/rules/identity/ids.ts` owns the closed system identities. Browser namespaces are `ucpath`,
 `crm`, `onbase`, `kuali`, `servicenow`, `i9`, `new-kronos`, `old-kronos`, and `sharepoint`.

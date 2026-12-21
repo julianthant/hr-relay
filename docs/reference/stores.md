@@ -191,7 +191,7 @@ have their own outcomes.
 | `servicenow/read-attachment` | Check the reviewed PDF | read | read | `servicenow` (read) | — | `document`, `fileName`, `preview` | `document`, `fileName` | 0 (re-read every run) | bound |
 | `servicenow/match-inquiry` | Check for the recorded inquiry | read | match | `servicenow` (read) | — | `document`, `fileName` | `state`, `proof`, `evidence`, `reason`, `matches`, `observedAt`, `queryDigest` | 0 (re-read every run) | bound |
 | `servicenow/stage-inquiry` | Prepare the HR inquiry | prepare | stage | `servicenow` (transaction) | — | `document`, `fileName` | `document`, `fileName`, `stagedPageState` | — | bound |
-| `servicenow/submit-inquiry` | Submit the HR inquiry | commit | submit | `servicenow` (transaction) | — | `document`, `fileName` | `ticketNumber`, `attachment` | — | bound |
+| `servicenow/submit-inquiry` | Submit the HR inquiry | commit | submit | `servicenow` (transaction) | — | `document`, `fileName` | `ticketNumber`, `attachment`, `submission` | — | bound |
 
 Live Oath Upload starts are disabled until the driver can independently verify the recorded attachment.
 

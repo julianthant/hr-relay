@@ -63,9 +63,11 @@ A throwing, ambiguous, or unknown pre-write probe raises `WriteSafetyAuthorityEr
 
 A positive probe is not trusted without parsing. The sequencer parses both the declared proof and the full output reconstructed from it. An existing `committed` or `observed-present` intent also requires valid stored schema identities and proof before reuse.
 
-When a one-time key omits requested details, declare `writeSafety.matchesRetainedProof(input, proof)`
+When a one-time key omits requested details, declare
+`writeSafety.matchesRetainedProof(input, proof, heldBindingDigest)`
 and set `idempotency.repeat` to `"forbidden"`. The task must confirm that the parsed proof covers
-the validated request. Relay checks positive probes before preview or admission, checks the commit
+the validated request. `heldBindingDigest` is the binding digest of the fenced intent. It is absent
+when no attempt was fenced, so a contract that requires it refuses unattributed evidence. Relay checks positive probes before preview or admission, checks the commit
 receipt and any required readback separately, and checks recovery probes and retained receipts
 before settlement or replay. Retained proof must belong to the same task. Missing or conflicting
 details stop reuse and leave a fenced write parked. They never prove absence or authorize a retry.
@@ -105,7 +107,7 @@ Natural keys remain private authority data. Public projections use digest refere
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
 | `ucpath/save-emergency-contact` | `ucpath:emergency-contact\|<employee-and-effect-sha256>` | `ucpath/match-emergency-contact-plan` | `ucpath/verify-emergency-contact-plan` | `operator-only` |
-| `servicenow/submit-inquiry` | `servicenow:oath-upload\|<PDF sha256>` | `servicenow/match-inquiry` | Ticket and matching attachment receipt | `unprovable` |
+| `servicenow/submit-inquiry` | `servicenow:oath-upload\|<PDF sha256>` | `servicenow/match-inquiry` | Ticket, matching attachment and submission link receipt | `unprovable` |
 | `ucpath/save-oath-signature` | `ucpath:oath-signature\|<emplId>` | `ucpath/match-oath-signature` | `ucpath/verify-oath-signature` | `unprovable` |
 | `onbase/upload-import` | `onbase:<ucpathId>\|emergency-contact\|<document.sha256>\|<sourcePage>` | `onbase/match-import` | `onbase/verify-import` | `operator-only` |
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
@@ -474,12 +476,16 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
   before any signer Save.
   A retained receipt must match the complete artifact reference and filename. A different request
   with the same digest cannot reuse that receipt or submit another inquiry.
+  The receipt also records the ticket named in the submission reply and the binding digest of the
+  fenced attempt that received it. Relay accepts a ticket only when that digest matches the held
+  intent. The same PDF and filename never establish the link. A ticket without a link, or with a
+  link to another submission, leaves the write parked and grants no retry.
   A lost reply or mismatched receipt parks the attempted write. **Check again** queues Recheck for
   the current parked intent. Recheck authenticates the completed
   OCR and signer runs and the retained checkpoints before running the read-only inquiry probe.
   If prerequisite verification fails, Recheck restores the park without probing. An inconclusive
   lookup also leaves the original intent and attempt parked. An exact ticket and attachment
-  readback can settle that intent. The current ServiceNow driver returns an unknown lookup result,
+  readback can settle that intent only with independent evidence of its original submission. The current ServiceNow driver returns an unknown lookup result,
   so it cannot provide that readback. Recheck never uploads the attachment or submits another inquiry.
 - Separation workflow cutover still requires operator-approved controlled-write evidence for each write, safe target disposition, and measured probe-to-fence budgets.
 - Kuali finalization's configured stabilized policy still needs its own controlled-write propagation confirmation before production reliance.
