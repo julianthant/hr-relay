@@ -14,7 +14,7 @@ import { CONFIG_FINGERPRINT } from "../served-fixtures/seeded-identity.js";
 import { CONFIG_SNAPSHOT_ID } from "../served-fixtures/seeded-identity.js";
 import { SEEDED_APP_VERSION } from "../served-fixtures/seeded-identity.js";
 import { uuidOf } from "../served-fixtures/seeded-lifecycle.js";
-import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
+import { createWorkbookLibraryService, type WorkbookSyncDownload } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { WorkbookLibraryError } from "../../../../../src/backend/workbooks/workbook-library-error.js";
 import { resolveConfigWithProvenance } from "../../../../../src/backend/app/config/resolve.js";
 import { createCommandKernel } from "../../../../../src/backend/runs/commands/command-kernel.js";
@@ -40,6 +40,7 @@ export type ServiceInput = {
   liveSettings?: boolean;
   scripting?: Readonly<{ profilePath: string; reportWorker: (workerId: string, activity: WorkerActivity) => void }>;
   productWorkflows?: boolean;
+  workbookSync?: WorkbookSyncDownload;
   selectionServices?: Pick<DashboardAppDeps,"activity"|"search"|"xlsxExports"|"searchMetadataExports">;
   database: AuthorityDatabase; clock: TestClock; stateRoot: string; root: string;
   timeline: TimelineRepository;
@@ -101,13 +102,13 @@ export function runDetails(input: ServiceInput) {
   return runDetailDeps;
 }
 
-function runServices({ database, clock, spans, scripting, descriptors }: ServiceInput) {
+function runServices({ database, clock, spans, scripting, descriptors, workbookSync }: ServiceInput) {
   const lifecycle = new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), ...(scripting === undefined ? {} : { resolveDescriptor: descriptors.resolve }), publishQueued: (run, publication) => {
       if (publication === undefined) throw new Error("command-created run lacks queue presentation");
       spans.emit(runQueuedSpanEvent({ run, ...publication, actorId: PublicationActorIdSchema.parse(publication.actorId) }));
     } });
   const library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock,
-    sync: { withDownload: () => { throw new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED"); } } });
+    sync: workbookSync ?? { withDownload: () => { throw new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED"); } } });
   const scripted = scripting === undefined ? undefined : createScriptedExecutor({ database, clock, lifecycle, emitter: spans, library,
     profilePath: scripting.profilePath, reportWorker: scripting.reportWorker });
   const activeConfig = scripting === undefined ? undefined : database.authority.runtimeConfig.get();
