@@ -739,7 +739,17 @@ The outcome band states run blockers once.
 Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
 `validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
 The enqueue payload carries explicit `dryRun` and optional `reviewBinding`. Failed/refused/uncertain
-commands retain their distinct state and draft. A missing session reports its service error.
+commands retain their distinct state and draft. **Check what happened** reads the retained
+command's receipt without resubmitting it. A receipt at the served revision still requires the
+requested effect in readback. A qualifying earlier receipt can settle against a newer session
+while preserving later edits. Incompatible evidence keeps editing and submission locked.
+The dashboard retains the highest verified session revision and any higher recorded conflict version
+under the same command authority, including across closes and reopens. A fresh read at or above both
+versions is required to unlock editing after reopening or reloading. At the same revision, durable
+session facts must agree. A matching read refreshes fetched details such as row samples and suggestions.
+A failed read keeps the last verified session available for reference and keeps command dispatch locked.
+See the [Intake receipt contract](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out).
+A missing session reports its service error.
 Successful enqueue closes the takeover to the dashboard; navigation alone is not enqueue evidence.
 
 ## Analytics

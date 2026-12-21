@@ -335,14 +335,49 @@ The same waiting status appears when reopening the workspace or refreshing its d
 or receipt check is in flight. Editing, submission and **Check what happened**
 stay disabled until the attempt settles. After a day request change, the workspace rereads the
 session and shows any refusal from the same authority.
-A failed read or a missing receipt leaves an unknown result unresolved. If a reply was lost and
-Check finds an applied receipt but the session has since advanced beyond the expected version,
-Check leaves the result unknown and keeps submission disabled. After settlement,
-**Check what happened** can read the original receipt when no session read is in progress.
+A failed read or a missing receipt leaves an unknown result unresolved and keeps editing and
+submission locked. The banner directs the operator to Check from the original dashboard session
+and to keep the step on hold and ask for help verifying it if the result stays unknown. A recorded
+refusal for the exact command resolves the hold and reports that nothing was saved. An exact
+receipt for a version conflict with no effects offers **Reload the session** and keeps edits
+disabled until the session read succeeds. For preparation commands that evaluate against current authority, Check
+can confirm a save whose audited `appliedVersion` is after the submitted revision and at or before
+the served revision. An explicit comparison or enqueue receipt for a save requires the submitted
+revision plus one. Enqueue also requires exact manifest and Queue readback. Each audited run ID
+and each valid manifest item must appear exactly once among that manifest's Queue rows.
+
+When a receipt names the served revision, the served session must satisfy the command's typed
+postcondition. Mapping, correction, exclusion, validation, and enqueue require a settled served
+layout. A mapping must name a column in that layout. A correction or exclusion must name a row
+within the layout's row count, and a correction must show the requested value for a bound field.
+Every binding used in the retained or served layout must resolve to one source column and match
+the declared target's canonical field. A save was evaluated at `appliedVersion - 1`. A recorded
+no-op was evaluated at `noOpVersion`. When that evaluation revision equals the submitted revision,
+the submitted view must support admission and the recorded change or no-op. Check uses the retained layout, target,
+binding, and row facts for that revision as applicable to the command. If the audit identifies a
+different evaluation revision, Check uses the exact receipt and the applicable served readback.
+If an eligible preparation receipt proves an effect at an earlier revision, Check can adopt the
+latest session with later edits intact. If the served
+revision is unchanged, a no-op requires both the typed readback and unchanged durable records,
+including timestamps such as `correctedAt`. A matching successful receipt with no audited version
+changes can settle only in that unchanged-revision case. Once the served revision advances past
+the submitted revision, no-op recovery requires an audited `noOpVersion` between those revisions,
+inclusive. Missing or incompatible evidence keeps the attempt locked.
+
 If the active operator or dashboard authority has changed, Check explains that the result is
 still unknown and asks the operator to verify it through the original session or get help.
 
 Mapping changes clear validation. Content-identical mapping, correction, and exclusion actions can be no-ops. Preparation commands use current authority rather than applying a general expected-version CAS. Selecting a comparison explicitly checks its observed version. Enqueue always checks `expectedVersion`.
+
+The exact Intake command result query exposes `appliedVersion` from the matching audit's
+Intake version advance. An audit entry with the same Intake version before and after evaluation
+produces `noOpVersion` and `appliedVersion: null`. An admitted audit with no version changes yields
+`appliedVersion: null` with `noOpVersion` omitted. The query reads the audit inside the authority
+snapshot. For a successful enqueue receipt, the audited run version changes must name exactly
+the same unique run IDs as the result's affected targets, in any order. The query rejects
+substituted, missing, or duplicate run targets and any recorded dependency effects. The query and
+wire schema both reject explicit comparison and enqueue saves at any revision other than
+`expectedVersion + 1`.
 
 Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
 
