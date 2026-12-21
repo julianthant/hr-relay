@@ -27,22 +27,21 @@ function validatePageChild(page: OcrPageInput, child: PageSource["child"], dispo
   }
 }
 
-function originalPages({ review, snapshot }: ApprovedSource) {
-  const { accounting, grouping } = review, { document } = accounting.manifest;
+function originalPages({ review, snapshot, originalPageKinds }: ApprovedSource) {
+  const { accounting } = review, { document } = accounting.manifest;
   const requests = ocrPageInputs(accounting.manifest, accounting.readingId, review.formType);
-  if (review.pages.length > requests.length || accounting.outcomes.length > requests.length
+  if (review.pages.length > requests.length || accounting.outcomes.length > requests.length || originalPageKinds.length !== requests.length
     || review.pages.some((page, index) => page.sourcePage !== requests[index].sourcePage)
     || review.sourceRunId !== undefined && review.sourceRunId !== snapshot.sourceRunId) {
     throw new Error("i9-check-incomplete-source-accounting");
   }
-  const kinds = new Map([...grouping.subjects.flatMap(subject => subject.pages), ...grouping.dataless, ...grouping.otherForms]
-    .map(page => [page.sourcePage, page.pageKind]));
   const records = new Map(review.records.map(record => [record.sourcePage, record]));
   return new Map(requests.map((page, index) => {
     const child = accounting.outcomes[index] ?? null, disposition = review.pages[index]?.disposition ?? "missing";
     validatePageChild(page, child, disposition);
     const record = records.get(page.sourcePage);
-    const pageKind = child?.state === "done" ? kinds.get(page.sourcePage) ?? null : null;
+    const pageKind = child?.state === "done" ? originalPageKinds[index] : null;
+    if (child?.state === "done" && pageKind === null) throw new Error("i9-check-page-child-mismatch");
     const source: PageSource = {
       documentId: document.id, documentSha256: document.sha256, ocrRunId: snapshot.sourceRunId, snapshotId: snapshot.snapshotId,
       readingId: accounting.readingId, revision: snapshot.revision, reviewDigest: snapshot.reviewDigest,

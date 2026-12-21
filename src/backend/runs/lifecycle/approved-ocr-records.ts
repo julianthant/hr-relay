@@ -9,12 +9,13 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import { childRunOutcomeSchema } from "../../../models/workflow/graph.js";
 import { ApprovedOcrRecordInputSchema } from "../../../models/workflows/ocr/approved-record.js";
 import { OcrWorkflowResultSchema } from "../../../models/workflows/ocr/result.js";
+import { compactOcrReviewSeed } from "../../../models/workflows/ocr/review-seed.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes,type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { OcrReviewRefusedError,type ApprovedOcrRecordReader } from "../../processing/ocr/review-authority.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { readDelegationEvidence } from "../../storage/sqlite/delegation-authority.js";
-import { authenticateOcrOperator,requireCurrentOcrSnapshot } from "./ocr-review-authority.js";
+import { authenticateOcrOperator, requireCurrentOcrApproval, requireCurrentOcrSnapshot } from "./ocr-review-authority.js";
 import type { RunRecordService } from "./run-record-service.js";
 
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
@@ -130,8 +131,13 @@ export function createApprovedOcrRecordReader(deps: ReaderDeps): ApprovedOcrReco
       const sources = input.outcomes.map(outcome => {
         if (outcome.state !== "done" || outcome.output.approvedSnapshot === null
           || outcome.output.approvedSnapshot.sourceRunId !== outcome.runId) throw new OcrReviewRefusedError();
-        const snapshot = requireCurrentOcrSnapshot(repositories, reader, outcome.output.approvedSnapshot, deps.resolveDescriptor);
-        return { snapshot, review: outcome.output.review };
+        const { snapshot, revision } = requireCurrentOcrApproval(repositories, reader, outcome.output.approvedSnapshot, deps.resolveDescriptor);
+        const original = revision.seed.review, { review } = outcome.output;
+        if (!same(review, compactOcrReviewSeed(original))) throw new OcrReviewRefusedError();
+        return { snapshot, review, originalPageKinds: original.accounting.manifest.pages.map(({ sourcePage }) => {
+          const reading = original.accounting.outcomes[sourcePage - 1];
+          return reading?.state === "done" ? reading.output.extraction.pageKind : null;
+        }) };
       });
       return ReadApprovedOcrRecords.output.parse({ state: "ready", sources });
     }),

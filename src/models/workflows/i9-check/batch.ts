@@ -7,11 +7,12 @@ import { WorkbookReferenceReadSchema } from "../../processing/workbooks/read-ref
 import { WorkflowWorkbookResultSchema } from "../../processing/workbooks/read-result.js";
 import { I9CheckRowsSchema } from "./check.js";
 import { ReadRetentionRow } from "./read-retention-row.js";
-import { I9CheckPersonSchema } from "./input.js";
+import { I9CheckPersonSchema, I9RosterRowSchema } from "./input.js";
 import { I9_CHECK_REFERENCE, I9_CHECK_START_EXAMPLE } from "./start.js";
 import { CANONICAL_FIELDS } from "../../fields/registry.js";
 import { WorkbookIdSchema, WorkbookRevisionSchema } from "../../dashboard/workbooks.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 
 const section = OcrPageKindSchema.extract(["i9-section1", "i9-section2"]);
 const pageDisposition = z.enum([...OcrPageDispositionSchema.shape.disposition.options, "missing"]);
@@ -66,11 +67,20 @@ export const I9_CHECK_PERSON_EXAMPLE = I9CheckPersonSeedSchema.parse({
       state: "done", runId: "00000000-0000-4000-8000-000000000003", itemId: "00000000-0000-4000-8000-000000000004", extractionId: "b".repeat(64),
     } }],
 });
+export const I9_CHECK_ROSTER_ROW_EXAMPLE = I9RosterRowSchema.parse({
+  eid: exampleEid, ppsEid: "000012345", separationDate: "2021-11-01", action: "TER",
+});
 export const I9_CHECK_REFERENCE_EXAMPLE = WorkbookReferenceReadSchema.shape.reference.parse({
   request: { typeId: "action-history", libraryId: "reference-library", sheetId: "history", expectedVersion: 1, keys: [I9_CHECK_PERSON_EXAMPLE.eid], fields: [...I9_CHECK_REFERENCE.fields] },
   snapshot: { libraryId: "reference-library", version: 1,
     type: { id: "action-history", name: "Action History", keyFieldId: "eid", fields: [...I9_CHECK_REFERENCE.fields], defaultWorkbookId: "reference-library" },
-    worksheets: [{ sheetId: "history", name: "Action History" }], rows: [{ key: I9_CHECK_PERSON_EXAMPLE.eid, state: "missing", matches: [] }],
+    worksheets: [{ sheetId: "history", name: "Action History" }], rows: [{ key: exampleEid, state: "matched", matches: [{
+      sheetId: "history", rowId: "example-row", values: [
+        { fieldId: "eid", value: exampleEid }, { fieldId: "ppsEid", value: I9_CHECK_ROSTER_ROW_EXAMPLE.ppsEid },
+        { fieldId: "separationDate", value: I9_CHECK_ROSTER_ROW_EXAMPLE.separationDate },
+        { fieldId: "roster.action", value: I9_CHECK_ROSTER_ROW_EXAMPLE.action },
+      ],
+    }] }],
   },
 });
 
@@ -82,25 +92,44 @@ export const I9_CHECK_BATCH_TASK_POLICY = {
 
 export const I9CheckReferenceSourcesSchema = WorkbookReferenceReadSchema.shape.sources.min(2).optional();
 
+const accountedPerson = { eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1) };
+const matchesVerifiedIdentity = ({ eid, result }: { eid: z.output<typeof EidSchema>; result: z.output<typeof ReadRetentionRow.output> }) =>
+  result.identity.status === "found" && result.identity.eid === eid;
+const verifiedIdentityMessage = "A verified person requires an exact UCPath identity match";
+
 export const I9CheckBatchRowsSchema = z.strictObject({
   batchKey: FingerprintSchema, personCount: z.number().int().positive(), tracker: I9CheckRowsSchema,
   reference: WorkbookReferenceReadSchema.shape.reference, referenceSources: I9CheckReferenceSourcesSchema,
-  people: z.array(z.strictObject({ eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1), result: ReadRetentionRow.output })).min(1),
+  people: z.array(z.strictObject({ eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1), result: ReadRetentionRow.output })
+    .refine(matchesVerifiedIdentity, verifiedIdentityMessage)).min(1),
 }).refine(value => value.personCount === value.people.length && value.personCount === value.tracker.rows.length
   && new Set(value.people.map(person => person.eid)).size === value.personCount
   && new Set(value.tracker.rows.map(row => row.recordId)).size === value.personCount
-  && value.tracker.rows.every((row, index) => row.recordId === value.people[index]?.result.row.recordId),
-"Every approved person requires one matching result row");
+  && value.tracker.rows.every((row, index) => canonicalJsonStringify(row) === canonicalJsonStringify(value.people[index].result.row)),
+"Every approved person requires one matching result row")
+  .refine(({ reference, referenceSources, people, personCount }) => {
+    const references = [reference, ...(referenceSources?.map(source => source.reference) ?? [])];
+    const matchedKeys = new Set(references.flatMap(source => source.snapshot.rows.filter(row => row.matches.length > 0).map(row => row.key)));
+    return reference.request.keys.length === personCount
+      && people.every((person, index) => person.eid === reference.request.keys[index] && matchedKeys.has(person.eid));
+  }, "Every published person requires a captured roster match");
+const verifiedResultExample = ReadRetentionRow.output.parse({
+  identity: { status: "found", eid: exampleEid, name: I9_CHECK_PERSON_EXAMPLE.person.name },
+  row: { recordId: I9_CHECK_PERSON_EXAMPLE.recordId, employeeName: I9_CHECK_PERSON_EXAMPLE.person.name,
+    ppsEid: I9_CHECK_ROSTER_ROW_EXAMPLE.ppsEid, ucpathEmplId: exampleEid, hireDate: "",
+    separationDate: I9_CHECK_ROSTER_ROW_EXAMPLE.separationDate, foundInUcpath: "Yes", action: "Keep",
+    reviewerName: I9_CHECK_START_EXAMPLE.reviewerName, notes: "Shred on 2026-11-02" },
+});
 export const I9_CHECK_BATCH_ROWS_EXAMPLE = I9CheckBatchRowsSchema.parse({ batchKey: "a".repeat(64), personCount: 1,
-  tracker: { rows: [ReadRetentionRow.example.row] }, reference: I9_CHECK_REFERENCE_EXAMPLE,
-  people: [{ eid: I9_CHECK_PERSON_EXAMPLE.eid, sources: I9_CHECK_PERSON_EXAMPLE.sources, result: ReadRetentionRow.example }],
+  tracker: { rows: [verifiedResultExample.row] }, reference: I9_CHECK_REFERENCE_EXAMPLE,
+  people: [{ eid: I9_CHECK_PERSON_EXAMPLE.eid, sources: I9_CHECK_PERSON_EXAMPLE.sources, result: verifiedResultExample }],
 });
 
 export const I9CheckStartResultSchema = I9CheckBatchRowsSchema.safeExtend({ workbook: WorkflowWorkbookResultSchema.options[0] });
 
-const accountedPerson = { eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1) };
 const I9CheckPersonAccountSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("verified"), ...accountedPerson, result: ReadRetentionRow.output }),
+  z.strictObject({ state: z.literal("verified"), ...accountedPerson, result: ReadRetentionRow.output })
+    .refine(matchesVerifiedIdentity, verifiedIdentityMessage),
   z.strictObject({ state: z.literal("refused"), ...accountedPerson, outcome: z.enum(["failed", "cancelled", "blocked", "ambiguous", "not-found", "identity-conflict"]), runId: RunIdSchema }),
 ]);
 export const I9CheckAccountingSchema = z.strictObject({
@@ -119,5 +148,5 @@ export const I9CheckAccountingSchema = z.strictObject({
 export const I9_CHECK_ACCOUNTING_EXAMPLE = I9CheckAccountingSchema.parse({ batchKey: "a".repeat(64), state: "complete",
   personCount: 1, verifiedCount: 1, refusedCount: 0, heldPages: [],
   rosterVersions: [{ libraryId: "reference-library", sheetId: "history", version: 1 }],
-  people: [{ state: "verified", eid: I9_CHECK_PERSON_EXAMPLE.eid, sources: I9_CHECK_PERSON_EXAMPLE.sources, result: ReadRetentionRow.example }],
+  people: [{ state: "verified", eid: I9_CHECK_PERSON_EXAMPLE.eid, sources: I9_CHECK_PERSON_EXAMPLE.sources, result: verifiedResultExample }],
 });

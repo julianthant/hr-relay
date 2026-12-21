@@ -31,19 +31,20 @@ function fixture() {
   return { request, selection, people: i9CheckApprovedPeople({ request, selection }) };
 }
 
-it("retains both approved section coordinates for one operator-added I-9 person without inventing extraction membership", () => {
-  const f = i9ApprovedSource(1, [{ eid: "10000001", kind: "i9-section1", dob: "01/15/2000" },
+it.each([false, true])("retains both approved section coordinates for an operator-added I-9 person (unidentified Section 1: %s)", unnamed => {
+  const f = i9ApprovedSource(1, [{ eid: "10000001", kind: "i9-section1", dob: "01/15/2000", unnamed },
     { eid: "10000001", kind: "i9-section2", hireDate: "06/01/2020" }]);
-  const [first, second] = f.source.snapshot.records;
+  const [first, second] = f.review.records;
   if (first === undefined || second === undefined) throw new Error("Missing paired fixture");
   const seed = { review: f.review, identities: [] }, commandId = "00000000-0000-4000-8000-000000000906";
   const pages = OcrOperatorPagesSchema.parse([{ pageKind: "i9-section1", sourcePage: 1 }, { pageKind: "i9-section2", sourcePage: 2 }]);
   const values = SubmittedRecordSchema.parse({ answers: Object.fromEntries(first.fields.answers.map(answer => {
+    if (answer.path === "firstName") return [answer.path, { state: "read", raw: "Avery", confidence: 1 }];
     const held = answer.state === "absent" && answer.reason === "not-on-form" ? second.fields.answers.find(other => other.path === answer.path) : answer;
     if (held === undefined) throw new Error("Missing paired field");
     return [held.path, held.state === "absent" ? { state: "absent", reason: held.reason } : { state: "read", raw: held.raw, confidence: held.confidence }];
   })) }).answers;
-  const manual = { recordId: operatorOcrRecordId(seed, commandId), assertedEid: first.assertedEid, discarded: false,
+  const manual = { recordId: operatorOcrRecordId(seed, commandId), assertedEid: f.source.snapshot.records[0].assertedEid, discarded: false,
     fields: operatorOcrFields(seed, pages, values, f.source.snapshot.approvedAt),
     provenance: { kind: "operator-added", commandId, createdAt: f.source.snapshot.approvedAt, pages } };
   const snapshot = OcrApprovedSnapshotSchema.parse({ ...f.source.snapshot, selectedRecordIds: [manual.recordId], records: [manual] });
@@ -55,6 +56,12 @@ it("retains both approved section coordinates for one operator-added I-9 person 
   expect(people.people[0].sources.map(source => [source.recordId, source.sourcePage])).toEqual([[manual.recordId, 1], [manual.recordId, 2]]);
   expect(people.people[0].sources.map(source => [source.originalRecordId, source.approvedSection]))
     .toEqual([[first.recordId, "i9-section1"], [second.recordId, "i9-section2"]]);
+  expect(f.review.grouping.unidentified).toEqual(unnamed ? [1] : []);
+  expect(people.people[0].sources.map(source => source.pageKind)).toEqual(["i9-section1", "i9-section2"]);
+  const swapped = OcrOperatorPagesSchema.parse(pages.map(page => ({ ...page, sourcePage: 3 - page.sourcePage })));
+  expect(() => i9CheckApprovedPeople({ request, selection: { state: "ready", sources: [{ ...f.source,
+    snapshot: { ...snapshot, records: [{ ...manual, provenance: { ...manual.provenance, pages: swapped } }] } }] } }))
+    .toThrow("i9-check-source-section-mismatch");
   expect(() => i9CheckApprovedPeople({ request, selection: { state: "ready", sources: [{ ...f.source,
     snapshot: { ...snapshot, records: [{ ...manual, provenance: undefined }] } }] } })).toThrow("ocr-review-record-source-missing");
 });
@@ -160,7 +167,7 @@ it("retains distinct OCR dispositions and child references for every original pa
   expect(people.people.map(person => person.eid)).toEqual(["10000001"]);
   expect(review.grouping.unidentified).toEqual([3, 11]);
   expect(people.heldPages.map(({ state, source }) => [source.sourcePage, state, source.disposition, source.pageKind])).toEqual([
-    [3, "unresolved-identity", "record", null],
+    [3, "unresolved-identity", "record", "i9-section1"],
     [4, "ignored", "blank", "blank"],
     [5, "ignored", "unrelated", "unrelated"],
     [6, "ignored", "wrong-form", "oath"],
@@ -168,7 +175,7 @@ it("retains distinct OCR dispositions and child references for every original pa
     [8, "failed", "failed", null],
     [9, "blocked", "blocked", null],
     [10, "cancelled", "cancelled", null],
-    [11, "unresolved-identity", "record", null],
+    [11, "unresolved-identity", "record", "i9-section2"],
     [12, "missing", "missing", null],
   ]);
   const sources = [...people.people[0].sources, ...people.heldPages.map(page => page.source)];
@@ -292,10 +299,13 @@ it("accounts for every person child and refuses failed, foreign, reordered or mi
   for (const altered of [
     { ...first, itemId: input.outcomes[1].itemId },
     { ...first, output: { ...first.output, row: { ...first.output.row, recordId: "foreign" } } },
+  ]) expect(() => i9CheckBatchRows(ReadI9CheckRows.input.parse({ ...input, outcomes: [altered, input.outcomes[1]] }))).toThrow("i9-check-child-result-mismatch");
+  for (const altered of [
     { ...first, output: { ...first.output, identity: { status: "found", eid: "10000002", name: "Foreign Person" } } },
     { ...first, output: { ...first.output, row: { ...first.output.row, ucpathEmplId: "10000002" } } },
     { ...first, output: { ...first.output, row: { ...first.output.row, foundInUcpath: "Not found in UCPath" } } },
-  ]) expect(() => i9CheckBatchRows(ReadI9CheckRows.input.parse({ ...input, outcomes: [altered, input.outcomes[1]] }))).toThrow("i9-check-child-result-mismatch");
+  ]) expect(() => ReadI9CheckRows.input.parse({ ...input, outcomes: [altered, input.outcomes[1]] }))
+    .toThrow("The retention row must agree with the UCPath identity outcome");
 });
 function settledPair() {
   const input = settledBatch(), [first, second] = input.outcomes;

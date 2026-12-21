@@ -47,5 +47,7 @@ export function i9ApprovedSource(index: number, pages: readonly I9FixturePage[])
   const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: id(4), sourceRunId, revision: 1,
     reviewDigest: sha256Hex(`I-9 synthetic revision ${index}`), selectedRecordIds: records.map(record => record.recordId), records,
     approvedBy: "local-operator", approvedAt: READ_AT });
-  return { review, requestDocument: { document, readingId, fileName: `source-${index}.pdf`, reading: { kind: "subscription" as const } }, source: { snapshot, review: compactOcrReviewSeed(review) } };
+  return { review, requestDocument: { document, readingId, fileName: `source-${index}.pdf`, reading: { kind: "subscription" as const } },
+    source: { snapshot, review: compactOcrReviewSeed(review), originalPageKinds: outcomes.map(outcome =>
+      outcome.state === "done" ? outcome.output.extraction.pageKind : null) } };
 }

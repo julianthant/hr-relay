@@ -118,6 +118,8 @@ it("ocr/approved-records — reads only the corrected, explicitly selected recor
   if (result.state !== "ready") assert.fail("Selection read refused");
   assert.deepEqual(result.sources[0].snapshot.records.map(record => record.recordId), [revision.records[1].recordId]);
   assert.deepEqual(result.sources[0].snapshot.records[0].fields, f.corrected);
+  assert.deepEqual(result.sources[0].originalPageKinds, revision.seed.review.accounting.outcomes.map(outcome =>
+    outcome.state === "done" ? outcome.output.extraction.pageKind : null));
   assert.equal("fields" in result.sources[0].review.records[1], false);
   assert.equal(result.sources[0].review.accounting.outcomes.some(outcome => "output" in outcome), false);
 });
