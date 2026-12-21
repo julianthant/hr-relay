@@ -28,7 +28,7 @@
     "src/backend/storage/sqlite/offline-restore.ts#OfflineAuthorityRestoreService.#restoreHeld": 296,
     "src/backend/storage/sqlite/offline-restore.ts#OfflineAuthorityRestoreService.#restoreHeld.<anonymous>": 265,
     "src/backend/storage/sqlite/run-search-index.ts#createRunSearchIndex": 339,
-    "src/backend/storage/sqlite/run-summaries.ts#createRunSummaries": 219,
+    "src/backend/storage/sqlite/run-summaries.ts#createRunSummaries": 217,
     "src/backend/storage/sqlite/workbook-library-repository.ts#workbookLibraryRepository": 314
   },
   "classes": {}

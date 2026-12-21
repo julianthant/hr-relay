@@ -1,0 +1,78 @@
+import { Hono } from "hono";
+import { expect, it, vi } from "vitest";
+import { createDailyRecordsReader } from "../../../../src/backend/runs/queries/daily-records.js";
+import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
+import { registerDailyRecordsRoute } from "../../../../src/backend/transports/http/routes/daily-records.js";
+import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
+import { DailyRecordsWireSchema } from "../../../../src/models/dashboard/daily-records.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { id } from "../../../support/helpers/database-foundation/fixtures.js";
+import { summaryFixture } from "../../../support/helpers/backend/served-database-surfaces-fixtures.js";
+
+it("serves Pacific day worksheets from native retained rows and invalidates the selection after deletion", async () => {
+  const f = await summaryFixture();
+  try {
+    const at = "2026-08-04T06:59:00.000Z";
+    const runId = id(4251);
+    f.db.authority.runs.enqueue(RunRecordSchema.parse({ ...f.run,
+      envelope: { ...f.run.envelope, runId, itemId: runId, enqueuedAt: at, traceId: "pl-235900-4251" },
+      lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at }));
+    const app: DashboardApp = new Hono();
+    registerDailyRecordsRoute(app, createDailyRecordsReader({
+      database: f.db, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: { "person-lookup": "Person Lookup" },
+    }));
+    app.onError((error, c) => {
+      const failure = failureStatus(error);
+      return c.json(failure.body, failure.status);
+    });
+    const url = "/api/v1/records/daily?month=2026-08&from=2026-08-03&to=2026-08-03";
+    const before = f.db.getMeta();
+    const response = await app.request(url);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const wire = DailyRecordsWireSchema.parse(await response.json());
+    expect(wire.rows).toContainEqual(expect.objectContaining({ runId, day: "2026-08-03", outcome: "pending", person: null,
+      link: { runId, section: "logs" } }));
+    expect(wire.workflows[0]?.days).toContainEqual(expect.objectContaining({ day: "2026-08-03" }));
+    expect((await app.request(`${url}&from=2026-08-04`)).status).toBe(400);
+    expect((await app.request(`${url}&profile=other`)).status).toBe(400);
+    expect(f.db.getMeta()).toEqual(before);
+    const now = f.clock.now().toISOString();
+    const terminal = f.db.authority.runs.transition({ runId, expectedVersion: 1,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now }, now });
+    if (terminal.state !== "applied") throw new Error("daily records fixture did not settle");
+    f.db.authority.commands.insert({ commandId: id(4252), requestedAt: now, requestedBy: "local-operator", source: "queue",
+      family: "run", type: "delete", target: { runId, expectedVersion: terminal.run.version } });
+    f.db.authority.runs.delete({ runId, origin: "queue", commandId: id(4252), cascadeRunIds: [runId], now });
+    const fresh = DailyRecordsWireSchema.parse(await (await app.request(url)).json());
+    expect(fresh.rows.some(row => row.runId === runId)).toBe(false);
+    expect((await app.request(`${url}&selectionDigest=${wire.selectionDigest}`)).status).toBe(503);
+  } finally { await f.dispose(); }
+});
+
+it("opens a selected Pacific day despite 5,001 retained runs on another day of the month", async () => {
+  const f = await summaryFixture();
+  try {
+    const busyDay = "2026-08-02";
+    const selectedDay = "2026-08-03";
+    const original = f.db.dashboard.readActivityRuns;
+    const runs = vi.spyOn(f.db.dashboard, "readActivityRuns");
+    const workflow = f.run.envelope.workflow;
+    runs.mockImplementation((from, to, page) => {
+      if (from <= busyDay && busyDay <= to && page?.workflow === workflow) {
+        const start = page.after === undefined ? 0 : Number(page.after[1].slice(-12));
+        return Array.from({ length: Math.min(page.limit, 5_001 - start) }, (_, index) => ({
+          run: RunRecordSchema.parse({ ...f.run, envelope: { ...f.run.envelope,
+            runId: id(start + index + 1), enqueuedAt: busyDay + "T19:00:00.000Z" } }),
+          localDay: busyDay, topLevel: true, delegationWait: null,
+        }));
+      }
+      return original(from, to, page);
+    });
+    const reader = createDailyRecordsReader({
+      database: f.db, sourceIdentity: "synthetic-profile", clock: f.clock, personKey: "f".repeat(64), labels: {},
+    });
+    expect(() => reader.read({ month: "2026-08", from: selectedDay, to: selectedDay, workflow })).not.toThrow();
+    expect(runs.mock.calls.every(([from, to]) => from === selectedDay && to === selectedDay)).toBe(true);
+  } finally { await f.dispose(); }
+});

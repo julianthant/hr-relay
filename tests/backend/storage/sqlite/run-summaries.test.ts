@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach,describe,expect,it,vi } from "vitest";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
-import { createRunSummaries } from "../../../../src/backend/storage/sqlite/run-summaries.js";
+import { createRunSummaries, readDailyRecordsNavigation } from "../../../../src/backend/storage/sqlite/run-summaries.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import type { z } from "zod";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
@@ -200,4 +200,55 @@ describe("native summary snapshots", () => {
     expect(f.summaries.query(1, { ...query, status: "interrupted" }).items.map(row => row.runId)).toEqual([interrupted]);
     expect(f.summaries.query(1, { ...query, status: "blocked" }).items.map(row => row.runId)).toEqual([parked]);
   });
+});
+
+it("counts 5,001 source runs alongside delegated work on its own leap day", () => {
+  const db = new DatabaseSync(":memory:");
+  databases.push(db);
+  db.exec(`
+    CREATE TABLE runs (id TEXT PRIMARY KEY, workflow TEXT, local_day TEXT, parent_id TEXT, trace_id TEXT, envelope_json TEXT);
+    CREATE INDEX runs_day_idx ON runs(local_day,workflow,id);
+    WITH RECURSIVE seed(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seed WHERE n<5001)
+    INSERT INTO runs SELECT 'bulk-'||n,'separations','2024-02-02',NULL,'bulk','{}' FROM seed;
+    INSERT INTO runs VALUES
+      ('batch','emergency-contact','2024-02-28',NULL,'batch-trace','{"shape":"operation"}'),
+      ('member','emergency-contact-member','2024-02-29','batch','member-trace','{"parent":{"tracePrefix":"batch-trace","edgeId":"approved-records"}}'),
+      ('filing','onbase','2024-02-29','member','filing-trace','{"parent":{"tracePrefix":"member-trace","edgeId":"onbase-filing"}}'),
+      ('unrelated','person-lookup','2024-02-29','batch','lookup','{"parent":{"tracePrefix":"batch-trace","edgeId":"lookup"}}'),
+      ('later','onbase','2024-03-01',NULL,'later','{}');
+  `);
+  const connection = {
+    authorityReadSnapshot: <T>(read: () => T) => read(),
+    validateSources: () => undefined,
+    prepare: db.prepare.bind(db),
+    runIndex: () => "INDEXED BY runs_day_idx",
+  };
+  const result = readDailyRecordsNavigation(connection, { month: "2024-02", today: "2024-03-02",
+    edges: [
+      { owner: "emergency-contact", member: "emergency-contact-member", edge: "approved-records", group: "emergency-contact" },
+      { owner: "emergency-contact-member", member: "onbase", edge: "onbase-filing", group: "emergency-contact" },
+    ] });
+  expect(result).toEqual({
+    counts: [
+      { workflowId: "emergency-contact", day: "2024-02-28", records: 1 },
+      { workflowId: "emergency-contact", day: "2024-02-29", records: 2 },
+      { workflowId: "separations", day: "2024-02-02", records: 5_001 },
+    ],
+    coverage: { firstDay: "2024-02-02", lastDay: "2024-03-01" },
+  });
+});
+
+it("finds Calendar root boundaries with indexed seeks through today", () => {
+  const f = fixture();
+  const root = f.add(1, "2026-10-02T12:00:00.000Z");
+  f.add(2, "2026-10-01T12:00:00.000Z", { parentRunId: root });
+  f.add(3, "2026-10-04T12:00:00.000Z");
+  f.add(4, "2026-10-06T12:00:00.000Z");
+  const prepare = vi.spyOn(f.db, "prepare");
+  const calendar = f.summaries.calendar(3, { month: "2026-10", day: "2026-10-03", today: "2026-10-05" });
+  expect(calendar).toMatchObject({ firstDay: "2026-10-02", lastDay: "2026-10-04",
+    previousDay: "2026-10-02", nextDay: "2026-10-04" });
+  const seeks = prepare.mock.calls.map(([sql]) => sql)
+    .filter(sql => /runs_day_idx/u.test(sql) && /ORDER BY local_day (ASC|DESC) LIMIT 1/u.test(sql));
+  expect(seeks).toHaveLength(4);
 });

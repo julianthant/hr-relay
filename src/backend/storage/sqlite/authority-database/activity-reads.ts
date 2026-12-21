@@ -19,7 +19,7 @@ import { runRecordFromRow } from "../run-record-row.js";
 import type { readFailurePatternPage as readNativeFailurePatternPage } from "../run-search-index.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, type readRunSettlementRow } from "../run-settlement-row.js";
 import { runStateFactFromRow } from "../run-state-facts.js";
-import type { createRunSummaries } from "../run-summaries.js";
+import { dailyRecordsGroupSql, type createRunSummaries } from "../run-summaries.js";
 import type { ArtifactOutboxStorageRecord } from "../storage-records.js";
 
 export type ApplicationActivity = Readonly<{
@@ -30,7 +30,6 @@ export type ApplicationActivity = Readonly<{
 }>;
 
 export type ActivityReadState = { runPage: boolean };
-
 export type ActivityReadConnection = Readonly<{
   state: ActivityReadState;
   prepare: DatabaseSync["prepare"];
@@ -55,7 +54,7 @@ export type ActivityReadConnection = Readonly<{
   readSettlement(id: string): ReturnType<typeof readRunSettlementRow>;
 }>;
 
-export type ActivityPage = Readonly<{ workflow: string; limit: number; after?: readonly [string, string] }>;
+export type ActivityPage = Readonly<{ workflow: string; limit: number; after?: readonly [string, string]; dailyGroup?: { workflow: string | null; edges: string } }>;
 
 export type ActivityEvidenceSelection = { terminal: readonly string[]; people: readonly string[]; failures: readonly string[]; untitled: readonly string[] };
 
@@ -173,13 +172,15 @@ export function activityRunWorkflows(connection: Pick<ActivityReadConnection, "a
 }
 
 function readActivityPageRows(connection: Pick<ActivityReadConnection, "prepare" | "runIndex">, from: string, to: string, page?: ActivityPage) {
-  const after = page?.after;
+  const { after, dailyGroup } = page ?? {};
+  const group = dailyGroup === undefined ? "" : `AND (${dailyRecordsGroupSql}) ${dailyGroup.workflow === null ? "<>''" : "IN (?, '!')"}`;
+  const groupArgs = dailyGroup === undefined ? [] : [dailyGroup.edges, ...(dailyGroup.workflow === null ? [] : [dailyGroup.workflow])];
   return (page === undefined
     ? connection.prepare(`SELECT * FROM runs ${connection.runIndex("runs_day_idx")}
             WHERE local_day BETWEEN ? AND ? ORDER BY workflow,local_day,id`).all(from, to)
-    : connection.prepare(`SELECT * FROM runs ${connection.runIndex("runs_workflow_day_idx")}
+    : connection.prepare(`SELECT r.* FROM runs AS r ${connection.runIndex("runs_workflow_day_idx")}
             WHERE workflow=? AND local_day<=? AND ${after === undefined ? "local_day>=?" : "(local_day,id)>(?,?)"}
-            ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], page.limit))
+            ${group} ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], ...groupArgs, page.limit))
     .map(row => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) }));
 }
 

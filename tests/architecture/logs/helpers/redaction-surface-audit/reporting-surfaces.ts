@@ -4,6 +4,7 @@ import {
   ActivityPopulationExportSchema,
   ActivityReportSelectionSchema,
 } from "../../../../../src/models/dashboard/activity.js";
+import { DailyRecordsExportRowsSchema, DailyRecordsWireSchema } from "../../../../../src/models/dashboard/daily-records.js";
 import { CalendarWireSchema } from "../../../../../src/models/dashboard/calendar.js";
 import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
 import {
@@ -33,6 +34,8 @@ export const reportingCatalog: {
       { id: "wire/activity-population", egress: "operator-loopback", module: "src/models/dashboard/activity.ts", schema: ActivityPopulationSelectionSchema },
       { id: "wire/activity-population-selected", egress: "operator-loopback", module: "src/models/dashboard/activity.ts", schema: ActivityPopulationSelectedReadSchema },
       { id: "wire/activity-population-export", egress: "operator-loopback", module: "src/models/dashboard/activity.ts", schema: ActivityPopulationExportSchema },
+      { id: "wire/daily-records", egress: "operator-loopback", module: "src/models/dashboard/daily-records.ts", schema: DailyRecordsWireSchema },
+      { id: "wire/daily-records-export", egress: "operator-loopback", module: "src/models/dashboard/daily-records.ts", schema: DailyRecordsExportRowsSchema },
       { id: "wire/calendar", egress: "operator-loopback", module: "src/models/dashboard/calendar.ts", schema: CalendarWireSchema },
       { id: "wire/cross-date-search", egress: "operator-loopback", module: "src/models/dashboard/search.ts", schema: CrossDateSearchPageSchema },
     ],
@@ -117,6 +120,14 @@ export const reportingCatalog: {
       { surface: "wire/activity-report", path: "volume.buckets[].endExclusive", origin: "repository-authored" },
     ],
     activityDayAndSearch: [
+      { surface: "wire/daily-records", path: "workflows[].label", origin: "repository-authored" },
+      { surface: "wire/daily-records", path: "rows[].id", origin: "declared-redacted" },
+      { surface: "wire/daily-records", path: "rows[].person.label", origin: "captured-hr-value" },
+      { surface: "wire/daily-records", path: "rows[].job", origin: "captured-hr-value" },
+      { surface: "wire/daily-records", path: "rows[].document", origin: "captured-hr-value" },
+      { surface: "wire/daily-records-export", path: "[].employee", origin: "captured-hr-value" },
+      { surface: "wire/daily-records-export", path: "[].job", origin: "captured-hr-value" },
+      { surface: "wire/daily-records-export", path: "[].document", origin: "captured-hr-value" },
       { surface: "wire/activity-report", path: "categories[].category.reason", origin: "repository-authored" },
       { surface: "wire/activity-report", path: "durations.longestMs.reason", origin: "repository-authored" },
       { surface: "wire/activity-report", path: "durations.medianMs.reason", origin: "repository-authored" },
@@ -140,7 +151,6 @@ export const reportingCatalog: {
       { surface: "wire/cross-date-search", path: "results[].runNumber.reason", origin: "repository-authored" },
     ],
     retainedSearchAndExport: [
-      // The operator query is retained only in insert-only evidence; workbook cells exclude this possible identifier.
       { surface: "durable/run-search-index", path: "metadata.actor.value", origin: "captured-hr-value" },
       { surface: "durable/run-search-index", path: "metadata.subject.value", origin: "captured-hr-value" },
       { surface: "durable/run-search-gram", path: "token", origin: "captured-hr-value" },

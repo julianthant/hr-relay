@@ -12,7 +12,7 @@ import type { z } from "zod";
 import { type RunRecord } from "../../../../models/run/record.js";
 import { runIndex } from "../isolated-history-store.js";
 import { createRunSearchIndex, readFailurePatternPage as readNativeFailurePatternPage } from "../run-search-index.js";
-import { createRunSummaries } from "../run-summaries.js";
+import { createRunSummaries, readDailyRecordsNavigation } from "../run-summaries.js";
 import { readAppSettings } from "../settings-storage.js";
 import { retainedDelegationManifests } from "../delegation-authority.js";
 import { changeLogHighWater, readSingletonImage } from "../authority-change-admission.js";
@@ -109,6 +109,7 @@ export function bindDashboard(session: SessionReader<"admission" | "assertOpen" 
     summaryWorkflows: () => summaryWorkflows(session().runSummaryConnection),
     queryRunSummaries: (query: Parameters<ReturnType<typeof createRunSummaries>["query"]>[1]) => queryRunSummaries(session().runSummaryConnection, query),
     readFailurePatternPage: (through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3]) => readFailurePatternPage(session().activityReadConnection, through, after),
+    readDailyRecordsNavigation: (query: Parameters<typeof readDailyRecordsNavigation>[1]) => readDailyRecordsNavigation(session().activityReadConnection, query),
     activityRunWorkflows: () => activityRunWorkflows(session().activityReadConnection),
     readActivityRuns: (from: string, to: string, page?: ActivityPage) => readActivityRuns(session().activityReadConnection, from, to, page),
     readActivityEvidence: (input: ActivityEvidenceSelection, paged = false) => readActivityEvidence(session().activityReadConnection, input, paged),
