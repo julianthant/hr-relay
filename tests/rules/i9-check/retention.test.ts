@@ -76,6 +76,7 @@ describe("I-9 identity and retention", () => {
     expect(JSON.stringify(output)).not.toContain("2000-01-15");
   });
   it("keeps not-found distinct from unavailable and rejects malformed roster/date input", () => {
+    expect(i9RetentionRow({ input: i9CheckInput, initial: absent, candidates: i9EmploymentCandidates(i9Search([])).candidates }).row.action).toBe("");
     expect(i9RetentionRow({ input: i9CheckInput, initial: absent, candidates: i9EmploymentCandidates(i9Search([])).candidates }))
       .toMatchObject({ identity: absent, row: { foundInUcpath: "Not found in UCPath", action: "", notes: "No UCPath match; review manually." } });
     expect(I9CheckInput.safeParse({ ...i9CheckInput, roster: undefined }).success).toBe(false);
