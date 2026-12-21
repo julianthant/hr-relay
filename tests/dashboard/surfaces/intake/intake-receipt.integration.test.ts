@@ -554,39 +554,45 @@ it.each(["applied", "already-applied"] as const)("requires exact affected target
   }
 });
 
-it.each(["earlier advance from a no-op", "audited no-op with changed timestamp", "unaudited no-op with changed timestamp"] as const)(
-  "keeps a correction locked after checking %s", async mode => {
-    const before = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_MAPPING, expectedVersion: 2,
-      corrections: [{ ...correction.payload, correctedAt: "2026-08-03T17:10:00.000Z" }] });
-    const advanced = mode === "earlier advance from a no-op";
-    const latest = IntakeSessionWireSchema.parse({ ...before, expectedVersion: advanced ? 4 : 2,
-      corrections: [{ ...correction.payload, correctedAt: "2026-08-03T17:11:00.000Z",
-        correctedValue: advanced ? "10998801" : correction.payload.correctedValue }] });
-    const reads: string[] = [];
-    const sent: IntakeRequest[] = [];
-    const adopted: IntakeSessionWire[] = [];
-    let receipt: Receipt | undefined;
-    const client = clientFor(url => {
-      reads.push(url);
-      return url.includes("/commands/") ? receipt : latest;
-    }, request => {
-      sent.push(request);
-      const recorded = IntakeCommandResultWireSchema.parse({ state: "recorded", request, result: applied(request),
-        appliedVersion: advanced ? 3 : null,
-        ...(mode === "audited no-op with changed timestamp" ? { noOpVersion: 2 } : {}) });
-      assert.ok(recorded.state === "recorded");
-      receipt = recorded;
-      throw new Error("lost reply");
-    });
-    let model!: ReturnType<typeof useIntakeCommands>;
-    await mount(client, value => { model = value; }, session => { adopted.push(session); });
-    await act(async () => model.issue(before, correction, "correct"));
-    assert.ok(model.recovery);
-    await act(async () => model.recovery?.retry());
-    assert.deepEqual([sent.length, model.busy, adopted], [1, true, []]);
-    assert.ok(model.recovery && receipt);
-    const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
-    assert.deepEqual(reads, [`${sessionUrl}/commands/${sent[0].commandId}`, sessionUrl]);
-    assertReceiptMismatch(latest, receipt);
-  },
+type LockedCheck = "earlier advance from a no-op" | "audited no-op with changed timestamp" | "unaudited no-op with changed timestamp";
+
+async function assertCorrectionStaysLocked(mode: LockedCheck): Promise<void> {
+  const before = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_MAPPING, expectedVersion: 2,
+    corrections: [{ ...correction.payload, correctedAt: "2026-08-03T17:10:00.000Z" }] });
+  const advanced = mode === "earlier advance from a no-op";
+  const latest = IntakeSessionWireSchema.parse({ ...before, expectedVersion: advanced ? 4 : 2,
+    corrections: [{ ...correction.payload, correctedAt: "2026-08-03T17:11:00.000Z",
+      correctedValue: advanced ? "10998801" : correction.payload.correctedValue }] });
+  const reads: string[] = [];
+  const sent: IntakeRequest[] = [];
+  const adopted: IntakeSessionWire[] = [];
+  let receipt: Receipt | undefined;
+  const client = clientFor(url => {
+    reads.push(url);
+    return url.includes("/commands/") ? receipt : latest;
+  }, request => {
+    sent.push(request);
+    const recorded = IntakeCommandResultWireSchema.parse({ state: "recorded", request, result: applied(request),
+      appliedVersion: advanced ? 3 : null,
+      ...(mode === "audited no-op with changed timestamp" ? { noOpVersion: 2 } : {}) });
+    assert.ok(recorded.state === "recorded");
+    receipt = recorded;
+    throw new Error("lost reply");
+  });
+  let model!: ReturnType<typeof useIntakeCommands>;
+  await mount(client, value => { model = value; }, session => { adopted.push(session); });
+  await act(async () => model.issue(before, correction, "correct"));
+  assert.ok(model.recovery);
+  await act(async () => model.recovery?.retry());
+  assert.deepEqual([sent.length, model.busy, adopted], [1, true, []]);
+  assert.ok(model.recovery && receipt);
+  const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
+  assert.deepEqual(reads, [`${sessionUrl}/commands/${sent[0].commandId}`, sessionUrl]);
+  assertReceiptMismatch(latest, receipt);
+}
+
+it.each(["audited no-op with changed timestamp", "unaudited no-op with changed timestamp"] as const)(
+  "keeps a correction locked after checking %s", assertCorrectionStaysLocked,
 );
+
+it("keeps a correction locked after checking an earlier advance from a no-op", () => assertCorrectionStaysLocked("earlier advance from a no-op"));
