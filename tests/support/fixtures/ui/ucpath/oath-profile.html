@@ -42,6 +42,7 @@
   };
   search.hidden = fixture.profile;
   profile.hidden = !fixture.profile;
+  if (fixture.profile) search.querySelector('input[name="emplId"]').value = fixture.emplId;
   document.getElementById("JPM_PROFILE_EMPLID$1$").textContent = fixture.emplId;
   document.getElementById("PERSON_NAME_NAME_DISPLAY").textContent = "Example, Alex";
   render(fixture.dates);

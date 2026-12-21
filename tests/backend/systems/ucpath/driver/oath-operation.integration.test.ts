@@ -10,6 +10,7 @@ import { OATH_TARGET } from "../../../../support/fixtures/oath-signature.js";
 
 const html = readFileSync(new URL("../../../../support/fixtures/ui/ucpath/oath-profile.html", import.meta.url), "utf8");
 const origin = UCPATH_PUBLIC_ORIGIN;
+const foreignEmplId = "10000002";
 const capability = () => mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 1_000);
 
 async function browserFixture(options: {
@@ -38,13 +39,13 @@ async function browserFixture(options: {
     await route.fulfill({ contentType: "text/html", body: html.replace("__FIXTURE__", JSON.stringify({
       profile: state.profile, dates: state.dates,
       noEmpty: options.noEmpty && (!options.afterSaveOnly || state.saves > 0),
-      extraDate: !options.afterSaveOnly || state.saves > 0 ? options.extraDate : undefined, emplId: options.foreign === true ? "10000002" : OATH_TARGET.emplId,
+      extraDate: !options.afterSaveOnly || state.saves > 0 ? options.extraDate : undefined, emplId: options.foreign === true ? foreignEmplId : OATH_TARGET.emplId,
     })) });
   });
   await page.goto(origin);
   let current = true;
   const driver = createUcpathPersonOrgDriver(() => { if (!current) throw new Error("fixture-cancelled"); }, page, manualClock(new Date("2026-11-01T12:00:00.000Z")));
-  return { browser, driver, state, cancel: () => { current = false; } };
+  return { browser, driver, page, state, cancel: () => { current = false; } };
 }
 
 describe("UCPath Oath Signature source-backed page operations", () => {
@@ -108,6 +109,42 @@ describe("UCPath Oath Signature source-backed page operations", () => {
       await f.driver.stageOathSignature(OATH_TARGET);
       f.cancel();
       await expect(f.driver.saveOathSignature(OATH_TARGET, capability())).rejects.toThrow("fixture-cancelled");
+      expect(f.state.saves).toBe(0);
+    } finally { await f.browser.close(); }
+  });
+  it("refuses Save when the staged employee changes on pointerdown", async () => {
+    const f = await browserFixture();
+    try {
+      const prepared = await f.driver.stageOathSignature(OATH_TARGET);
+      expect(prepared).toMatchObject({ observation: "staged", dates: [OATH_TARGET.signatureDate], emplId: OATH_TARGET.emplId });
+
+      const frame = f.page.frameLocator("#ptifrmtgtframe");
+      const save = frame.getByRole("button", { name: "Save", exact: true });
+      await save.evaluate((button, emplId) => {
+        const doc = button.ownerDocument;
+        const displayedId = doc.getElementById("JPM_PROFILE_EMPLID$1$");
+        const displayedName = doc.getElementById("PERSON_NAME_NAME_DISPLAY");
+        const formSubject = doc.querySelector<HTMLInputElement>('input[name="emplId"]');
+        if (!displayedId || !displayedName || !formSubject) throw new Error("missing fixture employee fields");
+        button.addEventListener("pointerdown", () => {
+          displayedId.textContent = emplId;
+          displayedName.textContent = "Example, Blair";
+          formSubject.value = emplId;
+        }, { once: true });
+      }, foreignEmplId);
+
+      const [result] = await Promise.allSettled([f.driver.saveOathSignature(OATH_TARGET, capability())]);
+      expect(f.state.saves).toBe(0);
+      expect(result).toMatchObject({
+        status: "rejected",
+        reason: {
+          name: "OathRefusalError",
+          code: "OATH_IDENTITY_MISMATCH",
+          message: "The displayed employee does not match the Oath Signature signer.",
+        },
+      });
+      expect(await frame.locator('[id="JPM_PROFILE_EMPLID$1$"]').textContent()).toBe(foreignEmplId);
+      await expect(f.driver.saveOathSignature(OATH_TARGET, capability())).rejects.toMatchObject({ code: "OATH_DATE_CONFLICT" });
       expect(f.state.saves).toBe(0);
     } finally { await f.browser.close(); }
   });
