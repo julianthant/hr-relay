@@ -142,6 +142,7 @@ function sheetReads() {
   });
 
   test("a held large sheet read reserves the grid and keeps the sheet heading mounted", async ({ dashboard, page, seeded }) => {
+    await page.route("**/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
     const libraryId = await seedRoster(page, seeded.baseUrl);
     await dashboard.openDataPage("Spreadsheets");
     const open = page.getByRole("listitem", { name: SHEET_NAME });
@@ -161,6 +162,7 @@ function sheetReads() {
   });
 
   test("a held file read reserves the draft page's grid", async ({ dashboard, page }) => {
+    await page.route("**/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
     await dashboard.openDataPage("Spreadsheets");
     await expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible();
     const input = page.locator('input[type="file"][aria-label="Spreadsheet file"]').first();

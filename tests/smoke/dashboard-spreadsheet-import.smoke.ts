@@ -6,6 +6,7 @@ test.use({ actionTimeout: 10_000, scenario: "live-lifecycle" });
 
 test("imports both CSV sizes, opens their saved rows, and picks both as run references", async ({ dashboard, page, failures }) => {
   failures.allow(SEEDED_PREFERENCE_WRITE, "The seeded server does not implement the selected workflow preference.");
+  await page.route("**/api/v1/environment", route => route.fulfill({ json: { kind: "installed", profile: "development" } }));
   await dashboard.open();
   await dashboard.openDataPage("Spreadsheets");
   await expect(page.getByText("No spreadsheets yet", { exact: true })).toBeVisible();
