@@ -28,6 +28,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/interleaving-harness.ts` | Replays an async open with close at each wrapped dependency and reports any retained resources. |
 | `helpers/browser/fake-onbase-page.ts` | synthetic OnBase import/retrieval page with exact filters and saved-PDF evidence |
 | `fixtures/backend/dashboard-lane-reads.ts` | lane-read fixtures (sleeping, cached, process-fact, history, write and stuck-transaction reads) and the lane entry that serves them beside Relay's reads |
+| `fixtures/new-kronos-people.ts` | Intercepted People editor and dated pay rule rows |
+| `fixtures/new-kronos.ts` | Synthetic New Kronos pay rule inputs |
 | `fixtures/read-lanes.ts` | G2 startup reports and eligibility receipts, plus G4 contention samples and runs. |
 | `fixtures/bench/out-of-order-cpu-profile.ts` | Inspector CPU profile whose negative timeDeltas record samples out of order |
 | `fixtures/bench/v8-heap-sampling-profile.ts` | Trimmed Node `HeapProfiler.getSamplingProfile` replies read while sampling continues: node 125068 keeps its `selfSize` with no sample, and a second reply adds sample 32894 naming a node missing from the tree |

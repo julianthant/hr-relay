@@ -99,6 +99,7 @@ Natural keys remain private authority data. Public projections use digest refere
 
 | Contract | Natural key | Probe | Saved-effect verifier | Negative recovery |
 | --- | --- | --- | --- | --- |
+| `new-kronos/save-pay-rule` | `new-kronos:pay-rule\|<emplId>\|<effectiveDate>` | `new-kronos/match-pay-rule` | `new-kronos/verify-pay-rule` | `unprovable` |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
@@ -111,8 +112,32 @@ Natural keys remain private authority data. Public projections use digest refere
 
 These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
+`src/models/systems/new-kronos/save-pay-rule.ts`,
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
+
+Pay rule changes reserve one employee and effective date, independent of the proposed code.
+A receipt must match the employee, date and complete elected rule before preview or reuse.
+An opposite election stops for review. Rerun cannot authorize a second Save for that date.
+The transaction replays a checkpoint owned by the run or its authenticated continuation.
+A new run or a retry without a continuation must verify a saved or previously observed rule
+in People before reporting it as already set, including during preview. The probe must confirm
+one row for the same employee, date and elected rule. Missing, conflicting or unverified rows
+stop reuse without reopening the write. A successful new run records its own already-present
+settlement. The original Save or successful recovery retains its committed settlement.
+Before the transaction, a People read checkpoints a digest of the employee, election and complete
+dated grid. The probe and preparation check that digest. A live probe must find the existing election
+to count it as already present. The latest earlier rule must match the roster, dates must be unique
+and no later assignment may exist. The guarded Save checks the employee and the exact staged rows.
+From pointerdown through click, each pointer and mouse press or release must hit the same
+unique Save button in the People document and prove the displayed employee and exact staged grid.
+A stale target, duplicate Save, or unproved employee or grid cancels the event and disarms
+the gesture. The staged edit is single-use, and only one click can reach the Save control.
+Both readbacks and a parked recheck require the original rows plus the single elected row.
+A recheck binds the transaction to the original checkpoint before opening People. Missing evidence
+or changed history leaves the outcome unknown. Review the dated assignments and do not repeat Save.
+A lost response, missing saved row or conflicting verification leaves the write parked for review.
+A missing row after an attempted Save cannot independently prove absence. Only a positive readback can settle that write.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any

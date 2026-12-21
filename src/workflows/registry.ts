@@ -5,6 +5,7 @@ import { registration as emergencyContactMember } from "./emergency-contact-memb
 import { registration as i9Check } from "./i9-check/index.js";
 import { registration as i9CheckStart } from "./i9-check-start/index.js";
 import { registration as i9Lookup } from "./i9-lookup/index.js";
+import { registration as kronosPayRule } from "./kronos-pay-rule/index.js";
 import { registration as ocr } from "./ocr/index.js";
 import { registration as ocrPage } from "./ocr-page/index.js";
 import { registration as onbase } from "./onbase/index.js";
@@ -14,7 +15,6 @@ import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
 import { registration as workStudy } from "./work-study/index.js";
 
-/** Public standalone workflows, in dashboard order. */
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
   separations,
@@ -23,11 +23,11 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   i9CheckStart,
   crmDocDownload,
   emergencyContact,
+  kronosPayRule,
 ] as const);
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
 
-/** Workflows that run only as a parent's delegated children. */
 export const CHILD_ONLY_WORKFLOWS = Object.freeze([
   emergencyContactMember,
   i9Check,

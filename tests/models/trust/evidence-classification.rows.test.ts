@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "d3927ec6b18d942a4e4df9a65f4d8b59053ae7227844a9516febfe21791557e3";
+const EXPECTED_DIGEST = "bfd8488fd7551f663dd7cfa1cc59291e2f0081523679d5645819259521fed44a";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3714);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3827);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -108,4 +108,10 @@ it("scopes approval evidence to the composed workflow", () => {
   assert.deepEqual(classification(scope, "decision"), diagnostic);
   assert.deepEqual(classification(scope, "eid"), identifier);
   assert.deepEqual(classification(scope, "evidenceDigest"), ["direct-identifier", "drop"]);
+});
+
+it("protects the original New Kronos pay rule history fingerprints", () => {
+  const digest = ["direct-identifier", "digest"];
+  assert.deepEqual(classification("task-output:new-kronos/read-pay-rule-history", "historyDigest"), digest);
+  assert.deepEqual(classification("task-output:new-kronos/stage-pay-rule", "staged.historyDigest"), digest);
 });

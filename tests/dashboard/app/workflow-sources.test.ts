@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { PRODUCT_WORKFLOW_COMPOSITION, WORKFLOW_SOURCES, workflowSource } from "../../../src/dashboard/app/workflow-sources.js";
 
-const RETIRED = ["kronos-pay-rule", "oath-signature", "oath-upload", "old-kronos-reports"];
+const RETIRED = ["oath-signature", "oath-upload", "old-kronos-reports"];
 
 describe("the product workflow sources", () => {
   it("declare workflow sources and exclude retired mock workflows", () => {
+    expect(workflowSource("kronos-pay-rule")).toBe("served");
     expect(new Set(Object.values(WORKFLOW_SOURCES))).toEqual(new Set(["served", "assistant-only", "hidden"]));
     for (const id of RETIRED) expect(() => workflowSource(id)).toThrow("WORKFLOW_SOURCE_UNDECLARED");
   });

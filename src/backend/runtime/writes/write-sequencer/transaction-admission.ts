@@ -10,7 +10,7 @@ import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redac
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
-import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
+import { readAttemptOrContinuationCheckpoint, readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
 import { requestedParkedWriteRecheck, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
@@ -105,20 +105,27 @@ function bindRealTransaction(context: WriteSequencerContext) {
 
 type RealTransaction = ReturnType<typeof bindRealTransaction>;
 
-function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
-  const { run, node, commitContract, envelope } = input;
-  const storedCheckpoint = readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
+function readAdmissionReplay(deps: AdmissionDeps, { node, commitContract, envelope }: RealTransaction) {
+  const storedCheckpoint = commitContract.id === "new-kronos/save-pay-rule"
+    ? readAttemptOrContinuationCheckpoint(deps.authority.authority, envelope, String(node.id))
+    : readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
   const sourceBound = envelope.continuation !== undefined && storedCheckpoint !== undefined && storedCheckpoint.runId !== envelope.runId
     ? undefined : envelope.sourceBound;
-  const replaysCommittedOutcome = storedCheckpoint !== undefined && (sourceBound === undefined || storedCheckpoint.runId === envelope.runId);
+  const replay = sourceBound === undefined || storedCheckpoint?.runId === envelope.runId ? storedCheckpoint : undefined;
+  return { sourceBound, replay };
+}
+
+function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
+  const { run, node, commitContract, envelope } = input;
+  const { sourceBound, replay } = readAdmissionReplay(deps, input);
   const recheck = requestedParkedWriteRecheck(deps.authority.authority, run, node);
   const absenceOperator = recheck?.command.type === "resolve-write-absent" ? recheck.command.requestedBy : undefined;
   const payPathRecheck = commitContract.id === "ucpath/submit-paypath-work-study" && recheck?.command.type === "recheck-write";
-  if (!payPathRecheck && absenceOperator === undefined && !replaysCommittedOutcome && envelope.buildId !== currentBuildId()) {
+  if (!payPathRecheck && absenceOperator === undefined && replay === undefined && envelope.buildId !== currentBuildId()) {
     throw new TaskError(commitContract.id, "WRITE_BUILD_CHANGED",
       "Relay was updated after this run was approved. Retry the run to approve its write under this version.");
   }
-  return { ...input, sourceBound, replay: replaysCommittedOutcome ? storedCheckpoint : undefined, recheck, absenceOperator, payPathRecheck };
+  return { ...input, sourceBound, replay, recheck, absenceOperator, payPathRecheck };
 }
 
 type Admission = ReturnType<typeof readAdmission>;

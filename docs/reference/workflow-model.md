@@ -610,6 +610,8 @@ The executor validates and replays checkpoint ancestors. Ordinary execution runs
 ancestors again; an authenticated Pause/Resume or failed-run continuation reuses their completed
 checkpoints after the same schema, fingerprint, provenance and freshness checks. A completed `always-rerun` checkpoint
 that fails the freshness check toward a transaction the continuation does not retain is run again.
+A requeued run that holds its own [committed Save with unprovable absence](task-contract.md#29-new-kronos-timecards-and-pay-rules)
+replays the read bound to that Save's claim.
 A continuation compares a completed node's input with the rows it was bound from: its run's newest row
 up to the node's claim, else the row the run was created with. A retained delegation is compared with
 the rows its admission recorded. Replay restores values, never browser
@@ -852,6 +854,17 @@ These workflow captures are required even when `captureBrowserScreenshots` is fa
 
 Person Lookup declares no transaction or publication preview boundary. Its optional workbook
 reference check can open a review gate.
+
+## 9. Kronos Pay Rules
+
+`kronos-pay-rule` matches one employee ID to one row of the retained July 2026 election worksheet.
+The election step checks the union, UKG rule, election and update flag. An unchanged or unrecognized
+election finishes with the reason before any browser work. A change replaces one CT or OT segment.
+
+The update step checks the employee in People and checkpoints a digest of the original rules
+for Save and recovery. An exact entry for July 1, 2026
+finishes as already saved. A conflicting entry stops the run. A dry run stages the rule and date
+without saving. The [write contract](write-safety.md#current-write-keys) governs Save and recovery.
 
 ## Not built yet
 

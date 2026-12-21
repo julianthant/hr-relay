@@ -1,5 +1,6 @@
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
-import { originalCheckpoint, RunContinuationRefusedError, readContinuationGate, validateRunContinuation } from "../../storage/sqlite/run-continuation.js";
+import { originalCheckpoint, readAttemptOrContinuationCheckpoint, RunContinuationRefusedError, readContinuationGate, validateRunContinuation } from "../../storage/sqlite/run-continuation.js";
+import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { recheckInputs } from "./recheck-evidence.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -173,6 +174,18 @@ function resumeGate(context: RunExecutionContext, startNode?: RuntimeFlowNode, p
   return resolvedResumeGate;
 }
 
+function settledOwnSave(context: RunExecutionContext) {
+  const { deps, envelope, runId, nodes } = context;
+  if (envelope.dryRun) return undefined;
+  const node = nodes.find(candidate => candidate.kind === "transaction"
+    && candidate.commit.uses.writeSafety.idempotency.repeat === "forbidden"
+    && candidate.commit.uses.writeSafety.idempotency.recoveryAbsence.kind === "unprovable");
+  if (node?.kind !== "transaction") return undefined;
+  const record = readAttemptOrContinuationCheckpoint(deps.authority.authority, envelope, String(node.id));
+  if (record?.runId !== runId || TransactionOutcomeSchema.parse(record.output.value).disposition !== "committed") return undefined;
+  return { node, record };
+}
+
 function resumePoint(context: RunExecutionContext, problems: string[]) {
   const { deps, initial, claim, envelope, runId, nodes, omissionPlan } = context;
   const startAt = envelope.startAt;
@@ -191,14 +204,16 @@ function resumePoint(context: RunExecutionContext, problems: string[]) {
   const reviewCheckpoint = (node: RuntimeFlowNode) => recheckCheckpoints !== undefined ? recheckCheckpoints.get(node.id) : postWriteReview === undefined ? undefined
     : originalCheckpoint(deps.authority.authority, initial, node.id, postWriteReview.claimGeneration);
   const reviewSkippedBranches = new Set<string>();
+  const settledSave = recheck === undefined && postWriteReview === undefined ? settledOwnSave(context) : undefined;
   const retainedTransaction = (node: RuntimeFlowNode) => node.kind === "transaction"
-    && (recheckCheckpoints !== undefined && (recheck?.active && node === startNode || recheckCheckpoints.has(node.id))
+    && (node === settledSave?.node
+      || recheckCheckpoints !== undefined && (recheck?.active && node === startNode || recheckCheckpoints.has(node.id))
       || postWriteReview !== undefined && nodes.indexOf(node) < (startIndex ?? 0)
       || envelope.continuation?.checkpoints.some(row => row.nodeId === node.id) === true);
   const pendingCommits = nodes.filter(node => node.kind === "transaction" && !retainedTransaction(node)
     && !omissionPlan.omitted.has(String(node.id)) && !omissionPlan.manual.has(String(node.id)) && !omissionPlan.asserted.has(String(node.id))).map(node => node.id);
   return { recheck, retainedContext: postWriteReview !== undefined || recheckCheckpoints !== undefined, startAt, startIndex,
-    resolvedResumeGate, ownGateResume, postWriteReview, reviewCheckpoint, reviewSkippedBranches, retainedTransaction, pendingCommits };
+    resolvedResumeGate, ownGateResume, postWriteReview, reviewCheckpoint, reviewSkippedBranches, retainedTransaction, pendingCommits, settledSave };
 }
 
 function publicationNodes({ nodes, envelope }: RunExecutionContext) {

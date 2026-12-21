@@ -17,7 +17,7 @@ import type { createWriteSettlement } from "./write-settlement.js";
 
 type ReuseDeps = { readonly authority: Pick<WriteSequencerDependencies["authority"], "authority" | "runLifecycle"> };
 type ReuseServices = Readonly<{
-  probe: Pick<ReturnType<typeof createTransactionProbe>, "requireFreshI9ReuseProof" | "requireHistoricalContactPresent">;
+  probe: Pick<ReturnType<typeof createTransactionProbe>, "requireFreshI9ReuseProof" | "requireRetainedEffectPresent">;
   settlement: Pick<ReturnType<typeof createWriteSettlement>, "settleAlreadyPresent">;
 }>;
 
@@ -58,7 +58,7 @@ async function reuseDurableIntent(deps: ReuseDeps, services: ReuseServices, inpu
   const outputRaw: unknown = Reflect.apply(completion.outputFromProof, undefined, [proof]);
   const outputValue = JsonValueSchema.parse(commitContract.output.parse(outputRaw));
   if (requiresI9ReuseProof(commitContract.id)) await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable });
-  await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable });
+  await services.probe.requireRetainedEffectPresent({ context, commitContract, commitInput, durable });
   return services.settlement.settleAlreadyPresent({
     context,
     commitContract,
@@ -198,7 +198,7 @@ async function replaySettledCheckpoint(deps: ReuseDeps, services: ReuseServices,
     await services.probe.requireFreshI9ReuseProof({ context, commitContract, commitInput, durable: intent });
   }
   if (stored.runId !== envelope.runId && envelope.continuation === undefined && envelope.retryOf === undefined) {
-    await services.probe.requireHistoricalContactPresent({ context, commitContract, commitInput, durable: intent });
+    await services.probe.requireRetainedEffectPresent({ context, commitContract, commitInput, durable: intent });
   }
   return replay;
 }

@@ -318,7 +318,7 @@ Navigation and state changes that prove one page form one operation. A separate 
 Optional facts declare absence. Evidence classification and provenance cover the entire output,
 including fields the first consumer ignores. Business judgments belong in pure folds.
 
-### 2.9 New Kronos reads
+### 2.9 New Kronos timecards and pay rules
 
 `new-kronos/search-employee` and `new-kronos/read-separation-timecard` use separate page visits.
 Employee Search waits for every result card to show a nonblank label with no unresolved template
@@ -333,7 +333,22 @@ A widget reaching its scroll limit does not prove a complete set.
 `driver/interpreter.ts` reads headers from the same data container as the body cells,
 compares their counts, and resolves columns by name. A global or pinned header row cannot supply
 the body column offsets. Unrecognized pay codes remain in `unclassifiedPayCodes`.
-The store has read tasks and no commit family.
+
+`new-kronos/read-pay-rule-history` checkpoints a digest of the complete dated grid and election.
+The transaction binds that digest to preparation, Save and both read contracts.
+`new-kronos/match-pay-rule` and `new-kronos/verify-pay-rule` open People from a fresh search.
+They check the employee in the editor and compare the full dated rule list with the election.
+For receipt reuse, the match task requires the elected row in both the current history and the
+fresh probe. Save verification and recovery compare the new row with the pre-Save history.
+`new-kronos/stage-pay-rule` fills one empty row and reads the code and effective date back.
+`new-kronos/save-pay-rule` checks the staged values and employee again, then uses the write
+sequencer's capability for one Save. Both the receipt and the independent verifier require the
+exact new row on a fresh visit. A dry run stops after preparation and identity verification.
+When a requeued run already holds its own committed Save checkpoint, it replays the history
+digest bound to that Save's claim instead of reading People again. This also applies to a recovered
+run that saved after its predecessor failed. The rule follows the commit contract: `repeat` is
+`forbidden` and `recoveryAbsence` is `unprovable`. A requeued run without its own committed Save
+reads a stale history live and fails if People is unavailable.
 
 ### 2.10 Kuali task families
 
@@ -612,6 +627,5 @@ Failed-lease diagnostic screenshots remain separate from required workflow captu
 ## 10. Not built yet
 
 - SharePoint, Old Kronos, and ServiceNow need concrete bindings and task families for their planned workflows.
-- New Kronos pay-rule work needs its own explicit commit family, protected transaction, probe, and verifier.
 - OCR needs the operator's ChatGPT connection before `ocr.extract` can execute.
 - Workflow wiring needs defined task failure codes and corresponding dashboard text at each new failure seam.

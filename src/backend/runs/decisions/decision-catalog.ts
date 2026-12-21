@@ -49,6 +49,7 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
     id: { segment: 0, prefix: "kuali:", where: id => `document ${id} in Kuali` } },
   "i9/create-profile": { record: "I-9 profile", system: "I-9", act: "Save", check: "the employee's I-9 profile", again: "save it again" },
   "i9/create-remote-record": { record: "remote I-9 record", system: "I-9", act: "Submit", check: "the employee's I-9 records", again: "submit it again" },
+  "new-kronos/save-pay-rule": { record: "pay rule", system: "New Kronos", act: "Save", check: "the employee's effective-dated pay rules on the People page", again: "save it again" },
   "onbase/upload-import": { record: "document", system: "OnBase", act: "Import", check: "the employee's documents", again: "import it again" },
 });
 

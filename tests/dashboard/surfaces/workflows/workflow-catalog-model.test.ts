@@ -45,8 +45,8 @@ describe("frontend workflow catalog", () => {
   });
 
   it("lists only the served workflows the sources policy declares and hides child workflows", () => {
-    expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual(["separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "i9-check-start"]);
-    expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "work-study"]);
+    expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual(["separations", "onboarding", "person-lookup", "work-study", "kronos-pay-rule", "emergency-contact", "i9-check-start"]);
+    expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "kronos-pay-rule", "onboarding", "person-lookup", "separations", "work-study"]);
     expect(catalog.every(entry => entry.source === "served" && entry.served !== undefined)).toBe(true);
     expect(servedLaunchWorkflows(catalog).map(flow => flow.workflowId).sort()).toEqual(catalog.map(entry => entry.id).sort());
     expect(catalog.find(entry => entry.id === "onboarding")).toMatchObject({ launch: { state: "served" } });
@@ -58,6 +58,7 @@ describe("frontend workflow catalog", () => {
     expect(workflowSource("ocr")).toBe("hidden");
     expect(workflowSource("separations")).toBe("served");
     expect(workflowSource("onboarding")).toBe("served");
+    expect(workflowSource("kronos-pay-rule")).toBe("served");
     expect(workflowSource("work-study")).toBe("served");
     expect(workflowSource("i9-check-start")).toBe("served");
     expect(workflowSource("i9-lookup")).toBe("hidden");
@@ -78,6 +79,7 @@ describe("frontend workflow catalog", () => {
     expect(category("person-lookup")).toBe("Lookup");
     expect(category("separations")).toBe("Separations");
     expect(category("onboarding")).toBe("Onboarding");
+    expect(category("kronos-pay-rule")).toBe("Timekeeping");
     expect(category("work-study")).toBe("Work-Study");
     expect(category("emergency-contact")).toBe("Documents");
   });

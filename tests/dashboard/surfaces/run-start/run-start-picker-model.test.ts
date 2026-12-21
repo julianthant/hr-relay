@@ -20,12 +20,13 @@ describe("shared run catalog", () => {
     expect(launchWorkflows([required!]).map(entry => entry.workflowId)).toEqual([String(required!.id)]);
   });
   it("keeps hidden children and removed workflows out of the picker and catalog", () => {
-    const visible = ["emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "work-study"];
+    const visible = ["emergency-contact", "i9-check-start", "kronos-pay-rule", "onboarding", "person-lookup", "separations", "work-study"];
     expect(ids().sort()).toEqual(visible);
     expect(catalog.map(flow => flow.id).sort()).toEqual(visible);
     expect(ids()).not.toContain("i9-lookup"); expect(ids()).not.toContain("sharepoint-download");
     expect(ids("OCR")).toEqual([]); expect(ids("i-9")).toEqual(["i9-check-start"]);
     expect(ids("I-9 Lookup")).toEqual([]); expect(ids("SharePoint")).toEqual([]);
+    expect(ids("Timekeeping")).toEqual(["kronos-pay-rule"]);
     expect(ids("Documents")).toEqual(["emergency-contact"]); expect(ids("Lookup")).toEqual(["person-lookup"]);
     expect(catalog.filter(flow => flow.launch.state === "unavailable").map(flow => flow.id).sort()).toEqual([]);
     expect(catalog.find(flow => flow.id === "ocr")).toBeUndefined(); expect(catalog.find(flow => flow.id === "onbase")).toBeUndefined();
@@ -45,7 +46,7 @@ describe("shared run catalog", () => {
     expect(runPickerGroups(buildWorkflowCatalog([{ ...served[0], code: "zz" }], servedFixtureSources([served[0]])), "zz")[0].entries[0].entry.id).toBe(served[0].workflowId);
   });
   it("shares sidebar category order and retains subordinate proving harnesses", () => {
-    expect(runPickerGroups(catalog, "").map(group => group.label)).toEqual(["Lookup", "Separations", "Onboarding", "Work-Study", "Documents"]);
+    expect(runPickerGroups(catalog, "").map(group => group.label)).toEqual(["Lookup", "Separations", "Onboarding", "Work-Study", "Timekeeping", "Documents"]);
     const composition: RunStartWorkflow = { ...served[0], workflowId: "test-composition", role: defineWorkflowRole({ kind: "composition" }) };
     const harness: RunStartWorkflow = { ...served[0], workflowId: "test-harness", role: defineWorkflowRole({ kind: "chunk-harness", of: "test-composition", step: composition.steps[0].key }) };
     const groups = runPickerGroups(buildWorkflowCatalog([composition, harness], servedFixtureSources([composition, harness])), "");

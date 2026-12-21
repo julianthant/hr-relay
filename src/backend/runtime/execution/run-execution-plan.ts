@@ -15,7 +15,7 @@ import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safe
 import { planning, type Planning } from "./run-plan-context.js";
 import { rethrowIfOwnerLost } from "../../runs/lifecycle/run-record-service.js";
 import { validateReviewCheckpoint } from "../writes/write-sequencer.js";
-import { prepareTask } from "./run-plan-task.js";
+import { prepareTask, replaySettledSaveRead } from "./run-plan-task.js";
 
 export type RunExecutionPlan = ReturnType<typeof prepareRunPlan>;
 function planGate(p: Planning, node: Extract<RuntimeFlowNode, { kind: "gate" }>, explicit: boolean) {
@@ -269,6 +269,7 @@ function planNode(p: Planning, node: RuntimeFlowNode, index: number) {
     plan.set(String(node.id), { mode: "replay-child", evidence: completedOwnDelegation(node) });
     return;
   }
+  if (replaySettledSaveRead(p, node)) return;
   const explicit = explicitResume(p);
   if (!inRegion(p, node, index, retainedAccounting)) return;
   const recheckAncestor = recheck !== undefined && index < (startIndex ?? 0) && !approvalRead(p, node);

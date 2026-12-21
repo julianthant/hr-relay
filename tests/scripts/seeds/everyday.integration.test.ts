@@ -4,10 +4,12 @@ import { seedDemoContent } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { projectWorkbookCompatibilityFromRepository } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { SavedWorkbookSchema } from "../../../src/models/dashboard/workbooks.js";
 import { deriveStableUuid } from "../../../src/rules/identity/identifiers.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
+import { kronosPayRuleWorkflow } from "../../../src/workflows/kronos-pay-rule/workflow.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -42,8 +44,8 @@ it("replaces the workbooks and chat an earlier demo seed left", async () => {
   seed(day);
 
   const catalog = authority.workbooks.catalog(), current = catalog.find(book => book.name === roster);
-  expect(catalog).toHaveLength(7);
-  expect(new Set(catalog.map(book => book.name)).size).toBe(7);
+  expect(catalog).toHaveLength(8);
+  expect(new Set(catalog.map(book => book.name)).size).toBe(8);
   expect(authority.workbooks.libraryState(oldId).removed).toBe(true);
   expect(current).toMatchObject({ rowCount: demoPeople.length, state: { pinned: true, tags: ["Work Study", "Fall 2026"], origin: { kind: "local" } } });
   const { chats, kinds } = chat(day);
@@ -56,6 +58,15 @@ it("replaces the workbooks and chat an earlier demo seed left", async () => {
   expect(transcript).not.toContain("Reply yes to file it");
 });
 
+it("offers the mapped election worksheet to Kronos Pay Rules in Start", async () => {
+  const { authority, seed } = await openDemo();
+  seed(day);
+  const book = authority.workbooks.catalog().find(entry => entry.name === "Sample Overtime Elections.xlsx");
+  expect(book).toBeDefined();
+  const { workflows } = projectWorkbookCompatibilityFromRepository(authority.workbooks, [kronosPayRuleWorkflow]);
+  expect(workflows[0]?.sources).toEqual([expect.objectContaining({ libraryId: book?.libraryId, sheetId: "roster" })]);
+});
+
 it("binds the lookup workbook to the run a next-day refresh keeps", async () => {
   const { authority, profileId, chat, seed } = await openDemo();
   seed(day);
@@ -66,7 +77,7 @@ it("binds the lookup workbook to the run a next-day refresh keeps", async () => 
   const run = planCopySeed({ now: nextDay, existing: [], modules: WORKFLOW_MODULES, capabilities: workflowQueueCapabilities, profileId,
     buildId: COPY_HISTORY_SEED_BUILD }).runs.find(row => row.workflow.id === "person-lookup" && row.state === "succeeded");
   const catalog = authority.workbooks.catalog(), books = catalog.filter(book => book.name === lookup);
-  expect(catalog).toHaveLength(7);
+  expect(catalog).toHaveLength(8);
   expect(books).toHaveLength(1);
   expect(books[0]?.libraryId).not.toBe(before?.libraryId);
   expect(books[0]?.state.origin).toMatchObject({ kind: "workflow", runId: run?.run.envelope.runId,

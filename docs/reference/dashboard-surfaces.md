@@ -323,6 +323,10 @@ unavailable rather than looking like a successful receipt.
 and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
 activation, and refusal/recovery stays visible inside the launcher.
 
+Kronos Pay Rules takes employee IDs and the July 2026 election worksheet. Each run checks one
+employee against the selected worksheet version. Logs shows the election decision, including the
+reason when no update applies. A dry run stops with the rule and effective date staged in People.
+
 When a reference needs several fields, the References heading lists them once. The picker
 explains why a spreadsheet has no compatible worksheet. For a single required field, it names
 the field in that explanation. Unavailable spreadsheets cannot be selected.

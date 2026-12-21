@@ -18,11 +18,11 @@ import { onboardingRows } from "./evidence-classification/onboarding.js";
 import { personLookupRows } from "./evidence-classification/person-lookup.js";
 import { referenceFieldRows } from "./evidence-classification/reference-fields.js";
 import { separationsFixtureRows } from "./evidence-classification/separations-fixtures.js";
-import { separationsReferenceRows } from "./evidence-classification/separations-reference.js";
 import { separationsRows } from "./evidence-classification/separations.js";
 import { evidenceScopeKey } from "./evidence-classification/support/row-builders.js";
 import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
 import { workStudyRows } from "./evidence-classification/work-study.js";
+import { payRuleRows } from "./evidence-classification/kronos-pay-rule.js";
 
 export { evidenceScopeKey, maskObservedOcrSsn };
 export {
@@ -33,7 +33,7 @@ export { evidenceLeaves, type EvidenceLeaf } from "./evidence-leaf.js";
 
 export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassification[] = Object.freeze([
   ...workStudyRows,
-  ...separationsReferenceRows,
+  ...payRuleRows,
   ...ocrAndIntakeRows,
   ...onboardingRows,
   ...onbaseRows,
