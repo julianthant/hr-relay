@@ -3,7 +3,7 @@ import { answerScriptedGate, seededRequestOver, startScriptedRun } from "../supp
 import { ONBOARDING_EMAIL, ONBOARDING_SCRIPT, SEPARATIONS_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
 import { COMPOSITION_EID } from "../support/helpers/separations-composition-fixtures.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
-import { StartPlanRequestSchema } from "../../src/models/dashboard/start-plan.js";
+import { StartPlanRequestSchema, StartPlanWireSchema } from "../../src/models/dashboard/start-plan.js";
 import { I9LookupError } from "../../src/models/systems/i9/read-section2-signer.js";
 import { CommandResultSchema } from "../../src/rules/commands/commands.js";
 import { singleAppliedRunId } from "../support/fixtures/operator-command-fixtures.js";
@@ -174,6 +174,52 @@ export function retryHireSigner(code: "I9_AUDIT_INCONCLUSIVE" | "I9_SEARCH_INCOM
   };
 }
 
+async function advanceRetry(page: Page, dialog: Locator) {
+  const next = dialog.getByRole("button", { name: "Next", exact: true });
+  await expect(next).toBeEnabled();
+  await next.focus();
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Enter");
+}
+
+async function dismissPlanningRetry(page: Page, dialog: Locator, retry: Locator) {
+  const endpoint = new URL("/api/v1/start-plans", page.url()).href;
+  const release = Promise.withResolvers<void>();
+  await page.route(endpoint, async route => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await retry.focus();
+    await expect(retry).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toBeFocused();
+    await advanceRetry(page, dialog);
+    const start = dialog.getByRole("button", { name: "Start live run", exact: true });
+    await expect(start).toBeEnabled();
+    await start.focus();
+    await expect(start).toBeFocused();
+    const [pending] = await Promise.all([
+      page.waitForRequest(request => request.url() === endpoint && request.method() === "POST"),
+      page.keyboard.press("Enter"),
+    ]);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(retry).toBeFocused();
+    const lateReply = page.waitForResponse(response => response.request() === pending);
+    release.resolve();
+    const response = await lateReply;
+    expect(response.ok()).toBe(true);
+    StartPlanWireSchema.parse(await response.json());
+    await expect(dialog).toBeHidden();
+    await expect(retry).toBeFocused();
+  } finally {
+    release.resolve();
+  }
+}
+
 async function retryFromLogs({ dashboard, page, retry, source }: {
   dashboard: DashboardPage; page: Page; retry: Locator; source: { runId: string; expectedVersion: number };
 }) {
@@ -185,23 +231,15 @@ async function retryFromLogs({ dashboard, page, retry, source }: {
     if (path === "/api/v1/start-plans") plans.push(request.postDataJSON());
   });
   const dialog = page.getByRole("dialog", { name: "Rerun", exact: true });
-  await retry.focus();
-  await expect(retry).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toBeHidden();
-  await expect(retry).toBeFocused();
+  await dismissPlanningRetry(page, dialog, retry);
+  expect(commands).toEqual([]);
+  expect(plans).toHaveLength(1);
   await page.keyboard.press("Space");
   await expect(dialog).toBeFocused();
-  const next = dialog.getByRole("button", { name: "Next", exact: true });
-  await expect(next).toBeEnabled();
-  await next.focus();
-  await expect(next).toBeFocused();
-  await page.keyboard.press("Enter");
+  await advanceRetry(page, dialog);
   const start = dialog.getByRole("button", { name: "Start live run", exact: true });
   await expect(start).toBeEnabled();
+  expect(plans).toHaveLength(1);
   await dashboard.expectNoSidewaysScroll();
   expect(commands).toEqual([]);
   await start.focus();
@@ -212,7 +250,7 @@ async function retryFromLogs({ dashboard, page, retry, source }: {
   const replacement = singleAppliedRunId(CommandResultSchema.parse(await (await reply).json()));
   await expect(dialog).toBeHidden();
   expect(commands).toEqual([expect.objectContaining({ family: "start", type: "start-run" })]);
-  expect(plans.length).toBeGreaterThan(0);
+  expect(plans).toHaveLength(2);
   for (const plan of plans) expect(StartPlanRequestSchema.parse(plan).rerunSource).toMatchObject(source);
   return replacement;
 }

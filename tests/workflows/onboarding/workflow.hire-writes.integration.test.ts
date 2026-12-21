@@ -597,5 +597,4 @@ describe("public onboarding write execution", () => {
     assert.equal((role === "hire" ? h.hire.events : h.i9.events).filter(event => event === `commit:${role}`).length, 1);
     assert.deepEqual(h.repository.runOperations(root.envelope.runId), []);
   });
-
 });
