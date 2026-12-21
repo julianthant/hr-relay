@@ -465,243 +465,146 @@ shares words with another workflow can make the Assistant ask which one was mean
 
 ## 14 · Example: job status roster
 
-This example is a design. No `job-status` workflow is registered.
+This example is a proposed design. No `job-status` workflow is registered.
 
 > Here's my student roster. Can you check everyone's job status in UCPath and give me a spreadsheet?
 
-**What the request settles.** The subjects are employees, the fact is UCPath job status, and the answer
-is a new workbook. It names no change to UCPath or to the roster, so the workflow writes to neither.
+**Decide the result.** Employee ID identifies the person. Recommend one row per job, since a
+person can have jobs with different statuses. If the operator needs one row per person, agree on
+a rule for mixed statuses. The request authorizes reads and a new workbook.
 
-**What to ask.** Some students hold several jobs. Ask one question and recommend an answer: "Should a
-person with two jobs get two rows? I recommend one row per job, so an ended job cannot hide an active
-one." One status per person needs a rule from the operator for mixed statuses.
+**Prepare the subjects.** Resolve missing IDs with Person Lookup where possible and submit each
+confirmed ID once. Keep the original worksheet and row numbers for manual reconciliation.
+The keyed workbook reader needs the submitted IDs. Taking every roster row as a run subject
+is a missing capability.
 
-**What to decide.** Report status as observed today unless the operator needs historic status. The date for
-effective-dated job details is a required input, because a bind cannot read the clock. Employee ID is the key.
-Prepare the roster by hand for this keyed design. Keep each original row's sheet and row number,
-use Person Lookup to resolve missing IDs where possible, and submit each confirmed ID once. Keep
-unresolved rows and every row that shares an ID in the reconciliation list.
-
-**What to reuse.**
+**Reuse the contracts.**
 
 | Need | Registered owner |
 | --- | --- |
-| A list of IDs in one run | The whole-text parser pattern in CRM Document Download |
-| Roster rows matching the submitted IDs | `workbookReference` in `keys` mode with `keyFieldId: "eid"`, `requiredWorkbookFields: ["eid", "fullName"]`, `writableFields: []`, and `workbooks/read-reference` |
-| Every job for the person | `ucpath/read-job-summary` |
-| The results workbook | `workbooks/read-result` |
+| List of IDs | Whole-text parser pattern in CRM Document Download |
+| Roster evidence | `workbookReference` in `keys` mode, `referenceKeys` and `workbooks/read-reference`, with Employee ID and Full Name mapped |
+| Jobs for one person | `ucpath/read-job-summary` |
+| Report publication | `workbooks/read-result` |
 
-Check in UCPath reports several rows as `multiple-matches` without listing the jobs. If you also
-check Person Org, its results grid is filtered to SDCMP. Report an empty result as
-`No SDCMP match in Person Org`. Read Job Summary for each submitted ID.
-`ucpath/read-job-summary` returns one row for each employee record. Bind `asOf`, because without it the
-task returns the latest row for each record, which can differ from the row in effect on that date.
-A record with no detail row in effect on `asOf` fails the read.
+Declare a parent and a child using §3. Bind one ID and an explicit `asOf` date to each child.
+Delegate with `await: "terminal"`, `join: "all-settled"` and `onChildFailed: "allow-partial"`.
+Fold the settled child outcomes into one table and publish with `dryRun: "stop-before-publish"`.
+Keep the parent hidden until acceptance and register the child as child-only. Use Run for the required
+roster selection.
 
 The [Job Summary reader](../../src/backend/systems/ucpath/driver/workforce-job-summary-operation.ts)
-selects effective-dated Work Location and Job Information details per employee record. It populates
-`hrStatus` from Payroll Status on the search grid at read time. If UCPath opens the detail page
-directly, status is absent. The `asOf` selection dates the details only. For a historic request,
-report historic status as `Unknown` until a date-specific source proves it. Show any observed grid
-status separately with its read time. Ask the operator which date-specific source constitutes
-acceptable proof if historic status is required. A new read capability may be needed.
+returns job details per employee record. Its `asOf` date selects effective-dated details.
+Payroll Status comes from the search grid at read time and may be absent. Historic status
+requires date-specific proof. Report it as Unknown when that proof is unavailable.
 
-**What to write.** Two definitions and their folds:
+**Define the table.** Account for every submitted ID with one or more rows.
 
-1. `job-status` (parent, `PUBLIC_WORKFLOWS`) takes the IDs and an `asOf` date. Return the IDs from
-   `referenceKeys` and bind the same keys and reference type to `workbooks/read-reference`.
-   Delegate one child per ID with `await: "terminal"`, `join: "all-settled"` and
-   `onChildFailed: "allow-partial"`. Fold the settled outcomes into table rows and save the workbook
-   with `dryRun: "stop-before-publish"`.
-2. `job-status-person` (child, `CHILD_ONLY_WORKFLOWS`) reads Job Summary by ID and folds one entry per
-   employee record.
-
-Follow §3 for both registrations, store bindings and step proofs. Declare the parent's delegation
-edge and timeline rows. Classify the new fold outputs and register each declared scenario with its
-synthetic test in the [scenario manifest](../../src/workflow-kit/validation/scenario-manifest.ts).
-See the [workflow checks](../reference/guards-and-tests.md#9-change-checklists).
-
-An explicit empty Job Summary result is the task failure `employee-not-found`. A failed child gives
-its parent only a failure ID, so the fold reports `Not read`. Report `No record in Job Summary` only
-after manually confirming `employee-not-found` in the child's failure details.
-
-**What the workbook says.** Every requested ID appears at least once:
-
-| Case | Row |
+| Outcome | Report |
 | --- | --- |
-| One job | Observed Payroll Status, when shown, with the record number, department, title and effective date of the job details |
-| Several jobs | One row per employee record |
-| UCPath shows no status | `Not shown`; never assume Active |
-| Historic status lacks date-specific proof | `Unknown` for historic status, with any observed grid status separately labeled |
-| The child failed or was stopped | `Not read` |
-| ID missing from the roster | The UCPath result, with `Not in roster` in the roster column |
-| Several roster rows for one ID | The UCPath result, with `Several roster rows` in the roster column; use neither row's name |
-| Roster name differs from the UCPath name | Both names, marked for review |
+| One or more jobs | One row per employee record, with observed status, record number, department, title and effective date |
+| Status absent | Not shown |
+| Historic status unproved | Unknown, with any observed grid status separately labeled |
+| Failed or cancelled child | Not read |
+| Missing roster row | Not in roster, alongside the UCPath result |
+| Several roster rows for the ID | Several roster rows, without choosing a name |
+| Roster and UCPath names differ | Both names, marked for review |
 
-Add a `Read at` column from `observedAt` and keep the requested detail date and actual effective date
-distinct. The fold checks that every requested ID is accounted for and refuses otherwise.
-The keyed read cannot check coverage of the original roster. Reconcile the output against that
-roster by hand before calling the report complete. In a separate worksheet, record each original
-sheet and row number, link duplicate rows to the same ID's job results, and give every excluded row
-a reason such as `Unresolved identity (not checked)`. If rows remain unchecked, label the job-status
-results partial.
+Show when the facts were read and distinguish the requested detail date from the effective date.
+A failed child supplies a failure ID. Confirm `employee-not-found` in its failure details
+before recording that no job record was found.
 
-**Identity.** The match key is the `asOf` date with the sorted IDs. Each child's key is its ID and date.
-Each table row's ID is the Employee ID with the employee record number, or the Employee ID alone when
-there is no record.
+**Optional reference check.** Use `workbookCheck: EMPLOYEE_REFERENCE_CHECK` on the parent
+and a matching `defineReferenceCheck` on the child to compare its own scalar ID and name.
+For a name comparison, select a distinct comparison worksheet with Employee ID (`eid`)
+and Full Name (`fullName`) mapped. Selecting the same worksheet revision for both roles
+refuses Start. A distinct worksheet with only Employee ID mapped can pass Start, so check
+the Full Name mapping explicitly. With no optional pick, the comparison is skipped.
 
-**Approval and preview.** The keyed design needs no approval gate. A dry run reads UCPath, builds the
-rows and stops before saving the workbook. An ordinary run saves one new workbook to the library.
+For example, the fictional roster has employee 900000001, Rowan Vale, and employee 900000002,
+Taylor Reed. A distinct comparison worksheet maps both fields but lists 900000001 as Morgan
+Stone and 900000002 as Taylor Reed. If Job Summary returns Rowan Vale and Taylor Reed for
+their respective IDs, the 900000001 child waits at its own review gate, while the 900000002 child can finish.
+Publication waits until the conflicting child's review is resolved and the child settles.
+The operator can resolve the review with Continue anyway or Cancel run. A cancelled child
+is accounted for as Not read. A completed child alone does not prove name agreement.
 
-**Recovery.** A published partial report needs a new parent run after you resolve the cause.
-Workbook publication excludes this graph from
-[delegated accounting refresh](../../src/workflow-kit/workflow-delegation.ts), so child Retry
-cannot repair the finished report. [Workbook publication](../../src/backend/workbooks/workflow-workbook-service.ts)
-refuses changed content under the same run ID with `WORKBOOK_VERSION_CONFLICT`. Reconcile the full
-roster, review the inputs and worksheet selections, and publish the new run's report as a new
-workbook. Retain the original partial report.
+**Publish and reconcile.** A dry run builds the table without saving it. An ordinary run
+publishes one workbook with one worksheet. As a separate manual check, reconcile every
+original roster row against the published result, link duplicate rows to the same ID's results,
+and record why each unchecked row was excluded. Keep the manual reconciliation separate from
+the published workbook. If rows remain unchecked, record that the report is incomplete in
+the manual check.
 
-**If the operator wants the roster updated.** That is a separate decision. It needs a writable mapped
-field, the keyed `patch-reference` operation and a rule for people with several jobs. Relay fills only
-empty cells and its own unchanged fills.
+**Recovery.** If a published report is incomplete, resolve the cause and start a new parent
+run with reviewed inputs and worksheet selections. Reconcile that report against the full
+roster again. Child Retry cannot repair the finished publication. The
+[publisher](../../src/backend/workbooks/workflow-workbook-service.ts) refuses changed content
+under the same run ID. A fresh run saves a new workbook. Retain the original.
 
-**Launch surfaces.** Keep the parent `hidden` until acceptance. With source `served`, the Assistant
-could describe the workflow. The required roster keeps starts in Run.
-For a future chat variant, parse the IDs and required date as one text entry and make the
-workbook optional.
-Workbook publication makes ordinary starts subject to
-[Assistant duplicate review](../../src/backend/assistant/proposal-guard.ts). It supports one scalar
-Employee ID, email or document identity. Add a batch subject, such as a stable key for the sorted,
-unique IDs and date, derived consistently from proposed inputs and retained runs. Preserve duplicate
-review before proposing and when applying the confirmed start. Keep ordinary starts in Run until
-that capability exists.
-
-For optional dashboard reference comparisons, declare `workbookCheck: EMPLOYEE_REFERENCE_CHECK`
-on the parent, as Emergency Contact does. When the operator picks worksheets in Run, the planner
-captures their selected revisions in the parent's `input.workbookReferences`. Use a distinct
-worksheet for the optional comparison, or omit the pick. Both roles share the
-[Start planner's capture guard](../../src/backend/runs/start/plan-input.ts), keyed by workbook,
-revision and sheet. Selecting the same worksheet revision in both roles refuses Start with
-`WORKBOOK_INVALID`. Bind one scalar `emplId` and the date to each child.
-Declare this check on `job-status-person`, using
-`job-summary` as the ID of its Job Summary task.
-
-```ts
-referenceCheck: defineReferenceCheck({
-  key: "eid",
-  input: { eid: "emplId" },
-  outputs: { "job-summary": { eid: "emplId", fullName: "displayedName" } },
-}),
-```
-
-Both declarations use the `reference-check` selection ID and the `eid` key. Delegation carries
-the parent's captured picks into each child's `input.workbookReferences` by matching that
-selection ID. The generated comparison finds one key from mapped scalar values, so adding a
-check to the parent's list of IDs gives no per-ID comparison. The child compares its own Job Summary name and ID
-against the selected sheets. Without a pick, it skips the comparison. Differences that need
-review pause the child at its own operator gate, including in a dry run. For the Job Summary
-comparison, `reference-field-review-job-summary` records `{ decision: "continue" }` when
-the operator selects Continue anyway. Cancel run cancels that child.
-
-Bind the fold and publication to the settled outcomes. A child awaiting review has yet to settle.
-Account for a cancelled or failed child as `Not read`
-and mark the report partial. A completed child result alone does not prove that a worksheet was
-picked, that matching rows existed or that every mapped value agreed. The gate decision is review
-evidence in the child run. Any comparison or review status included in the workbook needs an
-explicit typed result contribution; roster columns likewise need explicit reads and binds.
-This wiring and its acceptance remain part of the proposed design. The child has no start surface.
-
-**Tests.** Use invented IDs and names, and mirror the source paths under `tests/`:
-
-- the child's fold: one job, two jobs with different statuses, status not shown, and unknown historic status;
-- the parent's fold: a failed child, a missing roster row, several roster rows and a lost ID;
-- the workflow integration test: a stale worksheet selection refuses at Start, a dry run publishes
-  no workbook, an ordinary run saves one workbook, and the same worksheet revision in both roles
-  refuses Start while a distinct comparison worksheet is accepted;
-- recovery: publish a partial report, resolve the child failure's cause and start a new parent run
-  that publishes a new workbook while retaining the original partial report;
-- registration, source policy and Assistant facts for the parent, and no start surface for the child.
-
-For the proposed chat variant, also cover duplicate batches with IDs in a different order and
-duplicates that appear after proposal review.
-
-These tests do not show that UCPath renders these pages today. A live run is a separate operator decision.
+**Tests.** Use fictional data to cover multiple jobs, missing status, unproved historic status,
+failed children, missing or duplicate roster rows, and coverage of submitted IDs. Exercise
+same-sheet refusal, the distinct-sheet name conflict and blocked publication described above,
+dry run without publication, one published table and recovery through a fresh parent run.
+Follow the [workflow checks](../reference/guards-and-tests.md#9-change-checklists) for
+registration, proofs and scenarios. A live read is a separate operator decision.
 
 ## 15 · Example: approve a PDF, save and file
 
-For “Review these contact PDFs, update UCPath and file each approved page to OnBase,” reuse the
-existing [Emergency Contact](../../src/workflows/emergency-contact/workflow.ts),
-[member](../../src/workflows/emergency-contact-member/workflow.ts) and
-[OnBase](../../src/workflows/onbase/workflow.ts) definitions. Apply the checklist in §13 to the
-approval and two effects. Ask "Is filing only the first source page of each approved record
-acceptable, or do you need every approved source page?" The
-[record-to-member binding](../../src/workflows/emergency-contact/steps/read-document/step.ts)
-takes the first page returned by `ocrRecordSourcePages`. If any earlier approved record in the same
-batch has the same Employee ID and first source page, it passes a null page to the later member.
-This suppresses duplicate filing delegates even when the records are adjacent or separated by
-other records. If the operator requires all approved source pages, all-page filing is a missing
-capability. If first-page filing is acceptable, reuse the current filing mechanics, with live
-acceptance pending and the following privacy requirement.
+> Review these contact PDFs, update UCPath and file each approved page to OnBase.
+
+**Decide the filing scope.** Reuse [Emergency Contact](../../src/workflows/emergency-contact/workflow.ts),
+its [member](../../src/workflows/emergency-contact-member/workflow.ts) and
+[OnBase](../../src/workflows/onbase/workflow.ts). Ask whether filing the first source page of
+each approved record suffices. The current binding selects that page and suppresses repeated
+filing candidates for the same employee and page in the batch. Filing every source page
+needs a new capability.
 
 **Whole-page privacy.** [Page extraction](../../src/backend/systems/onbase/tasks/read-source-page.ts)
-copies the entire original page without redaction. Confirm that all content on each page to be
-filed belongs in the exact employee's file, including content outside the approved OCR fields
-and content from excluded records. The duplicate check uses Employee ID and first source page,
-so it does not detect a page shared by different employees. A correct employee lookup and matching
-PDF digest cannot establish that the whole page belongs in that file. The current workflow has no
-automatic whole-page privacy check. If a page contains another employee's records or its association
-is uncertain, choose `Do not file` for the batch. If you discover this after choosing File, withhold
-record release and use a run with `Do not file`.
+copies the entire original page without redaction. Before releasing records in a filing-enabled
+run, confirm that every part of each page to be filed belongs in the exact employee's file,
+including content from excluded records. The current workflow has no automatic whole-page
+privacy check. An employee match or a matching PDF digest cannot prove this association.
 
-**Launch and approval.** Emergency Contact is `served` and has a Run upload surface. Its member,
-OCR and OnBase workflows run only by delegation. The Assistant checks the exact current attachment
-batch and excludes PDFs over the page limit. It proposes starts once the operator chooses Emergency
-Contact and whether to file to OnBase. It reuses the workflow's last-used roster selection. Every selected sheet must still
-exist in a local, non-removed library workbook, with Employee ID and full name each mapped once.
-The planner captures each sheet at the current workbook revision. With no compatible saved
-selection, the operator chooses one in Run. A change in the selected sources or their revisions
-after review requires a fresh proposal.
-[Roster admission](../../src/backend/app/composition/dashboard/assistant.ts),
-[PDF proposals](../../src/backend/assistant/proposal-tools.ts).
+If a page contains another employee's records or its association is uncertain, choose
+`Do not file` for the batch. If you discover this after starting with `File` and before record
+release, cancel the original run and verify that it has reached Cancelled without releasing
+the records. Start a replacement with `Do not file` only after verifying cancellation.
 
-Typed yes confirms the start. The operator still releases the reviewed records in Logs.
-Reuse the roster-choice gate and child reference checks. Keep the current registrations and step
-proofs. Extend the affected scenarios with fictional PDFs and roster rows for first-page selection,
-duplicate filing suppression, a missing or changed roster, preview and each effect's recovery.
+**Launch and approve.** Start Emergency Contact in Run or use its Assistant PDF proposal with a
+compatible saved roster. Map Employee ID and Full Name on the selected roster worksheets.
+Review the current PDF batch, roster and filing choice. Confirmation starts the run.
+Release the reviewed records in Logs only after the whole-page check when filing is enabled.
 
-Include a synthetic shared-page scenario. Page 1 contains records for fictional Employee A and
-Employee B. Both approved records would produce separate filing candidates because their IDs
-differ. Excluding B's record still leaves B's content on the page. In both cases, choose
-`Do not file` and verify that approved contact updates can proceed without any OnBase filing
-delegate. This scenario uses the existing skip option.
+**Separate the two effects.** Apply §13 to each effect and keep its evidence independent.
 
 | Action | Evidence required |
 | --- | --- |
-| Review PDF | Operator release of the exact source, included records and approved fields. The parent reads the immutable approved snapshot and delegates records in order. |
-| Identify and plan | Authenticate member lineage, match the displayed Employee ID and name, read the complete saved contact set and plan the ordered primary changes. Refuse unresolved or conflicting values. |
-| Prepare UCPath Save | Probe for the exact effect, stage and read back the approved plan against the original contact set. Dry run stops before Save. |
-| Confirm UCPath Save | The independent `ucpath/verify-emergency-contact-plan` read proves the exact effect in the complete persisted contact set, including primary flags and planned demotion. An exact already-present effect can settle through the probe. |
-| Prepare OnBase Import | Require confirmation of the whole page for the exact employee before authorizing filing. When filing is selected and the member has a non-null source page, delegate the approved person's first source page after the contact transaction settles (preview in dry run). Probe for that page and verify the employee, document type, keywords and single-page upload queue. |
-| Confirm OnBase Import | `onbase/verify-import` requires a complete fresh retrieval census, matching employee/document metadata and downloaded PDF digest. See [OnBase import](../reference/write-safety.md#onbase-emergency-contact-import). |
+| Review PDF | Operator release of the exact source, included records and approved fields |
+| Identify and plan | Match the displayed employee ID and name, read the complete saved contact set and plan the changes |
+| UCPath Save | Probe and prepare the approved plan, then verify the complete persisted contact set with `ucpath/verify-emergency-contact-plan` |
+| OnBase Import | After the contact transaction settles, verify the employee, document type, keywords and exact single-page upload, then use `onbase/verify-import` to confirm the saved effect |
 
-The UCPath key binds the employee and contact effect. The OnBase key binds the employee,
-document type, source-document digest and page. Each has its own prepare, commit, probe and
-saved-effect verifier. See [current write keys](../reference/write-safety.md#current-write-keys).
-Approval authorizes the reviewed work. Each persisted effect needs its own confirmation.
+Dry runs preview both effects without Save or Import. Each effect has its own write key,
+probe and saved-effect verifier. See [write safety](../reference/write-safety.md#current-write-keys).
+A click, success banner or operator approval cannot prove a persisted effect.
 
-For a different business-specific verification, ask what proves the saved result, for example
-“If the saved record cannot be retrieved, which alternate proof identifies the same employee,
-transaction and exact saved values?” Check that the proposed proof is available and sufficient
-for the contract before implementing the verifier. A click, success banner, staged form or
-operator approval alone cannot establish either saved effect here.
+**Recovery.** If an attempted Save or Import cannot be confirmed, retain its UNKNOWN intent
+and recheck through [parked-write resolution](../reference/write-safety.md#41-parked-write-resolution).
+Never repeat an uncertain write. When filing fails after a proved Save, retain the Save proof.
+Before using the eligible [filing recovery](../reference/dashboard-surfaces.md#emergency-contact-filing)
+path for a pre-Import failure, apply the whole-page privacy check again for the exact employee
+and source page. If the association is unsafe or uncertain, withhold filing recovery. If Import
+has already been attempted and the page association is unsafe or uncertain, treat the filing as
+uncertain, inspect its existing evidence read-only and do not repeat Import.
 
-If a connection drops after Save or Import and verification is inconclusive, show that effect as
-UNKNOWN in Logs with its own parked intent and reason. Retain proved earlier effects and show
-later unattempted actions as pending or not run. Recheck the original write read-only through
-[parked-write resolution](../reference/write-safety.md#41-parked-write-resolution).
-Both contracts have operator-only negative recovery. An empty or failed read cannot authorize
-another Save or Import. If filing fails after a confirmed Save, retain the Save proof and use
-the applicable [filing recovery](../reference/dashboard-surfaces.md#emergency-contact-filing) path.
+**Tests.** Cover approval, first-page selection, duplicate filing suppression, dry run and
+independent effect verification with fictional PDFs and roster rows. For manual acceptance,
+include a shared-page case where page 1 contains Employee A's and Employee B's records.
+The page is unsafe to file even if B is excluded, because B's content remains on the copied page. Before release, cancel a filing-enabled run and verify cancellation
+before starting with `Do not file`. Verify that the approved contact updates in the non-filing
+run proceed without an OnBase delegate. Exercise the manual whole-page check before eligible
+filing recovery and verify the no-repeat rule for an uncertain Import.
 
 ## Not built yet
 
