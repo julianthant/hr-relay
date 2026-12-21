@@ -6,7 +6,7 @@ import { it as it_m0 } from "vitest";
 import { useGlobalKeys as useGlobalKeys_m0,type GlobalKeyBindings as GlobalKeyBindings_m0 } from "../../../../src/dashboard/app/navigation/global-keys.js";
 
 import assert_m1 from "node:assert/strict";
-import { describe as describe_m1,it as it_m1 } from "vitest";
+import { describe as describe_m1,describe,it as it_m1,it } from "vitest";
 import { nextAttention as nextAttention_m1,stepSelection as stepSelection_m1 } from "../../../../src/dashboard/app/navigation/global-keys.js";
 
 
@@ -88,7 +88,7 @@ await _afterEachFixture0();
 {
 
 
-describe_m1("stepSelection — the j/k arithmetic", () => {
+describe("stepSelection — the j/k arithmetic", () => {
   const ids = ["a", "b", "c"];
 
   it_m1("moves one place in each direction", () => {
@@ -110,8 +110,9 @@ describe_m1("stepSelection — the j/k arithmetic", () => {
     assert_m1.equal(stepSelection_m1([], "a", "next"), undefined);
   });
 
-  it_m1("treats a selection the list no longer holds as no selection", () => {
+  it("treats a selection the list no longer holds as no selection", () => {
     assert_m1.equal(stepSelection_m1(ids, "gone", "next"), "a");
+    assert_m1.equal(stepSelection_m1(ids, "gone", "previous"), "a");
   });
 });
 
