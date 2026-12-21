@@ -14,12 +14,12 @@ import { PersonLookupInput } from "../../../../../src/models/workflows/person-lo
 import { WorkStudyInput } from "../../../../../src/models/workflows/work-study/input.js";
 import { EidSchema } from "../../../../../src/rules/identity/ids.js";
 import { catalogModule, childModule, type ScriptedWorkflow } from "./scripted-catalog.js";
-import { EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT } from "./scripted-pdf-workflows.js";
+import { EMERGENCY_CONTACT_REVIEWED_ADDRESS, EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT } from "./scripted-pdf-workflows.js";
 import { SEPARATIONS_SCRIPT } from "./scripted-separations.js";
 
 export type { ScriptedWorkflow, ScriptWorld, RecordedWrite } from "./scripted-catalog.js";
 export { I9_PEOPLE } from "./scripted-pdf-workflows.js";
-export { EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT, SEPARATIONS_SCRIPT };
+export { EMERGENCY_CONTACT_SCRIPT, EMERGENCY_CONTACT_REVIEWED_ADDRESS, I9_CHECK_START_SCRIPT, SEPARATIONS_SCRIPT };
 
 type PayPathWorld = ReturnType<typeof deterministicPayPathOperations>;
 const EFFECTIVE_DATE = "08/03/2026";

@@ -27,6 +27,7 @@ import contactFixture from "../../../fixtures/ui/ucpath/emergency-contact.fixtur
 import { catalogModule, childModule, type ScriptedWorkflow, type ScriptWorld } from "./scripted-catalog.js";
 
 const EC_PEOPLE: Readonly<Record<string, string>> = { "10800000": "Example, Avery", "10800001": "Example, Blake" };
+export const EMERGENCY_CONTACT_REVIEWED_ADDRESS = contactFixture.input.contact.address;
 const PNG_PAGE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64");
 const renderedPages = new WeakMap<ScriptWorld, Map<string, z.output<typeof ExtractPdfPagesOutputSchema>>>();
 const pagesOf = (world: ScriptWorld): Map<string, z.output<typeof ExtractPdfPagesOutputSchema>> => {
@@ -46,6 +47,7 @@ export const EMERGENCY_CONTACT_SCRIPT: ScriptedWorkflow = {
     if (eid === null) throw new Error("the scripted Emergency Contact member run holds no employee ID");
     return eid;
   },
+  assertedEid: answers => Object.keys(EC_PEOPLE).find(eid => EC_PEOPLE[eid] === answers["employee.name"]),
   async prepare(world, subject) {
     const people = subject.split(",").map(eid => ({ eid, name: EC_PEOPLE[eid] }));
     const named = people.flatMap(person => person.name === undefined ? [] : [person.name]);

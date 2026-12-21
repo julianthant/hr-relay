@@ -85,6 +85,7 @@ async function releaseEmergencyContact(seeded: SeededServer, request: ReturnType
   let position = parked.position;
   while (position.at === "step") position = await parked.advance();
   expect(position).toMatchObject({ at: "settled", outcome: { state: "parked-gate", gateId: "approve-records" } });
+  await seeded.scripted.correctOcrRecords(request, SEEDED_NOW, runId);
   expect(await request("/api/v1/commands", seeded.scripted.ocrApproval(runId))).toMatchObject({ state: "applied" });
   return seeded.scripted.drive(runId);
 }

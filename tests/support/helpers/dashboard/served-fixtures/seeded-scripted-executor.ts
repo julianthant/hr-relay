@@ -9,7 +9,7 @@ import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-p
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import type { TestClock } from "../../../../../src/rules/time/clock.js";
 import { appliedRunIds } from "../../../fixtures/operator-command-fixtures.js";
-import { scriptedWorkflow, WORK_STUDY_SCRIPT, type RecordedWrite, type ScriptWorld, type ScriptedWorkflow } from "./scripted-workflows.js";
+import { EMERGENCY_CONTACT_REVIEWED_ADDRESS, scriptedWorkflow, WORK_STUDY_SCRIPT, type RecordedWrite, type ScriptWorld, type ScriptedWorkflow } from "./scripted-workflows.js";
 import { scriptStorage, startRuntime, type ExecutorDeps, type Runtime, type ScriptedOutcome } from "./scripted-runtime.js";
 import { workbookReferences, type ScriptedReference } from "./scripted-references.js";
 
@@ -30,6 +30,8 @@ interface ScriptedRun {
   finish(): Promise<ScriptedOutcome>;
 }
 
+type SeededRequest = (path: string, body?: unknown) => Promise<unknown>;
+
 export interface ScriptedExecutor {
 
   drive(runId: string): Promise<ScriptedRun>;
@@ -45,6 +47,8 @@ export interface ScriptedExecutor {
   submission(script: ScriptedWorkflow, subject: string): Promise<Record<string, unknown>>;
 
   ocrApproval(rootRunId: string): Record<string, unknown>;
+
+  correctOcrRecords(request: SeededRequest, now: string, rootRunId: string): Promise<void>;
 
   approveOcrReviews(request: SeededRequest, now: string, rootRunId: string): Promise<void>;
 
@@ -151,7 +155,30 @@ async function observeRun(current: Driven, execute: Runtime["execute"], clock: T
   };
 }
 
-function ocrCommands({ database, clock }: ExecutorDeps) {
+async function correctOcrRecords({ database }: ExecutorDeps, request: SeededRequest, now: string, rootRunId: string): Promise<void> {
+  const root = database.authority.runs.get(rootRunId);
+  if (root === undefined) throw new Error(`scripted run ${rootRunId} does not exist`);
+  const script = scriptedWorkflow(root.envelope.workflow);
+  const parked = database.authority.runs.listChildren(rootRunId).filter(child => child.envelope.workflow === "ocr" && child.lifecycle.state === "parked-gate");
+  if (parked.length === 0) throw new Error(`scripted run ${rootRunId} has no OCR review parked at its gate`);
+  for (const ocr of parked) {
+    const ocrRunId = ocr.envelope.runId;
+    for (const { recordId } of database.authority.ocrReviews.latest(ocrRunId)?.records ?? []) {
+      const review = database.authority.ocrReviews.latest(ocrRunId);
+      const record = review?.records.find(candidate => candidate.recordId === recordId);
+      if (review === undefined || record === undefined) throw new Error(`scripted OCR record ${recordId} is gone`);
+      const eid = script.assertedEid?.(Object.fromEntries(record.fields.answers.map(answer => [answer.path, answer.state === "read" ? answer.raw : undefined])));
+      if (eid === undefined) throw new Error(`the script asserts no employee ID for OCR record ${recordId}`);
+      const result = CommandResultSchema.parse(await request("/api/v1/commands", { ...operatorCommand(now), family: "ocr-review", type: "correct-ocr-record",
+        target: { runId: ocrRunId, expectedRevision: review.revision }, payload: { recordId, fields: record.fields, assertedEid: eid,
+          ...(script.module.descriptor.id === "emergency-contact" ? { contactAddress: EMERGENCY_CONTACT_REVIEWED_ADDRESS } : {}) } }));
+      if (result.state !== "applied") throw new Error(`the scripted OCR correction was ${result.state}: ${JSON.stringify(result)}`);
+    }
+  }
+}
+
+function ocrCommands(deps: ExecutorDeps) {
+  const { database, clock } = deps;
   const ocrApproval = (rootRunId: string, ocrRunId?: string): Record<string, unknown> => {
     const ocr = database.authority.runs.listChildren(rootRunId).find(child => child.envelope.workflow === "ocr" && (ocrRunId === undefined || child.envelope.runId === ocrRunId));
     const review = ocr === undefined ? undefined : database.authority.ocrReviews.latest(ocr.envelope.runId);
@@ -168,29 +195,15 @@ function ocrCommands({ database, clock }: ExecutorDeps) {
   };
 
   const approveOcrReviews = async (request: SeededRequest, now: string, rootRunId: string): Promise<void> => {
-    const root = database.authority.runs.get(rootRunId);
-    if (root === undefined) throw new Error(`scripted run ${rootRunId} does not exist`);
-    const script = scriptedWorkflow(root.envelope.workflow);
+    await correctOcrRecords(deps, request, now, rootRunId);
     const parked = database.authority.runs.listChildren(rootRunId).filter(child => child.envelope.workflow === "ocr" && child.lifecycle.state === "parked-gate");
-    if (parked.length === 0) throw new Error(`scripted run ${rootRunId} has no OCR review parked at its gate`);
     for (const ocr of parked) {
-      const ocrRunId = ocr.envelope.runId;
-      for (const { recordId } of database.authority.ocrReviews.latest(ocrRunId)?.records ?? []) {
-        const review = database.authority.ocrReviews.latest(ocrRunId);
-        const record = review?.records.find(candidate => candidate.recordId === recordId);
-        if (review === undefined || record === undefined) throw new Error(`scripted OCR record ${recordId} is gone`);
-        const eid = script.assertedEid?.(Object.fromEntries(record.fields.answers.map(answer => [answer.path, answer.state === "read" ? answer.raw : undefined])));
-        if (eid === undefined) throw new Error(`the script asserts no employee ID for OCR record ${recordId}`);
-        const result = CommandResultSchema.parse(await request("/api/v1/commands", { ...operatorCommand(now), family: "ocr-review", type: "correct-ocr-record",
-          target: { runId: ocrRunId, expectedRevision: review.revision }, payload: { recordId, fields: record.fields, assertedEid: eid } }));
-        if (result.state !== "applied") throw new Error(`the scripted OCR correction was ${result.state}: ${JSON.stringify(result)}`);
-      }
-      const result = CommandResultSchema.parse(await request("/api/v1/commands", ocrApproval(rootRunId, ocrRunId)));
+      const result = CommandResultSchema.parse(await request("/api/v1/commands", ocrApproval(rootRunId, ocr.envelope.runId)));
       if (result.state !== "applied") throw new Error(`the scripted OCR approval was ${result.state}: ${JSON.stringify(result)}`);
     }
   };
 
-  return { ocrApproval, approveOcrReviews };
+  return { ocrApproval, approveOcrReviews, correctOcrRecords: (request: SeededRequest, now: string, rootRunId: string) => correctOcrRecords(deps, request, now, rootRunId) };
 }
 
 export function createScriptedExecutor(deps: ExecutorDeps): ScriptedExecutor {
@@ -239,8 +252,6 @@ export function createScriptedExecutor(deps: ExecutorDeps): ScriptedExecutor {
     },
   };
 }
-
-type SeededRequest = (path: string, body?: unknown) => Promise<unknown>;
 
 export function seededRequestOver(baseUrl: string): SeededRequest {
   return async (path, body) => {
