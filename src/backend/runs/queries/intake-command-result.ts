@@ -24,8 +24,9 @@ function auditedVersion(audit: CommandAuditRecord, session: string, enqueue: boo
   const { result } = audit;
   const applied = result.state === "applied" || result.state === "already-applied";
   const changes = audit.versionChanges.filter(change => change.target.family === "intake");
-  const otherEffects = audit.versionChanges.length !== changes.length || audit.affectedDependencyIds.length !== 0;
-  if (audit.writeResolution !== undefined || audit.parkedWriteCheck !== undefined || otherEffects && (!applied || !enqueue)
+  const otherVersionChanges = audit.versionChanges.length !== changes.length;
+  if (audit.affectedDependencyIds.length !== 0 || audit.writeResolution !== undefined || audit.parkedWriteCheck !== undefined
+    || otherVersionChanges && (!applied || !enqueue)
     || changes.length > 1) {
     throw new Error("intake-command-result-version-mismatch");
   }

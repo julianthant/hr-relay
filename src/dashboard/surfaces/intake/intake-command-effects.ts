@@ -1,5 +1,5 @@
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../models/intake/wire.js";
-import { deriveMappingSnapshotHash } from "../../../models/intake/mapping.js";
+import { deriveMappingSnapshotHash, headerFingerprint as fingerprintColumns } from "../../../models/intake/mapping.js";
 import { resolveInspectSelection } from "../../../models/intake/parse.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { CommandRequest, CommandResult } from "../../../rules/commands/commands.js";
@@ -9,8 +9,7 @@ import { serverLocalDay } from "../shell/date-navigation-model.js";
 import type { IntakeReceipt } from "./intake-command-receipt.js";
 
 type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
-type Request<Type extends IntakeRequest["type"]> = Extract<IntakeRequest, { type: Type }>;
-type Payload<Type extends IntakeRequest["type"]> = Request<Type> extends { payload: infer Fields } ? Fields : never;
+type Payload<Type extends IntakeRequest["type"]> = Extract<IntakeRequest, { type: Type }> extends { payload: infer Fields } ? Fields : never;
 type Applied = Extract<CommandResult, { state: "applied" | "already-applied" }>;
 type Manifest = NonNullable<IntakeSessionWire["manifest"]>;
 type EffectInput = Readonly<{ request: IntakeRequest; before: IntakeSessionWire; next: IntakeSessionWire; reply: Applied; zone: string; changed: boolean }>;
@@ -79,7 +78,7 @@ function replacesOne<Row>(before: readonly Row[], next: readonly Row[], slot: (r
 function mappingEffect(payload: Payload<"confirm-intake-mapping">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
   const { targetFieldId, sourceColumnId, headerFingerprint } = payload;
   const canonicalFieldId = before.targets.find(target => target.targetFieldId === targetFieldId)?.canonicalFieldId;
-  return next.headerFingerprint === headerFingerprint
+  return next.headerFingerprint === headerFingerprint && next.columns.some(column => column.sourceColumnId === sourceColumnId)
     && replacesOne(before.bindings, next.bindings, row => row.targetFieldId === targetFieldId,
       row => row.sourceColumnId === sourceColumnId && row.canonicalFieldId === canonicalFieldId)
     && keeps(before, next, "corrections", "exclusions");
@@ -87,13 +86,15 @@ function mappingEffect(payload: Payload<"confirm-intake-mapping">, before: Intak
 
 function correctionEffect(payload: Payload<"correct-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
   const { sourceRow, field, correctedValue } = payload;
-  return replacesOne(before.corrections, next.corrections, row => row.sourceRow === sourceRow && row.field === field,
-    row => row.correctedValue === correctedValue)
+  return sourceRow <= next.rowCount && next.targets.some(target => target.targetFieldId === field)
+    && next.bindings.some(binding => binding.targetFieldId === field)
+    && replacesOne(before.corrections, next.corrections,
+      row => row.sourceRow === sourceRow && row.field === field, row => row.correctedValue === correctedValue)
     && keeps(before, next, "bindings", "exclusions");
 }
 
 function exclusionEffect({ sourceRow, reason }: Payload<"exclude-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
-  return replacesOne(before.exclusions, next.exclusions, row => row.sourceRow === sourceRow, row => row.reason === reason)
+  return sourceRow <= next.rowCount && replacesOne(before.exclusions, next.exclusions, row => row.sourceRow === sourceRow, row => row.reason === reason)
     && keeps(before, next, "bindings", "corrections");
 }
 
@@ -137,9 +138,10 @@ async function enqueueEffect(client: DashboardClient, { request, before, next, r
 
 async function typedEffect(client: DashboardClient, input: EffectInput, atReceiptRevision = false): Promise<boolean> {
   const { request, before, next, changed } = input;
+  if (request.type === "inspect-intake") return inspectEffect(request.payload, before, next, atReceiptRevision && changed);
+  if (next.headerRowIndex === null || next.headerFingerprint !== fingerprintColumns(next.columns) || !next.sheets.includes(next.sheet)) return false;
   const rowHolds = () => changed ? reviewCleared(next) : keeps(before, next, "state", "validation");
   switch (request.type) {
-    case "inspect-intake": return inspectEffect(request.payload, before, next, atReceiptRevision && changed);
     case "confirm-intake-mapping": return mappingEffect(request.payload, before, next) && rowHolds();
     case "correct-intake-row": return correctionEffect(request.payload, before, next) && rowHolds();
     case "exclude-intake-row": return exclusionEffect(request.payload, before, next) && rowHolds();
@@ -163,7 +165,6 @@ async function commandEffect(client: DashboardClient, input: EffectInput, receip
     && (request.type === "inspect-intake" || layoutKept(before, next) && keeps(before, next, "headerFingerprint", "comparisonManifestId"))
     && (request.type === "enqueue-intake-manifest" || reply.affectedTargets.length === 1);
 }
-
 function earlierReceiptVersionHolds({ appliedVersion, noOpVersion }: IntakeReceipt, { request, next, changed }: EffectInput): boolean {
   const submittedVersion: number = request.target.expectedVersion;
   const settledVersion = appliedVersion ?? noOpVersion;

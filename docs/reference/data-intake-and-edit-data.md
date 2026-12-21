@@ -348,9 +348,14 @@ revision plus one. Enqueue also requires exact manifest and Queue readback. Each
 and each valid manifest item must appear exactly once among that manifest's Queue rows.
 
 When a receipt names the served revision, the served session must satisfy the command's typed
-postcondition. For example, a correction must show the requested value for the specified row and
-field, and validation must show a validated session with `readAt`, `validatedAt`, and `updatedAt`
-in agreement. A save was evaluated at `appliedVersion - 1`. A recorded no-op was evaluated at
+postcondition. Mapping, correction, exclusion, validation, and enqueue require a settled served
+layout with a selected header row, a sheet in the served sheet list, and a header fingerprint that
+matches the served columns. A mapping must name a column in that layout. A correction or exclusion
+must name a row within the layout's row count, and a correction must show the requested value for
+that row and a declared, bound field. Validation must show a validated session with `readAt`,
+`validatedAt`, and `updatedAt` in agreement.
+
+A save was evaluated at `appliedVersion - 1`. A recorded no-op was evaluated at
 `noOpVersion`. When that evaluation revision equals the submitted revision, the submitted view
 must support the recorded change or no-op. If an eligible preparation receipt proves a save or
 accepted no-op at an earlier revision, Check adopts the latest session with later edits and current
@@ -375,7 +380,7 @@ produces `noOpVersion` and `appliedVersion: null`. An admitted audit with no ver
 `appliedVersion: null` with `noOpVersion` omitted. The query reads the audit inside the authority
 snapshot. For a successful enqueue receipt, the audited run version changes must name exactly
 the same unique run IDs as the result's affected targets, in any order. The query rejects
-substituted, missing, or duplicate run targets.
+substituted, missing, or duplicate run targets and any recorded dependency effects.
 
 Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
 

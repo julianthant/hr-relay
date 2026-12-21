@@ -7,6 +7,7 @@ import { createDashboardClient } from "../../../../src/dashboard/client/index.js
 import { verifyIntakeCommand } from "../../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import type { IntakeCommand, IntakeRequest, useIntakeCommands } from "../../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import { IntakeCommandResultWireSchema } from "../../../../src/models/dashboard/workbooks.js";
+import { headerFingerprint } from "../../../../src/models/intake/mapping.js";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import { CommandResultSchema, IntakeCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { createIntakeAuthority } from "../../../support/fixtures/dashboard/fixture-intake-authority.js";
@@ -202,8 +203,10 @@ it.each(proofModes)("checks a lost identical correction from a stale view with %
 });
 
 const advanceModes = ["lost", "delayed", "later edit", "ahead", "at submitted", "missing", "saved and no-op", "fractional", "contradicted current save"] as const;
+const invalidCorrectionLayouts = ["missing correction binding", "out-of-range correction row", "unsettled correction layout", "wrong header fingerprint"] as const;
+type AdvanceMode = (typeof advanceModes)[number] | (typeof invalidCorrectionLayouts)[number];
 
-function advancedReceipt(mode: (typeof advanceModes)[number], receipt: Receipt) {
+function advancedReceipt(mode: AdvanceMode, receipt: Receipt) {
   switch (mode) {
     case "ahead": return { ...receipt, appliedVersion: 5 };
     case "at submitted": return { ...receipt, appliedVersion: 2 };
@@ -222,7 +225,18 @@ function assertAdvancedReceiptOutcome(confirmed: boolean, latest: IntakeSessionW
   }
 }
 
-it.each(advanceModes)("settles a v2 correction applied at v4 after a second view saves v3: %s", async mode => {
+function contradictedCorrection(mode: AdvanceMode, saved: IntakeSessionWire): IntakeSessionWire {
+  switch (mode) {
+    case "contradicted current save": return { ...saved, corrections: [] };
+    case "missing correction binding": return { ...saved, bindings: saved.bindings.filter(binding => binding.targetFieldId !== correction.payload.field) };
+    case "out-of-range correction row": return { ...saved, rowCount: correction.payload.sourceRow - 1 };
+    case "unsettled correction layout": return { ...saved, headerRowIndex: null };
+    case "wrong header fingerprint": return IntakeSessionWireSchema.parse({ ...saved, headerFingerprint: "0".repeat(64) });
+    default: return saved;
+  }
+}
+
+async function checkAdvancedCorrection(mode: AdvanceMode) {
   const authority = await createIntakeAuthority();
   authorities.push(authority);
   const firstView = await bind(authority, (await authority.upload()).session, "emplId", 0);
@@ -236,6 +250,7 @@ it.each(advanceModes)("settles a v2 correction applied at v4 after a second view
   const reads: string[] = [];
   const replyHeld = Promise.withResolvers<void>();
   const releaseReply = Promise.withResolvers<void>();
+  let servedOverride: IntakeSessionWire | undefined;
   const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {
     if (init?.method === "POST") {
       assert.ok(typeof init.body === "string");
@@ -251,11 +266,7 @@ it.each(advanceModes)("settles a v2 correction applied at v4 after a second view
       throw new Error("lost response");
     }
     reads.push(url);
-    if (!url.includes("/commands/") && mode === "contradicted current save") {
-      const current = await authority.intake.read(staleView.intakeSessionId);
-      return Response.json({ ...current, corrections: [] });
-    }
-    if (!url.includes("/commands/")) return authority.app.request(url);
+    if (!url.includes("/commands/")) return servedOverride === undefined ? authority.app.request(url) : Response.json(servedOverride);
     return Response.json(advancedReceipt(mode, await receiptAt(authority, url)));
   } });
   let model!: ReturnType<typeof useIntakeCommands>;
@@ -294,15 +305,43 @@ it.each(advanceModes)("settles a v2 correction applied at v4 after a second view
   const latest = mode === "later edit"
     ? await send(authority, saved, correction.type, { ...correction.payload, correctedValue: "10998801" }) : saved;
   assert.equal(latest.expectedVersion, mode === "later edit" ? 5 : 4);
+  const served = contradictedCorrection(mode, latest);
+  if (served !== latest) servedOverride = served;
   const generation = authority.database.getMeta().authorityGeneration;
   await act(async () => model.recovery?.retry());
   const confirmed = mode === "lost" || mode === "later edit";
   assertAdvancedReceiptOutcome(confirmed, latest, receipt);
-  if (mode === "contradicted current save") assertReceiptMismatch({ ...latest, corrections: [] }, receipt);
+  if (servedOverride !== undefined) assertReceiptMismatch(servedOverride, receipt);
   assert.deepEqual([model.recovery === null, model.busy, adopted], [confirmed, !confirmed, confirmed ? [latest] : []]);
   assert.deepEqual(reads, mode === "saved and no-op" || mode === "fractional" ? [receiptUrl] : [receiptUrl, sessionUrl]);
   assert.equal(sent.length, 1);
   assert.equal(authority.database.getMeta().authorityGeneration, generation);
+}
+
+it.each(advanceModes)("settles a v2 correction applied at v4 after a second view saves v3: %s", checkAdvancedCorrection);
+it.each(invalidCorrectionLayouts)("holds a v2 correction with an exact v4 receipt and %s", checkAdvancedCorrection);
+
+it.each(["absent mapping column", "out-of-range exclusion"] as const)("refuses a served-revision receipt with an %s", async mode => {
+  const before = FIXTURE_INTAKE_MAPPING;
+  const binding = before.bindings[0];
+  assert.ok(binding);
+  const columns = before.columns.filter(column => column.sourceColumnId !== binding.sourceColumnId);
+  const fingerprint = headerFingerprint(columns);
+  const command: IntakeCommand = mode === "absent mapping column"
+    ? { type: "confirm-intake-mapping", payload: { targetFieldId: binding.targetFieldId, sourceColumnId: binding.sourceColumnId,
+      headerFingerprint: fingerprint } }
+    : { type: "exclude-intake-row", payload: { sourceRow: before.rowCount + 1, reason: "Synthetic exclusion" } };
+  const next = IntakeSessionWireSchema.parse({
+    ...before, expectedVersion: before.expectedVersion + 2,
+    ...(command.type === "confirm-intake-mapping"
+      ? { columns, headerFingerprint: fingerprint }
+      : { exclusions: [{ ...command.payload, excludedAt: before.updatedAt }] }),
+  });
+  const request = intakeRequest(before, command);
+  const receipt = IntakeCommandResultWireSchema.parse({ state: "recorded", request, result: applied(request), appliedVersion: next.expectedVersion });
+  assert.ok(receipt.state === "recorded");
+  const result = await verifyIntakeCommand(clientFor(() => next), { before, zone: FIXTURE_ZONE, receipt }, request, receipt.result);
+  assert.deepEqual(result, { state: "mismatch", evidence: { session: next, reply: receipt.result } });
 });
 
 it("requires the next applied revision for explicit comparison and enqueue receipts", async () => {
