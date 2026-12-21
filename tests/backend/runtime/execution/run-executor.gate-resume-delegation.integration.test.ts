@@ -29,10 +29,12 @@ async function resumeWithJoinedSigner(lookup: I9SignerOutput, superseded: boolea
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
   const approval = f.approval();
   assert.equal(f.canonical.kernel.execute(approval).state, "applied");
-  const snapshot = ocrReviews.snapshot(approval.commandId); assert.ok(snapshot);
+  const snapshot = ocrReviews.snapshot(approval.commandId);
+  assert.ok(snapshot);
   const children = runs.listChildren(runId);
   const { childRuns } = f.canonical;
-  const resolveTarget = childRuns.resolveTarget?.bind(childRuns); assert.ok(resolveTarget);
+  const resolveTarget = childRuns.resolveTarget?.bind(childRuns);
+  assert.ok(resolveTarget);
   const target = resolveTarget("i9-lookup");
   assert.equal(child.run.envelope.contractFingerprint, target.contractFingerprint);
   const upgraded = { ...target, contractFingerprint: FingerprintSchema.parse("a".repeat(64)) };
@@ -55,7 +57,8 @@ it.each([
 ] as const satisfies readonly I9SignerOutput[])("refuses an approved OCR resume with a superseded $i9Status signer child", async lookup => {
   const { lifecycle, failures } = await resumeWithJoinedSigner(lookup, true);
   assert.ok(lifecycle.outcome === "failed" && lifecycle.failureId);
-  const failure = failures.get(lifecycle.failureId); assert.ok(failure);
+  const failure = failures.get(lifecycle.failureId);
+  assert.ok(failure);
   assert.equal(failure.code, "RUN_CONTINUATION_REFUSED");
   assert.match(failure.summary, /ocr-i9-lookup-signer-revision-changed/u);
 });

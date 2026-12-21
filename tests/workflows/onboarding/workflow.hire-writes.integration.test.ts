@@ -145,7 +145,10 @@ describe("public onboarding write execution", () => {
     const captures: string[] = [];
     const h = await world.executionFixture(false, {
       selectedRow: true, readSigner: input => {
-        const { page } = fakeI9Page({ rows: [i9SearchRow(input)], onAuditWait: () => { waiting.resolve(); return late.promise; } });
+        const { page } = fakeI9Page({ rows: [i9SearchRow(input)], onAuditWait: () => {
+          waiting.resolve();
+          return late.promise;
+        } });
         return createI9Driver(() => undefined, page).readSection2Signer(input).finally(() => finished.resolve());
       },
       screenshotCapture: { capture: async ({ trigger, screenshot }) => {
@@ -160,7 +163,8 @@ describe("public onboarding write execution", () => {
     const reading = h.rawExecution.step(root, abort.signal);
     try {
       assert.equal(await Promise.race([waiting.promise.then(() => "waiting"), reading.then(() => "settled")]), "waiting");
-      const parent = authority.runs.get(root.envelope.runId); assert.ok(parent);
+      const parent = authority.runs.get(root.envelope.runId);
+      assert.ok(parent);
       assert.equal(h.rawExecution.kernel.execute({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(),
         requestedBy: "local-operator", source: "run-detail", family: "run", type: "cancel",
         target: { runId: root.envelope.runId, expectedVersion: parent.version } }).state, "applied");
@@ -303,7 +307,6 @@ describe("public onboarding write execution", () => {
     assert.equal(h.repository.runOperations(root.envelope.runId).length, 1);
     assert.equal(h.repository.list().length, 1);
   });
-
   it("starts from the second worksheet's picked row, files one hire and fills every agreeing copy", async () => {
     const h = await world.executionFixture(false, { match: "unique", second: "worksheet", selectedRow: "archive", mode: "new-hire", newHireReceiptEid: EidSchema.parse("10800000") });
     const root = h.start();
@@ -324,7 +327,6 @@ describe("public onboarding write execution", () => {
     assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
     assert.equal(h.repository.runOperations(root.envelope.runId).length, 2);
   });
-
   it("fills the gate-chosen row and its agreeing copy, leaving the disagreeing row untouched", async () => {
     const h = await world.executionFixture(false, { match: "unique", second: "conflicting-worksheet", mode: "new-hire", newHireReceiptEid: EidSchema.parse("10800000") });
     assert.ok(h.secondId);
@@ -348,7 +350,6 @@ describe("public onboarding write execution", () => {
     assert.deepEqual(h.library.read(h.secondId).workbook.sheets[0].rows[1].cells.slice(3).map(cell => cell.value), [null, null]);
     assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
   });
-
   it("refuses the parked roster choice when the shared spreadsheet revision changes", async () => {
     const h = await world.executionFixture(false, { match: "unique", second: "conflicting-worksheet", mode: "new-hire", newHireReceiptEid: EidSchema.parse("10800000") });
     const root = h.start();
@@ -364,7 +365,6 @@ describe("public onboarding write execution", () => {
       [["Fixture Hire", null, null, null], ["Renamed Hire", null, null, null]]);
     assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 0);
   });
-
   it("reports the workbook row that conflicts and keeps the verified fill for the other copy", async () => {
     const h = await world.executionFixture(false, { match: "unique", second: "same", selectedRow: true });
     assert.ok(h.secondId);

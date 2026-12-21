@@ -8,9 +8,8 @@ import { I9LookupInputSchema, I9ReadSection2Signer, type I9SignerOutput } from "
 import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoint.js";
 import { ONBOARDING_WRITE_REVIEW_GATE } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
-import { taskImplFingerprint } from "../../../src/workflow-kit/fingerprints.js";
+import { taskImplFingerprint, workflowContractFingerprint } from "../../../src/workflow-kit/fingerprints.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
-import { definitionFingerprint, referenceBindings } from "../../../src/workflow-kit/workflow-graph-compiler.js";
 import { i9LookupWorkflow } from "../../../src/workflows/i9-lookup/workflow.js";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
 import { recordHistoricalRecover } from "../../support/helpers/backend/record-historical-recover.js";
@@ -22,10 +21,15 @@ afterEach(world.cleanup);
 
 function predecessorSignerIdentity() {
   const baseContract = { ...I9ReadSection2Signer, input: I9LookupInputSchema };
-  const { contracts, definition } = compileWorkflow(i9LookupWorkflow);
+  const { contracts, definition, descriptor } = compileWorkflow(i9LookupWorkflow);
   return {
-    contractFingerprint: definitionFingerprint(definition, referenceBindings(definition.steps, definition.referenceCheck),
-      contracts.map(contract => contract.id === baseContract.id ? baseContract : contract)),
+    contractFingerprint: workflowContractFingerprint({
+      ...definition,
+      result: definition.result.schema,
+      graph: descriptor.nodes,
+      referenceFields: definition.referenceCheck,
+      contracts: contracts.map(contract => contract.id === baseContract.id ? baseContract : contract),
+    }),
     implFingerprint: taskImplFingerprint(baseContract),
   };
 }
