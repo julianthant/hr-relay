@@ -421,7 +421,7 @@ the requested behavior. The linked pages own the contracts.
 | Failure | A task failure ends its run. Return an expected business outcome, such as no match, as data. A batch puts each person in a child joined with `all-settled`, so one failure keeps the other results. |
 | Lookup | Carry zero, one and several matches as separate states. Compare the person the page displays with the person requested. |
 | Stale facts | Relay checks the age of replayed facts that can reach a transaction. A report has no transaction, so show when each fact was read. [Freshness](../reference/workflow-model.md#55-freshness-and-provenance). |
-| Recovery | Retry, Resume and Rerun follow from `replay` and the delegation policy. An unproved write parks as UNKNOWN and leaves only through [parked-write resolution](../reference/write-safety.md#41-parked-write-resolution). |
+| Recovery | Retry, Resume and Rerun follow from `replay` and the delegation policy, subject to the graph's recovery eligibility. Decide how to recover a published partial report (§14). An unproved write parks as UNKNOWN and leaves only through [parked-write resolution](../reference/write-safety.md#41-parked-write-resolution). |
 | Preview | A transaction declares `stop-after-prepare`. A task that saves a workbook declares `dryRun: "stop-before-publish"`. A standalone graph with only reads offers no dry run. |
 | Approval | Add a gate when a person must choose or authorize. The gate shows the evidence it binds, and a later task checks the answer against that evidence. |
 | Write identity | One natural key per external effect, with a probe and an independent saved-effect verifier. Two different effects never share a key. [Write safety](../reference/write-safety.md#write-contracts). |
@@ -553,6 +553,14 @@ there is no record.
 **Approval and preview.** The keyed design needs no approval gate. A dry run reads UCPath, builds the
 rows and stops before saving the workbook. An ordinary run saves one new workbook to the library.
 
+**Recovery.** A published partial report needs a new parent run after you resolve the cause.
+Workbook publication excludes this graph from
+[delegated accounting refresh](../../src/workflow-kit/workflow-delegation.ts), so child Retry
+cannot repair the finished report. [Workbook publication](../../src/backend/workbooks/workflow-workbook-service.ts)
+refuses changed content under the same run ID with `WORKBOOK_VERSION_CONFLICT`. Reconcile the full
+roster, review the inputs and worksheet selections, and publish the new run's report as a new
+workbook. Retain the original partial report.
+
 **If the operator wants the roster updated.** That is a separate decision. It needs a writable mapped
 field, the keyed `patch-reference` operation and a rule for people with several jobs. Relay fills only
 empty cells and its own unchanged fills.
@@ -570,8 +578,12 @@ that capability exists.
 
 For optional dashboard reference comparisons, declare `workbookCheck: EMPLOYEE_REFERENCE_CHECK`
 on the parent, as Emergency Contact does. When the operator picks worksheets in Run, the planner
-captures their selected revisions in the parent's `input.workbookReferences`. Bind one scalar
-`emplId` and the date to each child. Declare this check on `job-status-person`, using
+captures their selected revisions in the parent's `input.workbookReferences`. Use a distinct
+worksheet for the optional comparison, or omit the pick. Both roles share the
+[Start planner's capture guard](../../src/backend/runs/start/plan-input.ts), keyed by workbook,
+revision and sheet. Selecting the same worksheet revision in both roles refuses Start with
+`WORKBOOK_INVALID`. Bind one scalar `emplId` and the date to each child.
+Declare this check on `job-status-person`, using
 `job-summary` as the ID of its Job Summary task.
 
 ```ts
@@ -604,7 +616,10 @@ This wiring and its acceptance remain part of the proposed design. The child has
 - the child's fold: one job, two jobs with different statuses, status not shown, and unknown historic status;
 - the parent's fold: a failed child, a missing roster row, several roster rows and a lost ID;
 - the workflow integration test: a stale worksheet selection refuses at Start, a dry run publishes
-  no workbook, and an ordinary run saves one workbook;
+  no workbook, an ordinary run saves one workbook, and the same worksheet revision in both roles
+  refuses Start while a distinct comparison worksheet is accepted;
+- recovery: publish a partial report, resolve the child failure's cause and start a new parent run
+  that publishes a new workbook while retaining the original partial report;
 - registration, source policy and Assistant facts for the parent, and no start surface for the child.
 
 For the proposed chat variant, also cover duplicate batches with IDs in a different order and
@@ -624,9 +639,19 @@ acceptable, or do you need every approved source page?" The
 takes the first page returned by `ocrRecordSourcePages`. If any earlier approved record in the same
 batch has the same Employee ID and first source page, it passes a null page to the later member.
 This suppresses duplicate filing delegates even when the records are adjacent or separated by
-other records. If first-page filing is acceptable, the following example describes the implementation, with live
-acceptance pending. If the operator requires all approved source pages, all-page filing is a missing
-capability.
+other records. If the operator requires all approved source pages, all-page filing is a missing
+capability. If first-page filing is acceptable, reuse the current filing mechanics, with live
+acceptance pending and the following privacy requirement.
+
+**Whole-page privacy.** [Page extraction](../../src/backend/systems/onbase/tasks/read-source-page.ts)
+copies the entire original page without redaction. Confirm that all content on each page to be
+filed belongs in the exact employee's file, including content outside the approved OCR fields
+and content from excluded records. The duplicate check uses Employee ID and first source page,
+so it does not detect a page shared by different employees. A correct employee lookup and matching
+PDF digest cannot establish that the whole page belongs in that file. The current workflow has no
+automatic whole-page privacy check. If a page contains another employee's records or its association
+is uncertain, choose `Do not file` for the batch. If you discover this after choosing File, withhold
+record release and use a run with `Do not file`.
 
 **Launch and approval.** Emergency Contact is `served` and has a Run upload surface. Its member,
 OCR and OnBase workflows run only by delegation. The Assistant checks the exact current attachment
@@ -644,13 +669,19 @@ Reuse the roster-choice gate and child reference checks. Keep the current regist
 proofs. Extend the affected scenarios with fictional PDFs and roster rows for first-page selection,
 duplicate filing suppression, a missing or changed roster, preview and each effect's recovery.
 
+Include a synthetic shared-page scenario. Page 1 contains records for fictional Employee A and
+Employee B. Both approved records would produce separate filing candidates because their IDs
+differ. Excluding B's record still leaves B's content on the page. In both cases, choose
+`Do not file` and verify that approved contact updates can proceed without any OnBase filing
+delegate. This scenario uses the existing skip option.
+
 | Action | Evidence required |
 | --- | --- |
 | Review PDF | Operator release of the exact source, included records and approved fields. The parent reads the immutable approved snapshot and delegates records in order. |
 | Identify and plan | Authenticate member lineage, match the displayed Employee ID and name, read the complete saved contact set and plan the ordered primary changes. Refuse unresolved or conflicting values. |
 | Prepare UCPath Save | Probe for the exact effect, stage and read back the approved plan against the original contact set. Dry run stops before Save. |
 | Confirm UCPath Save | The independent `ucpath/verify-emergency-contact-plan` read proves the exact effect in the complete persisted contact set, including primary flags and planned demotion. An exact already-present effect can settle through the probe. |
-| Prepare OnBase Import | When filing is selected and the member has a non-null source page, delegate the approved person's first source page after the contact transaction settles (preview in dry run). Probe for that page and verify the employee, document type, keywords and single-page upload queue. |
+| Prepare OnBase Import | Require confirmation of the whole page for the exact employee before authorizing filing. When filing is selected and the member has a non-null source page, delegate the approved person's first source page after the contact transaction settles (preview in dry run). Probe for that page and verify the employee, document type, keywords and single-page upload queue. |
 | Confirm OnBase Import | `onbase/verify-import` requires a complete fresh retrieval census, matching employee/document metadata and downloaded PDF digest. See [OnBase import](../reference/write-safety.md#onbase-emergency-contact-import). |
 
 The UCPath key binds the employee and contact effect. The OnBase key binds the employee,
