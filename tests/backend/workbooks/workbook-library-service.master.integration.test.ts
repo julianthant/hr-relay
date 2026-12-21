@@ -48,8 +48,10 @@ it('carries a historical keyed owner through legacy Sync before a captured patch
   const sheet = incoming.sheets[0];
   expect(sheet.rows[0].cells.map(cell => cell.value)).toEqual(['EID', 'Legal name', 'Notes']);
   expect(sheet.columnBindings?.map(binding => binding.sourceHeader)).toEqual(['EID', 'Legal name', 'Notes']);
-  sheet.rows[1].id = 'new-alice'; sheet.rows[2].id = 'new-bob';
-  sheet.rows[1].cells[2].value = 'remote-alice'; sheet.rows[2].cells[2].value = 'remote-bob';
+  sheet.rows[1].id = 'new-alice';
+  sheet.rows[2].id = 'new-bob';
+  sheet.rows[1].cells[2].value = 'remote-alice';
+  sheet.rows[2].cells[2].value = 'remote-bob';
   delete sheet.columnBindings;
   expect(f.repository.operation(f.id, { operationId: 'scoped-sync', source: { kind: 'sync', syncId: 'scoped-sync' }, at,
     change: { kind: 'sync', expectedVersion: before.version, workbook: incoming } })).toMatchObject({ state: 'applied' });
