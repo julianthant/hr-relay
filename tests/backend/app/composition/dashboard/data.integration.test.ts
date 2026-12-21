@@ -27,6 +27,38 @@ async function setup() {
   app.get("/api/v1/runs/:runId/:section", (c) => c.json({ generic: true }));
   return { h, run, data, deps, app, path: `/api/v1/runs/${run.envelope.runId}/rerun-values` };
 }
+
+const approvalCases = [
+  [
+    "a condition-skipped approval finishes its row",
+    {
+      taskSpans: [{ attempt: 1, spanPath: "approval#1", name: "approval", outcome: "skipped", notRunReason: "condition-false" }],
+      openGates: [],
+    },
+    { state: "completed", reason: "condition-skipped" },
+    "completed",
+  ],
+  [
+    "an approval left open shows its row Cancelled",
+    { taskSpans: [], openGates: [{ gate: "approval", openedAt: "2026-11-25T12:00:00.000Z" }] },
+    { state: "unfinished", reason: "incomplete-execution" },
+    "cancelled",
+  ],
+] as const;
+
+function readWithApprovalEvidence(
+  { deps, run }: Pick<Awaited<ReturnType<typeof setup>>, "deps" | "run">,
+  evidence: (typeof approvalCases)[number][1],
+) {
+  const gated = mappedReadDescriptor(undefined, { gate: true });
+  const read = composeRerunValuesQuery({
+    ...deps,
+    canonical: { ...deps.canonical, descriptors: { resolve: () => gated } },
+    projection: { runFold: () => ({ queued: { runId: run.envelope.runId }, attempt: run.envelope.attempt, ...evidence }) } as unknown as typeof deps.projection,
+  });
+  return read({ runId: run.envelope.runId, expectedVersion: run.version });
+}
+
 describe("Rerun values HTTP and composition", () => {
   it("uses the literal data route and preserves exact source coordinates across JSON", async () => {
     const { app, path, run, h } = await setup(); const generation = h.database.getMeta().authorityGeneration;
@@ -75,19 +107,25 @@ describe("Rerun values HTTP and composition", () => {
       { label: "requeues", valueRedacted: "not recorded" },
     ]);
   });
-  for (const [label, evidence, fact, badge] of [
-    ["a condition-skipped approval finishes its row", { taskSpans: [{ attempt: 1, spanPath: "approval#1", name: "approval", outcome: "skipped", notRunReason: "condition-false" }], openGates: [] }, { state: "completed", reason: "condition-skipped" }, "completed"],
-    ["an approval left open shows its row Cancelled", { taskSpans: [], openGates: [{ gate: "approval", openedAt: "2026-11-25T12:00:00.000Z" }] }, { state: "unfinished", reason: "incomplete-execution" }, "cancelled"],
-  ] as const) {
+  for (const [label, evidence, fact, badge] of approvalCases) {
     it(`served from the run fold, ${label}`, async () => {
-      const { deps, run } = await setup();
-      const gated = mappedReadDescriptor(undefined, { gate: true });
-      const read = composeRerunValuesQuery({ ...deps, canonical: { ...deps.canonical, descriptors: { resolve: () => gated } },
-        projection: { runFold: () => ({ queued: { runId: run.envelope.runId }, attempt: run.envelope.attempt, ...evidence }) } as unknown as typeof deps.projection });
-      const result = read({ runId: run.envelope.runId, expectedVersion: run.version }); assert.ok(result.state === "available");
+      const result = readWithApprovalEvidence(await setup(), evidence); assert.ok(result.state === "available");
       assert.deepEqual(result.snapshot.steps[0]?.nodes.find(({ nodeId }) => nodeId === "approval"), { nodeId: "approval", ...fact });
       const row = { key: "read", label: "Read", kind: "locked", note: undefined, includedByDefault: true, members: [{ step: "read" }] } as unknown as StepRow;
       assert.equal(sourceBadge(row, { ...result.snapshot, source: { ...result.snapshot.source, outcome: "cancelled" } }), badge);
     });
   }
+  it("retains the completed read when approval is skipped or left open", async () => {
+    const source = await setup();
+    for (const [label, evidence, fact] of approvalCases) {
+      const result = readWithApprovalEvidence(source, evidence);
+      assert.ok(result.state === "available", label);
+      const step = result.snapshot.steps.find(({ key }) => key === "read");
+      assert.ok(step, label);
+      assert.deepEqual(step.nodes.find(({ nodeId }) => nodeId === "read"),
+        { nodeId: "read", state: "completed", reason: "checkpoint" }, label);
+      assert.equal(step.state, fact.state, label);
+      assert.equal(step.nodes.find(({ nodeId }) => nodeId === "approval")?.reason, fact.reason, label);
+    }
+  });
 });

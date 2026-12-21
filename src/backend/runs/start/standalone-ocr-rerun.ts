@@ -69,6 +69,18 @@ function verifyPdf(repositories: AuthorityRepositories, { document }: CanonicalI
   verify(document);
 }
 
+export function standaloneOcrStartPdfRefusal(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor,
+  plan: StartPlanRecord, { actor, verify }: { actor: string; verify: VerifyOcrRerunPdf | undefined }): string | undefined {
+  if (descriptor.canonicalInput !== StandaloneOcrCanonicalInput || plan.rerun !== undefined || plan.planned.length === 0) return;
+  const refusal = "The uploaded PDF could not be verified. Select an available PDF and open Start again.";
+  if (actor !== LOCAL_OPERATOR_ACTOR_ID || actor !== plan.plannedBy) return refusal;
+  try {
+    for (const { input } of plan.planned) verifyPdf(repositories, StandaloneOcrCanonicalValue.parse(input.value), verify);
+  } catch {
+    return refusal;
+  }
+}
+
 function rosterMetadata(repositories: AuthorityRepositories, run: RunRecord, input: CanonicalInput) {
   const references = run.input.workbookReferences;
   if (input.rosterMode === "none") {

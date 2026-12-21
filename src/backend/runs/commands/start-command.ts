@@ -14,7 +14,7 @@ import { reviewedRunSettingsCurrent } from "../settings/run-settings.js";
 import { workflowPreflightScope } from "../start/preflight-scope.js";
 import { requiresOcrForStart, assertOcrStartReady } from "../start/ocr-readiness.js";
 import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
-import { isCompletedStandaloneOcr, standaloneOcrStartReadingRefusal, StandaloneOcrRerunRefusedError } from "../start/standalone-ocr-rerun.js";
+import { isCompletedStandaloneOcr, standaloneOcrStartPdfRefusal, standaloneOcrStartReadingRefusal, StandaloneOcrRerunRefusedError } from "../start/standalone-ocr-rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
@@ -249,6 +249,10 @@ export function executeStartRun(
   dependencies.preflight?.assertReady(workflowPreflightScope(descriptor, plan));
   assertOcrStartReady(repositories, descriptor, plan, dependencies.ocrProviderAvailable);
   verifyContinuation(dependencies, repositories, request, plan);
+  const pdfRefusal = standaloneOcrStartPdfRefusal(repositories, descriptor, plan, {
+    actor: request.requestedBy, verify: dependencies.verifyOcrRerunPdf,
+  });
+  if (pdfRefusal !== undefined) reject(request, "replan-required", pdfRefusal);
   const { affectedTargets, versionChanges } = consumePlan(repositories, request, now, plan);
   const fanOut = fanOutQueuedRuns(
     repositories,

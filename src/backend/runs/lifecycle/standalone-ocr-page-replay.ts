@@ -136,7 +136,7 @@ function publishedReading(repositories: AuthorityRepositories, child: RunRecord,
     || extract.claimGeneration > readingCheckpoint.claimGeneration
     || Date.parse(extractionPublication.step.finishedAt) > Date.parse(readingCheckpoint.writtenAt)) throw refuse();
   assertReadingBeforeFailure(repositories, child, readingPublication.step.finishedAt);
-  return { extract, "read-page-reading": readingCheckpoint };
+  return { extract, "read-page-reading": readingCheckpoint, reading };
 }
 
 function publishedPage(repositories: AuthorityRepositories, { child, terminal }: PageMember,
@@ -193,20 +193,33 @@ function latestDocumentPages(repositories: AuthorityRepositories, run: RunRecord
   for (let depth = 0; previous !== undefined && depth < 32; depth++) {
     const source = retrySource(repositories, previous);
     const pages = documentPages(repositories, source);
-    if (pages !== undefined) return pages.group.children;
+    if (pages !== undefined) return pages.group;
     previous = source.envelope.retryOf;
   }
   if (previous !== undefined) throw refuse();
-  return [];
 }
 
-function assertRetainedPageReplay(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
-  for (const { child } of latestDocumentPages(repositories, run)) {
-    if (descriptor === undefined || child.envelope.workflow !== descriptor.id || child.envelope.descriptorVersion !== descriptor.version
-      || child.envelope.contractFingerprint !== descriptor.contractFingerprint
-      || child.envelope.configFingerprint !== run.envelope.configFingerprint || child.envelope.dryRun !== run.envelope.dryRun) throw refuse();
-    retainedPageReading(repositories, run.envelope.runId, child);
+function assertPageReplayAuthority(child: RunRecord, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
+  if (descriptor === undefined || child.envelope.workflow !== descriptor.id || child.envelope.descriptorVersion !== descriptor.version
+    || child.envelope.contractFingerprint !== descriptor.contractFingerprint
+    || child.envelope.configFingerprint !== run.envelope.configFingerprint || child.envelope.dryRun !== run.envelope.dryRun) throw refuse();
+}
+
+function hasSettledRecordlessPages(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined) {
+  const pages = latestDocumentPages(repositories, run);
+  if (pages === undefined) return false;
+  let allPagesWithoutRecords = pages.children.length > 0 && pages.parent.envelope.parent?.runId === run.envelope.runId;
+  for (const { child, terminal } of pages.children) {
+    assertPageReplayAuthority(child, run, descriptor);
+    const replay = retainedPageReading(repositories, run.envelope.runId, child);
+    if (terminal?.state !== "satisfied" || terminal.kind !== "ordinary") {
+      allPagesWithoutRecords = false;
+      continue;
+    }
+    if (replay === undefined || !same(terminal.result.result.value, replay.reading)) throw refuse();
+    if (replay.reading.extraction.record !== null) allPagesWithoutRecords = false;
   }
+  return allPagesWithoutRecords;
 }
 
 function unwrittenFailureRecord(repositories: AuthorityRepositories, envelope: RunRecord["envelope"], failureId: string) {
@@ -255,10 +268,15 @@ export function standaloneOcrRetryRefusal(repositories: AuthorityRepositories, r
   }
   if (!retryRuntimeCurrent(repositories, envelope)) return { reason: "runtime-stale" };
   try {
-    if (lifecycle.state === "terminal" && lifecycle.outcome === "failed" && currentUnwrittenFailure(repositories, run) === undefined) {
+    const failed = lifecycle.state === "terminal" && lifecycle.outcome === "failed";
+    if (failed && currentUnwrittenFailure(repositories, run) === undefined) {
       return { reason: "policy-refused" };
     }
-    assertRetainedPageReplay(repositories, run, resolveDescriptor?.("ocr-page"));
+    const allPagesWithoutRecords = hasSettledRecordlessPages(repositories, run, resolveDescriptor?.("ocr-page"));
+    if (failed && allPagesWithoutRecords) {
+      return { reason: "illegal-transition", from: "terminal", to: "queued",
+        message: "Use Rerun to review and confirm a new reading. Every page settled without a reviewable record." };
+    }
   } catch (error) {
     if (error instanceof RunContinuationRefusedError || error instanceof OcrReviewRefusedError) return { reason: "policy-refused" };
     throw error;
