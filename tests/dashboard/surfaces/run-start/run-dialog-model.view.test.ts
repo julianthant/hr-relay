@@ -38,7 +38,7 @@ const display = {
   stepsView: { snapshot: null, rows: [], selectedStepKeys: [], manualRows: [], forcedByStep: new Map(),
     handOffByStep: new Map(), openRows: [], multiSubject: false, inputDriven: () => false, stepsFailure: null, copiedOmissions: {} },
   isRerun: false, workflows: [], steps: [], customizeSteps: false, defaultStepKeys: [],
-  priority: "bulk", typedOcr: false, browserMode: "headless", supportsDryRun: true, dryRunDescription: "", dryRun: true,
+  priority: "bulk", typedOcr: false, browserMode: "headless", launchModes: { state: "live" as const, supportsDryRun: true }, supportsDryRun: true, dryRunDescription: "", dryRun: true,
   launchFields: [], checks: { state: "ready", rows: [] }, typedDeclaration: undefined,
   sourceError: null, recoveryError: null, readback: false, error: null, sentOmittedSteps: [], planOmittedSteps: [],
   blockedReason: null, stepsBlockedReason: null, optionsBlockedReason: null,

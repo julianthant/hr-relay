@@ -6,7 +6,8 @@ import type { RerunLaunchSource } from "./run-launch-model.js";
 import { runStartDerived } from "./run-start-launch-view.js";
 import { useRunStartLifecycle } from "./run-start-lifecycle-model.js";
 import { pdfRunRequiresOcr } from "./run-start-pdfs.js";
-import { useRunStartInputPreview } from "./run-start-request-model.js";
+import { effectiveLaunchModes, useRunStartInputPreview } from "./run-start-request-model.js";
+import { retainedRerunDryRun } from "./run-start-rerun-model.js";
 import { rowOpenFold, type OpenStepRow, type StepRow } from "./run-steps-model.js";
 
 const offersOcrReadings = ({ form }: Pick<StepRow, "form">): boolean => form?.fields.some(field =>
@@ -46,8 +47,15 @@ function useEnterToSubmit(drawn: boolean, onLastStage: boolean, submitRef: Submi
   }, [drawn, submitRef]);
 }
 
-function useOneClickStart(allowed: boolean, oneClickReady: boolean, submitRef: SubmitRef, { send, view }: Lifecycle) {
+function useOneClickStart({ allowed, oneClickReady, modeKey }: { allowed: boolean; oneClickReady: boolean; modeKey: string }, submitRef: SubmitRef, { send, view }: Lifecycle) {
   const continuing = useRef(false);
+  const explicit = useRef(false);
+  const previousMode = useRef(modeKey);
+  if (previousMode.current !== modeKey) {
+    previousMode.current = modeKey;
+    continuing.current = false;
+    explicit.current = false;
+  }
   const waiting = view.unattended === "waiting";
   useEffect(() => {
     if (!allowed) continuing.current = false;
@@ -55,7 +63,7 @@ function useOneClickStart(allowed: boolean, oneClickReady: boolean, submitRef: S
     if (allowed) submitRef.current?.();
     send({ type: "attend" });
   }, [allowed, waiting, oneClickReady, send, submitRef]);
-  return continuing;
+  return { continuing, explicit };
 }
 
 function useFixedCheckFocus(checks: Checks, hidden: boolean, onFixCheck: ((section: string, target?: string) => void) | undefined) {
@@ -86,7 +94,7 @@ export type RunStartDialogProps = {
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
   actorId: string;
-  onApplied?: (workflowId: string, count?: number, runId?: string) => void;
+  onApplied?: (workflowId: string, count?: number, runId?: string, partitionDay?: string) => void;
   onCloseAutoFocus?: (event: Event) => void;
   rerun?: RunStartRerun | undefined;
 };
@@ -116,29 +124,39 @@ function refusedStart(refusable: boolean, { dialogView, primaryInput }: ReturnTy
   };
 }
 
+function launchPermission({ open, hidden }: ReturnType<typeof lifecycleOptionsOf>, checks: Checks, lifecycle: Lifecycle, derived: ReturnType<typeof runStartDerived>) {
+  const allowed = open && !hidden && checks.eligible;
+  const oneClickAllowed = allowed && (lifecycle.snapshot === null || lifecycle.launchModes.state === "live" && !derived.gates.gates.modeBlocked);
+  return { allowed, oneClickAllowed };
+}
+
 export function useRunStartDialog(props: RunStartDialogProps) {
   const { onFixCheck, rerun } = props;
   const options = lifecycleOptionsOf(props);
   const { open, hidden } = options;
   const submitRef = useRef<(() => void) | null>(null);
   const autoStart = useRef<(() => void) | null>(null);
-  const lifecycle = useRunStartLifecycle(options, autoStart);
+  const currentMode = useRef<{ modes: Lifecycle["launchModes"]; planId: string | undefined } | undefined>(undefined);
+  const rawLifecycle = useRunStartLifecycle(options, autoStart, currentMode);
+  const preview = useRunStartInputPreview(rawLifecycle, rerun?.source);
+  const lifecycle = { ...rawLifecycle, dryRun: retainedRerunDryRun(rawLifecycle.snapshot) ?? rawLifecycle.dryRun,
+    launchModes: effectiveLaunchModes(rawLifecycle.launchModes, { ...rawLifecycle, preview }) };
+  currentMode.current = { modes: lifecycle.launchModes, planId: lifecycle.plan?.startPlanId };
   const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
   const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
   const fixCheck = useFixedCheckFocus(checks, hidden, onFixCheck);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);
-  const preview = useRunStartInputPreview(lifecycle, rerun?.source);
   const { submissions } = preview;
   const openRows: readonly OpenStepRow[] = useMemo(() => openRowDrafts.map(({ row, form, draft }) => rowOpenFold(row, form, draft, { submissions })),
     [openRowDrafts, submissions]);
   const derived = runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef });
-  const allowed = open && !hidden && checks.eligible;
+  const { allowed, oneClickAllowed } = launchPermission(options, checks, rawLifecycle, derived);
   const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
   useKeepFocusInDialog(lifecycle.drawn);
-  const continuing = useOneClickStart(allowed, oneClickReady, submitRef, lifecycle);
-  const explicit = useRef(false);
+  const modeKey = JSON.stringify([rawLifecycle.launchModes, lifecycle.launchModes]);
+  const { continuing, explicit } = useOneClickStart({ allowed: oneClickAllowed, oneClickReady, modeKey }, submitRef, lifecycle);
   const submit = !derived.dialogView.primary.enabled ? null : () => {
     try {
       const event = derived.dialogView.primary.event(derived.primaryInput);
@@ -149,7 +167,8 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   };
   submitRef.current = submit;
   const refusable = canRefuseStart(options, explicit, checks, derived);
-  autoStart.current = allowed && continuing.current ? submit : refusedStart(refusable && submit !== null, derived, send);
+  const canContinue = allowed && continuing.current && !derived.gates.gates.modeBlocked;
+  autoStart.current = canContinue ? submit : refusedStart(refusable && submit !== null, derived, send);
   useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
-  return { lifecycle, checks, fixCheck, submit, ...derived };
+  return { lifecycle, declaredLaunchModes: rawLifecycle.launchModes, checks, fixCheck, submit, ...derived };
 }

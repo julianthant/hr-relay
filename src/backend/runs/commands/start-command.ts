@@ -17,7 +17,7 @@ import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
-import { lifecycleRefusal, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { lifecycleRefusal, requireRun, requireLaunchMode, resolveDescriptorOrReject } from "./run-command-context.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { selectedWorkbooks } from "./start-workbooks.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -131,6 +131,7 @@ function readStartPlan(
 ) {
   const { descriptor, plan } = requirePlan(dependencies, repositories, request);
   confirmPlan(request, plan, now);
+  requireLaunchMode(request, descriptor, plan.dryRun, plan.planned.map(entry => entry.input.value));
   if (!reviewedRunSettingsCurrent(repositories, plan)) {
     reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
   }

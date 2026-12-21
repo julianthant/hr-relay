@@ -101,6 +101,7 @@ export function createFixtureStartSetup(setup: Setup) {
       availability: { state: "available" },
       role: module.role,
       start: {
+        launchModes: { state: "live", supportsDryRun: module.descriptor.surfaces.inputRun?.supportsDryRun === true || module.descriptor.surfaces.uploadRun?.supportsDryRun === true },
         readiness: module.descriptor.requiredWorkbookFields.length === 0
           ? { scope: "workbook-sources", state: "ready" }
           : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",

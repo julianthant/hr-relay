@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { LaunchModes } from "../../../../src/models/dashboard/bootstrap.js";
 import assert from "node:assert/strict";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -166,12 +167,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     let session = FIXTURE_INTAKE_MAPPING;
     const sent: IntakeRequest[] = [];
     const client = clientFor(() => session, command => { sent.push(command); session = validated(); return applied(command); });
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
-      children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
-        workflowLabel: "Fixture workflow", actorId: "stale-prop-actor", supportsDryRun: true,
-        sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
-      }) }) }) })); });
+    await mountWorkspace(client, session.intakeSessionId, "stale-prop-actor");
     const validate = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Validate");
     assert.ok(validate);
     await act(async () => { validate.click(); });
@@ -191,12 +187,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
     const client = clientFor(() => session, async command => { await held; return applied(command); });
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
-      children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
-        workflowLabel: "Fixture workflow", actorId: ACTOR, supportsDryRun: true,
-        sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
-      }) }) }) })); });
+    const host = await mountWorkspace(client, session.intakeSessionId);
     const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Use it");
     assert.equal(suggested().length, 2);
     await act(async () => { suggested()[1].click(); });
@@ -475,13 +466,14 @@ describe("Intake keeps each typed reply distinct", () => {
   });
 });
 
-async function mountWorkspace(client: ReturnType<typeof createDashboardClient>): Promise<HTMLElement> {
+async function mountWorkspace(client: ReturnType<typeof createDashboardClient>,
+  sessionId = FIXTURE_INTAKE_MAPPING.intakeSessionId, workspaceActorId: string = ACTOR): Promise<HTMLElement> {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   const workspace = createElement(IntakeWorkspace, {
-    workflowLabel: "Fixture workflow", actorId: ACTOR, supportsDryRun: true,
-    sessionId: FIXTURE_INTAKE_MAPPING.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
+    workflowLabel: "Fixture workflow", actorId: workspaceActorId, launchModes: (): LaunchModes => ({ state: "live", supportsDryRun: true }),
+    sessionId, onClose: () => undefined, onEnqueued: () => undefined,
   });
   const bound = createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: workspace }) });
   await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: bound })); });

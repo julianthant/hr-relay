@@ -23,7 +23,7 @@ import type { ProtectedSecretSource } from "../../../../src/models/config/secret
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { ProtectedInputBinding } from "../../../../src/models/write-safety/protected-input.js";
 import { ActorIdSchema, FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
-import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
+import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
 import { singleAppliedRunId } from "../../fixtures/operator-command-fixtures.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
@@ -136,6 +136,19 @@ function childStep(deps: RunExecutorDependencies, { lifecycle, childRuns }: Retu
   };
 }
 
+function bindStartGraph(root: AnyWorkflowDescriptor, resolve: ChildOptions["resolve"]): void {
+  const descriptors = new Map([[root.id, root]]);
+  for (const descriptor of descriptors.values()) {
+    for (const node of descriptorRuntimeNodes(descriptor)) {
+      if (node.kind !== "child-run" || descriptors.has(node.target.id)) continue;
+      const child = resolve(node.target.id);
+      assert.ok(child && child.id === node.target.id, "canonical fixture delegation target unavailable");
+      descriptors.set(child.id, child);
+    }
+  }
+  bindWorkflowDelegationTargets([...descriptors.values()]);
+}
+
 function childPlans(database: AuthorityDatabase, clock: RunExecutorDependencies["clock"], kernel: ReturnType<typeof childServices>["kernel"], { resolve, options }: ChildOptions) {
   const plans: ReturnType<ReturnType<typeof createStartPlanService>["plan"]>[] = [];
   return {
@@ -143,6 +156,8 @@ function childPlans(database: AuthorityDatabase, clock: RunExecutorDependencies[
     start(descriptor: AnyWorkflowDescriptor, input: unknown, startOptions: Readonly<{ dryRun: boolean; protectedSubmissionBindings?: readonly ProtectedInputBinding[];
       workbookReferences?: readonly z.infer<typeof WorkbookActiveSelectionSchema>[]; selectedStepKeys?: readonly string[];
       stepOmissions?: readonly Readonly<{ workflow?: string; step: string; facts: Readonly<Record<string, unknown>> }>[]; rerunSource?: unknown; warningAcknowledgment?: string }>) {
+      assert.equal(resolve(descriptor.id), descriptor);
+      bindStartGraph(descriptor, resolve);
       const active = database.authority.runtimeConfig.get();
       assert.ok(active);
       const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors: { resolve },

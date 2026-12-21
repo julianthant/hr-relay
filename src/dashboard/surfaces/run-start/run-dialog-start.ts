@@ -1,7 +1,7 @@
 import type { DetachedRequest, Planned, RunDialogEvent, RunDialogState, RunDialogStep } from "./run-dialog-model.js";
 import { replayRefusal, startRefusal } from "./run-dialog-refusals.js";
 import { findOwner } from "./run-dialog-settle.js";
-import { IDLE, REFERENCES_UNAVAILABLE, catalogText, cleared, shownRepeatWarning, step, withWarning } from "./run-dialog-state.js";
+import { IDLE, REFERENCES_UNAVAILABLE, catalogText, cleared, sendingExists, shownRepeatWarning, step, withWarning } from "./run-dialog-state.js";
 
 type StartEvent = Extract<RunDialogEvent, { type: "start" }>;
 
@@ -56,12 +56,22 @@ export function replayTransition(state: RunDialogState, event: Extract<RunDialog
   [{ kind: "retain-and-submit", request, command, ...(plan === undefined ? {} : { plan }) }]);
 }
 
+export function checkStartTransition(state: RunDialogState, event: Extract<RunDialogEvent, { type: "check-start" }>, fingerprint: string): RunDialogStep {
+  if (state.recovery.state !== "retained" || !state.recovery.checkOnly || state.recovery.answer !== undefined) return { refused: "not-here" };
+  if (state.activity.kind !== "idle" || sendingExists(state)) return { refused: "busy" };
+  if (event.authority.state !== "ok") return { refused: "blocked" };
+  const request = state.nextRequest;
+  return step({ ...cleared(state, ["problem"]), nextRequest: request + 1, activity: { kind: "checking-start", request, for: fingerprint } },
+    [{ kind: "check-start", request, command: state.recovery.command }]);
+}
+
 export function retainedTransition(state: RunDialogState, event: Extract<RunDialogEvent, { type: "retained" }>): RunDialogStep {
   const owner = findOwner(state, event.request, ["submitting"]);
   if (owner === undefined || owner.kind !== "submitting") return { refused: "superseded" };
   const command = owner.command;
   const answer = state.recovery.state === "retained" && state.recovery.command.commandId === command.commandId ? state.recovery.answer : undefined;
-  return step({ ...state, prepared: command, recovery: { state: "retained", command, ...(answer === undefined ? {} : { answer }) } });
+  return step({ ...state, prepared: command, recovery: { state: "retained", command,
+    ...(event.checkOnly ? { checkOnly: true } : {}), ...(answer === undefined ? {} : { answer }) } });
 }
 
 export function bindingChanged(state: RunDialogState): RunDialogStep {

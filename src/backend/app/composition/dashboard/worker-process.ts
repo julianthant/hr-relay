@@ -14,7 +14,7 @@ import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/dea
 import { createWorkerPool, WorkerPoolError, type WorkerMemberView, type WorkerPool, type WorkerPoolMember } from "../../../runtime/workers/worker-pool.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { claimFailure, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch, type SignInHoldCancellationInput } from "./worker-process-capacity.js";
+import { claimFailure, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch, type ColdCapacityLifecycle } from "./worker-process-capacity.js";
 import { profileCleanup, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "./worker-spawner.js";
 
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
@@ -24,7 +24,7 @@ export interface WorkerPoolCompositionInput {
   readonly sessionGeneration: number;
   readonly profileRoot: string;
   readonly database: AuthorityDatabase;
-  readonly clock: Clock; readonly lifecycle: SignInHoldCancellationInput["lifecycle"];
+  readonly clock: Clock; readonly lifecycle: ColdCapacityLifecycle;
   readonly scheduler: MonotonicDeadlineScheduler;
   readonly maxWorkers: number;
   readonly ids: IdFactory;
@@ -225,7 +225,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     ...workerControls(input, state, opened, work.demand),
   };
   const demand = createWorkerDemand({ database: input.database, lifecycle: input.lifecycle, clock: input.clock, maxWorkers: input.maxWorkers, pool, waiting,
-    preflight: () => prepareWorkerLaunch(input.preflight, starts.signal, true), ensure: member => seam.ensure(member) });
+    signal: starts.signal, preflight: () => prepareWorkerLaunch(input.preflight, starts.signal, true), ensure: member => seam.ensure(member) });
   function serviceWaiting(): void {
     if (!lifecycle.respawnOpen || openWorkerSlots(input.maxWorkers, pool.snapshot()) <= 0) return;
     for (const workflowId of [...waiting]) {

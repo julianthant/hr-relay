@@ -3,6 +3,7 @@ import { useIntakeWiringAdapter } from "../../state/intake-wiring-adapter.js";
 
 import { CheckCircle2, GitCompare, X } from "lucide-react";
 import { useCallback, useState } from "react";
+import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import {
   Button,
   IconButton,
@@ -15,9 +16,10 @@ import {
   TakeoverFrame,
 } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
+import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
 import { intakeTab, type IntakeTab } from "./intake-model.js";
-import { rejectionReviewEligibility } from "./intake-review-model.js";
+import { intakeLaunchChoice, rejectionReviewEligibility } from "./intake-review-model.js";
 import { ManifestStageView } from "./manifest.js";
 import { MappingGrid } from "./mapping.js";
 import { IntakeCommandStatus, OutcomeBand } from "./outcome.js";
@@ -165,19 +167,20 @@ export function IntakeWorkspace(props: Parameters<typeof IntakeSessionWorkspace>
 
 function IntakeSessionWorkspace({
   workflowLabel,
-  supportsDryRun,
+  launchModes,
   sessionId,
   onClose,
   onEnqueued,
 }: {
   workflowLabel: string;
   actorId: string;
-  supportsDryRun: boolean;
+  launchModes: (workflowId: string) => LaunchModes | undefined;
   sessionId: string;
   onClose: () => void;
   onEnqueued: () => void;
 }) {
   const client = useDashboardClient();
+  const readOnlyReason = useDashboardReadOnlyReason();
   const [reviewedRejectionKey, setReviewedRejectionKey] = useState<string | undefined>(undefined);
   const applied = useCallback((command: { type: string }) => {
     if (command.type === "validate-intake") setTab("review");
@@ -188,7 +191,9 @@ function IntakeSessionWorkspace({
   const [confirmedReview, setConfirmedReview] = useState<string | undefined>(undefined);
   const [tab, setTab] = useState<IntakeTab | undefined>(undefined);
   const [dryRun, setDryRun] = useState(false);
+  const choice = intakeLaunchChoice(session === undefined ? undefined : launchModes(session.workflow), dryRun, readOnlyReason);
   const rejectionReview = session === undefined ? undefined : rejectionReviewEligibility(session, reviewedRejectionKey);
+  const confirmKey = session?.reviewBinding === undefined ? undefined : `${session.reviewBinding}:${String(dryRun)}:${JSON.stringify(choice.modes)}`;
   const review = { reviewed: rejectionReview?.kind === "required" && rejectionReview.reviewed, setKey: setReviewedRejectionKey };
 
   return (
@@ -212,15 +217,18 @@ function IntakeSessionWorkspace({
         <OutcomeBand
           session={session}
           busy={busy}
-          dryRun={{ supported: supportsDryRun, checked: dryRun, onChange: setDryRun }}
+          dryRun={{ ...choice, onChange: setDryRun }}
           confirmation={{
-            confirmed: session.reviewBinding !== undefined && confirmedReview === `${session.reviewBinding}:${String(dryRun)}`,
-            onConfirm: next => setConfirmedReview(next && session.reviewBinding !== undefined ? `${session.reviewBinding}:${String(dryRun)}` : undefined),
+            confirmed: confirmKey !== undefined && confirmedReview === confirmKey,
+            onConfirm: next => setConfirmedReview(next ? confirmKey : undefined),
           }}
           pending={pending}
           rejectionReview={rejectionReview}
           onValidate={() => issue(session, { type: "validate-intake" }, "validate")}
-          onRun={() => issue(session, { type: "enqueue-intake-manifest", payload: { dryRun, ...(session.reviewBinding === undefined ? {} : { reviewBinding: session.reviewBinding }) } }, "run")}
+          onRun={() => {
+            if (!choice.blocked) issue(session, { type: "enqueue-intake-manifest",
+              payload: { dryRun, ...(session.reviewBinding === undefined ? {} : { reviewBinding: session.reviewBinding }) } }, "run");
+          }}
         />
       )}
     </TakeoverFrame>

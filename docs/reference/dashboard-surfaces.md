@@ -329,8 +329,12 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
-When every check passes it announces All checks passed, and the visible row says Ready to start.
+When preflight passes and launch support or dashboard access blocks Start, Checks reports only
+that external preflight passed. The footer announces the block and the next step. A missing
+command binding also limits the Checks result to preflight and keeps the existing explicit
+binding refusal.
 Read-only sample readiness shows the served reason in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
+Start and Rerun use the current workflow bootstrap launch modes. Preview-only workflows show the served reason and one copy of the stop point. An explicit Dry run choice is required before a new launch, including a Rerun of a live source. Conditional live availability requires every effective submission in a nonempty batch to match the declared input mode. Changes to form values, workbook rows and Rerun replacements are checked against that mode. Interrupted Rerun retains its original mode and checks retained canonical input. Intake uses the loaded session’s workflow; where the validated row inputs are unavailable to the dashboard, conditional live launch stays blocked. The served reason and stop point accompany an explicit dry-run choice. Missing or unverified launch support disables both modes and shows a disabled Start run button. A changed launch contract invalidates the displayed plan. The sample restriction remains independent of launch support.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
 PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
@@ -343,6 +347,10 @@ worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)
 owns entry admission, partial refusals and independent run creation.
+
+If the reply to a dedicated live Rehire start is lost, **Check result** reads the original
+submission. Start stays locked while the check runs and whenever Relay cannot verify the result.
+A confirmed check opens the original run in Logs and clears the saved submission and launch draft.
 
 The Start run text editor links a refusal to the field and marks it invalid until the entry is
 corrected or removed. Employee ID and Kuali document number guidance comes from the declared

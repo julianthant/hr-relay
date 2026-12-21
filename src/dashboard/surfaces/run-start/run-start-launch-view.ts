@@ -55,12 +55,14 @@ export function runStartDerived({ lifecycle, checks, preview, openRows, typedOcr
   const planRequest = runStartPlanRequest({ ...lifecycle, preview, openRows, stepOmissions, priority });
   const readiness = runStartSpreadsheetReadiness(spreadsheets, draft.referenceSelections, lifecycle.isRerun, lifecycle.snapshot);
   const gates = runStartGates({ ...lifecycle, readiness, preview, openRows, stepOmissions, handOffReason: handOffReasonOf(lifecycle), checks });
+  const authority = lifecycle.authority();
   const dialogView = runDialogView(lifecycle.view, gates.gates, lifecycle.fingerprint, {
     ...lifecycle, ...gates, priority, typedOcr, browserMode: draft.browserMode, checks: checks.state,
-    input: { ...lifecycle, typedInputRef, preview },
+    readOnlyReason: checks.readOnlyReason, authorityReplaced: authority.state === "replaced",
+    input: { ...lifecycle, sending: lifecycle.sending || lifecycle.checkOnly, typedInputRef, preview },
     stepsView: { ...lifecycle, ...gates, openRows, manualRows: draft.manualRows, copiedOmissions: draft.copiedOmissions },
   });
-  const notice = launchNotice(lifecycle, gates, dialogView.planRefusal, readiness.spreadsheetsError) ?? (checks.readOnlyReason === undefined ? null : { sentence: checks.readOnlyReason });
-  const primaryInput: RunDialogPrimaryInput = { gates: gates.gates, authority: lifecycle.authority(), planRequest, prepare: target => lifecycle.launchService.prepareFinal(target) };
+  const notice = launchNotice(lifecycle, gates, dialogView.planRefusal, readiness.spreadsheetsError);
+  const primaryInput: RunDialogPrimaryInput = { gates: gates.gates, authority, planRequest, prepare: target => lifecycle.launchService.prepareFinal(target) };
   return { gates, dialogView, notice, primaryInput, spreadsheetsReading: readiness.spreadsheetsReading };
 }

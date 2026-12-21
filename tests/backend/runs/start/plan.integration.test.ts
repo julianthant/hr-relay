@@ -28,7 +28,7 @@ import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../../src/w
 import { PersonLookupCanonicalInput, PersonLookupInput } from "../../../../src/workflows/person-lookup/workflow.js";
 
 import { WRITE_FIXTURE_NODE_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { writeFixtureDescriptorWithoutDryRunArm } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { unverifiedWriteDescriptor, writeFixtureDescriptorWithoutDryRunArm } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -370,6 +370,16 @@ afterEach(_afterEachFixture0);
     assert.equal(plan.planned.length, 1);
     assert.deepEqual(plan.refused.map(({ code }) => code), ["active-run-exists"]);
     assert.deepEqual(plan.refused[0].rawInput, { emplId: "10873698", includeCrmDates: true });
+  });
+
+  it("reports unavailable capability before unsupported preview in the entry planner", async () => {
+    const database = await openDatabase();
+    const descriptor = unverifiedWriteDescriptor();
+    const ids = sequentialIdFactory();
+    const message = "Relay cannot verify a supported launch mode for this workflow.";
+    assert.throws(() => planStart(plannerDeps(database, ids), baseRequest([{}], { descriptor, dryRun: true })), { message });
+    assert.deepEqual(ids.minted(), []);
+    assert.equal(dryRunRefusalMessage(descriptor), message);
   });
 
   it("refuses a dry run the GRAPH does not offer, and says which fact refused it", async () => {

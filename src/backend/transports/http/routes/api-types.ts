@@ -23,7 +23,8 @@ import type { StaticBundle } from "../static-bundle.js";
 import type { RequestIdentityCheckpoint } from "../request-identity.js";
 import type { OcrRouteDeps } from "./ocr.js";
 
-export interface DashboardAppDeps extends OcrRouteDeps, ChatGptAccountRouteDeps, WorkbooksRouteDeps, TrustRouteDeps, ShellRouteDeps, SettingsRouteDeps, StorageRouteDeps, ExplorerRouteDeps, IntakeRouteDeps, RunDetailRouteDeps, Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "resolveWriteCommand" | "refuseSampleCommand"> {
+export interface DashboardAppDeps extends OcrRouteDeps, ChatGptAccountRouteDeps, WorkbooksRouteDeps, TrustRouteDeps, ShellRouteDeps, SettingsRouteDeps, StorageRouteDeps, ExplorerRouteDeps,
+  IntakeRouteDeps, RunDetailRouteDeps, Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "startCommandResult" | "resolveWriteCommand" | "refuseSampleCommand"> {
   readonly debugReportRunReader?: Pick<RunRecordService, "read">;
   readonly notifications?: {
     withSnapshot?(actor: string, respond: PositionedRead<readonly NotificationWire[]>): Response;

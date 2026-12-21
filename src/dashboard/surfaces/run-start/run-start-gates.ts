@@ -1,3 +1,4 @@
+import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import type { UploadRunSurface } from "../../../models/workflow/ingress.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
@@ -29,6 +30,7 @@ type GateFacts = Readonly<{
   handOffReason: string | null;
   plan: StartPlanResponse | null;
   snapshot: RerunValuesSnapshot | null;
+  launchModes: LaunchModes;
   supportsDryRun: boolean;
   dryRun: boolean;
   checks: { state: RunChecksState; readOnlyReason?: string | undefined };
@@ -100,6 +102,10 @@ function rerunGatesOf({ snapshot, supportsDryRun, readiness }: GateFacts, inputR
   return { dryRunGone, rerunInputBlocked: dryRunGone || !interrupted && refused, referencesUnavailable: !interrupted && readiness.referencesUnavailable };
 }
 
+function launchModeBlocked({ launchModes, dryRun, supportsDryRun }: GateFacts): boolean {
+  return launchModes.state === "unverified" || launchModes.state === "preview-only" && !dryRun || dryRun && !supportsDryRun;
+}
+
 export function runStartGates(facts: GateFacts) {
   const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage } = facts;
   const blockedReason = inputBlockedReason(facts);
@@ -110,13 +116,15 @@ export function runStartGates(facts: GateFacts) {
   const { omissionMismatch, ...omitted } = omittedStepsOf(facts);
   const rerunInputGone = rerunInputGoneOf(facts, inputRefused);
   const { dryRunGone, ...rerunGates } = rerunGatesOf(facts, inputRefused || rerunInputGone);
+  const modeBlocked = launchModeBlocked(facts);
   const gates: LaunchGates = {
+    modeBlocked,
     next: adjacentRunStartStage(launchStages, currentStage, "next"), inputBlocked: blockedReason !== null || spreadsheets.checkPending,
     stepsBlocked: stepsBlockedReason !== null, optionsBlocked: pdfFields.optionsBlockedReason !== null,
     ...rerunGates,
     checksBlocked: checks.readOnlyReason === undefined ? runChecksBlocked(checks.state) : adjacentRunStartStage(launchStages, currentStage, "next") === null,
     path: launchStages.map(stage => stage.label),
-    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun ? { dryRun } : {}),
+    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(facts.launchModes.state !== "unverified" && supportsDryRun ? { dryRun: facts.launchModes.state === "preview-only" || dryRun } : {}),
   };
   return { gates, blockedReason, ...pdfFields, multiSubject: facts.preview.entries.length > 1, stepsFailure, stepsBlockedReason,
     ...omitted, rerunInputGone, dryRunGone };

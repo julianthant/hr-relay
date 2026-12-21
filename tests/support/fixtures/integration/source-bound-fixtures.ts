@@ -23,7 +23,7 @@ import { ActorIdSchema, WorkerIdSchema } from "../../../../src/rules/identity/id
 import type { StartPlanWire } from "../../../../src/models/dashboard/start-plan.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { AuthorityDatabase } from "../../helpers/synthetic-database-admission.js";
-import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
+import { createStartPlanService, type StartPlanServiceDeps } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../intake-kernel-seams.js";
 import { NOW } from "../phase1c-contract-fixtures.js";
@@ -37,6 +37,7 @@ import { WRITE_FIXTURE_EID } from "../write-sequencer-contracts.js";
 const retainedSourceBoundFixtureOwners = new Set<object>();
 
 type HarnessOptions = {
+  admitTestSubject?: StartPlanServiceDeps["admitTestSubject"];
   protectedSecrets?: ProtectedSecretSource;
   profileFixture?: () => Promise<BoundProfileStorageFixture>;
   childDescriptors?: readonly AnyWorkflowDescriptor[];
@@ -104,7 +105,8 @@ function openHarness({ descriptor, childDescriptors, profile, held, initializeRu
     ...(preflight === undefined ? {} : { preflight }),
     ...(commandNotices === undefined ? {} : { commandNotices }),
   });
-  const planner = createStartPlanService({ ...(preflight === undefined ? {} : { preflight }), authority: database, authorityRead: database, descriptors, clock,
+  const planner = createStartPlanService({ ...(options.admitTestSubject === undefined ? {} : { admitTestSubject: options.admitTestSubject }),
+    ...(preflight === undefined ? {} : { preflight }), authority: database, authorityRead: database, descriptors, clock,
     ...(protectedSecrets === undefined ? {} : { protectedSecrets }),
     ids: planIds, planTtlMs: 600_000, configFingerprint: activeConfig.configFingerprint, configSnapshotId: activeConfig.configSnapshotId, plannedBy: "local-operator" });
   return { descriptor, childDescriptors, profile, held, clock, database, descriptors, ids, planIds, lifecycleIds, slot, timeline, lifecycle, resolution, kernel, planner,

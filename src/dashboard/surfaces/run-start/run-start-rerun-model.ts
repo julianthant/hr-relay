@@ -7,6 +7,11 @@ import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values
 import type { RunStartWorkflow } from "./run-start.js";
 import type { RerunSource } from "../../../models/run/rerun.js";
 
+export function retainedRerunDryRun(snapshot: RerunValuesSnapshot | null): boolean | undefined {
+  if (snapshot?.retainedSteps !== undefined || snapshot?.source.dryRun === true) return snapshot.source.dryRun;
+  return undefined;
+}
+
 export function defaultRerunSteps(snapshot: RerunValuesSnapshot, workflow: RunStartWorkflow): string[] {
   if (snapshot.source.workflow !== workflow.workflowId) throw new Error(formatErrorCatalogFailure(
     createErrorCatalogFailure("BOUNDARY_VALIDATION_FAILED", { source: "http-response" })).text);

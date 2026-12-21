@@ -7,6 +7,8 @@ import { finishedEmergencyContactFilingClaim } from "../../storage/sqlite/emerge
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
 import type { RuntimeConfigClaimToken } from "../../../models/config/runtime-generation.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { launchRefusal } from "../start/launch-modes.js";
+import { hasHeldWriteRecheckEvidence } from "./held-write-recheck.js";
 export function runRuntimeMatches(repositories:Pick<AuthorityRepositories,"runtimeConfig"|"settingsCurrent">,token:RuntimeConfigClaimToken):boolean {
  return repositories.runtimeConfig.matchesClaim(token);
 }
@@ -30,6 +32,16 @@ function assertDispatchEdge(node: Extract<ReturnType<typeof descriptorRuntimeNod
     || node.join !== manifest.join || canonicalJsonStringify(node.policy) !== canonicalJsonStringify(manifest.policy)
     || deriveSchemaHash(node.target.input, "input") !== invocation.target.inputSchemaHash
     || deriveSchemaHash(node.target.result, "output") !== invocation.target.resultSchemaHash) throw new Error("delegation-dispatch-definition-mismatch");
+}
+
+export function claimCandidateEligible(repositories: AuthorityRepositories, candidate: RunRecord, homeWorkflow: string,
+  resolveDescriptor: ((workflow: string) => AnyWorkflowDescriptor | undefined) | undefined): boolean {
+  if (!delegatedCandidateEligible(repositories, candidate, homeWorkflow, resolveDescriptor)) return false;
+  if (candidate.cancelRequested === true) return true;
+  const { workflow, dryRun, parent } = candidate.envelope;
+  const descriptor = resolveDescriptor?.(workflow);
+  if (descriptor === undefined || launchRefusal(descriptor, dryRun, parent !== undefined, [candidate.input.parsed.value]) === undefined) return true;
+  return hasHeldWriteRecheckEvidence(repositories, candidate);
 }
 
 export function delegatedCandidateEligible(repositories: AuthorityRepositories, candidate: RunRecord, homeWorkflow: string,

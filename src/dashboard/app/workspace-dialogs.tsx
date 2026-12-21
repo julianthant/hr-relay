@@ -4,6 +4,7 @@ import { ConfirmCommandDialog } from "../surfaces/shared/actions/actions.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { routeForStartedRun } from "./navigation/date-state-model.js";
+import { routeForCrossDateSearchResult, routeWithoutTakeovers } from "./navigation/url-state.js";
 import type { Workspace } from "./workspace-model.js";
 import { renameRunDialog, runLaunchHost } from "./workspace-signals-model.js";
 
@@ -20,8 +21,13 @@ function LaunchDialog({ workspace }: { workspace: Workspace }) {
       catalog={catalog.workflowCatalog}
       panelWorkflowId={activeWorkflowId}
       actorId={boot.actor.id}
-      onApplied={workflowId => navigation.leaveSettings(() => {
-        if (workflow.activate(workflowId)) setRoute(routeForStartedRun(routeRef.current));
+      onApplied={(workflowId, _count, runId, partitionDay) => navigation.leaveSettings(() => {
+        if (runId !== undefined && partitionDay !== undefined) {
+          setRoute(current => {
+            const next = routeForCrossDateSearchResult(routeWithoutTakeovers(current), { runId, partitionDay });
+            return { ...next, section: "logs", view: { ...next.view, workflow: workflowId, queueMember: undefined } };
+          });
+        } else if (workflow.activate(workflowId)) setRoute(routeForStartedRun(routeRef.current));
       })}
       onOpenIntake={(workflowId, intake) => {
         if (workflow.activate(workflowId)) setRoute({ ...route, intake });

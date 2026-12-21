@@ -1,6 +1,7 @@
 import { defineWorkflow, REFERENCE_CHECK_STEP } from "../../workflow-kit/workflow-definition.js";
 import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../models/workflow/presentation.js";
+import { I9CreateRemoteRecord } from "../../models/systems/i9/create-remote-record.js";
 import { OnboardingInput, OnboardingCanonicalInput } from "../../models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_OUTPUT_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../models/workflows/onboarding/roster.js";
 import { onboardingCrmDataDefinition } from "./steps/crm-data/step.js";
@@ -24,6 +25,7 @@ export const onboardingWorkflow = defineWorkflow({
   } }),
   referenceKeys: input => [input.email],
   summary: "Review CRM hire data, independently confirmed UCPath identities and complete transaction findings. Create or reuse the I-9 record, verify the filed hire and fill result cells through the captured master reference.",
+  modeSkipsTransaction: Object.freeze({ mode: "rehire", nodeId: "i9-remote-create", commit: I9CreateRemoteRecord }),
   input: OnboardingInput, canonicalInput: OnboardingCanonicalInput, inputSubject: "email",
   surface: { shape: "single" }, surfaces: { inputRun: {
     placeholder: "Email from the saved roster row",

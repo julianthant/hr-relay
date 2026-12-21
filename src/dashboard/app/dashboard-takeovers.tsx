@@ -84,13 +84,13 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
 }
 
 function IntakeTakeover({ workspace, sessionId }: { workspace: Workspace; sessionId: string }) {
-  const { boot, route, setRoute, closeTakeoverTo, activeLabel, catalog, rows } = workspace;
-  const inputRun = catalog.startWorkflows.find(flow => flow.workflowId === rows.activeWorkflowId)?.inputRun;
+  const { boot, route, setRoute, closeTakeoverTo, activeLabel, catalog } = workspace;
+
   return <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
     <IntakeWorkspace
       workflowLabel={activeLabel}
       actorId={boot.actor.id}
-      supportsDryRun={inputRun?.state === "present" && inputRun.surface.supportsDryRun === true}
+      launchModes={workflowId => catalog.startWorkflows.find(flow => flow.workflowId === workflowId)?.launchModes}
       sessionId={sessionId}
       onClose={() => closeTakeoverTo(RUN_START_DOOR_ID, routeWithoutTakeovers(route))}
       onEnqueued={() => setRoute(routeWithoutTakeovers(route))}

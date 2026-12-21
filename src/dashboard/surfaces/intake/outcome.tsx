@@ -69,7 +69,7 @@ export function IntakeCommandStatus({ problem, pending, reloading, readFailed, c
   );
 }
 
-type DryRunControl = Readonly<{ supported: boolean; checked: boolean; onChange: (next: boolean) => void }>;
+type DryRunControl = Readonly<{ supported: boolean; checked: boolean; blocked?: boolean; reason?: string | undefined; stopPoint?: string | undefined; onChange: (next: boolean) => void }>;
 type Confirmation = Readonly<{ confirmed: boolean; onConfirm: (next: boolean) => void }>;
 
 function OutcomeSummary({ session, blockers, rejectedRows }: Readonly<{ session: IntakeSessionWire; blockers: readonly string[]; rejectedRows: number }>) {
@@ -143,15 +143,15 @@ function RunActions({ session, busy, pending, blocked, validationBlocked, dryRun
     >
       {validated ? "Re-validate" : "Validate"}
     </Button>
-    <ConfirmSwitch session={session} busy={busy} blocked={blocked} confirmation={confirmation} />
+    <ConfirmSwitch session={session} busy={busy} blocked={blocked || dryRun.blocked === true} confirmation={confirmation} />
     <Button
       variant="primary"
       icon={<Play aria-hidden className={dsIcon.md} />}
       loading={pending === "run"}
-      disabled={busy || !validated || !confirmation.confirmed || session.reviewBinding === undefined || blocked || closed}
+      disabled={busy || !validated || !confirmation.confirmed || session.reviewBinding === undefined || blocked || dryRun.blocked === true || closed}
       onClick={onRun}
     >
-      {validation.state === "validated" ? startRunsLabel(validation.validRows) : "Start runs"}
+      {dryRun.checked ? "Start dry runs" : validation.state === "validated" ? startRunsLabel(validation.validRows) : "Start runs"}
     </Button>
   </>;
 }
@@ -171,6 +171,7 @@ export function OutcomeBand({ session, busy, pending, rejectionReview, dryRun, c
       )}
     >
       <OutcomeSummary session={session} blockers={blockers} rejectedRows={rejectionReview.rejectedRows} />
+      {(dryRun.reason !== undefined || dryRun.stopPoint !== undefined) && <span role="status" className={dsText.body}>{dryRun.reason} {dryRun.stopPoint}</span>}
       <span className="flex-1" />
       <RunActions session={session} busy={busy} pending={pending} blocked={blockers.length > 0} validationBlocked={validationBlocked}
         dryRun={dryRun} confirmation={confirmation} onValidate={onValidate} onRun={onRun} />

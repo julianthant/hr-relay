@@ -8,6 +8,7 @@ import { OnboardingInput } from "../../../../../src/models/workflows/onboarding/
 import { deterministicPayPathOperations } from "../../../../../src/backend/systems/ucpath/driver/paypath-fake.js";
 import { ReadOnboardingDatesOutputSchema } from "../../../../../src/models/systems/crm/read-onboarding-dates.js";
 import { CrmDiscoveredRecordSchema } from "../../../../../src/models/systems/crm/search-onboarding-records.js";
+import { SearchPersonMatchOutputSchema } from "../../../../../src/models/systems/ucpath/search-person-match.js";
 import { UcpathPayPathReadSchema, type UcpathPayPathDriver } from "../../../../../src/models/ui/ucpath-paypath.js";
 import { CrmDocDownloadCanonicalInput } from "../../../../../src/models/workflows/crm-doc-download/input.js";
 import { PersonLookupInput } from "../../../../../src/models/workflows/person-lookup/input.js";
@@ -117,12 +118,18 @@ export const CRM_DOC_DOWNLOAD_SCRIPT: ScriptedWorkflow = {
 };
 
 export const ONBOARDING_EMAIL = "hire@example.test";
+export const ONBOARDING_EID = EidSchema.parse("10800000");
+export const ONBOARDING_HIRE_WRITE = "concurrent-hire-create";
+const ONBOARDING_PERSON = { emplId: ONBOARDING_EID, name: "Hire, Fixture" };
+const ONBOARDING_PERSON_MATCH = SearchPersonMatchOutputSchema.parse({
+  hits: [ONBOARDING_PERSON], confirmed: [ONBOARDING_PERSON], dropped: [],
+});
 
 export const ONBOARDING_SCRIPT: ScriptedWorkflow = {
   module: catalogModule("onboarding"),
   children: [childModule("i9-lookup")],
-  writeNode: "hire-create",
-  submission: email => ({ email, mode: "new-hire", configuredJobEndDate: "06/30/2027" }),
+  writeNode: ONBOARDING_HIRE_WRITE,
+  submission: email => ({ email, mode: "rehire", configuredJobEndDate: "06/30/2027" }),
   subjectOf: (input, workflowId) => workflowId === undefined || workflowId === "onboarding" ? OnboardingInput.parse(input).email : "",
   drivers(world) {
     const hires = new Map<string, ReturnType<typeof deterministicHireOperations>>();
@@ -142,7 +149,7 @@ export const ONBOARDING_SCRIPT: ScriptedWorkflow = {
         const base = createDeterministicUcpathPersonOrgDriver();
         const hire = keyed(hires, () => deterministicHireOperations({ now: now() }));
         return { ...base, ...hire, read: async (id: Parameters<typeof base.read>[0]) => id === UCPATH_HIRE_SUBJECT ? hire.readHireSubject() : base.read(id),
-          searchPersonMatch: async () => { await world.hold(); return { hits: [], confirmed: [], dropped: [] }; },
+          searchPersonMatch: async () => { await world.hold(); return ONBOARDING_PERSON_MATCH; },
           stageHire: async (...args: Parameters<typeof hire.stageHire>) => { await world.hold(); return hire.stageHire(...args); },
           submitHire: async (...args: Parameters<typeof hire.submitHire>) => {
             const run = world.run();

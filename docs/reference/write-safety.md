@@ -7,6 +7,8 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Protection | Enforcing module |
 | --- | --- |
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
+| Workflow launch availability | `src/backend/runs/start/launch-modes.ts` |
+| Original-hold restoration of queued write checks | `src/backend/runs/lifecycle/held-write-recheck.ts`, `src/backend/app/composition/dashboard/worker-process-capacity.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
@@ -109,7 +111,10 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
+Eight commit contracts in this table declare `launch: { state: "live" }`.
+`i9/create-remote-record` is [preview-only](#launch-availability).
+All proof, key and recovery requirements remain in force. These declarations live in
+`src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
@@ -163,7 +168,7 @@ handling, multi-row expansion, typing postbacks, or preservation of Address 3, C
 as Employee. The synthetic fixture proves adapter behavior, not live selector validity or these page
 behaviors.
 
-I-9 declarations live in `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
+The I-9 write-safety and launch declarations live in `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 Profile save and remote-record creation have separate intents and proofs. The profile key protects
 unresolved attempts across email corrections. Fresh reuse of either saved effect requires an
 independent Tracker probe that proves the current target and matches the retained proof. Remote mode
@@ -271,6 +276,59 @@ when probe, note drain or activity-end persistence also fails. It cannot become 
 
 `settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
 
+## Launch availability
+
+`launchModes` in `src/backend/runs/start/launch-modes.ts` visits every transaction in the
+workflow's runtime graph and its bound child workflows, including descendants. Registry assembly
+binds the exact compiled descriptors before launch checks, including when a composition supplies
+its own worker modules. Recompiling a definition copy creates a distinct descriptor whose
+delegations need their own binding. Selected steps and review outcomes cannot grant live access. A missing commit declaration, or a
+preview-only commit in a graph without dry-run support, yields `unverified` and blocks both modes.
+Otherwise a preview-only commit limits the graph to dry runs. Relay collects reasons and
+stop points in traversal order. A workflow may declare an input mode that always skips one
+exact transaction with `modeSkipsTransaction`. Only that root node and sealed commit qualify.
+Every input must match the declared mode. Other preview-only nodes still block live work.
+
+Onboarding permits live Rehire because hire review forbids a new-hire decision in that mode.
+New hire can reach remote I-9 creation, which Relay cannot verify. If review calls for a new
+I-9 profile, dry run stops before saving it and never clicks Create I-9. The existing-person
+path, including Rehire, skips I-9 creation and stops before UCPath Save and Submit. A later
+review choice cannot make live Start safe.
+Relay checks retained input again at confirmation, retry, recovery and worker Preflight.
+
+With all commits declared live, or no commits, the state is `live`. Graph dry-run support still governs the preview option.
+Standalone transaction-free workflows have no separate dry run. A delegated child whose
+only dry-run limitation is the absence of transaction nodes may inherit its parent's dry run.
+
+Launch availability is an additional admission policy. Installed environment Preflight,
+workbook readiness, approval, subject observation, fencing, read probes, receipts and recovery
+authority retain their own requirements. See [Task contract](task-contract.md#21-core-types)
+for the declaration and [Frontend and backend integration](frontend-backend-integration.md#launch-mode-wire)
+for its projection.
+
+`start-plan-service.ts` checks the requested mode during Preflight scope selection, test-subject
+admission and plan construction. The entry planner refuses unavailable capability before planning
+input. Only a live-capable workflow gets the unsupported dry-run explanation. Unverified
+workflows are refused before test-subject lookup or plan storage. Start confirmation rechecks the
+current descriptor and the reviewed plan's `dryRun` before enqueue.
+[Intake and Rerun](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out) use the same policy.
+There is no new stored mode field in plans or run envelopes. The requested `dryRun` remains
+authoritative, and launch metadata is outside the task and workflow contract fingerprint inputs.
+
+`run-admission.ts` checks the resolved descriptor and requested mode before allocating a run
+identity. Dashboard admission requires a resolved descriptor. A missing descriptor blocks creation.
+Delegated creation inherits the parent's mode and uses the same lifecycle admission.
+`run-recovery.ts` checks the retained mode before enqueueing a successor for Retry or Recover,
+including delegated successors. Existing command replay returns its recorded outcome.
+Same-attempt requeue retains the original mode and lifecycle recovery checks; it has no new
+launch check of its own. The runtime Preflight `runScope` checks the resolved run descriptor and
+envelope mode for top-level queued-run admission, worker claim and run session construction.
+Canonical worker claim selection skips ordinary queued runs whose resolved descriptor refuses their
+retained launch mode, including runs created before a hold. They stay visible in Queue and can be
+cancelled. Queued parked-write checks follow [original-hold restoration](#original-hold-restoration).
+Eligible runs keep their claim order and still pass final Preflight before claiming.
+A hold grants no authority to change an interrupted attempt's mode or resolve an uncertain write.
+
 ## Dry runs
 
 `executeDryRun` admits only `dryRun: "stop-after-prepare"`. It performs durable-key lookup, retired-key refusal, and the same policy-controlled probe admission as a real write.
@@ -364,6 +422,43 @@ A recheck optionally accepts `transactionId` only when the completion verifier i
 `requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence` in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck settlement also requires the current running worker claim. The original parked browser attempt remains immutable. The recheck request audit and settled intent authenticate confirmation history and canonical receipts through the recovery-probe proof source.
 
 A lost or crashed recheck claim returns claimed, validating, or running execution to `parked-write`; the intent remains parked and its request is cleared. A fresh operator command is required to check again.
+
+### Original-hold restoration
+
+`restoreHeldWriteRecheck` and `restoreColdPreflightRechecks` in `held-write-recheck.ts` return a
+queued `recheck-write`, `resolve-write-absent`, or `fail-read-back` to its original `parked-write`.
+Both require the same proved held-check evidence: a plain queued lifecycle with no pause or cancel
+request; exactly one parked intent for the run whose recheck binds that run, attempt, workflow, item
+and start node; no attempting intent for the item; the audited `write-recheck` continuation at the
+queued revision; the authenticated operator command, audit and immutable attempt; and the original
+native `write-parked` timeline event for that generation, whose time falls between the attempt and
+the request. Failed read-back may repeat that park event; any other check may not.
+
+| Site | Snapshot | Restores when | Leaves the check queued |
+| --- | --- | --- | --- |
+| Canonical claim | The selected queued row | `restoreHeldWriteRecheck`: the resolved descriptor refuses the retained launch mode and the held evidence is proved | A later queued revision, an unproved check, or a launch-available check, which is claimed instead |
+| Cold Preflight | Runnable queued runs for the home workflow taken before Preflight | `restoreColdPreflightRechecks` after `WorkerControlRefusal` whose cause is `PreflightAdmissionRefusal`, or after the launch timeout refusal on the second detector timeout, with starts still open and no member still polling | Aborted starts, a member that is not fully settled-exited, or a candidate whose current version no longer matches the snapshot |
+| Startup after Preflight | Runnable queued runs taken after Preflight succeeds, before spawn | The same restore after spawn rejects, or after every ensure settles with no starting or running member (`worker-start-failed`, setup-refused, or a sign-in hold in that catch) | A starting or running member, aborted starts, or a candidate whose current version no longer matches the snapshot |
+
+Claim restoration requires a launch hold. A launch-held queued check whose evidence is unproved
+raises `held-write-recheck-selection-unproved`. Ordinary launch-held queued runs without this
+evidence stay visible and cancellable. Cold Preflight and startup restoration do not require a
+launch hold. They skip a snapshot candidate that no longer proves as a held check, that fails
+descendant-home authentication, or whose join is not ready. They do not throw for those skips.
+Cold capacity retries Preflight once after a detector timeout; a second timeout names the check on
+the waiting run's Logs. [Capacity for a submitted start](execution-and-sessions.md#113-capacity-for-a-submitted-start)
+owns that retry. When every exited slot is a sign-in hold, Preflight is skipped and the startup
+catch restores the current runnable set.
+
+While the parked intent carries a queued request, the lifecycle service refuses Run next and
+run name changes before either can advance the audited revision. Queue actions omit both controls.
+A direct queued-to-`parked-write` transition is illegal. Restoration journals `held-write-recheck`
+and `parkRecheck` in one transaction. The original intent generation, attempt, code, message, park
+time and timeline evidence remain available for review. Restoration issues no claim, retry, write,
+fence, write attempt or receipt. It does not rewrite the original command audit, continuation
+journal, write-parked timeline events or attempt rows. Replaying the original resolution command is
+`already-applied` and starts no worker. A later independent operator command is required to check
+again. A later independent claim follows the usual queue order.
 
 `requireWriteResolutionBinding` checks the consumed semantic surface. Exact contract-closure identity is sufficient. When the closure changes, the module checks workflow identity, descriptor version, transaction node, canonical-input schema, re-derived permanent key, and retained binding identity. Missing evidence, schema failure, and key drift remain distinct refusal categories. There is no force or waiver arm. Settling an intent does not re-plan its run onto a changed descriptor.
 

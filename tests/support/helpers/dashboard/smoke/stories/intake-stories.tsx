@@ -19,7 +19,7 @@ type SessionState = IntakeSessionWire["state"];
 
 function IntakeScene({ client, sessionId }: { client: DashboardClient; sessionId: string }) {
   return <StoryFrame><DashboardClientProvider client={client}><SceneBinding>
-    <IntakeWorkspace workflowLabel="Person Lookup" actorId={RUN_DIALOG_ACTOR} supportsDryRun sessionId={sessionId} onClose={noop} onEnqueued={noop} />
+    <IntakeWorkspace workflowLabel="Person Lookup" actorId={RUN_DIALOG_ACTOR} launchModes={() => ({ state: "live", supportsDryRun: true })} sessionId={sessionId} onClose={noop} onEnqueued={noop} />
   </SceneBinding></DashboardClientProvider></StoryFrame>;
 }
 

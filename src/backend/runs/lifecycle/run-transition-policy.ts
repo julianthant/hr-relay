@@ -47,6 +47,10 @@ export function transitionRefusal(request: StateChange, run: RunRecord) {
     return refused({ reason: "illegal-transition", from: run.lifecycle.state,
       to: request.lifecycle.state, message: "write resolution requires its continuation node" });
   }
+  if (run.lifecycle.state === "queued" && request.lifecycle.state === "parked-write") {
+    return refused({ reason: "illegal-transition", from: run.lifecycle.state,
+      to: request.lifecycle.state, message: "only claim admission returns a held write check to its parked write" });
+  }
   if (!isWriteResolution && run.lifecycle.state === "parked-gate"
     && request.lifecycle.state === "queued"
     && (request.lifecycle.requeuedFrom !== undefined || request.lifecycle.notBefore !== undefined)) {

@@ -15,6 +15,7 @@ import { START_DOOR_ABSENCE } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import type { WorkflowBootstrapPrimitive } from "../shell/shell-model.js";
 import { RUN_START_DOOR_ID, restoreDashboardTakeoverFocus } from "../../app/dashboard-app-model.js";
+import { retainedRerunDryRun } from "./run-start-rerun-model.js";
 import type { RerunValuesRequestSchema } from "../../../models/dashboard/rerun-values.js";
 import type { z } from "zod";
 export type RerunLaunchSource = z.infer<typeof RerunValuesRequestSchema> & { readonly label?: string; readonly traceId?: string };
@@ -87,7 +88,7 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
 export function launchWorkflows(workflows: readonly WorkflowBootstrapPrimitive[]): readonly RunStartWorkflow[] {
   return workflows.map((entry) => ({ workflowId: String(entry.id), label: entry.label, categoryId: entry.categoryId,
     role: entry.role, icon: entry.icon, code: entry.code, ...(entry.start.summary === undefined ? {} : { summary: entry.start.summary }),
-    enqueue: entry.start.enqueue, version: entry.start.version, steps: entry.start.steps,
+    launchModes: entry.start.launchModes, enqueue: entry.start.enqueue, version: entry.start.version, steps: entry.start.steps,
     ...(entry.start.rows === undefined ? {} : { rows: entry.start.rows }),
     spreadsheetIntake: entry.start.spreadsheetIntake,
     ...(entry.start.uploadRun === undefined ? {} : { uploadRun: entry.start.uploadRun }),
@@ -143,7 +144,7 @@ export function prefillRerun(input: RerunValuesSnapshot, options: Readonly<{
   }
   checkPrefillSteps(snapshot, options.selectedStepKeys);
   return StartPlanRequestSchema.parse({ workflowId: snapshot.source.workflow, submissions: [submission],
-    dryRun: options.dryRun, browserMode: options.browserMode, captureBrowserScreenshots: options.captureBrowserScreenshots,
+    dryRun: retainedRerunDryRun(snapshot) ?? options.dryRun, browserMode: options.browserMode, captureBrowserScreenshots: options.captureBrowserScreenshots,
     selectedStepKeys: options.selectedStepKeys, rerunSource: { runId: snapshot.source.runId,
       expectedVersion: snapshot.source.version, intent: "rerun", selectedStepKeys: options.selectedStepKeys, copiedFrom },
     ...(Object.keys(omissionFacts).length === 0 ? {} : { stepOmissions: Object.entries(omissionFacts).map(([step, facts]) => ({ step, facts })) }) });

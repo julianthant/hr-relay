@@ -24,7 +24,7 @@ import type { QueueProjectionReadDeps } from "./projection-types.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "getFailure" | "getRunBatch" | "listGateResults" | "listWorkerSlots" | "recordMembers"
-  | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "writeInFlight">;
+  | "pendingParkedWriteRecheck" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "writeInFlight">;
 
 type QueueRowInput = Readonly<{
   run: RunRecord;
@@ -292,6 +292,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
     parkedWrite: run.lifecycle.state === "parked-write",
+    queuedParkedWriteRecheck: run.lifecycle.state === "queued" && deps.authority.pendingParkedWriteRecheck?.(run.envelope.runId) === true,
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
     isMember: run.envelope.shape === "operation-member",
     named: run.displayName !== undefined,

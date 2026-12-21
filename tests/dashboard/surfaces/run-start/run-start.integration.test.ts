@@ -174,6 +174,8 @@ describe("an explicit launch without a usable command binding", () => {
     await act(async () => gate.resolve());
     for (let wait = 0; wait < 300 && button("Start live run").disabled; wait += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
     assert.equal(alerted(), false);
+    assert.match(text(), /External preflight passed/u);
+    assert.doesNotMatch(text(), /Ready to start|All checks passed/u);
     assert.equal(h.finalCommands.length, 0);
     assert.equal(window.sessionStorage.length, 0);
     await press("Start live run");

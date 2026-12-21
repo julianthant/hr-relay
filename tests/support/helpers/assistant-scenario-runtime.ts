@@ -8,7 +8,8 @@ import { createAssistantPlugins } from "../../../src/backend/assistant/plugins/r
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { composeAssistant } from "../../../src/backend/app/composition/dashboard/assistant.js";
 import { AssistantCommandAttributionSchema, CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
-import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
+import { bindWorkflowDelegationTargets } from "../../../src/workflow-kit/workflow.js";
+import { DESCRIPTORS, READABLE_WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { assistantProposalDigest } from "../../../src/models/dashboard/assistant.js";
 import { projectWorkbookCompatibility, WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
 import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../../src/models/workflows/ocr/roster.js";
@@ -55,6 +56,14 @@ export async function scenarioStorage(scenario: AssistantScenario, profile: Awai
 type Storage = Awaited<ReturnType<typeof scenarioStorage>>;
 type Store = NonNullable<Storage["store"]>;
 type Provider = Awaited<ReturnType<typeof scenarioProvider>>;
+function scenarioPdfDescriptor() {
+  const descriptor = compileWorkflow({ ...emergencyContactWorkflow,
+    requiredWorkbookFields: [], workbookReference: undefined, workbookCheck: undefined }).descriptor;
+  const others = READABLE_WORKFLOW_MODULES.map(module => module.descriptor).filter(entry => entry.id !== descriptor.id);
+  bindWorkflowDelegationTargets([descriptor, ...others]);
+  return descriptor;
+}
+
 export async function scenarioState(scenario: AssistantScenario, world: ReturnType<typeof createSettingsAuthorityTestWorld>, store: Store, at: string) {
   const owner = () => ({ profileId: store.profileId(), epoch: store.epoch() });
   const proposals = typedProposalFixture(store, at), nativeProposals = store.proposals();
@@ -83,8 +92,7 @@ export async function scenarioState(scenario: AssistantScenario, world: ReturnTy
   const chainLookups: string[] = [];
   const pdfUploads: string[] = [];
   const hasPdfs = scenario.turns.some(turn => turn.pdfs !== undefined);
-  const pdfDescriptor = hasPdfs ? compileWorkflow({ ...emergencyContactWorkflow,
-    requiredWorkbookFields: [], workbookReference: undefined, workbookCheck: undefined }).descriptor : undefined;
+  const pdfDescriptor = hasPdfs ? scenarioPdfDescriptor() : undefined;
   const pdfPlan = z.object({ submissions: z.array(z.object({ document: z.object({ sha256: z.string() }) })) });
   const authority = { assistantProposals: proposalStore, assistantHistory: store.history,
     startPlans: { get: (id: string) => { const planned = proposals.ports.plannedInputs(id); return planned === undefined ? undefined : { plannedAt: planned.capturedAt, planned: planned.runs }; } },

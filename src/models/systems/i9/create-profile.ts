@@ -5,7 +5,7 @@ import { I9ProfileTargetSchema, I9ProfileProofSchema, I9_PROFILE_SUBJECT, I9_PRO
 
 const Output = z.strictObject({ receipt: I9ProfileProofSchema });
 export const I9CreateProfile = defineTaskContract({
-  id: taskId("i9/create-profile"), title: "Save I-9 profile", effect: "commit",
+  id: taskId("i9/create-profile"), title: "Save I-9 profile", effect: "commit", launch: { state: "live" },
   input: I9ProfileTargetSchema, output: Output, errorCodes: ["I9_WRITE_REFUSED"],
   subject: { kind: "person", expected: { fromInput: ContractFieldPathSchema.parse("expectedName"), identity: "name" },
     observe: I9_PROFILE_SUBJECT, match: "normalized-exact-name", requiredAt: "after-prepare-before-fence" },

@@ -1,7 +1,10 @@
 import { OcrCommandResultWireSchema } from "../../models/dashboard/run-detail.js";
+import { StartCommandResultWireSchema, startCommandFingerprint, type StartCommandResultWire } from "../../models/dashboard/start-command-result.js";
+import type { RunHistoryTarget } from "../../models/dashboard/run-history.js";
 import { WorkerCommandResultWireSchema, type WorkerCommandResultWire } from "../../models/dashboard/worker-command-result.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { OcrSourceUploadSchema } from "../../models/ocr/review.js";
+import type { StartCommandRequestSchema } from "../../rules/commands/commands.js";
 import { PositiveIntSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { DashboardClientError, schemaError } from "./errors.js";
 import type { ProfileSession } from "./profile-session.js";
@@ -17,6 +20,7 @@ export interface ResourceClient {
   ocrSourcePageUrl(runId: string, revision: number, sourcePage: number): string;
   ocrCommandResult(runId: string, commandId: string, signal?: AbortSignal): Promise<ReturnType<typeof OcrCommandResultWireSchema.parse>>;
   workerCommandResult(commandId: string, signal?: AbortSignal): Promise<WorkerCommandResultWire>;
+  startCommandResult(command: ReturnType<typeof StartCommandRequestSchema.parse>, dryRun: boolean, signal: AbortSignal, profile?: RunHistoryTarget): Promise<StartCommandResultWire>;
 }
 
 function resourcePath(origin: string, url: string): string {
@@ -61,6 +65,17 @@ export function createResourceClient(transport: DashboardTransport, session: Pro
       const path = `/api/v1/worker-commands/${encodeURIComponent(commandId)}`;
       const result = parseOrThrow(WorkerCommandResultWireSchema, `GET ${path}`, await transport.requestJson(path, signal === undefined ? undefined : { signal }));
       if (result.state === "recorded" && result.request.commandId !== commandId) throw schemaError(`GET ${path}`, "worker command result identity mismatch");
+      return result;
+    },
+    async startCommandResult(command, dryRun, signal, profile) {
+      const active = session.current();
+      if (profile?.profileId !== active?.profileId || profile?.epoch !== active?.epoch) throw schemaError("GET Start result", "result session mismatch");
+      const ownerCurrent = session.captureOwner();
+      const query = new URLSearchParams({ commandFingerprint: startCommandFingerprint(command), dryRun: String(dryRun) });
+      const path = `/api/v1/run-commands/${encodeURIComponent(command.commandId)}/start-result?${query}`;
+      const result = parseOrThrow(StartCommandResultWireSchema, "GET Start result", await transport.requestJson(path, { signal, cache: "no-store" }));
+      signal.throwIfAborted();
+      if (!ownerCurrent()) throw schemaError("GET Start result", "result session changed");
       return result;
     },
     uploadOcrSource: (request, signal) => uploadOcrSource(transport, request, signal),

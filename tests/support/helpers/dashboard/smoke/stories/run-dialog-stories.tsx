@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { DashboardClient } from "../../../../../../src/dashboard/client/index.js";
-import { CommandResultSchema } from "../../../../../../src/rules/commands/commands.js";
+import { CommandResultSchema, StartCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
 import { RunStartDialog } from "../../../../../../src/dashboard/surfaces/run-start/run-start.js";
@@ -20,6 +20,7 @@ import { RUN_DIALOG_CRM_SHAPE, RUN_DIALOG_REFERENCE_READS, runDialogReferenceRea
 import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../../fixtures/dashboard/fixture-chatgpt-account.js";
 import { compileWorkflow } from "../../../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../../../src/workflows/onboarding/workflow.js";
+import { retainLaunchFinal } from "../../../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { SceneBinding } from "./scene-binding.js";
 import { StoryFrame } from "./story-frame.js";
@@ -116,6 +117,9 @@ const RERUN_LOAD = {
 const ACTIVITY = {
   planning: stage("Start pressed, the plan being built", planning({ submitStartPlan: never }), "Start", { then: start }),
   "checking-warnings": stage("A rerun looking for repeat warnings", rerunClient({ previewRerunWarnings: never }), "Steps", { rerun: true, then: async page => { await press(page, "Next"); await press(page, "Start run"); } }),
+  "checking-start": stage("Checking a live Rehire start", () => runDialogClient({ ...onboardingReads, startCommandResult: never }), "Input",
+    { catalog: RUN_DIALOG_ONBOARDING_CATALOG, workflowId: "onboarding", before: retainRehire,
+      then: page => press(page, "Check result"), settled: 'text="Checking the original Rehire start…"' }),
   submitting: stage("The plan sent, waiting on the answer", planning({ executeCommand: never }), "Start", { then: start }),
   replanning: stage("An expired plan being built again", planning({ executeCommand: async () => CommandResultSchema.parse({ state: "rejected", commandId: "3a000000-0000-4000-8000-000000000003",
     code: "RUN_START_PLAN_EXPIRED", message: "The plan expired." }), submitStartPlan: never }), "Start", { then: start }),
@@ -136,6 +140,14 @@ const ANSWER = {
 } satisfies Record<string, Story>;
 
 const RETAINED_KEY = `hrauto:run-launch:v1:${RUN_DIALOG_ACTOR}`;
+function retainRehire(): void {
+  const plan = { ...runDialogPlan(), workflowId: onboarding.id, dryRun: false };
+  const command = StartCommandRequestSchema.parse({ commandId: "3a000000-0000-4000-8000-0000000000aa",
+    requestedAt: "2026-08-26T21:00:00.000Z", requestedBy: RUN_DIALOG_ACTOR, source: "run-start", family: "start", type: "start-run",
+    target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
+  window.sessionStorage.removeItem(RETAINED_KEY);
+  retainLaunchFinal(window.sessionStorage, command, plan, {});
+}
 const retainedCommand = () => JSON.stringify({ version: 1, command: { commandId: "3a000000-0000-4000-8000-0000000000aa", requestedAt: "2026-08-26T21:00:00.000Z", requestedBy: RUN_DIALOG_ACTOR,
   source: "dashboard", family: "start", type: "start-run", target: { workflowId: RUN_DIALOG_WORKFLOW, startPlanId: "5a000000-0000-4000-8000-000000000001", expectedVersion: 4 },
   payload: { descriptorFingerprint: "a".repeat(64), configFingerprint: "a".repeat(64), ingressSchemaHash: "a".repeat(64), canonicalInputSchemaHash: "a".repeat(64), inputFingerprint: "a".repeat(64) } } });

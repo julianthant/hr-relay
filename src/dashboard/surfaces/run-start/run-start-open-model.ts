@@ -1,10 +1,10 @@
 import { useRef, useState } from "react";
 import type { useRunDialogMachine } from "./run-dialog-machine.js";
-import type { LaunchRecovery } from "./run-dialog-model.js";
+import type { LaunchRecovery, RunDialogEffects } from "./run-dialog-model.js";
 import type { visibleRunDialog } from "./run-dialog-state.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
-import { readLaunchRecovery } from "./run-launch-recovery.js";
+import { readLaunchRecovery, readLaunchVerificationPlan, retainLaunchFinal } from "./run-launch-recovery.js";
 import { defaultWorkflowId, type RunStartLifecycleOptions, type useRunStartDraft } from "./run-start-lifecycle-draft.js";
 import { workflowById } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
@@ -17,10 +17,26 @@ function sameDefinition(left: RunStartWorkflow, right: RunStartWorkflow | undefi
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-function readRecoveryState(actorId: string): LaunchRecovery {
+function supportsDedicatedRehire(workflow: RunStartWorkflow | undefined): boolean {
+  return workflow?.launchModes?.state === "preview-only" && workflow.launchModes.liveInputMode === "rehire";
+}
+
+export function retainRunStart(form: Draft): RunDialogEffects["retain"] {
+  return (command, plan) => {
+    const dedicated = plan?.dryRun === false && supportsDedicatedRehire(workflowById(form.workflows, command.target.workflowId));
+    const session = form.commandBindingRef.current?.authority.profileTarget;
+    retainLaunchFinal(window.sessionStorage, command, plan, dedicated ? { ...(session === undefined ? {} : { session }) } : undefined);
+    return readLaunchVerificationPlan(window.sessionStorage, command.requestedBy);
+  };
+}
+
+function readRecoveryState(actorId: string, workflows: Draft["workflows"]): LaunchRecovery {
   try {
     const retained = readLaunchRecovery(window.sessionStorage, actorId);
-    return retained === null ? { state: "none" } : { state: "retained", command: retained };
+    if (retained === null) return { state: "none" };
+    const plan = readLaunchVerificationPlan(window.sessionStorage, actorId);
+    const checkOnly = plan?.rehire !== undefined || plan?.dryRun !== true && supportsDedicatedRehire(workflowById(workflows, retained.target.workflowId));
+    return { state: "retained", command: retained, ...(checkOnly ? { checkOnly: true } : {}) };
   } catch { return { state: "unreadable", message: "Relay cannot send the saved start again. Check the queue first." }; }
 }
 
@@ -68,11 +84,11 @@ export function openRunStartDialog(context: OpenContext): void {
   form.pdfInput.reset();
   form.setPickerQuery("");
   landOnWorkflow(context);
-  const recovery = readRecoveryState(actorId);
+  const recovery = readRecoveryState(actorId, form.workflows);
   resetOpenDraft(context);
   live.suppressStage = rerunSource === undefined;
   try { send({ type: "open", recovery, ...(rerunSource === undefined ? {} : { rerun: rerunSource,
-    unattended: rerunInOneClick && (previous?.source !== rerunSource || live.unattended === "waiting") }) }); }
+    unattended: rerunInOneClick && previous?.source !== rerunSource }) }); }
   finally { live.suppressStage = false; }
   live.openedFor = rerunSource === undefined ? undefined : { source: rerunSource, text: rerunInputText, service: form.launchService };
   live.restoredFor = undefined;

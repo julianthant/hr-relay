@@ -1,3 +1,4 @@
+import type { LaunchModes } from "../../../../src/models/dashboard/bootstrap.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -21,20 +22,18 @@ export async function unmountIntakeWorkspace() {
   root = undefined;
   document.body.replaceChildren();
 }
-export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, options: {
+type IntakeWorkspaceOptions = {
   post?: (request: unknown, count: number) => Promise<Response>;
   read?: (count: number, url: string) => Promise<Response>;
   nowIso?: string;
   unbound?: boolean;
-} = {}) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
+  launchModes?: (workflowId: string) => LaunchModes | undefined;
+};
+function recordIntakeFetch(wire: typeof FIXTURE_INTAKE_VALIDATED, options: IntakeWorkspaceOptions) {
   const calls: unknown[] = [];
   const bodies: string[] = [];
   const readUrls: string[] = [];
-  let enqueued = 0;
-  const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: (url, init) => {
+  const fetchImpl = (url: string, init?: RequestInit): Promise<Response> => {
     if (init?.method === "POST") {
       assert.ok(typeof init.body === "string");
       bodies.push(init.body);
@@ -44,12 +43,21 @@ export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, opti
     readUrls.push(url);
     if (options.read !== undefined) return options.read(readUrls.length, url);
     return Promise.resolve(new Response(JSON.stringify(wire), { status: 200, headers: { "content-type": "application/json" } }));
-  } });
+  };
+  return { calls, bodies, readUrls, fetchImpl };
+}
+export async function mountIntakeWorkspace(wire = FIXTURE_INTAKE_VALIDATED, options: IntakeWorkspaceOptions = {}) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  const { calls, bodies, readUrls, fetchImpl } = recordIntakeFetch(wire, options);
+  let enqueued = 0;
+  const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl });
   const render = (visible = true, requestKey = 0, binding?: { actorId: string; nowIso: string }) => {
     const workspace = visible ? createElement(IntakeWorkspace, {
       workflowLabel: "Synthetic intake",
       actorId: binding?.actorId ?? "local-operator",
-      supportsDryRun: true,
+      launchModes: options.launchModes ?? ((): LaunchModes => ({ state: "live", supportsDryRun: true })),
       sessionId: wire.intakeSessionId,
       onClose: () => {},
       onEnqueued: () => { enqueued++; },

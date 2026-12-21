@@ -70,13 +70,14 @@ export const RunRecordRefusalSchema = z.discriminatedUnion("reason", [
   z.strictObject({ reason: z.literal("illegal-transition"), from: RunStateSchema, to: RunStateSchema, message: z.string().min(1) }),
   z.strictObject({ reason: z.literal("worker-busy"), runId: RunIdSchema }),
   z.strictObject({ reason: z.literal("none-eligible"), notBefore: IsoInstantSchema.optional(), cancellationSettled: z.literal(true).optional() }),
+  z.strictObject({ reason: z.literal("policy-refused"), message: z.string().min(1).optional() }),
   z.strictObject({ reason: z.literal("tree-non-terminal"), runId: RunIdSchema }),
   z.strictObject({ reason: z.literal("schema-mismatch"), digest: FingerprintSchema }),
   z.strictObject({ reason: z.enum([
     "parent-missing", "retry-of-missing", "tombstoned", "runtime-stale", "cursor-stale",
     "owned-by-worker", "lost", "replay-divergent", "invalid-state",
     "source-deleted", "not-terminal", "already-archived", "workflow-unregistered",
-    "is-member", "use-archive-door", "retention-not-due", "policy-refused", "shared-checkpoint", "unresolved-write",
+    "is-member", "use-archive-door", "retention-not-due", "shared-checkpoint", "unresolved-write",
   ]) }),
 ]);
 export type RunRecordRefusal = z.infer<typeof RunRecordRefusalSchema>;

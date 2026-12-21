@@ -22,6 +22,8 @@ type SectionActions = {
   recheck: (() => void) | null;
   retrySource: (() => void) | null;
   replay: (() => void) | null;
+  checkStart?: (() => void) | null;
+  checkBlockedReason?: string | undefined;
 };
 type Fact = { key: string; value: string };
 
@@ -58,29 +60,39 @@ function stepLabelOf(steps: RunDialogView["steps"]) {
   };
 }
 
+function RecoveryNotice({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
+  const { readback, workflows, checkOnly, checkingStart, input: { busy, recovery } } = view;
+  if (recovery === null || readback || (busy && !checkingStart)) return null;
+  const action = checkOnly ? actions.checkStart : actions.replay;
+  const checkMessage = actions.checkBlockedReason ?? (checkingStart
+    ? "Checking the original Rehire start…" : "Check for the original Rehire run. Starting again is locked.");
+  return <Banner tone="warning" title="A previous submission needs readback">
+    <MetaLine items={[workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"]} />
+    {checkOnly
+      ? <p className="text-body" role="status">{checkMessage}</p>
+      : action === null && <p className="text-body">The saved submission cannot be sent with current launch access or support.</p>}
+    <Button disabled={busy || action == null} onClick={action ?? undefined}>{checkOnly ? "Check result" : "Replay exact submission"}</Button>
+  </Banner>;
+}
+
 function SourceNotices({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, stepsView: { snapshot }, sourceError, recoveryError, readback, error, workflows, input: { busy, recovery } } = view;
-  const { retrySource, replay } = actions;
+  const { isRerun, stepsView: { snapshot }, sourceError, recoveryError, error } = view;
+  const { retrySource } = actions;
   return <>
     {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
     {sourceError !== null && <RetryNotice sentence={sourceError} onRetry={retrySource ?? undefined} />}
     {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
-    {recovery !== null && !readback && !busy && (
-      <Banner tone="warning" title="A previous submission needs readback">
-        <MetaLine items={[workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"]} />
-        <Button disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>
-      </Banner>
-    )}
+    <RecoveryNotice view={view} actions={actions} />
     {error !== null && <FailureNotice sentence={error} />}
   </>;
 }
 
 function RepeatWarning({ view, stepLabel }: { view: RunDialogView; stepLabel: (key: string) => string }) {
-  const { warning, stepsView: { snapshot } } = view;
+  const { warning, dryRun, stepsView: { snapshot } } = view;
   if (warning === null) return null;
   return <section aria-label="Repeat transaction warning" className="launch-section">
     <Banner tone="warning" title="These transactions were already submitted">
-      Running them again may create duplicates.
+      {dryRun ? "This dry run previews transactions without submitting them." : "Running them again may create duplicates."}
     </Banner>
     <RunList label="Already submitted">{warning.rerun.warnings.map((entry) => {
       const step = snapshot?.steps.find((candidate) => candidate.nodes.some((node) => node.nodeId === entry.nodeId));
@@ -114,6 +126,7 @@ function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][
 
 function StartOptions({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
   const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRunDescription, dryRun, launchFields, input: { workflow, workflowId, sending } } = view;
+  const dryRunLocked = view.stepsView.snapshot?.source.dryRun === true;
   const { update, setCustomizeSteps } = actions;
   const changeCustomizeSteps = (next: boolean) => {
     setCustomizeSteps(next);
@@ -124,8 +137,11 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" description="Choose optional steps." locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
-      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" description={dryRunDescription} locked={sending} checked={dryRun}
-        onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
+      {(supportsDryRun || dryRun) && view.launchModes.state !== "unverified"
+        && (!isRerun || workflow?.launchModes?.state === "preview-only" && !view.input.draft.interruptedRerun) && <RunSwitchRow label="Dry run"
+          description={dryRunLocked ? "The earlier run was a dry run." : supportsDryRun ? dryRunDescription : "Dry run is no longer available. Turn it off to choose a live run."}
+          locked={sending || dryRunLocked} checked={dryRun}
+          onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;
 }
@@ -157,7 +173,7 @@ export function RunStartSections({ view, actions }: { view: RunDialogView; actio
         {onLastStage && isRerun && warning === null && <FiledBySource view={view} stepLabel={stepLabel} />}
         {currentStage === "Start" && <StartOptions view={view} actions={actions} />}
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
-        {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
+        {showChecks && <RunChecksStage checks={checks} preflightOnly={view.preflightOnly} onFix={fixCheck} onRecheck={recheck} />}
         {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
         {onLastStage && plan !== null && <PlanSection view={view} />}
       </div>

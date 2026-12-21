@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { LaunchModes } from "../../../../src/models/dashboard/bootstrap.js";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { act,createElement,type ReactNode } from "react";
@@ -32,7 +33,6 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 });
 
-/** The takeover's own root — the `section` the frame renders and names. */
 function frameOf(label: string): HTMLElement {
   const node = document.querySelector(`section[aria-label="${label}"]`);
   assert.ok(node instanceof HTMLElement, `no takeover frame is labelled "${label}"`);
@@ -50,7 +50,6 @@ async function mountSurface(client: DashboardClient, children: ReactNode): Promi
   });
 }
 
-// jsdom does not implement Tab navigation; assert the first enabled descendant order directly.
 function takeFirstTab(frame: HTMLElement): HTMLElement {
   const first = frame.querySelector<HTMLElement>(
     "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
@@ -70,7 +69,7 @@ describe("the two remaining takeovers use the shared focus boundary (UF-FU-1)", 
     await mountSurface(client, createElement(IntakeWorkspace, {
       workflowLabel: "Fixture workflow",
       actorId: "fixture-operator",
-      supportsDryRun: false,
+      launchModes: (): LaunchModes => ({ state: "live", supportsDryRun: false }),
       sessionId: "fixture-intake-session",
       onClose: () => undefined,
       onEnqueued: () => undefined,

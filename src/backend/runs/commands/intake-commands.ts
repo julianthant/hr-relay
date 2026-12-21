@@ -9,11 +9,10 @@ import { ItemIdSchema } from "../../../rules/identity/ids.js";
 import { workflowPlanning } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import type { TargetReference } from "../lifecycle/run-fan-out.js";
-import { dryRunRefusalMessage, supportsDryRun } from "../start/plan.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
-import { resolveDescriptorOrReject } from "./run-command-context.js";
+import { requireLaunchMode, resolveDescriptorOrReject } from "./run-command-context.js";
 import { enqueueManifest } from "./intake-enqueue.js";
 
 type IntakeCommand = Extract<CommandRequest, { family: "intake" }>;
@@ -62,7 +61,7 @@ export function executeIntake(
       () => {
         const projection = requireProjection(context, request);
         const descriptor = resolveDescriptorOrReject(dependencies, request, current.workflow);
-        if (request.payload.dryRun && !supportsDryRun(descriptor)) reject(request, "policy-refused", dryRunRefusalMessage(descriptor));
+        requireLaunchMode(request, descriptor, request.payload.dryRun);
         return { projection, descriptor, layout: currentLayout(context, request) };
       });
   }

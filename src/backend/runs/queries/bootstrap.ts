@@ -1,3 +1,4 @@
+import { launchModes } from "../start/launch-modes.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -119,6 +120,7 @@ function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: Wor
     role,
 
     start: {
+      launchModes: launchModes(descriptor),
       readiness: projectWorkflowStartReadiness(descriptor, workbookCompatibility),
       ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
       enqueue: descriptor.enqueue,

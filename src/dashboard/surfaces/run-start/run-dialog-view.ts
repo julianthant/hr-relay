@@ -1,3 +1,4 @@
+import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import type { StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
 import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
@@ -44,8 +45,11 @@ type RunDialogViewInput = Readonly<{
   priority: StartPriority;
   typedOcr: boolean;
   browserMode: BrowserMode;
+  launchModes: LaunchModes;
   supportsDryRun: boolean;
-  dryRunDescription: string;
+  dryRunDescription: string | undefined;
+  readOnlyReason?: string | undefined;
+  authorityReplaced?: boolean;
   dryRun: boolean;
   launchFields: ReturnType<typeof runStartGates>["launchFields"];
   checks: RunChecksState;
@@ -53,6 +57,8 @@ type RunDialogViewInput = Readonly<{
   sourceError: string | null;
   recoveryError: string | null;
   readback: boolean;
+  checkOnly?: boolean;
+  checkingStart?: boolean;
   error: string | null;
   sentOmittedSteps: readonly string[];
   planOmittedSteps: readonly string[];
@@ -88,6 +94,30 @@ function footerView(hint: string | null, inFooter: boolean, checks: RunChecksSta
   };
 }
 
+function modeBlocker({ launchModes, input, isRerun }: Pick<RunDialogViewInput, "launchModes" | "input" | "isRerun">, blocked: boolean | undefined): string | undefined {
+  if (!blocked) return;
+  if (launchModes.state === "unverified") {
+    const next = isRerun ? "Use Start run to choose a workflow with verified launch support." : "Choose a workflow with verified launch support.";
+    return `${launchModes.reason} ${next}`;
+  }
+  if (launchModes.state === "preview-only") {
+    const next = input.draft.interruptedRerun ? "Use Start run for a new dry run." : "Turn on Dry run to continue.";
+    return `${launchModes.reason} ${next}`;
+  }
+}
+
+function launchReadiness(display: Pick<RunDialogViewInput, "launchModes" | "input" | "isRerun" | "readOnlyReason" | "authorityReplaced" | "checkOnly">, modeBlocked: boolean | undefined, onLastStage: boolean) {
+  const modeReason = modeBlocker(display, modeBlocked);
+  const accessReason = display.readOnlyReason;
+  const launchBlocker = onLastStage ? [
+    modeReason, accessReason === undefined ? undefined : `${accessReason} Open an available installed dashboard to start a run.`,
+  ].filter(Boolean).join(" ") : "";
+  return {
+    modeReason, launchBlocker,
+    preflightOnly: Boolean(modeBlocked || accessReason !== undefined || display.authorityReplaced || display.checkOnly),
+  };
+}
+
 export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
   blockedReason, stepsBlockedReason, optionsBlockedReason, ...display
 }: RunDialogViewInput) {
@@ -104,6 +134,7 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
     warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
     omissionMismatch: gates.omissionMismatch, primary,
+    ...launchReadiness(display, gates.modeBlocked, onLastStage),
     footer: footerView(hint, onLastStage || stages.showChecks, checks, primary.loading),
   };
 }

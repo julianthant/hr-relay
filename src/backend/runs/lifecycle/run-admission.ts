@@ -1,3 +1,4 @@
+import { launchRefusal } from "../start/launch-modes.js";
 import type { z } from "zod";
 import { RunRecordSchema } from "../../../models/run/record.js";
 import type { DelegationPlan } from "../../../models/workflow/delegation.js";
@@ -12,9 +13,24 @@ import { admitDelegation } from "./delegation-admission.js";
 import { journalRun, refused, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import { approvalBuildId, recordAdmission } from "./run-recovery.js";
 import { RunInterrupts } from "./run-interrupts.js";
-import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
+import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecordServiceDependencies, RunRecoveryOutcome } from "./run-record-service.js";
+
+function creationMetadata(
+  { sessionId, appVersion }: Pick<z.infer<typeof CanonicalCreateRunRequestSchema>, "sessionId" | "appVersion">,
+) {
+  return {
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(appVersion === undefined ? {} : { appVersion }),
+  };
+}
 
 export abstract class RunAdmission extends RunInterrupts {
+  static readonly #descriptorlessFixtures = new WeakSet<RunRecordServiceDependencies["database"]>();
+
+  static allowDescriptorlessFixtureRuns(database: RunRecordServiceDependencies["database"]): void {
+    RunAdmission.#descriptorlessFixtures.add(database);
+  }
+
   readonly #enqueue: RunRecordOperationPort["enqueue"];
 
   constructor(...args: ConstructorParameters<typeof RunInterrupts>) {
@@ -59,6 +75,7 @@ export abstract class RunAdmission extends RunInterrupts {
       if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
       if (!this.runtimeMatches(request.runtimeConfig)) return refused({ reason: "runtime-stale" });
       if (!runSettingsAvailable(repositories, request)) return refused({ reason: "runtime-stale" });
+      if (!this.#launchAllowed(request)) return refused({ reason: "policy-refused" });
       const runId = RunIdSchema.parse(this.dependencies.ids.uuid());
       if (repositories.deletedRuns.get(runId) !== undefined) return refused({ reason: "tombstoned" });
       if (repositories.runs.get(runId) !== undefined) return refused({ reason: "identity-conflict", field: "runId" });
@@ -67,7 +84,9 @@ export abstract class RunAdmission extends RunInterrupts {
       const { itemId, buildId } = identity;
       const now = this.dependencies.clock.now().toISOString();
       const { commandId, code, matchKey, runtimeConfig, input: storedInput, sessionId, appVersion, ...envelope } = request;
-      void commandId; void matchKey; void runtimeConfig;
+      void commandId;
+      void matchKey;
+      void runtimeConfig;
       const run = RunRecordSchema.parse({
         envelope: {
           ...(configSelection === "retained" ? envelope : selectNewRunIdentity(repositories, envelope)),
@@ -78,8 +97,7 @@ export abstract class RunAdmission extends RunInterrupts {
         },
         input: storedInput, lifecycle: { state: "queued" }, claimGeneration: 0,
         runNumber: repositories.runs.nextWorkflowRunNumber(request.workflow),
-        ...(sessionId === undefined ? {} : { sessionId }),
-        ...(appVersion === undefined ? {} : { appVersion }),
+        ...creationMetadata({ sessionId, appVersion }),
         version: 1, createdAt: now, updatedAt: now,
       });
       this.hooks?.afterCreateReservation?.();
@@ -91,6 +109,12 @@ export abstract class RunAdmission extends RunInterrupts {
       return { state: "applied", run };
     });
     return outcome;
+  }
+
+  #launchAllowed(request: z.infer<typeof CanonicalCreateRunRequestSchema>): boolean {
+    if (this.dependencies.resolveDescriptor === undefined) return RunAdmission.#descriptorlessFixtures.has(this.dependencies.database);
+    const descriptor = this.dependencies.resolveDescriptor(request.workflow);
+    return descriptor !== undefined && launchRefusal(descriptor, request.dryRun, request.parent !== undefined, [request.input.parsed.value]) === undefined;
   }
 
   #creationIdentity(repositories: AuthorityRepositories, request: z.infer<typeof CanonicalCreateRunRequestSchema>) {

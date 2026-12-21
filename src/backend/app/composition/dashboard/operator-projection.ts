@@ -7,6 +7,7 @@ import { createRunQueueProjection, type DashboardDayLane } from "../../../runs/p
 import { endedUnfinished, hostedOcrRun, offeredOcrReview, readQueueRecordMembers } from "../../../runs/queries/ocr-record-members.js";
 import { workflowQueueCapabilities } from "../../registries/workflow-descriptors.js";
 import { queryAssistantUsage } from "../../../assistant/usage-counts.js";
+import { hasPendingParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
 
 type ProjectionInput = Parameters<typeof createRunQueueProjection>[0];
 type ProjectionAuthority = ProjectionInput["authority"];
@@ -62,6 +63,7 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
     getRunBatch: (id) => database.authority.runSessions.get(id),
     getFailure: (failureId) => database.authority.failures.get(failureId),
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
+    pendingParkedWriteRecheck: runId => hasPendingParkedWriteRecheck(database.authority.writeIntents.listByRun(runId)),
     changeKey, workerTablesKey,
     checkDaySources: (day, previous) => database.dashboard.checkQueueDaySources(day, previous),
     nextDuoLeaseExpiry: nowMs => database.custody.nextDuoLeaseExpiry(nowMs),

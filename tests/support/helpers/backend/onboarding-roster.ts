@@ -10,6 +10,10 @@ import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/
 import { encodeEditableWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_GATE_ID } from "../../../../src/models/workflows/onboarding/roster.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { I9CreateRemoteRecord } from "../../../../src/models/systems/i9/create-remote-record.js";
+import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
+import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
+import { readableWorkflowDescriptor } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../src/workflows/onboarding/workflow.js";
 import { createProfileFixtureSet } from "../admission-fixture.js";
@@ -23,11 +27,19 @@ import type { ProtectedInputBinding } from "../../../../src/models/write-safety/
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
 
 export function createWorld() {
-  const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
+  const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = I9CreateRemoteRecord;
+  const fakeRemote = defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example, launch: { state: "live" } });
+  const descriptor = compileWorkflow({ ...onboardingWorkflow, steps: onboardingWorkflow.steps.map(([group, entries]) =>
+    [group, entries.map(entry => entry.kind === "transaction" && entry.id === "i9-remote-create"
+      ? { ...entry, commitContract: fakeRemote, contracts: entry.contracts.map(contract => contract === I9CreateRemoteRecord ? fakeRemote : contract) }
+      : entry)]) }).descriptor;
+  const lookup = readableWorkflowDescriptor("i9-lookup");
+  assert.ok(lookup);
+  bindWorkflowDelegationTargets([descriptor, lookup]);
   const managers: Awaited<ReturnType<typeof sessionManagerFor>>[] = [];
   const fixtureProfiles = createProfileFixtureSet();
   const world = createCommandKernelTestWorld(fixtureProfiles.create);
-  return { descriptor, managers, fixtureProfiles, world };
+  return { descriptor, fakeRemote, managers, fixtureProfiles, world };
 }
 
 type World = ReturnType<typeof createWorld>;
