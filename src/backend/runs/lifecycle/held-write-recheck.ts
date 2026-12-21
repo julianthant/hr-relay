@@ -101,11 +101,11 @@ function parksIntent(event: TimelineEvent, run: RunRecord, intent: RequestedInte
 }
 
 function originalPark(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent,
-  attempt: ReturnType<typeof authenticateParkedWriteRecheck>["attempt"]): string | undefined {
+  attempt: ReturnType<typeof authenticateParkedWriteRecheck>["attempt"]): TimelineEvent["occurredAt"] | undefined {
   const readBack = attempt.outcome.state === "parked" && isFailedReadBack(attempt.outcome.authorityReason.code);
   const requestedAt = Date.parse(intent.recheck.requestedAt);
   const attemptedAt = Date.parse(attempt.recordedAt);
-  let parkedAt: string | undefined;
+  let parkedAt: TimelineEvent["occurredAt"] | undefined;
   for (let after = 0; ;) {
     const page = repositories.timelineEvents.page({ runId: run.envelope.runId, after, limit: TIMELINE_PAGE });
     for (const event of page) {

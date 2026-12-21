@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { StartCommandResultWireSchema, startCommandFingerprint } from "../../../../../src/models/dashboard/start-command-result.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { CommandResultSchema, StartCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../../src/rules/identity/identifiers.js";
-import { ActorIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../../../../src/rules/identity/ids.js";
+import { ActorIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { OPERATOR_JSON_HEADERS, disposeHttpRouteHarness, harness } from "../../../../support/helpers/backend/http-route-harness.js";
 
 afterEach(disposeHttpRouteHarness);
@@ -69,7 +70,7 @@ it("reads the exact accepted Start after one POST and leaves the command and aut
 
 it("keeps a journaled but unsettled or refused Start inconclusive", async () => {
   const h = await harness();
-  const command = { ...await startRequest(h), source: "dashboard" };
+  const command = StartCommandRequestSchema.parse({ ...await startRequest(h), source: "dashboard" });
   h.database.authority.commands.insert(command);
   await unavailable(h, command);
   h.database.authority.commandAudits.insert({ auditId: randomUUID(), request: command,
@@ -81,7 +82,7 @@ it("keeps a journaled but unsettled or refused Start inconclusive", async () => 
 it.each(["unbacked run", "different audit target", "duplicate run"])(
   "keeps misleading affected targets inconclusive with a consumed plan and accepted audit: %s", async mismatch => {
     const h = await harness();
-    const command = { ...await startRequest(h), source: "dashboard" };
+    const command = StartCommandRequestSchema.parse({ ...await startRequest(h), source: "dashboard" });
     const now = h.clock.now().toISOString();
     const planTarget = { family: "start", ...command.target };
     const runTarget = { family: "run", runId: randomUUID() };
@@ -140,8 +141,8 @@ it.each(["inflated creation revision", "missing creation audit", "different crea
       { state: "recorded", commandFingerprint: startCommandFingerprint(command), dryRun: false, result });
     const createId = lifecycleCommandId("operator-create", { commandId: command.commandId, entry: 0 });
     const otherCreateId = lifecycleCommandId("operator-create", { commandId: command.commandId, entry: 1 });
-    const extra = { ...root, envelope: { ...root.envelope, runId: RunIdSchema.parse(randomUUID()),
-      retryOf: root.envelope.runId, attempt: root.envelope.attempt + 1 } };
+    const extra = RunRecordSchema.parse({ ...root, envelope: { ...root.envelope, runId: randomUUID(),
+      retryOf: root.envelope.runId, attempt: root.envelope.attempt + 1 } });
     Object.defineProperty(h.database, "authority", { value: { ...authority,
       commandAudits: { ...authority.commandAudits, findByCommand: id => {
         const audit = authority.commandAudits.findByCommand(id);
