@@ -85,6 +85,20 @@ it("tracks the same payroll members through reordering and renumbering after cle
   });
 });
 
+it("holds payroll selection before clear or clicks when an eligible row is hidden", async () => {
+  await withPayrollPage(async page => {
+    await page.evaluate(() => { document.body.dataset.membership = "hidden-eligible-row"; });
+    await expect(readSyntheticPayroll(page)).rejects.toThrow(/SCT_SELECTION_INVALID: payroll member control or cell is hidden/u);
+    const frame = page.frameLocator("#main_target_win0");
+    expect(await frame.locator('[id="UC_SCT_PRCS_DTL_SELECTED$1"]').isChecked()).toBe(true);
+    const body = frame.locator("body");
+    expect(await body.getAttribute("data-cleared")).toBeNull();
+    expect(await body.getAttribute("data-clicked")).toBeNull();
+    expect(await body.getAttribute("data-paged")).toBeNull();
+    expect(await body.getAttribute("data-saved")).toBeNull();
+  });
+});
+
 it.each([
   ["final-page", /Previous does not prove a single page/u, { cleared: null, clicked: null, checkedSlots: [1] }],
   ["previous-missing", /Previous is missing or ambiguous/u, { cleared: null, clicked: null, checkedSlots: [1] }],

@@ -212,13 +212,14 @@ async function recheckAfterReopen(
   const original = intents.map(({ writeIntentId }) => ({
     writeIntentId, attempts: writeAttempts.listByIntent(writeIntentId), publication: writeIntents.getPublication(writeIntentId),
   }));
-  const draft = intents.find(intent => intent.taskId === SaveSctDraft.id && intent.status === "parked");
-  const attempt = draft?.status === "parked" ? original.find(item => item.writeIntentId === draft.writeIntentId)?.attempts
-    .find(attempt => attempt.writeAttemptId === draft.currentAttemptId) : undefined;
-  if (draft !== undefined) assert.ok(attempt);
-  const reader = sctDriver({ ...options, reopened: true, ...(attempt === undefined ? {} : {
+  const draft = intents.find(intent => intent.taskId === SaveSctDraft.id);
+  assert.ok(draft?.status === "parked" || draft?.status === "committed");
+  const attempt = original.find(item => item.writeIntentId === draft.writeIntentId)?.attempts
+    .find(attempt => attempt.writeAttemptId === draft.currentAttemptId);
+  assert.ok(attempt);
+  const reader = sctDriver({ ...options, reopened: true,
     draftAttempt: { generation: attempt.generation, bindingProofDigest: attempt.bindingProofDigest },
-  }) }, f.remote);
+  }, f.remote);
   const sessions = await sessionManagerFor(sessionFactoryHarness({ ucpath: () => reader.driver }), clock);
   f.h.closeDatabase();
   const reopened = AuthorityDatabase.open({ path, busyTimeoutMs: 250, migrationOwner: "transfer-recheck" }, { clock });
@@ -256,7 +257,7 @@ function reopenedExecutor(database: AuthorityDatabase, clock: Parameters<typeof 
   const writeSequencer = createWriteSequencer({ ...deps, operator: "local-operator" });
   return canonicalChildExecution({ ...deps, writeSequencer,
     taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }),
-    providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID } },
+    providers: { adapters: {}, configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID } },
   }, database, path, resolveDescriptor);
 }
 
@@ -322,11 +323,13 @@ function groupBothPayrollMembers() {
   return remote;
 }
 
+function swapMemberPeriods([first, second]: { payEndDate: string }[]) {
+  assert.notEqual(first.payEndDate, second.payEndDate);
+  [first.payEndDate, second.payEndDate] = [second.payEndDate, first.payEndDate];
+}
+
 function swapObservedPeriods(remote: ReturnType<typeof sctRemote>) {
-  const [{ members }] = remote.groups;
-  const [retro, earned] = members;
-  assert.notEqual(retro.payEndDate, earned.payEndDate);
-  [retro.payEndDate, earned.payEndDate] = [earned.payEndDate, retro.payEndDate];
+  swapMemberPeriods(remote.groups[0].members);
 }
 
 it.each(["initial", "reopened"] as const)("keeps Run parked on a same-group member-period swap in the %s observation", async observation => {
@@ -414,6 +417,36 @@ it.each(["run", "validate", "submit"] as const)("authenticates prior receipts be
     { groupId: "B", members: [{ rowId: "member-earned", payEndDate: "09/26/2026" }] },
   ]);
   expect(validation.comments).toBe("Retroactively charging Work Study for PPE 09/26/2026.");
+});
+
+it.each(["run", "validate", "submit"] as const)("keeps %s parked after reopening with stale saved draft membership", async lost => {
+  const f = await fixture({ lost });
+  const initial = await f.run();
+  const parked = initial.intents.find(intent => intent.status === "parked");
+  assert.ok(parked);
+  const written = phases.slice(0, phases.indexOf(lost) + 1);
+  expect(f.events.filter(event => event.startsWith("commit-"))).toEqual(written.map(phase => "commit-" + phase));
+  const counts = { writeIntents: written.length, writeAttempts: written.length, confirmedOperations: written.length - 1 };
+  expect(f.h.database.authority.writeIntents.countDryRunEvidenceByRun(initial.settled.envelope.runId)).toEqual(counts);
+  const { savedDraft, ...otherEvidence } = f.remote;
+  assert.ok(savedDraft.record);
+  const unchanged = structuredClone(otherEvidence);
+  swapMemberPeriods(savedDraft.record.payroll.rows);
+  expect(otherEvidence).toEqual(unchanged);
+
+  const held = await recheckAfterReopen(f, initial);
+  expect(held.run?.lifecycle).toMatchObject({ state: "parked-write", writeIntentId: parked.writeIntentId });
+  expect(held.events).toEqual(["probe-" + lost]);
+  expect(held.counts).toEqual(counts);
+  expect(held.recheckedPublication).toBeUndefined();
+  for (const prior of initial.intents.filter(intent => intent.status === "committed")) {
+    expect(held.intents.find(intent => intent.writeIntentId === prior.writeIntentId)).toEqual(prior);
+  }
+  const retained = held.intents.find(intent => intent.writeIntentId === parked.writeIntentId);
+  assert.ok(retained?.status === "parked" && retained.recheck === undefined);
+  expect(retained).toMatchObject({
+    currentAttemptId: parked.currentAttemptId, generation: parked.generation, bindingProofDigest: parked.bindingProofDigest,
+  });
 });
 
 it.each(["run", "validate", "submit"] as const)("holds %s without a probe when an earlier confirmation is missing", async lost => {

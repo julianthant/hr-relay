@@ -2,7 +2,7 @@ import type { Frame, Page, FrameLocator, Locator } from "playwright";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
 const payroll = {
   next: 'img[id^="OPRID$hdown$img$"]',
-  checks: 'input[type="checkbox"][id^="UC_SCT_PRCS_DTL_SELECTED$"]',
+  selections: '[id^="UC_SCT_PRCS_DTL_SELECTED$"]',
   positions: '[id^="UC_SCT_PRCS_DTL_POSITION_NBR$"]',
   dates: '[id^="UC_SCT_PRCS_DTL_PAY_END_DT$"]',
 };
@@ -30,7 +30,7 @@ export const SCT_RECIPES = deepFreeze({
   columns: (frame: FrameLocator) => frame.getByRole("img", { name: "Show all columns", exact: true }),
   payroll,
   clear: (frame: FrameLocator) => frame.getByRole("link", { name: "Deselect All", exact: true }),
-  checks: (frame: FrameLocator) => frame.locator(`${payroll.checks}:visible`),
+  checks: (frame: FrameLocator) => frame.locator(`input[type="checkbox"]${payroll.selections}:visible`),
   busy: (frame: FrameLocator) => frame.locator("#processing:visible, #WAIT_win0:visible, .ps_box-processing:visible"),
   dialog: (frame: Frame) => frame.locator('[id="#ICOK"]:visible'),
   errors: (frame: FrameLocator) => frame.locator(".PSERROR:visible, #ALERTMSG:visible, .ps_alert-error:visible"),

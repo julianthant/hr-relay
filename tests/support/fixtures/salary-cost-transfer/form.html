@@ -12,7 +12,12 @@
     <thead><tr><td colspan="3">
       <img id="OPRID$hdown$img$0" alt="Show next row (inactive button)" width="16" height="16">
       <img id="OPRID$hup$img$0" alt="Show previous row (inactive button)" width="16" height="16">
-    </td></tr></thead>
+    </td></tr>
+    <tr id="payroll-labels" hidden>
+      <th scope="col" id="UC_SCT_PRCS_DTL_POSITION_NBR$lbl">Position Number</th>
+      <th scope="col" id="UC_SCT_PRCS_DTL_PAY_END_DT$lbl">Pay End Date</th>
+      <th scope="col" id="UC_SCT_PRCS_DTL_SELECTED$lbl">Selected</th>
+    </tr></thead>
     <tbody></tbody>
   </table>
 </section>
@@ -108,6 +113,8 @@ function showPayroll() {
     case "next-actionable": next.setAttribute("role", "button"); break;
   }
   switch (parent.document.body.dataset.membership) {
+    case "reorder": document.getElementById("payroll-labels").hidden = false; break;
+    case "hidden-eligible-row": checkbox(2).closest("tr").hidden = true; break;
     case "missing-key": delete checkbox(2).dataset.syntheticPayrollMember; break;
     case "duplicate-key": checkbox(2).dataset.syntheticPayrollMember = "member-earned"; break;
     case "suffix-key": checkbox(2).dataset.syntheticPayrollMember = "2"; break;

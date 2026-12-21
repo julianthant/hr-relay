@@ -63,7 +63,7 @@ type Remote = ReturnType<typeof sctRemote>;
 function readSavedDraft(remote: Remote, target: Extract<Target, { phase: "draft" }>, time: typeof observedAt,
   attempt: DraftAttempt | undefined) {
   const { record } = remote.savedDraft;
-  if (record === undefined || !isDeepStrictEqual(record.attempt, attempt)
+  if (!remote.saved.has("draft") || record === undefined || !isDeepStrictEqual(record.attempt, attempt)
     || !isDeepStrictEqual(record.draft, remote.draft)) return undefined;
 
   const selection = planSctSelection(record.payroll.request, record.employee, record.payroll);
@@ -91,16 +91,22 @@ function readGroups(remote: Remote, options: DriverOptions) {
     .sort((left, right) => left.groupId.localeCompare(right.groupId));
 }
 
-function observeSaved(remote: Remote, target: Exclude<Target, { phase: "draft" }>, time: typeof observedAt, options: DriverOptions) {
+type LaterTarget = Exclude<Target, { phase: "draft" }>;
+
+function priorDraftOf(target: LaterTarget) {
+  return target.phase === "run" ? target.draft : target.phase === "validate" ? target.run.draft : target.validation.run.draft;
+}
+
+function matchesSavedDraft(state: DriverState, target: LaterTarget, time: typeof observedAt) {
+  const priorDraft = priorDraftOf(target);
+  const draft = readSavedDraft(state.remote, { phase: "draft", selection: priorDraft.selection }, time, state.draftAttempt);
+  return draft !== undefined && draft.draftId === priorDraft.draftId && draft.status === priorDraft.status
+    && draft.displayedName === priorDraft.displayedName;
+}
+
+function observeSaved(remote: Remote, target: LaterTarget, time: typeof observedAt, options: DriverOptions) {
   const phase = target.phase;
-  const selection = planSctSelection(remote.payroll.request, remote.employee, remote.payroll);
-  const draft = { phase: "draft" as const, ...remote.draft, selection, observedAt: time };
-  const priorDraft = phase === "run" ? target.draft : phase === "validate" ? target.run.draft : target.validation.run.draft;
-  if (priorDraft.draftId !== draft.draftId || priorDraft.status !== draft.status || priorDraft.displayedName !== draft.displayedName
-    || !matchesSctProofTarget({ phase: "draft", selection: priorDraft.selection }, SctProof.parse(draft))) {
-    throw new Error("Synthetic draft differs from the earlier confirmation");
-  }
-  const currentRun = SctRunProof.parse({ phase: "run", draft: priorDraft, groups: readGroups(remote, options), observedAt: time });
+  const currentRun = SctRunProof.parse({ phase: "run", draft: priorDraftOf(target), groups: readGroups(remote, options), observedAt: time });
   if (phase === "run") return currentRun;
 
   const priorRun = phase === "validate" ? target.run : target.validation.run;
@@ -129,12 +135,17 @@ function probeTransfer(state: DriverState, target: Target) {
   events.push("probe-" + target.phase);
   const time = options.reopened ? sctReopenedReadAt : verificationAt;
   if (options.unknown) return { state: "unknown" as const, reason: "No verified draft search", observedAt: time };
+  if (target.phase !== "draft" && !matchesSavedDraft(state, target, time)) return unmatchedDraft(time);
   if (!remote.saved.has(target.phase) || options.emptyRecheck) return absent(target, time);
 
   const proof = target.phase === "draft" ? readSavedDraft(remote, target, time, draftAttempt)
     : observeSaved(remote, target, time, options);
-  if (proof === undefined) return { state: "unknown" as const, reason: "Saved draft evidence does not match the Save attempt", observedAt: time };
+  if (proof === undefined) return unmatchedDraft(time);
   return SctVerdict.parse({ state: "present", proof: proof.phase === "draft" && options.mismatch ? { ...proof, draftId: "SCT900002" } : proof });
+}
+
+function unmatchedDraft(observedAt: typeof verificationAt) {
+  return { state: "unknown" as const, reason: "Saved draft evidence does not match the Save attempt", observedAt };
 }
 
 function commitTransfer(state: DriverState, target: Target, capability: Parameters<UcpathStoreDriver["commitSalaryCostTransfer"]>[1]) {
@@ -151,7 +162,10 @@ function commitTransfer(state: DriverState, target: Target, capability: Paramete
   }
   remote.saved.add(target.phase);
   if (options.lost === target.phase) throw new Error("Connection lost after action");
-  if (target.phase !== "draft") return observeSaved(remote, target, observedAt, {});
+  if (target.phase !== "draft") {
+    if (!matchesSavedDraft(state, target, observedAt)) throw new Error("Synthetic draft differs from the earlier confirmation");
+    return observeSaved(remote, target, observedAt, {});
+  }
 
   const proof = readSavedDraft(remote, target, observedAt, state.draftAttempt);
   if (proof === undefined) throw new Error("Newly saved draft does not match the Save attempt");
