@@ -108,11 +108,11 @@ it("keeps the retained session and tab focus while retrying a failed reopen read
   assert.ok(tab);
   tab.focus();
   await flush(() => h.button("Retry reading the session").click());
-  assert.equal(document.activeElement, tab);
+  assert.equal(document.activeElement === tab, true);
   assert.equal(h.button("Fix cell").disabled, true);
   assert.equal(h.button("Re-validate").disabled, true);
   await flush(() => retry.resolve(Response.json(before)));
-  assert.equal(document.activeElement, tab);
+  assert.equal(document.activeElement === tab, true);
   assert.equal(h.button("Re-validate").disabled, false);
   assert.equal(h.readUrls.length, 3);
   assert.equal(h.calls.length, 0);
