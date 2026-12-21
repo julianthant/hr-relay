@@ -55,6 +55,19 @@ it('refuses General owned sync when a captured key is removed or duplicated with
     expect(f.service.read(f.id)).toEqual(before);
   }
 });
+it('refuses duplicate witnessed key headers at the saved source row before binding a later row', () => {
+  const f = generalFixture();
+  expect(f.repository.operation(f.id, f.captured('captured-fill'))).toMatchObject({ state: 'applied' });
+  const before = f.service.read(f.id), incoming = encodeSavedWorkbook(before).workbook;
+  const sheet = incoming.sheets[0];
+  delete sheet.columnBindings;
+  sheet.rows.unshift({ id: 'duplicate-header', cells: ['email', 'email', 'roster.notes'].map(value => ({ value })) });
+  expect(f.repository.operation(f.id, { operationId: 'duplicate-key-header', at,
+    source: { kind: 'sync', syncId: 'duplicate-key-header' },
+    change: { kind: 'sync', expectedVersion: before.version, workbook: incoming },
+  })).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: before.version, changes: [] });
+  expect(f.service.read(f.id)).toEqual(before);
+});
 it.each(['clear', 'move'])('refuses an attempt to %s an operator-owned Notes binding and keeps the original edit through subsequent Sync', kind => {
   const f = generalFixture();
   expect(f.repository.operation(f.id, f.captured('captured-fill')).state).toBe('applied');
@@ -67,8 +80,8 @@ it.each(['clear', 'move'])('refuses an attempt to %s an operator-owned Notes bin
   bindings[2].fieldId = null;
   bindings[2].basis = 'unmapped';
   expect(() => f.service.save(f.id, filled.version, remapped)).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
-  const message: unknown = expect.stringContaining('Reload saved columns');
-  expect(() => f.service.save(f.id, saved.version, remapped)).toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID', message }));
+  const message: unknown = expect.stringMatching(/Reload saved columns by discarding the unsaved changes and reopening the spreadsheet\. Keep fields with saved edits or captured keys on their original columns\. If you can’t verify a cleared field’s original column, keep this spreadsheet and import a verified source separately\./u);
+  expect(() => f.service.save(f.id, saved.version, remapped)).toThrow(expect.objectContaining({ code: 'WORKBOOK_MAPPING_SAVE_REFUSED', message }));
   expect(f.service.read(f.id)).toEqual(saved);
 
   const incoming = encodeSavedWorkbook(saved).workbook, remote = incoming.sheets[0];

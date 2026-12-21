@@ -11,6 +11,10 @@ import { draftKey, errorMessage, moveDraft, publishLibrary, refusedRequest, show
 
 type SaveIntent = Extract<SpreadsheetDraft, { phase: 'saving' }>['intent'];
 type SaveReceipt = Extract<SpreadsheetSaveResult, { state: 'confirmed' }>;
+type WriteOutcome = { kind: 'written'; opened: SavedWorkbook } | { kind: 'failed'; error: unknown };
+
+const changedIntent = 'The pending save changed before it could be verified.';
+const changedAuthority = 'Save not confirmed. The dashboard authority changed.';
 
 const saveReceipt = (opened: SavedWorkbook): SaveReceipt => ({ state: 'confirmed', version: opened.version, readback: opened.workbook });
 const confirmsSave = (intent: SaveIntent, libraryId: string, opened: SavedWorkbook) =>
@@ -18,22 +22,31 @@ const confirmsSave = (intent: SaveIntent, libraryId: string, opened: SavedWorkbo
   && spreadsheetSaveMatches({ ...intent.draft, libraryId }, saveReceipt(opened));
 const definitiveSaveRefusals = new Set([
   'OPERATOR_MUTATION_ORIGIN_REFUSED', 'OPERATOR_MUTATION_MEDIA_TYPE_REFUSED', 'WORKBOOK_NOT_FOUND',
-  'WORKBOOK_INVALID', 'WORKBOOK_VERSION_CONFLICT', 'WORKBOOK_METADATA_UNSUPPORTED', 'WORKBOOK_OPERATION_CONFLICT',
+  'WORKBOOK_INVALID', 'WORKBOOK_MAPPING_SAVE_REFUSED', 'WORKBOOK_VERSION_CONFLICT', 'WORKBOOK_METADATA_UNSUPPORTED', 'WORKBOOK_OPERATION_CONFLICT',
 ]);
 
-async function writeDraft({ client, readAuthority }: SpreadsheetLibrary, intent: SaveIntent): Promise<SavedWorkbook | SpreadsheetSaveResult | undefined> {
-  try { return intent.libraryId ? await client.workbookSave(intent.libraryId, intent.expectedVersion, intent.draft) : await client.workbookCreate(intent.draft); }
-  catch (error) {
-    if (error instanceof WorkbookSaveRequestError) return { state: 'refused', reason: ERROR_CATALOG.WORKBOOK_INVALID.text };
-    if (refusedRequest(error) && error.code && (!intent.libraryId || definitiveSaveRefusals.has(error.code))) {
-      return { state: error.code === 'WORKBOOK_VERSION_CONFLICT' ? 'conflict' : 'refused', reason: errorMessage(error) };
-    }
-    if (error instanceof DashboardClientError && error.kind === 'http' && error.status === 500 && error.code === 'WORKBOOK_STORAGE_FAILED') {
-      intent.completedAuthority = readAuthority;
-    }
-    intent.error = error;
-    return;
+async function writeDraft({ client }: SpreadsheetLibrary, intent: SaveIntent): Promise<WriteOutcome> {
+  try {
+    const opened = intent.libraryId ? await client.workbookSave(intent.libraryId, intent.expectedVersion, intent.draft) : await client.workbookCreate(intent.draft);
+    return { kind: 'written', opened };
+  } catch (error) { return { kind: 'failed', error }; }
+}
+
+function saveFailure(intent: SaveIntent, authority: object, error: unknown): SpreadsheetSaveResult | undefined {
+  if (error instanceof WorkbookSaveRequestError) return { state: 'refused', reason: ERROR_CATALOG.WORKBOOK_INVALID.text };
+  if (refusedRequest(error) && error.code && (!intent.libraryId || definitiveSaveRefusals.has(error.code))) {
+    return { state: error.code === 'WORKBOOK_VERSION_CONFLICT' ? 'conflict' : 'refused', reason: errorMessage(error) };
   }
+  if (error instanceof DashboardClientError && error.kind === 'http' && error.status === 500 && error.code === 'WORKBOOK_STORAGE_FAILED') {
+    intent.completedAuthority = authority;
+  }
+  intent.error = error;
+  return undefined;
+}
+
+function savingDraft(library: SpreadsheetLibrary, key: string, intent: SaveIntent) {
+  const current = library.drafts.get(key);
+  return current?.phase === 'saving' && current.intent === intent ? current : undefined;
 }
 
 async function readBackSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, { libraryId, authority }: { libraryId: string; authority: object }): Promise<SpreadsheetSaveResult> {
@@ -41,13 +54,11 @@ async function readBackSave(library: SpreadsheetLibrary, key: string, intent: Sa
   try {
     if (authority === library.readAuthority) opened = await library.client.workbookOpen(libraryId);
   } catch (cause) { error = cause; }
-  const current = library.drafts.get(key);
-  if (current?.phase !== 'saving' || current.intent !== intent) {
-    return { state: 'uncertain', reason: 'The pending save changed before it could be verified.' };
-  }
+  const current = savingDraft(library, key, intent);
+  if (!current) return { state: 'uncertain', reason: changedIntent };
   if (authority !== library.readAuthority) {
     moveDraft(library, key, { type: 'unknown' });
-    return { state: 'uncertain', reason: 'Save not confirmed. The dashboard authority changed.' };
+    return { state: 'uncertain', reason: changedAuthority };
   }
   if (!opened) {
     intent.error = error;
@@ -101,15 +112,25 @@ export async function reconcileSave(library: SpreadsheetLibrary, id: string, can
 async function executeSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, recovering: boolean): Promise<SpreadsheetSaveResult> {
   const authority = library.readAuthority;
   const written = recovering ? undefined : await writeDraft(library, intent);
-  if (written !== undefined && 'state' in written) {
-    moveDraft(library, key, { type: 'rejected' });
-    return written;
+  if (!savingDraft(library, key, intent)) return { state: 'uncertain', reason: changedIntent };
+  const error = written?.kind === 'failed' ? written.error : undefined;
+  if (authority !== library.readAuthority && !(error instanceof WorkbookSaveRequestError)) {
+    moveDraft(library, key, { type: 'unknown' });
+    return { state: 'uncertain', reason: changedAuthority };
   }
-  const libraryId = written?.libraryId ?? intent.libraryId;
+  if (written?.kind === 'failed') {
+    const refusal = saveFailure(intent, authority, error);
+    if (refusal) {
+      moveDraft(library, key, { type: 'rejected' });
+      return refusal;
+    }
+  }
+  const libraryId = written?.kind === 'written' ? written.opened.libraryId : intent.libraryId;
   if (!libraryId) {
     await listFiles(library);
+    if (!savingDraft(library, key, intent)) return { state: 'uncertain', reason: changedIntent };
     moveDraft(library, key, { type: 'unknown' });
-    return { state: 'uncertain', reason: unconfirmedMessage('Save not confirmed.', intent.error) };
+    return { state: 'uncertain', reason: authority === library.readAuthority ? unconfirmedMessage('Save not confirmed.', intent.error) : changedAuthority };
   }
   intent.libraryId = libraryId;
   return readBackSave(library, key, intent, { libraryId, authority });

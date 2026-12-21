@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type UIEventHandler } from 'react';
+import { useId, useMemo, useRef, useState, type CSSProperties, type UIEventHandler } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { SearchInput } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
@@ -7,7 +7,7 @@ import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from '../../../ds/primi
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import { searchProps, type Field } from './sheets-v2-model.js';
 import { additionalMappedFields } from './sheets-v2-library-model.js';
-import { useClearedMappingFocus } from './sheets-v2-focus-model.js';
+import { mappingPickerFinalFocus, useClearedMappingFocus } from './sheets-v2-focus-model.js';
 import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
 import { MENU } from './sheets-v2-menu.js';
 import { Grey, Picker, V2Button } from './sheets-v2-ui.js';
@@ -173,19 +173,19 @@ function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing
   on: boolean; onOpen: () => void; onChange?: (header: string | null) => void; competing?: ReadonlyMap<number, string>;
   onClear?: (trigger: HTMLButtonElement | null, popup: HTMLElement | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), pickerId = useId();
   const trigger = useRef<HTMLButtonElement>(null), popup = useRef<HTMLDivElement>(null);
   if (open && !onChange) setOpen(false);
   return <DropdownMenu open={open} onOpenChange={next => {
     if (next && !onChange) return;
     setOpen(next);
     if (next) onOpen();
-  }}><DropdownMenuTrigger aria-disabled={!onChange || undefined} render={<button ref={trigger} type="button" aria-label={`${field.label} column, ${value ?? 'not mapped'}`} data-on={on || undefined} data-mapping-field
+  }}><DropdownMenuTrigger aria-disabled={!onChange || undefined} render={<button ref={trigger} type="button" aria-label={`${field.label} column, ${value ?? 'not mapped'}`} data-on={on || undefined} data-mapping-field={pickerId}
     className={`${PANEL_ROW} gap-2 ${on ? 'bg-[var(--ds-accent-quiet)]' : 'hover:bg-ui-hover'}`}>
     <span className="min-w-0 truncate">{field.label}</span>
     <span className={`inline-flex min-w-0 items-center gap-1 ds-text-body ${value ? 'text-[color:var(--ds-fg-secondary)]' : 'text-ui-muted'}`}><span className="truncate">{value ?? 'Choose'}</span><ChevronDown aria-hidden className={`${dsIcon.sm} shrink-0`} /></span>
   </button>} />
-    <DropdownMenuContent ref={popup} align="end" className={`min-w-[340px] ${MENU}`}><DropdownMenuGroup><DropdownMenuLabel>{field.label} column</DropdownMenuLabel>
+    <DropdownMenuContent ref={popup} data-mapping-popup={pickerId} finalFocus={interaction => mappingPickerFinalFocus(trigger.current, popup.current, interaction)} align="end" className={`min-w-[340px] ${MENU}`}><DropdownMenuGroup><DropdownMenuLabel>{field.label} column</DropdownMenuLabel>
       <DropdownMenuRadioGroup value={value ?? ''} onValueChange={next => {
         if (onClear && next !== '') return;
         if (onChange) onClear?.(trigger.current, popup.current);

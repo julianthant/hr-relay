@@ -19,7 +19,7 @@ const workbookConflicts = new Set([
 
 function workbookDisposition(code: string) {
   if (code === "WORKBOOK_NOT_FOUND" || code === "WORKBOOK_REVISION_UNAVAILABLE") return "not-found";
-  if (code === "WORKBOOK_INVALID") return "invalid";
+  if (code === "WORKBOOK_INVALID" || code === "WORKBOOK_MAPPING_SAVE_REFUSED") return "invalid";
   return workbookConflicts.has(code) ? "refused" : "failed";
 }
 

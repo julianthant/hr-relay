@@ -425,9 +425,11 @@ Its `index.ts` declares the store and the retained proof. `src/workflows/registr
 `CHILD_ONLY_WORKFLOWS`, separately from `PUBLIC_WORKFLOWS`. A caller must
 declare its delegation edge to resolve a child.
 
-The [Spreadsheets import dialog](../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-import.tsx) accepts
-SharePoint workbook links. The [spreadsheet wiring adapter](../../src/dashboard/state/spreadsheet-wiring-adapter.ts)
-sends them through the typed client to `POST /api/v1/workbooks/import`.
+`sheets-v2-import.tsx` renders the import menu, local file draft and SharePoint link dialog.
+`sheets-v2-library-model.ts` handles SharePoint link submission, and `sheets-v2-writes.ts` holds local
+import requests for replay. The spreadsheet wiring adapter sends both through the typed client to
+`POST /api/v1/workbooks/import`. For saved worksheets, `sheets-v2-writes.ts` queues column setup and
+mapping edits, and `spreadsheet-save.ts` owns versioned saves and readback reconciliation.
 
 In `src/dashboard/surfaces/spreadsheets/design/`, `sheets-v2-access-model.ts` admits library edits
 using dashboard access, `sheets-v2-library-actions.ts` sends pin, tag and menu changes only while the
@@ -482,6 +484,7 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/backend/storage/artifacts/` | `server-verified-artifact-reader.integration.test.ts` covers reader custody, bounds and disposal. `server-verified-artifact-reader.stored-json.integration.test.ts` covers the stored envelope grammar. Both suites write and read artifacts through `server-verified-artifact-reader.artifact-io.ts`. |
 | `tests/backend/storage/configuration/` | `credential-safe-file.test.ts` covers checked reads, exact removal and operation proofs. `credential-safe-file.private-lock.test.ts` covers private mutex custody. |
 | `tests/backend/storage/maintenance/` | `custody-availability.integration.test.ts` covers Windows custody refusals for backup, restore, upgrade and machine control. `custody-availability.account-deletion.integration.test.ts` covers account deletion. Both suites hash workspace files and seed parked writes through `custody-availability.custody-files.ts`. `flat-archive-fixture.ts` builds archive inputs. `imported-history-fixture.ts` prepares dashboard copies and exercises failed import cleanup. `native-upgrade-fixture.ts` builds earlier SQLite schemas and retained plans. `machine-control-predecessor.ts` prepares stopped machine-control formats and offline copies. |
+| `tests/dashboard/surfaces/spreadsheets/design/` | `sheets-v2.menus-and-dialogs.integration.test.ts` registers the column setup reply cases. Its private `sheets-v2.setup-reply-exercise.ts` scripts lost replies and non-admission and checks Back and Reload. |
 | `tests/workflows/emergency-contact/` | Member Retry integration cases cover settlement history and refusal in `workflow.member-retry.integration.test.ts` and races around join, settlement and publication in `workflow.member-retry.races.integration.test.ts`. Both suites use the fixture hooks and assertions in `workflow.member-retry-fixture.ts`. |
 
 The [root codebase instructions](../../AGENTS.md#project-overview) own test naming and source mirroring.

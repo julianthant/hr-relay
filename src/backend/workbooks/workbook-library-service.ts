@@ -286,8 +286,7 @@ function documents(deps: LibraryDeps, read: ReadWorkbook) {
     try { return deps.repository.save(next, expectedVersion); } catch (cause) {
       const mappings = (document: SavedWorkbook['workbook']) => document.sheets.map(sheet => [sheet.id, sheet.columnBindings]);
       if (!(cause instanceof WorkbookLibraryError) || cause.code !== 'WORKBOOK_INVALID' || same(mappings(current.workbook), mappings(workbook))) throw cause;
-      throw new WorkbookLibraryError(cause.code, { cause,
-        message: 'The column mapping could not be saved. Reload saved columns and keep fields with saved edits or captured keys on their original columns. If a cleared field’s original column cannot be verified, keep this spreadsheet and import a verified source separately.' });
+      throw new WorkbookLibraryError('WORKBOOK_MAPPING_SAVE_REFUSED', { cause });
     }
   };
   return {

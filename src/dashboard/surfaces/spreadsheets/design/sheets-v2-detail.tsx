@@ -19,6 +19,18 @@ type SheetDetailProps = {
   focusRef: (element: HTMLElement | null) => void; mappingReadOnly: boolean;
 };
 
+type MappingFocus = { trigger: Element; active: Element };
+
+function focusedMappingPicker(detail: HTMLElement): MappingFocus | null {
+  const owner = detail.ownerDocument;
+  const active = owner.activeElement;
+  if (!active || !owner.hasFocus() || owner.documentElement.dataset.hubInput === 'pointer') return null;
+  const popupId = active.closest<HTMLElement>('[data-mapping-popup]')?.dataset.mappingPopup;
+  const trigger = [...detail.querySelectorAll<HTMLButtonElement>('button[data-mapping-field]')]
+    .find(button => button === active || button.dataset.mappingField === popupId);
+  return trigger ? { trigger, active } : null;
+}
+
 export class SheetDetail extends Component<SheetDetailProps, object> {
   private detail: HTMLDivElement | null = null;
 
@@ -29,14 +41,11 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
 
   override getSnapshotBeforeUpdate(previous: SheetDetailProps) {
     if (previous.mappingReadOnly || !this.props.mappingReadOnly || !this.detail) return null;
-    const owner = this.detail.ownerDocument;
-    const { activeElement, documentElement } = owner;
-    return owner.hasFocus() && documentElement.dataset.hubInput !== 'pointer' && activeElement?.matches('button[data-mapping-field]')
-      && this.detail.contains(activeElement) ? activeElement : null;
+    return focusedMappingPicker(this.detail);
   }
 
-  override componentDidUpdate(_previous: SheetDetailProps, _state: object, removed: Element | null) {
-    if (!removed || removed.isConnected || !this.detail) return;
+  override componentDidUpdate(_previous: SheetDetailProps, _state: object, picker: MappingFocus | null) {
+    if (!picker || picker.trigger.isConnected || picker.active.isConnected || !this.detail) return;
     const { activeElement, body } = this.detail.ownerDocument;
     if (activeElement && activeElement !== body) return;
     const reload = this.detail.querySelector<HTMLElement>('[data-column-save] button:enabled:not([aria-disabled="true"])');

@@ -152,15 +152,31 @@ function verifiedColumns(header: Row, captured: Map<Binding, HeaderValue>) {
   return verified;
 }
 
+function hasDuplicateKeyAtSavedHeader(old: Sheet, current: Sheet, key: Binding, value: HeaderValue) {
+  const headerRow = old.headerRow ?? 1;
+  const sourceRow = old.sourceHeaderRow ?? old.rows[headerRow - 1]?.sourceRow ?? headerRow;
+  const matchesValue = (cell: Row['cells'][number]) => sameHeaderValue(cell.value, value);
+  return current.rows.some((row, index) => (row.sourceRow ?? index + 1) === sourceRow && (
+    row.cells.findIndex(matchesValue) !== row.cells.findLastIndex(matchesValue) ||
+    row.cells.filter(cell => spreadsheetSourceHeader(cell.value) === key.sourceHeader).length > 1
+  ));
+}
+
 function bindMapped(old: Sheet, current: Sheet, bindings: Binding[], { owners, witnesses, verifyLayout, keyFieldId }: SyncProof) {
   const mapped = bindings.filter(binding => binding.fieldId !== null);
   const ownedFields = new Set(owners.filter(owner => owner.sheetId === old.id).map(owner => owner.fieldId));
   const keyFields = new Set(witnesses.filter(witness => witness.sheetId === old.id).map(witness => witness.keyFieldId));
+  if (keyFieldId !== undefined) keyFields.add(keyFieldId);
   const anchors = mapped.filter(binding => keyFieldId !== undefined ? binding.fieldId === keyFieldId
     : binding.fieldId !== null && (!ownedFields.has(binding.fieldId) || keyFields.has(binding.fieldId)));
   if (anchors.length === 0 || new Set(mapped.map(binding => binding.sourceHeader)).size !== mapped.length) return false;
   const captured = verifyLayout ? capturedHeaders(old, bindings, mapped) : undefined;
   if (verifyLayout && captured === undefined) return false;
+  if (anchors.some(binding => {
+    const value = captured?.get(binding);
+    return value !== undefined && binding.fieldId !== null && keyFields.has(binding.fieldId) &&
+      hasDuplicateKeyAtSavedHeader(old, current, binding, value);
+  })) return false;
   const text = (cell: Row['cells'][number]) => verifyLayout ? spreadsheetSourceHeader(cell.value) : cell.value;
   const headers = current.rows.flatMap((row, index) => anchors.every(binding => {
     const value = captured?.get(binding);

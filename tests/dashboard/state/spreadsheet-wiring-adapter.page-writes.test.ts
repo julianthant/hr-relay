@@ -158,6 +158,46 @@ describe('spreadsheet page writes', () => {
     assert.equal(adapter.draft(libraryId)?.intent, undefined);
     assert.equal(client.workbookSave.mock.calls.length, 1);
   });
+  it('keeps a setup save unconfirmed when its POST is refused under a superseded authority', async () => {
+    const { client } = setup();
+    const workbookSaveState = vi.fn<WorkbookLibraryQueries['workbookSaveState']>();
+    const adapter = createSpreadsheetWiringAdapter({ ...client, workbookSaveState });
+    const original = book(), sheet = { ...original.sheets[0], columnBindings: undefined };
+    const current = saved(3, { ...original, sheets: [sheet] });
+    client.workbookOpen.mockResolvedValue(current);
+    workbookSaveState.mockResolvedValue({ libraryId: 'saved', version: 3, createdAt: current.createdAt, hasQueuedOperation: false });
+    await adapter.open('saved');
+
+    const post = Promise.withResolvers<ReturnType<typeof saved>>();
+    client.workbookSave.mockReturnValueOnce(post.promise);
+    const pending = editMapping(adapter, 'saved', { worksheet: sheet.id, patch: null, canEdit: () => true });
+    await vi.waitFor(() => assert.equal(client.workbookSave.mock.calls.length, 1));
+    const saving = adapter.draft('saved');
+    assert.ok(saving?.phase === 'saving');
+    const { intent } = saving;
+    adapter.setReadAuthority({});
+    post.reject(new DashboardClientError({ kind: 'http', status: 409, code: 'WORKBOOK_VERSION_CONFLICT', message: 'Conflict' }));
+
+    assert.equal((await pending).result?.state, 'uncertain');
+    const held = adapter.draft('saved');
+    assert.ok(held?.phase === 'unconfirmed');
+    assert.equal(held.intent, intent);
+    assert.equal(held.document, saving.document);
+    assert.equal(held.opened?.version, 3);
+    assert.deepEqual(client.workbookOpen.mock.calls, [['saved']]);
+    assert.equal(await closeDraft(adapter, 'saved', true), false);
+
+    assert.equal((await reloadSavedMapping(adapter, 'saved', () => true))?.state, 'uncertain');
+    assert.equal(adapter.draft('saved'), held);
+    const newer = saved(5, current.workbook);
+    client.workbookOpen.mockResolvedValueOnce(newer);
+    assert.deepEqual(await reloadSavedMapping(adapter, 'saved', () => true), { state: 'reloaded', version: 5 });
+    assert.equal(adapter.draft('saved')?.phase, 'saved');
+    assert.deepEqual(adapter.draft('saved')?.document, newer.workbook);
+    assert.deepEqual(workbookSaveState.mock.calls, []);
+    assert.deepEqual(client.workbookSave.mock.calls, [['saved', 3, intent.draft]]);
+    assert.equal(await closeDraft(adapter, 'saved', false), true);
+  });
   it('holds a mapping save when its original matching readback outlives the authority epoch', async () => {
     const { client, adapter } = setup();
     await adapter.open('saved');

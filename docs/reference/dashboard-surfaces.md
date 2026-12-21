@@ -652,8 +652,10 @@ A saved worksheet without column bindings keeps its preview and picker. Set up c
 available with write access. Field pickers return after readback confirms the saved setup.
 If the setup save remains unconfirmed, Back keeps the workbook open, even when chosen again.
 With write access, Reload saved columns checks whether Relay can confirm the earlier save or
-safely reopen the saved version. If the read fails or the proof is incomplete, Relay keeps the
-draft held and leaves Reload available.
+safely reopen the saved version. After a lost reply, the original revision keeps the draft held
+even when the operation queue is empty. A newer revision can release the draft. If the read fails
+or the proof is incomplete, Relay keeps the draft held and leaves Reload available. Reload only
+reads the library.
 When a save becomes unconfirmed or access becomes read-only, a keyboard-focused field picker
 that disappears hands focus to Reload saved columns if enabled, or to the worksheet cells.
 The handoff preserves scroll and leaves focus alone after the operator moves to another control

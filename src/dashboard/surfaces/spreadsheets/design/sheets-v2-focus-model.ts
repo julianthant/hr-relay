@@ -152,6 +152,14 @@ export function useSheetView() {
 
 type ClearedPicker = { key: string; trigger: HTMLButtonElement; popup: HTMLElement | null; heading: HTMLElement };
 
+export function mappingPickerFinalFocus(trigger: HTMLButtonElement | null, popup: HTMLElement | null, interaction: string) {
+  if (!trigger?.isConnected) return false;
+  const { activeElement, body, documentElement } = trigger.ownerDocument;
+  const keyboard = interaction ? interaction === 'keyboard' : documentElement.dataset.hubInput !== 'pointer';
+  if (!keyboard) return false;
+  return activeElement === body || activeElement === trigger || popup?.contains(activeElement) ? trigger : false;
+}
+
 export function useClearedMappingFocus(mapping: Mapping) {
   const pending = useRef<ClearedPicker | null>(null);
   useLayoutEffect(() => {

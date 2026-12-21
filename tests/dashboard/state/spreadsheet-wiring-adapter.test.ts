@@ -116,6 +116,25 @@ it('clears a typed refusal as a known result while preserving the local draft an
   assert.equal(adapter.draft('saved')?.opened?.version, 3);
 });
 
+it('shows catalog recovery for a protected mapping refusal and retains the unsaved draft', async () => {
+  const { client, adapter } = setup();
+  const code = 'WORKBOOK_MAPPING_SAVE_REFUSED';
+  const transport = createDashboardClient({ baseUrl: 'http://relay.test', fetchImpl: async () =>
+    Response.json({ state: 'error', code, message: 'Synthetic private server detail', retryable: false }, { status: 400 }) });
+  client.workbookSave.mockImplementation((...args) => transport.workbookSave(...args));
+  await adapter.open('saved');
+  const draft = { ...book(), name: 'Unsaved.xlsx' };
+  adapter.change('saved', draft, true);
+  const result = await adapter.save('saved', draft);
+  assert(result.state === 'refused');
+  assert.deepEqual(result, { state: 'refused', reason: ERROR_CATALOG[code].text });
+  assert.match(result.reason, /Reload saved columns.*original columns.*import a verified source/u);
+  assert.equal(adapter.draft('saved')?.intent, undefined);
+  assert.equal(adapter.draft('saved')?.document, draft);
+  assert.equal(adapter.draft('saved')?.opened?.version, 3);
+  assert.equal(client.workbookOpen.mock.calls.length, 1);
+});
+
 it('discards every ordinary draft and prevents late list and open responses from restoring discarded state', async () => {
   const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
   adapter.change('saved', { ...book(), name: 'Discard.xlsx' }, true);

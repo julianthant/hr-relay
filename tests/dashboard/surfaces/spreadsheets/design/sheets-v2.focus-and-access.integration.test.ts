@@ -40,6 +40,17 @@ const click = (element: Element | null | undefined) => {
 };
 const button = (text: string) => [...document.body.querySelectorAll('button')].find(node => node.textContent?.trim() === text);
 
+function describeElement(element: Element | null | undefined) {
+  const label = element?.getAttribute('aria-label')
+    ?? (element?.matches('button, [role="menuitemradio"]') ? element.textContent?.trim() : null);
+  return { tag: element?.tagName ?? null, label: label?.slice(0, 80) ?? null, connected: element?.isConnected ?? null };
+}
+
+function assertElementIdentity(actual: Element | null | undefined, expected: Element | null | undefined) {
+  const exactIdentity = actual === expected;
+  assert.equal(exactIdentity, true, JSON.stringify({ actual: describeElement(actual), expected: describeElement(expected), exactIdentity }));
+}
+
 const storyRow = () => host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]');
 
 async function readyLibrary() {
@@ -174,6 +185,63 @@ it.each(['field', 'search', 'outside'] as const)('keeps focus in the operator’
   assert.equal(document.activeElement, location === 'field' ? preview : focused);
 });
 
+async function failMappingReadback(moveFocusToSearch: boolean) {
+  const { client } = sheetsStoryServer({ seed: 'few' });
+  const readback = Promise.withResolvers<Awaited<ReturnType<DashboardClient['workbookOpen']>>>();
+  const served = { ...client };
+  const open = vi.spyOn(served, 'workbookOpen')
+    .mockImplementationOnce(id => client.workbookOpen(id))
+    .mockReturnValueOnce(readback.promise);
+  const save = vi.spyOn(served, 'workbookSave').mockRejectedValueOnce(new Error('Synthetic save reply lost'));
+  const menu = () => document.querySelector('[data-slot="dropdown-menu-content"][data-open]');
+
+  await render(served);
+  await enterRow();
+  const employee = () => host.querySelector('button[aria-label="Employee ID column, Employee ID"]');
+  await vi.waitFor(() => assert.ok(employee()));
+  await click(employee());
+  const options = menu()?.querySelectorAll('[role="menuitemradio"]') ?? [];
+  await click([...options].find(option => option.textContent?.trim() === 'None'));
+  await vi.waitFor(() => assert.equal(open.mock.calls.length, 2));
+  assert.equal(save.mock.calls.length, 1);
+  assertElementIdentity(button('Reload saved columns'), undefined);
+
+  const picker = host.querySelector<HTMLButtonElement>('button[aria-label="Legal name column, Name"]');
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Search this sheet"]');
+  assert.ok(picker && search);
+  await act(async () => {
+    picker.focus();
+    picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  });
+  const popup = menu();
+  assert.ok(popup && !host.contains(popup));
+  assert.equal(popup.querySelector('[data-slot="dropdown-menu-label"]')?.textContent, 'Legal name column');
+  await vi.waitFor(() => {
+    assert.equal(document.activeElement?.getAttribute('role'), 'menuitemradio');
+    assert.ok(popup.contains(document.activeElement));
+  });
+  if (moveFocusToSearch) {
+    await act(async () => { search.focus(); });
+    assertElementIdentity(document.activeElement, search);
+  }
+
+  await act(async () => { readback.reject(new Error('Synthetic readback failure')); });
+  const reload = button('Reload saved columns');
+  assert.ok(reload && !reload.disabled);
+  assert.equal(picker.isConnected, false);
+  assert.equal(popup.isConnected, false);
+  assertElementIdentity(document.activeElement, moveFocusToSearch ? search : reload);
+  assert.equal(save.mock.calls.length, 1);
+}
+
+it('focuses Reload saved columns when a keyboard mapping menu disappears after readback fails', async () => {
+  await failMappingReadback(false);
+});
+
+it('keeps focus moved from a keyboard mapping menu to worksheet search when readback fails', async () => {
+  await failMappingReadback(true);
+});
+
 it('preserves focus the operator moves outside while a workbook failure arrives', async () => {
   const { client } = sheetsStoryServer();
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();
@@ -184,7 +252,7 @@ it('preserves focus the operator moves outside while a workbook failure arrives'
   outside.focus();
   await act(async () => { pending.reject(new Error('synthetic failure')); });
   await vi.waitFor(() => assert.ok(host.querySelector('[role="alert"]')));
-  assert.equal(document.activeElement === outside, true);
+  assertElementIdentity(document.activeElement, outside);
 });
 
 it.each([false, true])('focuses Retry on a failed sample pointer open unless Back was chosen manually (%s)', async manualBack => {
