@@ -13,7 +13,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | I-9 Check | Checks a scanned I-9 packet against UCPath and looks up who signed Section 2 | UCPath, I-9 Complete | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
 | Oath Signature | Checks the signed oath in CRM and records one exact date for the employee in UCPath | CRM, UCPath | In review |
-| Oath Upload | Reads a scanned oath PDF, waits for my review, runs Oath Signature for each approved signer, then prepares one ServiceNow inquiry with the PDF | CRM, UCPath, ServiceNow | Dry run only |
+| Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | CRM, UCPath, ServiceNow | Dry run only |
 | CRM Document Download | Downloads the documents on an employee's onboarding record | CRM | Built |
 
 "Running" means I use it for real work today. "In review" means the workflow is built and on the
@@ -25,9 +25,10 @@ Oath Upload holds live runs until ServiceNow can verify the ticket and its saved
 together. Relay checks the hold when it plans the run, when I confirm it and when the run executes,
 so no signer is saved in UCPath while it stands. The
 [write-safety reference](../reference/write-safety.md#not-built-yet) owns that prerequisite. A dry
-run previews every signer and the inquiry and saves nothing. Every approved signer must finish
-with a matching result before the inquiry. A failed, skipped or pending signer stops the run, and no
-option bypasses that check. Filing the PDF on its own, without the signer runs, is not built.
+run stops after the signer previews, before opening ServiceNow or preparing the inquiry. It saves
+no signature dates in UCPath. Every approved signer must finish with a matching result before the
+inquiry. A failed, skipped or pending signer stops the run, and no option bypasses that check.
+Filing the PDF on its own, without the signer runs, is not built.
 
 More workflows are coming. Each one starts as an HR task I do by hand often enough to be worth
 automating.

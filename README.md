@@ -33,7 +33,7 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
 | Oath Signature | Verifies the employee and signed oath, then records the signature date in UCPath | In review |
-| Oath Upload | Reads a scanned oath PDF, runs Oath Signature for every approved signer, then prepares a ServiceNow inquiry | Dry run only |
+| Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | Dry run only |
 | More to come | New workflows are on the way | Planned |
 
 "Running" means I use it for real work today. "In review" means it is built and waiting on a full
