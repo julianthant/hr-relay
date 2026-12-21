@@ -35,6 +35,14 @@ function keepsApproval(approval: RerunApproval, navigation: RerunApproval["origi
   return navigation?.start === true && sameRerun(approval.source, navigation.view.launchRerun);
 }
 
+function restoreLaunchFocus(opener: HTMLElement | null, mainRegionId: string): void {
+  if (opener?.isConnected && !opener.matches(":disabled")) {
+    opener.focus();
+    if (document.activeElement === opener) return;
+  }
+  restoreDashboardTakeoverFocus(document, RUN_START_DOOR_ID, mainRegionId);
+}
+
 export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authority?: object, settingsOpen = false) {
   const navigation = useViewNavigation();
   const [localOpen, setLocalOpen] = useState(initialOpen);
@@ -76,8 +84,7 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
   const closeFocus = useCallback((event: Event) => {
     event.preventDefault();
     if (!mounted.current) return;
-    if (launcher.current?.isConnected) launcher.current.focus();
-    else restoreDashboardTakeoverFocus(document, RUN_START_DOOR_ID, mainRegionId);
+    restoreLaunchFocus(launcher.current, mainRegionId);
   }, [mainRegionId]);
   const rerunInputText = draftTextFor(rerunDraft, rerunSource, authority);
   const rerunInOneClick = allowOneClick && open && sameRerun(oneClick?.source, rerunSource);

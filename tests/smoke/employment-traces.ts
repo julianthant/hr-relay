@@ -1,16 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { answerScriptedGate, seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
 import { ONBOARDING_EMAIL, ONBOARDING_SCRIPT, SEPARATIONS_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
 import { COMPOSITION_EID } from "../support/helpers/separations-composition-fixtures.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
-import { StartPlanRequestSchema, StartPlanWireSchema } from "../../src/models/dashboard/start-plan.js";
 import { I9LookupError } from "../../src/models/systems/i9/read-section2-signer.js";
+import { operatorFailureSentence } from "../../src/models/failures/error-catalog.js";
 import { CommandResultSchema } from "../../src/rules/commands/commands.js";
-import { singleAppliedRunId } from "../support/fixtures/operator-command-fixtures.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
 import { createDashboardTransport } from "../../src/dashboard/client/transport.js";
 import type { SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { retryFromLogs, shapeSignerStream, tabTo, WITHHELD_PROFILE, WITHHELD_SIGNER } from "../support/helpers/dashboard/smoke/signer-keyboard.js";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { SEEDED_PREFERENCE_WRITE, type PageFailures } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema } from "../../src/models/workflows/onboarding/read-write-plan.js";
@@ -126,26 +127,45 @@ export async function failHireRead({ dashboard, seeded, page, failures }: TraceF
   expect(seeded.scripted.writes()).toHaveLength(0);
 }
 
-export function retryHireSigner(code: "I9_AUDIT_INCONCLUSIVE" | "I9_SEARCH_INCOMPLETE_RECORD", reason: string) {
+type SignerFailure = "I9_AUDIT_INCONCLUSIVE" | "I9_SEARCH_INCOMPLETE_RECORD";
+const AUDIT_REASON = "The I-9 audit did not establish whether Section 2 was signed. No profile was created.";
+
+async function failSigner(fixtures: TraceFixtures, code: SignerFailure, reason: string) {
+  const { request, runId, row } = await onboardingStarted(fixtures);
+  const run = await fixtures.seeded.scripted.drive(runId);
+  expect(run.position).toEqual({ at: "step", nodeId: "crm-source" });
+  expect(await run.advance()).toEqual({ at: "step", nodeId: "ucpath-source" });
+  expect(await run.advance()).toEqual({ at: "step", nodeId: "lookup-source" });
+  expect(await run.fail(new I9LookupError(code))).toEqual({ at: "step", nodeId: "crm-source" });
+  expect(await run.advance()).toEqual({ at: "step", nodeId: "ucpath-source" });
+  expect(await run.advance()).toMatchObject({ at: "settled", outcome: { state: "failed", runId } });
+  await expect(row).toContainText("Failed");
+  const { rowRevision } = RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`));
+  const failure = RunDetailSectionResponseSchema.parse(await request(`/api/v1/runs/${runId}/failure`));
+  expect(failure).toMatchObject({ section: "failure", payload: { state: "available", value: {
+    runId, workflowId: "onboarding", nodeId: "i9-lookup", code: "ONBOARDING_I9_LOOKUP_UNRESOLVED",
+    writeState: "not-attempted", display: { observation: reason }, retry: { command: "retry", expectedVersion: rowRevision },
+  } } });
+  if (failure.section !== "failure" || failure.payload.state !== "available" || failure.payload.value.display === undefined) {
+    throw new Error("Expected an available signer failure display");
+  }
+  return { request, runId, row, rowRevision, title: failure.payload.value.display.title };
+}
+
+async function openSignerLogs({ dashboard, page }: Pick<TraceFixtures, "dashboard" | "page">, { row, runId }: Awaited<ReturnType<typeof failSigner>>) {
+  await tabTo(page, row.locator("[data-queue-open]"));
+  await page.keyboard.press("Enter");
+  await dashboard.expectRunOpen(runId);
+}
+
+export function retryHireSigner(code: SignerFailure, reason: string) {
   return async ({ dashboard, seeded, page, failures }: TraceFixtures) => {
-    const { request, runId, row } = await onboardingStarted({ dashboard, seeded, page, failures });
-    const run = await seeded.scripted.drive(runId);
-    expect(run.position).toEqual({ at: "step", nodeId: "crm-source" });
-    expect(await run.advance()).toEqual({ at: "step", nodeId: "ucpath-source" });
-    expect(await run.advance()).toEqual({ at: "step", nodeId: "lookup-source" });
-    expect(await run.fail(new I9LookupError(code))).toEqual({ at: "step", nodeId: "crm-source" });
-    expect(await run.advance()).toEqual({ at: "step", nodeId: "ucpath-source" });
-    expect(await run.advance()).toMatchObject({ at: "settled", outcome: { state: "failed", runId } });
-    await expect(row).toContainText("Failed");
-    const { rowRevision } = RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`));
-    const failure = RunDetailSectionResponseSchema.parse(await request(`/api/v1/runs/${runId}/failure`));
-    expect(failure).toMatchObject({ section: "failure", payload: { state: "available", value: {
-      runId, workflowId: "onboarding", nodeId: "i9-lookup", code: "ONBOARDING_I9_LOOKUP_UNRESOLVED",
-      writeState: "not-attempted", display: { observation: reason }, retry: { command: "retry", expectedVersion: rowRevision },
-    } } });
-    await dashboard.openRun(runId);
-    const message = dashboard.runPanel.getByText(`${reason} No changes were made by this step.`, { exact: true });
-    const retry = dashboard.runPanel.getByRole("button", { name: "Retry step", exact: true });
+    const failed = await failSigner({ dashboard, seeded, page, failures }, code, reason);
+    const { request, runId, rowRevision, title } = failed;
+    await openSignerLogs({ dashboard, page }, failed);
+    const card = dashboard.runPanel.getByRole("form", { name: title, exact: true });
+    const message = card.getByText(`${reason} No changes were made by this step.`, { exact: true });
+    const retry = card.getByRole("button", { name: "Retry step", exact: true });
     await expect(message).toBeVisible();
     await expect(retry).toBeEnabled();
     await dashboard.expectNoSidewaysScroll();
@@ -158,13 +178,13 @@ export function retryHireSigner(code: "I9_AUDIT_INCONCLUSIVE" | "I9_SEARCH_INCOM
     const attemptsName = /^Attempts for /u;
     const attempts = replacementRow.getByRole("button", { name: attemptsName });
     await expect(attempts).toBeVisible();
-    await attempts.focus();
-    await expect(attempts).toBeFocused();
-    await page.keyboard.press("Enter");
-    const originalAttempt = page.getByRole("menu", { name: attemptsName })
-      .getByRole("menuitemradio", { name: /^#1(?:\s|$)/u });
+    await tabTo(page, attempts);
+    await page.keyboard.press("ArrowDown");
+    const menu = page.getByRole("menu", { name: attemptsName });
+    await expect(menu.getByRole("menuitemradio", { name: /^#2(?:\s|$)/u })).toBeFocused();
+    const originalAttempt = menu.getByRole("menuitemradio", { name: /^#1(?:\s|$)/u });
     await expect(originalAttempt).toBeVisible();
-    await originalAttempt.focus();
+    await page.keyboard.press("ArrowDown");
     await expect(originalAttempt).toBeFocused();
     await page.keyboard.press("Enter");
     await dashboard.expectRunOpen(runId);
@@ -174,85 +194,59 @@ export function retryHireSigner(code: "I9_AUDIT_INCONCLUSIVE" | "I9_SEARCH_INCOM
   };
 }
 
-async function advanceRetry(page: Page, dialog: Locator) {
-  const next = dialog.getByRole("button", { name: "Next", exact: true });
-  await expect(next).toBeEnabled();
-  await next.focus();
-  await expect(next).toBeFocused();
-  await page.keyboard.press("Enter");
+export function signerFallback(variant: "unverified" | "older") {
+  return async ({ dashboard, page, seeded, failures }: TraceFixtures) => {
+    const failed = await failSigner({ dashboard, page, seeded, failures }, "I9_AUDIT_INCONCLUSIVE", AUDIT_REASON);
+    await shapeSignerStream(page, failed.runId, failed.rowRevision, variant);
+    await openSignerLogs({ dashboard, page }, failed);
+    const fallback = operatorFailureSentence("ONBOARDING_I9_LOOKUP_UNRESOLVED");
+    const message = dashboard.runPanel.getByText(`${fallback} No changes were made by this step.`, { exact: true });
+    const card = dashboard.runPanel.getByRole("form").filter({ has: message });
+    await expect(card).toBeVisible();
+    await expect(card.getByRole("button", { name: "Retry step", exact: true })).toBeEnabled();
+    if (variant === "unverified") {
+      await expect(card.getByRole("heading", { name: failed.title, exact: true })).toBeVisible();
+      await expect(card.getByText(`While trying to ${failed.title}`, { exact: true })).toBeVisible();
+    }
+    await expect(card).not.toContainText(AUDIT_REASON);
+    await expect(card).not.toContainText(WITHHELD_SIGNER);
+    await expect(card).not.toContainText(WITHHELD_PROFILE);
+    expect(seeded.scripted.writes()).toHaveLength(0);
+  };
 }
 
-async function dismissPlanningRetry(page: Page, dialog: Locator, retry: Locator) {
-  const endpoint = new URL("/api/v1/start-plans", page.url()).href;
-  const release = Promise.withResolvers<void>();
-  await page.route(endpoint, async route => {
-    const response = await route.fetch({ maxRedirects: 0 });
-    await release.promise;
-    await route.fulfill({ response });
-  }, { times: 1 });
-  try {
-    await retry.focus();
-    await expect(retry).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toBeFocused();
-    await advanceRetry(page, dialog);
-    const start = dialog.getByRole("button", { name: "Start live run", exact: true });
-    await expect(start).toBeEnabled();
-    await start.focus();
-    await expect(start).toBeFocused();
-    const [pending] = await Promise.all([
-      page.waitForRequest(request => request.url() === endpoint && request.method() === "POST"),
-      page.keyboard.press("Enter"),
-    ]);
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
-    await expect(retry).toBeFocused();
-    const lateReply = page.waitForResponse(response => response.request() === pending);
-    release.resolve();
-    const response = await lateReply;
-    expect(response.ok()).toBe(true);
-    StartPlanWireSchema.parse(await response.json());
-    await expect(dialog).toBeHidden();
-    await expect(retry).toBeFocused();
-  } finally {
-    release.resolve();
-  }
-}
-
-async function retryFromLogs({ dashboard, page, retry, source }: {
-  dashboard: DashboardPage; page: Page; retry: Locator; source: { runId: string; expectedVersion: number };
-}) {
-  const commands: unknown[] = [];
-  const plans: unknown[] = [];
-  page.on("request", request => {
-    const path = new URL(request.url()).pathname;
-    if (path === "/api/v1/commands") commands.push(request.postDataJSON());
-    if (path === "/api/v1/start-plans") plans.push(request.postDataJSON());
+export async function dismissStaleSignerRetry({ dashboard, page, seeded, failures }: TraceFixtures) {
+  const failed = await failSigner({ dashboard, page, seeded, failures }, "I9_AUDIT_INCONCLUSIVE", AUDIT_REASON);
+  const { request, runId, rowRevision } = failed;
+  await shapeSignerStream(page, runId, rowRevision, "stale");
+  await openSignerLogs({ dashboard, page }, failed);
+  const retry = page.getByRole("button", { name: "Retry step", exact: true, includeHidden: true });
+  await tabTo(page, retry);
+  const opener = await retry.evaluateHandle(node => node);
+  const launches: string[] = [];
+  page.on("request", sent => {
+    const path = new URL(sent.url()).pathname;
+    if (path === "/api/v1/commands" || path === "/api/v1/start-plans") launches.push(path);
   });
-  const dialog = page.getByRole("dialog", { name: "Rerun", exact: true });
-  await dismissPlanningRetry(page, dialog, retry);
-  expect(commands).toEqual([]);
-  expect(plans).toHaveLength(1);
-  await page.keyboard.press("Space");
-  await expect(dialog).toBeFocused();
-  await advanceRetry(page, dialog);
-  const start = dialog.getByRole("button", { name: "Start live run", exact: true });
-  await expect(start).toBeEnabled();
-  expect(plans).toHaveLength(1);
-  await dashboard.expectNoSidewaysScroll();
-  expect(commands).toEqual([]);
-  await start.focus();
-  await expect(start).toBeFocused();
-  const reply = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/commands"
-    && response.request().method() === "POST");
   await page.keyboard.press("Enter");
-  const replacement = singleAppliedRunId(CommandResultSchema.parse(await (await reply).json()));
+  const dialog = page.getByRole("dialog", { name: "Rerun", exact: true });
+  await expect(dialog).toBeFocused();
+  const renamed = CommandResultSchema.parse(await request("/api/v1/commands", {
+    commandId: randomUUID(), requestedAt: SEEDED_NOW, requestedBy: "local-operator", source: "queue",
+    family: "run", type: "rename", target: { runId, expectedVersion: rowRevision }, payload: { displayName: "Renamed signer fixture" },
+  }));
+  expect(renamed.state).toBe("applied");
+  await expect(failed.row).toContainText("Renamed signer fixture");
+  await expect(retry).toBeVisible();
+  await expect(retry).toBeDisabled();
+  expect(await retry.evaluate((node, original) => node === original, opener)).toBe(true);
+  await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  expect(commands).toEqual([expect.objectContaining({ family: "start", type: "start-run" })]);
-  expect(plans).toHaveLength(2);
-  for (const plan of plans) expect(StartPlanRequestSchema.parse(plan).rerunSource).toMatchObject(source);
-  return replacement;
+  await expect(dashboard.startRunButton).toBeFocused();
+  await expect(retry).toBeDisabled();
+  expect(launches).toEqual([]);
+  expect(seeded.scripted.writes()).toHaveLength(0);
+  await opener.dispose();
 }
 
 async function holdDayCursor(seeded: SeededServer): Promise<Record<string, string>> {

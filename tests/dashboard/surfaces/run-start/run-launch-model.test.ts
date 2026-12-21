@@ -9,6 +9,7 @@ import type { AppRouteState } from '../../../../src/dashboard/app/navigation/url
 import { ViewNavigationProvider } from '../../../../src/dashboard/app/navigation/view-navigation.js';
 import { ViewRouteSchema,type RouteSetter } from '../../../../src/dashboard/app/navigation/view-route-model.js';
 import { useRunLaunch } from '../../../../src/dashboard/surfaces/run-start/run-launch-model.js';
+import { RUN_START_DOOR_ID } from '../../../../src/dashboard/app/dashboard-app-model.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
@@ -17,6 +18,55 @@ afterEach(async () => { await act(async () => root?.unmount()); root = undefined
 const RAW = { runId: '00000000-0004-4000-8000-000000000004', expectedVersion: 4, label: 'EID 10555001', traceId: 'pl-090404-0004' };
 const sourceOf = (raw: typeof RAW) => { const source = ViewRouteSchema.parse({ launchRerun: raw }).launchRerun; assert.ok(source); return source; };
 const SOURCE = sourceOf(RAW);
+
+describe('rerun close focus', () => {
+  async function assertCloseFocus(condition: 'available' | 'disabled' | 'removed' | 'unfocusable', doorPresent: boolean, landing: 'opener' | 'door' | 'main') {
+    let controller: ReturnType<typeof useRunLaunch> | undefined;
+    function Probe() { controller = useRunLaunch(false, 'main'); return null; }
+    const host = document.createElement('div');
+    const main = document.createElement('main');
+    main.id = 'main';
+    main.tabIndex = -1;
+    const door = document.createElement('button');
+    door.id = RUN_START_DOOR_ID;
+    const opener = document.createElement(condition === 'unfocusable' ? 'div' : 'button');
+    opener.tabIndex = 0;
+    const dialog = document.createElement('div');
+    dialog.tabIndex = -1;
+    document.body.append(host, main, opener, dialog);
+    if (doorPresent) document.body.append(door);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(Probe)));
+    opener.focus();
+    assert.equal(document.activeElement, opener);
+    await act(async () => controller?.openRerun(SOURCE));
+    assert.equal(controller?.open, true);
+    assert.equal(controller?.rerunInOneClick, false);
+    dialog.focus();
+    assert.equal(document.activeElement, dialog);
+    if (condition === 'disabled') opener.setAttribute('disabled', '');
+    if (condition === 'removed') opener.remove();
+    if (condition === 'unfocusable') opener.removeAttribute('tabindex');
+    await act(async () => controller?.setOpen(false));
+    assert.equal(controller?.open, false);
+    dialog.remove();
+    const event = new Event('closeAutoFocus', { cancelable: true });
+    controller?.closeFocus(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(document.activeElement, { opener, door, main }[landing]);
+  }
+
+  it.each([
+    ['disabled', true, 'door'],
+    ['unfocusable', true, 'door'],
+    ['disabled', false, 'main'],
+  ] as const)('restores focus for a %s opener with door present %s to %s', assertCloseFocus);
+
+  it.each([
+    ['available', true, 'opener'],
+    ['removed', true, 'door'],
+  ] as const)('preserves focus recovery for a %s opener with door present %s to %s', assertCloseFocus);
+});
 
 describe('served rerun launch source identity', () => {
   it('keeps correction text local to the exact source and authority', async () => {

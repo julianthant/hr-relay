@@ -32,6 +32,8 @@ function parkedWriteStep(write: ParkedWriteDetailWire, detail: RunDetailWire): P
   return { step: { id, time, title: "Write parked", system: write.system, entries: [{ kind: "decision", id, time, decision }] }, order, nodeId };
 }
 
+const NO_PROFILE_CREATED = " No profile was created.";
+
 function failureObservation(failure: FailureDetailWire, detail: RunDetailWire): string | undefined {
   const observation = failure.display?.observation;
   if (failure.code === "CRM_SIGN_IN_FAILED") return observation;
@@ -40,16 +42,20 @@ function failureObservation(failure: FailureDetailWire, detail: RunDetailWire): 
     || detail.header.status !== "failed" || detail.header.traceId !== failure.traceId
     || failure.nodeId !== "i9-lookup" || failure.writeState !== "not-attempted") return undefined;
   return ["I9_AUDIT_INCONCLUSIVE", "I9_SEARCH_INCOMPLETE_RECORD"].some(code =>
-    observation === `${operatorFailureSentence(code)} No profile was created.`) ? observation : undefined;
+    observation === `${operatorFailureSentence(code)}${NO_PROFILE_CREATED}`) ? observation : undefined;
 }
 
 function failureDecision(failure: FailureDetailWire, detail: RunDetailWire, title: string): LogDecision {
   const noScreenshot = failureScreenshotReason(failure);
   const observation = failureObservation(failure, detail);
-  const writeNote = failure.code === "ONBOARDING_I9_LOOKUP_UNRESOLVED" && failure.writeState === "not-attempted"
+  const unresolvedLookup = failure.code === "ONBOARDING_I9_LOOKUP_UNRESOLVED";
+  const catalogMessage = operatorFailureSentence(failure.code);
+  const message = unresolvedLookup && failure.writeState !== "not-attempted"
+    ? catalogMessage.replace(NO_PROFILE_CREATED, "") : observation ?? catalogMessage;
+  const writeNote = unresolvedLookup && failure.writeState === "not-attempted"
     ? "No changes were made by this step." : writeStateNote(failure.writeState);
   return { title, state: failure.writeState === "unknown" && failure.code !== "RUN_READ_BACK_FAILED" ? "unconfirmed" : "failed",
-    message: observation ?? operatorFailureSentence(failure.code), ...failureCardFacts(failure.display),
+    message, ...failureCardFacts(failure.display),
     ...(failure.writeState === "not-attempted" ? { footer: writeNote } : { caution: writeNote }),
     ...(noScreenshot === undefined ? {} : { unavailableCapture: noScreenshot }),
     ...(failure.decision === undefined ? {} : { served: failure.decision }) };
