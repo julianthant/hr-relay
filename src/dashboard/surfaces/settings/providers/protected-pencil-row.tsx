@@ -39,11 +39,15 @@ export function ProtectedPencilRow({ editor, name, label, description }: {
   const pencil = useRef<HTMLButtonElement>(null);
   const credentials = editor.protectedEditor;
   const { setExplicitSave } = credentials;
-  useEffect(() => { setExplicitSave(open); return () => setExplicitSave(false); }, [open, setExplicitSave]);
   const operation = credentials.draft[name];
   const explicitDraft = explicitSet(operation);
   const discardExplicit = useEffectEvent(() => credentials.reset(name));
-  useEffect(() => { if (readOnly && explicitDraft) discardExplicit(); }, [readOnly, explicitDraft, credentials.save.state, credentials.savingNames.length]);
+  useEffect(() => {
+    if (readOnly && explicitDraft) discardExplicit();
+    if (!open || readOnly) return;
+    setExplicitSave(true);
+    return () => setExplicitSave(false);
+  }, [open, readOnly, explicitDraft, credentials.save.state, credentials.savingNames.length, setExplicitSave]);
   if (editor.editor.state !== "loaded") return null;
   const authority = editor.editor.document.protectedSettings;
   const stored = authority.state === "available" ? authority.entries[name] : undefined;

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { ProfileOnboardingStateSchema } from "../../../../src/models/profiles/public-profile.js";
 import type { ServedOnboardingPort } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 import { OnboardingSetup } from "../../../../src/dashboard/surfaces/shell/onboarding-setup.js";
@@ -99,5 +99,35 @@ it.each(["owned", "moved", "stale", "passive"])("settles Reopen with %s focus ow
   } finally {
     late.resolve(opened);
     await f.close();
+  }
+});
+
+it.each(["open", "refused"])("releases Reopen focus ownership on unmount before a late %s settlement", async outcome => {
+  const opened = draft({ state: "open", generation: 2 });
+  const late = Promise.withResolvers<typeof opened>();
+  const f = await mount(draft({ state: "closed", generation: 1 }), { reopenBrowser: () => late.promise });
+  const listeners = vi.spyOn(document, "addEventListener");
+  let mounted = true;
+  try {
+    const reopen = f.button("Reopen");
+    assert.ok(reopen);
+    reopen.focus();
+    await act(async () => reopen.click());
+    assert.equal(f.button("Reopening…")?.disabled, true);
+    const options = listeners.mock.calls.find(([event, , options]) => event === "focusin" && typeof options === "object" && options?.signal)?.[2];
+    assert.ok(typeof options === "object" && options?.signal);
+    assert.equal(options.signal.aborted, false);
+    await f.close();
+    mounted = false;
+    assert.equal(options.signal.aborted, true);
+    await act(async () => {
+      if (outcome === "open") late.resolve(opened);
+      else late.reject(Object.assign(new Error("refused"), { code: "DUO_SETUP_STOP_FAILED" }));
+    });
+    assert.equal(f.host.childElementCount, 0);
+  } finally {
+    listeners.mockRestore();
+    if (mounted) await f.close();
+    late.resolve(opened);
   }
 });
