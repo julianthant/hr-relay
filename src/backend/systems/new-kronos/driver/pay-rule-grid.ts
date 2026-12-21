@@ -63,10 +63,10 @@ function observePeopleGrid(table: Element, watch: boolean) {
 type PeopleSave = { button: Element; emplId: string; selectors: typeof peopleSelectors; idPattern: RegExp };
 
 function guardPeopleSave(state: ReturnType<typeof observePeopleGrid>, save: PeopleSave) {
-  const { grid, table, unchanged } = state;
   const { button, emplId, selectors, idPattern } = save;
   const doc = button.ownerDocument;
-  if (!doc.defaultView || !table || table.ownerDocument !== doc || !unchanged) throw new Error("Save has no People grid observation in its document");
+  if (!doc.defaultView || !state.table || state.table.ownerDocument !== doc || !state.unchanged) throw new Error("Save has no People grid observation in its document");
+  const table = state.table, unchanged = state.unchanged;
   const controller = new AbortController();
   let phase: "pending" | "armed" | "pressed" | "spent" = "pending";
   function possibleHeader(person: Element) {
@@ -104,7 +104,7 @@ function guardPeopleSave(state: ReturnType<typeof observePeopleGrid>, save: Peop
     doc.defaultView.addEventListener(event, checkGesture, { capture: true, signal: controller.signal });
   }
   return {
-    grid,
+    grid: state.grid,
     arm() {
       if (phase !== "pending") throw new Error("People Save gesture was already refused");
       phase = "armed";
