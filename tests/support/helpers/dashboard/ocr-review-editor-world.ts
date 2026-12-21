@@ -98,7 +98,8 @@ function applyReviewCommand(state: WorldState, ocr: OcrReview, request: Extract<
       if (record.recordId !== request.payload.recordId) return record;
       if (request.type !== "correct-ocr-record") return { ...record, discarded: request.type === "discard-ocr-record" };
       const { pages, ...fields } = request.payload;
-      return { ...record, ...fields, ...(record.provenance === undefined ? {} : {
+      const { contactAddress: _previousAddress, ...prior } = record;
+      return { ...prior, ...fields, ...(record.provenance === undefined ? {} : {
         provenance: { ...record.provenance, pages: pages ?? record.provenance.pages } }) };
     }) });
   state.runVersion++;
@@ -202,11 +203,13 @@ function worldClient(state: WorldState): DashboardClient {
     subscribeDay: input => serveDay(state, input) };
 }
 
-export function editorWorld(unknownOnce = false, delegated = true, hosted?: HostedWorld) {
+export function editorWorld(unknownOnce = false, delegated = true, hosted?: HostedWorld, verifiedAddress = false) {
   const state: WorldState = { runVersion: 1, deliveredVersion: 1, page: ocrReviewPageFixture(), delegated, hosted, onParent: hosted !== undefined, commands: [],
     recorded: new Map<string, { request: CommandRequest; result: CommandResult }>(), loseReply: unknownOnce, lookup: "recorded",
     show: () => undefined, churn: () => undefined, refreshPaused: false, dayRefreshes: 0, day: FIXTURE_DAY_WIRE.day, open: true, streams: [] };
   const initial = state.page.ocr; assert.ok(initial);
+  if (verifiedAddress) initial.revision.records = initial.revision.records.map(record => ({ ...record, contactAddress: { kind: "explicit",
+    fields: { address1: null, address2: "Unit 2", city: null, state: null, postalCode: null, country: "Canada" } } }));
   state.page = editablePage(state, initial);
   const client = worldClient(state), executor = new CommandExecutor(() => state.scope), epoch = { client, bootstrap: FIXTURE_BOOTSTRAP };
   const DayHost = dayHost(state, { client, executor, epoch });

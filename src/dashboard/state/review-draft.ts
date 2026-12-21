@@ -9,6 +9,7 @@ import type { CommandOutcome } from "../app/commands/command-executor.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
+import { contactApprovalBlocker } from "../surfaces/run-detail/review/review-contact-address.js";
 import { correctedOcrRecord } from "../surfaces/run-detail/review/review-model.js";
 import { hasReviewDraft, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
 
@@ -79,8 +80,10 @@ export function draftRequest({ binding, page, draft, revision }: SendableDraft):
 export function approvalRequest(binding: DashboardCommandBinding, page: ReviewPage): CommandRequest | undefined {
   const review = page.ocr;
   if (review?.approval === undefined) return undefined;
-  const commandId = crypto.randomUUID(), requestedAt = binding.authority.now();
   const selected = review.revision.records.filter(record => !record.discarded);
+  if (review.revision.seed.review.formType === "emergency-contact" && (selected.length === 0
+    || selected.some(record => record.assertedEid === null || record.fields.blockingPaths.length > 0 || contactApprovalBlocker(record) !== undefined))) return undefined;
+  const commandId = crypto.randomUUID(), requestedAt = binding.authority.now();
   const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: page.runId, revision: review.revision.revision,
     reviewDigest: review.digest, selectedRecordIds: selected.map(record => record.recordId), records: selected,
     approvedBy: binding.scope.actorId, approvedAt: requestedAt });

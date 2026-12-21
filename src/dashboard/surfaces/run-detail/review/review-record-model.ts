@@ -1,6 +1,6 @@
 import type { OcrFormType } from "../../../../models/ocr/form-registry.js";
 
-export type ReviewField = Readonly<{ key: string; label: string; value: string; kind?: "date" | "boolean" | "relationship"; section?: string; readOnly?: boolean }>;
+export type ReviewField = Readonly<{ key: string; label: string; value: string; kind?: "date" | "boolean" | "relationship" | "contact-address-mode"; section?: string; readOnly?: boolean }>;
 export type ReviewRecordView = Readonly<{
   id: string; page: number; kind: OcrFormType | "contact" | "verify" | "separation";
   fields: readonly ReviewField[]; selected: boolean; unknown?: boolean;

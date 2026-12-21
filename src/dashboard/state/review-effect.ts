@@ -23,7 +23,7 @@ function addedRecordMatches({ revision: { seed } }: OcrReview, request: Extract<
   const provenance = record?.provenance, { pages } = request.payload;
   return record !== undefined && provenance !== undefined && record.discarded && record.assertedEid === null
     && provenance.commandId === request.commandId && same(provenance.pages, pages)
-    && same(record.fields, blankOperatorOcrFields(seed, pages, provenance.createdAt));
+    && record.contactAddress === undefined && same(record.fields, blankOperatorOcrFields(seed, pages, provenance.createdAt));
 }
 
 function recordLanded(review: OcrReview, request: OcrRequest): boolean {
@@ -32,6 +32,7 @@ function recordLanded(review: OcrReview, request: OcrRequest): boolean {
   if (request.type === "add-ocr-record") return addedRecordMatches(review, request, record);
   if (request.type !== "correct-ocr-record") return record?.discarded === (request.type === "discard-ocr-record");
   return record !== undefined && same({ recordId: record.recordId, fields: record.fields, assertedEid: record.assertedEid,
+    ...(record.contactAddress === undefined ? {} : { contactAddress: record.contactAddress }),
     ...(request.payload.pages === undefined ? {} : { pages: record.provenance?.pages }) }, request.payload);
 }
 

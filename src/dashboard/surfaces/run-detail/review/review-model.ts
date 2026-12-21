@@ -6,6 +6,7 @@ import { OcrOperatorPagesSchema, ocrRecordSourcePages, type OcrReviewRecord } fr
 import { admitOcrExtraction, type SubmittedAnswer } from "../../../../models/ocr/extraction.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
 import { OcrReviewCommandRequestSchema } from "../../../../rules/commands/commands.js";
+import { contactAddressFields, contactAddressPath, correctedContactAddress, contactApprovalBlocker } from "./review-contact-address.js";
 import type { ReviewField, ReviewRecordView, ReviewSourcePage } from "./review-record-model.js";
 
 const IDENTITY_HOLD_LABELS = { "lookup-failed": "Lookup failed", "not-looked-up": "Not looked up", "no-match": "No UCPath match", "multiple-matches": "Several UCPath matches",
@@ -56,6 +57,7 @@ function recordFields(form: OcrFormSpec, record: RevisionRecord, bindings: Retur
     section: "Employee", value: draft?.assertedEid ?? record.assertedEid ?? "" });
   if (bindings !== undefined && form.formType === "i9") for (const binding of bindings) fields.push({ key: sourceField(binding.pageKind),
     label: binding.pageKind === "i9-section1" ? "Section 1 page" : "Section 2 page", section: "I-9", value: String(binding.sourcePage) });
+  if (form.formType === "emergency-contact") fields.push(...contactAddressFields(record, draft));
   return fields;
 }
 
@@ -75,8 +77,9 @@ function recordView(review: OcrReview, record: RevisionRecord, fields: readonly 
   const label = (path: string) => labels.get(path) ?? path;
   const hold = record.assertedEid === null ? review.identityHolds.find(item => item.recordId === record.recordId) : undefined;
   const unconfirmed = record.assertedEid === null ? hold === undefined ? "Not confirmed" : IDENTITY_HOLD_LABELS[hold.reason] : undefined;
+  const contactBlocker = review.revision.seed.review.formType === "emergency-contact" ? contactApprovalBlocker(record) : undefined;
   return { id: record.recordId, page: sourcePages[0],
-    ...(unconfirmed === undefined ? {} : { unconfirmed }), blockers: [...(unconfirmed === undefined ? [] : [unconfirmed]), ...record.fields.blockingPaths.map(path => `${label(path)} needs review`)],
+    ...(unconfirmed === undefined ? {} : { unconfirmed }), blockers: [...(unconfirmed === undefined ? [] : [unconfirmed]), ...record.fields.blockingPaths.map(path => `${label(path)} needs review`), ...(contactBlocker === undefined ? [] : [contactBlocker])],
     ...(record.provenance === undefined ? {} : { manualEntry: true, sourcePageCount: review.revision.seed.review.accounting.manifest.pages.length }),
     fields, warnings: recordWarnings(record, label) };
 }
@@ -121,7 +124,7 @@ export function ocrReviewCards(page: ReviewPage, sourcePageUrl: (runId: string, 
     if (record.provenance === undefined && original === undefined) throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
     const eidPath = eidPathOf(form);
     return { record: model, pages: sourcePagesOf(review, record, sourcePages, url), disposition: disposition(review, record),
-      original: source === undefined || original === undefined ? undefined : { ...model, fields: fields.map(field => originalField(field, source, original, eidPath)) },
+      original: source === undefined || original === undefined ? undefined : { ...model, fields: fields.filter(field => !contactAddressPath(field.key)).map(field => originalField(field, source, original, eidPath)) },
       name: ocrRecordName(record.fields) ?? (record.provenance === undefined ? `Page ${sourcePages[0]}` : "Unnamed record") };
   });
 }
@@ -138,7 +141,7 @@ function correctionTarget(page: ReviewPage, recordId: string) {
 }
 
 function assertCorrectionPaths(form: OcrFormSpec, record: RevisionRecord, values: FieldValues): void {
-  if (Object.keys(values).some(path => path !== "assertedEid" && !form.fields.some(field => field.path === path)
+  if (Object.keys(values).some(path => path !== "assertedEid" && !(form.formType === "emergency-contact" && contactAddressPath(path)) && !form.fields.some(field => field.path === path)
     && !record.provenance?.pages.some(page => sourceField(page.pageKind) === path))) throw new Error("RUN_REVIEW_FIELD_UNAVAILABLE");
 }
 
@@ -160,12 +163,12 @@ function submittedAnswers(record: RevisionRecord, values: FieldValues): Record<s
   }));
 }
 
-function extractionCorrection(outcome: Outcome | undefined, recordId: string, answers: Record<string, SubmittedAnswer>, assertedEid: string | null) {
+function extractionCorrection(outcome: Outcome | undefined, answers: Record<string, SubmittedAnswer>, identity: { recordId: string; assertedEid: string | null; contactAddress?: OcrReviewRecord["contactAddress"] }) {
   if (outcome?.state !== "done") throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
   const { record: _record, pageFingerprint: _fingerprint, ...metadata } = outcome.output.extraction;
   const admitted = admitOcrExtraction({ ...metadata, record: { answers } });
   if (!admitted.admitted || admitted.extraction.record === null) throw new Error("RUN_REVIEW_CORRECTION_INVALID");
-  return OcrReviewCommandRequestSchema.options[0].shape.payload.parse({ recordId, fields: admitted.extraction.record, assertedEid });
+  return OcrReviewCommandRequestSchema.options[0].shape.payload.parse({ ...identity, fields: admitted.extraction.record });
 }
 
 export function correctedOcrRecord(page: ReviewPage, recordId: string, values: FieldValues) {
@@ -174,8 +177,10 @@ export function correctedOcrRecord(page: ReviewPage, recordId: string, values: F
   assertCorrectionPaths(form, record, values);
   const assertedEid = correctedEid(record, eidPathOf(form), values);
   const answers = submittedAnswers(record, values);
-  if (record.provenance === undefined) return extractionCorrection(outcome, recordId, answers, assertedEid);
+  const contactAddress = form.formType === "emergency-contact" ? correctedContactAddress(record, values) : undefined;
+  const identity = { recordId, assertedEid, ...(contactAddress === undefined ? {} : { contactAddress }) };
+  if (record.provenance === undefined) return extractionCorrection(outcome, answers, identity);
   const pages = operatorPages(record, values);
-  return OcrReviewCommandRequestSchema.options[0].shape.payload.parse({ recordId, assertedEid, pages,
+  return OcrReviewCommandRequestSchema.options[0].shape.payload.parse({ ...identity, pages,
     fields: operatorOcrFields(revision.seed, pages, answers, record.provenance.createdAt) });
 }

@@ -11,12 +11,17 @@ type ReviewCardFlags = Readonly<{ readOnly: boolean; settled?: boolean; disabled
 type EditField = (key: string, value: string) => void;
 
 const booleanText = (item: ReviewField) => item.value === "true" ? "Yes" : item.value === "false" ? "No" : item.value || "—";
-const readOnlyText = (item: ReviewField) => item.kind === "boolean" ? booleanText(item) : (item.kind === "date" ? displayExtractedDate(item.value) : item.value) || "—";
+const readOnlyText = (item: ReviewField) => item.kind === "contact-address-mode" ? (item.value === "explicit" ? "Separate contact address" : item.value === "same-as-employee" ? "Use employee address" : "Unverified") : item.kind === "boolean" ? booleanText(item) : (item.kind === "date" ? displayExtractedDate(item.value) : item.value) || "—";
 
 function renderControl(item: ReviewField, record: ReviewRecordView, disabled: boolean | undefined, onEdit: EditField) {
   const { multiline } = reviewFieldPresentation(item);
   if (record.manualEntry && /^section[12]$/u.test(item.key)) return <Select disabled={disabled} aria-label={item.label} value={item.value} onChange={event => onEdit(item.key, event.target.value)}>
     {Array.from({ length: record.sourcePageCount ?? 1 }, (_, index) => <option key={index + 1} value={index + 1}>Page {index + 1}</option>)}
+  </Select>;
+  if (item.kind === "contact-address-mode") return <Select disabled={disabled} aria-label={item.label} name={item.key} value={item.value} onChange={event => onEdit(item.key, event.target.value)}>
+    <option value="" disabled>Select address mode</option>
+    <option value="same-as-employee">Use employee address</option>
+    <option value="explicit">Separate contact address</option>
   </Select>;
   if (item.kind === "relationship") return <Select disabled={disabled} aria-label={item.label} value={item.value} onChange={event => onEdit(item.key, event.target.value)}>
     {!REVIEW_RELATIONSHIPS.includes(item.value) && <option value={item.value}>{item.value || "Unspecified"}</option>}
@@ -35,7 +40,8 @@ function renderField(item: ReviewField, card: RecordReviewCard, flags: ReviewCar
   if (readOnly || item.readOnly) return <dl className={cn("m-0 min-w-0", wide && "col-span-full")}><dt className="text-caption text-ui-muted">{item.label}</dt><dd className="m-0 mt-1 whitespace-pre-wrap break-words text-body">{readOnlyText(item)}</dd></dl>;
   if (item.kind === "boolean") return <Checkbox disabled={disabled} label={item.label}
     checked={item.value === "true" ? true : item.value === "false" ? false : "indeterminate"} onCheckedChange={value => onEdit(item.key, String(value === true))} />;
-  const changed = original?.fields.find(field => field.key === item.key)?.value !== item.value;
+  const prior = original?.fields.find(field => field.key === item.key);
+  const changed = prior !== undefined && prior.value !== item.value;
   return <Field className={wide ? "col-span-full" : undefined} label={<span className="inline-flex flex-wrap items-center gap-x-2">{item.label}{changed && original && <span className="text-caption font-normal text-ui-info">Edited</span>}</span>}>
     {renderControl(item, record, disabled, onEdit)}
   </Field>;

@@ -407,6 +407,10 @@ Every current OCR shape omits Notes. Employee IDs must match `^10\d{6}$`; invali
 records, and missing required fields block approval. A valid manually entered ID has no provenance
 warning, but manual provenance remains distinct from verified lookup evidence. I-9 page selections
 bind their section pages. Relationship and boolean controls retain their closed choices.
+Emergency Contact Records includes a reviewed contact address group for manual and extracted records.
+Select Use employee address or Separate contact address, then review all six address fields, including
+Address 2 and country. A missing or contradictory address choice requires explicit selection.
+Approval remains blocked until the selected records have consistent, complete address evidence.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
 before downstream outcomes. Approved inputs become read-only and immutable. Standalone OCR has no

@@ -265,7 +265,10 @@ The review projection supplies edit availability and the current approval-gate t
 Records renderer receives canonical form fields, raw local drafts, native inclusion state and source
 artifact identities; an image URL refresh does not reset its zoom. Corrections re-admit changed
 fields through the OCR model while preserving untouched answers and source evidence. Autosave sends
-one revision-bound record change at a time. Controls remain locked until the displayed revision
+one revision-bound record change at a time. Emergency Contact corrections carry the complete
+reviewed address choice when present, including during phone-only edits. Command settlement compares
+the exact choice and all six fields in native readback, including Check result after a lost reply.
+Controls remain locked until the displayed revision
 reaches confirmed native readback. Approval binds the current gate version, review digest and exact
 selected membership, then verifies the persisted snapshot. Readable child workflows appear in the
 catalog for review without gaining public start authority. Served Add record uses the same revision-bound
