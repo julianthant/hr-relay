@@ -48,13 +48,13 @@ export function observeLoginSeal<T>({ seal, pepper, ports }: Readonly<{ seal: st
   return { path, file, moved, key };
 }
 
-export function observeLoginArchive({ control, ports }: Pick<JournalPaths, "control" | "ports">, installationId: string): string {
+export function observeLoginArchive({ control, ports }: Pick<JournalPaths, "control" | "ports">, installationId: string, excludedProfileId?: string): string {
   const active = join(control, "profile-control-upgrade.json");
   const assertInactive = () => {
     if (lstatMaybe(active)) ports.fail("profile-login-upgrade-pending-unsupported");
   };
   assertInactive();
-  const identity = completedControlUpgradeArchiveIdentity(control, installationId);
+  const identity = completedControlUpgradeArchiveIdentity(control, installationId, excludedProfileId);
   assertInactive();
   return identity;
 }

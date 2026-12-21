@@ -83,11 +83,11 @@ export function completedFirstControlUpgradeGroup(directory: string, installatio
     priorControl: controlBackup, priorMarker: markerBackup, controlStage: stage(current), markerStage: stage({ schemaVersion: 4 }), sourceEvidence });
 }
 
-function registryPublication(installationId: string, profileId: string, format: ArchiveFormat) {
+function registryPublication(installationId: string, profileId: string, format: ArchiveFormat, includeProfile: boolean) {
   const profile = { profileId, registration: { operationId: randomUUID(), commandId: randomUUID(), writeId: randomUUID(), credentialRevision: 1 },
     firstName: "Sample", lastName: "Person", initials: "SP", timekeeperName: "Sample Person", createdAt: date, lastSignedInAt: date,
     credentialState: "saved", duoState: "not-set-up", lifecycle: "ready" };
-  const registryFields = { profiles: format === 10 ? [profile] : [], sessionGeneration: 0, activeProfileId: null };
+  const registryFields = { profiles: includeProfile ? [profile] : [], sessionGeneration: 0, activeProfileId: null };
   const registry = { schemaVersion: 3, installationId, revision: 1, ...registryFields };
   const priorDocument = format === 5 ? { schemaVersion: 2, ...registryFields } : registry;
   const { createdAt, lastSignedInAt, credentialState, duoState, lifecycle, ...profileIdentity } = profile;
@@ -98,9 +98,10 @@ function registryPublication(installationId: string, profileId: string, format: 
   return { priorDocument, document, registryStage };
 }
 
-export function completedControlUpgradeGroup(directory: string, installationId: string, format: ArchiveFormat, retained: readonly unknown[] = []) {
-  const operationId = randomUUID(), profileId = randomUUID(), prefix = join(directory, operationId);
-  const { priorDocument, document, registryStage } = registryPublication(installationId, profileId, format);
+export function completedControlUpgradeGroup(directory: string, installationId: string, format: ArchiveFormat,
+  { retained = [], registryProfileId }: { retained?: readonly unknown[]; registryProfileId?: string } = {}) {
+  const operationId = randomUUID(), profileId = registryProfileId ?? randomUUID(), prefix = join(directory, operationId);
+  const { priorDocument, document, registryStage } = registryPublication(installationId, profileId, format, format === 10 || registryProfileId !== undefined);
   const continuity = { installationId, revision: 1, generation: 0, operations: [] };
   const prior = priorContinuity(installationId, format, sha256(canonicalJsonStringify(priorDocument)));
   const currentVersion = { 5: 4, 6: 5, 7: 6, 8: 7, 9: 7, 10: 7 }[format];

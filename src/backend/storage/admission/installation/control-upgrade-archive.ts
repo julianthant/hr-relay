@@ -72,7 +72,6 @@ type Inventory = Map<string, Entry>;
 const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 const digest = (value: unknown) => sha256(canonicalJsonStringify(value));
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
-
 function refused(name: string, reason: string): never {
   fail(`profile-control-upgrade-archive-${reason}: ${JSON.stringify(name)}`);
 }
@@ -93,13 +92,11 @@ function readEvidence<T>(directory: string, name: string, schema: z.ZodType<T>, 
     } };
   });
 }
-
 function observe(path: string) {
   const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
   return stat === undefined ? undefined : [stat.dev, stat.ino, stat.mode, stat.uid, stat.gid,
     stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
 }
-
 function checkNames(names: readonly string[]): string[] {
   const operations = new Set<string>();
   for (const name of names) {
@@ -113,7 +110,6 @@ function checkNames(names: readonly string[]): string[] {
   }
   return [...operations];
 }
-
 function priorRevisionMatches({ prior, priorDocument }: Receipt): boolean {
   if (!("revision" in prior)) return priorDocument.schemaVersion === 2;
   return priorDocument.schemaVersion === 3 && prior.revision === priorDocument.revision;
@@ -135,7 +131,6 @@ function checkRegistry(receipt: Receipt, name: string, installationId: string): 
     || current.generation !== document.sessionGeneration || current.revision !== document.revision || current.digest !== digest(document)
     || !same(document, successor)) refused(name, "registry-mismatch");
 }
-
 const SourceBindingSchema = z.strictObject({
   prior: StoppedProfileContinuitySchema,
   profiles: z.array(z.looseObject({ profileId: z.uuid() })).max(10_000),
@@ -148,7 +143,6 @@ function checkArchivedSource(receipt: Receipt | z.infer<typeof firstReceipt>, na
     refused(name, "source-mismatch");
   }
 }
-
 function checkFirstReceipt(receipt: z.infer<typeof firstReceipt>, name: string): void {
   const { prior, current, markerStage } = receipt;
   const profiles = prior.erasures.map(row => row.profileId);
@@ -160,7 +154,6 @@ function checkFirstReceipt(receipt: z.infer<typeof firstReceipt>, name: string):
     || markerStage.digest !== sha256(JSON.stringify({ schemaVersion: 4 }))) refused(name, "publication-mismatch");
   checkArchivedSource(receipt, name, profiles);
 }
-
 const publishedMarkers = new Map([["2.3.4", 5], ["2.3.5", 6], ["3.3.6", 7], ["3.3.7", 8], ["3.4.7", 9], ["3.5.7", 10]]);
 function publishedRegistryV5Json(document: Extract<Receipt["document"], { schemaVersion: 5 }>): string {
   const profiles = document.profiles.map(({
@@ -185,7 +178,6 @@ function checkPublication(receipt: Receipt, name: string): void {
   if (browsers.installationId !== installationId || browsers.roots.some(row => row.native?.operationId !== operationId || !profiles.has(row.profileId))
     || browserStage.digest !== checked(name, () => sha256(publishedBrowserJson(browsers)))) refused(name, "browser-mismatch");
 }
-
 function checkPeople(receipt: PublishingReceipt, name: string): void {
   const profiles = receipt.document.profiles.map(row => row.profileId).sort();
   const credentials = receipt.prior.schemaVersion >= 5 ? [] : profiles;
@@ -199,7 +191,6 @@ function checkPeople(receipt: PublishingReceipt, name: string): void {
       || operation.head.installationId !== receipt.installationId || plan.digest !== digest(operation)) refused(name, "credential-plan-mismatch");
   }
 }
-
 function readBefore<T>(directory: string, name: string, schema: z.ZodType<T>, expected: { value: T; file: z.infer<typeof retainedFile>["file"]; digest: string }): Entry {
   const { value, file } = readEvidence(directory, name, schema, 1_048_576);
   if (!same(value, expected.value) || !same(file, expected.file) || file.digest !== expected.digest) refused(name, "before-mismatch");
@@ -215,7 +206,6 @@ function readControlBeforeFiles(directory: string, receipt: Receipt | z.infer<ty
       { value: marker, file: markerBackup, digest: priorMarker.digest }),
   ];
 }
-
 type Observations = Map<string, ReturnType<typeof observe>>;
 function readAuthority(directory: string, receipt: PublishingReceipt, row: PublishingReceipt["backups"][number], observed: Observations): Entry {
   const name = row.directory, verified = row.verifiedBackup;
@@ -253,7 +243,7 @@ function readGroup(directory: string, operationId: string, installationId: strin
   const entries = [entry, ...readControlBeforeFiles(directory, receipt)];
   if (receipt.schemaVersion === 1) {
     checkFirstReceipt(receipt, name);
-    return { entries, retained: [], name };
+    return { entries, retained: [], name, receipt };
   }
   checkRegistry(receipt, name, installationId);
   checkPublication(receipt, name);
@@ -266,7 +256,7 @@ function readGroup(directory: string, operationId: string, installationId: strin
     for (const row of receipt.backups) entries.push(readAuthority(directory, receipt, row, observed));
   }
   const retained = receipt.retained.map(row => "kind" in row ? row : retainedFile.parse({ ...row, kind: "file" }));
-  return { entries, retained, name };
+  return { entries, retained, name, receipt };
 }
 function checkRetained(inventory: Inventory, { entries, retained, name }: ReturnType<typeof readGroup>): void {
   const names = new Set(entries.map(entry => entry.name));
@@ -277,7 +267,16 @@ function checkRetained(inventory: Inventory, { entries, retained, name }: Return
   }
 }
 
-export function completedControlUpgradeArchiveIdentity(control: string, installationId: string): string {
+function retainsProfile({ receipt, name }: ReturnType<typeof readGroup>, profileId: string): boolean {
+  if (receipt.prior.installationId !== receipt.installationId) refused(name, "foreign");
+  return [receipt.prior, receipt.current].some(control =>
+    ("erasures" in control && control.erasures.some(row => row.profileId === profileId || row.credentialKey?.binding.profileId === profileId))
+    || ("duo" in control && control.duo.some(row => row.profileId === profileId))
+    || ("completedRestores" in control && control.completedRestores.some(row => row.profile.profileId === profileId)))
+    || (receipt.schemaVersion !== 1 && [receipt.priorDocument, receipt.document].some(document =>
+      document.activeProfileId === profileId || document.profiles.some(row => row.profileId === profileId)));
+}
+export function completedControlUpgradeArchiveIdentity(control: string, installationId: string, excludedProfileId?: string): string {
   const directory = join(control, "profile-control-upgrades"), ancestry = new Map<string, DirectoryIdentity>();
   const present = checked("profile-control-upgrades", () => noSymlinkAncestry(directory, ancestry));
   if (!present) return digest({ installationId, archive: null });
@@ -295,6 +294,7 @@ export function completedControlUpgradeArchiveIdentity(control: string, installa
   checked("profile-control-upgrades", () => noSymlinkAncestry(directory, ancestry));
   if (checked("profile-control-upgrades", () => observe(directory)) !== root) refused("profile-control-upgrades", "changed");
   for (const [name, before] of observed) if (checked(name, () => observe(join(directory, name))) !== before) refused(name, "changed");
+  if (excludedProfileId !== undefined && groups.some(group => retainsProfile(group, excludedProfileId))) fail("account-deletion-retained-installation-backup");
   return digest({ installationId, archive: root, entries: names.map(name => inventory.get(name)),
     observations: [...observed.keys()].sort().map(name => [name, observed.get(name)]) });
 }

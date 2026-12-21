@@ -111,7 +111,7 @@ it("checks retained references against the independently validated older group",
   openArchive();
   const first = completedControlUpgradeGroup(directory, installationId, 6);
   const name = basename(first.receiptPath), file = archiveFileProof(first.receiptPath);
-  const next = completedControlUpgradeGroup(directory, installationId, 10, [{ kind: "file", name, file }]);
+  const next = completedControlUpgradeGroup(directory, installationId, 10, { retained: [{ kind: "file", name, file }] });
   assert.match(identity(), /^[0-9a-f]{64}$/u);
   appendFileSync(first.receiptPath, " ");
   refuses(basename(next.receiptPath), "retained-mismatch");
