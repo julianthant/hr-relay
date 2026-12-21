@@ -80,6 +80,27 @@ it.each(["substituted", "missing", "duplicate"] as const)("rejects %s enqueue au
   } finally { await f.dispose(); }
 });
 
+it("rejects enqueue dependency effects with a valid Intake advance and exact run membership", async () => {
+  const f = await foundationFixture();
+  try {
+    const requestedAt = f.clock.now().toISOString();
+    const intakeSessionId = randomUUID();
+    const intake = { family: "intake" as const, intakeSessionId };
+    const run = { family: "run" as const, runId: UUID_1 };
+    const request = IntakeCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt, requestedBy: "local-operator",
+      source: "dashboard", family: "intake", type: "enqueue-intake-manifest", target: { intakeSessionId, expectedVersion: 2 },
+      payload: { dryRun: true } });
+    const result = CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [intake, run] });
+    f.db.authority.commands.insert(request);
+    f.db.authority.commandAudits.insert({ auditId: randomUUID(), request, result, completedAt: requestedAt,
+      affectedDependencyIds: [randomUUID()], versionChanges: [{ target: intake, before: 2, after: 3 }, { target: run, before: 0, after: 1 }] });
+    const generation = f.db.getMeta().authorityGeneration;
+    const query = createIntakeCommandResultQuery(f.db);
+    assert.throws(() => query(intakeSessionId, request.commandId), /intake-command-result-version-mismatch/u);
+    assert.equal(f.db.getMeta().authorityGeneration, generation);
+  } finally { await f.dispose(); }
+});
+
 describe("intake command readback", () => {
   it("reads only the actual recorded intake request and result for its exact session without effects", async () => {
     const h = await surface(), id = (await uploadRoster(h.intake)).session.intakeSessionId;
