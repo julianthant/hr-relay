@@ -18,7 +18,7 @@ concurrency:
 jobs:
   changes:
     name: plan
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     outputs:
       development: ${{ steps.merge.outputs.development }}
       plan: ${{ steps.select.outputs.plan }}
@@ -83,6 +83,18 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
+            let archive;
+            try {
+              archive = (await github.rest.actions.listArtifactsForRepo({
+                ...context.repo, name: 'ci-timings', per_page: 1,
+              }))?.data;
+            } catch {
+              core.info('Could not check the timing archive; searching successful workflow runs.');
+            }
+            if (archive?.total_count === 0 && Array.isArray(archive.artifacts) && archive.artifacts.length === 0) {
+              core.info('The timing archive is empty; using committed file timings.');
+              return;
+            }
             const { execFileSync } = require('node:child_process');
             const policy = (command, payload) => JSON.parse(execFileSync('node', [
               '--import', 'tsx', 'scripts/test/ci-plan.ts', command, JSON.stringify(payload),
@@ -476,7 +488,7 @@ jobs:
     name: development
     needs: [changes, checks, docs, red-on-base, ubuntu, smoke, mac-package, mac-update-pair, windows]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:

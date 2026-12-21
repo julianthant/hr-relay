@@ -151,8 +151,10 @@ GitHub admits at most 100 pending calls and cancels extra arrivals on overflow.
 `scripts/test/ci-plan.ts` owns selection, proof, publication and timing-history policy. Timing
 discovery enumerates registered IDs for `staging.yml` and `production.yml`,
 orders successful histories newest first and excludes the current run. Unregistered workflows
-are not queried. A valid absence of retained reports selects the committed seed; unexpected API
-failures and failed downloads fail CI. All shards use the same immutable `ci-balancing` input.
+are not queried. A valid absence of retained reports selects the committed seed. Development can
+skip discovery when its repository artifact search confirms an empty `ci-timings` archive. It
+uses the same committed seed fallback as Staging and Production when a discovery API request
+fails. Failed downloads fail CI. All shards use the same immutable `ci-balancing` input.
 Portable and release plans publish timings; fast plans reuse those timings without a publication job.
 After proofs pass, each final proof job merges the selected duration reports into inherited
 timings and publishes `ci-timings`. Failed or cancelled proofs and empty plans never publish.

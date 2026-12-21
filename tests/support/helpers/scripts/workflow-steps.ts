@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect } from "vitest";
-import { ciPlanSchema, createCiPlan } from "../../../../scripts/test/ci-plan.js";
+import { ciPlanSchema, createCiPlan, hasTimingArtifact, registeredTimingWorkflows, timingRunIds } from "../../../../scripts/test/ci-plan.js";
 import type { CiPlan } from "../../../../scripts/test/ci-plan.js";
 
 export const load = (name: string) => readFileSync(new URL(`../../../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
@@ -128,4 +128,57 @@ export function githubScript(id: "select" | "timings", workflow = workflowSource
   const source = job(workflow, "changes").match(new RegExp(` {8}id: ${id}[\\s\\S]*? {10}script: \\|\\n((?: {12}[^\\n]*\\n|\\n)+)`, "u"))?.[1];
   assert.ok(source);
   return source.replace(/^ {12}/gmu, "");
+}
+
+type TimingProbes = {
+  listArtifactsForRepo?: () => Promise<unknown>;
+  listWorkflows?: () => void;
+  info?: (message: string) => void;
+  warning?: (message: string) => void;
+};
+
+export async function discoverTimings(workflows: { id: number; path: string }[], emptyHistory = false, failAt = "", probes: TimingProbes = {}) {
+  const queried: number[] = [];
+  const artifacts: number[] = [];
+  const output: Record<string, string> = {};
+  const policies: Record<string, (input: unknown) => unknown> = {
+    workflows: registeredTimingWorkflows, history: timingRunIds, artifact: hasTimingArtifact,
+  };
+  await runInNewContext(`(async () => {${githubScript("timings")}\n})()`, {
+    require: () => ({ execFileSync: (_node: string, args: string[]) => {
+      const policy = policies[args[3] ?? ""];
+      assert.ok(policy);
+      return JSON.stringify(policy(JSON.parse(args[4] ?? "")));
+    } }),
+    context: { repo: { owner: "owner", repo: "relay" }, runId: 99 },
+    github: {
+      paginate: async (operation: string, args: { run_id?: number }) => {
+        if (failAt === operation) throw new Error(`API ${operation} failed`);
+        if (operation === "workflows") {
+          probes.listWorkflows?.();
+          return workflows;
+        }
+        assert.equal(operation, "artifacts");
+        assert.ok(args.run_id);
+        artifacts.push(args.run_id);
+        return [{ name: "ci-timings", expired: args.run_id === 30 }];
+      },
+      rest: { actions: { listRepoWorkflows: "workflows", listWorkflowRunArtifacts: "artifacts",
+        listArtifactsForRepo: probes.listArtifactsForRepo ?? (async () => ({
+          data: { total_count: 1, artifacts: [{ name: "ci-timings" }] },
+        })),
+        listWorkflowRuns: async ({ workflow_id }: { workflow_id: number }) => {
+          if (failAt === "runs") throw new Error("API runs failed");
+          queried.push(workflow_id);
+          assert.ok(workflows.some(row => row.id === workflow_id), "Must not query an unregistered workflow");
+          return { data: { workflow_runs: emptyHistory ? [] : workflow_id === 1
+            ? [{ id: 10, created_at: "2026-11-01T00:00:00Z", conclusion: "success" }]
+            : [{ id: 30, created_at: "2026-11-03T00:00:00Z", conclusion: "success" },
+              { id: 20, created_at: "2026-11-02T00:00:00Z", conclusion: "success" },
+              { id: 99, created_at: "2026-11-04T00:00:00Z", conclusion: "success" }] } };
+        } } },
+    },
+    core: { info: probes.info ?? (() => undefined), warning: probes.warning, setOutput: (key: string, value: string) => { output[key] = value; } },
+  });
+  return { queried, artifacts, output };
 }

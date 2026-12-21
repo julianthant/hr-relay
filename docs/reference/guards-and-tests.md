@@ -319,6 +319,7 @@ The result is strict JSON (`pcResultSchema` in `scripts/test/pc.ts`):
 
 ### CI scheduling
 
+Development runs `plan`, `checks` and the final `development` job on `ubuntu-latest`.
 On working branches, `checks` runs lint and typecheck first. When the plan selects architecture,
 the same job runs the formatting and exception-growth checks, touched-file comments and
 deleted-comment obligations, child-process imports and private-module imports. It runs the
@@ -433,10 +434,13 @@ success. Expected omissions must be exactly skipped; malformed selectors, matrix
 missing outputs fail. Each portable or release plan uses one checkout/install to check proofs,
 merge durations, publish timings only after all proofs pass, and perform final verification. It has no separate timings job.
 
-Fast plans reuse full-check timings without publishing an artifact. Timing discovery enumerates
-registered IDs for Staging and Production, orders their
-successful histories together and uses the newest retained artifact. Valid no-history or
-no-retained-artifact cases use the committed seed. API and download errors fail CI.
+Fast plans reuse full-check timings without publishing an artifact. Development uses the committed
+seed immediately when the repository search for `ci-timings` returns zero total and an empty
+artifact list. Any other result or a failed search continues to timing discovery. Discovery
+enumerates registered IDs for Staging and Production, orders their successful histories together
+and uses the newest retained artifact. Valid no-history or no-retained-artifact cases use the
+committed seed. A failed discovery API request also uses the committed seed. Download errors
+fail CI.
 
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
 integration and architecture with the union of the exact CI selections.
