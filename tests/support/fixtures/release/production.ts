@@ -229,7 +229,7 @@ export function mockProductionLaunch(checkout: string, operations: string[], { c
   spawnSync.mockImplementation(() => {
     const competingPid = competingListener && operations.includes("stop dashboard") ? "4322" : "";
     const stdout = child.exitCode === null ? String(child.pid) : competingPid;
-    return { status: stdout === "" ? 1 : 0, stdout, stderr: "" } as ReturnType<typeof spawnSync>;
+    return { pid: 0, output: [], signal: null, status: stdout === "" ? 1 : 0, stdout, stderr: "" };
   });
   return { child, kill };
 }

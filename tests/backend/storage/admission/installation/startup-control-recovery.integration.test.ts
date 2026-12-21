@@ -34,8 +34,9 @@ async function interruptedErasure() {
   await runtime.logout.drainForLogout(active.token);
   const pending = runtime.storage.settlement.beginErasure(active.token, { at: systemClock.now().toISOString() });
   if (pending.state !== "cancelling" || pending.operationId === undefined) throw new Error("synthetic logout required");
+  const operationId = pending.operationId;
   await runtime.logout.awaitClosurePreparation(active.profileId);
-  assert.equal(runtime.storage.settlement.resumeLogout(pending.operationId).state, "signed-out");
+  assert.equal(runtime.storage.settlement.resumeLogout(operationId).state, "signed-out");
   const journal = join(workspace, ".tracker", "control", "account-deletion.json");
   const expected = nativeFs.statSync(dirname(journal)), failure = new Error("synthetic journal publication interruption"), sync = nativeFs.fsyncSync;
   let interrupted = false;
@@ -46,7 +47,7 @@ async function interruptedErasure() {
   });
   syncBuiltinESMExports();
   try {
-    assert.throws(() => runtime.storage.settlement.deleteLoggedOutAccount(pending.operationId), error => error instanceof Error && error.cause === failure);
+    assert.throws(() => runtime.storage.settlement.deleteLoggedOutAccount(operationId), error => error instanceof Error && error.cause === failure);
   } finally { spy.mockRestore(); syncBuiltinESMExports(); }
   const key = `Relay:${machine.locator.installationId}:${active.profileId}`;
   const roots = { state: machine.stateRoot, artifact: machine.artifactRoot };

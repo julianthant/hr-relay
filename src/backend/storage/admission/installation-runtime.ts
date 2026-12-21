@@ -274,7 +274,7 @@ function acquireStoppedControlInspection(workspace: string, lifetime: Installati
   const refuse = () => fail("profile-control-inspection-read-only");
   try {
     assertStopped(); assertNoSymlinkComponents(control); prepareInstallationControl(control, workspace, "shared");
-    preflightProfileFormats({ control, workspace, stoppedForward: true, inspectOnly: true }, { assertStopped, assertBackupHeld: refuse, settle: refuse });
+    preflightProfileFormats({ control, workspace, stoppedForward: true, inspectOnly: true }, { restoreOperationId: undefined, assertStopped, assertBackupHeld: refuse, settle: refuse });
     const locator = Object.freeze(readLocator(control, workspace)), context = Object.freeze({ workspace, locator });
     const lease = Object.freeze({ locator, lifetime, mode: "exclusive" as const, assertHeld: assertStopped,
       retainSourceClosure: (error: unknown) => lifetime.retainSourceClosure(error), release: operation.release,

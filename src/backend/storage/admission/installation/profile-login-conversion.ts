@@ -240,19 +240,19 @@ function prepareLoginConversion<P extends Publication>(conversion: LoginConversi
   const { fail } = conversion.ports;
   const source = inspectLogin(conversion, input, assertStopped);
   if (source === undefined) return;
-  const { before, evidence } = source;
+  const { before, evidence, priorPublication, pending } = source;
   const { profileIds, locatorDigest, held } = prepareLoginBackupOwners(input, before, { rootIdentity, assertStopped }, conversion.ports);
   if (before.schemaVersion === 3 && (!evidence.unpublished || evidence.staged)) fail("profile-login-upgrade-verified-authority-backup-required");
   if (before.schemaVersion === 4 && (before.locatorDigest !== locatorDigest
     || !same(before.authorityBackups.map(row => row.profileId), profileIds))) fail("profile-login-upgrade-verified-authority-backup-required");
-  function current() {
+  const current = () => {
     const observed = inspectLogin(conversion, input, held);
     if (observed !== undefined && observed.before.archiveIdentity !== before.archiveIdentity) fail("profile-login-upgrade-archive-changed");
     if (observed === undefined || !same(observed.evidence.intent, evidence.intent) || observed.evidence.unpublished !== evidence.unpublished
-      || observed.evidence.staged !== evidence.staged || !same(observed.priorPublication ?? null, source.priorPublication ?? null)
-      || observed.pending.length !== source.pending.length) return fail("profile-login-upgrade-source-changed");
+      || observed.evidence.staged !== evidence.staged || !same(observed.priorPublication ?? null, priorPublication ?? null)
+      || observed.pending.length !== pending.length) return fail("profile-login-upgrade-source-changed");
     return observed;
-  }
+  };
   return {
     profileIds, backups: before.schemaVersion === 4 ? before.authorityBackups : undefined,
     assertCurrent: () => { current(); },
@@ -264,7 +264,7 @@ function prepareLoginConversion<P extends Publication>(conversion: LoginConversi
         || before.schemaVersion === 4 && !same(before.authorityBackups, backups)) fail("profile-login-upgrade-verified-authority-backup-required");
       const authorityWitnesses = bindLoginStoreWitnesses(observed.evidence.witnesses, verified, observed.evidence.sealKey, current);
       const bound = observed.paths.schemas.bound.parse({ ...before, schemaVersion: 4, locatorDigest, authorityBackups: backups, authorityWitnesses,
-        ...(source.priorPublication === undefined ? {} : { publication: source.priorPublication }) });
+        ...(priorPublication === undefined ? {} : { publication: priorPublication }) });
       publishLogin(observed, observed.evidence.sign(bound), () => { held(); verified.forEach(row => row.assertSource()); });
     },
   };
