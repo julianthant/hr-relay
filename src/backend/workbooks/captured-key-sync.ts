@@ -152,11 +152,13 @@ function verifiedColumns(header: Row, captured: Map<Binding, HeaderValue>) {
   return verified;
 }
 
-function hasDuplicateKeyAtSavedHeader(old: Sheet, current: Sheet, key: Binding, value: HeaderValue) {
+function hasConflictingKeyDuplicates(old: Sheet, current: Sheet, { key, value, headerIndex }: {
+  key: Binding; value: HeaderValue; headerIndex: number;
+}) {
   const headerRow = old.headerRow ?? 1;
   const sourceRow = old.sourceHeaderRow ?? old.rows[headerRow - 1]?.sourceRow ?? headerRow;
   const matchesValue = (cell: Row['cells'][number]) => sameHeaderValue(cell.value, value);
-  return current.rows.some((row, index) => (row.sourceRow ?? index + 1) === sourceRow && (
+  return current.rows.some((row, index) => (index < headerIndex || (row.sourceRow ?? index + 1) === sourceRow) && (
     row.cells.findIndex(matchesValue) !== row.cells.findLastIndex(matchesValue) ||
     row.cells.filter(cell => spreadsheetSourceHeader(cell.value) === key.sourceHeader).length > 1
   ));
@@ -172,21 +174,22 @@ function bindMapped(old: Sheet, current: Sheet, bindings: Binding[], { owners, w
   if (anchors.length === 0 || new Set(mapped.map(binding => binding.sourceHeader)).size !== mapped.length) return false;
   const captured = verifyLayout ? capturedHeaders(old, bindings, mapped) : undefined;
   if (verifyLayout && captured === undefined) return false;
-  if (anchors.some(binding => {
-    const value = captured?.get(binding);
-    return value !== undefined && binding.fieldId !== null && keyFields.has(binding.fieldId) &&
-      hasDuplicateKeyAtSavedHeader(old, current, binding, value);
-  })) return false;
   const text = (cell: Row['cells'][number]) => verifyLayout ? spreadsheetSourceHeader(cell.value) : cell.value;
   const headers = current.rows.flatMap((row, index) => anchors.every(binding => {
     const value = captured?.get(binding);
     return row.cells.filter(cell => value === undefined ? cell.value === binding.sourceHeader : sameHeaderValue(cell.value, value)).length === 1;
   }) ? [index] : []);
   if (headers.length !== 1) return false;
-  const header = current.rows[headers[0]];
+  const [headerIndex] = headers;
+  if (anchors.some(key => {
+    const value = captured?.get(key);
+    return value !== undefined && key.fieldId !== null && keyFields.has(key.fieldId) &&
+      hasConflictingKeyDuplicates(old, current, { key, value, headerIndex });
+  })) return false;
+  const header = current.rows[headerIndex];
   const verified = captured === undefined ? undefined : verifiedColumns(header, captured);
   if (verifyLayout && verified === undefined) return false;
-  current.headerRow = headers[0] + 1;
+  current.headerRow = headerIndex + 1;
   current.sourceHeaderRow = (verifyLayout ? header.sourceRow : undefined) ?? current.headerRow;
   current.columnBindings = mappedColumns(current, bindings, header, { text, verified });
   return true;

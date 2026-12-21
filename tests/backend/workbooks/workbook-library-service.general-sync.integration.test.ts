@@ -68,6 +68,48 @@ it('refuses duplicate witnessed key headers at the saved source row before bindi
   })).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: before.version, changes: [] });
   expect(f.service.read(f.id)).toEqual(before);
 });
+it('refuses shifted numeric key header ambiguity and keeps the operator note through a uniquely proved shift', () => {
+  const f = open();
+  const created = f.service.create({ name: 'Numeric header.xlsx', themes: [], hasFormulas: false,
+    sheets: [{ id: 'people', name: 'People', width: 2, hidden: [], headerRow: 1, sourceHeaderRow: 1,
+      columnBindings: [
+        { id: 'key', sourceColumn: 0, sourceHeader: '7', fieldId: 'eid', basis: 'manual' },
+        { id: 'notes', sourceColumn: 1, sourceHeader: 'Notes', fieldId: 'roster.notes', basis: 'manual' },
+      ],
+      rows: [{ id: 'header', sourceRow: 1, cells: [{ value: 7 }, { value: 'Notes' }] },
+        { id: 'person', sourceRow: 2, cells: [{ value: 123 }, { value: 'original' }] }] }] });
+  const id = created.libraryId;
+  f.service.putType({ id: 'keyed', name: 'Keyed', keyFieldId: 'eid', fields: ['eid', 'roster.notes'], defaultWorkbookId: null });
+  expect(f.service.operatorOperation(id, 'select-numeric-key', { kind: 'metadata', expectedVersion: created.version,
+    metadata: { typeId: 'keyed', sharePoint: null } })).toMatchObject({ state: 'applied', version: created.version + 1 });
+  const typed = f.service.read(id), edited = structuredClone(typed.workbook);
+  edited.sheets[0].rows[1].cells[1].value = 'operator-note';
+  const before = f.service.save(id, typed.version, edited), incoming = encodeSavedWorkbook(before).workbook;
+  const sheet = incoming.sheets[0];
+  delete sheet.columnBindings;
+  delete sheet.headerRow;
+  delete sheet.sourceHeaderRow;
+  const sync = (operationId: string, rows: (string | number | null)[][]) => {
+    sheet.rows = rows.map((values, index) => ({ id: `incoming-${index}`, sourceRow: index + 1,
+      cells: values.map(value => ({ value })) }));
+    return f.repository.operation(id, { operationId, at, source: { kind: 'sync', syncId: operationId },
+      change: { kind: 'sync', expectedVersion: before.version, workbook: incoming } });
+  };
+  for (const [operationId, [left, right]] of [
+    ['shifted-duplicate', [7, 7]], ['shifted-duplicate-label', ['7', '7']], ['shifted-competing-row', [7, 'Notes']],
+  ] as const) {
+    expect(sync(operationId, [['Preamble', null], [left, right], [7, 'ordinary'], [123, 'incoming']]))
+      .toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: before.version, changes: [] });
+    expect(f.service.read(id)).toEqual(before);
+  }
+  expect(sync('shifted-unique', [['Preamble', null], ['Notes', 7], [7, 7], ['incoming', 123]]))
+    .toMatchObject({ state: 'applied', version: before.version + 1 });
+  const synced = f.service.read(id).workbook.sheets[0];
+  expect(synced).toMatchObject({ headerRow: 2, sourceHeaderRow: 2, width: 2 });
+  expect(synced.columnBindings?.map(binding => binding.fieldId)).toEqual(['roster.notes', 'eid']);
+  expect(synced.rows.map(row => row.cells.map(cell => cell.value)))
+    .toEqual([['Preamble', null], ['Notes', 7], [7, 7], ['operator-note', 123]]);
+});
 it.each(['clear', 'move'])('refuses an attempt to %s an operator-owned Notes binding and keeps the original edit through subsequent Sync', kind => {
   const f = generalFixture();
   expect(f.repository.operation(f.id, f.captured('captured-fill')).state).toBe('applied');

@@ -350,11 +350,13 @@ At the original version, Reload requires the Save's HTTP 500 `WORKBOOK_STORAGE_F
 under the current read authority. It then uses `GET /api/v1/workbooks/:libraryId?saveState=1`,
 an uncached read that returns strictly validated `libraryId`, `createdAt`, `version`, and
 `hasQueuedOperation` from one snapshot. The identity and version must match the workbook read,
-and `hasQueuedOperation` must be `false`. This releases the draft for Back and later mapping edits
+and `hasQueuedOperation` must be `false`. This releases the draft for later mapping edits
 while leaving the earlier save unconfirmed. A lost or unreadable reply supplies no completion
 proof, so the same version and an empty queue cannot release the draft. Reload only reads. The
 preview separately checks cell continuity before retaining selection and Copy when it adopts a
-saved version. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets).
+saved version. Back and the breadcrumb leave the draft and its original save intent in the current
+adapter. Reopening the workbook uses the retained draft and the same reconciliation evidence.
+[Dashboard surfaces](dashboard-surfaces.md#spreadsheets).
 
 Runs read the current spreadsheet and bind its library ID, worksheet ID and content revision at
 planning. Start confirmation and live row choices check that revision. Old run reference envelopes

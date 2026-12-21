@@ -650,7 +650,9 @@ Origin-wide browser preferences are never read or adopted.
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.
-If the setup save remains unconfirmed, Back keeps the workbook open, even when chosen again.
+If the setup save remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
+library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
+pending workbook in the same dashboard session restores its draft and read-only mapping preview.
 With write access, Reload saved columns checks whether Relay can confirm the earlier save or
 safely reopen the saved version. After a lost reply, the original revision keeps the draft held
 even when the operation queue is empty. A newer revision can release the draft. If the read fails
@@ -747,7 +749,8 @@ Roster-only fields remain tracker text; workflow-specific transaction rules belo
 Import previews a local file before adding it to the library. The served workbook actions include
 cloning, download and SharePoint Sync. Action receipts and exact readback drive settlement.
 A refused column save keeps the draft available for explicit discard. An unconfirmed column save
-keeps its pending intent and blocks Back. A reply from a superseded authority leaves the save
+keeps its pending intent and blocks conflicting changes to that workbook while the operator
+browses the library. A reply from a superseded authority leaves the save
 unconfirmed. When editing is available again, **Reload saved columns** reads the same workbook
 without resending the save or settling or canceling queued operations. Reload confirms the save
 only if the expected next version matches the pending content exactly. A newer version prevents
@@ -755,8 +758,9 @@ the earlier save from applying at its original version, even if the new content 
 At the original version, Relay releases the draft only after an explicit storage failure response
 from the same authority and a matching read snapshot that shows an empty operation queue. After a
 lost or unreadable reply, an empty queue at that version cannot rule out admission still in flight.
-When Reload can safely reopen the saved version, Back and later mapping edits are available again.
-Those edits use the reopened version, even when the earlier save remains unconfirmed.
+When Reload can safely reopen the saved version, later mapping edits use that version, even
+when the earlier save remains unconfirmed. A full dashboard reload ends custody of the in-memory
+draft. Queued workbook operations can outlast the dashboard session.
 
 ## Intake workspace
 

@@ -62,7 +62,9 @@ export function editMapping(
   { worksheet, patch, canEdit }: { worksheet: string; patch: Record<string, string | null> | null; canEdit: () => boolean },
 ): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
   if (!canEdit()) return Promise.resolve({ latest: true });
-  const writes = writesOf(adapter), current = adapter.draft(id)?.document;
+  const draft = adapter.draft(id);
+  if (draft?.phase === 'unconfirmed') return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'The earlier column save is still unconfirmed.' } });
+  const writes = writesOf(adapter), current = draft?.document;
   const sheet = current?.sheets.find(candidate => candidate.id === worksheet);
   if (!current || !sheet) return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Open the worksheet before mapping its columns.' } });
   if (patch !== null) {
@@ -89,10 +91,11 @@ export function editMapping(
   return turn;
 }
 
-export async function closeDraft(adapter: Adapter, id: string, discard: boolean, current = () => true): Promise<boolean> {
-  await writesOf(adapter).queue;
+export async function closeDraft(adapter: Adapter, id: string, discard: boolean, { current = () => true, retainUnconfirmed = false } = {}): Promise<boolean> {
+  if (!retainUnconfirmed || adapter.draft(id)?.phase !== 'unconfirmed') await writesOf(adapter).queue;
   if (!current()) return false;
   const draft = adapter.draft(id);
+  if (retainUnconfirmed && draft?.phase === 'unconfirmed') return true;
   if (draft && !discard && draftHasUnsavedWork(draft)) return false;
   return adapter.close(id);
 }

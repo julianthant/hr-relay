@@ -484,8 +484,10 @@ A newer content revision prevents the earlier save from applying at its original
 same revision, Relay releases the draft only when a definitive response ended the save request and
 one read snapshot verifies the revision and an empty workbook operation queue. A lost or unreadable
 reply can leave admission in flight, so an empty queue at the same revision cannot resolve it.
-While proof is unavailable, Relay keeps the draft held. Reload reads without settling or canceling
-queued operations. See the [Spreadsheets dashboard contract](dashboard-surfaces.md#spreadsheets).
+While proof is unavailable, Relay keeps the draft held. Back and the breadcrumb return to the
+library while the current dashboard session retains the draft and blocks conflicting workbook
+changes. Reload reads without settling or canceling queued operations.
+See the [Spreadsheets dashboard contract](dashboard-surfaces.md#spreadsheets).
 
 A mapping save with the same grid preserves existing cell ownership and records no cell edits
 for that worksheet. Relay refuses to clear or move an owned field or a captured key binding.

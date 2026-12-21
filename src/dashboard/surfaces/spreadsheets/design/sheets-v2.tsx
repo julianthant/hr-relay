@@ -15,7 +15,7 @@ function columnSavePresentation(saveUnconfirmed: boolean, readOnly: boolean, onR
   if (!saveUnconfirmed) return { readOnly, notice: null };
   return {
     readOnly: true,
-    notice: <div data-column-save><FailureNotice className="mb-3" sentence="The column save is unconfirmed, and reloading replaces local edits with the library version." action={readOnly ? undefined : {
+    notice: <div data-column-save><FailureNotice className="mb-3" sentence="The column save is unconfirmed. Back keeps it pending. Reload checks whether the saved version can safely replace local edits." action={readOnly ? undefined : {
       label: 'Reload saved columns', onClick: onReload,
     }} /></div>,
   };
@@ -59,7 +59,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     }} onMenu={readOnly ? undefined : action => menu(open.id, action)} focusRef={focus.detail} mappingReadOnly={columnSave.readOnly}>
       {columnSave.notice}
       {draft ? <SheetDetailGrid sheet={open} draft={draft} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
-        : openFailure?.id === open.id ? <div ref={element => focus.failure(element)} onKeyDown={event => {
+        : openFailure?.id === open.id ? <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {
           if (event.key === 'Enter' && event.repeat) event.preventDefault();
         }}>
           <FailureNotice sentence="This spreadsheet couldn't be opened." action={{ label: 'Retry', onClick: () => {

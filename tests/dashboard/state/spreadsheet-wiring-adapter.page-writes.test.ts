@@ -108,8 +108,15 @@ describe('spreadsheet page writes', () => {
     assert.ok(held?.intent);
     assert.equal(await closeDraft(adapter, 'saved', false), false);
     assert.equal(await closeDraft(adapter, 'saved', true), false);
+    assert.equal(await closeDraft(adapter, 'saved', false, { retainUnconfirmed: true }), true);
+    assert.equal(adapter.draft('saved'), held);
     await adapter.open(null);
     await adapter.open('saved');
+    assert.equal(adapter.draft('saved'), held);
+    assert.equal(held.intent.expectedVersion, 3);
+    assert.equal((await editMapping(adapter, 'saved', setupColumns)).result?.state, 'refused');
+    assert.equal((await copyMapping(adapter, 'saved', sheet.id, () => true)).state, 'refused');
+    assert.equal(client.workbookCopyMapping.mock.calls.length, 0);
     assert.equal(adapter.draft('saved'), held);
     workbookSaveState.mockResolvedValue({ libraryId: 'saved', version: 3, createdAt: store.createdAt, hasQueuedOperation: false });
     assert.equal((await reloadSavedMapping(adapter, 'saved', () => true))?.state, 'uncertain');

@@ -9,7 +9,7 @@ import type { DashboardClient } from '../../../../../src/dashboard/client/index.
 import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
-import { exerciseSetupReply } from './sheets-v2.setup-reply-exercise.js';
+import { exerciseDroppedSave, exerciseSetupReply } from './sheets-v2.setup-reply-exercise.js';
 
 const wiring = vi.hoisted(() => ({ actual: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], pending: [] as string[] }));
 const LINK = 'https://relay-audit-fixture-six-1.sharepoint.com/sites/hr/roster.xlsx';
@@ -406,6 +406,10 @@ it('reopens setup at the same revision after a definitive non-admission response
   await exerciseSetupReply(setupReplyView(), { kind: 'not-admitted' });
 });
 
+it('keeps a dropped mapping POST pending across library navigation and unchanged Reload', async () => {
+  await exerciseDroppedSave(setupReplyView());
+});
+
 it('keeps a small grid selection and background focus after a pending mapping save confirms', async () => {
   wiring.actual = true;
   const { client } = sheetsStoryServer({ seed: 'few' });
@@ -434,9 +438,9 @@ it('keeps a small grid selection and background focus after a pending mapping sa
     cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     window.dispatchEvent(new MouseEvent('mouseup'));
   });
-  assert.equal(document.activeElement, viewport);
+  assert.equal(document.activeElement === viewport, true, 'Worksheet cells region has focus after selecting a cell');
   await act(async () => { section.focus(); });
-  assert.equal(document.activeElement, section);
+  assert.equal(document.activeElement === section, true, 'Spreadsheets section has focus before the save confirms');
   assert.equal(cell.getAttribute('data-selected'), 'true');
   const reads = catalog.mock.calls.length;
   await act(async () => { pending.resolve(); });

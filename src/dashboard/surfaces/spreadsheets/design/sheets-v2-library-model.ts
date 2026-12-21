@@ -52,7 +52,7 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
     const attempt = { id, warning: backAttempt.current?.id === id ? backAttempt.current.warning : undefined };
     backAttempt.current = attempt;
     const current = () => backAttempt.current === attempt;
-    void closeDraft(adapter, id, attempt.warning !== undefined, current).then(closed => {
+    void closeDraft(adapter, id, attempt.warning !== undefined, { current, retainUnconfirmed: true }).then(closed => {
       if (!current()) return;
       if (!closed) {
         if (attempt.warning) dismiss(attempt.warning);

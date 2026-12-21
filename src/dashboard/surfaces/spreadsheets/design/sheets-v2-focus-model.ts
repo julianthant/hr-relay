@@ -37,7 +37,7 @@ function backButton(detail: HTMLElement | null) {
 }
 
 function retryButton(detail: HTMLElement | null) {
-  return detail?.querySelector<HTMLElement>('[role="alert"] button') ?? undefined;
+  return detail?.querySelector<HTMLElement>('[data-open-failure] [role="alert"] button') ?? undefined;
 }
 
 function place(state: SheetFocusState, target: HTMLElement) {

@@ -583,6 +583,9 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - A saved worksheet with missing bindings keeps its preview and worksheet picker. The Columns
   panel explains that it needs setup and offers Set up column mapping when writes are available.
   Field pickers return after save readback confirms setup.
+  Back and the breadcrumb keep an unconfirmed save pending while returning to the library.
+  Reopening in the same dashboard session restores the draft. Reload saved columns checks
+  whether the saved version can safely replace local edits.
 - Analytics: Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - The bell opens Notifications in its own popover and leaves the workflow rail in place. Storage
   notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
