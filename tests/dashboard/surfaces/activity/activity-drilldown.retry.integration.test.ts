@@ -12,6 +12,7 @@ import { ActivityReport } from "../../../../src/dashboard/surfaces/activity/acti
 import { activityRangeValue } from "../../../../src/dashboard/surfaces/activity/activity-model.js";
 import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS, FIXTURE_RUN_DETAILS } from "../../../support/fixtures/dashboard/fixture-day.js";
 import { browseResult, changeRunData, clientOf, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
 
@@ -264,28 +265,39 @@ function logsClient(selected: Population) {
   return client;
 }
 
+async function focusReportSearch(host: HTMLElement, surface: "Runs" | "Logs") {
+  const label = surface === "Logs" ? "Search logs" : "Search runs";
+  if (surface === "Logs") await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]')?.click());
+  const selector = `input[aria-label="${label}"]`;
+  const search = host.querySelector<HTMLInputElement>(selector);
+  assert.ok(search);
+  search.focus();
+  if (surface === "Logs") await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Person");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return { search, selector };
+}
+
+function loadedDrilldown(selected: Population, surface: "Runs" | "Logs") {
+  if (surface === "Logs") return {
+    client: logsClient(selected), browse: { ...runs, run: selected.population[0].runId }, focusTarget: logsSelector,
+  };
+  return { client: clientOf(selected), browse: { ...runs, query: "Person" }, focusTarget: headingSelector };
+}
+
 it.each([
   ["Runs", "success"], ["Runs", "failure"], ["Logs", "success"], ["Logs", "failure"],
 ] as const)("keeps the loaded %s search mounted through an isolated reset and %s", async (surface, outcome) => {
   const selected = selection([{ status: "done" }]);
-  const client = surface === "Logs" ? logsClient(selected) : clientOf(selected);
-  const browse = surface === "Logs" ? { ...runs, run: selected.population[0].runId } : { ...runs, query: "Person" };
+  const { client, browse } = loadedDrilldown(selected, surface);
   const refreshed = { ...selected, snapshot: { ...selected.snapshot, token: "ap1.reset.signature" } };
   const population = Promise.withResolvers<Population>();
   const read = Promise.withResolvers<BrowseReply>();
   const { host, render, dispose } = mountReport(client, selected, browse);
   try {
     await render();
-    const label = surface === "Logs" ? "Search logs" : "Search runs";
-    if (surface === "Logs") await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]')?.click());
-    const selector = `input[aria-label="${label}"]`;
-    const search = host.querySelector<HTMLInputElement>(selector);
-    assert.ok(search);
-    search.focus();
-    if (surface === "Logs") await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "Person");
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    const { search, selector } = await focusReportSearch(host, surface);
     vi.mocked(client.activityPopulation).mockReturnValueOnce(population.promise);
     vi.mocked(client.readActivityPopulation).mockReturnValueOnce(read.promise);
     await act(async () => dropKeptResults(client));
@@ -315,6 +327,98 @@ it.each([
     assert.equal(search.value, "Person");
     if (row) assert.equal(row.getAttribute("aria-disabled"), outcome === "failure" ? "true" : null);
   } finally { await dispose(); }
+});
+
+function loadedRetry(host: HTMLElement) {
+  const actions = [...host.querySelectorAll("button")].filter(node => node.textContent === "Retry");
+  assert.equal(actions.length, 1);
+  const [retry] = actions;
+  assert.equal(retry.tabIndex, 0);
+  assert.equal(retry.disabled, false);
+  const alert = host.querySelector('[role="alert"]');
+  assert.equal(alert?.textContent, `Couldn't load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`);
+  return retry;
+}
+
+async function activateLoadedRetry(host: HTMLElement, retry: HTMLButtonElement) {
+  await act(async () => { retry.click(); retry.click(); });
+  const heading = host.querySelector(headingSelector);
+  assert.ok(heading?.classList.contains("ds-focus"));
+  assert.equal(document.activeElement === heading, true);
+  assert.equal(retry.isConnected, false);
+  assert.ok(host.querySelector(loadingSelector));
+}
+
+it.each([
+  ["Runs", "population", "explicit"], ["Logs", "population", "repeat refusal"],
+  ["Runs", "browse", "joined"], ["Logs", "browse", "outside"],
+] as const)("recovers loaded %s after passive %s refusal: %s", async (surface, refusal, mode) => {
+  const selected = selection([{ status: "done" }]);
+  const { client, browse, focusTarget } = loadedDrilldown(selected, surface);
+  const rejected = { ...selected, snapshot: { ...selected.snapshot, token: "ap1.refused.signature" } };
+  const recovered = { ...selected, snapshot: { ...selected.snapshot, token: "ap1.recovered.signature" } };
+  const population = vi.mocked(client.activityPopulation);
+  const read = vi.mocked(client.readActivityPopulation);
+  const nextPopulation = Promise.withResolvers<Population>();
+  const nextBrowse = Promise.withResolvers<BrowseReply>();
+  const { host, render, dispose } = mountReport(client, selected, browse);
+  const outside = document.body.appendChild(document.createElement("button"));
+  try {
+    await render();
+    const { search, selector } = await focusReportSearch(host, surface);
+    const assertSearch = () => {
+      assert.equal(host.querySelector(selector) === search, true);
+      assert.equal(search.value, "Person");
+    };
+    if (refusal === "population") population.mockRejectedValueOnce(new Error("passive population refusal"));
+    else {
+      population.mockResolvedValueOnce(rejected);
+      read.mockRejectedValueOnce(new Error("passive browse refusal"));
+    }
+    await act(async () => changeRunData(client, selected.report.from));
+    assertSearch();
+    assert.equal(document.activeElement === search, true);
+    const retry = loadedRetry(host);
+    const row = host.querySelector('a[aria-label^="Open logs for"]');
+    if (row) assert.equal(row.getAttribute("aria-disabled"), "true");
+    const logMenu = host.querySelector('button[aria-label="More actions"]');
+    if (surface === "Logs") assert.ok(logMenu);
+    retry.focus();
+    let action = retry;
+    if (mode === "repeat refusal") {
+      const repeat = Promise.withResolvers<Population>();
+      population.mockReturnValueOnce(repeat.promise);
+      await activateLoadedRetry(host, retry);
+      await act(async () => repeat.reject(new Error("repeated population refusal")));
+      action = loadedRetry(host);
+      assert.equal(document.activeElement === action, true);
+      assertSearch();
+    }
+    population.mockReturnValueOnce(nextPopulation.promise);
+    read.mockReturnValueOnce(nextBrowse.promise);
+    if (mode === "joined") {
+      await act(async () => changeRunData(client, selected.report.from));
+      assert.equal(loadedRetry(host) === retry, true);
+      assert.equal(document.activeElement === retry, true);
+    }
+    await activateLoadedRetry(host, action);
+    assert.equal(population.mock.calls.length, mode === "repeat refusal" ? 4 : 3);
+    assertSearch();
+    if (row) assert.equal(row.getAttribute("aria-disabled"), "true");
+    if (logMenu) assert.equal(logMenu.isConnected, true);
+    if (mode === "outside") outside.focus();
+    await act(async () => nextPopulation.resolve(recovered));
+    assert.deepEqual(read.mock.lastCall?.slice(0, 2), [recovered, browse]);
+    assertSearch();
+    await act(async () => nextBrowse.resolve({ selection: recovered, browse: browseResult(recovered, browse) }));
+    assertSearch();
+    assert.equal(host.querySelector(loadingSelector), null);
+    assert.equal(host.querySelector('[role="alert"]'), null);
+    assert.equal([...host.querySelectorAll("button")].some(node => node.textContent === "Retry"), false);
+    assert.equal(document.activeElement === (mode === "outside" ? outside : host.querySelector(focusTarget)), true);
+    if (row) assert.equal(row.getAttribute("aria-disabled"), null);
+    assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
+  } finally { await dispose(); outside.remove(); }
 });
 
 async function buildRecoveryStylesheet() {

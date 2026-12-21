@@ -3,7 +3,7 @@ import { BarChart3 } from "lucide-react";
 import { Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { ActivityBreadcrumbs, ActivityDrilldown } from './activity-drilldown.js';
-import type { ActivityDrilldownData, ActivityBrowse, ActivitySelectionHandler } from './activity-drilldown-model.js';
+import { activityDrilldownReadState, type ActivityDrilldownData, type ActivityBrowse, type ActivitySelectionHandler } from './activity-drilldown-model.js';
 import { ActivitySkeleton } from "./activity-loading.js";
 import type { ActivityDateRange } from "./activity-model.js";
 import { analyticsPeriodLabel, finished, type AnalyticsData } from "./analytics-model.js";
@@ -17,7 +17,7 @@ type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection
 
 type ReportBodyProps = Readonly<{
   data: ActivityViewState; range: ActivityDateRange; workflow: string; held: boolean; pending: boolean; blocked: boolean;
-  browsing?: ActivityBrowsing; onRetry?: () => void;
+  browsing?: ActivityBrowsing; onRetry?: () => void; refresh?: ComponentProps<typeof ActivityDrilldown>["refresh"];
 }>;
 
 function ReportPopulation({ data, range, workflow, held, browsing, onRetry, retryAction }: Omit<ReportBodyProps, "onRetry"> & {
@@ -38,7 +38,7 @@ function ReportBody({ focus, ...props }: ReportBodyProps & { focus: ReturnType<t
     className={`min-w-0 ${dsFocus}`} aria-busy={focus.joining || data.state === "loading" || props.pending || props.held || undefined}>
     {browsing?.selection ? <ActivityDrilldown report={data.state === "loaded" ? data.report : undefined}
       selection={browsing.selection} onSelection={browsing.onSelection} browse={browsing.browse}
-      pending={props.pending} blocked={props.blocked} onRetry={onRetry}>{population}</ActivityDrilldown> : population}
+      pending={props.pending} blocked={props.blocked} onRetry={onRetry} refresh={props.refresh}>{population}</ActivityDrilldown> : population}
   </section>;
 }
 
@@ -55,10 +55,11 @@ function ReportToolbar({ period: { range, today, onRange }, reading, loaded, hel
     </span>} />;
 }
 
-function ReportNotices({ error, notice, blocked, reading }: Readonly<{ error?: string; notice?: string; blocked: boolean; reading: boolean }>) {
+function ReportNotices({ error, notice, exportNotice, blocked, reading }: Readonly<{ error?: string; notice?: string; exportNotice?: string; blocked: boolean; reading: boolean }>) {
   const refused = blocked && !reading;
   return <>
     {error !== undefined && <p role="alert" className="m-0 text-body text-ui-danger">{error}</p>}
+    {exportNotice && <p role="status" className="m-0 text-body text-ui-secondary">{exportNotice}</p>}
     {notice && <p role={refused ? "alert" : "status"} className="m-0 text-body text-ui-secondary">{refused ? "Couldn't load Analytics. " : ""}{notice}</p>}
   </>;
 }
@@ -74,14 +75,17 @@ function browseTarget(loaded: ActivitySummary | undefined, browsing: ActivityBro
   return loaded && browsing?.selection ? { report: loaded, selection: browsing.selection, onSelection: browsing.onSelection } : undefined;
 }
 
-function reportNotice(loaded: ActivitySummary | undefined, hasBrowseTarget: boolean, browse: ActivityDrilldownData | undefined, notice: string | undefined) {
-  if (hasBrowseTarget && browse?.state === "unavailable") return undefined;
-  return loaded ? notice : undefined;
+function reportNotices({ loaded, target, browse, notice, blocked, busy }: {
+  loaded?: ActivitySummary; target: boolean; browse?: ActivityDrilldownData; notice?: string; blocked: boolean; busy: boolean;
+}) {
+  if (!loaded || (target && browse?.state === "unavailable")) return {};
+  if (target && blocked && !busy && activityDrilldownReadState(browse).ready) return { reason: notice };
+  return { notice };
 }
 
-export function ActivityView({ data, period, browsing, onExport, onRetry, notice, pending = false, reading = false, blocked = false }: {
+export function ActivityView({ data, period, browsing, onExport, onRetry, notice, exportNotice, pending = false, reading = false, blocked = false }: {
   data: ActivityViewState; period: ActivityPeriod; browsing?: ActivityBrowsing; onRetry?: () => void;
-  onExport?: (format: "csv" | "xlsx") => void | Promise<void>; notice?: string;
+  onExport?: (format: "csv" | "xlsx") => void | Promise<void>; notice?: string; exportNotice?: string;
   pending?: boolean; reading?: boolean; blocked?: boolean;
 }) {
   const [chosen, setWorkflow] = useState("all");
@@ -89,16 +93,20 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
   const { loaded, workflow, held } = reportFacts(data, range, chosen, blocked);
   const csv = useCsvExport(data, onExport);
   const target = browseTarget(loaded, browsing);
-  const { focus, toolbarFocus } = useActivityPopulationFocus(JSON.stringify([range, browsing?.selection]), {
-    loaded: loaded !== undefined, showRuns: target !== undefined, owner: browsing?.owner, reading, onRetry,
+  const { browse, owner, selection } = browsing ?? {};
+  const { focus, toolbarFocus } = useActivityPopulationFocus(JSON.stringify([range, selection]), {
+    loaded: loaded !== undefined, showRuns: target !== undefined, owner, reading, onRetry,
   });
-  const browse = browsing?.browse;
+  const busy = reading || pending;
+  const messages = reportNotices({ loaded, target: !!target, browse, notice, blocked, busy });
   return <section aria-label="Analytics report" className="settings-reference-page settings-data-section ui-theme-scope text-ui-primary">
     {target && <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browse} />}
-    {!target && <ReportToolbar toolbarFocus={browsing?.selection ? toolbarFocus : undefined}
+    {!target && <ReportToolbar toolbarFocus={selection ? toolbarFocus : undefined}
       period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}
       locked={pending || blocked || !onExport} csv={csv} />}
-    <ReportNotices error={csv.error} notice={reportNotice(loaded, !!target, browse, notice)} blocked={blocked} reading={reading || pending} />
-    <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing} onRetry={onRetry} />
+    <ReportNotices error={csv.error} exportNotice={loaded ? exportNotice : undefined}
+      notice={messages.notice} blocked={blocked} reading={busy} />
+    <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
+      onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />
   </section>;
 }

@@ -749,9 +749,10 @@ focus in the report results during recovery and returns to Retry on a repeated r
 report read. The named results section accepts scripted focus and stays outside the Tab order.
 A same-authority reset keeps the population refusal and Retry mounted. A successful passive read
 moves focus to Analytics results only when it removes the focused Retry.
-A passive refresh keeps the Runs refusal and Retry in place until the read settles. Activating
+A passive refresh keeps the drilldown refusal and Retry in place until the read settles. Activating
 Retry joins a refresh already in progress or starts a new retry, and replaces the refusal with the
-Runs loading region. Keyboard Retry moves focus to the visible Runs heading. A repeated refusal
+Runs loading region. Loaded Runs and Logs keep their search controls mounted during this read.
+Keyboard Retry moves focus to the visible Runs heading. A repeated refusal
 returns focus to Retry if the same selection is still active and the heading still has focus. If
 success removes a focused Retry or opens Logs while the heading holds focus, focus moves to the
 Runs heading or the visible Logs region. Both targets show the keyboard focus ring.
@@ -772,9 +773,9 @@ are decorative. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation and export until settlement.
 A same-authority reset keeps the last complete report and browse together, including the focused
 Runs or Logs control. The browser reads the current population before refreshing its browse.
-If a refresh fails, the retained pair remains visible with the read failure. Paging, opening Logs
-from stale rows, and exporting retained data remain blocked until settlement. An authority change
-clears the retained pair.
+If a population or browse refresh fails, loaded Runs and Logs keep the retained pair visible with
+the failure reason and one Retry. Paging, opening Logs from stale rows, and exporting retained data
+remain blocked until a fresh read succeeds. An authority change clears the retained pair.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
 unavailable; production and test transactions remain separate from run counts.

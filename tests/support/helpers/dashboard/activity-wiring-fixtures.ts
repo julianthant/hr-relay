@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { vi } from "vitest";
 import { ActivityPopulationSelectionSchema, ActivityPopulationBrowseResultSchema, type ActivityPopulationRun, type ActivityPopulationSelection, type ActivityPopulationBrowse, type ActivityPopulationBrowseResult } from "../../../../src/models/dashboard/activity.js";
 import { buildActivityVolumeBoundarySkeleton } from "../../../../src/rules/activity/activity-volume.js";
@@ -7,6 +10,8 @@ import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { type ActivityClient } from "../../../../src/dashboard/state/activity-wiring-adapter.js";
 import { noteRunData } from "../../../../src/dashboard/state/run-data-changes.js";
 import { type DashboardDayWire } from "../../../../src/models/dashboard/projection.js";
+import { ViewNavigationContext, type ViewNavigation } from "../../../../src/dashboard/app/navigation/view-route-model.js";
+import { ActivityReport } from "../../../../src/dashboard/surfaces/activity/activity.js";
 import { createActivityReportFixtures } from "./activity-report-fixtures.js";
 
 export const sources = Object.freeze({ fixture: "hidden" as const });
@@ -62,4 +67,24 @@ export function browseResult(selected: ActivityPopulationSelection, browse: Acti
 export function clientOf(selected: ActivityPopulationSelection): ActivityClient {
   const unavailable = async (): Promise<never> => { throw new Error("unrequested detail"); };
   return { activityPopulation: vi.fn(async () => selected), readActivityPopulation: vi.fn<ActivityClient["readActivityPopulation"]>(async (_selection, browse) => ({ selection: selected, browse: browse === undefined ? null : browseResult(selected, browse) })), exportActivityPopulationCsv: vi.fn(async () => ({ filename: "selected.csv", mediaType: "text/csv; charset=utf-8", bytes: new ArrayBuffer(2) })), dashboardDay: vi.fn(unavailable), runDetail: vi.fn(unavailable), runSection: vi.fn(unavailable), artifactUrl: () => "unavailable" };
+}
+
+export function mountRunsRetry(client: ActivityClient, selected: ActivityPopulationSelection, browse: ActivityPopulationBrowse) {
+  const navigation: ViewNavigation = { view: { activityBrowse: browse }, start: false, setStart() {}, update() {} };
+  const host = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("button"));
+  const root = createRoot(host);
+  const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
+  const begin = async () => {
+    const action = retry();
+    assert.ok(action);
+    await act(async () => { action.focus(); action.click(); });
+    return action;
+  };
+  const render = () => act(async () => root.render(createElement(ViewNavigationContext.Provider, { value: navigation }, createElement(ActivityReport, {
+    client, range: `${selected.report.from}..${selected.report.to}`, today: selected.report.to, onRange() {}, workflowSources: sources,
+  }))));
+  const close = () => act(async () => root.render(null));
+  const dispose = async () => { await act(async () => root.unmount()); host.remove(); outside.remove(); };
+  return { host, outside, retry, begin, render, close, dispose };
 }

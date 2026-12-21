@@ -46,6 +46,6 @@ export function ActivityReport({ range, onRange, client, today = "", useReport =
   return <ActivityView data={resolved.refusal ? badRange : wire.data} onRetry={resolved.refusal ? undefined : () => setAttempt(count => count + 1)} period={period}
     browsing={{ selection, onSelection, browse: wire.browse, owner: scope }} pending={wire.pending} reading={wire.reading} blocked={!wire.exportReady}
     onExport={wire.exportReady ? onExport : undefined}
-    notice={notice?.scope === scope ? notice.text : wire.notice}
+    notice={wire.notice} exportNotice={notice?.scope === scope ? notice.text : undefined}
   />;
 }

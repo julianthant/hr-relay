@@ -14,8 +14,7 @@ import { ActivityView } from "../../../src/dashboard/surfaces/activity/activity-
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { ActivityReport } from "../../../src/dashboard/surfaces/activity/activity.js";
-import { ViewNavigationContext, type ViewNavigation } from "../../../src/dashboard/app/navigation/view-route-model.js";
-import { browseResult, changeRunData, clientOf, selection, sources } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
+import { browseResult, changeRunData, clientOf, mountRunsRetry, selection, sources } from "../../support/helpers/dashboard/activity-wiring-fixtures.js";
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => vi.unstubAllGlobals());
@@ -234,7 +233,6 @@ it("uses the served calendar for the product producer and never substitutes work
     assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
-
 it.each(["browse refusal", "hidden run"] as const)("settles repeated Runs Retry through served activity wiring: %s", async mode => {
   const selected = selection([{ status: "done", durationMs: 1000 }]);
   const hidden = mode === "hidden run";
@@ -243,24 +241,9 @@ it.each(["browse refusal", "hidden run"] as const)("settles repeated Runs Retry 
   const population = vi.mocked(client.activityPopulation);
   const read = vi.mocked(client.readActivityPopulation);
   if (!hidden) read.mockRejectedValueOnce(new Error("synthetic browse refusal"));
-  const navigation: ViewNavigation = { view: { activityBrowse: browse }, start: false, setStart() {}, update() {} };
-  const host = document.body.appendChild(document.createElement("div"));
-  const outside = document.body.appendChild(document.createElement("button"));
-  const root = createRoot(host);
-  const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
-  const begin = async () => {
-    const action = retry();
-    assert.ok(action);
-    await act(async () => {
-      action.focus();
-      action.click();
-    });
-    return action;
-  };
+  const { host, outside, retry, begin, render, close, dispose } = mountRunsRetry(client, selected, browse);
   try {
-    await act(async () => root.render(createElement(ViewNavigationContext.Provider, { value: navigation }, createElement(ActivityReport, {
-      client, range: `${selected.report.from}..${selected.report.to}`, today: selected.report.to, onRange() {}, workflowSources: sources,
-    }))));
+    await render();
     const heading = host.querySelector('[aria-label="Analytics runs"] h2');
     assert.ok(heading);
     assert.equal(population.mock.calls.length, 1);
@@ -279,30 +262,48 @@ it.each(["browse refusal", "hidden run"] as const)("settles repeated Runs Retry 
       assert.ok(host.querySelector('[aria-label="Loading Analytics runs"][aria-busy="true"]'));
       await act(async () => action.click());
       assert.equal(population.mock.calls.length, populationCount + (hidden ? 0 : 1));
-      assert.equal(read.mock.calls.length, browseCount + 1);
+      assert.equal(read.mock.calls.length, browseCount + (hidden ? 1 : 0));
       if (focus !== "restore") outside.focus();
-      if (focus === "close") await act(async () => root.render(null));
       if (!hidden) {
-        await act(async () => reportRead.reject(new Error("synthetic population retry refusal")));
+        await act(async () => reportRead.resolve(selected));
+        assert.equal(read.mock.calls.length, browseCount + 1);
+        assert.deepEqual(read.mock.calls[browseCount]?.slice(0, 2), [selected, browse]);
         assert.equal(retry() === undefined, true);
+        assert.ok(host.querySelector('[aria-label="Loading Analytics runs"][aria-busy="true"]'));
       }
-      if (!hidden && focus !== "close") assert.ok(host.querySelector('[aria-label="Loading Analytics runs"][aria-busy="true"]'));
+      if (focus === "close") await close();
       await act(async () => {
         if (hidden) browseRead.resolve({ selection: selected, browse: browseResult(selected, browse) });
         else browseRead.reject(new Error("synthetic browse retry refusal"));
       });
       if (focus !== "close") assert.ok(retry());
       assert.equal(document.activeElement === (focus === "restore" ? retry() : outside), true);
+      if (!hidden && focus === "restore") {
+        const restored = retry();
+        assert.ok(restored);
+        const lateBrowse = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
+        const failedPopulation = Promise.withResolvers<ActivityPopulationSelection>();
+        read.mockReturnValueOnce(lateBrowse.promise);
+        await act(async () => changeRunData(client, selected.report.from));
+        assert.equal(population.mock.calls.length, populationCount + 2);
+        assert.equal(read.mock.calls.length, browseCount + 2);
+        population.mockReturnValueOnce(failedPopulation.promise);
+        await act(async () => changeRunData(client, selected.report.from));
+        assert.equal(population.mock.calls.length, populationCount + 3);
+        await act(async () => failedPopulation.reject(new Error("synthetic population refresh refusal")));
+        assert.equal(read.mock.calls.length, browseCount + 2);
+        assert.equal(retry(), restored);
+        await act(async () => lateBrowse.resolve({ selection: selected, browse: browseResult(selected, browse) }));
+        assert.equal(read.mock.calls.length, browseCount + 2);
+        assert.equal(retry(), restored);
+        assert.equal(document.activeElement, restored);
+      }
     }
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    outside.remove();
-  }
+  } finally { await dispose(); }
 });
-
 it("keeps a selected Runs refusal after a passive population failure until an authoritative retry succeeds", async () => {
   const selected = selection([{ status: "done" }]);
+  const intermediate = { ...selected, snapshot: { ...selected.snapshot, token: "ap1.intermediate.signature" } };
   const next = selection([{ status: "done", title: "Refreshed person" }]);
   const refreshed = { ...next, snapshot: { ...next.snapshot, token: "ap1.refreshed.signature" } };
   const browse = { metric: "completed", page: 0 } as const;
@@ -312,6 +313,7 @@ it("keeps a selected Runs refusal after a passive population failure until an au
   const exportRead = vi.mocked(client.exportActivityPopulationCsv);
   const refresh = Promise.withResolvers<ActivityPopulationSelection>();
   const retryPopulation = Promise.withResolvers<ActivityPopulationSelection>();
+  const overlappingRefresh = Promise.withResolvers<ActivityPopulationSelection>();
   const oldBrowse = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
   const freshBrowse = Promise.withResolvers<Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>>();
   const code = "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH";
@@ -329,7 +331,6 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     await act(async () => root.render(createElement(Probe, { attempt: 0 })));
     assert.deepEqual(state!.browse, refusal);
     assert.equal(browseRead.mock.calls.length, 1);
-
     populationRead.mockReturnValueOnce(refresh.promise);
     await act(async () => changeRunData(client, selected.report.from));
     assert.equal(populationRead.mock.calls.length, 2);
@@ -351,21 +352,42 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     assert.equal(browseRead.mock.calls.length, 1);
     await act(async () => root.render(createElement(Probe, { attempt: 0 })));
     assert.deepEqual(state!.browse, refusal);
-
     populationRead.mockReturnValueOnce(retryPopulation.promise);
-    browseRead.mockReturnValueOnce(oldBrowse.promise).mockReturnValueOnce(freshBrowse.promise);
     await act(async () => root.render(createElement(Probe, { attempt: 1 })));
     assert.equal(populationRead.mock.calls.length, 3);
-    assert.deepEqual(browseRead.mock.calls[1]?.slice(0, 2), [selected, browse]);
+    assert.equal(browseRead.mock.calls.length, 1);
     assert.equal(state!.pending, true);
-    await act(async () => retryPopulation.resolve(refreshed));
+    await act(async () => retryPopulation.reject(new Error("synthetic population retry refusal")));
+    assert.deepEqual(state!.browse, refusal);
+    assert.equal(state!.pending, false);
+    assert.equal(state!.reading, false);
+    assert.equal(browseRead.mock.calls.length, 1);
+    assert.equal(state!.exportReady, false);
+    await assert.rejects(state!.exportCsv(), { code });
+    assert.equal(exportRead.mock.calls.length, 0);
+
+    populationRead.mockResolvedValueOnce(intermediate);
+    browseRead.mockReturnValueOnce(oldBrowse.promise).mockReturnValueOnce(freshBrowse.promise);
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.equal(populationRead.mock.calls.length, 4);
+    assert.deepEqual(browseRead.mock.calls[1]?.slice(0, 2), [intermediate, browse]);
+    assert.equal(state!.pending, true);
+    assert.deepEqual(state!.browse, refusal);
+    populationRead.mockReturnValueOnce(overlappingRefresh.promise);
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.deepEqual(state!.browse, refusal);
+    await act(async () => overlappingRefresh.reject(new Error("synthetic overlapping refusal")));
+    assert.deepEqual(state!.browse, refusal);
+    assert.equal(state!.pending, false);
+    assert.equal(browseRead.mock.calls.length, 2);
+    populationRead.mockResolvedValueOnce(refreshed);
+    await act(async () => root.render(createElement(Probe, { attempt: 2 })));
     assert.equal(browseRead.mock.calls.length, 3);
     assert.deepEqual(browseRead.mock.calls[2]?.slice(0, 2), [refreshed, browse]);
-    await act(async () => oldBrowse.resolve({ selection: selected, browse: browseResult(selected, browse) }));
+    await act(async () => oldBrowse.resolve({ selection: intermediate, browse: browseResult(intermediate, browse) }));
     assert.equal(state!.pending, true);
     assert.deepEqual(state!.browse, refusal);
     assert.equal(state!.exportReady, false);
-
     await act(async () => freshBrowse.resolve({ selection: refreshed, browse: browseResult(refreshed, browse) }));
     assert.equal(state!.pending, false);
     const result = current().browse;

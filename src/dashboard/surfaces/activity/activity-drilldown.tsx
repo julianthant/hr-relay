@@ -1,6 +1,6 @@
 import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
-import { useLayoutEffect, useMemo, useRef, type MouseEventHandler, type Ref, type ReactNode } from 'react';
+import { useLayoutEffect, type MouseEventHandler, type Ref, type ReactNode } from 'react';
 import { ArrowDownUp } from 'lucide-react';
 import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table } from '../../ds/ui.js';
 import { dsFocus, dsIcon } from '../../ds/theme/tokens.js';
@@ -8,7 +8,7 @@ import { LogPanel } from '../run-detail/log-panel.js';
 import { StatusBadge } from '../shared/status/status.js';
 import { activityDuration, type ActivitySummary } from './activity-view-model.js';
 import { activityDrilldown, activityDrilldownTitle, activityOrderValue, setActivityOrder, useActivityRunsRetry,
-  ACTIVITY_RUN_ORDERS, ACTIVITY_RUN_PAGE_SIZE, type ActivityDrilldownData, type ActivityBrowse, type ActivityRunRecord, type ActivitySelectionHandler } from './activity-drilldown-model.js';
+  ACTIVITY_RUN_ORDERS, ACTIVITY_RUN_PAGE_SIZE, type ActivityDrilldownData, type ActivityBrowse, type ActivityRefresh, type ActivityRunRecord, type ActivitySelectionHandler } from './activity-drilldown-model.js';
 
 function RunStatus({ run }: { run: ActivityRunRecord }) {
   return <StatusBadge presentation="queue" status={(run.status === 'completed' ? run.readback === true ? 'verifiedDone' : 'doneWarnings' : run.status === 'waiting' ? 'waiting' : dsStatusOf(run.status))} />;
@@ -82,10 +82,9 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
   </>;
 }
 
-function DrilldownBody({ result, missing, onRetry, retryAction, logs, ...list }: Omit<RunsTableProps, 'result'> & Readonly<{
-  result: ActivityDrilldownData; missing: boolean; onRetry?: MouseEventHandler<HTMLButtonElement>; retryAction: Ref<HTMLButtonElement>; logs: Ref<HTMLElement>
+function DrilldownBody({ result, onRetry, retryAction, logs, ...list }: Omit<RunsTableProps, 'result'> & Readonly<{
+  result: ActivityDrilldownData; onRetry?: MouseEventHandler<HTMLButtonElement>; retryAction: Ref<HTMLButtonElement>; logs: Ref<HTMLElement>
 }>) {
-  if (missing) return <LoadingRegion label="Loading Analytics runs"><SettingsRowsSkeleton rows={3} presentation="result" /></LoadingRegion>;
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
   if (result.state === 'unavailable') return <FailureNotice sentence={result.reason} action={action} />;
   const { run } = result;
@@ -95,31 +94,25 @@ function DrilldownBody({ result, missing, onRetry, retryAction, logs, ...list }:
   return <RunsList result={result} {...list} />;
 }
 
-export function ActivityDrilldown({ report, selection, onSelection, browse, pending = false, blocked = false, onRetry, children }: {
+export function ActivityDrilldown({ report, selection, onSelection, browse, pending = false, blocked = false, refresh, onRetry, children }: {
   report?: ActivitySummary; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData;
-  pending?: boolean; blocked?: boolean; onRetry?: () => void; children: ReactNode;
+  pending?: boolean; blocked?: boolean; refresh?: ActivityRefresh; onRetry?: () => void; children: ReactNode;
 }) {
-  const runs = report?.runs;
-  const result = useMemo(() => browse ?? (runs ? activityDrilldown(runs, selection) : { state: 'unavailable' as const, reason: 'Run details are unavailable for this report.' }), [browse, runs, selection]);
-  const { heading, logs, attachRetry, retry, cancel, settleFocus, missing, showLogs } = useActivityRunsRetry({
-    scope: JSON.stringify([report?.range, selection]), result, hasBrowse: browse !== undefined, pending, onRetry,
+  const { result, heading, logs, attachRetry, retry, cancel, settleFocus, loading, showLogs, keepBody, refreshReason } = useActivityRunsRetry({
+    report, selection, browse, pending, refresh, onRetry,
   });
-  const filterKey = JSON.stringify([selection.sort, selection.query]);
-  const focusContext = `${selection.metric}:${selection.workflow ?? ''}:${selection.run ?? ''}`;
-  const previousFocus = useRef<{ filterKey: string; focusContext: string; page: number }>(undefined);
-  useLayoutEffect(() => {
-    settleFocus();
-    const previous = previousFocus.current;
-    previousFocus.current = { filterKey, focusContext, page: selection.page };
-    if (previous?.focusContext === focusContext && (previous.filterKey !== filterKey || previous.page === selection.page)) return;
-    (logs.current ?? heading.current)?.focus({ preventScroll: true });
-  });
+  useLayoutEffect(settleFocus);
   if (report === undefined) return children;
-  const title = activityDrilldownTitle(selection, result.state === 'loaded' ? result.workflowLabel : undefined);
-  const openRun = result.state === 'loaded' ? result.run : undefined;
+  const { workflowLabel, run: openRun } = result.state === 'loaded' ? result : {};
+  const title = activityDrilldownTitle(selection, workflowLabel);
   return <section aria-label="Analytics runs" className="min-w-0">
     <h2 ref={heading} onBlur={cancel} tabIndex={-1} className={`mb-1 mt-0 w-fit rounded-sm text-section ${showLogs ? 'sr-only' : dsFocus}`}>{showLogs && openRun ? `${openRun.subject} logs` : title}</h2>
-    <DrilldownBody result={result} missing={missing} onRetry={onRetry && retry} retryAction={attachRetry} logs={logs}
-      selection={selection} onSelection={onSelection} title={title} locked={pending || blocked} />
+    {refreshReason && <div className="mb-3 flex items-center gap-3">
+      <p role="alert" className="m-0 text-body text-ui-secondary">Couldn't load Analytics. {refreshReason}</p>
+      {onRetry && <Button ref={attachRetry} size="sm" variant="secondary" onClick={retry}>Retry</Button>}
+    </div>}
+    {loading && <LoadingRegion label="Loading Analytics runs"><SettingsRowsSkeleton rows={3} presentation="result" /></LoadingRegion>}
+    {keepBody && <DrilldownBody result={result} onRetry={onRetry && retry} retryAction={attachRetry} logs={logs}
+      selection={selection} onSelection={onSelection} title={title} locked={pending || blocked || loading} />}
   </section>;
 }
