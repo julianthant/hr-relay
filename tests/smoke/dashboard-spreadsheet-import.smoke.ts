@@ -117,10 +117,10 @@ async function openMappingWorkbook(page: Page, dashboard: DashboardPage, name: s
   return field;
 }
 
-async function holdMappingRefresh(page: Page) {
+async function holdMappingRequest(page: Page, matches: (url: URL) => boolean) {
   const arrived = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  await page.route(url => url.pathname === "/api/v1/workbooks/compatibility", async route => {
+  await page.route(matches, async route => {
     arrived.resolve();
     await release.promise;
     await route.continue();
@@ -128,9 +128,28 @@ async function holdMappingRefresh(page: Page) {
   return { arrived: arrived.promise, release: release.resolve };
 }
 
+const compatibility = (url: URL) => url.pathname === "/api/v1/workbooks/compatibility";
+const mappingSave = (url: URL) => /^\/api\/v1\/workbooks\/[^/]+\/save$/u.test(url.pathname);
+const gridPosition = (grid: Locator) => grid.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
+
+async function selectMappingCell(grid: Locator, selected: Locator, wide: boolean) {
+  if (wide) await grid.evaluate(element => { element.scrollTo(8_000, 1_040); });
+  await expect(selected).toBeInViewport();
+  await selected.click();
+  await expect(grid).toBeFocused();
+  await expect(selected).toHaveAttribute("data-selected", "true");
+  await expect(grid.locator('td[data-selected]')).toHaveCount(1);
+  const before = await gridPosition(grid);
+  if (wide) {
+    expect(before.left).toBeGreaterThan(0);
+    expect(before.top).toBeGreaterThan(0);
+  }
+  return before;
+}
+
 test("keeps the keyboard mapping trigger focused and inert through compatibility refresh", async ({ dashboard, page }) => {
   const field = await openMappingWorkbook(page, dashboard, "Keyboard mapping", false);
-  const refresh = await holdMappingRefresh(page);
+  const refresh = await holdMappingRequest(page, compatibility);
   const updated = page.getByRole("button", { name: "Employee ID column, Alternate key", exact: true });
   try {
     await field.press("Enter");
@@ -147,32 +166,34 @@ test("keeps the keyboard mapping trigger focused and inert through compatibility
   await expect(updated).toBeFocused();
 });
 
-test("preserves a distant pointer-selected cell and its scroll position through mapping refresh", async ({ dashboard, page }) => {
-  const field = await openMappingWorkbook(page, dashboard, "Wide mapping", true);
-  const refresh = await holdMappingRefresh(page);
+for (const wide of [false, true]) test(`preserves pointer selection and focus through a successful mapping save (windowed: ${wide})`, async ({ dashboard, page }) => {
+  const field = await openMappingWorkbook(page, dashboard, wide ? "Wide mapping" : "Small mapping", wide);
   const grid = page.getByRole("region", { name: "Worksheet cells", exact: true });
-  const selected = grid.getByRole("cell", { name: "Cell 40 x 52", exact: true });
+  const selected = grid.getByRole("cell", { name: wide ? "Cell 40 x 52" : "10000001", exact: true });
   const updated = page.getByRole("button", { name: "Employee ID column, Alternate key", exact: true });
-  const position = () => grid.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
-  let before: Awaited<ReturnType<typeof position>>;
+  await page.getByRole("searchbox", { name: "Search this sheet" }).click();
+  await page.keyboard.press("Tab");
+  await expect(grid).toBeFocused();
+  const refresh = await holdMappingRequest(page, compatibility);
+  const save = await holdMappingRequest(page, mappingSave);
+  let before: Awaited<ReturnType<typeof gridPosition>>;
   try {
     await field.click();
     await page.getByRole("menuitemradio", { name: /^Alternate key\b/u }).click();
+    await save.arrived;
+    before = await selectMappingCell(grid, selected, wide);
+    save.release();
     await refresh.arrived;
     await expect(updated).toBeDisabled();
-    await grid.evaluate(element => { element.scrollTo(8_000, 1_040); });
-    await expect(selected).toBeInViewport();
-    await selected.click();
-    await expect(selected).toHaveAttribute("data-selected", "true");
-    await expect(grid.locator('td[data-selected]')).toHaveCount(1);
-    before = await position();
-    expect(before.left).toBeGreaterThan(0);
-    expect(before.top).toBeGreaterThan(0);
+    await expect(grid).toBeFocused();
+    expect(await gridPosition(grid)).toEqual(before);
   } finally {
+    save.release();
     refresh.release();
   }
   await expect(updated).toBeEnabled();
-  expect(await position()).toEqual(before);
+  await expect(grid).toBeFocused();
+  expect(await gridPosition(grid)).toEqual(before);
   await expect(selected).toHaveAttribute("data-selected", "true");
   await expect(selected).toBeInViewport();
   await expect(grid.locator('td[data-selected]')).toHaveCount(1);
@@ -206,31 +227,34 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
   await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
 });
 
-test("keeps a distant pointer selection when the mapping readback fails", async ({ dashboard, page, failures }) => {
-  const field = await openMappingWorkbook(page, dashboard, "Unconfirmed wide mapping", true);
+for (const { wide, moveToSearch } of [
+  { wide: false, moveToSearch: false },
+  { wide: true, moveToSearch: false },
+  { wide: false, moveToSearch: true },
+]) test(`preserves pointer selection on failed readback (windowed: ${wide}, moved to search: ${moveToSearch})`, async ({ dashboard, page, failures }) => {
+  const field = await openMappingWorkbook(page, dashboard, wide ? "Unconfirmed wide mapping" : "Unconfirmed small mapping", wide);
   const failure = await failMappingReadback(page, (pattern, reason) => failures.allow(pattern, reason));
   const grid = page.getByRole("region", { name: "Worksheet cells", exact: true });
-  const selected = grid.getByRole("cell", { name: "Cell 40 x 52", exact: true });
-  const position = () => grid.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop, focused: element === document.activeElement }));
-  let before: Awaited<ReturnType<typeof position>>;
+  const selected = grid.getByRole("cell", { name: wide ? "Cell 40 x 52" : "10000001", exact: true });
+  const search = page.getByRole("searchbox", { name: "Search this sheet" });
+  const focused = moveToSearch ? search : grid;
+  let before: Awaited<ReturnType<typeof gridPosition>>;
   try {
     await field.press("Enter");
     await page.getByRole("menuitemradio", { name: /^Alternate key\b/u }).press("Enter");
     expect(await failure.readback).toBe(200);
-    await grid.evaluate(element => { element.scrollTo(8_000, 1_040); });
-    await expect(selected).toBeInViewport();
-    await selected.click();
-    await expect(selected).toHaveAttribute("data-selected", "true");
-    before = await position();
-    expect(before.left).toBeGreaterThan(0);
-    expect(before.top).toBeGreaterThan(0);
+    before = await selectMappingCell(grid, selected, wide);
+    if (moveToSearch) await search.click();
+    await expect(focused).toBeFocused();
   } finally {
     failure.release();
   }
   const reload = page.getByRole("button", { name: "Reload saved columns", exact: true });
   await expect(reload).toBeEnabled();
   await expect(reload).not.toBeFocused();
-  expect(await position()).toEqual(before);
+  await expect(focused).toBeFocused();
+  expect(await gridPosition(grid)).toEqual(before);
+  await expect(selected).toHaveAttribute("data-selected", "true");
   await expect(selected).toBeInViewport();
   await expect(grid.locator('td[data-selected]')).toHaveCount(1);
 });

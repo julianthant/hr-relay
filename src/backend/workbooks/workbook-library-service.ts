@@ -12,7 +12,7 @@ import { referenceCapture } from "./reference-capture.js";
 import { readReferenceRows } from "./reference-rows.js";
 import { projectWorkbookCompatibility, WorkbookActiveSnapshotRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryActionStatusSchema, type WorkbookCompatibilitySource, type WorkflowWorkbookSelectionRecord, type WorkbookLibraryActionRecord, type WorkbookLibraryActionResult, type WorkbookLibraryEntry, type WorkbookLibraryState, type WorkbookLibrarySyncRecord, type WorkbookLibraryOriginSchema, type WorkflowWorkbookRequirementInput } from "../../models/dashboard/workbook-library.js";
 import { WorkbookCloneRequestSchema, WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema, workbookLocalImportLibraryId } from "../../models/dashboard/workbook-library.js";
-import { preparedSheetLayoutsMatch } from "./captured-key-sync.js";
+import { preparedSheetLayoutsMatch, same } from "./captured-key-sync.js";
 
 export interface WorkbookLibraryRepository {
   lastUsed(workflowId: string): WorkflowWorkbookSelectionRecord | undefined;
@@ -141,10 +141,8 @@ function importLocalWorkbook({ repository, clock }: { repository: WorkbookLibrar
   };
   return importId !== undefined || tags.length > 0 ? repository.atomically(write) : write();
 }
-
 type LibraryDeps = Readonly<{ repository: WorkbookLibraryRepository; clock: Clock; sync: WorkbookSyncDownload }>;
 type ReadWorkbook = (libraryId: string) => SavedWorkbook;
-
 function syncTracker(deps: LibraryDeps) {
   const running = new Map<string, number>();
   const tracked = async <T>(libraryId: string, work: (finish: (result: SyncOutcome) => void) => Promise<T>): Promise<T> => {
@@ -159,7 +157,10 @@ function syncTracker(deps: LibraryDeps) {
     try {
       return await work(finish);
     } catch (error) {
-      if (!finishing) finish({ result: 'failed', code: syncFailureCode(error) });
+      if (finishing) throw error;
+      finish({ result: 'failed', code: syncFailureCode(error) });
+      if (error instanceof WorkbookLibraryError && error.code === 'WORKBOOK_INVALID') throw new WorkbookLibraryError(error.code, { cause: error,
+        message: 'Sync could not apply the downloaded rows safely. Check the source row keys and original column mappings. If a cleared field’s original column cannot be verified, keep this spreadsheet and import a verified source separately.' });
       throw error;
     } finally {
       const remaining = (running.get(libraryId) ?? 1) - 1;
@@ -168,7 +169,6 @@ function syncTracker(deps: LibraryDeps) {
   };
   return { running, tracked };
 }
-
 function downloads(deps: LibraryDeps, read: ReadWorkbook) {
   const withImportedDownload = <T>(command: WorkbookSyncCommand, use: (workbook: z.infer<typeof EditableWorkbookSchema>, assertCurrent: () => void) => T): Promise<T> => {
     command.signal.throwIfAborted();
@@ -198,9 +198,7 @@ function downloads(deps: LibraryDeps, read: ReadWorkbook) {
   };
   return { withImportedDownload, withDownloadedWorkbook };
 }
-
 type Access = ReturnType<typeof downloads> & ReturnType<typeof syncTracker> & { read: ReadWorkbook };
-
 function imports(deps: LibraryDeps, { read, withImportedDownload }: Access) {
   return {
     importWorkbook(value: unknown) {
@@ -237,7 +235,6 @@ function imports(deps: LibraryDeps, { read, withImportedDownload }: Access) {
     },
   };
 }
-
 function actions(deps: LibraryDeps, { read, running, tracked, withDownloadedWorkbook }: Access) {
   return {
     catalog: () => deps.repository.catalog().map(entry => entry.sync !== undefined && running.has(entry.libraryId)
@@ -277,7 +274,6 @@ function actions(deps: LibraryDeps, { read, running, tracked, withDownloadedWork
     },
   };
 }
-
 function documents(deps: LibraryDeps, read: ReadWorkbook) {
   const encoded = new WeakMap<SavedWorkbook, ReturnType<typeof encodeSavedWorkbook>>();
   const save = (libraryId: string, expectedVersion: number, value: unknown): SavedWorkbook => {
@@ -286,7 +282,13 @@ function documents(deps: LibraryDeps, read: ReadWorkbook) {
     const current = read(libraryId);
     if (current.workbook.hasFormulas || current.workbook.unsupportedMetadata || workbook.hasFormulas || workbook.unsupportedMetadata) throw new WorkbookLibraryError("WORKBOOK_METADATA_UNSUPPORTED");
     if (workbook.libraryId !== libraryId) throw new WorkbookLibraryError("WORKBOOK_INVALID");
-    return deps.repository.save(input(SavedWorkbookSchema, { ...current, version: expectedVersion + 1, savedAt: deps.clock.now().toISOString(), workbook }), expectedVersion);
+    const next = input(SavedWorkbookSchema, { ...current, version: expectedVersion + 1, savedAt: deps.clock.now().toISOString(), workbook });
+    try { return deps.repository.save(next, expectedVersion); } catch (cause) {
+      const mappings = (document: SavedWorkbook['workbook']) => document.sheets.map(sheet => [sheet.id, sheet.columnBindings]);
+      if (!(cause instanceof WorkbookLibraryError) || cause.code !== 'WORKBOOK_INVALID' || same(mappings(current.workbook), mappings(workbook))) throw cause;
+      throw new WorkbookLibraryError(cause.code, { cause,
+        message: 'The column mapping could not be saved. Reload saved columns and keep fields with saved edits or captured keys on their original columns. If a cleared field’s original column cannot be verified, keep this spreadsheet and import a verified source separately.' });
+    }
   };
   return {
     create(value: unknown): SavedWorkbook {
@@ -318,7 +320,6 @@ function documents(deps: LibraryDeps, read: ReadWorkbook) {
     journal: (libraryId: string) => deps.repository.journal(libraryId),
   };
 }
-
 function operations(deps: LibraryDeps, { read, tracked, withDownloadedWorkbook }: Access) {
   return {
     operatorOperation(libraryId: string, operationId: string, value: unknown) {
@@ -353,7 +354,6 @@ function operations(deps: LibraryDeps, { read, tracked, withDownloadedWorkbook }
     },
   };
 }
-
 export function createWorkbookLibraryService(deps: LibraryDeps) {
   const read = (libraryId: string): SavedWorkbook => {
     const record = deps.repository.read(input(WorkbookIdSchema, libraryId));

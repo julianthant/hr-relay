@@ -253,12 +253,13 @@ function targetLocator(sheets: SheetMap, indexes: Map<string, Map<string, number
   };
 }
 
-function addOwnedColumn(source: Sheet, column: number, sheet: Sheet) {
+export function addOwnedColumn(source: Sheet, column: number, sheet: Sheet) {
   const binding = source.columnBindings?.[column];
-  if (!binding || !sheet.columnBindings || sheet.rows.some(row => row.cells.length !== sheet.width)) return undefined;
+  const header = source.rows[(source.headerRow ?? 1) - 1]?.cells[column];
+  if (!binding || !header || !sheet.columnBindings || sheet.rows.some(row => row.cells.length !== sheet.width)) return undefined;
   const index = sheet.width++;
-  sheet.columnBindings.push({ ...structuredClone(binding), sourceColumn: index });
-  sheet.rows.forEach((row, rowIndex) => row.cells.push({ value: rowIndex === (sheet.headerRow ?? 1) - 1 ? binding.sourceHeader : null }));
+  sheet.columnBindings.push(structuredClone(binding));
+  sheet.rows.forEach((row, rowIndex) => row.cells.push(rowIndex === (sheet.headerRow ?? 1) - 1 ? structuredClone(header) : { value: null }));
   return index;
 }
 

@@ -60,10 +60,10 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   }
 }
 
-export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, readOnly = false, repair, readOnlyReason, mappingUnavailable }: {
+export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false, readOnly = false, repair, readOnlyReason, mappingUnavailable, saved }: {
   document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void;
   copying?: boolean; readOnly?: boolean; repair?: { missing: ReadonlySet<string>; onRepair: (worksheet: string) => void }; readOnlyReason?: string;
-  mappingUnavailable?: { reason: string; catalogReadFailed?: boolean };
+  mappingUnavailable?: { reason: string; catalogReadFailed?: boolean }; saved?: boolean;
 }) {
   const [tab, setTab] = useState(document.sheets[0].id);
   const worksheet = document.sheets.find(item => item.id === tab) ?? document.sheets[0];
@@ -84,18 +84,18 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false,
   const notice = readOnlyReason ? { reason: readOnlyReason } : needsRepair && !mappingUnavailable?.catalogReadFailed
     ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
-  return <MappingGrid notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping} onMap={readOnly ? undefined : patch => onMap(worksheet.id, patch)}
+  return <MappingGrid saved={saved} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping} onMap={readOnly ? undefined : patch => onMap(worksheet.id, patch)}
     copy={readOnly || mappingUnavailable?.catalogReadFailed ? undefined : { count: sameHeaderWorksheets(document, worksheet.id).length, busy: copying, onCopy: () => onCopy(worksheet.id) }}
     worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, item === worksheet ? mapping : mappingOf(item, fields)) })), current: worksheet.name,
       onSelect: name => setTab(document.sheets.find(item => item.name === name)!.id) }} />;
 }
 
-export function SheetDetailGrid({ sheet, ...grid }: { sheet: Sheet } & Parameters<typeof WorkbookGrid>[0]) {
+export function SheetDetailGrid({ sheet, ...grid }: { sheet: Sheet } & Omit<Parameters<typeof WorkbookGrid>[0], 'saved'>) {
   const { toast } = useToasts();
   const readOnlyReason = useDashboardReadOnlyReason() ?? grid.readOnlyReason ?? (grid.document.hasFormulas || grid.document.unsupportedMetadata ? 'This spreadsheet contains formulas or formatting Relay cannot edit.' : undefined);
   const why = syncFailureWhy(sheet), failedAt = sheet.sync?.lastFinishedAt;
   useEffect(() => { if (why) toast({ tone: 'danger', key: `sheets-sync-${sheet.id}`, title: 'Sync failed', description: why }); }, [why, failedAt, sheet.id, toast]);
-  return <WorkbookGrid {...grid} readOnlyReason={readOnlyReason} />;
+  return <WorkbookGrid {...grid} saved readOnlyReason={readOnlyReason} />;
 }
 
 export function SheetDetailGridSkeleton({ name }: { name: string }) {

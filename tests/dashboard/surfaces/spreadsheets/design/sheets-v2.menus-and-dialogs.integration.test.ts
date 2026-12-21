@@ -453,19 +453,20 @@ it('keeps a small grid selection and background focus after a pending mapping sa
   await click(byText('[role="menuitemradio"]', 'None'));
   await vi.waitFor(() => assert.equal(save.mock.calls.length, 1));
   const cell = host.querySelector('section[aria-label="Preview"] tbody td:nth-child(2)');
-  assert.ok(cell);
-  assert.equal(host.querySelector('[aria-label="Worksheet cells"]') === null, true);
+  const viewport = host.querySelector<HTMLElement>('[role="region"][aria-label="Worksheet cells"]');
+  assert.ok(cell && viewport);
+  assert.equal(viewport.tabIndex, 0);
   const section = librarySection();
   await act(async () => {
     cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    section.focus();
     window.dispatchEvent(new MouseEvent('mouseup'));
   });
+  assert.equal(document.activeElement, viewport);
+  await act(async () => { section.focus(); });
+  assert.equal(document.activeElement, section);
   assert.equal(cell.getAttribute('data-selected'), 'true');
   const reads = catalog.mock.calls.length;
-  await act(async () => {
-    pending.resolve();
-  });
+  await act(async () => { pending.resolve(); });
   await vi.waitFor(() => assert.ok(catalog.mock.calls.length > reads));
   assert.equal(document.activeElement === section, true);
   assert.equal(cell.getAttribute('data-selected'), 'true');

@@ -19,7 +19,7 @@ const Highlight = ({ text, query }: { text: string; query: string }) => {
 type PreviewWindow = ReturnType<typeof previewWindow>;
 type HeaderReview = Readonly<{ original: readonly string[]; competing?: ReadonlyMap<number, string>; invalid?: string }>;
 type GridView = Readonly<{ dataset: Dataset; windowed: boolean; rowCount: number; columnWidth: number; columns: PreviewWindow; rows: PreviewWindow; marked: number;
-  rowIndex: (index: number) => number; heads: { current: (HTMLTableCellElement | null)[] }; pick: CellPick; query: string; headerReview?: HeaderReview }>;
+  rowIndex: (index: number) => number; heads: { current: (HTMLTableCellElement | null)[] }; viewport: { current: HTMLDivElement | null }; pick: CellPick; query: string; headerReview?: HeaderReview }>;
 function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, headers }: { grid: GridView; headers: readonly string[] }) {
   return <thead className={`sticky top-0 ${dsLayer.sticky} bg-ui-table`}><tr aria-rowindex={windowed ? 1 : undefined}><th className={`w-9 px-2 py-1.5 ${headerReview?.competing?.size ? 'h-12' : ''}`} />
     {columns.before > 0 && <th aria-hidden="true" />}
@@ -39,14 +39,21 @@ function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, he
     {columns.after > 0 && <th aria-hidden="true" />}
   </tr></thead>;
 }
-function GridRow({ grid: { windowed, columns, marked, dataset, pick, query }, r, i }: { grid: GridView; r: number; i: number }) {
+function GridRow({ grid: { windowed, columns, marked, dataset, viewport, pick, query }, r, i }: { grid: GridView; r: number; i: number }) {
   const line = 'border-t border-ui-stroke', gap = <td aria-hidden="true" className={line} />;
   return <tr {...windowed ? { 'aria-rowindex': r + 2, style: { height: PREVIEW_ROW_HEIGHT } } : { className: line }}>
     <td className={`px-2 text-right ds-text-meta tabular-nums text-ui-muted ${windowed ? line : 'py-1'}`}>{i + 1}</td>
     {columns.before > 0 && gap}
     {dataset.rows[i].slice(columns.start, columns.end).map((cell, offset) => {
       const c = columns.start + offset, on = pick.inside(r, c);
-      return <td key={c} onMouseDown={event => pick.down(r, c, event.shiftKey)} onMouseEnter={() => pick.enter(r, c)}
+      return <td key={c} onMouseDown={event => {
+        const container = viewport.current;
+        if (event.button === 0 && container?.tabIndex === 0) {
+          event.preventDefault();
+          container.focus({ preventScroll: true });
+        }
+        pick.down(r, c, event.shiftKey);
+      }} onMouseEnter={() => pick.enter(r, c)}
         {...windowed && { 'aria-colindex': c + 2, title: cell.text }}
         style={on ? { boxShadow: pick.edge(r, c) } : cell.fill ? { '--sv2-fill': cell.fill } as CSSProperties : undefined}
         data-selected={on || undefined} data-marked={c === marked || undefined} data-fill={cell.fill && !on ? '' : undefined}
@@ -90,8 +97,8 @@ function gridViewportProps(windowed: boolean, focusable: boolean, onScroll: UIEv
   };
 }
 
-export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy, notice, headerReview }: {
-  fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview;
+export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy, notice, headerReview, saved = false }: {
+  fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; saved?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
@@ -104,7 +111,7 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy,
   const rowCount = matches?.length ?? dataset.rows.length;
   const columnCount = dataset.headers.length;
   const windowed = dataset.rows.length > 32 || columnCount > 16;
-  const focusable = windowed || !onMap;
+  const focusable = saved || windowed || !onMap;
   const columnWidth = Math.min(160, Math.floor(MAX_SCROLL_WIDTH_PX / Math.max(1, columnCount)));
   const [field, setField] = useState<string>();
   const marked = field ? dataset.headers.indexOf(mapping[field] ?? '') : -1;
@@ -138,7 +145,7 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy,
     {headerReview?.invalid && <p role="status" className="mb-2 ds-text-body text-[color:var(--warning)]">{headerReview.invalid}</p>}
     <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
       <div ref={wrap} {...gridViewportProps(windowed, focusable, onScroll)}>
-        <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, pick, query: q, headerReview }} />
+        <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
       </div>
       <ColumnsPanel fields={fields} dataset={dataset} mapping={mapping} onMap={onMap && ((key, header) => {
         clear();

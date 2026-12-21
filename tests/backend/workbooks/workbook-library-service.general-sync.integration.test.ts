@@ -4,13 +4,14 @@ import { at, masterWorkbookFixture } from "./master-workbook.js";
 
 const { open } = masterWorkbookFixture();
 
-function generalFixture() {
+function generalFixture(outputHeader: string | number = 'roster.result') {
   const f = open();
   const saved = f.service.create({ name: 'General.xlsx', themes: [], hasFormulas: false,
     sheets: [{ id: 'people', name: 'People', width: 3, hidden: [], headerRow: 1,
       columnBindings: ['email', 'roster.result', 'roster.notes'].map((fieldId, index) => ({ id: `field-${index}`,
-        sourceColumn: index, sourceHeader: fieldId, fieldId, basis: 'manual' })),
-      rows: [{ id: 'header', cells: ['email', 'roster.result', 'roster.notes'].map(value => ({ value })) },
+        sourceColumn: index, sourceHeader: index === 1 ? String(outputHeader) : fieldId, fieldId, basis: 'manual' })),
+      rows: [{ id: 'header', cells: [{ value: 'email' },
+        { value: outputHeader, ...(typeof outputHeader === 'number' ? { numFmt: '0000' } : {}) }, { value: 'roster.notes' }] },
         { id: 'alice', cells: [{ value: 'alice@example.test' }, { value: null }, { value: null }] },
         { id: 'bob', cells: [{ value: 'bob@example.test' }, { value: null }, { value: null }] }] }] });
   const captured = (operationId: string) => ({ operationId, at,
@@ -53,7 +54,7 @@ it('refuses General owned sync when a captured key is removed or duplicated with
     expect(f.service.read(f.id)).toEqual(before);
   }
 });
-it('refuses moving an operator-owned Notes binding and keeps the original edit through subsequent Sync', () => {
+it.each(['clear', 'move'])('refuses an attempt to %s an operator-owned Notes binding and keeps the original edit through subsequent Sync', kind => {
   const f = generalFixture();
   expect(f.repository.operation(f.id, f.captured('captured-fill')).state).toBe('applied');
   const filled = f.service.read(f.id), edited = structuredClone(filled.workbook);
@@ -61,10 +62,12 @@ it('refuses moving an operator-owned Notes binding and keeps the original edit t
   const saved = f.service.save(f.id, filled.version, edited), remapped = structuredClone(saved.workbook);
   const bindings = remapped.sheets[0].columnBindings;
   if (!bindings) throw new Error('Expected saved bindings');
-  bindings[1].fieldId = 'roster.notes';
+  if (kind === 'move') bindings[1].fieldId = 'roster.notes';
   bindings[2].fieldId = null;
   bindings[2].basis = 'unmapped';
-  expect(() => f.service.save(f.id, saved.version, remapped)).toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID' }));
+  expect(() => f.service.save(f.id, filled.version, remapped)).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
+  const message: unknown = expect.stringContaining('Reload saved columns');
+  expect(() => f.service.save(f.id, saved.version, remapped)).toThrow(expect.objectContaining({ code: 'WORKBOOK_INVALID', message }));
   expect(f.service.read(f.id)).toEqual(saved);
 
   const incoming = encodeSavedWorkbook(saved).workbook, remote = incoming.sheets[0];
@@ -92,6 +95,44 @@ it('restores a verified missing output header and keeps unrelated new sheets unm
   expect(after.sheets[0].columnBindings?.find(binding => binding.fieldId === 'roster.result')?.sourceHeader).toBe('roster.result');
   expect(after.sheets[0].rows[1].cells.at(-1)?.value).toBe('complete');
   expect(after.sheets[1].columnBindings).toBeUndefined();
+});
+it.each(['General', 'keyed'] as const)('keeps the original typed header and owned cell when %s Sync omits and returns an output column', type => {
+  const f = generalFixture(123);
+  if (type === 'General') {
+    expect(f.repository.operation(f.id, f.captured('captured-typed-output'))).toMatchObject({ state: 'applied', version: 2 });
+  } else {
+    f.service.putType({ id: 'keyed', name: 'Keyed', keyFieldId: 'email', fields: ['email', 'roster.result'], defaultWorkbookId: null });
+    expect(f.service.operatorOperation(f.id, 'select-keyed', { kind: 'metadata', expectedVersion: 1,
+      metadata: { typeId: 'keyed', sharePoint: null } })).toMatchObject({ state: 'applied', version: 2 });
+    const edited = structuredClone(f.service.read(f.id).workbook);
+    edited.sheets[0].rows[1].cells[1].value = 'complete';
+    expect(f.service.save(f.id, 2, edited).version).toBe(3);
+  }
+  const saved = f.service.read(f.id), initial = saved.workbook.sheets[0];
+  const full = encodeSavedWorkbook(saved).workbook, header = initial.rows[0].cells[1];
+  delete full.sheets[0].columnBindings;
+  full.sheets[0].rows[1].cells[1].value = 'remote-result';
+  const omitted = structuredClone(full);
+  omitted.sheets[0].width--;
+  omitted.sheets[0].rows.forEach(row => { row.cells.splice(1, 1); });
+  const sync = (id: string, version: number, workbook: typeof full) =>
+    f.repository.operation(f.id, { operationId: id, at, source: { kind: 'sync', syncId: id },
+      change: { kind: 'sync', expectedVersion: version, workbook } });
+  expect(sync('omit-typed-output', saved.version, omitted)).toMatchObject({ state: 'applied', version: saved.version + 1 });
+  const afterOmission = f.service.read(f.id), sheet = afterOmission.workbook.sheets[0];
+  expect(sheet.columnBindings?.[2]).toEqual(initial.columnBindings?.[1]);
+  expect(sheet.rows[0].cells[2]).toEqual(header);
+  expect(sheet.rows[1].cells[2].value).toBe('complete');
+  const textHeader = structuredClone(full);
+  textHeader.sheets[0].rows[0].cells[1].value = '123';
+  expect(sync('return-text-output', afterOmission.version, textHeader))
+    .toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: afterOmission.version, changes: [] });
+  expect(f.service.read(f.id)).toEqual(afterOmission);
+  expect(sync('return-typed-output', afterOmission.version, full)).toMatchObject({ state: 'applied', version: saved.version + 2 });
+  const returned = f.service.read(f.id).workbook.sheets[0];
+  expect(returned.columnBindings).toEqual(initial.columnBindings);
+  expect(returned.rows[0].cells[1]).toEqual(header);
+  expect(returned.rows[1].cells[1].value).toBe('complete');
 });
 it('refuses scoped Sync when two differently keyed old rows would merge into one incoming row', () => {
   const f = open();

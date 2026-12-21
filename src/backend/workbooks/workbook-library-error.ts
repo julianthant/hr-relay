@@ -24,8 +24,8 @@ function workbookDisposition(code: string) {
 }
 
 export class WorkbookLibraryError extends CatalogedError<Extract<ErrorCatalogCode, `WORKBOOK_${string}`>> {
-  constructor(code: Extract<ErrorCatalogCode, `WORKBOOK_${string}`>, options?: ErrorOptions) {
-    super(code, { disposition: workbookDisposition(code), retryable: false, wireText: "message" }, undefined, options);
+  constructor(code: Extract<ErrorCatalogCode, `WORKBOOK_${string}`>, options?: ErrorOptions & { message?: string }) {
+    super(code, { disposition: workbookDisposition(code), retryable: false, wireText: "message" }, options?.message, options);
     this.name = "WorkbookLibraryError";
   }
 }

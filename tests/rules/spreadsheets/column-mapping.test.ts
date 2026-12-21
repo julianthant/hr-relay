@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest';
-import { exactSourceHeaderIndex, initializeMissingColumnBindings, prepareLinkedWorkbookColumns, prepareSpreadsheetColumns, spreadsheetHeaderDiagnostics } from '../../../src/rules/spreadsheets/column-mapping.js';
+import {
+  exactSourceHeaderIndex, initializeMissingColumnBindings, prepareLinkedWorkbookColumns, prepareSpreadsheetColumns,
+  sameHeaderWorksheets, spreadsheetHeaderDiagnostics, suggestSpreadsheetField,
+} from '../../../src/rules/spreadsheets/column-mapping.js';
 import type { EditableWorkbook } from '../../../src/rules/spreadsheets/workbook-io.js';
 
 function workbook(): EditableWorkbook {
@@ -51,4 +54,27 @@ it('proves the exact physical header row and raw typed values before allowing po
   expect(exactSourceHeaderIndex(stored, { ...incoming, rows: [{ ...header, cells: [...header.cells.slice(0, 2), { value: '12' }] }] })).toBeUndefined();
   expect(exactSourceHeaderIndex(stored, { ...incoming, rows: [{ ...header, cells: [...header.cells].reverse() }] })).toBeUndefined();
   expect(exactSourceHeaderIndex(stored, { ...incoming, width: 4 })).toBeUndefined();
+});
+
+it('leaves numeric profile IDs, names and email addresses unmapped without a recognized header', () => {
+  const unmapped = { fieldId: null, basis: 'unmapped' };
+  expect(suggestSpreadsheetField('Unknown', ['900001', '900002'])).toEqual(unmapped);
+  expect(suggestSpreadsheetField('Unknown', ['Alex Example', 'Jordan Sample'])).toEqual(unmapped);
+  expect(suggestSpreadsheetField('Unknown', ['alex@example.test', 'jordan@example.test'])).toEqual(unmapped);
+});
+
+it('returns matching worksheet IDs including the source in workbook order', () => {
+  const document = workbook();
+  const [sheet] = document.sheets;
+  const worksheet = (id: string, header = 'Other') => ({
+    ...sheet, id, name: id, headerRow: 2,
+    rows: sheet.rows.map((row, index) => index === 1
+      ? { ...row, cells: row.cells.map((cell, column) => column === 2 ? { value: header } : cell) }
+      : row),
+  });
+  const bound = prepareLinkedWorkbookColumns({ ...document, sheets: [
+    worksheet('zulu'), worksheet('different', 'Other '), worksheet('source'), worksheet('alpha'),
+  ] });
+  expect(sameHeaderWorksheets({ ...bound, sheets: [...bound.sheets, worksheet('unbound')] }, 'source'))
+    .toEqual(['zulu', 'source', 'alpha']);
 });

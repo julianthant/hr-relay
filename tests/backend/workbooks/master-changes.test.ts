@@ -140,7 +140,7 @@ it('saves a large workbook without searching the incoming rows for every cell', 
   expect(idReads).toBeLessThanOrEqual(4 * (rows + 1));
 });
 
-it('retains actual cell ownership when a later mapping-only save clears the binding', () => {
+it('refuses clearing an owned binding and retains previously cleared ownership during Sync and remap refusal', () => {
   const { workbook, libraryId } = syncInput();
   const edited = structuredClone(workbook);
   edited.sheets[0].rows[1].cells[1].value = 'operator-change';
@@ -160,14 +160,86 @@ it('retains actual cell ownership when a later mapping-only save clears the bind
   notes.fieldId = null;
   notes.basis = 'unmapped';
   const result = save(realEdit.workbook, unmapped, 2, realEdit.ownership);
-  expect(result.receipt).toMatchObject({ state: 'applied', changes: [] });
+  expect(result.receipt).toMatchObject({ state: 'refused', reason: 'invalid', version: 2, changes: [] });
   expect(result.ownership).toEqual(realEdit.ownership);
-  expect(result.workbook).toEqual(unmapped);
+  expect(result.workbook).toEqual(realEdit.workbook);
+
   const sync = syncInput(result.ownership);
-  const refused = applyMasterChange({ ...sync, workbook: result.workbook, preserveUnmappedPositions: true });
-  expect(refused.receipt).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', changes: [] });
+  if (sync.operation.change.kind !== 'sync') throw new Error('Expected a Sync operation');
+  sync.operation.change.expectedVersion = result.receipt.version;
+  sync.operation.change.workbook.sheets[0].rows[2].cells[1].value = 'remote-second-note';
+  const current = { ...sync, version: result.receipt.version, workbook: result.workbook, preserveUnmappedPositions: true };
+  const withoutProof = structuredClone(current);
+  const unproved = applyMasterChange(current);
+  expect(unproved.receipt).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: 2, changes: [] });
+  expect(unproved.workbook).toEqual(withoutProof.workbook);
+  expect(unproved.ownership).toEqual(withoutProof.ownership);
+  expect(current).toEqual(withoutProof);
+
+  current.context.witnesses.push({ sheetId: 'people', rowId: 'second', keyFieldId: 'eid', key: 'synthetic-b' });
+  const clearedContext = structuredClone(current.context);
+  const refused = applyMasterChange({ ...current, workbook: unmapped, context: clearedContext });
+  expect(refused.receipt).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: 2, changes: [] });
   expect(refused.workbook).toEqual(unmapped);
   expect(refused.ownership).toEqual(realEdit.ownership);
+  expect(clearedContext).toEqual(current.context);
+
+  const preserved = applyMasterChange(current);
+  expect(preserved.receipt).toMatchObject({ state: 'applied', version: 3 });
+  expect(preserved.workbook.sheets[0].rows[1].cells[1].value).toBe('operator-change');
+  expect(preserved.workbook.sheets[0].rows[2].cells[1].value).toBeNull();
+  expect(preserved.ownership).toEqual({
+    '["people","incoming-1","roster.notes"]': { owner: 'operator' },
+    '["people","incoming-2","roster.notes"]': { owner: 'relay', value: null },
+  });
+  expect(current.context.witnesses).toEqual([
+    { sheetId: 'people', rowId: 'incoming-1', keyFieldId: 'eid', key: 'synthetic-a' },
+    { sheetId: 'people', rowId: 'incoming-2', keyFieldId: 'eid', key: 'synthetic-b' },
+  ]);
+  const restored = save(unmapped, realEdit.workbook, 3, realEdit.ownership);
+  expect(restored.receipt).toMatchObject({ state: 'refused', reason: 'invalid', version: 3, changes: [] });
+  expect(restored.workbook).toEqual(unmapped);
+  expect(restored.ownership).toEqual(realEdit.ownership);
+});
+
+it('refuses an exact-version clear of a captured key binding before its witness can be lost', () => {
+  const input = syncInput(), workbook = structuredClone(input.workbook);
+  const key = workbook.sheets[0].columnBindings?.[0];
+  if (!key) throw new Error('Expected a key binding');
+  key.fieldId = null;
+  key.basis = 'unmapped';
+  const operation = WorkbookOperationSchema.parse({ ...input.operation, source: { kind: 'operator' },
+    change: { kind: 'save', expectedVersion: 1, workbook } });
+  const before = structuredClone(input);
+  const result = applyMasterChange({ ...input, operation, preserveUnmappedPositions: true });
+  expect(result.receipt).toMatchObject({ state: 'refused', reason: 'invalid', version: 1, changes: [] });
+  expect(result.workbook).toEqual(before.workbook);
+  expect(input.context).toEqual(before.context);
+});
+
+it('keeps ownership created by a legacy mapping-only clear when current evidence cannot prove the original column', () => {
+  const input = syncInput(), cleared = structuredClone(input.workbook);
+  const notes = cleared.sheets[0].columnBindings?.[1];
+  if (!notes) throw new Error('Expected a Notes binding');
+  notes.fieldId = null;
+  notes.basis = 'unmapped';
+  const save = (workbook: typeof cleared, expectedVersion: number) => WorkbookOperationSchema.parse({
+    ...input.operation, operationId: `legacy-mapping-${expectedVersion}`, source: { kind: 'operator' },
+    change: { kind: 'save', expectedVersion, workbook },
+  });
+  const legacy = applyMasterChange({ ...input, operation: save(cleared, 1) });
+  expect(legacy.receipt).toMatchObject({ state: 'applied', version: 2 });
+  expect(legacy.workbook.sheets[0].rows).toEqual(input.workbook.sheets[0].rows);
+  expect(legacy.ownership).toEqual({
+    '["people","header","roster.notes"]': { owner: 'operator' },
+    '["people","first","roster.notes"]': { owner: 'operator' },
+    '["people","second","roster.notes"]': { owner: 'operator' },
+  });
+  const restored = applyMasterChange({ ...input, workbook: legacy.workbook, ownership: legacy.ownership, version: 2,
+    operation: save(input.workbook, 2), preserveUnmappedPositions: true });
+  expect(restored.receipt).toMatchObject({ state: 'refused', reason: 'invalid', version: 2, changes: [] });
+  expect(restored.workbook).toEqual(cleared);
+  expect(restored.ownership).toEqual(legacy.ownership);
 });
 
 it('syncs operator-owned fields of a large keyed workbook with a bounded number of row scans', () => {

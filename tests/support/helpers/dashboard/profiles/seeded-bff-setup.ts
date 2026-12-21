@@ -24,6 +24,7 @@ import { createNoteTimelineWriter } from "../../../../../src/backend/storage/eve
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import type { DashboardAppDeps } from "../../../../../src/backend/transports/http/routes/api-types.js";
+import type { WorkbookSyncDownload } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import type { Clock } from "../../../../../src/rules/time/clock.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { type MockBundleProof } from "../served-fixtures/bundle.js";
@@ -63,7 +64,11 @@ type Setup = {
   seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
 };
 
-type ServerInput = Readonly<{ distDir: string; bundle: MockBundleProof; dateNavigation?: boolean;   productApp?: boolean;   scriptedRuns?: boolean;   liveSettings?: boolean; prepareSelection?: (context:{database:AuthorityDatabase;clock:Clock;root:string}) => Promise<Pick<DashboardAppDeps,"activity"|"search"|"xlsxExports"|"searchMetadataExports"> | undefined> }>;
+type ServerInput = Readonly<{
+  distDir: string; bundle: MockBundleProof; dateNavigation?: boolean; productApp?: boolean; scriptedRuns?: boolean; liveSettings?: boolean;
+  workbookSync?: WorkbookSyncDownload;
+  prepareSelection?: (context: { database: AuthorityDatabase; clock: Clock; root: string }) => Promise<Pick<DashboardAppDeps, "activity" | "search" | "xlsxExports" | "searchMetadataExports"> | undefined>;
+}>;
 
 type Held = { profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>; database?: AuthorityDatabase; server?: Server; services?: ReturnType<Setup["composeFixtureServices"]>; workers?: Map<string, WorkerActivity>; primary?: unknown };
 
@@ -168,6 +173,7 @@ async function seedServices(authority: Authority, input: ServerInput, setup: Set
   }
   const selectionServices = await input.prepareSelection?.({database,clock,root});
   const services = composeFixtureServices({database,timeline,clock,stateRoot,root,projection,spans,descriptors,runIds,selectionServices,productWorkflows:input.productApp===true,liveSettings:input.liveSettings===true,
+    workbookSync: input.workbookSync,
     scripting: input.scriptedRuns === true ? { profilePath: profile.path, reportWorker: (workerId, activity) => { workers.set(workerId, activity); } } : undefined});
   held.services = services;
   return { world, projection, runIds, services };
