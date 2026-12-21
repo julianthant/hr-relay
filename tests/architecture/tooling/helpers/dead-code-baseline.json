@@ -526,7 +526,7 @@
     "src/models/workflow/graph.ts": 7,
     "src/models/workflow/node-condition.ts": 3,
     "src/models/workflow/operation-action-identity.ts": 3,
-    "src/models/workflow/presentation.ts": 10,
+    "src/models/workflow/presentation.ts": 9,
     "src/models/workflow/step-omission.ts": 2,
     "src/models/workflows/separations/match-active-employment.ts": 1,
     "src/models/workflows/separations/match-department-option.ts": 1,
