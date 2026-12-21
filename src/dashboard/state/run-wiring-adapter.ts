@@ -158,7 +158,8 @@ function offeredHandlers({ detail, batchRetry, parked }: RunDecisionFacts, handl
 function useReplay(session: RunCommandSession, facts: RunDecisionFacts, shown: RunCommandAttempt | undefined, dayLoaded: boolean) {
   const envelope = facts.workflowAvailable && shown?.state === "uncertain" ? shown.envelope : undefined;
   const replay = useCallback(() => { if (envelope !== undefined) void sendRunCommand(session, envelope, true); }, [envelope, session]);
-  return envelope === undefined || isStandaloneRetry(facts, envelope) || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
+  const retained = session.binding?.executor.retainedAttempts().find(attempt => attempt.request.commandId === envelope?.commandId);
+  return envelope === undefined || retained?.scope.standaloneRetrySource !== undefined || isStandaloneRetry(facts, envelope) || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
 }
 
 export function useRunWiring(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined, confirm?: RunWiringConfirm) {

@@ -30,6 +30,7 @@ export interface CommandContext {
   readonly childRetry?: RunDetailWire["childRetry"];
   readonly batchMemberRetry?: QueueSurfaceWire;
   readonly standaloneRetry?: StandaloneRetryFacts;
+  readonly cancelledStandaloneRetry?: QueueSurfaceWire | undefined;
   readonly queueMemberRetry?: QueueSurfaceWire | undefined;
   readonly transactionId?: string | undefined;
   readonly workbookWrite?: RunWorkbookWritesWire["operations"][number];

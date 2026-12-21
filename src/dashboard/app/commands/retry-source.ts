@@ -16,15 +16,23 @@ export function isStandaloneOcrRoot(row: QueueSurfaceWire): boolean {
 
 export function standaloneRetrySourceMatches(row: QueueSurfaceWire, detail: RunDetailWire, target: ActionTarget): boolean {
   const { header } = detail;
-  return isStandaloneOcrRoot(row) && row.status === "failed" && row.workflowUnavailable !== true
+  return isStandaloneOcrRoot(row) && (row.status === "failed" || row.status === "cancelled") && row.workflowUnavailable !== true
     && row.runId === target.runId && row.rowRevision === target.expectedVersion
     && detail.runId === row.runId && header.runId === row.runId && detail.rowRevision === row.rowRevision
-    && header.workflowId === row.workflowId && header.parentRunId === undefined && header.status === "failed"
+    && header.workflowId === row.workflowId && header.parentRunId === undefined && header.status === row.status
     && header.workflowUnavailable !== true && header.traceId === row.traceId && header.attempt === row.attempt;
 }
 
+export function cancelledStandaloneRetryAction(row: QueueSurfaceWire, target: ActionTarget): CommandAction | undefined {
+  if (!isStandaloneOcrRoot(row) || row.status !== "cancelled" || row.workflowUnavailable === true
+    || row.runId !== target.runId || row.rowRevision !== target.expectedVersion) return undefined;
+  return row.actions.find((action): action is CommandAction => action.kind === "command" && action.command === "retry"
+    && action.key === "retry" && action.expectedVersion === target.expectedVersion
+    && action.placement.includes("footer") && action.placement.includes("menu"));
+}
+
 export function standaloneRetryAction({ row, detail, failure }: StandaloneRetryFacts, target: ActionTarget) {
-  if (detail === undefined || !standaloneRetrySourceMatches(row, detail, target) || failure === undefined) return undefined;
+  if (row.status !== "failed" || detail === undefined || !standaloneRetrySourceMatches(row, detail, target) || failure === undefined) return undefined;
   const retry = failure.retry;
   if (retry === undefined || retry.expectedVersion !== target.expectedVersion || !offersFailureRetry(failure, retry.key)) return undefined;
   return failure.runId === row.runId && failure.workflowId === row.workflowId && failure.attempt === row.attempt

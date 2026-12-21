@@ -259,7 +259,10 @@ Logs issues this lookup once per explicit **Check outcome** when the original Re
 lost. It uses a bounded read outside the tab's latest-wins slots. A recorded result must name the
 original command and exact source revision. Logs then verifies the source and the successor with
 the same readback used for an applied Retry reply. A retained applied reply goes directly to
-readback. A change of view or session invalidates an outstanding Check.
+readback. A change of view or session invalidates an outstanding Check. Returning to the source day
+allows a new explicit Check under the original actor, client and profile authority when the
+source revision, workflow, trace and attempt still match. The original Retry command identity
+remains held for that session.
 
 The BFF stamps `requestedAt` when it admits an operator command, so OCR review readback compares
 every other field of the recorded request with the one sent, both after the reply and on Check

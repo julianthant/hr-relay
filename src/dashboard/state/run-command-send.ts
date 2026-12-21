@@ -91,7 +91,8 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
   const { client, corrections, launch, live, owner, row, setCommand } = session;
   const binding = sendableBinding(session, envelope);
   if (binding === undefined || live.current === undefined) return;
-  if (replay && !replayMatches(live.current.facts, envelope)) {
+  if (replay && (!replayMatches(live.current.facts, envelope) || binding.executor.retainedAttempts().some(attempt =>
+    attempt.request.commandId === envelope.commandId && attempt.scope.standaloneRetrySource !== undefined))) {
     refuseDecision(binding, envelope.commandId);
     return;
   }
@@ -100,7 +101,7 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
   const publish = publishRunCommand(session, binding, envelope);
   const day = binding.authority.day;
   const readbackScope = isStandaloneRetry(live.current.facts, envelope) ? { day, standalone: row } : day;
-  const options: CommandExecutionOptions = { scope: binding.scope, publish,
+  const options: CommandExecutionOptions = { scope: typeof readbackScope === "string" ? binding.scope : { ...binding.scope, standaloneRetrySource: row }, publish,
     readback: (input, reply) => verifyShellCommandEffect(client, readbackScope, input, reply) };
   if (envelope.family === "start" && launch !== undefined) await launch.submit(envelope, binding, corrections?.get(row.runId)?.plan, publish);
   else if (replay) await binding.executor.replay(envelope.commandId, options);
@@ -123,6 +124,8 @@ export function dispatchIfDecisionCurrent(live: RefObject<LiveRun | undefined>, 
   if (current === undefined) return;
   const { session, facts, answerable } = current;
   const dayLoaded = !isRetry(envelope) || session.binding?.authority.dayState.day.state === "loaded";
-  if (session.mounted.current && answerable && dayLoaded && matchesDecision(facts, envelope) && !decisionHeld(session, facts)) dispatchRunCommand(session, envelope);
+  const sourceCurrent = !isStandaloneRetry(facts, envelope)
+    || session.binding?.authority.dayState.queueRowRevision(facts.row.runId) === facts.row.rowRevision;
+  if (session.mounted.current && answerable && dayLoaded && sourceCurrent && matchesDecision(facts, envelope) && !decisionHeld(session, facts)) dispatchRunCommand(session, envelope);
   else refuseDecision(session.binding, envelope.commandId);
 }

@@ -1,4 +1,7 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
+import type { QueueSurfaceWire } from "../../models/dashboard/projection.js";
+import { sameAuthority } from "./commands/command-attempt.js";
+import { cancelledStandaloneRetryAction } from "./commands/retry-source.js";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { safeParseCommand } from "../../rules/commands/parse-command.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
@@ -62,15 +65,15 @@ function useShellExecution(input: ShellCommandInput, recordRefusal: ReturnType<t
   const { routeRef, setRoute } = input, { client, executor, scope, feedback } = input.commandScope;
   const labels = useRef(new Map<string, string>());
   const [, refresh] = useState(0);
-  const execute = useCallback(async (request: DashboardCommandRequest, label: string): Promise<boolean> => {
+  const execute = useCallback(async (request: DashboardCommandRequest, label: string, standalone?: QueueSurfaceWire): Promise<boolean> => {
     if (!labels.current.has(request.commandId)) labels.current.set(request.commandId, label);
     let confirmed = false;
     const options: CommandExecutionOptions = {
-      scope,
+      scope: standalone === undefined ? scope : { ...scope, standaloneRetrySource: standalone },
       readback: (child, reply) => {
         const dayRequest = executor.retainedAttempts().find(attempt => attempt.request.commandId === request.commandId)?.scope.dayRequest;
         if (dayRequest === undefined || !("day" in dayRequest) || typeof dayRequest.day !== "string") return Promise.resolve({ state: "mismatch", evidence: dayRequest });
-        return verifyShellCommandEffect(client, dayRequest.day, child, reply);
+        return verifyShellCommandEffect(client, standalone === undefined ? dayRequest.day : { day: dayRequest.day, standalone }, child, reply);
       },
       publish: outcome => {
         confirmed = outcome.kind === "confirmed";
@@ -88,8 +91,17 @@ function useShellExecution(input: ShellCommandInput, recordRefusal: ReturnType<t
   return { execute, labels: labels.current };
 }
 
+function hasConfirmedStandaloneRetry(executor: WorkspaceScope["executor"], scope: WorkspaceScope["scope"], standalone: QueueSurfaceWire | undefined): boolean {
+  return standalone !== undefined && executor.retainedAttempts().some(attempt => attempt.outcome?.kind === "confirmed"
+    && sameAuthority(attempt.scope, scope) && attempt.scope.standaloneRetrySource?.runId === standalone.runId
+    && attempt.scope.standaloneRetrySource?.rowRevision === standalone.rowRevision);
+}
+
 export function useWorkspaceCommands(input: ShellCommandInput) {
-  const { toast } = input, { executor, scope: { actorId } } = input.commandScope, { clock, served } = input.dayView;
+  const { toast } = input, { executor, scope } = input.commandScope, { clock, served } = input.dayView;
+  const { actorId } = scope;
+  const currentDay = useRef({ dayView: input.dayView, queueRows: input.rows.queueRows });
+  currentDay.current = { dayView: input.dayView, queueRows: input.rows.queueRows };
   const { commandResults, recordRefusal, consumeResult } = useRefusalFeed(input);
   const { execute, labels } = useShellExecution(input, recordRefusal);
   const dispatch = useCallback((action: CommandAction, target: ActionTarget, answers: DispatchAnswers = {}): Promise<boolean | void> => {
@@ -97,9 +109,17 @@ export function useWorkspaceCommands(input: ShellCommandInput) {
       toast(STILL_UNCONFIRMED);
       return Promise.resolve();
     }
+    const active = currentDay.current;
+    const row = active.queueRows.find(candidate => candidate.runId === target.runId);
+    const standalone = action.key === "retry" && row !== undefined && cancelledStandaloneRetryAction(row, target) !== undefined
+      && active.dayView.state.queueRowRevision(row.runId) === row.rowRevision ? row : undefined;
+    if (hasConfirmedStandaloneRetry(executor, scope, standalone)) {
+      toast(commandRefusedToast("COMMAND_REFUSED"));
+      return Promise.resolve();
+    }
     const composed = composeCommandRequest(action, target, { actorId, source: answers.source ?? "queue",
       commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(), renameAnswer: answers.renameAnswer,
-      queueMemberRetry: action.key === "retry-member" ? served?.queueSurfaces.find(row => row.runId === target.runId) : undefined });
+      cancelledStandaloneRetry: standalone, queueMemberRetry: action.key === "retry-member" ? served?.queueSurfaces.find(row => row.runId === target.runId) : undefined });
     if (composed.state === "refused") {
       toast(commandRefusedToast("COMMAND_REFUSED"));
       return Promise.resolve();
@@ -109,7 +129,7 @@ export function useWorkspaceCommands(input: ShellCommandInput) {
       toast(commandRefusedToast("COMMAND_DISPATCH_FAILED"));
       return Promise.resolve();
     }
-    return execute(request.data, action.label);
-  }, [actorId, clock, served, executor, execute, toast]);
+    return execute(request.data, action.label, standalone);
+  }, [actorId, clock, served, executor, execute, scope, toast]);
   return { execute, dispatch, labels, commandResults, consumeResult };
 }

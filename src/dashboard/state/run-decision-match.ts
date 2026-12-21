@@ -2,6 +2,7 @@ import type { FailureDetailWire, ParkedWriteDetailWire, RunDetailWire, RunWorkbo
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, isStandaloneOcrRoot, standaloneRetryAction, type CommandAction, type CommandContext } from "../app/commands/command-dispatch.js";
+import { cancelledStandaloneRetryAction } from "../app/commands/retry-source.js";
 import type { IdentityGateAvailable } from "../surfaces/run-detail/identity/identity-ceremony.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import { workbookReferenceMatchesReplay, workbookWriteMatchesReplay, type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
@@ -45,7 +46,7 @@ export function runDecisionFacts(input: Readonly<{ row: LogSelection["row"]; sna
 
 function composesTo({ row }: RunDecisionFacts, envelope: DashboardCommandRequest, action: CommandAction, context: Partial<CommandContext>): boolean {
   const composed = composeCommandRequest(action, { runId: row.runId, expectedVersion: row.rowRevision }, {
-    ...context, actorId: envelope.requestedBy, source: "run-detail", commandId: envelope.commandId, requestedAt: envelope.requestedAt });
+    ...context, actorId: envelope.requestedBy, source: envelope.source === "queue" && context.cancelledStandaloneRetry !== undefined ? "queue" : "run-detail", commandId: envelope.commandId, requestedAt: envelope.requestedAt });
   return composed.state === "ready" && canonicalJsonStringify(composed.request) === canonicalJsonStringify(envelope);
 }
 
@@ -65,13 +66,15 @@ function matchesRetry(facts: RunDecisionFacts, envelope: FamilyRequest<"run">): 
   const current = envelope.target.runId === row.runId && envelope.target.expectedVersion.valueOf() === row.rowRevision.valueOf();
   if (row.parent !== null) return current && row.actions.some(action => action.kind === "command" && action.command === "retry" && action.expectedVersion === row.rowRevision);
   if (batchRetry !== undefined) return current;
+  const cancelled = cancelledStandaloneRetryAction(row, envelope.target);
+  if (cancelled !== undefined) return composesTo(facts, envelope, cancelled, { cancelledStandaloneRetry: row });
   const standalone = standaloneRetryAction(facts, envelope.target);
   if (standalone !== undefined) return composesTo(facts, envelope, standalone, { standaloneRetry: facts });
   return current && failure?.recovery !== undefined && failure.recovery.expectedVersion === row.rowRevision;
 }
 
 export function isStandaloneRetry({ row, failure }: RunDecisionFacts, envelope: DashboardCommandRequest): boolean {
-  return envelope.family === "run" && envelope.type === "retry" && envelope.source === "run-detail"
+  return envelope.family === "run" && envelope.type === "retry" && (envelope.source === "queue" || envelope.source === "run-detail")
     && envelope.target.runId === row.runId && isStandaloneOcrRoot(row) && failure?.recovery === undefined;
 }
 

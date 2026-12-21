@@ -231,8 +231,14 @@ rows can open Logs and existing gate review without public catalog selection or 
 Served OCR Records uses the authenticated review section and revision-bound command paths.
 
 On a failed standalone run, Retry step in Logs opens the same Rerun review as Queue when the
-failure shows no write attempt and both actions match the current run revision. Opening the
-review sends no command. Child retries, batch retries and value corrections keep their own controls.
+failure shows no write attempt and both actions match the current run revision, except for the
+served Standalone OCR page Retry. Standalone OCR offers Retry step in Logs for an eligible failed
+reading and Retry in Queue for an eligible cancelled reading. Both send the revision-bound Retry
+command and require exact source and direct successor proof. An uncertain result offers Check
+outcome in Logs on the same source revision under the same authenticated authority, including
+after returning to the day. Check reads the retained result and successor without sending another
+command. Explicit Rerun opens its review without sending a command. Child retries, batch retries
+and value corrections keep their own controls.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
 The served branch uses `useDashboardDay` only when the composition has served data sources.

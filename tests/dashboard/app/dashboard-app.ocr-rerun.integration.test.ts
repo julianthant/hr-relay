@@ -8,6 +8,7 @@ import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.j
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { SETTINGS_READ_DEADLINE_MS } from "../../../src/dashboard/client/read-deadline.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
 import { RerunValuesResponseSchema, type RerunValuesRefusalCode } from "../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../src/models/dashboard/rerun-warning.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../../../src/models/dashboard/start-plan.js";
@@ -108,9 +109,11 @@ function fixtureClient(entry: Entry, mode: Mode, sample: boolean, fixture: OcrFi
     checkChatGptAccount: async () => FIXTURE_CHATGPT_OCR_AVAILABLE,
     runDetail, ...(retryReads === undefined ? {} : { runSection: retryReads.runSection }),
     subscribeDay(input) {
-      assert.equal(input.day, profile.day.day);
-      input.onDay(profile.day); input.onState({ state: "live" });
-      return entry === "Logs" ? streamingRunPanel(input, client) : { select() {}, close() {} };
+      const frame = input.day === profile.day.day ? profile.day : DashboardDayWireSchema.parse({
+        ...profile.day, day: input.day, queueSurfaces: [], attemptHistory: [], statusCounts: [], workflowCounts: [], monthCounts: [],
+      });
+      input.onDay(frame); input.onState({ state: "live" });
+      return entry === "Logs" || retryReads !== undefined ? streamingRunPanel(input, client) : { select() {}, close() {} };
     },
     rerunValues: reruns, submitStartPlan: plans, executeCommand: sent, previewRerunWarnings: warnings, uploadOcrSource: upload,
   };
@@ -300,6 +303,86 @@ it("checks the lost Standalone OCR Retry from served Logs without another POST",
   assert.equal(retryPosts.length, 1);
   assert.equal(sent.mock.calls.length, 1);
   assert.deepEqual([reruns.mock.calls, plans.mock.calls, warnings.mock.calls, upload.mock.calls], [[], [], [], []]);
+});
+
+async function queueRetry(runId: string) {
+  const navigation = await vi.waitFor(() => button(document.querySelector('nav[aria-label="Workflows"]') ?? document.body, descriptor.label));
+  await click(navigation);
+  return vi.waitFor(() => {
+    const row = document.querySelector(`[aria-label="Queue"] [data-demo-row-id="${runId}"]`);
+    assert.ok(row);
+    return row;
+  });
+}
+
+function visitRetryDay(day: string, runId?: string) {
+  return act(async () => {
+    window.history.pushState({ hrDashboardRouteCursor: 1 }, "", `/?day=${day}${runId === undefined ? "" : `&run=${runId}&section=logs`}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+}
+
+it.each(["current", "wrong retryOf", "same attempt", "parented", "absent"] as const)("dispatches only a projected cancelled OCR Retry and requires successor proof (%s)", async evidence => {
+  const fixture = selectiveOcrRetryFixture(evidence, "cancelled");
+  const { sent, retryPosts, runDetail, reruns, plans } = await mountOcrSurface("Queue", "saved", false, fixture);
+  const row = await queueRetry(fixture.source.runId);
+  assert.ok(button(row, "Rerun"));
+  const retry = [...row.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.getAttribute("aria-label") === "Retry" || candidate.textContent?.trim() === "Retry");
+  if (evidence === "absent") {
+    assert.equal(retry, undefined);
+    assert.equal(sent.mock.calls.length, 0);
+    return;
+  }
+  assert.ok(retry);
+  runDetail.mockClear();
+  await click(retry);
+  await vi.waitFor(() => assert.equal(runDetail.mock.calls.filter(([id]) => id === fixture.replacementId).length, 1));
+  assert.equal(retryPosts.length, 1);
+  const request = CommandRequestSchema.parse(retryPosts[0]);
+  assert.equal(request.source, "queue");
+  assert.deepEqual(request.target, fixture.source);
+  assert.equal(request.type, "retry");
+  await visitRetryDay(fixture.profile.day.day, fixture.source.runId);
+  await vi.waitFor(() => assert.match(document.body.textContent ?? "", evidence === "current" ? /Decision confirmed/u : /The result could not be confirmed/u));
+  assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Replay exact decision"), false);
+  assert.deepEqual([reruns.mock.calls, plans.mock.calls], [[], []]);
+  assert.equal(sent.mock.calls.length, 1);
+});
+
+it.each(["failed", "cancelled"] as const)("checks a lost %s OCR Retry after returning to the original day", async outcome => {
+  const fixture = selectiveOcrRetryFixture("lost", outcome);
+  const retryResult = vi.fn<(url: string, init: RequestInit | undefined) => Response>();
+  const { source, retryPosts, sent, runDetail } = await mountOcrSurface(outcome === "failed" ? "Logs" : "Queue", "saved", false, { ...fixture, retryResult });
+  if (outcome === "failed") await submitFocusedRetry(await vi.waitFor(() => button(document.body, "Retry step")));
+  else {
+    await click(button(await queueRetry(source.runId), "Retry"));
+    await visitRetryDay(fixture.profile.day.day, source.runId);
+  }
+  await vi.waitFor(() => button(document.body, "Check outcome"));
+  const request = CommandRequestSchema.parse(retryPosts[0]);
+  await visitRetryDay("2026-01-01");
+  await vi.waitFor(() => assert.equal(document.querySelector(`[data-demo-row-id="${source.runId}"]`), null));
+  assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Check outcome"), false);
+  await visitRetryDay(fixture.profile.day.day, source.runId);
+  const check = await vi.waitFor(() => button(document.body, "Check outcome"));
+  assert.equal(retryResult.mock.calls.length, 0);
+  retryResult.mockReturnValueOnce(Response.json({ state: "recorded", commandId: request.commandId, target: source, successorRunId: fixture.replacementId }));
+  runDetail.mockClear();
+  await click(check);
+  await vi.waitFor(() => assert.match(document.body.textContent ?? "", /Decision confirmed/u));
+  assert.equal(retryResult.mock.calls.length, 1);
+  assert.equal(retryResult.mock.calls[0]?.[0], `http://fixture.test/api/v1/run-commands/${request.commandId}/retry-result?runId=${source.runId}&expectedVersion=${source.expectedVersion}`);
+  assert.deepEqual(runDetail.mock.calls.slice(0, 2).map(([id]) => id), [source.runId, fixture.replacementId]);
+  if (outcome === "cancelled") {
+    await visitRetryDay(fixture.profile.day.day);
+    await click(button(await queueRetry(source.runId), "Retry"));
+  } else {
+    const retry = button(document.body, "Retry step");
+    assert.equal(retry.disabled, true);
+    await click(retry);
+  }
+  assert.equal(retryPosts.length, 1);
+  assert.equal(sent.mock.calls.length, 1);
 });
 
 it.each(["stale", "absent"] as const)("keeps Standalone OCR Retry unavailable with %s served authority", async evidence => {

@@ -8,6 +8,7 @@ import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { z } from "zod";
+import { selectiveOcrRetryFixture } from "../../../support/fixtures/dashboard/standalone-ocr-roster.js";
 
 type Status = z.infer<typeof QueueStatusSchema>;
 const uuid = (n: number): string => {
@@ -131,4 +132,23 @@ describe("queue-row action descriptors — every served verb has a command behin
     );
     assert.equal(refused.state, "refused");
   });
+});
+
+it("requires the exact projected cancelled Standalone OCR Retry action and target", () => {
+  const { row, source } = selectiveOcrRetryFixture("current", "cancelled");
+  const action = row.actions.find(candidate => candidate.key === "retry");
+  assert.ok(action?.kind === "command");
+  const context = { actorId: "local-operator", source: "queue" } as const;
+  assert.equal(composeCommandRequest(action, source, context).state, "refused");
+  assert.equal(composeCommandRequest(action, source, { ...context, cancelledStandaloneRetry: { ...row, actions: [] } }).state, "refused");
+  const served = { ...context, cancelledStandaloneRetry: row };
+  assert.equal(composeCommandRequest(action, { ...source, expectedVersion: source.expectedVersion + 1 }, served).state, "refused");
+  assert.equal(composeCommandRequest({ ...action, label: "Other Retry" }, source, served).state, "refused");
+  for (const origin of ["queue", "run-detail"] as const) {
+    const command = composeCommandRequest(action, source, { ...served, source: origin });
+    assert.ok(command.state === "ready");
+    const request = CommandRequestSchema.parse(command.request);
+    assert.deepEqual(request.target, source);
+    assert.equal(request.source, origin);
+  }
 });

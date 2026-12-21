@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act } from "react";
 import { it } from "vitest";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
+import { QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
 import { DashboardCommandRequestSchema, type DashboardCommandRequest } from "../../../src/rules/commands/commands.js";
 import { selectiveOcrRetryFixture } from "../../support/fixtures/dashboard/standalone-ocr-roster.js";
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
@@ -201,5 +202,33 @@ it("rechecks the journal when successor proof arrived for an earlier Logs view",
   assert.equal(h.outcomes.at(-1)?.kind, "uncertain");
   assert.equal(h.outcomes.at(-1)?.reply, undefined);
   assert.equal(logsButton("Retry step")?.disabled, true);
+  assert.equal(world.sent.length, 1);
+});
+
+it.each(["actor", "revision", "trace"] as const)("refuses recovery of a retained Retry after a new day request changes the %s", async change => {
+  const world = lostRetryClient();
+  const { h, command } = await loseRetry(world);
+  await h.render(selection);
+  const earlierCheck = h.state?.checkOutcome;
+  assert.ok(earlierCheck);
+  h.dayRequest = {};
+  if (change === "actor") h.actorId = "other-operator";
+  const row = QueueSurfaceWireSchema.parse({ ...selection.row,
+    ...(change === "revision" ? { rowRevision: selection.row.rowRevision + 1, actions: [] } : {}),
+    ...(change === "trace" ? { traceId: "or-123456-abcd" } : {}) });
+  await h.render({ ...selection, row });
+  assert.equal(logsButton("Check outcome"), undefined);
+  assert.equal(logsButton("Replay exact decision"), undefined);
+  await act(async () => earlierCheck());
+  assert.deepEqual([world.results, world.reads], [[], []]);
+  assert.equal(world.sent.length, 1);
+  if (change === "actor") return;
+  await h.render(selection);
+  world.answer(async () => recorded(command.commandId));
+  const check = logsButton("Check outcome");
+  assert.ok(check);
+  await act(async () => check.click());
+  assert.deepEqual(world.results, [resultUrl(command.commandId)]);
+  assert.equal(h.outcomes.at(-1)?.kind, "confirmed");
   assert.equal(world.sent.length, 1);
 });

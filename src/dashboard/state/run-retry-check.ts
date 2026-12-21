@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { CommandResult, DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { verifyShellCommandEffect } from "../app/commands/command-dispatch.js";
+import type { RunRequest } from "../app/commands/command-effect-reply.js";
 import type { CommandExecutionReply, CommandExecutor } from "../app/commands/command-executor.js";
 import { READBACK_READ_DEADLINE_MS } from "../app/commands/command-readback.js";
 import { standaloneRetrySourceMatches } from "../app/commands/retry-source.js";
@@ -12,14 +13,15 @@ import type { RunCommandAttempt } from "./run-command-model.js";
 import { isStandaloneRetry } from "./run-decision-match.js";
 import { newestDecision } from "./run-retained-command.js";
 
-type RetryRequest = Extract<DashboardCommandRequest, { family: "run"; type: "retry" }>;
+type RetryRequest = RunRequest & { type: "retry" };
 type RetainedRetry = Readonly<{ envelope: RetryRequest; reply: CommandResult | undefined }>;
 
 function currentRetrySource(current: LiveRun, envelope: DashboardCommandRequest): envelope is RetryRequest {
   const { facts, answerable, session } = current, { detail, row } = facts;
   const revision = session.binding?.authority.dayState.queueRowRevision(row.runId);
   return answerable && envelope.family === "run" && envelope.type === "retry" && isStandaloneRetry(facts, envelope)
-    && (revision ?? row.rowRevision) === row.rowRevision
+    && revision === row.rowRevision
+    && (envelope.source === "run-detail" || envelope.source === "queue" && row.status === "cancelled")
     && detail !== undefined && standaloneRetrySourceMatches(row, detail, envelope.target);
 }
 
@@ -32,6 +34,9 @@ function retainedRetryCheck(current: LiveRun, commandId: string): RetainedRetry 
   const envelope = newest?.envelope;
   if (newest === undefined || envelope?.commandId !== commandId || newest.attempt.state !== "settled"
     || !currentRetrySource(current, envelope)) return undefined;
+  const source = newest.attempt.scope.standaloneRetrySource;
+  if (source === undefined || current.facts.detail === undefined
+    || !standaloneRetrySourceMatches(source, current.facts.detail, envelope.target)) return undefined;
   const { outcome } = newest.attempt;
   if (outcome?.kind !== "uncertain" || outcome.commandId !== commandId) return undefined;
   if (outcome.reply === undefined) return { envelope, reply: undefined };
@@ -47,7 +52,8 @@ function stillCurrent(session: RunCommandSession, binding: DashboardCommandBindi
 async function recordedRetry(client: RunCommandSession["client"], { commandId, target }: RetryRequest, current: () => boolean): Promise<CommandResult | undefined> {
   const recorded = await readWithDeadline(signal => (unslottedReads(client, signal) ?? client)
     .retryCommandResult(commandId, target, signal), "READBACK_DEADLINE", READBACK_READ_DEADLINE_MS);
-  if (recorded.state !== "recorded" || !current()) return undefined;
+  if (recorded.state !== "recorded" || recorded.commandId !== commandId || recorded.target.runId !== target.runId
+    || recorded.target.expectedVersion !== target.expectedVersion || !current()) return undefined;
   return { state: "already-applied", commandId: recorded.commandId,
     affectedTargets: [{ family: "run", runId: recorded.target.runId }, { family: "run", runId: recorded.successorRunId }] };
 }

@@ -33,7 +33,7 @@ async function readRetry(client: DashboardClient, { target, source: origin }: Ru
   if (nextId === undefined || others.length > 0) return settled(mismatch(reply));
   const next = await client.runDetail(nextId), retried = { source, next }, details = [source, next];
   if (!replacementMatches(retried, nextId)) return settled(mismatch(details));
-  if (standalone !== undefined) return settled(matchedWhen(origin === "run-detail" && ids.length === 2
+  if (standalone !== undefined) return settled(matchedWhen((origin === "run-detail" || origin === "queue" && standalone.status === "cancelled") && ids.length === 2
     && standaloneRetrySourceMatches(standalone, source, target), details));
   if (parentId !== undefined) return settled(matchedWhen(childRetrySourceMatches(source, target), details));
   return source.rowRevision.valueOf() === target.expectedVersion.valueOf() && source.header.status === "failed"

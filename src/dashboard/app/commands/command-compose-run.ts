@@ -2,7 +2,7 @@ import { isQueueMember } from "../../../models/dashboard/queue-parent.js";
 import { renameDraftProblem } from "../../surfaces/run-detail/identity/rename-draft.js";
 import { ready, refused, sameServed, type ComposeInput } from "./command-compose.js";
 import type { ComposedCommand } from "./command-dispatch.js";
-import { batchMemberRetryAction, standaloneRetryAction } from "./retry-source.js";
+import { batchMemberRetryAction, cancelledStandaloneRetryAction, standaloneRetryAction } from "./retry-source.js";
 
 function queueMemberRetryServed({ action, target, context }: ComposeInput): boolean {
   const member = context.queueMemberRetry;
@@ -26,6 +26,9 @@ function batchMemberRetryServed({ action, target, context }: ComposeInput): bool
 }
 
 function standaloneRetryServed({ action, target, context }: ComposeInput): boolean {
+  if (context.cancelledStandaloneRetry !== undefined) {
+    return sameServed(cancelledStandaloneRetryAction(context.cancelledStandaloneRetry, target) ?? null, action);
+  }
   return context.source === "run-detail" && context.standaloneRetry !== undefined
     && sameServed(standaloneRetryAction(context.standaloneRetry, target) ?? null, action);
 }

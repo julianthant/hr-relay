@@ -1,3 +1,4 @@
+import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import type { ErrorCatalogMessage } from "../../../models/failures/error-catalog.js";
 import { allBulkChildrenRefusedAsSamples } from "../../../rules/commands/command-lifecycle.js";
 import { BulkRunCommandRequestSchema,DashboardCommandRequestSchema,type BulkRunCommandOutcome,type BulkRunCommandRequest,type BulkRunCommandResponse,type DashboardCommandRequest,type CommandResult } from "../../../rules/commands/commands.js";
@@ -8,12 +9,12 @@ import { commandsOf,lockKey } from "./command-lock.js";
 import { attemptTransition,bulkOutcome,commandAttemptView,uncertainOutcome } from "./command-outcome.js";
 import { commandFeedback,refusalFeedback,staleWorkerRefusal,unlandedOutcome } from "./command-reply.js";
 import { beforeEffectRefusal } from "./command-result.js";
-
 export interface CommandExecutionScope {
   readonly actorId: string;
   readonly client: SharedCommands;
   readonly authority: object;
   readonly dayRequest: object;
+  readonly standaloneRetrySource?: QueueSurfaceWire;
   readonly readOnlyReason?: string;
 }
 export type RetainedCommandRequest = DashboardCommandRequest | BulkRunCommandRequest;
@@ -49,7 +50,6 @@ export interface RetainedCommandAttempt {
   readonly state: "pending" | "settled";
   readonly outcome?: CommandOutcome;
 }
-
 const READ_ONLY_FAMILIES: ReadonlySet<RetainedCommandRequest["family"]> = new Set(["start", "run", "gate", "workflow-batch", "notification", "ocr-review", "failure-resolution", "worker-browser", "assistant-model-preference"]);
 const RESOLVABLE: ReadonlySet<DashboardCommandRequest["family"]> = new Set(["settings", "assistant-model-preference", "worker-browser"]);
 type CheckOptions = CommandExecutionOptions & { readonly observe: (request: DashboardCommandRequest) => Promise<CommandResult | undefined>; readonly current?: () => boolean };
@@ -107,7 +107,7 @@ export class CommandExecutor {
 
   async replay(commandId: string, options: CommandExecutionOptions): Promise<CommandOutcome> {
     const attempt = this.attempts.get(commandId);
-    if (attempt === undefined) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
+    if (attempt === undefined || attempt.scope.standaloneRetrySource !== undefined) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
     if (!sameScope(this.currentScope(), options.scope)) return this.publish(this.refuse(commandId, "scope-replaced"), options);
     if (attempt.scope.actorId !== options.scope.actorId) return this.publish(this.refuse(commandId, "actor-mismatch"), options);
     if (attempt.state === "pending") return this.publish(this.refuse(commandId, "locked"), options);

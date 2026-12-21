@@ -1,6 +1,8 @@
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
+import { sameAuthority } from "../app/commands/command-attempt.js";
 import type { RetainedCommandAttempt } from "../app/commands/command-executor.js";
 import { attemptUnresolved, commandAttemptView } from "../app/commands/command-outcome.js";
+import { standaloneRetrySourceMatches } from "../app/commands/retry-source.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import { runCommandState, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { commandApplies, isStandaloneRetry, matchesDecision, type RunDecisionFacts } from "./run-decision-match.js";
@@ -15,13 +17,19 @@ function decidesRun(envelope: DashboardCommandRequest, { row, corrections }: Run
   return envelope.family === "gate" && envelope.target.runId === row.runId;
 }
 
+function retainedStandaloneSource(attempt: RetainedCommandAttempt, envelope: DashboardCommandRequest, facts: RunDecisionFacts): boolean {
+  const source = attempt.scope.standaloneRetrySource, { detail, row } = facts;
+  return source !== undefined && detail !== undefined && envelope.family === "run" && envelope.type === "retry"
+    && standaloneRetrySourceMatches(source, detail, envelope.target) && standaloneRetrySourceMatches(row, detail, envelope.target);
+}
+
 export function newestDecision(binding: DashboardCommandBinding | undefined, facts: RunDecisionFacts): RetainedDecision | undefined {
   if (binding === undefined) return undefined;
   const { scope } = binding;
   return binding.executor.retainedAttempts().flatMap((attempt): RetainedDecision[] => {
     const { request } = attempt;
-    if ("targets" in request || request.requestedBy !== scope.actorId || attempt.scope.client !== scope.client
-      || attempt.scope.authority !== scope.authority || attempt.scope.dayRequest !== scope.dayRequest) return [];
+    if ("targets" in request || request.requestedBy !== scope.actorId || !sameAuthority(attempt.scope, scope)) return [];
+    if (attempt.scope.dayRequest !== scope.dayRequest && !retainedStandaloneSource(attempt, request, facts)) return [];
     return decidesRun(request, facts) ? [{ attempt, envelope: request }] : [];
   }).at(-1);
 }
@@ -30,9 +38,11 @@ export function retainedDecision(newest: RetainedDecision | undefined, facts: Ru
   if (newest === undefined) return undefined;
   const { attempt, envelope } = newest, { outcome } = attempt;
   const view = commandAttemptView(attempt);
-  const kept = attemptUnresolved(attempt) || outcome !== undefined
+  const confirmedRetry = outcome?.kind === "confirmed" && retainedStandaloneSource(attempt, envelope, facts);
+  const kept = attemptUnresolved(attempt) || confirmedRetry || outcome !== undefined
     && (view.view !== "landed" || envelope.family === "start" || isStandaloneRetry(facts, envelope)) && matchesDecision(facts, envelope);
-  return kept ? { envelope, state: runCommandState(view), feedback: outcome !== undefined && "feedback" in outcome ? outcome.feedback.text : undefined } : undefined;
+  const feedback = confirmedRetry ? "Decision confirmed" : outcome !== undefined && "feedback" in outcome ? outcome.feedback.text : undefined;
+  return kept ? { envelope, state: runCommandState(view), feedback } : undefined;
 }
 
 function sampleRefused(newest: RetainedDecision | undefined): boolean {

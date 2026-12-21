@@ -48,18 +48,19 @@ export const PLANNED_ROSTER_REFERENCES = ORIGINAL_ROSTER_REFERENCES.map(({ sheet
   return { libraryId: roster.libraryId, version: roster.version, worksheets: [{ sheetId, name: worksheet.name }], type: roster.type };
 });
 
-type OcrOutcome = "done" | "failed";
+type OcrOutcome = "done" | "failed" | "cancelled";
 type RosterEvidence = "exact" | "stale" | "missing-workbook" | "missing-pdf" | "missing-mode";
 
-function ocrRow(status: OcrOutcome) {
+function ocrRow(status: OcrOutcome, cancelledRetry = false) {
   const done = FIXTURE_START_PICKER_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.doneRun);
   assert.ok(done?.surfaceKind === "single" && done.parent === null && done.status === "done");
   const actions = queueRowActions(descriptor.actions, { status, rowRevision: done.rowRevision, dryRun: done.dryRun,
+    cancelled: status === "cancelled", cancelledReadingRetryAvailable: cancelledRetry,
     isChild: false, parkedWrite: false, memberCount: 0, isMember: false, named: false, hasReviewPanel: descriptor.capabilities?.review ?? false });
   assert.ok(actions.some(action => action.kind === "navigation" && action.navigate.kind === "rerun"
     && action.navigate.expectedVersion === done.rowRevision));
   return QueueSurfaceWireSchema.parse({ ...done, workflowId: descriptor.id, descriptorVersion: descriptor.version,
-    descriptorHash: descriptor.contractFingerprint, status, title: SOURCE_PDF.fileName, actions });
+    descriptorHash: descriptor.contractFingerprint, status, ...(status === "cancelled" ? { cancelledBy: "operator" } : {}), title: SOURCE_PDF.fileName, actions });
 }
 
 export function completedOcrFixture(mode: "saved" | "none", evidence?: RosterEvidence) {
@@ -90,11 +91,15 @@ function retryFailure(row: ReturnType<typeof ocrRow>, evidence: RetryEvidence) {
   return { ...failure, decision: failureDecision(failure) };
 }
 
-export function selectiveOcrRetryFixture(evidence: RetryEvidence) {
-  const fixture = failedOcrFixture(), { row } = fixture;
-  const source = RunDetailWireSchema.parse({ ...detail({ row, workflowLabel: descriptor.label }), availableSections: ["logs", "failure"] });
+export function selectiveOcrRetryFixture(evidence: RetryEvidence, outcome: "failed" | "cancelled" = "failed") {
+  const fixture = ocrFixture("saved", outcome, undefined, outcome === "cancelled" && evidence !== "absent"), { row } = fixture;
+  const source = RunDetailWireSchema.parse({ ...detail({ row, workflowLabel: descriptor.label }),
+    availableSections: outcome === "failed" ? ["logs", "failure"] : ["logs"],
+    ...(outcome === "cancelled" ? { outcome: { state: "terminal", result: "cancelled", completedAt: row.updatedAt },
+      cancellation: { title: "Run cancelled", at: row.updatedAt, requestedBy: "operator", outcome: "You cancelled this run." } } : {}) });
   const runId = "5a000000-0000-4000-8000-000000000002";
   const next = RunDetailWireSchema.parse({ ...source, runId, rowRevision: 1, availableSections: ["logs"],
+    cancellation: undefined, outcome: { state: "absent", reason: "Not complete" },
     header: { ...source.header, runId, status: "queued", retryOf: evidence === "wrong retryOf" ? FIXTURE_IDS.failedRun : row.runId,
       attempt: evidence === "same attempt" ? row.attempt : row.attempt + 1,
       ...(evidence === "parented" ? { parentRunId: row.runId } : {}) } });
@@ -120,10 +125,10 @@ export function selectiveOcrRetryFixture(evidence: RetryEvidence) {
   return { ...fixture, replacementId: runId, retryReads: { runDetail, runSection, executeCommand } };
 }
 
-function ocrFixture(mode: "saved" | "none", outcome: OcrOutcome, evidence: RosterEvidence | undefined) {
+function ocrFixture(mode: "saved" | "none", outcome: OcrOutcome, evidence: RosterEvidence | undefined, cancelledRetry = false) {
   const bootstrap = FIXTURE_START_PICKER_BOOTSTRAP;
   const base = FIXTURE_START_PICKER_DAY_WIRE;
-  const row = ocrRow(outcome);
+  const row = ocrRow(outcome, cancelledRetry);
   const statusCounts = [{ status: outcome, count: 1 }];
   const day = DashboardDayWireSchema.parse({ ...base, queueSurfaces: [row], statusCounts,
     workflowCounts: [{ workflowId: descriptor.id, count: 1, statusCounts }],
