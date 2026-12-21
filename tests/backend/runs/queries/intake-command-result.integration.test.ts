@@ -47,6 +47,34 @@ it("rejects a comparison conflict audit that records an effect on another target
   } finally { await f.dispose(); }
 });
 
+it("requires an explicit comparison audit to evaluate the submitted revision", async () => {
+  const f = await foundationFixture();
+  try {
+    const query = createIntakeCommandResultQuery(f.db);
+    const requestedAt = f.clock.now().toISOString();
+    const intakeSessionId = randomUUID();
+    const target = { family: "intake" as const, intakeSessionId };
+    for (const [before, after] of [[3, 4], [1, 2], [3, 3], [2, 3], [2, 2]] as const) {
+      const request = IntakeCommandRequestSchema.parse({ commandId: randomUUID(), requestedAt, requestedBy: "local-operator",
+        source: "dashboard", family: "intake", type: "inspect-intake", target: { intakeSessionId, expectedVersion: 2 },
+        payload: { comparisonManifestId: randomUUID() } });
+      const result = CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [target] });
+      f.db.authority.commands.insert(request);
+      f.db.authority.commandAudits.insert({ auditId: randomUUID(), request, result, completedAt: requestedAt,
+        affectedDependencyIds: [], versionChanges: [{ target, before, after }] });
+      const generation = f.db.getMeta().authorityGeneration;
+      const read = () => query(intakeSessionId, request.commandId);
+      if (before === 2) {
+        const revision = before === after ? { appliedVersion: null, noOpVersion: after } : { appliedVersion: after };
+        assert.deepEqual(read(), { state: "recorded", request, result, ...revision });
+      } else {
+        assert.throws(read, /intake-command-result-version-mismatch/u);
+      }
+      assert.equal(f.db.getMeta().authorityGeneration, generation);
+    }
+  } finally { await f.dispose(); }
+});
+
 it.each(["substituted", "missing", "duplicate"] as const)("rejects %s enqueue audit run targets with a valid Intake advance", async mode => {
   const f = await foundationFixture();
   try {

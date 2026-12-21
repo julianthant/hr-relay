@@ -6,7 +6,7 @@ import type { CommandRequest, CommandResult } from "../../../rules/commands/comm
 import type { CommandReadbackVerification } from "../../app/commands/command-executor.js";
 import type { DashboardClient } from "../../client/index.js";
 import { serverLocalDay } from "../shell/date-navigation-model.js";
-import { evaluatedRevision, openSession, retainedSnapshotHolds, snapshotAdmits, type IntakeReceipt } from "./intake-receipt.js";
+import { evaluatedRevision, openSession, retainedSnapshotHolds, snapshotAdmits, snapshotBindingsResolve, type IntakeReceipt } from "./intake-receipt.js";
 
 type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type Payload<Type extends IntakeRequest["type"]> = Extract<IntakeRequest, { type: Type }> extends { payload: infer Fields } ? Fields : never;
@@ -155,7 +155,7 @@ function commandVersionHolds({ request, next, changed }: EffectInput, receipt: I
 
 async function commandEffect(client: DashboardClient, input: EffectInput, receipt: IntakeReceipt | undefined): Promise<boolean> {
   const { request, before, next, reply, changed } = input;
-  return commandVersionHolds(input, receipt) && same(before.constants, next.constants)
+  return commandVersionHolds(input, receipt) && snapshotBindingsResolve(before) && same(before.constants, next.constants)
     && (changed || keeps(before, next, "workbookSource", "state", "validation",
       "createdAt", "updatedAt", "sheet", "headerRowIndex", "headerFingerprint", "comparisonManifestId",
       "bindings", "corrections", "exclusions", "intakeManifestId", "manifest")) && await typedEffect(client, input)
@@ -190,7 +190,7 @@ export async function verifyIntakeCommand(client: DashboardClient, { before, zon
   if (reply.state !== "applied" && reply.state !== "already-applied") return { state: "mismatch", evidence: reply };
   const next = IntakeSessionWireSchema.parse(await client.intakeSession(request.target.intakeSessionId));
   const evidence = { session: next, reply };
-  if (!identityHolds(request, before, next, reply)) return { state: "mismatch", evidence };
+  if (!identityHolds(request, before, next, reply) || !snapshotBindingsResolve(next)) return { state: "mismatch", evidence };
   if (receipt && !retainedSnapshotHolds(receipt, request, before)) return { state: "mismatch", evidence };
   const input = { request, before, next, reply, zone, changed: commandChanged(request, before) };
   if (await commandEffect(client, input, receipt)) return { state: "matched", evidence };

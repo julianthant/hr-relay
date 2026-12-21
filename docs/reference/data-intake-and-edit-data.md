@@ -365,6 +365,10 @@ must support admission and the recorded change or no-op. Check uses the retained
 binding, and row facts for that revision as applicable to the command. If the audit identifies a
 different evaluation revision, Check uses the exact receipt and the applicable served readback.
 
+Every binding in the served layout must resolve to one source column and match the declared
+target's canonical field. Check applies the same rule to the retained layout when the evaluation
+revision equals the submitted revision.
+
 When an eligible preparation receipt proves an earlier save or accepted no-op, Check shows
 **Earlier update confirmed** or **Earlier step accepted without a change** and keeps the latest
 session, including later edits and current validation. The operator's stage selection stays in place.
@@ -392,7 +396,9 @@ produces `noOpVersion` and `appliedVersion: null`. An admitted audit with no ver
 `appliedVersion: null` with `noOpVersion` omitted. The query reads the audit inside the authority
 snapshot. For a successful enqueue receipt, the audited run version changes must name exactly
 the same unique run IDs as the result's affected targets, in any order. The query rejects
-substituted, missing, or duplicate run targets and any recorded dependency effects.
+substituted, missing, or duplicate run targets and any recorded dependency effects. The query and
+wire schema both reject explicit comparison and enqueue saves at any revision other than
+`expectedVersion + 1`.
 
 Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
 

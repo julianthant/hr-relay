@@ -203,7 +203,8 @@ it.each(proofModes)("checks a lost identical correction from a stale view with %
 });
 
 const advanceModes = ["lost", "delayed", "later edit", "ahead", "at submitted", "missing", "saved and no-op", "fractional", "contradicted current save"] as const;
-const invalidCorrectionLayouts = ["missing correction binding", "out-of-range correction row", "unsettled correction layout", "wrong header fingerprint"] as const;
+const invalidCorrectionLayouts = ["missing correction binding", "dangling correction column", "wrong correction canonical field",
+  "out-of-range correction row", "unsettled correction layout", "wrong header fingerprint"] as const;
 type AdvanceMode = (typeof advanceModes)[number] | (typeof invalidCorrectionLayouts)[number];
 
 function advancedReceipt(mode: AdvanceMode, receipt: Receipt) {
@@ -229,6 +230,19 @@ function contradictedCorrection(mode: AdvanceMode, saved: IntakeSessionWire): In
   switch (mode) {
     case "contradicted current save": return { ...saved, corrections: [] };
     case "missing correction binding": return { ...saved, bindings: saved.bindings.filter(binding => binding.targetFieldId !== correction.payload.field) };
+    case "dangling correction column": {
+      const binding = saved.bindings.find(binding => binding.targetFieldId === correction.payload.field);
+      assert.ok(binding);
+      const columns = saved.columns.filter(column => column.sourceColumnId !== binding.sourceColumnId);
+      assert.equal(columns.length, saved.columns.length - 1);
+      return IntakeSessionWireSchema.parse({ ...saved, columns, headerFingerprint: headerFingerprint(columns) });
+    }
+    case "wrong correction canonical field": {
+      const otherTarget = saved.targets.find(target => target.targetFieldId !== correction.payload.field);
+      assert.ok(otherTarget);
+      return { ...saved, bindings: saved.bindings.map(binding => binding.targetFieldId === correction.payload.field
+        ? { ...binding, canonicalFieldId: otherTarget.canonicalFieldId } : binding) };
+    }
     case "out-of-range correction row": return { ...saved, rowCount: correction.payload.sourceRow - 1 };
     case "unsettled correction layout": return { ...saved, headerRowIndex: null };
     case "wrong header fingerprint": return IntakeSessionWireSchema.parse({ ...saved, headerFingerprint: "0".repeat(64) });
@@ -339,6 +353,20 @@ it.each([
   assert.deepEqual(result, { state: "mismatch", evidence: { session: latest, reply: receipt.result } });
 });
 
+it("refuses a retained correction binding with a missing column and a matching header fingerprint", async () => {
+  const latest = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_MAPPING, expectedVersion: 4 });
+  const binding = latest.bindings.find(binding => binding.targetFieldId === correction.payload.field);
+  assert.ok(binding);
+  const columns = latest.columns.filter(column => column.sourceColumnId !== binding.sourceColumnId);
+  assert.equal(columns.length, latest.columns.length - 1);
+  const before = IntakeSessionWireSchema.parse({ ...latest, expectedVersion: 2, columns, headerFingerprint: headerFingerprint(columns) });
+  const request = intakeRequest(before, correction);
+  const receipt = IntakeCommandResultWireSchema.parse({ state: "recorded", request, result: applied(request), appliedVersion: 3 });
+  assert.ok(receipt.state === "recorded");
+  const result = await verifyIntakeCommand(clientFor(() => latest), { before, zone: FIXTURE_ZONE, receipt }, request, receipt.result);
+  assert.deepEqual(result, { state: "mismatch", evidence: { session: latest, reply: receipt.result } });
+});
+
 it.each(["removed after evaluation", "added after submission"] as const)(
   "accepts an audited correction when its binding was %s", async timing => {
     const authority = await createIntakeAuthority();
@@ -405,16 +433,16 @@ it.each(["absent mapping column", "out-of-range exclusion"] as const)("refuses a
 });
 
 it("requires the next applied revision for explicit comparison and enqueue receipts", async () => {
-  const before = FIXTURE_INTAKE_MAPPING;
+  const before = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_MAPPING, expectedVersion: 2 });
   const latest = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 2 });
   const comparison = intakeRequest(before, { type: "inspect-intake", payload: { comparisonManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId } });
-  const record = { state: "recorded", request: comparison, result: applied(comparison), appliedVersion: latest.expectedVersion };
+  const record = { state: "recorded", request: comparison, result: applied(comparison), appliedVersion: latest.expectedVersion } satisfies Receipt;
   const client = clientFor(() => latest);
-  for (const [version, expected] of [[before.expectedVersion + 1, "matched"], [latest.expectedVersion, "mismatch"]] as const) {
-    const receipt = IntakeCommandResultWireSchema.parse({ ...record, appliedVersion: version });
-    assert.ok(receipt.state === "recorded");
-    assert.equal((await verifyIntakeCommand(client, { before, zone: FIXTURE_ZONE, receipt }, comparison, receipt.result)).state, expected);
-  }
+  const receipt = IntakeCommandResultWireSchema.parse({ ...record, appliedVersion: before.expectedVersion + 1 });
+  assert.ok(receipt.state === "recorded");
+  assert.equal((await verifyIntakeCommand(client, { before, zone: FIXTURE_ZONE, receipt }, comparison, receipt.result)).state, "matched");
+  assert.throws(() => IntakeCommandResultWireSchema.parse(record), /intake command result version mismatch/u);
+  assert.equal((await verifyIntakeCommand(client, { before, zone: FIXTURE_ZONE, receipt: record }, comparison, record.result)).state, "mismatch");
   const enqueue = intakeRequest(before, { type: "enqueue-intake-manifest", payload: { dryRun: true } });
   const queued = { ...record, request: enqueue, result: applied(enqueue, [randomUUID()]) };
   assert.equal(IntakeCommandResultWireSchema.safeParse(queued).success, false);
