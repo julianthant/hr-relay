@@ -37,7 +37,7 @@ export function reviewActions(memory: ReviewMemory, page: ReviewPage | undefined
     if (!fresh || conflict || held || review === undefined) return;
     memory.draft = { revision: draft?.revision ?? review.revision.revision, includes: draft?.includes ?? {},
       fields: { ...draft?.fields, [recordId]: { ...draft?.fields[recordId], [key]: value } } };
-    if (attempt?.state === "refused") memory.attempt = undefined;
+    if (attempt?.state === "refused" || attempt?.state === "editing") memory.attempt = undefined;
     schedule();
   };
   const include = (records: readonly { id: string; selected: boolean }[], discardReview = false) => {

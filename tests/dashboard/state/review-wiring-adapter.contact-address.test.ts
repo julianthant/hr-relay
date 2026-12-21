@@ -22,6 +22,53 @@ function addressMode(host: HTMLElement) {
   return trigger;
 }
 
+async function chooseSeparateAddress(host: HTMLElement) {
+  await act(async () => addressMode(host).click());
+  const option = document.querySelector<HTMLElement>('[role="option"][data-value="explicit"]');
+  assert.ok(option);
+  await act(async () => option.click());
+}
+
+it.each(["text first", "mode first"] as const)("keeps a conflicting address repair local with %s", async order => {
+  const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
+  await act(async () => world.externalChange({ "contact.address1": "2 Example Street" }));
+  assert.equal(addressMode(host).dataset.value, "");
+  const repair = async () => act(async () => changeInput(host, "contactAddress.fields.address1", "2 Example Street"));
+  const chooseMode = async () => chooseSeparateAddress(host);
+  await (order === "text first" ? repair() : chooseMode());
+  await saveEdits();
+  assert.equal(world.commands.length, 0);
+  assert.equal(button(host, "Approve records").disabled, true);
+  assert.equal(host.textContent?.includes("Discard local changes"), false);
+  if (order === "text first") {
+    assert.match(host.textContent ?? "", /Select the contact address mode/u);
+    assert.equal(host.querySelector<HTMLInputElement>('input[name="contactAddress.fields.address1"]')?.value, "2 Example Street");
+  } else {
+    assert.equal(addressMode(host).dataset.value, "explicit");
+  }
+  await (order === "text first" ? chooseMode() : repair());
+  await saveEdits();
+  assert.equal(world.commands.length, 1);
+  const request = world.commands[0];
+  assert.ok(request.family === "ocr-review" && request.type === "correct-ocr-record");
+  assert.equal(request.payload.contactAddress?.kind, "explicit");
+  assert.equal(request.payload.contactAddress.fields.address1, "2 Example Street");
+});
+
+it("keeps a waiting address draft blocked when the saved review changes", async () => {
+  const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
+  await act(async () => world.externalChange({ "contact.address1": "2 Example Street" }));
+  await act(async () => changeInput(host, "contactAddress.fields.address1", "2 Example Street"));
+  await saveEdits();
+  await act(async () => world.externalChange({ "contact.name": "Updated Fixture Contact" }));
+  await saveEdits();
+  assert.equal(world.commands.length, 0);
+  assert.equal(addressMode(host).disabled, true);
+  assert.equal(button(host, "Approve records").disabled, true);
+  assert.ok(button(host, "Discard local changes"));
+  assert.equal(host.querySelector<HTMLInputElement>('input[name="contactAddress.fields.address1"]')?.value, "2 Example Street");
+});
+
 it("requires an explicit keyboard-accessible mode and country before approval of an older record", async () => {
   const world = editorWorld(false, true, undefined, false), host = await mountEditor(world);
   await act(async () => changeInput(host, "employee.employeeId", "10800000"));

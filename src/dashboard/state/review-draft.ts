@@ -9,7 +9,7 @@ import type { CommandOutcome } from "../app/commands/command-executor.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
-import { contactApprovalBlocker } from "../surfaces/run-detail/review/review-contact-address.js";
+import { assertContactAddressRepair, contactApprovalBlocker } from "../surfaces/run-detail/review/review-contact-address.js";
 import { correctedOcrRecord, supportsContactAddressReview } from "../surfaces/run-detail/review/review-model.js";
 import { hasReviewDraft, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
 
@@ -68,10 +68,17 @@ export function sendableDraft(client: DashboardClient, memory: ReviewMemory): Se
   return reviewFresh({ page, runRevision, confirmed: memory.confirmed }) ? { binding, page, draft, revision } : undefined;
 }
 
+function draftCorrection(page: ReviewPage, [recordId, values]: [string, Record<string, string>]) {
+  const payload = correctedOcrRecord(page, recordId, values);
+  const record = page.ocr?.revision.records.find(candidate => candidate.recordId === recordId);
+  if (record !== undefined) assertContactAddressRepair(record, values, payload);
+  return { type: "correct-ocr-record", payload };
+}
+
 export function draftRequest({ binding, page, draft, revision }: SendableDraft): { readonly request: CommandRequest; readonly captured: ReviewCapture } {
   const first = Object.entries(draft.fields)[0], include = Object.entries(draft.includes)[0];
   const mutation = first === undefined ? { type: include[1] ? "restore-ocr-record" : "discard-ocr-record", payload: { recordId: include[0] } }
-    : { type: "correct-ocr-record", payload: correctedOcrRecord(page, first[0], first[1]) };
+    : draftCorrection(page, first);
   const request = parseCommand({ family: "ocr-review", ...mutation, commandId: crypto.randomUUID(), requestedBy: binding.scope.actorId,
     requestedAt: binding.authority.now(), source: "dashboard", target: { runId: page.runId, expectedRevision: revision } });
   return { request, captured: first === undefined ? { fields: {}, includes: { [include[0]]: include[1] } } : { fields: { [first[0]]: first[1] }, includes: {} } };

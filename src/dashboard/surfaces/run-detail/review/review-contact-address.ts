@@ -1,3 +1,4 @@
+import { collapseWhitespace, parseUsStateCode } from "../../../../models/fields/cell-coercion.js";
 import type { OcrReviewRecord } from "../../../../models/ocr/review-record.js";
 import { UcpathContactAddressFieldsSchema } from "../../../../models/systems/ucpath/emergency-contacts.js";
 import { approvedEmergencyContact, contactEffect } from "../../../../rules/ucpath/emergency-contact.js";
@@ -8,6 +9,16 @@ const labels = { address1: "Address 1", address2: "Address 2", city: "City", sta
 const keys = UcpathContactAddressFieldsSchema.keyof().options;
 const modeKey = "contactAddress.kind";
 const fieldKey = (key: string) => `contactAddress.fields.${key}`;
+
+export class ContactAddressDraftIncomplete extends Error {
+  constructor(code: "RUN_REVIEW_CONTACT_ADDRESS_MODE_REQUIRED" | "RUN_REVIEW_CONTACT_ADDRESS_CONFLICT", readonly prompt: string) {
+    super(code);
+  }
+}
+
+function requireAddressMode(): never {
+  throw new ContactAddressDraftIncomplete("RUN_REVIEW_CONTACT_ADDRESS_MODE_REQUIRED", "Select the contact address mode.");
+}
 
 export function contactAddressPath(path: string): boolean {
   return path === modeKey || keys.some(key => path === fieldKey(key));
@@ -24,7 +35,7 @@ function addressText(record: OcrReviewRecord, key: typeof keys[number], values: 
   return values[path] ?? readAddress(record, path);
 }
 
-function contradictoryAddress(record: OcrReviewRecord): boolean {
+function contradictoryAddress(record: Pick<OcrReviewRecord, "contactAddress" | "fields">): boolean {
   const address = record.contactAddress;
   if (address === undefined) return false;
   return (["address1", "city", "state", "postalCode"] as const).some(key => {
@@ -33,6 +44,12 @@ function contradictoryAddress(record: OcrReviewRecord): boolean {
     return contact?.state === "read" && contact.value !== address.fields[key]
       || address.kind === "same-as-employee" && employee?.state === "read" && employee.value !== address.fields[key];
   });
+}
+
+export function assertContactAddressRepair(record: OcrReviewRecord, values: Values, correction: Pick<OcrReviewRecord, "contactAddress" | "fields">): void {
+  if (Object.keys(values).some(contactAddressPath) && contradictoryAddress(record) && contradictoryAddress(correction)) {
+    throw new ContactAddressDraftIncomplete("RUN_REVIEW_CONTACT_ADDRESS_CONFLICT", "Resolve the conflicting contact address fields.");
+  }
 }
 
 export function contactAddressFields(record: OcrReviewRecord, draft: Values = {}): ReviewField[] {
@@ -46,15 +63,15 @@ export function contactAddressFields(record: OcrReviewRecord, draft: Values = {}
 export function correctedContactAddress(record: OcrReviewRecord, values: Values): OcrReviewRecord["contactAddress"] {
   if (!Object.keys(values).some(contactAddressPath)) {
     if (contradictoryAddress(record) && Object.keys(values).some(path => /^(employee|contact)\.(address1|city|state|postalCode)$/u.test(path))) {
-      throw new Error("RUN_REVIEW_CONTACT_ADDRESS_MODE_REQUIRED");
+      requireAddressMode();
     }
     return record.contactAddress;
   }
   const kind = values[modeKey] ?? (contradictoryAddress(record) ? undefined : record.contactAddress?.kind);
-  if (kind !== "explicit" && kind !== "same-as-employee") throw new Error("RUN_REVIEW_CONTACT_ADDRESS_MODE_REQUIRED");
+  if (kind !== "explicit" && kind !== "same-as-employee") requireAddressMode();
   const fields = UcpathContactAddressFieldsSchema.parse(Object.fromEntries(keys.map(key => {
-    const value = values[fieldKey(key)] ?? addressText(record, key, values);
-    return [key, value.trim() === "" ? null : value];
+    const value = collapseWhitespace(values[fieldKey(key)] ?? addressText(record, key, values));
+    return [key, value === "" ? null : key === "state" ? parseUsStateCode(value) ?? value : value];
   })));
   return { kind, fields };
 }

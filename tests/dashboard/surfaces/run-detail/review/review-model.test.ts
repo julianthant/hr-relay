@@ -124,6 +124,24 @@ it("refuses old and contradictory address evidence until a new consistent explic
   assert.equal(approvalSummary(page.ocr, {}).selectedCount, 1);
 });
 
+it.each([[" Unit   2 ", "Unit 2"], ["   ", null]] as const)("uses canonical reviewed fields for approval with Address 2 %j", (address2, expected) => {
+  const page = ocrReviewPageFixture();
+  assert.ok(page.ocr);
+  const [record, other] = page.ocr.revision.records;
+  other.discarded = true;
+  const corrected = correctedOcrRecord(page, record.recordId, { "employee.employeeId": "10800000",
+    "contact.address1": "2 Example Street", "contact.state": "CA", "contact.city": "Example City", "contact.postalCode": "92093",
+    "contactAddress.kind": "explicit", "contactAddress.fields.address1": " 2  Example Street ",
+    "contactAddress.fields.address2": address2, "contactAddress.fields.state": " California ",
+    "contactAddress.fields.city": " Example  City ", "contactAddress.fields.postalCode": " 92093 ",
+    "contactAddress.fields.country": " United  States " });
+  assert.deepEqual(corrected.contactAddress, { kind: "explicit", fields: {
+    address1: "2 Example Street", address2: expected, city: "Example City", state: "CA", postalCode: "92093", country: "United States",
+  } });
+  Object.assign(record, corrected);
+  assert.equal(approvalSummary(page.ocr, {}).selectedCount, 1);
+});
+
 it("keeps contact address review and corrections out of Oath records", () => {
   const page = ocrReviewPageFixture(undefined, 1, "oath");
   assert.ok(page.ocr);

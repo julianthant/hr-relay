@@ -410,6 +410,9 @@ bind their section pages. Relationship and boolean controls retain their closed 
 Emergency Contact Records includes a reviewed contact address group for manual and extracted records.
 Select Use employee address or Separate contact address, then review all six address fields, including
 Address 2 and country. A missing or contradictory address choice requires explicit selection.
+When repairing a conflicting address, edits stay local until you select the mode and resolve the
+conflicting fields. You can do either first. Saving normalizes spacing and recognized US state
+names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
