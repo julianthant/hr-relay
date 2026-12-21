@@ -103,11 +103,20 @@ it("detects tsx and unresolved entries in a process or thread start", () => {
     'spawnChildProcess(process.execPath, [fileURLToPath(new URL("./child.js", import.meta.url))]);',
     "const resolved = fileURLToPath(backendEntry(import.meta.url));",
     "spawnChildProcess(process.execPath, [resolved], { cwd: fileURLToPath(new URL(\"..\", import.meta.url)) });",
+    "const left = entry;",
+    "const right = entry;",
+    "spawn(process.execPath, [left, right]);",
+    "fork(right);",
   ].join("\n")), [
     "x.ts:1 starts a module without backendEntry", "x.ts:1 starts a .ts entry", "x.ts:1 names tsx",
     "x.ts:2 starts a module without backendEntry", "x.ts:3 starts a module without backendEntry",
     "x.ts:6 starts a .ts entry", "x.ts:8 starts a module without backendEntry",
+    "x.ts:13 starts a .ts entry", "x.ts:14 starts a .ts entry",
   ]);
+  const loader = 'const loader = "tsx";';
+  assert.deepEqual(entryViolations("src/backend/app/host/backend-entry.ts", loader), []);
+  assert.deepEqual(entryViolations("src/backend/runtime/build-id.ts", loader), []);
+  assert.deepEqual(entryViolations("src/backend/runtime/other.ts", loader), ["src/backend/runtime/other.ts:1 names tsx"]);
 });
 
 const RELEASE_SMOKE = "scripts/release/production-smoke.ts";
