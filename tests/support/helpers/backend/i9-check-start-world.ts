@@ -18,7 +18,7 @@ import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backen
 import { ExtractPdfPages, type ExtractPdfPagesOutputSchema } from "../../../../src/models/processing/extraction/extract-pdf-pages.js";
 import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
 import { WorkbookReferenceReadRequestSchema } from "../../../../src/models/processing/workbooks/read-reference.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../src/models/workflows/i9-check/start.js";
 import { REFERENCE_CHECK_ID, ReadReferenceFieldsRequestSchema } from "../../../../src/models/processing/workbooks/reference-fields.js";
@@ -48,7 +48,10 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import type { z } from "zod";
 
-type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
+type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none";
+  singlePdf?: boolean; missingRosterRow?: boolean; section2Only?: boolean;
+  onNameSearch?: (name: string) => void;
+  extraPages?: readonly I9FixturePage[];
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
 async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
@@ -68,6 +71,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
   ];
   const sessions = sessionFactoryHarness({ crm: () => healthyCrmDriver(), i9: () => createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: clock.now().toISOString() }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
     async searchPersonOrg(input) {
+      if (input.kind === "by-name") options.onNameSearch?.(input.name);
       const found = candidates.filter(candidate => input.kind === "by-name" ? candidate.name === input.name : candidate.emplId === input.emplId);
       if (input.kind !== "by-name" || options.nameSearch === undefined) return i9Search(found);
       return i9Search(options.nameSearch === "none" ? [] : found.flatMap(candidate => [
@@ -108,7 +112,7 @@ function createRoster({ database, clock, candidates }: OpenI9, options: StartOpt
     })] });
   const saved = library.create({ name: "Action History", themes: [], hasFormulas: false, sheets: options.multiSheet !== undefined
     ? [rosterSheet("history", "Action History", options.multiSheet === "two-conflicts" ? [0, 1] : [0]), rosterSheet("archive", "Archive", [0, 1])]
-    : [rosterSheet("history", "Action History", [0, 1])] });
+    : [rosterSheet("history", "Action History", options.missingRosterRow === true ? [0] : [0, 1])] });
   database.authority.workbooks.putType({ id: I9_CHECK_REFERENCE.typeId, name: "Action History", keyFieldId: "eid", fields: columns, defaultWorkbookId: null });
   library.operatorOperation(saved.libraryId, "reference-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null } });
   const referenceVersion = library.read(saved.libraryId).version;
@@ -166,7 +170,8 @@ async function startI9({ database, clock, artifacts, artifactReader, admission, 
     { eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section2", hireDate: "06/01/2020" },
   ]);
   const documents = [], pagesByDocument = new Map<string, readonly I9FixturePage[]>();
-  const packets = options.singlePdf === true ? [pagesByPerson.flat()] : pagesByPerson;
+  const selectedPages = options.section2Only === true ? pagesByPerson.map(pages => pages.slice(1)) : pagesByPerson;
+  const packets = options.singlePdf === true ? [[...selectedPages.flat(), ...(options.extraPages ?? [])]] : selectedPages;
   for (const [index, facts] of packets.entries()) {
     const upload = await sources.upload({ actorId: "local-operator", fileName: `source-${index}.pdf`, mediaType: "application/pdf",
       bytes: new TextEncoder().encode(`%PDF-1.7\nSynthetic I-9 ${index}\n%%EOF`) });
@@ -187,11 +192,14 @@ async function startI9({ database, clock, artifacts, artifactReader, admission, 
   });
   const run = canonical.start(root.descriptor, input, { dryRun: options.dryRun ?? false, ...options.selection, workbookReferences: [
     ...saved.workbook.sheets.map(({ id: sheetId }) => ({ entry: 1, libraryId: saved.libraryId, sheetId, expectedVersion: referenceVersion })), ...checks] });
-  return { input, run, pagesByDocument };
+  const readPageFacts = (sha256: string): readonly I9FixturePage[] | undefined => pagesByDocument.get(sha256);
+  return { input, run, readPageFacts };
 }
 
 function i9Actions({ database, clock }: OpenI9, { library, saved }: ReturnType<typeof createRoster>,
-  { canonical }: ReturnType<typeof i9Execution>, { run, pagesByDocument }: Awaited<ReturnType<typeof startI9>>) {
+  { canonical }: ReturnType<typeof i9Execution>, { run, readPageFacts }: {
+    run: RunRecord; readPageFacts: (sha256: string) => readonly I9FixturePage[] | undefined;
+  }) {
   const changeDefaultReference = () => {
     const workbook = structuredClone(library.read(saved.libraryId).workbook);
     for (const row of workbook.sheets[0].rows.slice(1)) row.cells[1].value = "999999999";
@@ -206,21 +214,26 @@ function i9Actions({ database, clock }: OpenI9, { library, saved }: ReturnType<t
     const child = database.authority.runs.listChildren(run.envelope.runId).find(child => child.envelope.workflow === "ocr" && child.lifecycle.state === "parked-gate"); assert.ok(child);
     let review = database.authority.ocrReviews.latest(child.envelope.runId); assert.ok(review);
     const { records, seed } = review;
-    const pageFacts = pagesByDocument.get(seed.review.accounting.manifest.document.sha256); assert.ok(pageFacts);
+    const pageFacts = readPageFacts(seed.review.accounting.manifest.document.sha256); assert.ok(pageFacts);
+    const selectedRecordIds = [];
     for (const record of records) {
-      const [sourcePage] = ocrRecordSourcePages(seed.review.records, record); assert.ok(sourcePage);
-      const eid: string | undefined = pageFacts[sourcePage - 1]?.eid; assert.ok(eid);
+      const [sourcePage] = ocrRecordSourcePages(seed.review.records, record);
+      assert.ok(Number.isInteger(sourcePage) && sourcePage > 0);
+      const facts = pageFacts.at(sourcePage - 1); assert.ok(facts?.eid);
+      if (facts.unnamed === true) continue;
+      selectedRecordIds.push(record.recordId);
       const answers = record.fields.answers.map(answer => answer.path === "dateOfBirth" && answer.state === "read"
         ? { ...answer, raw: "02/03/2001", value: "2001-02-03" } : answer);
       const fields = { ...record.fields, answers, answersFingerprint: answersFingerprint(answers) };
       const command: z.input<typeof CommandRequestSchema> = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "ocr-review",
-        type: "correct-ocr-record", target: { runId: child.envelope.runId, expectedRevision: review.revision }, payload: { recordId: record.recordId, fields, assertedEid: eid } };
+        type: "correct-ocr-record", target: { runId: child.envelope.runId, expectedRevision: review.revision }, payload: { recordId: record.recordId, fields, assertedEid: facts.eid } };
       assert.equal(canonical.kernel.execute(command).state, "applied");
       const next = database.authority.ocrReviews.latest(child.envelope.runId); assert.ok(next); review = next;
     }
     const current = database.authority.runs.get(child.envelope.runId); assert.ok(current);
     const commandId = randomUUID(), snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: child.envelope.runId, revision: review.revision,
-      reviewDigest: ocrReviewDigest(review), selectedRecordIds: review.records.map(record => record.recordId), records: review.records, approvedBy: "local-operator", approvedAt: clock.now().toISOString() });
+      reviewDigest: ocrReviewDigest(review), selectedRecordIds, records: review.records.filter(record => selectedRecordIds.includes(record.recordId)),
+      approvedBy: "local-operator", approvedAt: clock.now().toISOString() });
     assert.equal(canonical.kernel.execute({ commandId, requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
       target: { runId: child.envelope.runId, gateId: "approve-records", expectedVersion: current.version }, payload: {
         result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: { snapshotId: commandId, sourceRunId: child.envelope.runId,

@@ -87,7 +87,10 @@ native run input. The confirmed Start rechecks the captured source before accept
 
 The I-9 PDF parent captures Action History with no keys until OCR review supplies the approved EIDs.
 Its run-bound read checks the captured revision against current spreadsheet content before resolving those keys. It retains the spreadsheet
-name and worksheet and row coordinates. Confirm lists every PDF and one
+name and worksheet and row coordinates. A searchable approved EID whose captured roster row is missing
+still starts the read-only person child. The parent keeps the missing-roster reason and does not
+publish.
+Confirm lists every PDF and one
 results workbook with one row per person after review.
 
 Onboarding maps the exact requested email key and five required fields: `email`, `fullName` (Legal

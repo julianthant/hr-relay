@@ -304,13 +304,14 @@ _No tasks registered._
 
 ### `workflow:i9-check-start`
 
-**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 5 (5 read · 0 prepare · 0 commit)
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 6 (6 read · 0 prepare · 0 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `workflow:i9-check-start/read-people` | Group approved I-9 sections by person | read | read | — (sessionless) | — | `request`, `selection` | `people` | ∞ | bound |
-| `workflow:i9-check-start/read-reference-conflicts` | Check for conflicting worksheet rows | read | read | — (sessionless) | — | `state`, `referenceDigest`, `reference`, `sources` | `needsChoice` | ∞ | bound |
-| `workflow:i9-check-start/read-requests` | Bind the selected roster rows | read | read | — (sessionless) | — | `request`, `people`, `reference`, `choice` | `people`, `children`, `reference`, `referenceSources` | ∞ | bound |
+| `workflow:i9-check-start/read-accounting` | Account for reviewed pages and person checks | read | read | — (sessionless) | — | `batchKey`, `prepared`, `outcomes` | `batchKey`, `state`, `personCount`, `verifiedCount`, `refusedCount`, `people`, `heldPages`, `rosterVersions` | ∞ | bound |
+| `workflow:i9-check-start/read-people` | Group approved I-9 sections by person | read | read | — (sessionless) | — | `request`, `selection` | `hasPeople`, `people`, `heldPages` | ∞ | bound |
+| `workflow:i9-check-start/read-reference-conflicts` | Check for conflicting worksheet rows | read | read | — (sessionless) | — | `reference` | `needsChoice` | ∞ | bound |
+| `workflow:i9-check-start/read-requests` | Bind the selected roster rows | read | read | — (sessionless) | — | `request`, `people`, `reference`, `choice` | `people`, `children`, `heldPages`, `reference`, `referenceSources` | ∞ | bound |
 | `workflow:i9-check-start/read-rows` | Collect one retention row per person | read | read | — (sessionless) | — | `batchKey`, `prepared`, `outcomes` | `batchKey`, `personCount`, `tracker`, `reference`, `referenceSources`, `people` | ∞ | bound |
 | `workflow:i9-check-start/read-publication` | Verify the results workbook and fill the tracker | read | read | — (sessionless) | — | `rows`, `workbook` | `batchKey`, `personCount`, `tracker`, `reference`, `referenceSources`, `people`, `workbook` | ∞ | bound |
 

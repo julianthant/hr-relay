@@ -6,5 +6,5 @@ import { I9_CHECK_BATCH_TASK_POLICY } from "../i9-check/batch.js";
 
 export const ReadI9CheckReferenceConflicts = defineTaskContract({
   ...I9_CHECK_BATCH_TASK_POLICY, id: taskId("workflow:i9-check-start/read-reference-conflicts"), title: "Check for conflicting worksheet rows",
-  input: ReadWorkbookReference.output, output: z.strictObject({ needsChoice: z.boolean() }), example: { needsChoice: false },
+  input: z.strictObject({ reference: ReadWorkbookReference.output.optional() }), output: z.strictObject({ needsChoice: z.boolean() }), example: { needsChoice: false },
 });

@@ -3,6 +3,7 @@ import { ReadWorkbookResult } from "../../../../models/processing/workbooks/read
 import { OmittedStepResultArmSchema } from "../../../../models/workflow/step-omission.js";
 import { ReadRetentionRow } from "../../../../models/workflows/i9-check/read-retention-row.js";
 import { I9CheckInput } from "../../../../models/workflows/i9-check/input.js";
+import { ReadI9CheckAccounting } from "../../../../models/workflows/i9-check-start/read-accounting.js";
 import { ReadI9CheckRows } from "../../../../models/workflows/i9-check-start/read-rows.js";
 import { ReadI9CheckPublication } from "../../../../models/workflows/i9-check-start/read-publication.js";
 import { I9CheckStartInput, i9CheckStartMatchKey } from "../../../../models/workflows/i9-check/start.js";
@@ -17,7 +18,7 @@ import { buildRosterReference } from "../roster-reference/step.js";
 
 export const RETENTION_STEP = Object.freeze({
   ...defineWorkflowStep({ key: "retention", label: "Check retention and collect results" }),
-  manual: stopWithoutRead("Stops before saving without the person checks.", ["check-people", "read-rows"]),
+  manual: stopWithoutRead("Stops before saving without the person checks.", ["check-people", "read-accounting", "read-rows"]),
   review: {
     starts: [{ nodeId: "check-people", each: "Each approved person" }],
     pages: [
@@ -25,12 +26,27 @@ export const RETENTION_STEP = Object.freeze({
         id: "results-workbook",
         title: "I-9 Check results",
         mode: "Read only",
-        nodeIds: ["read-rows"],
+        nodeIds: ["read-accounting", "read-rows"],
         lines: [
-          { id: "rows", kind: "check", text: "Account for each approved person’s settled retention result.", nodeIds: ["read-rows"] },
+          {
+            id: "accounting",
+            kind: "check",
+            text: "A failed UCPath lookup blocks the batch until you retry that person's check or stop the batch. "
+              + "Logs show whether each completed check was verified or refused, and list unresolved or incomplete source pages.",
+            nodeIds: ["read-accounting"],
+          },
+          {
+            id: "rows",
+            kind: "check",
+            text: "Collect retention results only when every check is verified and every reviewed I-9 page is resolved. A partial batch stops before saving.",
+            nodeIds: ["read-rows"],
+          },
           { id: "collect", kind: "read", text: "Collect one retention result for every approved person after the person checks finish.", nodeIds: ["read-rows"] },
         ],
         fields: [
+          { id: "check", label: "Person check", taskFields: [{ nodeId: "read-accounting", kind: "output", fieldPath: "people.state" }], example: "verified",
+            source: { origin: "Person check", detail: "Verified when the completed UCPath check confirms this exact approved person. "
+              + "Completed checks that cannot confirm the identity are refused.", chain: [] } },
           { id: "name", label: "Employee name", taskFields: [{ nodeId: "read-rows", kind: "output", fieldPath: "tracker.rows.employeeName" }], example: "Morrow, Bea",
             source: { origin: "Approved PDF records", detail: "The person whose I-9 sections you approved.",
               read: { stepKey: "documents", page: "I-9 PDFs and approved records", field: "Approved person" }, chain: [] } },
@@ -81,17 +97,20 @@ type Author = WorkflowAuthor<typeof I9CheckStartInput>;
 export function buildRetention(author: Author, reference: ReturnType<typeof buildRosterReference>) {
   const children = author.delegate({ id: "check-people", label: "Check each approved person in UCPath",
     target: { id: WorkflowIdSchema.parse("i9-check"), input: I9CheckInput, result: ReadRetentionRow.output },
-    edgeId: "i9-people", cardinality: "many", await: "terminal", join: "all-settled",
-    policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
+    edgeId: "i9-people", cardinality: "many", await: "terminal", join: "all",
+    policy: { onChildFailed: "block-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
   }, [reference.prepared], { bind: ({ outputs }) => outputs["read-requests"].children, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
-  const rows = author.task(entries.task("read-rows", ReadI9CheckRows, { replay: "checkpoint" }), [reference.prepared, children], ({ input, outputs }) => ({
+  const accounting = author.task(entries.task("read-accounting", ReadI9CheckAccounting, { replay: "checkpoint" }), [reference.prepared, children], ({ input, outputs }) => ({
+    batchKey: FingerprintSchema.parse(i9CheckStartMatchKey(input)), prepared: outputs["read-requests"], outcomes: [...outputs["check-people"]],
+  }));
+  const rows = author.task(entries.task("read-rows", ReadI9CheckRows, { replay: "checkpoint" }), [reference.prepared, children, accounting], ({ input, outputs }) => ({
     batchKey: FingerprintSchema.parse(i9CheckStartMatchKey(input)), prepared: outputs["read-requests"], outcomes: [...outputs["check-people"]],
   }));
   const workbook = author.task(publicationEntries.task("save-workbook", ReadWorkbookResult, { replay: "checkpoint", dryRun: "stop-before-publish" }), [rows], ({ outputs }) => ({
     name: "I-9 Check results", table: i9CheckWorkbookTable(outputs["read-rows"].tracker.rows),
   }));
   const published = author.task(publicationEntries.task("publish-results", ReadI9CheckPublication, { replay: "checkpoint" }), [rows, workbook], ({ outputs }) => ({ rows: outputs["read-rows"], workbook: outputs["save-workbook"] }));
-  return { published, steps: [[step, [children, rows]], [publication, [workbook, published]]] as const,
+  return { published, steps: [[step, [children, accounting, rows]], [publication, [workbook, published]]] as const,
     result: author.result(resultSchema, [rows, published], ({ outputs }): z.input<typeof resultSchema> => {
       const saved = outputs["publish-results"];
       if (saved !== undefined) return saved;
@@ -103,6 +122,7 @@ export function buildRetention(author: Author, reference: ReturnType<typeof buil
 export const i9CheckStartRetentionDefinition = defineStep({ group: step, build: buildRetention,
   nodePurposes: [
     { nodeId: "check-people", purpose: "Run the existing read-only I-9 person child once for each approved person." },
+    { nodeId: "read-accounting", purpose: "Retain reviewed source pages, captured worksheet versions, and verified or refused person checks." },
     { nodeId: "read-rows", purpose: "Require every exact person child before collecting one retention row per person." },
     { nodeId: "save-workbook", purpose: "Publish one run-owned results workbook through the existing workbook library." },
     { nodeId: "publish-results", purpose: "Require the workbook receipt and project the retained rows to the configured tracker." },

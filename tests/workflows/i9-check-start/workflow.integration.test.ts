@@ -4,7 +4,9 @@ import { randomUUID } from "node:crypto";
 import readXlsxFile from "read-excel-file/node";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createI9CheckStartWorld } from "../../support/helpers/backend/i9-check-start-world.js";
-import { I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
+import { I9CheckAccountingSchema, I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
+import type { RunRecord } from "../../../src/models/run/record.js";
+import { terminalEvidenceResult } from "../../../src/models/run/result-record.js";
 import { I9CheckRowSchema } from "../../../src/models/workflows/i9-check/check.js";
 import { I9CheckCanonicalInput } from "../../../src/models/workflows/i9-check/input.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
@@ -13,6 +15,7 @@ import { createOperatorProjection, createOperatorRunDetail } from "../../../src/
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
 import { buildRunDetail } from "../../../src/backend/runs/queries/run-detail.js";
 import { buildRunLogsWhole } from "../../../src/backend/runs/queries/run-logs.js";
+import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -23,6 +26,8 @@ import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identi
 import { OcrPageWorkflowInputSchema } from "../../../src/models/workflows/ocr-page/input.js";
 import { READ_AT } from "../../support/fixtures/ocr/source-pages.js";
 import { assertContinuedWorksheetReceipt, rerunAfterWorksheetChoice } from "../../support/helpers/backend/worksheet-choice-continuation.js";
+import { i9CheckModule } from "../../support/helpers/registered-workflows.js";
+import { deriveRunStatus } from "../../../src/rules/runs/run-status.js";
 
 describe.each([
   { multiSheet: "conflicting", rerun: false },
@@ -389,3 +394,204 @@ describe("I-9 Check Start omissions", () => {
     assertPublicationTimeline();
   });
 });
+
+describe("an I-9 batch held on a failed UCPath lookup", () => {
+  const world = createI9CheckStartWorld();
+  afterAll(world.cleanup);
+
+  it.each(["retry", "cancel"] as const)("supports %s after one of two approved person checks fails", async action => {
+    const searches: string[] = [];
+    let reviewing = true, failSearch = true;
+    const f = await world.fixture({ singlePdf: true, personMatch: "none", onNameSearch(name) {
+      if (reviewing) return;
+      searches.push(name);
+      if (failSearch && name !== searches[0]) throw new Error("Synthetic UCPath lookup failure");
+    } });
+    const signal = new AbortController().signal;
+    const { authority } = f.database, { runId, workflow, itemId } = f.run.envelope;
+    const trackerPath = authority.configSnapshots.get(f.run.envelope.configSnapshotId)?.config.paths.i9CheckTrackerPath;
+    assert.ok(trackerPath);
+    const readTracker = () => existsSync(trackerPath) ? readFileSync(trackerPath) : null;
+    const trackerBefore = readTracker();
+    const assertUnpublished = () => {
+      expect(authority.runCheckpoints.listByItem(workflow, itemId, runId)
+        .filter(row => ["read-accounting", "read-rows", "save-workbook", "publish-results"].includes(row.nodeId))).toEqual([]);
+      expect(authority.workbooks.list().filter(workbook => workbook.libraryId.startsWith("workflow:"))).toEqual([]);
+      expect(f.publishCalls).toEqual([]);
+      expect(f.projections).toEqual([]);
+      expect(readTracker()).toEqual(trackerBefore);
+    };
+    await f.canonical.execute(f.run, signal);
+    expect(authority.ocrReviews.latest(f.approveNext())?.records).toHaveLength(4);
+    reviewing = false;
+    const { run: held } = await f.canonical.execute(f.run, signal);
+    assert.ok(held);
+    expect(deriveRunStatus({ ...held, delegationWait: authority.dependencies.waitState(runId) })).toBe("blocked");
+    expect(authority.runResults.get(runId)).toBeUndefined();
+    assertUnpublished();
+
+    const people = () => authority.runs.listChildren(runId).filter(child => child.envelope.workflow === "i9-check");
+    expect(people()).toHaveLength(2);
+    const complete = people().find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done");
+    const failed = people().find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+    assert.ok(complete && failed?.lifecycle.state === "terminal" && failed.lifecycle.failureId);
+    expect(authority.failures.get(failed.lifecycle.failureId)).toMatchObject({ code: "PERSON_LOOKUP_UCPATH_SEARCH_FAILED", nodeId: "name-search" });
+    const personName = (child: RunRecord) => I9CheckCanonicalInput.parse(child.input.parsed.value).person.name;
+    const completedName = personName(complete), failedName = personName(failed);
+    expect(searches).toEqual([completedName, failedName]);
+    const descriptors = [f.root.descriptor, i9CheckModule.descriptor];
+    const retryAvailable = (child: RunRecord) => aggregateMemberRetryAvailable(authority, f.canonical.lifecycle,
+      child, id => descriptors.find(descriptor => descriptor.id === id));
+    expect(retryAvailable(failed)).toBe(true);
+    expect(retryAvailable(complete)).toBe(false);
+    const completedId = complete.envelope.runId;
+    const receiptService = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle, descriptors });
+    const receipt = receiptService.ensureReceipt(completedId);
+    const readEvidence = () => ({
+      result: authority.runResults.get(completedId),
+      checkpoints: authority.runCheckpoints.listByItem(complete.envelope.workflow, complete.envelope.itemId, completedId),
+      receipt: authority.evidenceReceipts.findByRun(completedId),
+    });
+    const evidence = readEvidence();
+    assert.ok(evidence.result && evidence.checkpoints.length > 0 && evidence.receipt);
+    const target = action === "retry" ? failed : held;
+    const command = { commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator",
+      family: "run", type: action, source: "run-detail", target: { runId: target.envelope.runId, expectedVersion: target.version } };
+    expect(f.canonical.kernel.execute(command).state).toBe("applied");
+
+    if (action === "cancel") {
+      const { run: stopped } = await f.canonical.execute(f.run, signal);
+      expect(stopped?.lifecycle).toMatchObject({ state: "terminal", outcome: "cancelled" });
+      const settlement = authority.runResults.get(runId);
+      assert.ok(settlement);
+      expect(terminalEvidenceResult(settlement)).toMatchObject({ kind: "lifecycle-evidence", outcome: "cancelled" });
+      expect(people()).toHaveLength(2);
+      expect(searches).toEqual([completedName, failedName]);
+      assertUnpublished();
+    } else {
+      expect(f.canonical.kernel.execute(command).state).toBe("already-applied");
+      const replacement = people().filter(child => child.envelope.retryOf === failed.envelope.runId);
+      expect(replacement).toHaveLength(1);
+      expect(personName(replacement[0])).toBe(failedName);
+      failSearch = false;
+      const step = await f.canonical.step(f.run, signal);
+      expect(step.run.envelope.runId).toBe(replacement[0].envelope.runId);
+      expect(step.outcome.state).toBe("done");
+      assertUnpublished();
+      const { run: settled } = await f.canonical.execute(f.run, signal);
+      expect(settled?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+      const retained = authority.runCheckpoints.listByItem(workflow, itemId, runId).find(row => row.nodeId === "read-accounting");
+      assert.ok(retained);
+      expect(retained.assertion).toBeUndefined();
+      expect(retained.contractFingerprint).toBe(f.root.descriptor.contractFingerprint);
+      const accounting = I9CheckAccountingSchema.parse(retained.output.value);
+      expect(accounting.people.map(person => [person.state, person.runId])).toEqual([
+        ["verified", completedId], ["verified", replacement[0].envelope.runId],
+      ]);
+      const output = I9CheckStartResultSchema.parse(authority.runResults.get(runId)?.result.value);
+      expect(output.tracker.rows.map(row => row.ucpathEmplId)).toEqual(["10000001", "10000002"]);
+      expect(authority.workbooks.list().filter(workbook => workbook.libraryId.startsWith("workflow:"))
+        .map(workbook => workbook.libraryId)).toEqual([output.workbook.libraryId]);
+      const sheets = await readXlsxFile(readFileSync(trackerPath));
+      expect(sheets.find(sheet => sheet.sheet === "I-9 Check")?.data).toHaveLength(3);
+      expect(f.publishCalls).toHaveLength(1);
+      expect(f.projections).toHaveLength(1);
+      expect(searches).toEqual([completedName, failedName, failedName]);
+    }
+    expect(authority.runs.get(completedId)).toEqual(complete);
+    expect(authority.runs.get(failed.envelope.runId)).toEqual(failed);
+    expect(readEvidence()).toEqual(evidence);
+    expect(receiptService.ensureReceipt(completedId)).toEqual(receipt);
+  });
+});
+
+describe("a partial I-9 batch", () => {
+  const world = createI9CheckStartWorld();
+  afterAll(world.cleanup);
+
+  it.each([
+    { state: "unresolved-identity", missingRosterRow: true, section2Only: false, verifiedCount: 2 },
+    { state: "incomplete-section", missingRosterRow: false, section2Only: true, verifiedCount: 0 },
+  ])("retains $state pages on the failed run without publishing", async ({ state, missingRosterRow, section2Only, verifiedCount }) => {
+    const extraKinds = ["blank", "unrelated", "oath"] as const;
+    const f = await world.fixture({ singlePdf: true, missingRosterRow, section2Only,
+      extraPages: missingRosterRow ? [...extraKinds.map(kind => ({ kind, eid: "10000001" })),
+        { kind: "i9-section1", eid: "10000001", unnamed: true }] : [] });
+    const { authority } = f.database, runId = f.run.envelope.runId, signal = new AbortController().signal;
+    await f.canonical.execute(f.run, signal);
+    const documentRunId = f.approveNext();
+    const { run, outcomes } = await f.canonical.execute(f.run, signal);
+    expect(run?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+    const failures = outcomes.flatMap(outcome => {
+      if (outcome.state !== "failed") return [];
+      const failure = authority.failures.get(outcome.failureId);
+      return [{ parent: failure?.runId === runId, nodeId: failure?.nodeId, taskId: failure?.taskId, code: failure?.code }];
+    });
+    expect(failures).toContainEqual(expect.objectContaining({ parent: true, nodeId: "read-rows", code: "I9_CHECK_PARTIAL_BATCH" }));
+    const checkpoint = authority.runCheckpoints.listByItem(f.root.descriptor.id, f.run.envelope.itemId)
+      .find(row => row.runId === runId && row.nodeId === "read-accounting");
+    assert.ok(checkpoint && checkpoint.assertion === undefined && checkpoint.contractFingerprint === f.root.descriptor.contractFingerprint,
+      "Expected the parent accounting task checkpoint for the registered workflow graph");
+    const accounting = I9CheckAccountingSchema.parse(checkpoint.output.value);
+    expect(accounting).toMatchObject({ state: "partial", personCount: verifiedCount, verifiedCount, refusedCount: 0 });
+    const unresolved = accounting.heldPages.filter(page => page.state !== "ignored" && page.source.sourcePage !== 8);
+    expect(unresolved).toHaveLength(2);
+    expect(unresolved.map(page => page.state)).toEqual([state, state]);
+    const ignored = accounting.heldPages.filter(page => page.state === "ignored");
+    expect(ignored.map(({ source }) => [source.sourcePage, source.pageKind, source.disposition, source.section, source.recordId])).toEqual(
+      missingRosterRow ? [[5, "blank", "blank", null, null], [6, "unrelated", "unrelated", null, null], [7, "oath", "wrong-form", null, null]] : []);
+    const unnamed = accounting.heldPages.find(({ source }) => source.sourcePage === 8);
+    if (missingRosterRow) {
+      const extractionId: unknown = expect.any(String);
+      expect(unnamed).toMatchObject({ state: "unresolved-identity", source: {
+        pageKind: "i9-section1", section: "i9-section1", disposition: "record", child: { state: "done", extractionId },
+      } });
+    }
+    const sources = [...accounting.people.filter(person => !missingRosterRow || person.eid !== "10000002")
+      .flatMap(person => person.sources), ...accounting.heldPages.map(page => page.source)]
+      .toSorted((a, b) => a.sourcePage - b.sourcePage);
+    const pageRuns = authority.runs.listChildren(documentRunId).filter(child => child.envelope.workflow === "ocr-page");
+    expect(sources.map(source => source.sourcePage)).toEqual(f.input.documents[0].reading.kind === "manual"
+      ? f.input.documents[0].reading.assertions.map(assertion => assertion.sourcePage) : []);
+    expect(sources.map(source => source.child?.runId).toSorted()).toEqual(pageRuns.map(child => child.envelope.runId).toSorted());
+    for (const source of sources) expect(source).toMatchObject({
+      ocrRunId: documentRunId, documentId: f.input.documents[0].document.id, documentSha256: f.input.documents[0].document.sha256,
+      readingId: f.input.documents[0].readingId, child: { state: "done" },
+    });
+    if (section2Only) expect(accounting.heldPages.map(({ source }) => [source.sourcePage, source.section]))
+      .toEqual([[1, "i9-section2"], [2, "i9-section2"]]);
+    expect(accounting.rosterVersions).toEqual(section2Only ? [] : [{ libraryId: f.referenceId, sheetId: "history", version: f.referenceVersion }]);
+    const people = authority.runs.listChildren(runId).filter(child => child.envelope.workflow === "i9-check");
+    expect(people).toHaveLength(verifiedCount);
+    expect(people.every(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done")).toBe(true);
+    if (missingRosterRow) assertMissingRosterLookups(f, accounting);
+    expect(f.publishCalls).toEqual([]);
+    expect(f.projections).toEqual([]);
+    expect(authority.writeIntents.listByRun(runId)).toEqual([]);
+    const evidence = authority.runResults.get(runId);
+    assert.ok(evidence);
+    expect(terminalEvidenceResult(evidence)).toMatchObject({ kind: "failed-evidence" });
+  });
+});
+
+function assertMissingRosterLookups(f: Awaited<ReturnType<ReturnType<typeof createI9CheckStartWorld>["fixture"]>>,
+  accounting: ReturnType<typeof I9CheckAccountingSchema.parse>) {
+  const { authority } = f.database;
+  const people = authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "i9-check");
+  const unresolved = accounting.heldPages.filter(page => page.state !== "ignored" && page.source.sourcePage !== 8);
+  const [sibling, missing] = accounting.people;
+  assert.ok(sibling?.state === "verified" && missing?.state === "verified");
+  expect([sibling.eid, missing.eid]).toEqual(["10000001", "10000002"]);
+  expect(sibling.sources.map(source => [source.sourcePage, source.section])).toEqual([[1, "i9-section1"], [2, "i9-section2"]]);
+  expect(missing.sources.map(source => [source.sourcePage, source.section])).toEqual([[3, "i9-section1"], [4, "i9-section2"]]);
+  expect(unresolved).toEqual(missing.sources.map(source => ({ state: "unresolved-identity", reason: "missing-roster-row", source })));
+  expect(missing.result.row).toMatchObject({ action: "", notes: "No roster separation date; review manually." });
+  expect(people.map(child => I9CheckCanonicalInput.parse(child.input.parsed.value).roster.rows.map(row => row.eid))).toEqual([["10000001"], []]);
+  for (const [index, child] of people.entries()) {
+    const person = accounting.people[index];
+    assert.ok(person?.state === "verified");
+    expect(person.runId).toBe(child.envelope.runId);
+    expect(person.result).toMatchObject({ identity: { status: "found", eid: person.eid }, row: { ucpathEmplId: person.eid, foundInUcpath: "Yes" } });
+    expect(authority.runResults.get(child.envelope.runId)?.result.value).toEqual(person.result);
+  }
+}

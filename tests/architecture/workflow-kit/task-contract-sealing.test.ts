@@ -204,6 +204,7 @@ describe("task contract sealing architecture", () => {
       "src/models/workflows/emergency-contact-member/read-approved-contact.ts",
       "src/models/workflows/emergency-contact-member/read-contact-plan.ts",
       "src/models/workflows/emergency-contact/read-result.ts",
+      "src/models/workflows/i9-check-start/read-accounting.ts",
       "src/models/workflows/i9-check-start/read-people.ts",
       "src/models/workflows/i9-check-start/read-publication.ts",
       "src/models/workflows/i9-check-start/read-reference-conflicts.ts",

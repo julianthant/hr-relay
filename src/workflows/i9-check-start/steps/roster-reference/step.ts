@@ -49,11 +49,12 @@ const referenceResult = z.union([ReadI9CheckRequests.output, i9CheckStoppedResul
 const entries = defineStepEntries(step);
 type Author = WorkflowAuthor<typeof I9CheckStartInput>;
 export function buildRosterReference(author: Author, documents: ReturnType<typeof buildDocuments>) {
-  const reference = author.task(entries.task("read-reference", ReadWorkbookReference, { replay: "checkpoint" }), [documents.people], ({ outputs }) => ({
+  const when = { kind: "is-true", of: { from: "node", nodeId: "read-people", path: "hasPeople" } } as const;
+  const reference = author.task(entries.task("read-reference", ReadWorkbookReference, { replay: "checkpoint", when }), [documents.people], ({ outputs }) => ({
     typeId: I9_CHECK_REFERENCE.typeId, keys: outputs["read-people"].people.map(person => person.eid),
   }));
-  const conflicts = author.task(entries.task("read-reference-conflicts", ReadI9CheckReferenceConflicts, { replay: "checkpoint" }), [reference],
-    ({ outputs }) => outputs["read-reference"]);
+  const conflicts = author.task(entries.task("read-reference-conflicts", ReadI9CheckReferenceConflicts, { replay: "checkpoint" }), [documents.people, reference],
+    ({ outputs }) => ({ reference: outputs["read-reference"] }));
   const choice = author.gate({ ...entries.operatorGate(WORKSHEET_ROW_CHOICE_GATE, { label: "Choose roster rows", result: WorksheetRowChoiceSchema }),
     when: { kind: "is-true", of: { from: "node", nodeId: "read-reference-conflicts", path: "needsChoice" } } }, [reference, conflicts]);
   const prepared = author.task(entries.task("read-requests", ReadI9CheckRequests, { replay: "checkpoint" }), [documents.people, reference, choice], ({ input, outputs }) => ({

@@ -202,5 +202,17 @@
     "title": "red-on-base workflow proof > runs the red-on-base proof only on fast task pushes on Ubuntu",
     "line": "expect(expression(condition, {}, taskPush, kind)).toBe(false);",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
+  },
+  {
+    "path": "tests/rules/i9-check/batch.test.ts",
+    "title": "accounts for every person child and refuses failed, foreign, reordered or mismatched employee outcomes",
+    "line": "expect(notFound.personCount).toBe(2);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3504#issuecomment-7904104331"
+  },
+  {
+    "path": "tests/rules/i9-check/batch.test.ts",
+    "title": "accounts for every person child and refuses failed, foreign, reordered or mismatched employee outcomes",
+    "line": "expect(notFound.tracker.rows[0]).toMatchObject({ foundInUcpath: \"Not found in UCPath\", action: \"Shred\" });",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3504#issuecomment-7904104331"
   }
 ]

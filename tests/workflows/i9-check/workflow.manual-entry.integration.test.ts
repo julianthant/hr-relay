@@ -251,7 +251,7 @@ it("uses the typed hire date in the seven-day check while keeping the tracker's 
   const f = await runCase({ useMatch: false, entries: [{ step: "person-lookup", facts: { ...CANDIDATE, hireDate: "06/30/2020" } }] });
   assert.deepEqual(f.output?.identity, { status: "not-found", candidateCount: 1 });
   assert.equal(f.output?.row.hireDate, "2020-06-15");
-  assert.equal(f.output?.row.action, "Shred");
+  assert.equal(f.output?.row.action, "");
 });
 
 it("projects every appointment in order without deduplication, trimming or date parsing", async () => {

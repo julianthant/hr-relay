@@ -11,6 +11,7 @@ import type { RunDetailQueryDeps, RunDetailDataOriginView } from "./run-detail-t
 
 import type { RunLogScanEntry } from "./run-logs.js";
 import { logIdOf } from "./run-log-snapshots.js";
+import { i9AccountingLogFields, isI9AccountingObservation } from "./i9-accounting-log.js";
 
 type RunAtRestNote = Extract<RunLogScanEntry, { kind: "note" }>["note"];
 const UI_LABELS = new Map(buildUiTaskLinks().map(entry => [entry.id, entry]));
@@ -153,14 +154,15 @@ function noteRow(entry: Extract<RunLogScanEntry, { kind: "note" }>, sequence: nu
 }
 
 export function logRowOf(entry: RunLogScanEntry, sequence: number,
-  { authority, operatorOnly = false, unreadLabels = [] }: { authority?: RunRecord; operatorOnly?: boolean; unreadLabels?: readonly string[] } = {}): unknown {
+  { authority, canonical, operatorOnly = false, unreadLabels = [] }: {
+    authority?: RunRecord; canonical?: RunDetailQueryDeps["canonical"]; operatorOnly?: boolean; unreadLabels?: readonly string[];
+  } = {}): unknown {
   const logId = logIdOf(entry);
   const native = nativeIdentity(entry);
   if (entry.kind === "note") return noteRow(entry, sequence, native, logId);
   const { operatorFields: _operatorFields, presentationUnavailable: _presentationUnavailable, ...producer } = entry.producer;
   if (entry.kind === "observed") {
-    const fields = operatorOnly ? observedFieldsForLogs(entry).map(field => authority?.envelope.dryRun && containsDryRunSample(field.value)
-      ? { ...field, label: `dry-run sample: ${field.label}` } : field) : undefined;
+    const fields = operatorOnly ? operatorLogFields(entry, authority, canonical) : undefined;
     return {
       kind: "observed",
       native,
@@ -187,6 +189,14 @@ export function logRowOf(entry: RunLogScanEntry, sequence: number,
     spanPath: entry.event.spanPath,
     producer,
   };
+}
+
+function operatorLogFields(entry: Extract<RunLogScanEntry, { kind: "observed" }>, authority: RunRecord | undefined,
+  canonical: RunDetailQueryDeps["canonical"]) {
+  const fields = authority !== undefined && isI9AccountingObservation(entry)
+    ? i9AccountingLogFields(canonical, authority, entry.event) : observedFieldsForLogs(entry);
+  return fields.map(field => authority?.envelope.dryRun && containsDryRunSample(field.value)
+    ? { ...field, label: `dry-run sample: ${field.label}` } : field);
 }
 
 export function unreadReadFields(deps: RunDetailQueryDeps, authority: RunRecord, entries: readonly RunLogScanEntry[]) {

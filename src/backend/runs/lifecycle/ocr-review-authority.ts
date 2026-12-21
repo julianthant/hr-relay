@@ -258,15 +258,20 @@ function readApprovedOcrSnapshot(repositories: AuthorityRepositories, reader: Pi
   if (review === undefined || review.revision.revision !== reference.revision) throw new OcrReviewRefusedError();
   const snapshot = readOcrSnapshotsAuthority(repositories, review).find(snapshot => snapshot.snapshotId === reference.snapshotId);
   if (snapshot === undefined || snapshot.reviewDigest !== review.digest || ocrSnapshotDigest(snapshot) !== reference.digest) throw new OcrReviewRefusedError();
-  return { snapshot, run: review.run, seed: review.revision.seed };
+  return { snapshot, run: review.run, revision: review.revision };
 }
 
 export function requireCurrentOcrSnapshot(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">, candidate: unknown,
   resolveDescriptor: (workflowId: string) => AnyWorkflowDescriptor | undefined) {
-  const { snapshot, run, seed } = readApprovedOcrSnapshot(repositories, reader, candidate);
+  return requireCurrentOcrApproval(repositories, reader, candidate, resolveDescriptor).snapshot;
+}
+
+export function requireCurrentOcrApproval(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">, candidate: unknown,
+  resolveDescriptor: (workflowId: string) => AnyWorkflowDescriptor | undefined) {
+  const { snapshot, run, revision } = readApprovedOcrSnapshot(repositories, reader, candidate);
   if (resolveDescriptor(run.envelope.workflow)?.contractFingerprint !== run.envelope.contractFingerprint) throw new OcrReviewRefusedError();
-  assertOcrSelectionCurrent(seed, snapshot.records);
-  return snapshot;
+  assertOcrSelectionCurrent(revision.seed, snapshot.records);
+  return { snapshot, run, revision };
 }
 
 export function authenticateOcrSnapshotApproval(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">, gate: OperatorGateResultRecord,

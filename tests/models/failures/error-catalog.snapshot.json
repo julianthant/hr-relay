@@ -208,6 +208,7 @@
   {"code":"EXPLORER_TASK_BINDING_UNAVAILABLE","text":"This workflow is unavailable because one of its tasks is not registered.","parameterKeys":[]},
   {"code":"FILING_NOT_CURRENT","text":"UCPath could not confirm the termination filing is current.","parameterKeys":[]},
   {"code":"I9_CHECK_DATA_INVALID","text":"I-9 check details are missing or inconsistent.","parameterKeys":[]},
+  {"code":"I9_CHECK_PARTIAL_BATCH","text":"I-9 Check is incomplete. Open Logs to review held pages and person checks before starting another run.","parameterKeys":[]},
   {"code":"I9_LOOKUP_AMBIGUOUS","text":"I-9 search did not find exactly one employee with this name.","parameterKeys":[]},
   {"code":"I9_LOOKUP_FAILED","text":"The I-9 record could not be read. Review the page before retrying.","parameterKeys":[]},
   {"code":"I9_SIGN_IN_FAILED","text":"I-9 sign-in failed.","parameterKeys":[]},

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { referenceCheckLines } from "../../support/helpers/backend/reference-check-lines.js";
@@ -7,8 +8,12 @@ import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import { z } from "zod";
 import { parseRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
-import { I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
+import { I9CheckAccountingSchema, I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
 import { I9IdentitySchema } from "../../../src/models/workflows/i9-check/check.js";
+import { ReadRetentionRow } from "../../../src/models/workflows/i9-check/read-retention-row.js";
+import { ReadI9CheckRequests } from "../../../src/models/workflows/i9-check-start/read-requests.js";
+import { i9CheckStartMatchKey } from "../../../src/models/workflows/i9-check/start.js";
+import { terminalEvidenceResult } from "../../../src/models/run/result-record.js";
 import { createI9CheckStartWorld } from "../../support/helpers/backend/i9-check-start-world.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { readRunDetail } from "../../../src/backend/runs/queries/run-detail.js";
@@ -197,14 +202,54 @@ describe("I-9 Check reference spreadsheet check", () => {
 
   it("reports a person UCPath Match does not find as not found instead of invalid check data", async () => {
     const f = await fixture({ nameSearch: "none", personMatch: "none", checks: [ROSTER] });
+    const { authority } = f.database, runId = f.run.envelope.runId;
+    const config = authority.configSnapshots.get(f.run.envelope.configSnapshotId);
+    assert.ok(config);
+    const trackerPath = config.config.paths.i9CheckTrackerPath;
+    const trackerBefore = existsSync(trackerPath) ? readFileSync(trackerPath) : null;
     const settled = await f.runToEnd();
-    assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done", JSON.stringify(settled?.lifecycle));
+    assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "failed", JSON.stringify(settled?.lifecycle));
+    const result = authority.runResults.get(runId);
+    assert.ok(result);
+    const terminal = terminalEvidenceResult(result);
+    assert.ok(terminal?.kind === "failed-evidence");
+    const failure = authority.failures.get(terminal.authorization.failureId);
+    assert.equal(failure?.runId, runId);
+    assert.equal(failure?.nodeId, "read-rows");
+    assert.equal(failure?.code, "I9_CHECK_PARTIAL_BATCH");
     assert.equal(f.people().length, 2);
-    for (const child of f.people()) {
+    const children = f.people().map(child => {
       assert.ok(child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done", JSON.stringify(child.lifecycle));
-      const { identity } = ChildResultSchema.parse(f.database.authority.runResults.get(child.envelope.runId)?.result.value);
+      const { identity, row } = ReadRetentionRow.output.parse(authority.runResults.get(child.envelope.runId)?.result.value);
       assert.deepEqual(identity, { status: "not-found", candidateCount: 0 });
-    }
+      assert.equal(row.foundInUcpath, "Not found in UCPath");
+      assert.equal(row.action, "");
+      assert.equal(row.notes, "No UCPath match; review manually.");
+      assert.equal(row.ucpathEmplId, "");
+      return { runId: child.envelope.runId, recordId: row.recordId };
+    });
+    const checkpoints = authority.runCheckpoints.listByItem(f.root.descriptor.id, f.run.envelope.itemId)
+      .filter(row => row.runId === runId);
+    const requests = checkpoints.find(row => row.nodeId === "read-requests");
+    const retained = checkpoints.find(row => row.nodeId === "read-accounting");
+    assert.ok(requests && retained && retained.assertion === undefined && retained.contractFingerprint === f.root.descriptor.contractFingerprint);
+    const prepared = ReadI9CheckRequests.output.parse(requests.output.value);
+    assert.deepEqual(prepared.people.map(person => person.eid), ["10000001", "10000002"]);
+    assert.deepEqual(I9CheckAccountingSchema.parse(retained.output.value), {
+      batchKey: i9CheckStartMatchKey(f.input), state: "partial", personCount: 2, verifiedCount: 0, refusedCount: 2,
+      heldPages: [], rosterVersions: [{ libraryId: f.referenceId, sheetId: "history", version: f.referenceVersion }],
+      people: prepared.people.map(person => {
+        const child = children.find(child => child.recordId === person.recordId);
+        assert.ok(child);
+        return { state: "refused", eid: person.eid, sources: person.sources, outcome: "not-found", runId: child.runId };
+      }),
+    });
+    assert.equal(checkpoints.some(row => ["read-rows", "save-workbook", "publish-results"].includes(row.nodeId)), false);
+    assert.equal(f.savedResults(), 0);
+    assert.deepEqual(f.publishCalls, []);
+    assert.deepEqual(f.projections, []);
+    assert.deepEqual(authority.writeIntents.listByRun(runId), []);
+    assert.deepEqual(existsSync(trackerPath) ? readFileSync(trackerPath) : null, trackerBefore);
   });
 
   it("continues a dry run with missing rows", async () => {

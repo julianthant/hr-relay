@@ -81,7 +81,7 @@ export function i9RetentionRow(args: z.output<typeof ReadRetentionRow.input>): z
   if (identity.status === "ambiguous") {
     row.notes = identity.reason === "missing-hire-date" ? "I-9 hire date missing; review manually."
       : "Multiple UCPath candidates match; review manually.";
-  } else if (identity.status === "not-found") row.action = "Shred";
+  } else if (identity.status === "not-found") row.notes = "No UCPath match; review manually.";
   else if (roster.separationDate === null) row.notes = "No roster separation date; review manually.";
   else {
     const separation = new Date(`${roster.separationDate}T00:00:00.000Z`);

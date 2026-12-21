@@ -5,7 +5,6 @@ import { contactInputLeaves, contactPlannedOutputLeaves, contactSetLeaves, conta
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
-
 function ocrManifestHeadLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrArtifactLeaves(scope, `${prefix}document.`), ...open(scope, `${prefix}pageCount`),
     ...ocrPrivateLeaves(scope, `${prefix}fingerprint`)];
@@ -118,12 +117,14 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
     ...approvedOcrReferenceLeaves(scope, "approval."), ...ocrPrivateLeaves(scope, "members"),
   ]),
   ...["emergency-contact", "emergency-contact-members"].flatMap(id => open(workflowResult(id), "state", "reason")),
-  ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-people"), "people"),
+  ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-people"), "people", "heldPages"), ...open(taskOutput("workflow:i9-check-start/read-people"), "hasPeople"),
   ...open(taskOutput("workflow:i9-check-start/read-reference-conflicts"), "needsChoice"),
+  ...open(taskOutput("workflow:i9-check-start/read-accounting"), "state", "personCount", "verifiedCount", "refusedCount"),
+  ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-accounting"), "batchKey", "people", "heldPages", "rosterVersions"),
   ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
     ...open(gateResult(id, "worksheet-row-choice"), "decision"), ...ocrPrivateLeaves(gateResult(id, "worksheet-row-choice"), "referenceDigest", "rows"),
   ]),
-  ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-requests"), "people", "children"),
+  ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-requests"), "people", "children", "heldPages"),
   ...i9ReferenceLeaves(taskOutput("workflow:i9-check-start/read-requests")),
   ...[taskOutput("workflow:i9-check-start/read-rows"), taskOutput("workflow:i9-check-start/read-publication"),
     workflowResult("i9-check-start"), workflowResult("i9-check-start-retention")].flatMap(scope => [
@@ -137,8 +138,8 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
   ...["i9-check-start", "i9-check-start-documents", "i9-check-start-roster-reference", "i9-check-start-retention"].flatMap(id => [
     ...open(workflowInput(id), "asOf"), ...ocrPrivateLeaves(workflowInput(id), "documents", "reviewerName"),
   ]),
-  ...ocrPrivateLeaves(workflowResult("i9-check-start-documents"), "people"),
-  ...ocrPrivateLeaves(workflowResult("i9-check-start-roster-reference"), "people", "children"),
+  ...ocrPrivateLeaves(workflowResult("i9-check-start-documents"), "people", "heldPages"), ...open(workflowResult("i9-check-start-documents"), "hasPeople"),
+  ...ocrPrivateLeaves(workflowResult("i9-check-start-roster-reference"), "people", "children", "heldPages"),
   ...i9ReferenceLeaves(workflowResult("i9-check-start-roster-reference")),
   ...open(taskOutput("ocr/read-approved-records"), "state", "code"),
   ...ocrPrivateLeaves(taskOutput("ocr/read-approved-records"), "sources"),
@@ -170,7 +171,6 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
     ...open(gateResult(id, "document-row-choice"), "state", "decision"), ...population(gateResult(id, "document-row-choice"), "people"),
     { scope: gateResult(id, "document-row-choice"), path: "referenceDigest", classification: "sensitive-hr", transform: "drop" },
     { scope: gateResult(id, "document-row-choice"), path: "sourceDigests", classification: "sensitive-hr", transform: "drop" },
-
   ]),
   ...open(taskOutput("extraction/extract-pdf-pages"), "pageCount"),
   ...ocrPrivateLeaves(taskOutput("extraction/extract-pdf-pages"), "pages"),

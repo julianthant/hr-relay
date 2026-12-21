@@ -80,6 +80,8 @@ it("explains PDF record approval before any person check and previews publicatio
   ]);
   assert.ok(step(spec, "roster-reference").checks.some(line => /captured/u.test(line.text)));
   assert.deepEqual(blocks(spec, "roster-reference", "card")[0]?.rows.map(row => row.label), ["Reference spreadsheet", "Employee ID", "PPS ID", "Separation date"]);
+  assert.ok(step(spec, "retention").checks.some(line => /verified or refused/u.test(line.text)));
+  assert.ok(step(spec, "retention").checks.some(line => /partial batch stops before saving/u.test(line.text)));
   const refused = walk(spec, {}, { "document-review": "refused" });
   assert.equal(refused.stop?.then, "Stops before the roster or person checks; resolve the PDF review in Logs.");
   assert.deepEqual(refused.steps.map(entry => entry.id), ["documents"]);
@@ -113,7 +115,7 @@ it("follows the person's identifier result through the conditional hire-date sea
   assert.deepEqual(blocks(spec, "person-lookup", "click").map(click => click.target), ["Search"]);
   const retention = blocks(spec, "roster-match", "decision");
   assert.deepEqual(retention.map(decision => [decision.id, decision.initial]), [["retention-identity", "found"],
-    ["retention-action", { by: "retention-identity", values: { "not-found": "Shred", ambiguous: "" }, otherwise: "Keep" }]]);
+    ["retention-action", { by: "retention-identity", values: { "not-found": "", ambiguous: "" }, otherwise: "Keep" }]]);
   for (const value of ["found", "not-found", "ambiguous"]) {
     const selected = walk(spec, {}, { "retention-identity": value });
     assert.equal(selected.values["retention-identity"], value);
@@ -164,9 +166,9 @@ it("only offers a reference review when a resolved field differs", async () => {
   assert.equal(mismatch.stop?.value, "cancelled");
 });
 
-it("defaults the retention recommendation to Shred for nobody found and manual review for an ambiguous identity", async () => {
+it("defaults the retention recommendation to manual review for nobody found or ambiguous identity", async () => {
   const spec = await review("i9-check");
-  for (const [identity, action, label] of [["found", "Keep", "Keep"], ["not-found", "Shred", "Shred"], ["ambiguous", "", "Manual review"]] as const) {
+  for (const [identity, action, label] of [["found", "Keep", "Keep"], ["not-found", "", "Manual review"], ["ambiguous", "", "Manual review"]] as const) {
     const selected = walk(spec, {}, { "retention-identity": identity });
     assert.equal(selected.values["retention-action"], action);
     const card = blocks(spec, "roster-match", "card")[0]; assert.ok(card);
