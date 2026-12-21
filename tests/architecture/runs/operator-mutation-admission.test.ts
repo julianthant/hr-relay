@@ -104,7 +104,6 @@ describe("operator mutation admission", () => {
     for (const path of [
       "/api/v1/worker-commands/:commandId",
       "/api/v1/run-commands/:commandId/resume-result",
-      "/api/v1/run-commands/:commandId/start-result",
     ]) {
       assert.deepEqual(commandRouteRegistrations(registrations, "get", path), [
         { method: "get", path, firstGuard: undefined },
@@ -119,12 +118,12 @@ describe("operator mutation admission", () => {
 
     const wildcard = fixtureRegistrations(`
       app.use("/api/v1/run-commands/*", operatorOpaqueIngressGuard);
-      app.get("/api/v1/run-commands/:commandId/start-result", handler);
+      app.get("/api/v1/run-commands/:commandId/resume-result", handler);
     `);
     assert.deepEqual(wildcard.violations, []);
-    assert.deepEqual(commandRouteRegistrations(wildcard.registrations, "get", "/api/v1/run-commands/:commandId/start-result"), [
+    assert.deepEqual(commandRouteRegistrations(wildcard.registrations, "get", "/api/v1/run-commands/:commandId/resume-result"), [
       { method: "use", path: "/api/v1/run-commands/*", firstGuard: "operatorOpaqueIngressGuard" },
-      { method: "get", path: "/api/v1/run-commands/:commandId/start-result", firstGuard: undefined },
+      { method: "get", path: "/api/v1/run-commands/:commandId/resume-result", firstGuard: undefined },
     ]);
   });
 

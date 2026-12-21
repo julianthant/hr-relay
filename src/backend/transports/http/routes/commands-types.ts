@@ -3,7 +3,6 @@ import type { BulkCommandAcceptanceAuthority, IdentityGateAnswerResolution } fro
 import type { CommandRequest, CommandResult, GateArmAnswerRequest, IdentityGateAnswerRequest } from "../../../../rules/commands/commands.js";
 import type { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
 import type { createResumeCommandResultQuery } from "../../../runs/queries/resume-command-result.js";
-import type { createStartCommandResultQuery } from "../../../runs/queries/start-command-result.js";
 import type { IntakeService } from "../../../runs/commands/intake-service.js";
 
 export interface CommandsRouteDeps {
@@ -18,6 +17,5 @@ export interface CommandsRouteDeps {
   readonly resolveGateArmAnswer: (answer: GateArmAnswerRequest, journaled: CommandRequest | undefined) => IdentityGateAnswerResolution;
   readonly workerCommandResult?: ReturnType<typeof createWorkerCommandResultQuery>;
   readonly resumeCommandResult?: ReturnType<typeof createResumeCommandResultQuery>;
-  readonly startCommandResult?: ReturnType<typeof createStartCommandResultQuery>;
   readonly refuseSampleCommand?: (command: unknown) => CommandResult | undefined;
 }

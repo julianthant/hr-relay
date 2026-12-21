@@ -4,7 +4,7 @@ import { admitsCanonicalCommandScope, type readCommandScopeSources } from "./con
 import { compactSource, importsName, isProofExpression, nearestSourceNode, sourceNodes } from "./control-command-source-nodes.js";
 
 export const RECEIPT_QUERIES: readonly string[] = ["src/backend/runs/queries/intake-command-result.ts", "src/backend/runs/queries/resume-command-result.ts",
-  "src/backend/runs/queries/start-command-result.ts", "src/backend/runs/queries/worker-command-result.ts"];
+  "src/backend/runs/queries/worker-command-result.ts"];
 function withoutIntakeCommandReceiptRead(content: string): string {
   const source = ts.createSourceFile("candidate.ts", content, ts.ScriptTarget.Latest, true);
   const auditUses: ts.PropertyAccessExpression[] = [];

@@ -6,7 +6,6 @@ import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-clo
 import { CHATGPT_OCR_MODEL, createChatGptOcrPageTest } from "../../../processing/providers/chatgpt-ocr-adapter.js";
 import { createWorkerCommandResultQuery } from "../../../runs/queries/worker-command-result.js";
 import { createResumeCommandResultQuery } from "../../../runs/queries/resume-command-result.js";
-import { createStartCommandResultQuery } from "../../../runs/queries/start-command-result.js";
 import { createIntakeCommandResultQuery } from "../../../runs/queries/intake-command-result.js";
 import { createPreflightReportService } from "../../../runtime/preflight/report-service.js";
 import { startDashboardHttpServer, type DashboardHttpServer } from "../../../transports/http/http-server.js";
@@ -56,7 +55,6 @@ function commandResultQueries({ database, descriptors }: Http) {
     intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
     resumeCommandResult: createResumeCommandResultQuery(database),
-    startCommandResult: createStartCommandResultQuery(database),
   };
 }
 

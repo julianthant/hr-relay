@@ -5,17 +5,14 @@ import { UUID_4 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { launchRefusal } from "../../../src/backend/runs/start/launch-modes.js";
 import { readableWorkflowDescriptor } from "../../../src/backend/app/registries/workflow-descriptors.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
-import { createStartCommandResultQuery } from "../../../src/backend/runs/queries/start-command-result.js";
 import { authenticateOnboardingRosterExecution } from "../../../src/backend/runs/workbooks.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { RunWorkbookReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
-import { startCommandFingerprint } from "../../../src/models/dashboard/start-command-result.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_FIELDS } from "../../../src/models/workflows/onboarding/roster.js";
-import { StartCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { StartCommandRequestSchema, type CommandResult } from "../../../src/rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.js";
@@ -78,38 +75,20 @@ async function fixture(workflow: AnyWorkflowDescriptor = descriptor) {
   return { ...h, library, repository, id: saved.libraryId, selection, submission, request, plan, start };
 }
 
-function readReceipt(database: Awaited<ReturnType<typeof fixture>>["database"], command: ReturnType<typeof StartCommandRequestSchema.parse>) {
-  const lookup = { commandId: command.commandId, actorId: LOCAL_OPERATOR_ACTOR_ID,
-    commandFingerprint: startCommandFingerprint(command), dryRun: false };
-  return createStartCommandResultQuery(database)(lookup);
+function assertStoredStart(database: Awaited<ReturnType<typeof fixture>>["database"],
+  command: ReturnType<typeof StartCommandRequestSchema.parse>, result: CommandResult) {
+  const authority = database.authority;
+  assert.deepEqual(authority.commands.get(command.commandId), command);
+  assert.deepEqual(authority.commandAudits.findByCommand(command.commandId)?.result, result);
+  assert.equal(authority.startPlans.get(command.target.startPlanId)?.consumedBy?.commandId, command.commandId);
 }
 
-function assertSuccessorAuditRequired(database: Awaited<ReturnType<typeof fixture>>["database"],
-  command: ReturnType<typeof StartCommandRequestSchema.parse>, successor: { commandId: string; runId: string }) {
-  const { authority } = database;
-  const audit = authority.commandAudits.findByCommand(successor.commandId);
+function assertSuccessorAudit(database: Awaited<ReturnType<typeof fixture>>["database"], successor: { commandId: string; runId: string }) {
+  const audit = database.authority.commandAudits.findByCommand(successor.commandId);
   assert.ok(audit);
-  const isSuccessor = ({ target }: typeof audit.versionChanges[number]) => target.family === "run" && target.runId === successor.runId;
-  assert.deepEqual(audit.versionChanges.filter(isSuccessor), [
+  assert.deepEqual(audit.versionChanges.filter(({ target }) => target.family === "run" && target.runId === successor.runId), [
     { target: { family: "run", runId: successor.runId }, before: 0, after: 1 },
   ]);
-  const missingRevision = audit.versionChanges.filter(change => !isSuccessor(change));
-  const wrongAfter = PositiveIntSchema.parse(2);
-  const wrongRevision = audit.versionChanges.map(change => isSuccessor(change)
-    ? { target: change.target, before: change.before, after: wrongAfter } : change);
-  const position = database.changes.capturedChangeKey();
-  try {
-    for (const replacement of [{ ...audit, versionChanges: missingRevision }, { ...audit, versionChanges: wrongRevision }, undefined]) {
-      Object.defineProperty(database, "authority", { value: { ...authority,
-        commandAudits: { ...authority.commandAudits, findByCommand: id =>
-          id === successor.commandId ? replacement : authority.commandAudits.findByCommand(id) },
-      } satisfies typeof authority });
-      assert.deepEqual(readReceipt(database, command), { state: "unavailable" });
-      assert.deepEqual(database.changes.capturedChangeKey(), position);
-    }
-  } finally {
-    Object.defineProperty(database, "authority", { value: authority });
-  }
 }
 
 describe("selected saved Onboarding row start authority", () => {
@@ -122,13 +101,12 @@ describe("selected saved Onboarding row start authority", () => {
     const command = StartCommandRequestSchema.parse(world.startCommand(record));
     const result = f.kernel.execute(command);
     assert.ok(result.state === "applied");
-    const read = createStartCommandResultQuery(f.database);
-    const lookup = { commandId: command.commandId, actorId: LOCAL_OPERATOR_ACTOR_ID,
-      commandFingerprint: startCommandFingerprint(command), dryRun: false };
+    const id = singleAppliedRunId(result);
     const position = f.database.changes.capturedChangeKey();
-    assert.deepEqual(read(lookup), { state: "recorded", commandFingerprint: lookup.commandFingerprint,
-      dryRun: false, result: { state: "applied", commandId: command.commandId, affectedTargets: result.affectedTargets } });
-    assert.deepEqual(read({ ...lookup, dryRun: true }), { state: "unavailable" });
+    assertStoredStart(f.database, command, result);
+    const run = f.database.authority.runs.get(id);
+    assert.equal(run?.lifecycle.state, "queued");
+    assert.equal(run.envelope.dryRun, false);
     assert.deepEqual(f.database.changes.capturedChangeKey(), position);
   });
 
@@ -152,10 +130,10 @@ describe("selected saved Onboarding row start authority", () => {
     assert.equal(successor.envelope.retryOf, id);
     assert.equal(f.database.authority.lifecycleJournal.findRunOrigin(retryId)?.operation, "retry");
     const position = f.database.changes.capturedChangeKey();
-    assert.deepEqual(readReceipt(f.database, command),
-      { state: "recorded", commandFingerprint: startCommandFingerprint(command), dryRun: false, result });
+    assertStoredStart(f.database, command, result);
+    assert.deepEqual(f.database.authority.runs.listBySession(root.sessionId).map(run => run.envelope.runId).sort(), [id, retryId].sort());
     assert.deepEqual(f.database.changes.capturedChangeKey(), position);
-    assertSuccessorAuditRequired(f.database, command, { commandId: retry.commandId, runId: retryId });
+    assertSuccessorAudit(f.database, { commandId: retry.commandId, runId: retryId });
   });
 
   it("reconciles a Start after genuine supersession and requires the replacement Start's exact transition", async () => {
@@ -172,22 +150,15 @@ describe("selected saved Onboarding row start authority", () => {
     const prior = authority.runs.get(originalId);
     assert.ok(prior?.lifecycle.state === "terminal" && prior.lifecycle.outcome === "superseded");
     const position = f.database.changes.capturedChangeKey();
-    assert.deepEqual(readReceipt(f.database, original),
-      { state: "recorded", commandFingerprint: startCommandFingerprint(original), dryRun: false, result: firstResult });
-    assert.deepEqual(readReceipt(f.database, replacement),
-      { state: "recorded", commandFingerprint: startCommandFingerprint(replacement), dryRun: false, result });
+    assertStoredStart(f.database, original, firstResult);
+    assertStoredStart(f.database, replacement, result);
     const supersession = lifecycleCommandId("operator-supersede", { commandId: replacement.commandId, runId: originalId });
     assert.ok(authority.lifecycleJournal.findAuditByCommand(supersession));
-    Object.defineProperty(f.database, "authority", { value: { ...authority,
-      lifecycleJournal: { ...authority.lifecycleJournal,
-        findAuditByCommand: id => id === supersession ? undefined : authority.lifecycleJournal.findAuditByCommand(id) },
-    } satisfies typeof authority });
-    try {
-      assert.deepEqual(readReceipt(f.database, replacement), { state: "unavailable" });
-      assert.deepEqual(f.database.changes.capturedChangeKey(), position);
-    } finally {
-      Object.defineProperty(f.database, "authority", { value: authority });
-    }
+    const replacementId = affected.find(id => id !== originalId);
+    assert.ok(replacementId);
+    assert.equal(authority.runs.get(replacementId)?.lifecycle.state, "queued");
+    assert.equal(authority.runs.listByWorkflow(original.target.workflowId).length, 2);
+    assert.deepEqual(f.database.changes.capturedChangeKey(), position);
   });
 
   it("blocks registered new-hire Start and Rerun before planning and admits explicit preview and live rehire", async () => {
@@ -404,10 +375,10 @@ it("reconciles the original Start after a historically supported Recover journal
     assert.equal(recovered.sessionId, root.sessionId);
     assert.equal(h.database.authority.lifecycleJournal.findRunOrigin(recoveredId)?.operation, "recover");
     const position = h.database.changes.capturedChangeKey();
-    assert.deepEqual(readReceipt(h.database, command),
-      { state: "recorded", commandFingerprint: startCommandFingerprint(command), dryRun: false, result });
+    assertStoredStart(h.database, command, result);
+    assert.deepEqual(h.database.authority.runs.listBySession(root.sessionId).map(run => run.envelope.runId).sort(), [id, recoveredId].sort());
     assert.deepEqual(h.database.changes.capturedChangeKey(), position);
-    assertSuccessorAuditRequired(h.database, command, { commandId: recovery.commandId, runId: recoveredId });
+    assertSuccessorAudit(h.database, { commandId: recovery.commandId, runId: recoveredId });
   } finally {
     await h.dispose();
   }

@@ -1,11 +1,9 @@
 import { afterAll, afterEach, describe, it } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
-import { createStartCommandResultQuery } from "../../../../src/backend/runs/queries/start-command-result.js";
 import { CreateRunRequestSchema } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { startCommandFingerprint } from "../../../../src/models/dashboard/start-command-result.js";
 import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
@@ -103,10 +101,11 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
       assert.equal(origin?.operation, "create");
       assert.partialDeepStrictEqual(origin?.request, { sourceBound: { warnings: [{ businessKeyDigest: "withheld-protected-input" }] } });
       const position = h.database.changes.capturedChangeKey();
-      const commandFingerprint = startCommandFingerprint(command);
-      const receipt = createStartCommandResultQuery(h.database)({ commandId: command.commandId, actorId: LOCAL_OPERATOR_ACTOR_ID,
-        commandFingerprint, dryRun: true });
-      assert.deepEqual(receipt, { state: "recorded", commandFingerprint, dryRun: true, result: acceptedResult });
+      assert.deepEqual(h.database.authority.commandAudits.findByCommand(command.commandId)?.result, acceptedResult);
+      assert.equal(h.database.authority.startPlans.get(accepted.startPlanId)?.consumedBy?.commandId, command.commandId);
+      const storedPreview = h.fresh(preview);
+      assert.equal(storedPreview.envelope.dryRun, true);
+      assert.ok(storedPreview.lifecycle.state === "terminal" && storedPreview.lifecycle.outcome === "done");
       assert.deepEqual(h.database.changes.capturedChangeKey(), position);
       const livePlan = h.planner.plan({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345", documentNumber }],
         dryRun: false, selectedStepKeys, warningAcknowledgment: wire.rerun.warningDigest,
