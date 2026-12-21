@@ -1,41 +1,69 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IntakeSessionWire } from "../../models/intake/wire.js";
 import type { DashboardClient } from "../client/index.js";
-import { intakeFailureMessage, useIntakeCommands, type IntakeRequest, type CommandProblem } from "../surfaces/intake/intake-command-model.js";
+import { intakeFailureMessage, useIntakeCommands, type IntakeRequest } from "../surfaces/intake/intake-command-model.js";
 import { observeResource } from "./async-resource.js";
 
 export type IntakeResource =
   | { readonly state: "loading" }
   | { readonly state: "loaded"; readonly session: IntakeSessionWire; readonly stale: boolean }
   | { readonly state: "failed"; readonly message: string; readonly cause: unknown; readonly retained?: IntakeSessionWire };
-interface IntakeOwner { readonly client: DashboardClient; readonly sessionId: string; readonly commandView: object }
+interface IntakeOwner { readonly client: DashboardClient; readonly sessionId: string; readonly commandView: object; readonly generation: number }
+
+type IntakeSnapshot = { owner?: IntakeOwner; resource: IntakeResource };
+
+function displayedSession(resource: IntakeResource): IntakeSessionWire | undefined {
+  if (resource.state === "failed") return resource.retained;
+  return resource.state === "loaded" ? resource.session : undefined;
+}
+
+function refreshing(snapshot: IntakeSnapshot, owner: IntakeOwner): IntakeResource {
+  if (snapshot.owner?.client !== owner.client || snapshot.owner.sessionId !== owner.sessionId) return { state: "loading" };
+  const session = displayedSession(snapshot.resource);
+  return session === undefined ? { state: "loading" } : { state: "loaded", session, stale: true };
+}
 
 export function useIntakeWiringAdapter(client: DashboardClient, sessionId: string, onApplied: (command: IntakeRequest) => void) {
-  const [snapshot, setSnapshot] = useState<{ owner?: IntakeOwner; resource: IntakeResource }>({ resource: { state: "loading" } });
-  const adopt = useCallback((session: IntakeSessionWire, command: IntakeRequest) => {
-    setSnapshot(current => ({ ...current, resource: { state: "loaded", session, stale: false } }));
-    onApplied(command);
+  const [snapshot, setSnapshot] = useState<IntakeSnapshot>({ resource: { state: "loading" } });
+  const [generation, setGeneration] = useState(0);
+  const stopRead = useRef<(() => void) | undefined>(undefined);
+  const adopt = useCallback((session: IntakeSessionWire, command?: IntakeRequest) => {
+    stopRead.current?.();
+    setSnapshot(current => {
+      const displayed = displayedSession(current.resource);
+      const next = displayed !== undefined && displayed.expectedVersion > session.expectedVersion ? displayed : session;
+      return { ...current, resource: { state: "loaded", session: next, stale: false } };
+    });
+    if (command !== undefined) onApplied(command);
   }, [onApplied]);
-  const commands = useIntakeCommands(client, sessionId, adopt);
-  const owner = useMemo(() => ({ client, sessionId, commandView: commands.commandView }), [client, sessionId, commands.commandView]);
-  const resource: IntakeResource = snapshot.owner === owner ? snapshot.resource
-    : snapshot.owner?.client === client && snapshot.owner.sessionId === sessionId && snapshot.resource.state === "loaded"
-      ? { ...snapshot.resource, stale: true } : { state: "loading" };
+  const refresh = useCallback(() => {
+    stopRead.current?.();
+    setGeneration(value => value + 1);
+  }, []);
+  const commands = useIntakeCommands(client, sessionId, adopt, refresh);
+  const { setProblem } = commands;
+  const reload = useCallback(() => {
+    setProblem(problem => problem?.kind === "conflict" ? null : problem);
+    refresh();
+  }, [refresh, setProblem]);
+  const owner = useMemo(() => ({ client, sessionId, commandView: commands.commandView, generation }), [client, sessionId, commands.commandView, generation]);
+  const resource = snapshot.owner === owner ? snapshot.resource : refreshing(snapshot, owner);
 
   useEffect(() => {
-    setSnapshot(current => ({ owner, resource: current.owner?.client === client && current.owner.sessionId === sessionId && current.resource.state === "loaded"
-      ? { ...current.resource, stale: true } : { state: "loading" } }));
-    return observeResource(() => client.intakeSession(sessionId),
+    setSnapshot(current => ({ owner, resource: refreshing(current, owner) }));
+    const stop = observeResource(() => client.intakeSession(sessionId),
       session => setSnapshot({ owner, resource: { state: "loaded", session, stale: false } }),
       cause => setSnapshot(current => ({ owner, resource: { state: "failed", message: intakeFailureMessage(), cause,
         ...(current.resource.state === "loaded" ? { retained: current.resource.session } : {}) } })));
+    stopRead.current = stop;
+    return stop;
   }, [client, sessionId, owner]);
 
+  const busy = commands.busy || commands.problem?.kind === "conflict" || resource.state !== "loaded" || resource.stale;
   const dispatch = commands.issue;
   const issue: typeof commands.issue = (session, command, pendingKey) => {
-    if (resource.state === "loaded" && !resource.stale && resource.session === session) dispatch(session, command, pendingKey);
+    if (!busy && resource.session === session) dispatch(session, command, pendingKey);
   };
-  const problem: CommandProblem | null = commands.problem ?? (resource.state === "loaded" && resource.stale
-    ? { kind: "transport", message: intakeFailureMessage() } : null);
-  return { ...commands, issue, resource, problem, busy: commands.busy || resource.state !== "loaded" || resource.stale };
+  const reloading = resource.state === "loaded" && resource.stale;
+  return { ...commands, issue, resource, session: displayedSession(resource), reload, reloading, busy };
 }

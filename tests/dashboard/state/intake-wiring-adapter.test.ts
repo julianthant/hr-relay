@@ -11,6 +11,7 @@ import { FIXTURE_INTAKE_MAPPING, FIXTURE_INTAKE_VALIDATED } from "../../support/
 import { createIntakeAuthority } from "../../support/fixtures/dashboard/fixture-intake-authority.js";
 import { intakeReadinessBlockers, rejectionReviewEligibility } from "../../../src/dashboard/surfaces/intake/intake-review-model.js";
 import type { IntakeSessionWire } from "../../../src/models/intake/wire.js";
+import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import type { IntakeCommand } from "../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import { INTAKE_FIXTURE_WORKFLOW_ID } from "../../support/fixtures/intake-workflow-fixture.js";
 
@@ -83,6 +84,42 @@ it("retains stale data during refresh, blocks writes and exposes failed refresh 
   assert.equal(model.resource.state, "failed");
   if (model.resource.state !== "failed") throw new Error("refresh did not fail");
   assert.equal(model.resource.retained, before); assert.equal(model.busy, true);
+});
+
+it("blocks dispatch after a conflict until a current session read succeeds", async () => {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  const latest = { ...before, expectedVersion: before.expectedVersion + 2 };
+  const posts: ReturnType<typeof IntakeCommandRequestSchema.parse>[] = [];
+  let reads = 0;
+  const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (_url, init) => {
+    if (init?.method === "POST") {
+      assert.ok(typeof init.body === "string");
+      const request = IntakeCommandRequestSchema.parse(JSON.parse(init.body));
+      posts.push(request);
+      return json({ state: "conflict", commandId: request.commandId, currentVersion: latest.expectedVersion, message: "Synthetic conflict." });
+    }
+    reads++;
+    if (reads === 2) throw new Error("Synthetic read failure");
+    return json(reads === 1 ? before : latest);
+  } });
+  await mount(client, before.intakeSessionId);
+  await issue({ type: "validate-intake" });
+  assert.equal(model.problem?.kind, "conflict");
+  assert.equal(model.busy, true);
+  const correction = { type: "correct-intake-row", payload: { sourceRow: 2, field: "emplId", correctedValue: "10456712" } } as const;
+  await issue(correction);
+  assert.equal(posts.length, 1);
+  await act(async () => model.reload());
+  assert.equal(model.resource.state, "failed");
+  assert.equal(model.busy, true);
+  await act(async () => model.issue(before, correction, "fix"));
+  assert.equal(posts.length, 1);
+  await act(async () => model.reload());
+  assert.equal(model.busy, false);
+  assert.equal(session().expectedVersion, latest.expectedVersion);
+  await issue(correction);
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].target.expectedVersion, latest.expectedVersion);
 });
 
 it("uses real intake mapping validation, keeps excluded rows and admits only the exact reviewed enqueue", async () => {

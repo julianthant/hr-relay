@@ -618,6 +618,11 @@ admission, HTTP listeners, notification producers or account providers. The same
 retains stopped exclusive custody through source inspection, verified backup, migration and current
 readback. A person-specific upgrade refusal holds that profile while boot continues for other people. Unproved native closure or unavailable machine maintenance custody can stop startup.
 
+`GET /api/v1/environment` and `GET /api/v1/profile/state` require a loopback Host on the
+registered backend or frontend port and accept only an absent or matching Origin. This also
+applies to seeded dashboards. The environment read returns runtime classification without
+opening a workspace or issuing session credentials.
+
 Successful password sign-in or authenticated onboarding completion returns two headers. The dashboard sends
 `x-relay-session` on protected requests to its exact origin. It stores `x-relay-resume` in that
 origin's local storage and presents it to the profile state and resume endpoints. The proof is

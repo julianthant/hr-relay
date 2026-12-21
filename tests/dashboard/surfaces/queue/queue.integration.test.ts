@@ -529,6 +529,15 @@ describe("queue and run panel loading and status", () => {
     assert.match(html, /<header/);
     assert.match(html, /aria-label="Selected run logs"/);
     assert.match(html, /px-4 pb-6 pt-5/);
+
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const panel = doc.querySelector('section[aria-label="Selected run logs"]');
+    const feed = panel?.querySelector('[aria-label="Loading logs"]')?.parentElement;
+    assert.ok(panel?.matches(".flex.flex-col.min-h-0.min-w-0.overflow-hidden"), "the panel constrains its content");
+    assert.ok(feed, "the padded feed exists");
+    assert.ok(feed.matches(".min-w-0.flex-1.overflow-hidden.px-4.pb-6.pt-5"), "the padded feed can shrink and clips overflow");
+    assert.ok(feed.parentElement?.matches(".min-h-0.flex-1.overflow-hidden"), "the feed slot shrinks and clips vertically");
+    assert.ok(feed.parentElement?.parentElement === panel, "the feed slot is a direct flex child of the panel");
   });
 
   it("says Starting, not Queued, for a queued run that reports a live line", () => {

@@ -1,0 +1,86 @@
+import type { Page } from "@playwright/test";
+import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
+import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+
+async function mount(page: Page, story: string): Promise<void> {
+  await page.goto("/");
+  await page.evaluate(id => {
+    const mount: unknown = Reflect.get(window, "mount");
+    if (typeof mount !== "function") throw new Error("the gallery page exposes no mount function");
+    Reflect.apply(mount, window, [{ story: id }]);
+  }, story);
+}
+
+const name = "Onboarding list.xlsx";
+const VIEWPORTS = [...DESKTOP_VIEWPORTS, { width: 1440, height: 900 }] as const;
+
+async function openSampleWorkbookByKeyboard({ page }: { page: Page }) {
+  await mount(page, "spreadsheets/catalog/sample");
+  const search = page.getByRole("searchbox", { name: "Search spreadsheets" });
+  await search.fill("Onboarding");
+  const row = page.getByRole("listitem", { name, exact: true });
+  await expect(page.getByRole("button", { name: "Import", exact: true })).toHaveCount(0);
+  await row.press("Enter");
+  await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row).toBeFocused();
+  await expect(search).toHaveValue("Onboarding");
+  await row.press("Enter");
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets" }).press("Enter");
+  await expect(row).toBeFocused();
+}
+
+async function explainFailedSyncByKeyboard({ page }: { page: Page }) {
+  await mount(page, "spreadsheets/catalog/sample");
+  const row = page.getByRole("listitem", { name: "Hiring tracker.xlsx", exact: true });
+  const status = row.getByRole("status", { name: "Sync failed", exact: true });
+  await row.focus();
+  await page.keyboard.press("Tab");
+  await expect(status).toBeFocused();
+  await expect(status).toHaveCSS("outline-style", "solid");
+  await expect(status).toHaveAccessibleDescription(/Sync did not finish\. Start Sync again\./u);
+  await page.keyboard.press("Shift+Tab");
+  await expect(row).toBeFocused();
+}
+
+async function openInstalledWorkbookByKeyboard({ page }: { page: Page }) {
+  await mount(page, "spreadsheets/catalog/loaded");
+  await expect(page.getByRole("button", { name: "Import", exact: true })).toBeVisible();
+  const row = page.getByRole("listitem", { name, exact: true });
+  await row.press("Enter");
+  await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: `Pin ${name}`, exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await expect(row).toBeFocused();
+}
+
+async function recoverFailedWorkbookOpenByKeyboard({ page }: { page: Page }) {
+  await mount(page, "spreadsheets/detail/open-failed");
+  const row = page.getByRole("listitem", { name, exact: true });
+  await row.press("Enter");
+  const failure = page.getByRole("alert");
+  await expect(failure).toContainText("This spreadsheet couldn't be opened.");
+  const retry = failure.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toBeFocused();
+  await retry.press("Enter");
+  await expect(retry).toBeFocused();
+  await page.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await expect(row).toBeFocused();
+}
+
+for (const viewport of VIEWPORTS) {
+  test.describe(`${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport });
+
+    test("opens a sample workbook by keyboard and returns to the filtered row", openSampleWorkbookByKeyboard);
+    test("names the failed sync status and exposes its explanation by keyboard", explainFailedSyncByKeyboard);
+    test("opens an installed workbook by keyboard and keeps library edits available", openInstalledWorkbookByKeyboard);
+    test("announces a failed workbook open and keeps keyboard recovery available after Retry", recoverFailedWorkbookOpenByKeyboard);
+  });
+}

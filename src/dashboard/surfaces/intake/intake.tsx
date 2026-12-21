@@ -6,9 +6,7 @@ import { useCallback, useState } from "react";
 import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
 import {
   Button,
-  FailureNotice,
   IconButton,
-  Notice,
   PanelBody,
   PanelHeader,
   Tab,
@@ -20,22 +18,14 @@ import {
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
-import type { CommandProblem } from "./intake-command-model.js";
 import { intakeTab, type IntakeTab } from "./intake-model.js";
 import { intakeLaunchChoice, rejectionReviewEligibility } from "./intake-review-model.js";
 import { ManifestStageView } from "./manifest.js";
 import { MappingGrid } from "./mapping.js";
-import { OutcomeBand } from "./outcome.js";
+import { IntakeCommandStatus, OutcomeBand } from "./outcome.js";
 import { PriorImportComparison, RerunStageView } from "./rerun.js";
 import { SourceBand } from "./source.js";
 import { ValidationReview } from "./validation.js";
-
-function ProblemNotice({ problem }: { problem: CommandProblem }) {
-  if (problem.kind === "rejected") return <FailureNotice sentence={problem.message} />;
-  if (problem.kind === "confirmation-required") return <Notice tone="warning" title="Confirmation required" description={problem.message} />;
-  if (problem.kind === "conflict") return <Notice tone="warning" title="Session changed" description={problem.message} />;
-  return <FailureNotice sentence={problem.message} />;
-}
 
 type Wiring = ReturnType<typeof useIntakeWiringAdapter>;
 type Session = Extract<Wiring["resource"], { state: "loaded" }>["session"];
@@ -51,7 +41,7 @@ function MappingPanel({ session, wiring }: Readonly<{ session: Session; wiring: 
       const headerFingerprint = session.headerFingerprint;
       if (headerFingerprint === null) {
         setProblem({
-          kind: "transport",
+          kind: "not-sent",
           message: "this file has no settled layout to confirm a binding against",
         });
         return;
@@ -144,20 +134,29 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
 }
 
 function SessionBody(props: StageProps) {
-  const { resource, busy, issue, problem, recovery, pending } = props.wiring;
-  if (resource.state === "loading") return <IntakeSkeleton />;
-  if (resource.state === "failed") return <FailureNotice sentence="Session not readable; reload and try again." />;
-  const session = resource.session;
+  const { resource, session, busy, issue, problem, recovery, pending, reloading, reload } = props.wiring;
+  if (resource.state === "loading" && recovery === null && session === undefined && problem === null) {
+    return <IntakeSkeleton />;
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
-      <SourceBand
-        session={session}
-        busy={busy}
-        onInspect={(selection) => issue(session, { type: "inspect-intake", payload: selection }, "inspect")}
+      {session !== undefined && (
+        <SourceBand
+          session={session}
+          busy={busy}
+          onInspect={(selection) => issue(session, { type: "inspect-intake", payload: selection }, "inspect")}
+        />
+      )}
+      <IntakeCommandStatus
+        problem={problem}
+        pending={pending}
+        reloading={reloading || resource.state === "loading"}
+        readFailed={resource.state === "failed"}
+        checkPending={recovery?.waiting === true}
+        onCheck={recovery?.retry}
+        onReload={reload}
       />
-      {problem !== null && <ProblemNotice problem={problem} />}
-      {recovery !== null && <Button variant="secondary" disabled={pending !== null} onClick={recovery.retry}>Retry the last step</Button>}
-      <StageTabs session={session} {...props} />
+      {session !== undefined && <StageTabs session={session} {...props} />}
     </div>
   );
 }
@@ -188,14 +187,13 @@ function IntakeSessionWorkspace({
     if (command.type === "enqueue-intake-manifest") setTab("manifest");
   }, []);
   const wiring = useIntakeWiringAdapter(client, sessionId, applied);
-  const { resource, issue, pending, busy } = wiring;
+  const { resource, session, issue, pending, busy } = wiring;
   const [confirmedReview, setConfirmedReview] = useState<string | undefined>(undefined);
   const [tab, setTab] = useState<IntakeTab | undefined>(undefined);
   const [dryRun, setDryRun] = useState(false);
-  const choice = intakeLaunchChoice(resource.state === "loaded" ? launchModes(resource.session.workflow) : undefined, dryRun, readOnlyReason);
-  const rejectionReview = resource.state === "loaded"
-    ? rejectionReviewEligibility(resource.session, reviewedRejectionKey)
-    : undefined;
+  const choice = intakeLaunchChoice(session === undefined ? undefined : launchModes(session.workflow), dryRun, readOnlyReason);
+  const rejectionReview = session === undefined ? undefined : rejectionReviewEligibility(session, reviewedRejectionKey);
+  const confirmKey = session?.reviewBinding === undefined ? undefined : `${session.reviewBinding}:${String(dryRun)}:${JSON.stringify(choice.modes)}`;
   const review = { reviewed: rejectionReview?.kind === "required" && rejectionReview.reviewed, setKey: setReviewedRejectionKey };
 
   return (
@@ -204,7 +202,7 @@ function IntakeSessionWorkspace({
         title="Spreadsheet intake"
         headingLevel={2}
         meta={`mapping onto ${workflowLabel}`}
-        subtitle="A sheet becomes N runs only after a header row, an operator-built column mapping, and a per-cell accept-or-reject on every row."
+        subtitle="Choose the header row, match columns to fields, then fix or exclude rejected rows. Only rows that pass become runs."
         actions={
           <span className="flex items-center gap-[var(--ds-space-tight)]">
             <IconButton size="sm" label="Close" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />
@@ -215,21 +213,21 @@ function IntakeSessionWorkspace({
         <SessionBody wiring={wiring} tab={tab} setTab={setTab} review={review} onEnqueued={onEnqueued} />
       </PanelBody>
       {resource.state === "loading" && <IntakeOutcomeSkeleton />}
-      {resource.state === "loaded" && (
+      {session !== undefined && rejectionReview !== undefined && (
         <OutcomeBand
-          session={resource.session}
+          session={session}
           busy={busy}
           dryRun={{ ...choice, onChange: setDryRun }}
           confirmation={{
-            confirmed: resource.session.reviewBinding !== undefined && confirmedReview === `${resource.session.reviewBinding}:${String(dryRun)}:${JSON.stringify(choice.modes)}`,
-            onConfirm: next => setConfirmedReview(next && resource.session.reviewBinding !== undefined ? `${resource.session.reviewBinding}:${String(dryRun)}:${JSON.stringify(choice.modes)}` : undefined),
+            confirmed: confirmKey !== undefined && confirmedReview === confirmKey,
+            onConfirm: next => setConfirmedReview(next ? confirmKey : undefined),
           }}
           pending={pending}
-          rejectionReview={rejectionReviewEligibility(resource.session, reviewedRejectionKey)}
-          onValidate={() => issue(resource.session, { type: "validate-intake" }, "validate")}
+          rejectionReview={rejectionReview}
+          onValidate={() => issue(session, { type: "validate-intake" }, "validate")}
           onRun={() => {
-            if (!choice.blocked) issue(resource.session, { type: "enqueue-intake-manifest",
-              payload: { dryRun, ...(resource.session.reviewBinding === undefined ? {} : { reviewBinding: resource.session.reviewBinding }) } }, "run");
+            if (!choice.blocked) issue(session, { type: "enqueue-intake-manifest",
+              payload: { dryRun, ...(session.reviewBinding === undefined ? {} : { reviewBinding: session.reviewBinding }) } }, "run");
           }}
         />
       )}
