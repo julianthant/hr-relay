@@ -168,16 +168,21 @@ async function replaySettledSigner(result: I9SignerOutput, legacy = false) {
   return { run, failures: h.database.authority.failures };
 }
 
-it.each([
-  { name: "unsigned", result: predecessorUnsigned },
-  { name: "signed", result: I9ReadSection2Signer.example },
-])("refuses parent recovery with a settled pre-upgrade $name child and a saved lookup checkpoint", async ({ result }) => {
+async function assertPredecessorSignerReplayRefused(result: I9SignerOutput) {
   const { run, failures } = await replaySettledSigner(result, true);
   assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" && run.lifecycle.failureId);
   const failure = failures.get(run.lifecycle.failureId);
   assert.ok(failure);
   assert.equal(failure.code, "RUN_CONTINUATION_REFUSED");
   assert.match(failure.summary, /onboarding-i9-lookup-signer-revision-changed/u);
+}
+
+it("refuses parent recovery with a settled pre-upgrade unsigned child and a saved lookup checkpoint", () => {
+  return assertPredecessorSignerReplayRefused(predecessorUnsigned);
+});
+
+it("refuses parent recovery with a settled pre-upgrade signed child and a saved lookup checkpoint", () => {
+  return assertPredecessorSignerReplayRefused(I9ReadSection2Signer.example);
 });
 
 it.each([

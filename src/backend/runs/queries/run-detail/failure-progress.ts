@@ -12,7 +12,7 @@ import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
-import { onboardingI9LookupClassification } from "../../../../workflows/onboarding/index.js";
+import { onboardingI9LookupClassification } from "../../../../models/workflows/onboarding/read-i9-lookup.js";
 import { I9ReadSection2Signer } from "../../../../models/systems/i9/read-section2-signer.js";
 import { isAuthorityInspectionIntegrityFailure } from "../../../storage/sqlite/authority-errors.js";
 import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
