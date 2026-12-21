@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type SetStateAction } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type RefObject, type SetStateAction } from 'react';
 import { useDashboardCommandBinding } from '../../../state/client-context-model.js';
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibrarySyncStatus } from '../../../../models/dashboard/workbook-library.js';
 import { ERROR_CATALOG } from '../../../../models/failures/error-catalog.js';
@@ -79,6 +79,16 @@ export const fieldsOf = (ids: readonly WorkbookCompatibility['workflows'][number
 
 type DiscardOffer = Extract<ReconcileSaveResult, { state: 'discard-available' }>;
 
+function clearMappingReload(
+  reloadRequest: RefObject<object | undefined>,
+  pending: RefObject<object | undefined>,
+  setOffer: (offer: undefined) => void,
+) {
+  reloadRequest.current = undefined;
+  pending.current = undefined;
+  setOffer(undefined);
+}
+
 export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, { added, failed }: SheetToasts) {
   const selection = useMemo(() => ({ adapter, openId }), [adapter, openId]);
   const selected = useRef(selection);
@@ -125,5 +135,5 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
       });
     },
   };
-  return { reload, discard, leave: () => { reloadRequest.current = undefined; pending.current = undefined; setOffer(undefined); } };
+  return { reload, discard, leave: () => clearMappingReload(reloadRequest, pending, setOffer) };
 }
