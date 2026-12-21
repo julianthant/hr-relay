@@ -6,7 +6,7 @@ const nextTask = () => new Promise<void>(resolve => {
   channel.port2.postMessage(undefined);
 });
 const stages = [
-  () => import("../../models/processing/workbooks/reference-fields.js").then(({ CompareReferenceFields }) => CompareReferenceFields),
+  () => import("../../models/processing/workbooks/reference-ids.js").then(({ referenceComparisonForGate }) => referenceComparisonForGate),
   () => import("../../models/trust/evidence-field.js").then(({ EvidenceFieldClassificationSchema }) => EvidenceFieldClassificationSchema),
   () => import("../../models/dashboard/run-detail.js").then(({ sectionsForPanelKind }) => sectionsForPanelKind),
   () => import("../client/index.js").then(({ createDashboardClient }) => createDashboardClient),

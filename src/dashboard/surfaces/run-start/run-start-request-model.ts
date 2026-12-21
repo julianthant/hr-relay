@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { StartPlanRequestSchema, type StartPlanRequest } from "../../../models/dashboard/start-plan.js";
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { InputRunSurface, TypedInputDraft, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
@@ -9,6 +10,7 @@ import { previewRunInput, type RunInputPreview } from "./run-start-input-preview
 import { startRequestFingerprint, type StartPriority } from "./run-start-model.js";
 import { previewPdfRun, type usePdfRunInput } from "./run-start-pdfs.js";
 import { rerunSubmission, rerunTypedSourceInput } from "./run-start-rerun-model.js";
+import type { rerunRosterReferences } from "./run-start-roster-model.js";
 import type { useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import type { OpenStepRow, stepEntries } from "./run-steps-model.js";
@@ -107,6 +109,8 @@ type PlanRequestFacts = {
   dryRun: boolean;
   captureBrowserScreenshots: boolean;
   priority: StartPriority;
+  rosterReferences: ReturnType<typeof rerunRosterReferences>;
+  freshRosterUnavailable: boolean;
 };
 type PlanValues = { submission: unknown; copiedFrom: readonly CopiedFrom[] } | null;
 type CopiedFrom = Readonly<{ nodeId: string; fieldPath: string; targetFieldPath: string; targetStepKey?: string }>;
@@ -143,6 +147,13 @@ function workbookReferencesOf(spreadsheets: Spreadsheets, { rowCapability, rowsT
     checks: workbookCheck === undefined ? undefined : { typeId: workbookCheck.id, picks: checkSelections } }) };
 }
 
+function planWorkbookReferences(facts: PlanRequestFacts, count: number) {
+  const { rosterReferences, spreadsheets, savedRows, draft } = facts;
+  if (rosterReferences === null || facts.freshRosterUnavailable) throw new Error(ERROR_CATALOG.WORKBOOK_INVALID.text);
+  if (rosterReferences !== undefined) return rosterReferences.length === 0 ? {} : { workbookReferences: rosterReferences };
+  return workbookReferencesOf(spreadsheets, savedRows, draft.referenceSelections, count);
+}
+
 export function runStartPlanRequest(facts: PlanRequestFacts): () => StartPlanRequest {
   const { draft, snapshot, preview: { submissions }, openRows, stepOmissions } = facts;
   const openStepKeys = new Set(openRows.flatMap(({ row }) => row.stepKey === undefined ? [] : [row.stepKey]));
@@ -154,7 +165,7 @@ export function runStartPlanRequest(facts: PlanRequestFacts): () => StartPlanReq
       ...planBase(facts),
       submissions: values === null ? submissions : [values.submission],
       ...(snapshot === null ? {} : rerunBase(snapshot, facts, { copiedFrom })),
-      ...workbookReferencesOf(facts.spreadsheets, facts.savedRows, draft.referenceSelections, values === null ? submissions.length : 1),
+      ...planWorkbookReferences(facts, values === null ? submissions.length : 1),
       ...(facts.customizeSteps && stepOmissions !== null && stepOmissions.length > 0 ? { stepOmissions } : {}),
     });
   };

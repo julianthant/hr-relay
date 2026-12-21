@@ -77,7 +77,7 @@ export type AuthorityCheck = { readonly state: "ok" } | { readonly state: "repla
 export type RunDialogEvent =
   | { type: "open"; recovery: LaunchRecovery; rerun?: RerunLaunchSource; unattended?: boolean }
   | { type: "attend" }
-  | { type: "source-loaded"; request: number; snapshot: RerunValuesSnapshot }
+  | { type: "source-loaded"; request: number; snapshot: RerunValuesSnapshot; requiresReview?: boolean }
   | { type: "source-failed"; request: number; message: string; retryable: boolean }
   | { type: "retry-source" }
   | { type: "pick-workflow" }
@@ -114,7 +114,7 @@ export type RunDialogEffect =
 
 export type RunDialogEffects = Readonly<{
   loadSource: (source: RerunLaunchSource) => Promise<RerunValuesSnapshot>;
-  restoreSource: (snapshot: RerunValuesSnapshot) => void;
+  restoreSource: (snapshot: RerunValuesSnapshot) => boolean;
   requestPlan: (planRequest: StartPlanRequest) => Promise<StartPlanResponse>;
   retain: (command: LaunchFinalCommand, plan: StartPlanResponse | undefined) => LaunchVerificationPlan | undefined;
   submit: (command: LaunchFinalCommand, verification: LaunchVerificationPlan | undefined) => Promise<CommandOutcome>;

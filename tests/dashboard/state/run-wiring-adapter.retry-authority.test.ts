@@ -15,8 +15,148 @@ import { workbookReferenceChoice, workbookReferenceDetail } from "../../support/
 import { workbookReferenceChoiceId } from "../../../src/dashboard/surfaces/run-detail/logs/workbook-write-model.js";
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
 import { RUN, AT, NOTE, selectionAt, detailAt, logs } from "../../support/fixtures/dashboard/run-wiring-authority-fixtures.js";
+import { selectiveOcrRetryFixture } from "../../support/fixtures/dashboard/standalone-ocr-roster.js";
 
 const harness = authorityHarness(RUN, AT);
+const ocr = selectiveOcrRetryFixture("current");
+const ocrHarness = authorityHarness(ocr.row.runId, ocr.row.updatedAt, ocr.profile.bootstrap);
+const ocrSelection = { row: ocr.row, workflowLabel: "Standalone OCR" };
+
+function logsButton(label: string) {
+  return [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
+}
+
+type OcrRetryProof = "unavailable" | "mismatch" | "exact";
+
+function ocrRetryClient(evidence: "current" | "wrong retryOf" | "same attempt" | "parented" | "stale source" | "lost") {
+  const fixture = selectiveOcrRetryFixture(evidence === "stale source" ? "current" : evidence);
+  const sent: DashboardCommandRequest[] = [], reads: string[] = [];
+  let proof: OcrRetryProof = "unavailable";
+  const client: DashboardClient = {
+    ...createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => { throw new Error("unexpected OCR retry request"); } }),
+    runSection: ocr.retryReads.runSection,
+    runDetail: async id => {
+      if (sent.length > 0) reads.push(id);
+      if (proof === "unavailable" && id === ocr.replacementId) throw new Error("synthetic successor read failure");
+      const detail = await (proof === "mismatch" ? fixture : ocr).retryReads.runDetail(id);
+      return proof === "mismatch" && evidence === "stale source" && id === ocr.row.runId
+        ? RunDetailWireSchema.parse({ ...detail, rowRevision: detail.rowRevision + 1 }) : detail;
+    },
+    executeCommand: async input => {
+      sent.push(DashboardCommandRequestSchema.parse(input));
+      return fixture.retryReads.executeCommand(input);
+    },
+  };
+  return { client, sent, reads, prove: (value: OcrRetryProof) => { proof = value; } };
+}
+
+it.each(["wrong retryOf", "same attempt", "parented", "stale source"] as const)(
+  "checks retained Standalone OCR Retry in Logs across incomplete and exact proof (%s)", async evidence => {
+    const { client, sent, reads, prove } = ocrRetryClient(evidence);
+    const h = await ocrHarness(client, undefined, true);
+    await h.render(ocrSelection);
+    const retry = logsButton("Retry step");
+    assert.ok(retry && !retry.disabled);
+    await act(async () => { retry.click(); retry.click(); });
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0]?.target, ocr.source);
+    assert.equal(h.outcomes.at(-1)?.kind, "uncertain");
+    assert.equal(logsButton("Retry step")?.disabled, true);
+    assert.equal(logsButton("Replay exact decision"), undefined);
+    assert.ok(logsButton("Check outcome"));
+
+    await h.render(ocrSelection, 1);
+    const staleCheck = h.state?.checkOutcome;
+    assert.ok(staleCheck);
+    h.day = { state: "loading" };
+    await h.render(ocrSelection, 1);
+    assert.equal(logsButton("Check outcome"), undefined);
+    reads.length = 0;
+    await act(async () => staleCheck());
+    assert.deepEqual(reads, []);
+    assert.equal(sent.length, 1);
+    h.day = { state: "loaded", value: ocr.profile.day };
+    await h.render(ocrSelection, 1);
+
+    for (const proof of ["unavailable", "mismatch", "exact"] as const) {
+      prove(proof);
+      reads.length = 0;
+      const check = logsButton("Check outcome");
+      assert.ok(check && !check.disabled);
+      await act(async () => { check.click(); check.click(); });
+      assert.deepEqual(reads, [ocr.row.runId, ocr.replacementId]);
+      assert.equal(sent.length, 1);
+      assert.equal(h.outcomes.at(-1)?.commandId, sent[0]?.commandId);
+      assert.equal(h.outcomes.at(-1)?.kind, proof === "exact" ? "confirmed" : "uncertain");
+      assert.equal(logsButton("Retry step")?.disabled, true);
+      assert.equal(logsButton("Replay exact decision"), undefined);
+    }
+    assert.match(document.body.textContent ?? "", /Decision confirmed/u);
+    assert.equal(logsButton("Check outcome"), undefined);
+  },
+);
+
+it("keeps Standalone OCR Retry unresolved when the day becomes stale during Check outcome", async () => {
+  const { client, sent, prove } = ocrRetryClient("current");
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let holdSuccessor = false;
+  const h = await ocrHarness({ ...client, executeCommand: async input =>
+    CommandResultSchema.parse({ ...await client.executeCommand(input), state: "already-applied" }), runDetail: async id => {
+    if (holdSuccessor && id === ocr.replacementId) {
+      started.resolve();
+      await release.promise;
+    }
+    return client.runDetail(id);
+  } }, undefined, true);
+  await h.render(ocrSelection);
+  const retry = logsButton("Retry step");
+  assert.ok(retry && !retry.disabled);
+  await act(async () => retry.click());
+  const original = h.outcomes.at(-1)?.reply;
+  assert.ok(original && "state" in original);
+  assert.equal(original.state, "already-applied");
+  const check = logsButton("Check outcome");
+  assert.ok(check);
+  prove("exact");
+  holdSuccessor = true;
+  await act(async () => { check.click(); await started.promise; });
+  assert.equal(logsButton("Retry step")?.disabled, true);
+  assert.equal(logsButton("Check outcome"), undefined);
+
+  const feedbackCount = h.outcomes.length;
+  h.day = { state: "loading" };
+  await h.render(ocrSelection);
+  await act(async () => release.resolve());
+  assert.equal(h.outcomes.length, feedbackCount);
+  assert.equal(h.outcomes.at(-1)?.kind, "uncertain");
+  assert.ok(h.outcomes.at(-1)?.reply);
+  assert.equal(sent.length, 1);
+
+  h.day = { state: "loaded", value: ocr.profile.day };
+  await h.render(ocrSelection);
+  const currentCheck = logsButton("Check outcome");
+  assert.ok(currentCheck);
+  await act(async () => currentCheck.click());
+  assert.equal(h.outcomes.at(-1)?.kind, "confirmed");
+  assert.equal(logsButton("Retry step")?.disabled, true);
+  assert.equal(sent.length, 1);
+});
+
+it("keeps a lost Standalone OCR Retry reply blocked in Logs", async () => {
+  const { client, sent, reads } = ocrRetryClient("lost");
+  const h = await ocrHarness(client, undefined, true);
+  await h.render(ocrSelection);
+  const retry = logsButton("Retry step");
+  assert.ok(retry && !retry.disabled);
+  await act(async () => { retry.click(); retry.click(); });
+  assert.equal(h.outcomes.at(-1)?.kind, "uncertain");
+  assert.equal(h.outcomes.at(-1)?.reply, undefined);
+  assert.equal(logsButton("Retry step")?.disabled, true);
+  assert.ok(logsButton("Check outcome"));
+  assert.equal(logsButton("Replay exact decision"), undefined);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(reads, []);
+});
 
 for (const outcome of ["applied", "lost", "refused", "mismatch"] as const) it(`retains one batch root Retry through ${outcome} without inventing child authority`, async () => {
   const base = selectionAt(3);
@@ -206,3 +346,43 @@ it("continues a reference choice inline and retains its exact uncertain command 
 function servedReferenceOption(f: ReturnType<typeof workbookReferenceChoice>) {
   assert.ok(f.choice.resolution.state === "available" && f.choice.resolution.decision?.options[0]); return f.choice.resolution.decision.options[0];
 }
+
+
+it("refuses Retry and retained outcome checks when the source catalog is missing", async () => {
+  const { client, sent, reads, prove } = ocrRetryClient("current");
+  const h = await ocrHarness(client, undefined, true);
+  h.catalog = [];
+  await h.render(ocrSelection);
+  const unavailable = logsButton("Retry step");
+  assert.ok(unavailable?.disabled);
+  await act(async () => unavailable.click());
+  assert.equal(sent.length, 0);
+  h.catalog = undefined;
+  await h.render(ocrSelection);
+  const retry = logsButton("Retry step");
+  assert.ok(retry && !retry.disabled);
+  await act(async () => retry.click());
+  assert.equal(sent.length, 1);
+  assert.equal(h.outcomes.at(-1)?.kind, "uncertain");
+  await h.render(ocrSelection);
+  const checkOutcome = () => h.state?.checkOutcome;
+  const check = checkOutcome();
+  assert.ok(check);
+  h.catalog = [];
+  await h.render(ocrSelection);
+  assert.equal(checkOutcome(), undefined);
+  assert.equal(logsButton("Check outcome"), undefined);
+  assert.equal(logsButton("Retry step")?.disabled, true);
+  assert.equal(logsButton("Replay exact decision"), undefined);
+  const previousReads = [...reads];
+  prove("exact");
+  await act(async () => check());
+  assert.deepEqual(reads, previousReads);
+  h.catalog = undefined;
+  await h.render(ocrSelection);
+  const restored = checkOutcome();
+  assert.ok(restored);
+  await act(async () => restored());
+  assert.equal(h.outcomes.at(-1)?.kind, "confirmed");
+  assert.equal(sent.length, 1);
+});

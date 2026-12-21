@@ -384,6 +384,14 @@ _No tasks registered._
 | `workflow:separations/read-separation-dates` | Reconcile Separation Dates | read | read | — (sessionless) | — | `plan`, `timekeeperInitials`, `lastPunchDate`, `sickDates`, `holidayDates`, `unclassifiedPayCodes`, `observedWindow` | `lastDayWorked`, `separationDate`, `terminationEffectiveDate`, `kualiLastDayWorked`, `kualiSeparationDate`, `lastDayWorkedChanged`, `separationDateChanged`, `latestSickDate`, `firstHolidayDate`, `latestHolidayDate`, `separationDeterminingLeave`, `unclassifiedPayCodes`, `terminationComments`, `dateChangeComments`, `source` | ∞ | bound |
 | `workflow:separations/verify-termination-receipt` | Verify Termination Receipt | read | verify | — (sessionless) | — | `proof`, `disposition`, `approvedEmplId`, `expectedEffectiveDate` | `transactionNumber`, `approvalStatus`, `effectiveDate`, `emplId`, `displayedName`, `disposition` | ∞ | bound |
 
+### `workflow:standalone-ocr`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 1 (1 read · 0 prepare · 0 commit)
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:standalone-ocr/read-review` | Confirm reviewable records | read | read | — (sessionless) | — | `recordCount` | `state` | ∞ | bound |
+
 ### `workflow:work-study`
 
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 1 (1 read · 0 prepare · 0 commit)

@@ -8,7 +8,7 @@ import { SectionUnavailableError } from "../commands/refusals.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { requireTrustRun } from "../trust/run-reader.js";
 import { readRunCaptureSection } from "./run-captures.js";
-import { buildDataSection } from "./data.js";
+import { serveDataSection } from "./data.js";
 import { availableSections, runWorkflowAvailable } from "./run-detail/availability.js";
 import { buildGateParkSection } from "./run-detail/gate-park.js";
 import { buildLogsSection } from "./run-detail/logs.js";
@@ -39,17 +39,16 @@ export function buildRunSection(
   { cursorInput, noteScanCache }: { cursorInput?: string; noteScanCache?: RunNoteScanCache } = {}
 ): ServedRunProjection<RunDetailSectionResponse> {
   const section = RunDetailSectionSchema.parse(sectionInput);
+  if (section === "context-data" || section === "context-attempts") return serveDataSection(deps, runId, section);
   return serveSection(deps, runId, projectSection(deps, runId, section, { cursorInput, noteScanCache }));
 }
 
 function serveSection(deps: RunDetailQueryDeps, runId: string, projection: RunDetailSectionResponse): ServedRunProjection<RunDetailSectionResponse> {
-  const context = projection.section === "context-data" || projection.section === "context-attempts";
-  const reader = context ? deps.canonical?.reader ?? deps.runReader : deps.runReader;
-  const run = projection.section === "context-data" && projection.payload.state === "deleted" ? undefined : requireTrustRun(reader, runId);
+  const run = requireTrustRun(deps.runReader, runId);
   return serveRunProjection(RunDetailSectionResponseSchema, projection, run, id => deps.authority.getRun(id));
 }
 
-function projectSection(deps: RunDetailQueryDeps, runId: string, section: RunDetailSectionResponse["section"],
+function projectSection(deps: RunDetailQueryDeps, runId: string, section: Exclude<RunDetailSectionResponse["section"], "context-data" | "context-attempts">,
   { cursorInput, noteScanCache }: { cursorInput: string | undefined; noteScanCache: RunNoteScanCache | undefined }): RunDetailSectionResponse {
   switch (section) {
     case "workbook-writes": {
@@ -65,9 +64,6 @@ function projectSection(deps: RunDetailQueryDeps, runId: string, section: RunDet
           deps.operatorName === undefined ? undefined : decisionAnswerer(canonical.database.authority.commands, deps.operatorName));
       }) };
     }
-    case "context-data":
-    case "context-attempts":
-      return buildDataSection(deps, runId, section);
     case "logs":
       return buildLogsSection(deps, runId, cursorInput, noteScanCache);
     case "receipt":

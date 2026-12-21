@@ -23,6 +23,7 @@ import { applyStartStepSelection } from "../start/step-selection.js";
 import { TargetNotFoundError } from "./refusals.js";
 import { assertOcrStartReady, requiresOcrForStart } from "../start/ocr-readiness.js";
 import { startSelection, assertRetainedCanaryInputs } from "./start-plan-selection.js";
+import { standaloneOcrStartActorRefusal, standaloneOcrStartPdfRefusal, standaloneOcrStartReadingRefusal, type VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 
 export type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 
@@ -30,6 +31,7 @@ export interface StartPlanServiceDeps {
   readonly workbooks?: StartPlannerDeps["workbooks"];
   readonly preflight?: PreflightAdmission;
   readonly ocrProviderAvailable?: () => boolean;
+  readonly verifyOcrRerunPdf?: VerifyOcrRerunPdf;
   readonly prepareOcrProvider?: (signal: AbortSignal) => Promise<void>;
   readonly recovery?: RunRecoveryMode;
   readonly protectedSecrets?: ProtectedSecretSource;
@@ -151,16 +153,21 @@ type Draft = ReturnType<typeof build>;
 function bind(deps: StartPlanServiceDeps, repositories: AuthorityRepositories, { descriptor, ingress, record }: Draft) {
   assertAdmission(repositories.runs);
   record = StartPlanRecordSchema.parse(selectNewRunIdentity(repositories, record));
+  const actorRefusal = standaloneOcrStartActorRefusal(descriptor, record, deps.plannedBy);
+  if (actorRefusal !== undefined) throw new RerunRefusedError("invalid-value", actorRefusal);
   repositories.runtimeConfig.requireSettingsCurrent();
   deps.preflight?.assertReady(workflowPreflightScope(descriptor, { ...record, resolvedInstance: record.resolvedInstance }));
   if (ingress.rerunSource !== undefined) {
     const rerun = buildRerunPlan(repositories, descriptor, ingress.rerunSource, { planned: record.planned,
-      acknowledgment: ingress.warningAcknowledgment, stepOmissions: record.stepOmissions, schemaReader: deps.authorityRead.runLifecycle?.evidenceSchemaHash });
+      acknowledgment: ingress.warningAcknowledgment, stepOmissions: record.stepOmissions, schemaReader: deps.authorityRead.runLifecycle?.evidenceSchemaHash,
+      ocr: { dryRun: record.dryRun, verify: deps.verifyOcrRerunPdf } });
     record = StartPlanRecordSchema.parse({ ...record, rerun, inputFingerprint: derivePlannedInputFingerprint(
       record.planned, record.ingressSchemaHash, record.canonicalInputSchemaHash, { ...record, rerun }) });
   } else if (ingress.warningAcknowledgment !== undefined) {
     throw new Error("warning acknowledgment requires a Rerun source");
   }
+  const readingRefusal = standaloneOcrStartReadingRefusal(repositories, descriptor, record);
+  if (readingRefusal !== undefined) throw new RerunRefusedError("invalid-value", readingRefusal);
   return record;
 }
 
@@ -170,6 +177,8 @@ function store(deps: StartPlanServiceDeps, draft: Draft, prepared?: Pick<StartPl
       throw new RerunRefusedError("schema-mismatch", "Runtime settings changed during Start checks. Plan again.");
     const plan = bind(deps, repositories, draft);
     assertOcrStartReady(repositories, draft.descriptor, plan, deps.ocrProviderAvailable);
+    const pdfRefusal = standaloneOcrStartPdfRefusal(repositories, draft.descriptor, plan, deps.verifyOcrRerunPdf);
+    if (pdfRefusal !== undefined) throw new RerunRefusedError("invalid-value", pdfRefusal);
     const stored = repositories.startPlans.create(plan);
     if (stored.state !== "inserted") {
       throw new Error(`start plan ${plan.startPlanId} collided with an existing plan; refusing to reuse it`);

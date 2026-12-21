@@ -162,20 +162,31 @@ export function prepareDelegationRetry(repositories: AuthorityRepositories, run:
     && (!accountingMember || parent.lifecycle.state === "terminal" || parent.lifecycle.state === "parked-gate"
       || parent.lifecycle.state === "queued" && parent.delegationRefresh !== undefined);
   if (refresh) assertDelegationRefreshEligible(repositories, parent, request.refreshAuthorization, selectedChild.group.invocation.nodeId);
-  if (scope === undefined && parent.lifecycle.state === "terminal" && continued === undefined && !refresh) {
-    const independentCancellation = parent.lifecycle.outcome === "cancelled" && selectedChild.group.manifest.policy.cascadeCancel === "independent"
-      && delegationCancellationAvailability(repositories, parent.envelope.runId).state === "available";
-    const result = repositories.runResults.get(parent.envelope.runId);
-    const receipt = result?.dependencies.find(entry => entry.state === "delegation-resolved" && entry.invocationCommandId === selectedChild.group.invocation.commandId);
-    if (!independentCancellation && (parent.lifecycle.outcome !== "done" || parent.completion?.kind !== "done"
-      || selectedChild.group.manifest.join !== "none" || result === undefined
-      || terminalEvidenceResult(result) !== undefined || result.resultDigest !== parent.completion.resultDigest
-      || receipt === undefined || canonicalJsonStringify(receipt) !== canonicalJsonStringify(delegationDependencyRecord(
-        readDelegationEvidence(repositories, parent.envelope.runId, selectedChild.group.invocation.nodeId))))) throw new Error("delegation-retry-source-unavailable");
-  }
+  if (scope === undefined && continued === undefined && !refresh) assertDirectRetryParent(repositories, parent, selectedChild.group);
   const terminal = childTerminalSettlement(run, repositories);
   if (terminal === undefined || !canTransitionMemberDependency(selectedChild.child.dependency.state, "active") || selectedChild.child.dependency.state !== terminal.state
     || repositories.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "attempting" || intent.status === "parked")) throw new Error("delegation-retry-terminal-proof-unavailable");
   return { ...selectedChild, parent, source, terminal, scope, ...(refresh ? { refreshAuthorization: request.refreshAuthorization } : {}),
     ...(accountingMember ? { accountingAuthorization: request.refreshAuthorization } : {}) };
+}
+
+function assertDirectRetryParent(repositories: AuthorityRepositories, parent: RunRecord,
+  { manifest, invocation }: Pick<ReturnType<typeof authenticateDelegationGroup>, "invocation"> & {
+    manifest: Parameters<typeof authenticateDelegationGroup>[1];
+  }): void {
+  if (parent.lifecycle.state !== "terminal") return;
+  const independentCancellation = parent.lifecycle.outcome === "cancelled" && manifest.policy.cascadeCancel === "independent"
+    && delegationCancellationAvailability(repositories, parent.envelope.runId).state === "available";
+  const result = repositories.runResults.get(parent.envelope.runId);
+  if (independentCancellation) return;
+  if (parent.lifecycle.outcome === "failed") throw new RunContinuationRefusedError("delegation-retry-source-unavailable");
+  if (parent.lifecycle.outcome !== "done" || parent.completion?.kind !== "done"
+    || manifest.join !== "none" || result === undefined || terminalEvidenceResult(result) !== undefined
+    || result.resultDigest !== parent.completion.resultDigest) throw new Error("delegation-retry-source-unavailable");
+  const receipt = result.dependencies.find(entry => entry.state === "delegation-resolved" && entry.invocationCommandId === invocation.commandId);
+  if (receipt === undefined
+    || canonicalJsonStringify(receipt) !== canonicalJsonStringify(delegationDependencyRecord(
+      readDelegationEvidence(repositories, parent.envelope.runId, invocation.nodeId)))) {
+    throw new Error("delegation-retry-source-unavailable");
+  }
 }

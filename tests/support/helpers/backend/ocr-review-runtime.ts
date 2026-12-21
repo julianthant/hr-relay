@@ -14,11 +14,12 @@ import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-r
 import { CHILD_ONLY_WORKFLOW_MODULES, SERVER_REGISTRY, workflowModuleOf, childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { createOcrCheckpointPublication } from "../../../../src/backend/runs/lifecycle/ocr-checkpoint-publication.js";
 import { createOcrSourceService } from "../../../../src/backend/runs/commands/ocr-source-service.js";
-import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { createContentAddressedArtifactWriter, inspectArtifactDeletionFile } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createServerVerifiedArtifactReader } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { ExtractPdfPages, type ExtractPdfPagesOutputSchema } from "../../../../src/models/processing/extraction/extract-pdf-pages.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineServiceStore, defineTaskStoreRegistry, defineWorkflowStore, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
+import type { SubmittedExtraction } from "../../../../src/models/ocr/extraction.js";
 import { READ_AT } from "../../fixtures/ocr/source-pages.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
@@ -58,6 +59,8 @@ export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" |
   parent?: WorkflowModule; ocr?: Pick<WorkflowModule, "descriptor"> & Partial<Pick<WorkflowModule, "stores">>; ocrPage?: WorkflowModule;
   startSteps?: OcrFixtureStartSteps;
   lookupNames?: readonly string[]; employeeIds?: readonly (string | null)[]; recordPages?: readonly number[]; pauseAtLookup?: boolean; holdPages?: boolean; formType?: OcrFormType; sessions?: SessionFactoryHarness;
+  subscriptionAnswers?: NonNullable<SubmittedExtraction["record"]>["answers"] | undefined;
+  failSubscriptionPageOnce?: number;
   failManualPageOnce?: number; stopAfterPageFailure?: boolean; ocrProviderAvailable?: () => boolean;
   signerLookup?: Readonly<{ firstNames: readonly string[]; failOnce?: string }>;
   reviewedPages?: readonly ReviewedPageFacts[]; operatorEvidence?: boolean;
@@ -192,12 +195,21 @@ function reviewSequencer({ options, database, stores, harness, clock }: OpenRevi
 }
 
 function reviewProvider({ clock, options }: OpenReview) {
-  let ocrCalls = 0;
+  let ocrCalls = 0, failed = false;
   const provider: ChatGptOcrAdapter = { capability: "ocr.extract", policy: { kind: "chatgpt-subscription-only", timeoutMs: 120_000 }, async invoke(request) {
     ocrCalls++;
     assert.equal(options.ocrProviderAvailable?.(), true, "Unexpected OCR provider call while unavailable");
     const { formType, page, sourcePage } = OcrExtractionRequestSchema.parse(request.payload.value);
-    const value = { formType, sourcePage, sourceSha256: page.sha256, pageKind: "blank", record: null,
+    if (!failed && options.failSubscriptionPageOnce === sourcePage) {
+      failed = true;
+      return ProviderAdapterOutcomeSchema.parse({
+        response: { state: "unavailable", reason: { code: "adapter-unavailable", message: "Synthetic page reading failure" } },
+        evidence: { summary: "Synthetic page reading failure", capturedAt: clock.now().toISOString() },
+      });
+    }
+    const answers = options.recordPages === undefined || options.recordPages.includes(sourcePage) ? options.subscriptionAnswers : undefined;
+    const value = { formType, sourcePage, sourceSha256: page.sha256, pageKind: answers === undefined ? "blank" : "emergency-contact",
+      record: answers === undefined ? null : { answers },
       source: { kind: "provider", providerId: "chatgpt-subscription", modelId: "synthetic-test-model" }, readAt: clock.now().toISOString() };
     return ProviderAdapterOutcomeSchema.parse({ response: { state: "produced", value: { schemaHash: OCR_EXTRACTION_RESPONSE_HASH, value } },
       evidence: { summary: "Synthetic blank page", capturedAt: value.readAt } });
@@ -223,6 +235,7 @@ export async function prepareReview(world: World, options: ReviewOptions) {
   } }, artifacts, ...(writeSequencer === undefined ? {} : { writeSequencer }) }, database, path, { resolve,
     checkpointPublication: options.retainedProducer === true ? retainedOcrCheckpointPublication : createOcrCheckpointPublication,
     options: { workbooks, ...(options.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
+      verifyOcrRerunPdf: ref => { inspectArtifactDeletionFile(admission, ref); },
       resources: (reader, run) => { const claim = runClaim(run); assert.ok(claim); const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);
       const needsPlanEvidence = notes !== undefined && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction");
       return { ...(!needsPlanEvidence ? {} : { taskNotes: notes }), providers: { configSnapshots: database.authority.configSnapshots,

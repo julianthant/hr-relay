@@ -2,7 +2,7 @@ import { isQueueMember } from "../../../models/dashboard/queue-parent.js";
 import { renameDraftProblem } from "../../surfaces/run-detail/identity/rename-draft.js";
 import { ready, refused, sameServed, type ComposeInput } from "./command-compose.js";
 import type { ComposedCommand } from "./command-dispatch.js";
-import { batchMemberRetryAction } from "./retry-source.js";
+import { batchMemberRetryAction, cancelledStandaloneRetryAction, standaloneRetryAction } from "./retry-source.js";
 
 function queueMemberRetryServed({ action, target, context }: ComposeInput): boolean {
   const member = context.queueMemberRetry;
@@ -25,8 +25,16 @@ function batchMemberRetryServed({ action, target, context }: ComposeInput): bool
     && served !== undefined && sameServed(served, action);
 }
 
+function standaloneRetryServed({ action, target, context }: ComposeInput): boolean {
+  if (context.cancelledStandaloneRetry !== undefined) {
+    return sameServed(cancelledStandaloneRetryAction(context.cancelledStandaloneRetry, target) ?? null, action);
+  }
+  return context.source === "run-detail" && context.standaloneRetry !== undefined
+    && sameServed(standaloneRetryAction(context.standaloneRetry, target) ?? null, action);
+}
+
 export function composeRetry(input: ComposeInput): ComposedCommand {
-  if (!queueMemberRetryServed(input) && !childRetryServed(input) && !batchMemberRetryServed(input)) {
+  if (!queueMemberRetryServed(input) && !childRetryServed(input) && !batchMemberRetryServed(input) && !standaloneRetryServed(input)) {
     return refused("Open Rerun to review steps and values before starting a new run.");
   }
   const { runId, expectedVersion } = input.target;

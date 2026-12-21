@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, vi } from "vitest";
-import { CommandExecutor, type CommandOutcome } from "../../../../src/dashboard/app/commands/command-executor.js";
+import { CommandExecutor, type CommandOutcome, type CommandExecutionScope } from "../../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import { createRowStore, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../src/dashboard/state/client-context.js";
 import { useRunWiring, type RunWiringConfirm } from "../../../../src/dashboard/state/run-wiring-adapter.js";
+import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
+import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { LogSample } from "../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import type { LogSelection } from "../../../../src/dashboard/surfaces/run-detail/logs/log-selection-model.js";
 import { RunDetailSectionResponseSchema, type IdentityGateDetailWire } from "../../../../src/models/dashboard/run-detail.js";
@@ -45,6 +47,9 @@ function runWiringRoots(options: { animationFrames?: boolean; checkUnmount?: () 
 }
 
 type AuthorityHarness = {
+  actorId?: string;
+  dayRequest?: object;
+  catalog?: DashboardCommandBinding["authority"]["catalog"];
   day?: DashboardCommandBinding["authority"]["dayState"]["day"];
   state?: ReturnType<typeof useRunWiring>;
   outcomes: CommandOutcome[];
@@ -55,7 +60,7 @@ type AuthorityHarness = {
   unmount: () => void;
 };
 
-export function authorityHarness(runId: string, at: string) {
+export function authorityHarness(runId: string, at: string, servedBootstrap?: typeof FIXTURE_BOOTSTRAP) {
   const subscriptions = new Set<() => void>();
   const openRoot = runWiringRoots({ checkUnmount: () => {
     const remaining = subscriptions.size;
@@ -79,18 +84,25 @@ export function authorityHarness(runId: string, at: string) {
         await act(async () => { root.render(createElement(Probe, { selected, key })); await new Promise(resolve => setTimeout(resolve, 0)); });
       },
     };
-    const epoch = { client, bootstrap: FIXTURE_BOOTSTRAP };
+    const bootstrap = servedBootstrap ?? FIXTURE_BOOTSTRAP;
+    const epoch = { client, bootstrap };
+    const catalog = servedBootstrap === undefined ? [] : buildWorkflowCatalog(launchWorkflows(bootstrap.workflows), undefined, bootstrap.featureAvailability);
     const scope = Object.freeze({ actorId: "local-operator", client, authority: epoch, dayRequest: {} });
     const day = at.slice(0, 10);
+    let activeScope: CommandExecutionScope = scope;
     const binding: DashboardCommandBinding = {
-      scope, executor: new CommandExecutor(() => scope), feedback: outcome => { h.outcomes.push(outcome); },
-      authority: { epoch, catalog: [], now: () => at, today: day, day, selection: { route: { start: false }, workflowId: "separations" },
+      scope, executor: new CommandExecutor(() => activeScope), feedback: outcome => { h.outcomes.push(outcome); },
+      authority: { epoch, catalog, now: () => at, today: day, day, selection: { route: { start: false }, workflowId: "separations" },
         dayState: { queueRowRevision: () => undefined, subscribeQueueRows: () => () => undefined,
           subscribePublications: () => () => undefined, request: scope.dayRequest, day: { state: "loaded", value: FIXTURE_DAY_WIRE },
           connection: { state: "live" }, rows, refresh: () => { h.refreshed++; } } },
     };
     function Probe({ selected }: { selected: LogSelection }) {
-      const active = h.day === undefined ? binding : { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, day: h.day } } };
+      const actorId = h.actorId ?? scope.actorId, dayRequest = h.dayRequest ?? scope.dayRequest;
+      if (activeScope.actorId !== actorId || activeScope.dayRequest !== dayRequest) activeScope = { ...scope, actorId, dayRequest };
+      const dayState = binding.authority.dayState;
+      const active = { ...binding, scope: activeScope, authority: { ...binding.authority, catalog: h.catalog ?? catalog, dayState: { ...dayState, day: h.day ?? dayState.day, request: dayRequest,
+        queueRowRevision: (id: string) => id === selected.row.runId ? selected.row.rowRevision : undefined } } };
       h.state = useRunWiring(client, selected, active, confirm);
       return renderLogs ? createElement(TooltipProvider, { children: createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding: active,
         children: createElement(LogSample, { selection: selected }) }) }) }) : null;

@@ -3,18 +3,19 @@ import { Keyboard } from "lucide-react";
 import { spreadsheetField } from "../../../models/fields/workbook-fields.js";
 import type { TypedInputDraft, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
-import { RunList } from "../../ds/primitives/run-list.js";
+import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
 import type { LaunchFinalCommand } from "./run-launch-recovery.js";
-import { RetryNotice } from "./run-launch-layout.js";
+import { RetryNotice, RunChoice } from "./run-launch-layout.js";
 import { RunSpreadsheets } from "./run-start-kit.js";
 import { TypedInput } from "./run-start-typed-input.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
 import { WorkflowPdfInput } from "./run-start-pdf-input.js";
 import type { usePdfRunInput } from "./run-start-pdfs.js";
+import { PDF_ROSTER_DESCRIPTIONS, PDF_ROSTER_FIELD, PDF_ROSTER_OPTIONS, currentSavedRoster, hasPdfRosterChoice, pdfRosterMode, pickSavedRoster } from "./run-start-roster-model.js";
 import { localLibraries, newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { WORKBOOK_ROW_UNAVAILABLE_TEXT, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
@@ -87,17 +88,28 @@ function libraryProps({ view, locked }: InputScope) {
 }
 
 function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typeId: string; check: CheckControls | undefined }) {
-  const { view: { spreadsheets, draft: { referenceDrafts, referenceSelections } }, update, referencesOnly } = scope;
+  const { view: { pdfSurface, pdfInput, spreadsheets, draft: { referenceDrafts, referenceSelections } }, update, referencesOnly, locked } = scope;
   const { library, selectedWorkflow, checkSheets, worksheetSources } = spreadsheets;
   const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
+  const chosenLibraryId = referenceDrafts[typeId]?.libraryId;
+  const selection = referenceSelections[typeId];
+  const savedRoster = !referencesOnly && pdfRosterMode(pdfSurface, pdfInput.picks) === "saved";
   return <RunSpreadsheets check={check !== undefined && checkSheets.length > 0 ? check : undefined} {...libraryProps(scope)} inspectWorksheets={referencesOnly}
     reference={{ requiredFields, sheets: referenceSheets(spreadsheets),
-      chosenLibraryId: referenceDrafts[typeId]?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
+      chosenLibraryId, chosenSheetIds: selection?.sheetIds ?? [], several: true,
+      selectionStale: savedRoster && selection !== undefined && !currentSavedRoster(spreadsheets, selection),
       worksheets: worksheetSources.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })),
       onPick: libraryId => {
         if (library.catalog.some(candidate => candidate.libraryId === libraryId)) update(current => launchOptions.pickReference(current, typeId, libraryId));
       },
       onWorksheets: sheetIds => {
+        if (savedRoster) {
+          if (locked || chosenLibraryId === undefined) return;
+          const picked = pickSavedRoster(spreadsheets, chosenLibraryId, sheetIds);
+          if (picked !== undefined) update(current => current.referenceDrafts[typeId]?.libraryId === picked.libraryId
+            ? launchOptions.pickWorksheet(current, typeId, picked) : current);
+          return;
+        }
         const sources = worksheetSources.filter(candidate => sheetIds.includes(candidate.sheetId));
         const [source] = sources;
         if (source !== undefined) update(current => launchOptions.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));
@@ -132,6 +144,21 @@ function SavedRowsInput({ scope, typeId }: { scope: InputScope; typeId: string }
   </>;
 }
 
+function RosterChoice({ scope }: { scope: InputScope }) {
+  const { view: { pdfSurface, pdfInput, spreadsheets: { selectedWorkflow } }, update, locked } = scope;
+  const mode = pdfRosterMode(pdfSurface, pdfInput.picks);
+  if (mode === null) return null;
+  const typeId = selectedWorkflow?.workbookReference?.id;
+  return <RunList label="Roster">
+    <RunListRow title="Roster" description={PDF_ROSTER_DESCRIPTIONS[mode]}>
+      <RunChoice locked={locked} label="Roster" value={mode} options={PDF_ROSTER_OPTIONS} onChange={next => {
+        if (next === "none" && typeId !== undefined) update(current => launchOptions.removeReference(current, typeId));
+        pdfInput.pick(PDF_ROSTER_FIELD, next);
+      }} />
+    </RunListRow>
+  </RunList>;
+}
+
 function InputSource({ scope }: { scope: InputScope }) {
   const { view, update } = scope;
   const { pdfSurface, pdfInput, inputRun, workflow, busy, sending, savedRows: { rowCapability, workbookRows } } = view;
@@ -161,13 +188,15 @@ function InputSource({ scope }: { scope: InputScope }) {
 export function RunStartInput({ view, update, referencesOnly = false }: { view: RunStartInputView; update: InputUpdate; referencesOnly?: boolean }) {
   const { spreadsheets: { compatibilityMissing, requiredTypes }, savedRows: { rowCapability } } = view;
   const locked = referencesOnly || view.sending;
-  if (compatibilityMissing) return <RetryNotice sentence="Spreadsheets can't be checked." onRetry={locked ? undefined : refreshLibrary(view)} />;
+  const refusal = compatibilityMissing ? <RetryNotice sentence="Spreadsheets can't be checked." onRetry={locked ? undefined : refreshLibrary(view)} /> : null;
+  if (refusal !== null && (referencesOnly || !hasPdfRosterChoice(view.pdfSurface))) return refusal;
   const scope: InputScope = { view, update, referencesOnly, locked };
   if (referencesOnly) return <ReferenceControls scope={scope} types={requiredTypes} withCheck={false} />;
   return (
     <section aria-label="Input" className="launch-form-sections flex min-h-0 flex-1 flex-col">
       <InputSource scope={scope} />
-      <ReferenceControls scope={scope} types={requiredTypes.filter(typeId => typeId !== rowCapability?.typeId)} withCheck={rowCapability === undefined} />
+      <RosterChoice scope={scope} />
+      {refusal ?? <ReferenceControls scope={scope} types={requiredTypes.filter(typeId => typeId !== rowCapability?.typeId)} withCheck={rowCapability === undefined} />}
     </section>
   );
 }

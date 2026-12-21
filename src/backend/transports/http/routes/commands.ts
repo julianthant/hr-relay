@@ -1,16 +1,21 @@
 import { z } from "zod";
-import { CommandIdSchema } from "../../../../rules/identity/ids.js";
+import { CommandIdSchema, PositiveIntSchema, RunIdSchema, type ActorId } from "../../../../rules/identity/ids.js";
 import { CommandRefusal } from "../../../runs/commands/command-refusal.js";
 import { BulkRunCommandRequestSchema, DashboardCommandRequestSchema } from "../../../../rules/commands/commands.js";
 import { createOperatorCommandIngress } from "../../../runs/commands/operator-command-ingress.js";
 import { assertRequestActor } from "../request-identity.js";
 import { MalformedCommandJsonError } from "./failure-status.js";
 
-import type { HonoRequest } from "hono";
+import type { Context, HonoRequest } from "hono";
 import type { DashboardApp } from "./api-types.js";
 import type { CommandsRouteDeps } from "./commands-types.js";
 
-const WorkerCommandPathSchema = z.strictObject({ commandId: CommandIdSchema });
+const CommandPathSchema = z.strictObject({ commandId: CommandIdSchema });
+const RetryResultQuerySchema = z.strictObject({
+  runId: z.tuple([RunIdSchema]).transform(([runId]) => runId),
+  expectedVersion: z.tuple([z.string().regex(/^[1-9][0-9]*$/u).transform(Number).pipe(PositiveIntSchema)])
+    .transform(([expectedVersion]) => expectedVersion),
+});
 
 async function readCommandJson(request: HonoRequest): Promise<unknown> {
   const text = await request.text();
@@ -20,6 +25,28 @@ async function readCommandJson(request: HonoRequest): Promise<unknown> {
     if (!(cause instanceof SyntaxError)) throw cause;
     throw new MalformedCommandJsonError(cause);
   }
+}
+
+function readCurrentRetryResult(readback: NonNullable<CommandsRouteDeps["retryCommandResult"]>, request: Request,
+  lookup: Parameters<NonNullable<CommandsRouteDeps["retryCommandResult"]>["read"]>[0]) {
+  let result: ReturnType<typeof readback.read>;
+  try {
+    result = readback.read(lookup);
+  } catch (error) {
+    if (!readback.hasCurrentSessionCredential(request)) return { state: "unavailable" } as const;
+    throw error;
+  }
+  return readback.hasCurrentSessionCredential(request) ? result : { state: "unavailable" } as const;
+}
+
+function retryResult(c: Context<{ Variables: { requestActorId: ActorId } }>, readback: CommandsRouteDeps["retryCommandResult"]) {
+  c.header("Cache-Control", "no-store");
+  const request = c.req.raw;
+  if (readback === undefined || !readback.hasCurrentSessionCredential(request)) return c.json({ state: "unavailable" });
+  const { commandId } = CommandPathSchema.parse(c.req.param());
+  const target = RetryResultQuerySchema.safeParse(c.req.queries());
+  if (!target.success) return c.json({ state: "unavailable" });
+  return c.json(readCurrentRetryResult(readback, request, { commandId, actor: c.get("requestActorId"), target: target.data }));
 }
 
 export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDeps): void {
@@ -52,18 +79,17 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     return c.json(result, status);
   });
 
-
-  // Outside /api/v1/commands/: a read must not cross the mutation ingress guard.
   app.get("/api/v1/worker-commands/:commandId", c => {
-    const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
+    const { commandId } = CommandPathSchema.parse(c.req.param());
     if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
     return c.json(deps.workerCommandResult(commandId));
   });
   app.get("/api/v1/run-commands/:commandId/resume-result", c => {
-    const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
+    const { commandId } = CommandPathSchema.parse(c.req.param());
     if (deps.resumeCommandResult === undefined) throw new Error("resume-command-result-unavailable");
     return c.json(deps.resumeCommandResult(commandId));
   });
+  app.get("/api/v1/run-commands/:commandId/retry-result", c => retryResult(c, deps.retryCommandResult));
 
   app.post("/api/v1/commands/bulk", async (c) => {
     const body = await readCommandJson(c.req);
@@ -75,5 +101,4 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     );
     return c.json(result, result.state === "refused" ? 422 : 200);
   });
-
 }

@@ -1,11 +1,11 @@
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { WorkbookActiveSelectionSchema, type WorkbookLibraryEntry } from "../../../models/dashboard/workbook-library.js";
+import type { ReferenceSelection } from "./run-launch-draft-model.js";
 
 export const MISSING_REFERENCE_REASON = "Add a reference spreadsheet first.";
 const MISSING_REFERENCE_TEXT = ERROR_CATALOG.WORKBOOK_REFERENCE_MISSING.text;
 
 type ReferenceSource = Readonly<{ libraryId: string; version: number; sheetId: string }>;
-type ReferenceSelection = Readonly<{ libraryId: string; sheetIds: readonly string[] }>;
 
 interface WorkbookReferenceOptions {
   readonly requiredTypes: readonly string[];
@@ -43,10 +43,12 @@ function requiredEntries(options: WorkbookReferenceOptions, typeId: string, inde
   const selection = selections[typeId];
   if (selection === undefined) throw new Error(ERROR_CATALOG.WORKBOOK_REFERENCE_MISSING.text);
   const entry = localEntry(catalog, selection.libraryId);
+  if (!entry || selection.version !== undefined && selection.version !== entry.version) throw invalidWorkbook();
+  const expectedVersion = selection.version ?? entry.version;
   const row = selectedRows?.typeId === typeId ? selectedRows.rows[index] : undefined;
-  if (!entry || selection.sheetIds.length === 0 || row !== undefined && !selection.sheetIds.includes(row.sheetId)
-    || !selection.sheetIds.every(sheetId => eligible(eligibleSources, selection.libraryId, entry.version, sheetId))) throw invalidWorkbook();
-  return selection.sheetIds.map(sheetId => WorkbookActiveSelectionSchema.parse({ entry: index + 1, libraryId: entry.libraryId, sheetId, expectedVersion: entry.version,
+  if (selection.sheetIds.length === 0 || row !== undefined && !selection.sheetIds.includes(row.sheetId)
+    || !selection.sheetIds.every(sheetId => eligible(eligibleSources, selection.libraryId, expectedVersion, sheetId))) throw invalidWorkbook();
+  return selection.sheetIds.map(sheetId => WorkbookActiveSelectionSchema.parse({ entry: index + 1, libraryId: entry.libraryId, sheetId, expectedVersion,
     ...(row?.sheetId === sheetId ? { selectedRow: { sheetId, rowId: row.rowId } } : {}) }));
 }
 

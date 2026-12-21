@@ -4,10 +4,10 @@ import { RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
 import { sourceBrowserMode } from "../../start/rerun-values.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { readStoredFailureEvidence, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
-import { FailureRetryWireSchema } from "../../../../models/dashboard/failure-display.js";
 import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 import { aggregateMemberRetryAvailable } from "../run-retry.js";
 import { ocrChildRetryAvailable } from "../../lifecycle/ocr-review-authority.js";
+import { standaloneOcrRetryRefusal } from "../../lifecycle/standalone-ocr-page-replay.js";
 import { retainedRunProtectedBindings } from "../../../../models/write-safety/protected-input.js";
 import {
   FailureDetailWireSchema,
@@ -144,6 +144,14 @@ export function failureDecision(failure: FailureDetailWire): RunDecisionWire {
     : [{ id: "retry", send: { via: "action", actionKey: failure.retry.key } }]);
 }
 
+function delegationRetryAvailable(canonical: NonNullable<RunDetailQueryDeps["canonical"]>, run: RunRecord): boolean {
+  const repositories = canonical.database.authority;
+  const resolveDescriptor = (workflowId: string) => canonical.descriptors.resolve(workflowId);
+  if (standaloneOcrRetryRefusal(repositories, run, resolveDescriptor) !== undefined) return false;
+  return run.envelope.parent === undefined || ocrChildRetryAvailable(repositories, canonical.reader, run, resolveDescriptor)
+    || aggregateMemberRetryAvailable(repositories, canonical.reader, run, resolveDescriptor);
+}
+
 function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord): FailureDetailWire["retry"] {
   const canonical = deps.canonical;
   if (canonical === undefined || failure.writeState !== "not-attempted") return undefined;
@@ -157,11 +165,9 @@ function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: Failure
       || repositories.writeIntents.listByRun(run.envelope.runId).length > 0) return undefined;
     if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
       .some(attempt => attempt.envelope.runId !== run.envelope.runId && attempt.lifecycle.state !== "terminal")) return undefined;
-    if (run.envelope.parent !== undefined && !ocrChildRetryAvailable(repositories, canonical.reader, run,
-      workflowId => canonical.descriptors.resolve(workflowId)) && !aggregateMemberRetryAvailable(repositories, canonical.reader, run,
-      workflowId => canonical.descriptors.resolve(workflowId))) return undefined;
-    return FailureRetryWireSchema.parse({ key: "retry-failed-step", label: "Retry step", kind: "command", command: "retry",
-      expectedVersion: run.version, intent: "neutral", icon: "retry", placement: ["banner"] });
+    if (!delegationRetryAvailable(canonical, run)) return undefined;
+    return { key: "retry-failed-step", label: "Retry step", kind: "command", command: "retry",
+      expectedVersion: run.version, intent: "neutral", icon: "retry", placement: ["banner"] };
   });
 }
 

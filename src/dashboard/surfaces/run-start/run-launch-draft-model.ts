@@ -9,7 +9,7 @@ import type { RerunLaunchSource } from "./run-launch-model.js";
 import type { PdfRunDraft, PdfRunPicks } from "./run-start-pdfs.js";
 import type { ManualRows } from "./run-steps-model.js";
 
-export type ReferenceSelection = Readonly<{ libraryId: string; sheetIds: readonly string[] }>;
+export type ReferenceSelection = Readonly<{ libraryId: string; sheetIds: readonly string[]; version?: number }>;
 type WorksheetSource = Readonly<{ libraryId: string; version: number; sheetId: string }>;
 export type CheckPick = Readonly<{ sheetIds: readonly string[] }>;
 export type ReferenceDraft = Readonly<{ libraryId: string }>;
@@ -96,7 +96,9 @@ export function selectedStepKeys(draft: LaunchDraft, workflow: RunStartWorkflow 
 }
 
 export function changeWorkflow(draft: LaunchDraft, workflow: RunStartWorkflow | undefined, today?: string): LaunchDraft {
-  return { ...freshLaunchDraft(workflow, today), referenceDrafts: draft.referenceDrafts, valueDrafts: draft.valueDrafts, copiedOmissions: draft.copiedOmissions };
+  const referenceDrafts = Object.fromEntries(Object.entries(draft.referenceDrafts)
+    .filter(([typeId]) => draft.referenceSelections[typeId]?.version === undefined));
+  return { ...freshLaunchDraft(workflow, today), referenceDrafts, valueDrafts: draft.valueDrafts, copiedOmissions: draft.copiedOmissions };
 }
 
 export function changeTypedValue(draft: LaunchDraft, workflow: RunStartWorkflow, field: string, value: string | boolean): LaunchDraft {

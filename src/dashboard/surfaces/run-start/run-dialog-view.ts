@@ -9,6 +9,7 @@ import { shownRepeatWarning } from "./run-dialog-state.js";
 import { planRefusalNotice, type BrowserMode, type StartPriority } from "./run-start-model.js";
 import type { RunStartInputView } from "./run-start-input.js";
 import type { runStartGates } from "./run-start-gates.js";
+import type { rerunRosterMode } from "./run-start-roster-model.js";
 import type { RunStartStepsView } from "./run-start-steps.js";
 import type { RunStartWorkflow } from "./run-start.js";
 
@@ -37,6 +38,8 @@ type RunDialogViewInput = Readonly<{
   input: RunStartInputView;
   stepsView: RunStartStepsView;
   isRerun: boolean;
+  originalRosterMode: ReturnType<typeof rerunRosterMode>;
+  savedRosterUnavailable: boolean;
   workflows: readonly RunStartWorkflow[];
   steps: RunStartWorkflow["steps"];
   customizeSteps: boolean;

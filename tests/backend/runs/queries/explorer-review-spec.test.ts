@@ -49,6 +49,16 @@ it("serves every readable definition with its ordered steps and every declared t
   }
 });
 
+it("serves the Standalone OCR review failures with short operator labels", () => {
+  const review = workflow("standalone-ocr").reviewSpec;
+  const outcomes = decision(review, "read-document-result").outcomes;
+  assert.deepEqual(outcomes.map(({ value, label, stops }) => [value, label, stops]), [
+    ["succeeded", "Finishes", false],
+    ["OCR_NO_REVIEWABLE_RECORDS", "No reviewable records", true],
+    ["OCR_REVIEW_REFUSED", "Review changed", true],
+  ]);
+});
+
 it("derives run options from Start run declarations only", () => {
   assert.deepEqual(workflow("onboarding").reviewSpec.options.map(option => [option.id, option.label, option.initial]),
     [["mode", "Hire mode", "new-hire"], ["dry-run", "Dry run", "false"],

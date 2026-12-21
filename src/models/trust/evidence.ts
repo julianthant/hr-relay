@@ -8,7 +8,7 @@ import {
 import { RedactedFieldSchema } from "../../rules/redaction/redaction.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
 import { WriteStateSchema } from "./failure.js";
-import { GateDecisionOutcomeSchema } from "./gate-decisions.js";
+import { GateDecisionOutcomeSchema } from "./gate-decision-outcome.js";
 import { GateSourceKindSchema } from "../workflow/gates.js";
 import { VerificationVerdictSchema, RunReceiptResultSchema, RunReceiptConfidenceSchema } from "./receipt-vocabulary.js";
 import { ActionWriteProofSchema } from "./action-write-proof.js";

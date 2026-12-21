@@ -210,8 +210,30 @@ together; later schema additions do not rewrite that evidence or substitute toda
 The retained value must still parse through the current review schema. Workflow replay and snapshot
 release keep their separate current-build and freshness checks.
 
-OCR defaults to review-only completion. Explicit release mode parks on its registered operator
-gate. `resolve-gate` verifies the exact current revision, digest and selected record IDs, freezes
+**Standalone OCR** uses the PDF launcher for Oath, Emergency Contact and I-9. Each attached PDF
+starts one public run and one private OCR child. Relay fixes the child to review-only, with no
+approval action, approved snapshot or downstream release. Open Records on the public run to correct
+current records and compare the original pages. A PDF with zero reviewable records fails. When
+some pages fail and records are available, Retry of an eligible failed page rebuilds Records from
+the replacement while retaining successful page outcomes. Cancelling the owner cascades to its
+active OCR work.
+
+Native Retry keeps the reading ID. An eligible cancelled run or a failed run with unfinished page
+work can reuse authenticated committed readings without calling the provider for those pages.
+Relay refuses Retry for a failed run whose current pages all settled successfully without a record.
+The operator uses Rerun to review and confirm a new reading.
+For an interrupted Standalone OCR source, native Retry refuses. Rerun opens with unfinished
+steps selected and uses an authenticated continuation that keeps the original reading ID.
+
+The standalone Start contract requires a named saved roster version or an explicit no-roster mode.
+The dashboard PDF launcher offers both as a Roster choice and starts on the saved roster.
+The launcher keeps the PDF selection and Roster choice visible when spreadsheet compatibility
+is missing or fails to load. Saved roster requires usable spreadsheet references.
+**No roster** clears the chosen spreadsheet, skips the spreadsheet library wait and plans with
+zero workbook references. Switching back asks for a roster spreadsheet again. Direct form choices
+exclude mixed Verify and OnBase filing. Standalone OCR uses no SharePoint download or Old Kronos.
+
+Explicit release mode on the private reader parks on its registered operator gate. `resolve-gate` verifies the exact current revision, digest and selected record IDs, freezes
 the snapshot and settles the gate in one authority transaction. Approval rechecks the registered
 lookup dependencies and current page/lookup outcomes; pending replacements and an older review
 after replacement completion refuse until a rebuilt revision is published. Parent completion returns that

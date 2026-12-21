@@ -13,8 +13,9 @@ import { createRowWait } from "./row-wait.js";
 import { composeAnswer, type ComposeExtras, type RunWiringConfirm } from "./run-answer-send.js";
 import { correctionLaunchesFor, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { decisionHeld, dispatchIfDecisionCurrent, sendRunCommand, type LiveRun, type RunCommandSession } from "./run-command-send.js";
+import { usePendingRetrySettlement, useRetryCheck } from "./run-retry-check.js";
 import { answerDecision } from "./run-decision-answer.js";
-import { commandBlocksDecision, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
+import { commandBlocksDecision, isStandaloneRetry, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
 import { keepRunLogs, keptRunLogsState, projectRunLogs, runPanelSnapshot, type RowIdentity, type RunLogAuthority, type RunLogSnapshot } from "./run-log-adapter.js";
 import { RunLogIdentityError } from "./run-log-identity.js";
 import { identityRefusalReason } from "./run-log-notes.js";
@@ -101,8 +102,9 @@ function useCommandSession(client: DashboardClient, row: LogSelection["row"], bi
 }
 
 function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, command: RunCommandAttempt | undefined): RunCommandAttempt | undefined {
-  const { owner, binding } = session;
-  const newest = newestDecision(binding, facts);
+  const { owner } = session;
+  const newest = newestDecision(session.binding, facts);
+  usePendingRetrySettlement(session.binding?.executor, newest !== undefined && isStandaloneRetry(facts, newest.envelope) ? newest.envelope.commandId : undefined);
   const kept = retainedDecision(newest, facts);
   const envelope = kept?.envelope, state = kept?.state, feedback = kept?.feedback;
   const retained = useMemo<RunCommandAttempt | undefined>(() => envelope === undefined || state === undefined ? undefined : { owner, envelope, state, feedback },
@@ -145,7 +147,9 @@ function useDecisionAnswers(input: Readonly<{ session: RunCommandSession; facts:
 
 type RunHandlers = ReturnType<typeof useRetries> & ReturnType<typeof useDecisionAnswers>;
 
-function offeredHandlers({ detail, batchRetry, parked }: RunDecisionFacts, handlers: RunHandlers): Partial<RunHandlers> {
+function offeredHandlers(facts: RunDecisionFacts, handlers: RunHandlers, answerable: boolean, shown: RunCommandAttempt | undefined): Partial<RunHandlers> {
+  if (!answerable || shown !== undefined && commandBlocksDecision(facts, shown)) return {};
+  const { detail, batchRetry, parked } = facts;
   const checksParkedWrite = parked?.actions.some(action => action.kind === "command" && action.command === "check-parked-write") === true;
   return { onDecision: handlers.onDecision,
     ...(detail?.childRetry === undefined ? {} : { onChildRetry: handlers.onChildRetry }),
@@ -156,7 +160,8 @@ function offeredHandlers({ detail, batchRetry, parked }: RunDecisionFacts, handl
 function useReplay(session: RunCommandSession, facts: RunDecisionFacts, shown: RunCommandAttempt | undefined, dayLoaded: boolean) {
   const envelope = facts.workflowAvailable && shown?.state === "uncertain" ? shown.envelope : undefined;
   const replay = useCallback(() => { if (envelope !== undefined) void sendRunCommand(session, envelope, true); }, [envelope, session]);
-  return envelope === undefined || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
+  const retained = session.binding?.executor.retainedAttempts().find(attempt => attempt.request.commandId === envelope?.commandId);
+  return envelope === undefined || retained?.scope.standaloneRetrySource !== undefined || isStandaloneRetry(facts, envelope) || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
 }
 
 export function useRunWiring(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined, confirm?: RunWiringConfirm) {
@@ -165,14 +170,20 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const { session, command } = useCommandSession(client, row, binding);
   const { snapshot } = value, { corrections, live } = session;
   const loaded = value.state === "loaded", dayLoaded = binding?.authority.dayState.day.state === "loaded";
-  const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections }), [row, snapshot, loaded, corrections]);
+  const workflow = binding?.authority.catalog.find(entry => entry.id === row.workflowId);
+  const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections, workflow }), [row, snapshot, loaded, corrections, workflow]);
   const writable = binding?.scope.readOnlyReason === undefined;
   const answerable = writable && facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
-  live.current = { session, facts, answerable, command };
+  const route = binding?.authority.selection.route, executor = binding?.executor, { owner } = session;
+  const { runId, rowRevision, traceId, attempt } = row;
+  const retryView = useMemo(() => ({ owner, route, executor, answerable, runId, rowRevision, traceId, attempt, workflow }),
+    [owner, route, executor, answerable, runId, rowRevision, traceId, attempt, workflow]);
+  const current = { session, facts, answerable, command, retryView };
+  live.current = current;
   const shown = useShownCommand(session, facts, command);
   const handlers = { ...useRetries(session, facts, loaded && writable), ...useDecisionAnswers({ session, facts, loaded, workflowLabel, confirm }) };
   const replay = useReplay(session, facts, shown, dayLoaded);
-  const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
-  const offered: Partial<RunHandlers> = open ? offeredHandlers(facts, handlers) : {};
-  return { ...value, ...offered, command: shown, replay: writable ? replay : undefined, failure: facts.failure };
+  const checkOutcome = useRetryCheck(current, shown);
+  const offered = offeredHandlers(facts, handlers, answerable, shown);
+  return { ...value, ...offered, command: shown, replay: writable ? replay : undefined, checkOutcome, failure: facts.failure, workflow: facts.workflow };
 }

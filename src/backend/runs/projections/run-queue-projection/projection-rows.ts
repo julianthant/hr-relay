@@ -22,7 +22,7 @@ import { projectQueuePipeline } from "./projection-row-pipeline.js";
 import type { QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 
-type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
+type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "cancelledReadingRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "getFailure" | "getRunBatch" | "listGateResults" | "listWorkerSlots" | "recordMembers"
   | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "writeInFlight">;
 
@@ -297,6 +297,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     named: run.displayName !== undefined,
     hasReviewPanel: descriptor?.capabilities?.review ?? false,
     batchMemberRetryAvailable: deps.authority.batchMemberRetryAvailable?.(run) === true,
+    cancelledReadingRetryAvailable: status === "cancelled" && deps.authority.cancelledReadingRetryAvailable?.(run) === true,
     aggregateMemberRetryAvailable: run.envelope.parent?.edgeId !== "onbase-filing"
       && deps.authority.aggregateMemberRetryAvailable?.(run) === true,
   });

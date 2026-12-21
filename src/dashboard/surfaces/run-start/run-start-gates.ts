@@ -7,6 +7,7 @@ import type * as launchDraft from "./run-launch-draft-model.js";
 import { MISSING_REFERENCE_REASON } from "./run-start-references.js";
 import { type RunInputPreview } from "./run-start-input-preview.js";
 import { pdfRunOfferedFields, unpickedPdfRunField, type usePdfRunInput } from "./run-start-pdfs.js";
+import { pdfRosterMode } from "./run-start-roster-model.js";
 import type { runStartSpreadsheetReadiness, useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import { adjacentRunStartStage, type RunStartStage, type runStartStages } from "./run-start-timeline.js";
 import type { RunStartWorkflow } from "./run-start.js";
@@ -29,6 +30,8 @@ type GateFacts = Readonly<{
   handOffReason: string | null;
   plan: StartPlanResponse | null;
   snapshot: RerunValuesSnapshot | null;
+  savedRosterUnavailable: boolean;
+  freshRosterUnavailable: boolean;
   supportsDryRun: boolean;
   dryRun: boolean;
   checks: { state: RunChecksState; readOnlyReason?: string | undefined };
@@ -100,21 +103,29 @@ function rerunGatesOf({ snapshot, supportsDryRun, readiness }: GateFacts, inputR
   return { dryRunGone, rerunInputBlocked: dryRunGone || !interrupted && refused, referencesUnavailable: !interrupted && readiness.referencesUnavailable };
 }
 
+function savedRosterBlocked({ freshRosterUnavailable, pdfSurface, pdfInput, readiness }: GateFacts): boolean {
+  return freshRosterUnavailable || pdfRosterMode(pdfSurface, pdfInput.picks) === "saved"
+    && (readiness.referencesUnavailable || readiness.spreadsheetGone);
+}
+
 export function runStartGates(facts: GateFacts) {
-  const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage } = facts;
+  const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage, savedRosterUnavailable } = facts;
   const blockedReason = inputBlockedReason(facts);
   const pdfFields = pdfLaunchFields(facts);
   const inputRefused = rerunInputBlockedOf(facts, blockedReason);
   const stepsFailure = stepsFailureOf(facts);
   const stepsBlockedReason = stepsFailure?.text ?? null;
   const { omissionMismatch, ...omitted } = omittedStepsOf(facts);
-  const rerunInputGone = rerunInputGoneOf(facts, inputRefused);
+  const rerunInputGone = !savedRosterUnavailable && rerunInputGoneOf(facts, inputRefused);
   const { dryRunGone, ...rerunGates } = rerunGatesOf(facts, inputRefused || rerunInputGone);
+  const next = adjacentRunStartStage(launchStages, currentStage, "next");
+  const rerunInputBlocked = savedRosterUnavailable ? next === null || dryRunGone : rerunGates.rerunInputBlocked;
   const gates: LaunchGates = {
-    next: adjacentRunStartStage(launchStages, currentStage, "next"), inputBlocked: blockedReason !== null || spreadsheets.checkPending,
+    next, inputBlocked: blockedReason !== null || spreadsheets.checkPending || savedRosterBlocked(facts),
     stepsBlocked: stepsBlockedReason !== null, optionsBlocked: pdfFields.optionsBlockedReason !== null,
     ...rerunGates,
-    checksBlocked: checks.readOnlyReason === undefined ? runChecksBlocked(checks.state) : adjacentRunStartStage(launchStages, currentStage, "next") === null,
+    rerunInputBlocked,
+    checksBlocked: checks.readOnlyReason === undefined ? runChecksBlocked(checks.state) : next === null,
     path: launchStages.map(stage => stage.label),
     omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun ? { dryRun } : {}),
   };

@@ -83,7 +83,10 @@ export function projectWorkflowStartSteps(descriptor: AnyWorkflowDescriptor): Wo
   });
 }
 
-export function projectWorkflowStartReadiness(workflow: WorkbookReferenceWorkflow, compatibility: WorkbookCompatibility): WorkflowStartReadiness {
+export function projectWorkflowStartReadiness(
+  workflow: WorkbookReferenceWorkflow & Partial<Pick<AnyWorkflowDescriptor, "canonicalInput">>,
+  compatibility: WorkbookCompatibility,
+): WorkflowStartReadiness {
   if (workflow.workbookReference === undefined) return { scope: "workbook-sources", state: "ready" };
   const workflowId = WorkflowIdSchema.parse(workflow.id);
   const projection = compatibility.workflows.find(candidate => candidate.workflowId === workflow.id);

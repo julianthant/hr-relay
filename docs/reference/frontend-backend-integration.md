@@ -127,7 +127,7 @@ Preflight, storage and Intake use typed clients. Fixtures provide data in the de
 | Shell and workflow catalog | Typed bootstrap/day client; `workflow-catalog-model.ts` derives the served catalog from registered bootstrap authority and source policy | Stable workflow IDs, labels, start capability and availability remain distinct. Bootstrap carries actor, clock, descriptor/config identity and storage/readiness. Missing or invalid bootstrap fails visibly. |
 | Queue and row commands | `useDashboardDay` consumes the served day snapshot and day events | Exact day, generation and cursor, run and item identity, attempt, containment, status, revision, rollup, and action descriptors. Reconnect resumes the last cursor; stale events cannot replace newer rows. Runtime commands retain CAS and command identity. Retry and delete use explicit command settlement and readback. Archive actions and row context menus are absent. Footer and outcome controls retain descriptor authority; keyboard preferences omit the absent menu binding. |
 | Logs and OCR Records | `LogSample` reads served Logs. The Records renderer uses `useOcrReviewEditor`. | Ordered stable step/action IDs, timestamps, field observations, decisions, screenshot dimensions/availability and exact record/page identity. OCR correction and selection must survive navigation; approval needs one explicit matching result. An unknown write offers reconciliation, not a blind retry. |
-| Start and Rerun | Shared launch and rerun models use the typed planner and client | Accepted inputs, required/omittable steps, resolved options, plan/source identity and matching command result. PDF plans display one selectable Read document step with OCR as its system label. Its checkbox maps to `ocrMode` and retains delegation and approval. The parent document type determines the fields. Served OCR remains child-only. I-9 Lookup and SharePoint Download are parent-only. Keep downstream outcomes pending until approval. Interactive work has queue priority over Bulk background batches; labels do not imply immediate execution or preemption. Preserve pending locks, refusal and exact-attempt recovery. Fresh dashboard launches start with Dry run off; it is an explicit operator choice. Sign-in steps stay included while a required form action on that system remains. A selectable catalog entry does not establish executable registration. |
+| Start and Rerun | Shared launch and rerun models use the typed planner and client | Accepted inputs, required/omittable steps, resolved options, plan/source identity and matching command result. PDF plans with an OCR omission offer a Read document checkbox that maps to `ocrMode` and retains delegation and approval. The selected form determines the Standalone OCR fields. Standalone OCR serves the review-only PDF start through one private OCR child per run. The private reader has no start surface. I-9 Lookup and SharePoint Download are parent-only. Keep downstream outcomes pending until approval. Interactive work has queue priority over Bulk background batches; labels do not imply immediate execution or preemption. Preserve pending locks, refusal and exact-attempt recovery. Fresh dashboard launches start with Dry run off; it is an explicit operator choice. Sign-in steps stay included while a required form action on that system remains. A selectable catalog entry does not establish executable registration. |
 | Settings, protected values and paths | Existing typed editor clients and revision/readback models | Personal contains General and Account. General contains the ordinary settings and Account contains protected credentials. Effective/default/override values, field metadata, persisted/active revisions and protected authority state. Names follow field paths; credential autocomplete is scoped to UCPath. Display dimensions follow the canonical settings fields. Pending save locks controls; uncertain save checks the original attempt. Native path picking remains behind its existing client. |
 | ChatGPT account in General | `ChatGptAccountContext` supplies `ChatGptAccountPort`; production mounts the served account adapter, the mock composition mounts synthetic account routes and an inert authorization opener | Continue with ChatGPT calls sign-in directly with plan use requested; no intermediate dashboard dialog. The adapter owns verified identity, real consent/eligibility, loading/expired/unavailable/usage-limit state and acknowledged sign-in/sign-out. OAuth and secure token persistence belong to the backend. The typed account client reads state, starts sign-in, reads its original bounded completion, cancels, signs out, and explicitly tests OCR through the existing fixed synthetic-page diagnostic; tokens never enter the browser. Known expired sessions retain Disconnect; unknown account state does not imply credentials. OCR test loading, completion, refusal and uncertainty stay separate from account identity; a lost response is not retried. Unknown completion reads current state once without retry. Confirmed local sign-out remains distinct from a remote-revocation warning. Identity alone does not enable plan use. Provider budget/model and API-key controls are absent; Connected snapshots retain expiry and read state again at expiry. |
 | Preflight and storage | Typed Preflight/doctor query and rerun clients | Served checks, scope/fingerprints, checked time and explicit unavailable/history state. Rerun retains the completed report's nodes and geometry. Shared remedy mapping navigates to Credentials, Routes, Storage, Sessions or Settings; rendering performs no repair. Storage excludes run history. |
@@ -201,7 +201,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
+| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`, `retryCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/run-commands/:commandId/resume-result`, and `GET /api/v1/run-commands/:commandId/retry-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
@@ -245,6 +245,25 @@ readback confirms only when the reported runs equal those changes, the selected 
 at the expected version, a nested run's Resume changed that run alone, and each changed run reads
 back unpaused at or after its recorded version.
 
+Read-only `GET /api/v1/run-commands/:commandId/retry-result?runId=<id>&expectedVersion=<version>`
+uses the current actor and active profile session credential to check a retained Standalone OCR
+Retry attempt. The no-store response contains `state: "recorded"`, `commandId`, the source `target`
+and `successorRunId` when a single authority snapshot proves the command, audit, and native
+`operator-retry` lifecycle settlement agree. The lifecycle request names the original command and
+the exact revision of the live top-level failed or cancelled source. The settlement names the
+same-session successor created at revision 1. Missing or mismatched evidence returns
+`{ state: "unavailable" }`, and a command ID that names a bulk parent does too. Corrupt stored
+records fail the request instead. The caller holds the attempt in memory for the current session.
+
+Logs issues this lookup once per explicit **Check outcome** when the original Retry reply was
+lost. It uses a bounded read outside the tab's latest-wins slots. A recorded result must name the
+original command and exact source revision. Logs then verifies the source and the successor with
+the same readback used for an applied Retry reply. A retained applied reply goes directly to
+readback. A change of view or session invalidates an outstanding Check. Returning to the source day
+allows a new explicit Check under the original actor, client and profile authority when the
+source revision, workflow, trace and attempt still match. The original Retry command identity
+remains held for that session.
+
 The BFF stamps `requestedAt` when it admits an operator command, so OCR review readback compares
 every other field of the recorded request with the one sent, both after the reply and on Check
 result. Shell command readback reads the served state again on the readback waits when a read is
@@ -285,6 +304,10 @@ original failed child and revision still match. A root run or changed revision c
 Successful, replaced, paused, approved and uncertain-write children have no retry action. The native
 refresh holds the parent until all accepted replacements settle, then resumes the same run to
 rebuild its review.
+
+Run detail also withholds Retry for a failed Standalone OCR run whose pages all settled successfully
+without a reviewable record. The command path enforces the same refusal. [Data intake](data-intake-and-edit-data.md#44-durable-extracted-records)
+describes when the original reading can be reused.
 
 The command envelope carries `commandId`, `requestedAt`, `requestedBy`, `source`, and optional
 `reason`. The request adds its exact `family`, `type`, target, and payload. Run targets use
@@ -339,9 +362,12 @@ new run. Rerun creates a new attempt with explicit lineage, never overwrites the
 The workbook catalogue serves rename, pin, tags, source and type changes, Sync, and removal.
 Catalogue actions check both the catalogue and content revisions. The immutable action record
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
-Runs read the current spreadsheet and bind its library ID, worksheet ID and content revision at
-planning. Start confirmation and live row choices check that revision. Old run reference envelopes
-keep their original bytes for historical evidence.
+Runs with a workbook source bind its library ID, worksheet ID and content revision at planning.
+Start confirmation and live row choices check that revision. With an empty library, bootstrap
+reports Standalone OCR workbook sources as unavailable and offers the `import-workbook` fix.
+An explicit Standalone OCR no-roster entry plans and confirms with zero workbook references.
+Named-roster entries require the captured selection and revalidate it at confirmation. Old run
+reference envelopes keep their original bytes for historical evidence.
 
 Runs with captured workbook references advertise the lazy `workbook-writes` section. Native receipt
 events order its existing Logs decision rows. Row choices carry the original receipt digest and live
@@ -741,6 +767,33 @@ each accepted entry before confirmation.
 Interrupted Rerun submits the source run ID, revision and step selection with no submissions or
 workbook picks. Planning and Start authenticate the retained input, manual values and workbook
 references against that run. These plans describe one subject.
+
+Ordinary Standalone OCR Start checks workflow readiness and OCR provider availability. Before
+storing the plan and again before consuming it, the backend verifies that each planned PDF belongs
+to the local operator, exactly matches its retained upload reference and has verified bytes in the
+current profile. A failed check refuses planning or requires a fresh plan at confirmation, before
+any run is queued. Confirmation also requires the plan's operator.
+
+Standalone OCR planning and confirmation require a fresh reading ID for the PDF and form on
+Start and Rerun, including source-bound Rerun from failed or cancelled runs. Retained runs and deletion
+records for both Standalone OCR and its private reader count as prior use. An authenticated
+interrupted continuation keeps its reading identity. Exact replay returns the accepted command's
+result without rechecking the attachment. Native Retry keeps the original reading identity.
+
+Completed Standalone OCR Rerun binds one fresh review attempt to the source run ID and revision.
+The completed public run requires Rerun for a new reading.
+The values response serves the original PDF reference, form and roster mode in `sourceInput`, with
+roster values cleared. Each saved roster worksheet appears in source order in `spreadsheets` with
+`typeId`, `libraryId`, `sheetId` and numeric content `version`. Use that version as the selection's
+`expectedVersion`. Explicit no-roster sources have zero worksheet selections. Protected sources
+receive a refusal without worksheet metadata.
+
+Planning and confirmation check the local profile's PDF upload and verified bytes, the original
+form, reading mode and dry-run setting, and the complete ordered workbook captures against the
+source run. Every referenced worksheet must still be active at its original content revision.
+Changed, removed or incomplete evidence requires a fresh review and cannot substitute rows from
+another revision. The response carries no workbook rows, row identifiers, snapshot contents or
+snapshot digests. Confirmation leaves last-used worksheet preferences and the source run intact.
 
 A workflow declares `plannedOutputs(input, references)` to project output facts from parsed input and captured references. These become `planned[].outputs` in the retained plan and public response and are bound into its input fingerprint. `src/models/dashboard/run-outputs.ts` owns the closed vocabulary: `workbook` with a known row count or `after-review`, a concrete `worksheet-archive` with its worksheet/row membership, or `worksheet-archives` with `after-row-choice` when packaging membership is unresolved. Confirm renders those served facts; absence never creates an output placeholder. A plan describes intended output, not a produced artifact.
 

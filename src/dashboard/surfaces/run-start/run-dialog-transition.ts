@@ -27,7 +27,7 @@ function sourceSettled(state: RunDialogState, event: Extract<RunDialogEvent, { t
   const load: RerunLoad = identity.runId === source.request.runId && identity.version === source.request.expectedVersion
     ? { state: "ready", snapshot: event.snapshot } : { state: "failed", message: catalogText("BOUNDARY_VALIDATION_FAILED"), retryable: false };
   const next = { ...state, source: { ...source, load } };
-  if (state.unattended === undefined || load.state === "ready" && rerunsInOneClick(load.snapshot)) return step(next);
+  if (state.unattended === undefined || load.state === "ready" && !event.requiresReview && rerunsInOneClick(load.snapshot)) return step(next);
   return step({ ...cleared(next, ["unattended"]), stage: "Steps" });
 }
 

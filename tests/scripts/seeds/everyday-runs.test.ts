@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "../../../scripts/seeds/everyday-runs.js";
-import { demoRunInput } from "../../../scripts/seeds/everyday.js";
+import { demoRunInput, everydayHistory } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
@@ -55,4 +55,17 @@ it("records write-free preview runs as real headless runs and leaves notificatio
   expect(separations.some(row => row.write !== undefined && row.run.envelope.dryRun === false)).toBe(true);
   expect(separations.filter(row => row.write === undefined).every(row => row.run.envelope.dryRun === true)).toBe(true);
   expect(preview.runs.every(row => row.run.envelope.browserMode === "headless" && row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
+});
+
+it("keeps standalone OCR in everyday history with no saved roster binding", () => {
+  const history = everydayHistory(seed.now, seed.profileId).build([]);
+  const standalone = history.runs.filter(({ run }) => run.envelope.workflow === "standalone-ocr");
+
+  expect(history.readOnlyWorkflows).toContain("standalone-ocr");
+  expect(standalone.length).toBeGreaterThan(0);
+  for (const { run, write } of standalone) {
+    expect(run.input.parsed.value).toMatchObject({ rosterMode: "none", rosterChoice: "not-required", roster: null });
+    expect(run.input.workbookReferences).toBeUndefined();
+    expect(write).toBeUndefined();
+  }
 });

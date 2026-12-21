@@ -74,8 +74,9 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
-OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
+Separations, Onboarding, Work-Study, Emergency Contact, I-9 Check and Standalone OCR are
+`served`. UCPath Check is `assistant-only`. The private OCR reader, I-9 Lookup, OnBase and CRM
+Doc Download are `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the
@@ -230,8 +231,14 @@ rows can open Logs and existing gate review without public catalog selection or 
 Served OCR Records uses the authenticated review section and revision-bound command paths.
 
 On a failed standalone run, Retry step in Logs opens the same Rerun review as Queue when the
-failure shows no write attempt and both actions match the current run revision. Opening the
-review sends no command. Child retries, batch retries and value corrections keep their own controls.
+failure shows no write attempt and both actions match the current run revision, except for the
+served Standalone OCR page Retry. Standalone OCR offers Retry step in Logs for an eligible failed
+reading and Retry in Queue for an eligible cancelled reading. Both send the revision-bound Retry
+command and require exact source and direct successor proof. An uncertain result offers Check
+outcome in Logs on the same source revision under the same authenticated authority, including
+after returning to the day. Check reads the retained result and successor without sending another
+command. Explicit Rerun opens its review without sending a command. Child retries, batch retries
+and value corrections keep their own controls.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
 The served branch uses `useDashboardDay` only when the composition has served data sources.
@@ -265,6 +272,12 @@ More offers log exports and, when available, opens Rerun or Records. Opening eit
 The Logs body holds member Pause and Stop, Retry, pending feedback and Replay exact decision.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
 The server sends a refused log panel again. The dashboard shows the refusal without a client Retry button.
+
+When **Retry step** for Standalone OCR has an uncertain outcome, Logs keeps it disabled and
+offers **Check outcome** while the original source authority is current. Check reads evidence for
+the same command. It confirms only after verifying the exact source and its successor. Missing
+or mismatched evidence keeps the outcome uncertain and leaves Check available when the source
+is current. Check never submits another Retry. [Retry result contract](frontend-backend-integration.md#command-outcomes-and-recovery).
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
@@ -357,11 +370,17 @@ to its trigger while leaving the Run or Rerun dialog open. Enter selects the foc
 
 Rerun prefills safe source identity fields in Values, using the declared input parser. Protected
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun
-uses the source run's retained input and workbook references. Ordinary Rerun preselects the source
-spreadsheet and worksheets when they are still available. The operator inspects them in Steps and
-confirms a new capture of their current content. Ordinary Onboarding Rerun keeps the source input
+uses the source run's retained input and workbook references. When the workflow allows a fresh workbook
+capture, ordinary Rerun preselects the source spreadsheet and worksheets if they are still available.
+The operator inspects them in Steps and confirms a new capture of their current content. Ordinary Onboarding Rerun keeps the source input
 identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
+
+Standalone OCR shows the original roster choice in Rerun and requires activation of **Start run**
+on the final review. Completed Rerun keeps the original PDF and form. Saved roster requires the same active
+workbook version and sends the source worksheet IDs in their original order. Missing or changed
+evidence blocks Start. An explicit **No roster** sends no workbook references. Read-only review
+shows the served choice with Start disabled.
 
 A Rerun whose source read fails outside the error contract says "Couldn't read the earlier run. Try again." with Retry, which reads the source again. A failure that carries the contract keeps its own sentence and shows Retry only when the server marks it retryable. A reply outside the contract reads "The dashboard could not read the server's reply." everywhere else.
 
@@ -408,10 +427,11 @@ records, and missing required fields block approval. A valid manually entered ID
 warning, but manual provenance remains distinct from verified lookup evidence. I-9 page selections
 bind their section pages. Relationship and boolean controls retain their closed choices.
 
-Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
-before downstream outcomes. Approved inputs become read-only and immutable. Standalone OCR has no
-downstream approval; its existing Records remain editable after completion when current authority
-permits corrections. Discarded review can restore with Ctrl+Z/Cmd+Z while
+Selected valid records contribute to the approval count for OCR runs with release authority.
+Those runs require explicit approval before downstream outcomes. Approved inputs become read-only
+and immutable. Use **Standalone OCR** in Run to attach PDFs, select a saved roster or
+**No roster** and choose Oath, Emergency Contact or I-9. Each PDF has its own run. Open Records from Queue or Logs to review the original
+pages and correct records after completion. Standalone runs have no approval action. Discarded review can restore with Ctrl+Z/Cmd+Z while
 focus remains in Records; typing fields keep native undo. Approval cannot be undone this way.
 
 Roster and document-type choices share one row. Direct document choices exclude Verify. Field
