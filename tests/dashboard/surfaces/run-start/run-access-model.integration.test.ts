@@ -75,14 +75,14 @@ it.each(["untouched", "input", "close"] as const)("keeps keyboard landing after 
   const close = document.querySelector<HTMLButtonElement>(".launch-dialog .ds-dialog-close");
   assert.ok(option);
   assert.ok(close);
-  assert.equal(document.activeElement, close);
+  assert.equal(document.activeElement === close, true);
   if (landing !== "untouched") {
     option.focus();
-    assert.equal(document.activeElement, option);
+    assert.equal(document.activeElement === option, true);
   }
   if (landing === "close") {
     close.focus();
-    assert.equal(document.activeElement, close);
+    assert.equal(document.activeElement === close, true);
   }
   await act(async () => pending.resolve(report));
   await settleAll();
@@ -233,7 +233,7 @@ it.each([false, true])("identifies an unavailable settings read and requires exp
   await act(async () => pending.resolve());
   await settleAll();
   assert.equal(checks.querySelector('[role="status"]')?.textContent, "All checks passed");
-  assert.equal(checks.querySelector('[role="alert"]'), null);
+  assert.equal(checks.querySelector('[role="alert"]') === null, true);
   assert.equal(dialog.disabled("Start live run"), false);
   assert.ok(document.activeElement?.closest(".launch-dialog"));
   assert.deepEqual([open.mock.calls, planned.mock.calls, executed.mock.calls, h.closed], [[], [], [], []]);
@@ -318,7 +318,7 @@ it.each([false, true].flatMap(rerun => ["empty", "foreign", "stale", "unavailabl
   assert.equal(dialog.disabled("Start live run"), true);
   if (inventoryState !== "empty") {
     assert.match(dialog.text(), /couldn’t verify the Duo security key/u);
-    assert.equal(document.querySelector("[data-run-check-fix]"), null);
+    assert.equal(document.querySelector("[data-run-check-fix]") === null, true);
     assert.deepEqual([planned.mock.calls, executed.mock.calls, h.closed], [[], [], []]);
     return;
   }

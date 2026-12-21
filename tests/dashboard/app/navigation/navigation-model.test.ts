@@ -119,9 +119,9 @@ async function backDuringDuo(launch: boolean) {
       assert.deepEqual(window.history.state, accountEntry);
       assert.equal(window.history.length, length);
       assert.ok(workspace);
-      assert.equal(host.querySelector(".dashboard-shell"), workspace);
+      assert.equal(host.querySelector(".dashboard-shell") === workspace, true);
       assert.ok(ceremony);
-      assert.equal(host.querySelector(".hub-duo-setup"), ceremony);
+      assert.equal(host.querySelector(".hub-duo-setup") === ceremony, true);
       assert.equal(begin.mock.calls.length, 1);
       return;
     }
