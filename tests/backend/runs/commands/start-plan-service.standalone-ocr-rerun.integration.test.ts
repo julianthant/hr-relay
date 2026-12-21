@@ -4,6 +4,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, it } from "vitest";
 import { workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { ProfileSessionRefusedError } from "../../../../src/backend/profiles/profile-errors.js";
 import { createStartPlanService, type StartPlanWire } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { readOcrReviewAuthority } from "../../../../src/backend/runs/lifecycle/ocr-review-authority.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -164,13 +165,16 @@ function assertNoRosterReview(context: Awaited<ReturnType<typeof completedSource
   return search;
 }
 
-function rerunFixture(context: Awaited<ReturnType<typeof standaloneSource>>) {
+function rerunFixture(context: Awaited<ReturnType<typeof standaloneSource>>, assertCurrent?: () => void) {
   const { database, clock, canonical, resolve, parent: { descriptor }, source, admission, workbooks, ocrProviderAvailable } = context;
   const { authority } = database;
   const active = authority.runtimeConfig.get();
   assert.ok(active);
   const descriptors = { resolve };
-  const verifyOcrRerunPdf = (ref: ArtifactRef) => { inspectArtifactDeletionFile(admission, ref); };
+  const verifyOcrRerunPdf = (ref: ArtifactRef) => {
+    assertCurrent?.();
+    inspectArtifactDeletionFile(admission, ref);
+  };
   const service = createStartPlanService({ authority: database, authorityRead: database, descriptors, workbooks,
     verifyOcrRerunPdf, ocrProviderAvailable, clock, ids: { uuid: randomUUID }, planTtlMs: 600_000,
     plannedBy: LOCAL_OPERATOR_ACTOR_ID, configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId });
@@ -426,10 +430,9 @@ it("refuses a different PDF, form, roster mode or ordered worksheet set and inco
     { workbookReferences: workbookReferences.slice(0, 1) },
   ]) assert.throws(() => plan(patch), { code: "invalid-value" });
   const run = { ...source, input: { ...source.input, workbookReferences: source.input.workbookReferences?.slice(0, 1) ?? [] } };
-  const forgedRead = readRerunValues({ database, descriptors: { resolve },
+  assert.throws(() => readRerunValues({ database, descriptors: { resolve },
     reader: { read: () => ({ state: "present", disposition: "live", run }) },
-    verifyOcrRerunPdf: ref => { inspectArtifactDeletionFile(admission, ref); } }, target);
-  assert.deepEqual(forgedRead, { state: "refused", code: "source-invalid" });
+    verifyOcrRerunPdf: ref => { inspectArtifactDeletionFile(admission, ref); } }, target), /delegation-root-create-binding-mismatch/u);
   assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [source]);
 });
 
@@ -492,25 +495,64 @@ it("refuses a removed source workbook after the normal plan removal lock expires
   assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [source]);
 });
 
-it("refuses corrupt and missing PDF bytes at review, planning and confirmation", async () => {
-  const context = await completedSource("none");
-  const { upload, admission, source } = context;
+it.each(["done", "interrupted"] as const)("binds %s Rerun confirmation to the planning operator", async outcome => {
+  const context = await standaloneSource("none", outcome);
+  const { authority, descriptor, plan, confirmation, confirm } = rerunFixture(context);
+  const reviewed = plan(outcome === "interrupted" ? { submissions: [] } : {});
+  assert.equal(reviewed.planned.length, 1);
+  const foreign = context.canonical.kernel.execute({ ...confirmation(reviewed), requestedBy: "other-actor" });
+  assert.ok(foreign.state === "rejected" && foreign.code === "replan-required");
+  assert.match(foreign.message, /local operator who reviewed this plan/u);
+  assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [context.source]);
+
+  const successor = authority.runs.get(singleAppliedRunId(confirm(reviewed)));
+  assert.ok(successor);
+  assert.equal(StandaloneOcrCanonicalValue.parse(successor.input.parsed.value).document.id, context.upload.artifact.id);
+  if (outcome === "interrupted") {
+    assert.equal(successor.envelope.itemId, context.source.envelope.itemId);
+    assert.deepEqual(successor.input.parsed, context.source.input.parsed);
+  }
+});
+
+it.each(["done", "interrupted"] as const)("distinguishes corrupt and missing PDF bytes for %s Rerun", async outcome => {
+  const context = await standaloneSource("none", outcome);
+  const { upload, admission, source, database } = context;
   const { authority, descriptor, read, plan, confirm } = rerunFixture(context);
-  const reviewed = plan();
+  const review = () => plan(outcome === "interrupted" ? { submissions: [] } : {});
+  assert.equal(read().state, "available");
+  const reviewed = review();
   assert.deepEqual(reviewed.refused, []);
   const file = join(admission.artifactRoot, `${upload.artifact.sha256}.artifact`);
-  const assertUnavailable = () => {
-    assert.deepEqual(read(), { state: "refused", code: "source-invalid" });
-    assert.throws(plan, { code: "invalid-value" });
-    const refused = confirm(reviewed);
-    assert.ok(refused.state === "rejected" && refused.code === "replan-required");
-    assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
-    assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [source]);
-  };
-  writeFileSync(file, "{}");
-  assertUnavailable();
+  const generation = database.getMeta().authorityGeneration;
+  writeFileSync(file, "{");
+  assert.throws(() => read(), error => error instanceof Error && error.cause instanceof SyntaxError);
+  assert.throws(review, /Standalone OCR evidence could not be decoded/u);
+  assert.equal(database.getMeta().authorityGeneration, generation);
+  assert.throws(() => confirm(reviewed), /Standalone OCR evidence could not be decoded/u);
+  assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [source]);
+
   unlinkSync(file);
-  assertUnavailable();
+  const missingGeneration = database.getMeta().authorityGeneration;
+  assert.deepEqual(read(), { state: "refused", code: "source-invalid" });
+  assert.throws(review, { code: "invalid-value" });
+  assert.equal(database.getMeta().authorityGeneration, missingGeneration);
+  const refused = confirm(reviewed);
+  assert.ok(refused.state === "rejected" && refused.code === "replan-required");
+  assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [source]);
+});
+
+it.each(["done", "interrupted"] as const)("propagates stale profile custody during %s Rerun review and planning", async outcome => {
+  const context = await standaloneSource("none", outcome);
+  const stale = new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+  const { authority, descriptor, read, plan } = rerunFixture(context, () => { throw stale; });
+  const generation = context.database.getMeta().authorityGeneration;
+  assert.throws(() => read(), error => error === stale);
+  assert.throws(() => plan(outcome === "interrupted" ? { submissions: [] } : {}), error => error === stale);
+  assert.equal(context.database.getMeta().authorityGeneration, generation);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [context.source]);
 });
 
 it.each(["failed", "cancelled"] as const)("requires the original readable PDF for a fresh Rerun of a %s reading", async outcome => {
@@ -542,8 +584,11 @@ it.each(["failed", "cancelled"] as const)("requires the original readable PDF fo
       [source.envelope.runId, acceptedId].sort());
     assert.deepEqual(authority.runs.get(source.envelope.runId), source);
   };
-  writeFileSync(file, "{}");
-  assertUnavailable();
+  writeFileSync(file, "{");
+  assert.throws(plan, /Standalone OCR evidence could not be decoded/u);
+  assert.throws(() => confirm(reviewed), /Standalone OCR evidence could not be decoded/u);
+  assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
+  assert.deepEqual(authority.runs.get(source.envelope.runId), source);
   unlinkSync(file);
   assertUnavailable();
 });

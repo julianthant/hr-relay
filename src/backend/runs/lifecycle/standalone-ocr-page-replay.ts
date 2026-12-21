@@ -258,24 +258,23 @@ function retryRuntimeCurrent(repositories: AuthorityRepositories, envelope: RunR
   return repositories.runtimeConfig.matchesClaim({ generation, settingsRevision, settingsFingerprint, configFingerprint });
 }
 
-export function standaloneOcrRetryRefusal(repositories: AuthorityRepositories, run: RunRecord,
+function interruptedRetryRefusal(): RunRecordRefusal {
+  return { reason: "illegal-transition", from: "terminal", to: "queued",
+    message: "Open Rerun to review unfinished steps and continue this interrupted Standalone OCR run." };
+}
+
+function completedRetryRefusal(): RunRecordRefusal {
+  return { reason: "illegal-transition", from: "terminal", to: "queued",
+    message: "Use Rerun to review and confirm a new reading for completed Standalone OCR." };
+}
+
+function retryEvidenceRefusal(repositories: AuthorityRepositories, run: RunRecord, failed: boolean,
   resolveDescriptor: ((workflowId: string) => AnyWorkflowDescriptor | undefined) | undefined): RunRecordRefusal | undefined {
-  const { envelope, lifecycle } = run;
-  if (envelope.workflow !== "standalone-ocr" || envelope.parent !== undefined) return;
-  const outcome = lifecycle.state === "terminal" ? lifecycle.outcome : undefined;
-  if (outcome === "interrupted") {
-    return { reason: "illegal-transition", from: "terminal", to: "queued",
-      message: "Open Rerun to review unfinished steps and continue this interrupted Standalone OCR run." };
-  }
-  if (outcome === "done") {
-    return { reason: "illegal-transition", from: "terminal", to: "queued",
-      message: "Use Rerun to review and confirm a new reading for completed Standalone OCR." };
-  }
-  if (!retryRuntimeCurrent(repositories, envelope)) return { reason: "runtime-stale" };
   try {
-    const failed = outcome === "failed";
-    if (failed && currentUnwrittenFailure(repositories, run) === undefined) {
-      return { reason: "policy-refused" };
+    if (failed) {
+      const failure = currentUnwrittenFailure(repositories, run);
+      if (failure === undefined) return { reason: "policy-refused" };
+      if (failure.code === "RUN_INTERRUPTED_BY_CRASH") return interruptedRetryRefusal();
     }
     const allPagesWithoutRecords = hasSettledRecordlessPages(repositories, run, resolveDescriptor?.("ocr-page"));
     if (failed && allPagesWithoutRecords) {
@@ -286,4 +285,21 @@ export function standaloneOcrRetryRefusal(repositories: AuthorityRepositories, r
     if (error instanceof RunContinuationRefusedError || error instanceof OcrReviewRefusedError) return { reason: "policy-refused" };
     throw error;
   }
+}
+
+export function standaloneOcrRetryRefusal(repositories: AuthorityRepositories, run: RunRecord,
+  resolveDescriptor: ((workflowId: string) => AnyWorkflowDescriptor | undefined) | undefined): RunRecordRefusal | undefined {
+  const { envelope, lifecycle } = run;
+  if (envelope.workflow !== "standalone-ocr" || envelope.parent !== undefined) return;
+  const outcome = lifecycle.state === "terminal" ? lifecycle.outcome : undefined;
+  if (outcome === "interrupted") return interruptedRetryRefusal();
+  if (outcome === "done") return completedRetryRefusal();
+  if (outcome !== "failed" && outcome !== "cancelled") return { reason: "policy-refused" };
+  if (!retryRuntimeCurrent(repositories, envelope)) return { reason: "runtime-stale" };
+  const item = { workflow: envelope.workflow, itemId: envelope.itemId };
+  if (repositories.runs.nextItemAttempt(item) !== envelope.attempt + 1) return { reason: "policy-refused" };
+  if (repositories.runs.listByItem(item).some(attempt => attempt.lifecycle.state === "terminal" && attempt.lifecycle.outcome === "done")) {
+    return completedRetryRefusal();
+  }
+  return retryEvidenceRefusal(repositories, run, outcome === "failed", resolveDescriptor);
 }

@@ -9,6 +9,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import { validateNativeLifecycleRequest } from "../../storage/sqlite/native-lifecycle-request.js";
 import { CanonicalRetrySourceRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
+import { isInterruptedRerunSource } from "../start/recovery-plan.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 
 type RetryLookup = {
@@ -64,7 +65,7 @@ function matchesLifecycleSettlement(journal: LifecycleReads, lookup: RetryLookup
     && settled.result.appliedVersion === 1 && settled.result.continuation === undefined;
 }
 
-function retriedSource(reader: Pick<RunRecordService, "read">, descriptors: Descriptors,
+function retriedSource(reader: Pick<RunRecordService, "read">, descriptors: Descriptors, repositories: RetryAuthority["authority"],
   { runId, expectedVersion }: RetryLookup["target"]) {
   const source = reader.read(runId);
   if (source.state !== "present" || source.run.version !== expectedVersion) return undefined;
@@ -73,19 +74,18 @@ function retriedSource(reader: Pick<RunRecordService, "read">, descriptors: Desc
     || (lifecycle.outcome !== "failed" && lifecycle.outcome !== "cancelled")) return undefined;
   const descriptor = descriptors.resolve(envelope.workflow);
   if (descriptor?.canonicalInput !== StandaloneOcrCanonicalInput || descriptor.id !== envelope.workflow
-    || descriptor.version !== envelope.descriptorVersion || descriptor.contractFingerprint !== envelope.contractFingerprint) return undefined;
+    || descriptor.version !== envelope.descriptorVersion || descriptor.contractFingerprint !== envelope.contractFingerprint
+    || isInterruptedRerunSource(repositories, source.run)) return undefined;
   return source.run;
 }
 
-function matchesRunLineage(reader: Pick<RunRecordService, "read">, descriptors: Descriptors,
-  target: RetryLookup["target"], successorRunId: RunId): boolean {
-  const source = retriedSource(reader, descriptors, target);
-  if (source === undefined) return false;
+function matchesRunLineage(reader: Pick<RunRecordService, "read">,
+  source: NonNullable<ReturnType<typeof retriedSource>>, successorRunId: RunId): boolean {
   const next = reader.read(successorRunId);
   if (next.state !== "present") return false;
   const { envelope } = source;
   const successor = next.run.envelope;
-  return successor.runId === successorRunId && successor.retryOf === target.runId && successor.parent === undefined
+  return successor.runId === successorRunId && successor.retryOf === envelope.runId && successor.parent === undefined
     && successor.workflow === envelope.workflow && successor.itemId === envelope.itemId
     && successor.attempt > envelope.attempt && next.run.sessionId === source.sessionId;
 }
@@ -112,7 +112,9 @@ export function createRetryCommandResultQuery(database: RetryAuthority, reader: 
       const audit = database.authority.commandAudits.findByCommand(id);
       if (audit === undefined || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(request)) return { state: "unavailable" };
       const successorRunId = auditedSuccessor(audit, lookup);
-      if (successorRunId === undefined || !matchesRunLineage(reader, descriptors, target, successorRunId)
+      if (successorRunId === undefined) return { state: "unavailable" };
+      const source = retriedSource(reader, descriptors, database.authority, target);
+      if (source === undefined || !matchesRunLineage(reader, source, successorRunId)
         || !matchesLifecycleSettlement(database.authority.lifecycleJournal, lookup, successorRunId)) return { state: "unavailable" };
       const result = RetryCommandResultWireSchema.safeParse({ state: "recorded", commandId: id, target, successorRunId });
       if (!result.success) throw new Error("retry-command-result-invalid-record", { cause: result.error });
