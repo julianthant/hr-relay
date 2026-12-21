@@ -89,7 +89,6 @@ it('preserves exact blank-header bindings only without a key or an owner', () =>
   const synced = applyMasterChange(current);
   expect(synced.receipt).toMatchObject({ state: 'applied', version: 2, changes: [] });
   expect(synced.workbook.sheets[0]).toEqual({ ...sheet, sourceHeaderRow: 1 });
-
   for (const proof of [
     { ownership: WorkbookOwnershipSchema.parse({ '["people","header","column:0"]': { owner: 'operator' } }) },
     { ownership: WorkbookOwnershipSchema.parse({ '["people","first","roster.notes"]': { owner: 'operator' } }) },
@@ -137,7 +136,8 @@ it('keeps a genuine operator edit when an exact duplicate-header layout proves t
 });
 
 function largeWorkbook(rows: number) {
-  const workbook = syncInput().workbook; workbook.name = 'Large.xlsx';
+  const workbook = syncInput().workbook;
+  workbook.name = 'Large.xlsx';
   workbook.sheets[0].rows = [workbook.sheets[0].rows[0], ...Array.from({ length: rows }, (_, index) => ({ id: `row-${index}`, cells: [{ value: `synthetic-${index}` }, { value: `note-${index}` }] }))];
   return workbook;
 }
@@ -183,7 +183,6 @@ it('refuses clearing an owned binding and retains previously cleared ownership d
   expect(result.receipt).toMatchObject({ state: 'refused', reason: 'invalid', version: 2, changes: [] });
   expect(result.ownership).toEqual(realEdit.ownership);
   expect(result.workbook).toEqual(realEdit.workbook);
-
   const sync = syncInput(result.ownership);
   if (sync.operation.change.kind !== 'sync') throw new Error('Expected a Sync operation');
   sync.operation.change.expectedVersion = result.receipt.version;
@@ -243,7 +242,9 @@ it('applies an unowned mapped worksheet removal and refuses one that still has o
   const ownership = WorkbookOwnershipSchema.parse({ '["archive","first","roster.notes"]': { owner: 'operator' } });
   const operation = WorkbookOperationSchema.parse({ ...input.operation, source: { kind: 'operator' },
     change: { kind: 'save', expectedVersion: 1, workbook: { ...workbook, sheets: workbook.sheets.slice(1) } } });
-  const save = (next: WorkbookOwnership, witnesses: typeof input.context.witnesses = []) => applyMasterChange({ ...input, workbook, ownership: next, operation, preserveUnmappedPositions: true, context: { captured: true, witnesses } });
+  const save = (next: WorkbookOwnership, witnesses: typeof input.context.witnesses = []) => applyMasterChange({
+    ...input, workbook, ownership: next, operation, preserveUnmappedPositions: true, context: { captured: true, witnesses },
+  });
   expect(save({}, [{ sheetId: 'people', rowId: 'first', keyFieldId: 'eid', key: 'synthetic-a' }])).toMatchObject({ receipt: { state: 'applied', version: 2 }, ownership: {}, workbook: { sheets: [workbook.sheets[1]] } });
   expect(save(ownership)).toMatchObject({ receipt: { state: 'refused', reason: 'invalid', version: 1 }, workbook, ownership });
   expect(save({}, [{ sheetId: 'archive', rowId: 'first', keyFieldId: 'eid', key: 'synthetic-a' }])).toMatchObject({ receipt: { state: 'refused', reason: 'invalid', version: 1 }, workbook });
@@ -338,7 +339,6 @@ it('protects an operator clear through setup, mapping and a workflow patch', () 
     expect(refused.ownership).toEqual(ownership);
     expect(context).toEqual({ captured: false, witnesses: [] });
   }
-
   const incoming = structuredClone(workbook);
   incoming.sheets[0].rows.forEach((row, index) => { row.id = `incoming-${index}`; });
   incoming.sheets[0].rows[1].cells[1].value = 'Downloaded name';
