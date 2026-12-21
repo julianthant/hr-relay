@@ -23,7 +23,7 @@ export function activityFailureText(error: unknown): string {
 const unavailableActivityClient = {};
 
 type ActivityRequest = { client: ActivityClient | undefined; from: string; to: string; enabled: boolean };
-type BrowseRequest = { request: ActivityRequest; selection: ActivityPopulationSelection | undefined; browse: string; sources: WorkflowSourcePolicy };
+type BrowseRequest = { request: ActivityRequest; authority: object | undefined; selection: ActivityPopulationSelection | undefined; browse: string; sources: WorkflowSourcePolicy };
 type SettledBrowse = { request: BrowseRequest; result?: ActivityDrilldownData; error?: unknown };
 type LoadedBrowse = Extract<ActivityDrilldownData, { state: "loaded" }>;
 type Completed = { resource: SettingsRead<ActivityPopulationSelection>; selection: ActivityPopulationSelection; browse: LoadedBrowse };
@@ -78,7 +78,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
   const { client, enabled } = request;
   const browseKey = canonicalJsonStringify(browse === null ? null : JSON.parse(JSON.stringify(browse)));
   const browseInput = useMemo(() => enabled && browseKey !== "null" ? ActivityPopulationBrowseSchema.safeParse(JSON.parse(browseKey)) : undefined, [enabled, browseKey]);
-  const browseRequest = useMemo<BrowseRequest>(() => ({ request, selection, browse: browseKey, sources }), [request, selection, browseKey, sources]);
+  const browseRequest = useMemo<BrowseRequest>(() => ({ request, authority, selection, browse: browseKey, sources }), [request, authority, selection, browseKey, sources]);
   const { resource: browseResource, read: cachedBrowse } = useActivityRead<ActivityDrilldownData>(client, `activity-browse:${selection?.snapshot.token ?? "none"}:${browseKey}:${canonicalJsonStringify(sources)}`);
   const [observedBrowse, setSettled] = useState<SettledBrowse>();
   const settled = observedBrowse?.request === browseRequest ? observedBrowse : cachedBrowse.value === undefined ? observedBrowse : { request: browseRequest, result: cachedBrowse.value };
@@ -93,7 +93,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
     }, "DASHBOARD_READ_FAILED").then(result => { if (active) setSettled({ request: browseRequest, result }); }, error => {
       const entry = keptActivityRanges.get(client, [authority], rangeKey);
       if (entry !== undefined && entry.value.selection === selection) keptActivityRanges.keep(client, [authority], rangeKey, { ...entry, value: { ...entry.value, readAt: -Infinity } });
-      if (active) setSettled({ request: browseRequest, error });
+      if (active) setSettled({ request: browseRequest, error, result: { state: "unavailable", reason: activityFailureText(error) } });
     });
     return () => { active = false; };
   }, [client, enabled, selection, browseInput, browseRequest, sources, browseResource, authority, rangeKey, attempt]);
@@ -103,7 +103,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
 type ActivityBrowseState = ReturnType<typeof useActivityBrowse>;
 
 function retainedBrowse(settled: SettledBrowse | undefined, selection: ActivityPopulationSelection | undefined, browse: ActivityBrowse | null): boolean {
-  if (settled?.result === undefined || selection === undefined || settled.request.selection !== selection || browse === null) return false;
+  if (settled?.result === undefined || "error" in settled || selection === undefined || settled.request.selection !== selection || browse === null) return false;
   const previous = JSON.parse(settled.request.browse) as ActivityBrowse | null;
   return previous !== null && browse.run === undefined && previous.run === undefined && browse.metric === previous.metric && browse.workflow === previous.workflow;
 }
@@ -111,7 +111,7 @@ function retainedBrowse(settled: SettledBrowse | undefined, selection: ActivityP
 function browsePending(range: ActivityRange, view: ActivityBrowseState, current: boolean, browse: ActivityBrowse | null): boolean {
   if (browse === null || view.browseInput?.success === false) return false;
   if (range.base.state === "loading") return true;
-  return range.selection !== undefined && (view.cachedBrowse.state === "loading" || !current && view.cachedBrowse.state !== "failed");
+  return range.selection !== undefined && (view.cachedBrowse.state === "loading" || !current);
 }
 
 function useBrowseView(range: ActivityRange, view: ActivityBrowseState, browse: ActivityBrowse | null) {
@@ -162,10 +162,19 @@ function activityData(range: ActivityRange, projected: ReturnType<typeof project
   return projected === undefined ? { state: "loading" } : { state: "loaded", report: projected };
 }
 
+function refreshingRefusal({ settled, browseRequest }: ActivityBrowseState): ActivityDrilldownData | undefined {
+  if (settled?.result?.state !== "unavailable") return undefined;
+  const previous = settled.request;
+  if (previous.request !== browseRequest.request || previous.authority !== browseRequest.authority
+    || previous.browse !== browseRequest.browse || previous.sources !== browseRequest.sources) return undefined;
+  return settled.result;
+}
+
 function browseData(view: ActivityBrowseState, state: ReturnType<typeof useBrowseView>, history: Completed | undefined): ActivityDrilldownData | undefined {
   if (history !== undefined) return history.browse;
   if (state.invalidBrowse) return { state: "unavailable", reason: ERROR_CATALOG.ACTIVITY_POPULATION_BROWSE_INVALID.text };
-  if (state.failed) return view.cachedBrowse.value ?? { state: "unavailable", reason: activityFailureText(view.settled?.error) };
+  if (state.failed) return view.cachedBrowse.value ?? view.settled?.result;
+  if (state.pending && !state.current && !state.retain) return refreshingRefusal(view);
   return state.current || state.retain ? view.settled?.result : undefined;
 }
 

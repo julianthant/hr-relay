@@ -1,4 +1,5 @@
-import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { dsFocus } from "../../ds/theme/tokens.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../settings/settings-model.js";
 import { LogFeed, type LogDecisionHandler, type LogTools } from "./logs/log-feed.js";
 import type { SearchLogNotes } from "./logs/log-feed-search.js";
@@ -99,7 +100,7 @@ function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStag
   </>;
 }
 
-export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecision, onCancelRun, header = NO_HEADER, body = NO_BODY }: {
+export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecision, onCancelRun, header = NO_HEADER, body = NO_BODY, regionRef }: {
   title: string;
   steps: readonly LogStep[];
   timeline: readonly LogTimelineStage[];
@@ -107,6 +108,7 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   onCancelRun?: (entryId: string) => void;
   header?: LogPanelHeader;
   body?: LogPanelBody;
+  regionRef?: Ref<HTMLElement>;
 }) {
   const [searching, setSearching] = useState(false);
   const { navigation, content, initialStepId, openingReady, searchNotes, afterStep, timeNote, trailingContent } = body;
@@ -116,7 +118,7 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
     {navigation}
     {runActions && <div role="group" aria-label="Run actions" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-ui-stroke px-4 py-2 empty:hidden">{runActions}</div>}
   </>;
-  return <section id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className="ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-table)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]">
+  return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-table)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
     {content ? <><PanelHead {...head} />{below}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
       trailingContent={trailingContent} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
       searchNotes={searchNotes} navigation={feedNavigation(head, timeline, below)} />}

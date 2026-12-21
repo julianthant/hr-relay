@@ -1,0 +1,241 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { chromium } from "playwright";
+import { act, createElement, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, it, vi } from "vitest";
+import { ViewNavigationContext, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
+import type { ActivityClient } from "../../../../src/dashboard/state/activity-wiring-adapter.js";
+import { ActivityReport } from "../../../../src/dashboard/surfaces/activity/activity.js";
+import { activityRangeValue } from "../../../../src/dashboard/surfaces/activity/activity-model.js";
+import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { FIXTURE_DAY_WIRE, FIXTURE_IDS, FIXTURE_RUN_DETAILS } from "../../../support/fixtures/dashboard/fixture-day.js";
+import { browseResult, changeRunData, clientOf, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
+
+type Population = ReturnType<typeof selection>;
+type BrowseReply = Awaited<ReturnType<ActivityClient["readActivityPopulation"]>>;
+const runs = { metric: "completed", page: 0 } as const;
+const logsSelector = 'section[aria-label="Selected run logs"]';
+const loadingSelector = '[aria-label="Loading Analytics runs"][aria-busy="true"]';
+const headingSelector = '[aria-label="Analytics runs"] > h2';
+const served = { fixture: "served" } as const;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function mountReport(client: ActivityClient, selected: Population, initial: NonNullable<ViewRoute["activityBrowse"]> = runs) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  function Report() {
+    const [view, setView] = useState<ViewRoute>({ activityBrowse: initial });
+    return createElement(ViewNavigationContext.Provider, { value: {
+      view, start: false, setStart() {}, update: patch => setView(current => ({ ...current, ...patch })),
+    } }, createElement(ActivityReport, {
+      client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {}, workflowSources: served,
+    }));
+  }
+  return {
+    host,
+    render: () => act(async () => root.render(createElement(Report))),
+    dispose: async () => { await act(async () => root.unmount()); host.remove(); },
+  };
+}
+
+function button(host: HTMLElement, label: string) {
+  const match = [...host.querySelectorAll("button")].find(candidate => candidate.textContent === label);
+  assert.ok(match, label);
+  return match;
+}
+
+async function beginPassiveRefresh(client: ActivityClient, host: HTMLElement) {
+  const next = selection([{ status: "done", title: "Updated result" }]);
+  const refreshed = { ...next, snapshot: { ...next.snapshot, token: "ap1.refreshed.signature" } };
+  const population = vi.mocked(client.activityPopulation);
+  const read = vi.mocked(client.readActivityPopulation);
+  const populationReply = Promise.withResolvers<Population>();
+  const browseReply = Promise.withResolvers<BrowseReply>();
+  population.mockReturnValueOnce(populationReply.promise);
+  read.mockReturnValueOnce(browseReply.promise);
+  const retry = button(host, "Retry");
+  retry.focus();
+  await act(async () => changeRunData(client, refreshed.report.from));
+  assert.equal(population.mock.calls.length, 2);
+  assert.equal(read.mock.calls.length, 1);
+  assert.equal(document.activeElement, retry);
+  assert.equal(button(host, "Retry"), retry);
+  await act(async () => populationReply.resolve(refreshed));
+  assert.deepEqual(read.mock.calls[1]?.slice(0, 2), [refreshed, runs]);
+  assert.equal(document.activeElement, retry);
+  assert.equal(button(host, "Retry"), retry);
+  assert.equal(host.querySelector(loadingSelector), null);
+  return { retry, browseReply, refreshed };
+}
+
+it.each(["success", "repeated refusal", "breadcrumb focus"] as const)("keeps focused Runs Retry through a served passive refresh: %s", async outcome => {
+  const selected = selection([{ status: "done" }]);
+  const client = clientOf(selected);
+  vi.mocked(client.readActivityPopulation).mockRejectedValueOnce(new Error("initial browse refusal"));
+  const { host, render, dispose } = mountReport(client, selected);
+  try {
+    await render();
+    const { retry, browseReply, refreshed } = await beginPassiveRefresh(client, host);
+    if (outcome === "repeated refusal") {
+      await act(async () => browseReply.reject(new Error("updated browse refusal")));
+      assert.equal(button(host, "Retry"), retry);
+      assert.equal(document.activeElement, retry);
+      return;
+    }
+    const breadcrumb = button(host, "Analytics");
+    if (outcome === "breadcrumb focus") breadcrumb.focus();
+    await act(async () => browseReply.resolve({ selection: refreshed, browse: browseResult(refreshed, runs) }));
+    assert.match(host.querySelector("table")?.textContent ?? "", /Updated result/);
+    assert.equal(retry.isConnected, false);
+    assert.equal(document.activeElement, outcome === "success" ? host.querySelector(headingSelector) : breadcrumb);
+  } finally { await dispose(); }
+});
+
+it.each(["repeat refusal", "navigate away"] as const)("keyboard Retry joins the pending Runs read: %s", async outcome => {
+  const selected = selection([{ status: "done" }]);
+  const client = clientOf(selected);
+  vi.mocked(client.readActivityPopulation).mockRejectedValueOnce(new Error("initial browse refusal"));
+  const { host, render, dispose } = mountReport(client, selected);
+  const outside = document.body.appendChild(document.createElement("button"));
+  try {
+    await render();
+    const { retry, browseReply, refreshed } = await beginPassiveRefresh(client, host);
+    await act(async () => { retry.click(); retry.click(); });
+    assert.equal(document.activeElement, host.querySelector(headingSelector));
+    assert.equal(retry.isConnected, false);
+    assert.ok(host.querySelector(loadingSelector));
+    assert.equal(vi.mocked(client.activityPopulation).mock.calls.length, 2);
+    assert.equal(vi.mocked(client.readActivityPopulation).mock.calls.length, 2);
+    if (outcome === "navigate away") {
+      await act(async () => button(host, "Analytics").click());
+      outside.focus();
+    }
+    await act(async () => {
+      if (outcome === "repeat refusal") browseReply.reject(new Error("repeated browse refusal"));
+      else browseReply.resolve({ selection: refreshed, browse: browseResult(refreshed, runs) });
+    });
+    if (outcome === "repeat refusal") assert.equal(document.activeElement, button(host, "Retry"));
+    else {
+      assert.equal(document.activeElement, outside);
+      assert.equal(host.querySelector('[aria-label="Analytics runs"]'), null);
+      assert.ok(host.querySelector('[aria-label="Runs"]'));
+    }
+  } finally { await dispose(); outside.remove(); }
+});
+
+function logsClient(selected: Population) {
+  const client = clientOf(selected);
+  const [run] = selected.population;
+  const fixture = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.doneRun);
+  assert.ok(fixture && run);
+  const row = QueueSurfaceWireSchema.parse({ ...fixture, runId: run.runId, workflowId: run.workflowId });
+  client.dashboardDay = vi.fn(async () => ({ ...FIXTURE_DAY_WIRE, queueSurfaces: [row] }));
+  const detail = FIXTURE_RUN_DETAILS[FIXTURE_IDS.doneRun];
+  client.runDetail = vi.fn(async () => RunDetailWireSchema.parse({
+    ...detail, runId: row.runId, rowRevision: row.rowRevision, availableSections: ["logs"], captures: undefined,
+    timeline: { events: [], steps: [] },
+    header: { ...detail.header, runId: row.runId, attempt: row.attempt, traceId: row.traceId, workflowId: row.workflowId },
+  }));
+  client.runSection = vi.fn<ActivityClient["runSection"]>(async runId => RunDetailSectionResponseSchema.parse({ section: "logs",
+    payload: { runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
+  }));
+  return client;
+}
+
+async function buildRecoveryStylesheet() {
+  const { build } = await import("vite");
+  const { default: tailwindcss } = await import("@tailwindcss/vite");
+  const root = resolve(import.meta.dirname, "../../../../src/dashboard");
+  const entry = "\0report-retry-styles";
+  const result = await build({
+    root, configFile: false, envFile: false, logLevel: "warn",
+    plugins: [{
+      name: "report-retry-styles",
+      resolveId: id => id === "report-retry-styles" ? entry : undefined,
+      load: id => id === entry ? `
+        import "/app/index.css";
+        import "/ds/theme/hub-theme.css";
+        import "/ds/theme/tokens.css";
+      ` : undefined,
+    }, tailwindcss()],
+    build: { write: false, cssCodeSplit: false, rolldownOptions: { input: "report-retry-styles" } },
+  });
+  assert.ok(!Array.isArray(result) && "output" in result);
+  const stylesheet = result.output.find(file => file.fileName.endsWith(".css"));
+  assert.ok(stylesheet?.type === "asset");
+  const css = typeof stylesheet.source === "string" ? stylesheet.source : Buffer.from(stylesheet.source).toString("utf8");
+  return { path: `/${stylesheet.fileName}`, css };
+}
+
+async function assertPaintedRecoveryRings(heading: string, logs: string) {
+  const stylesheet = await buildRecoveryStylesheet();
+  const origin = "http://report-retry.test";
+  const states = [
+    { path: "/runs", markup: heading, selector: headingSelector },
+    { path: "/logs", markup: logs, selector: logsSelector },
+  ];
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.route("**/*", route => {
+      const url = route.request().url();
+      if (url === origin + stylesheet.path) return route.fulfill({ contentType: "text/css", body: stylesheet.css });
+      const state = states.find(candidate => url === origin + candidate.path);
+      if (!state) return route.abort();
+      return route.fulfill({ contentType: "text/html", body:
+        `<!doctype html><html data-hub data-hub-input="keyboard"><head><link rel="stylesheet" href="${stylesheet.path}"></head><body><button>Keyboard entry</button>${state.markup}</body></html>`,
+      });
+    });
+    for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      for (const { path, selector } of states) {
+        await page.goto(origin + path);
+        await page.keyboard.press("Tab");
+        assert.ok(await page.getByRole("button", { name: "Keyboard entry" }).evaluate(node => node === document.activeElement));
+        const target = page.locator(selector);
+        await target.focus();
+        assert.ok(await target.evaluate(node => node === document.activeElement));
+        const paint = await target.evaluate(node => {
+          const style = getComputedStyle(node);
+          return [node.matches(":focus-visible"), style.outlineStyle, style.outlineWidth, style.outlineOffset, style.outlineColor];
+        });
+        assert.deepEqual(paint, [true, "solid", "2px", "1px", "rgb(36, 93, 158)"], `${path} at ${String(viewport.width)}px`);
+        assert.ok(await target.isVisible());
+      }
+    }
+  } finally { await browser.close(); }
+}
+
+it("paints the keyboard ring on the Runs heading and on the exact served Logs recovery target", async () => {
+  const selected = selection([{ status: "done" }]);
+  const client = logsClient(selected);
+  const [run] = selected.population;
+  const browse = { ...runs, run: run.runId };
+  const reply = Promise.withResolvers<BrowseReply>();
+  vi.mocked(client.readActivityPopulation).mockRejectedValueOnce(new Error("initial browse refusal")).mockReturnValueOnce(reply.promise);
+  const { host, render, dispose } = mountReport(client, selected, browse);
+  try {
+    await render();
+    const retry = button(host, "Retry");
+    await act(async () => { retry.focus(); retry.click(); });
+    const heading = host.querySelector(headingSelector);
+    assert.ok(heading);
+    assert.equal(document.activeElement, heading);
+    const headingMarkup = host.innerHTML;
+    await act(async () => reply.resolve({ selection: selected, browse: browseResult(selected, browse) }));
+    const logs = host.querySelector(logsSelector);
+    assert.ok(logs);
+    assert.equal(document.activeElement, logs);
+    assert.equal(logs.querySelector("h2")?.textContent, run.title);
+    assert.deepEqual(vi.mocked(client.runDetail).mock.calls.map(([id]) => id), [run.runId]);
+    await assertPaintedRecoveryRings(headingMarkup, host.innerHTML);
+  } finally { await dispose(); }
+});

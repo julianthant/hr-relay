@@ -747,9 +747,12 @@ Successful enqueue closes the takeover to the dashboard; navigation alone is not
 The displayed label is Analytics. Its source folder and route IDs are `activity`. Keyboard Retry keeps
 focus in the report results during recovery and returns to Retry on a repeated refusal of the same
 report read. The named results section accepts scripted focus and stays outside the Tab order.
-A selected Runs drilldown keeps focus on its heading during a keyboard browse retry. Pending
-recovery replaces the previous refusal with the Runs loading region. A repeated refusal returns
-focus to Retry if the same selection is still active and the heading still has focus.
+A passive refresh keeps the Runs refusal and Retry in place until the read settles. Activating
+Retry joins a refresh already in progress or starts a new retry, and replaces the refusal with the
+Runs loading region. Keyboard Retry moves focus to the visible Runs heading. A repeated refusal
+returns focus to Retry if the same selection is still active and the heading still has focus. If
+success removes a focused Retry or opens Logs while the heading holds focus, focus moves to the
+Runs heading or the visible Logs region. Both targets show the keyboard focus ring.
 When a population retry first reveals a retained Runs selection, focus stays on any control that
 remains mounted. If breadcrumbs replace the toolbar while focus is on one of its controls or in its
 workflow menu, focus moves to Analytics results. Tab can reach Search runs once the browse settles.
@@ -785,12 +788,10 @@ Explorer mounts in Settings and reads the current registered definition through 
 In Explorer and Logs, Tab enters a pick table at the selected radio or the first option. Arrow keys move focus and selection together and wrap at either end. The text field remains a separate Tab stop.
 
 The served review spec renders options, steps, field disclosures and source details. Loading and unavailable definitions have their own states. After a refused refresh, a previously loaded definition can remain visible with an unavailable notice. The Explorer route is read-only.
-Keyboard Retry keeps focus in the named Workflow definition section while reading. On repeat refusal,
-Retry takes focus if it stayed in that section. The section accepts scripted focus and stays outside
-the Tab order.
-A refused initial read announces the definition failure. Keyboard Retry keeps focus in the definition
-region during recovery. On repeat refusal, the replacement Retry button takes focus if the same
-definition region still holds it. Recovery, a workflow change or moving focus ends the focus request.
+A refused initial read announces the definition failure. Keyboard Retry moves focus to the named
+Workflow definition section while reading. The section accepts scripted focus and stays outside
+the Tab order. On repeat refusal, Retry takes focus if the same definition is still active and the
+section still holds focus. Recovery, a workflow change or moving focus ends the focus request.
 
 ## Removed routes and specimen
 

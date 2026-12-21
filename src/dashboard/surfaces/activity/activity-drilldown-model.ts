@@ -1,3 +1,5 @@
+import { useCallback, useRef, useState, type MouseEvent } from 'react';
+import { useReportRetryFocus } from '../shared/report-retry-focus-model.js';
 import type { QueueStatus } from "../shared/status/status-model.js";
 import type { LogStep } from '../run-detail/logs/log-feed-model.js';
 import type { LogTimelineStage } from '../run-detail/logs/log-timeline-model.js';
@@ -14,10 +16,58 @@ export type ActivityDrilldownData =
   | Readonly<{ state: "loaded"; total: number; totalMatches: number; rows: readonly ActivityRunRecord[];
       run?: ActivityRunRecord; start: number; workflowLabel?: string }>;
 
-export function activityDrilldownReadState(result: ActivityDrilldownData, browse: ActivityDrilldownData | undefined, pending: boolean) {
-  const settled = result.state === 'loaded' && (!result.run || (result.run.steps !== undefined && result.run.timeline !== undefined));
-  const missing = pending && (browse === undefined || !settled);
-  return { missing, settledWithoutRetry: settled && !missing };
+function useRunsRecoveryFocus(scope: string, ready: boolean, showLogs: boolean, onRetry: () => void) {
+  const activated = useRef<HTMLButtonElement | null>(null);
+  const removed = useRef<string | undefined>(undefined);
+  const logs = useRef<HTMLElement>(null);
+  const focus = useReportRetryFocus<HTMLHeadingElement>(scope, ready, onRetry);
+  const { action, region: heading } = focus;
+  const attachRetry = useCallback((node: HTMLButtonElement | null) => {
+    if (!node) return;
+    action(node);
+    return () => {
+      if (document.activeElement === node) removed.current = scope;
+      if (activated.current === node) activated.current = null;
+    };
+  }, [scope, action]);
+  const settleFocus = () => {
+    const active = document.activeElement;
+    const target = showLogs ? logs.current : heading.current;
+    const lostRetry = removed.current === scope && active === document.body;
+    removed.current = undefined;
+    if (ready && (lostRetry || showLogs && active === heading.current)) target?.focus({ preventScroll: true });
+  };
+  const retry = (event: MouseEvent<HTMLButtonElement>) => {
+    if (activated.current === event.currentTarget) return;
+    activated.current = event.currentTarget;
+    focus.run(event);
+  };
+  return { heading, logs, attachRetry, retry, cancel: focus.cancel, settleFocus };
+}
+
+type RunsRetry = { scope: string; result: ActivityDrilldownData; waiting: boolean };
+
+function activityDrilldownReadState(result: ActivityDrilldownData, missing: boolean) {
+  if (missing || result.state === 'unavailable') return { ready: false, showLogs: false };
+  const run = result.run;
+  const showLogs = run?.steps !== undefined && run.timeline !== undefined;
+  return { ready: !run || showLogs, showLogs };
+}
+
+export function useActivityRunsRetry({ scope, result, hasBrowse, pending, onRetry }: {
+  scope: string; result: ActivityDrilldownData; hasBrowse: boolean; pending: boolean; onRetry?: () => void;
+}) {
+  const [started, setStarted] = useState<RunsRetry>();
+  const retrying = started?.scope === scope && (pending || !started.waiting && started.result === result);
+  if (started && !retrying) setStarted(undefined);
+  else if (started && pending && !started.waiting) setStarted({ ...started, waiting: true });
+  const missing = retrying || pending && !hasBrowse;
+  const { ready, showLogs } = activityDrilldownReadState(result, missing);
+  const focus = useRunsRecoveryFocus(scope, ready, showLogs, () => {
+    setStarted({ scope, result, waiting: pending });
+    if (!pending) onRetry?.();
+  });
+  return { ...focus, missing, showLogs };
 }
 
 export type ActivitySort = Readonly<{ column: 'name' | 'duration'; direction: 'ascending' | 'descending' }>;
