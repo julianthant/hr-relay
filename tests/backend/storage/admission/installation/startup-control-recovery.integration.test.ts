@@ -9,7 +9,7 @@ import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/a
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AccountDeletionSchema } from "../../../../../src/backend/storage/maintenance/account-deletion.js";
 import { fixedLayoutEntries } from "../../../../../src/backend/storage/maintenance/fixed-layout.js";
-import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
+import * as profileProcessClosure from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { AuthorityBackupService } from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
@@ -22,12 +22,10 @@ async function interruptedErasure() {
   mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
   const runtime = composeHistoricalRuntime({ admission: machine, clock: systemClock, hostFacts: { primaryDisplay: null }, onboardingDuo: syntheticOnboardingDuo() });
   onTestFinished(async () => { await runtime.logout.close(); machine.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); });
-  const query = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(command => ({ pid: 0, output: [], stderr: "", status: 0, signal: null,
-    stdout: command === "/bin/ps" ? " 1 synthetic-proof\n" : "p1\nfcwd\ntDIR\nn/synthetic-other-root\n" }));
-  onTestFinished(() => { query.mockRestore(); });
   const active = runtime.storage.session.openInstallationPerson({ createWorkspace: true, at: systemClock.now().toISOString() });
   if (active.state !== "active") throw new Error("synthetic workspace profile required");
   const context = runtime.storage.selectedContext(active.token), directory = join(machine.stateRoot, "profiles", active.profileId, "backups", "authority");
+  const root = context.admission.stateRoot;
   const backup = await new AuthorityBackupService(context.admission, context.database.backup, { directory }, systemClock)
     .request({ trigger: "schema-migration", requiredGeneration: context.database.getMeta().authorityGeneration });
   assert.equal(backup.state, "verified");
@@ -38,6 +36,9 @@ async function interruptedErasure() {
   await runtime.logout.awaitClosurePreparation(active.profileId);
   assert.equal(runtime.storage.settlement.resumeLogout(operationId).state, "signed-out");
   const journal = join(workspace, ".tracker", "control", "account-deletion.json");
+  using census = vi.spyOn(profileProcessClosure, "proveProfileRootsUnused").mockImplementation(roots => {
+    assert.deepEqual(roots, [root]);
+  });
   const expected = nativeFs.statSync(dirname(journal)), failure = new Error("synthetic journal publication interruption"), sync = nativeFs.fsyncSync;
   let interrupted = false;
   const spy = vi.spyOn(nativeFs, "fsyncSync").mockImplementation(fd => {
@@ -52,10 +53,11 @@ async function interruptedErasure() {
   try {
     assert.throws(() => runtime.storage.settlement.deleteLoggedOutAccount(operationId), error => error instanceof Error && error.cause === failure);
   } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+  assert.equal(census.mock.calls.length, 1);
   const key = `Relay:${machine.locator.installationId}:${active.profileId}`;
   const roots = { state: machine.stateRoot, artifact: machine.artifactRoot };
   return { workspace, journal, roots, profileId: active.profileId,
-    root: join(machine.stateRoot, "profiles", active.profileId), machineRoot: join(machine.stateRoot, "machine"),
+    root, machineRoot: join(machine.stateRoot, "machine"),
     hasKey: () => FakeKeyringEntry.snapshot().some(([account]) => account === key),
     async restart() {
       await runtime.logout.close();
@@ -76,6 +78,12 @@ function fencedRefusal(error: unknown): boolean {
 
 it.each(["state", "artifact"] as const)("refuses startup erase replay on a fenced %s root before the key or files change", async role => {
   const f = await interruptedErasure();
+  const unproved = new Error("profile-process-closure-unproved");
+  let closureProved = false;
+  using census = vi.spyOn(profileProcessClosure, "proveProfileRootsUnused").mockImplementation(roots => {
+    assert.deepEqual(roots, [f.root]);
+    if (!closureProved) throw unproved;
+  });
   assert.equal(f.hasKey(), true);
   const plan = AccountDeletionSchema.parse(JSON.parse(readFileSync(f.journal, "utf8")));
   assert.deepEqual([plan.cursor, plan.credentialCursor, plan.pending], [0, 0, false]);
@@ -84,14 +92,23 @@ it.each(["state", "artifact"] as const)("refuses startup erase replay on a fence
   const head = join(f.machineRoot, "credential-keys", `${f.profileId}.json`), registry = join(f.machineRoot, "profiles.json");
   const captured = { journal: readFileSync(f.journal), profile: fixedLayoutEntries(f.root), head: readFileSync(head), registry: readFileSync(registry) };
   await assert.rejects(f.restart(), fencedRefusal);
-  assert.equal(f.hasKey(), true);
-  assert.deepEqual(fixedLayoutEntries(f.root), captured.profile);
-  assert.deepEqual(readFileSync(head), captured.head);
-  assert.deepEqual(readFileSync(registry), captured.registry);
-  assert.deepEqual(readFileSync(f.journal), captured.journal);
+  assert.equal(census.mock.calls.length, 0);
+  const assertRetained = () => {
+    assert.equal(f.hasKey(), true);
+    assert.deepEqual(fixedLayoutEntries(f.root), captured.profile);
+    assert.deepEqual(readFileSync(head), captured.head);
+    assert.deepEqual(readFileSync(registry), captured.registry);
+    assert.deepEqual(readFileSync(f.journal), captured.journal);
+  };
+  assertRetained();
   assert.equal(readFileSync(fence, "utf8"), "synthetic retained fence");
   unlinkSync(fence);
+  await assert.rejects(f.restart(), error => error instanceof Error && error.cause === unproved);
+  assert.equal(census.mock.calls.length, 1);
+  assertRetained();
+  closureProved = true;
   const machine = await f.restart();
+  assert.equal(census.mock.calls.length, 2);
   assert.equal(f.hasKey(), false);
   assert.equal(existsSync(f.journal), false);
   assert.equal(existsSync(f.root), false);

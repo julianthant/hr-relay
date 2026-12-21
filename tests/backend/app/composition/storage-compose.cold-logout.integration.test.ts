@@ -7,6 +7,7 @@ import { it, vi } from "vitest";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import * as settingsMaintenance from "../../../../src/backend/storage/maintenance/protected-settings-upgrade.js";
+import * as profileProcessClosure from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { CredentialMaintenanceHold } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { captureProfileCredentialFixture, installPredecessorProfileCredentials } from "../../../support/helpers/predecessor-profile-credentials.js";
@@ -96,10 +97,18 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
     assertRetained() { for (const item of retained) assert.deepEqual(readFileSync(item.path), item.bytes); },
     async restart(mode: "exclusive" | "shared" = "exclusive", startup = false) {
       const root = f.machine.stateRoot;
+      const artifactRoot = f.machine.artifactRoot;
       await stop();
       if (startup) stoppedLoginStore(root, f.workspace);
       const lifetime = await RuntimeLifetimeLock.acquire(f.lifetime.port);
-      if (startup) await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
+      if (startup) {
+        const expected = [root, artifactRoot];
+        using census = vi.spyOn(profileProcessClosure, "proveProfileRootsUnused").mockImplementation(roots => {
+          assert.deepEqual(roots, expected);
+        });
+        await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
+        assert.equal(census.mock.calls.length, 2);
+      }
       const machine = acquireEntrypointAdmission(f.workspace, mode, lifetime);
       const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
       return { machine, runtime, lifetime, async close() { await runtime.logout.close(); machine.release(); await lifetime.close(); await f.close(); } };

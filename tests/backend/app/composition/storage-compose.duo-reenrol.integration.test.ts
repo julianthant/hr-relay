@@ -265,6 +265,14 @@ function deselect(f: Leftover) {
   try { createProfileRegistry(machine).advanceSession(null, "profile-startup-held"); } finally { machine.release(); }
 }
 
+function retainedDiscardStage(f: Leftover) {
+  const operation = f.operation();
+  assert.ok(operation?.abort !== undefined);
+  const stage = join(dirname(f.recordFile), `.${f.active.profileId}.${operation.draft.accountId}.reenrol-duo.canonical.tmp`);
+  assert.equal(fs.existsSync(stage), true);
+  return stage;
+}
+
 for (const [stage, quit] of [["pending", "clean"], ["proved", "clean"], ["proved", "crash"]] as const) {
   it(`boot keeps the person selected and discards a re-enrolment left ${stage === "pending" ? "with a pending attempt" : "with both methods proved"} at a ${quit === "clean" ? "quit" : "crash"}`, async () => {
     const f = await leftoverDraft(stage, quit);
@@ -310,9 +318,19 @@ it("a sign-in whose leftover discard fails stays signed out with the draft abort
   assert.throws(() => booted.runtime.storage.session.openInstallationPerson({ at: AT }), { code: "DUO_CREDENTIAL_UNCERTAIN" });
   vi.restoreAllMocks(); syncBuiltinESMExports();
   assert.equal(booted.machine.readProfileRegistry().activeProfileId, null);
+  const stage = retainedDiscardStage(f);
+  const foreign = join(dirname(stage), `.${f.active.profileId}.${randomUUID()}.reenrol-duo.canonical.tmp`);
+  const retained = fs.readFileSync(stage);
+  fs.copyFileSync(stage, foreign);
+  assert.throws(() => booted.runtime.storage.session.openInstallationPerson({ at: AT }), { code: "DUO_CREDENTIAL_UNAVAILABLE" });
+  assert.equal(booted.machine.readProfileRegistry().activeProfileId, null);
   assert.ok(f.operation()?.abort !== undefined);
+  assert.equal(fs.readFileSync(stage).equals(retained), true);
+  assert.equal(fs.readFileSync(foreign).equals(retained), true);
+  fs.unlinkSync(foreign);
 
   assert.equal(booted.runtime.storage.session.openInstallationPerson({ at: AT }).state, "active");
+  assert.equal(fs.existsSync(stage), false);
   assert.equal(f.operation(), undefined);
   assert.deepEqual(f.duo(booted.machine), f.before);
 });
@@ -346,9 +364,11 @@ it("a sign-in resumes a leftover discard stopped after its head publish on a rec
   vi.restoreAllMocks(); syncBuiltinESMExports();
   const head = z.looseObject({ retired: z.array(z.string()) }).parse(JSON.parse(fs.readFileSync(join(dirname(dirname(f.recordFile)), "credential-keys", `${f.active.profileId}.json`), "utf8")));
   assert.ok(head.retired.includes(platformId));
-  assert.ok(f.operation()?.abort !== undefined);
+  assert.equal(booted.machine.readProfileRegistry().activeProfileId, null);
+  const stage = retainedDiscardStage(f);
 
   assert.equal(booted.runtime.storage.session.openInstallationPerson({ at: AT }).state, "active");
+  assert.equal(fs.existsSync(stage), false);
   assert.equal(f.operation(), undefined);
   assert.deepEqual(f.duo(booted.machine), f.before);
 });

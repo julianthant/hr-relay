@@ -181,7 +181,7 @@ export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clo
     },
     ...duoEnrollment(context),
     ...duoSigning(context),
-    discardDraft(accountId: string) { settle(() => owner.discardDuoDraft(accountId)); },
+    discardDraft(accountId: string, exactStages = false) { settle(() => owner.discardDuoDraft(accountId, exactStages)); },
     prepareReenrolCommit(accountId: string) { return access(() => owner.prepareDuoReenrolCommit(accountId)); },
     inspectReenrolCommit(intent: DuoReenrolCommitIntent) { return settle(() => owner.inspectDuoReenrolCommit(intent)); },
     commitReenrol(intent: DuoReenrolCommitIntent) { return settle(() => owner.commitDuoReenrol(intent)); },

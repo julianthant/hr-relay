@@ -75,26 +75,32 @@ function bindPublish({ epoch, admission, binding, options, ownedStages, assertCu
 }
 
 function bindClearReenrolStages({ canonical, directory, ancestry, paths }: CredentialAccess) {
-  return function clearReenrolStages(): void {
+  return function clearReenrolStages(exactOwner?: string): void {
+    const stages: string[] = [];
     for (const stageDirectory of [directory, dirname(paths.duo)]) {
       if (!noSymlinkAncestry(stageDirectory, ancestry)) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
       for (const name of readdirSync(stageDirectory)) {
-        if (reenrolStageOwner(canonical, stageDirectory, name) === undefined) continue;
-        const path = join(stageDirectory, name), stage = readPrivateFile(path, { label: "protected.json", maxBytes });
-        if (stage === undefined) continue;
-        removeExactPath(path, stage.identity, false, "credential-reenrol-stage-changed"); fsyncPath(stageDirectory);
+        const owner = reenrolStageOwner(canonical, stageDirectory, name);
+        if (owner === undefined) continue;
+        if (exactOwner !== undefined && owner !== exactOwner) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
+        stages.push(join(stageDirectory, name));
       }
+    }
+    for (const path of stages) {
+      const stage = readPrivateFile(path, { label: "protected.json", maxBytes });
+      if (stage === undefined) continue;
+      removeExactPath(path, stage.identity, false, "credential-reenrol-stage-changed"); fsyncPath(dirname(path));
     }
   };
 }
 
-function bindLocked({ epoch, assertRead, assertAccess, assertCurrent, directory, binding, clearReenrolStages, admission }: CredentialAccess & { clearReenrolStages: () => void }) {
-  return function locked<T>(body: () => T, reenrol = false): T {
+function bindLocked({ epoch, assertRead, assertAccess, assertCurrent, directory, binding, clearReenrolStages, admission }: CredentialAccess & { clearReenrolStages: (exactOwner?: string) => void }) {
+  return function locked<T>(body: () => T, reenrol: boolean | string = false): T {
     if (reenrol) { assertRead(); assertAccess(); } else assertCurrent();
     const before = epoch.value;
     try {
       return withPrivateFileLock(directory, `.${binding.profileId}.writer.lock`, () => {
-        if (reenrol) clearReenrolStages(); else assertCurrent();
+        if (reenrol) clearReenrolStages(typeof reenrol === "string" ? reenrol : undefined); else assertCurrent();
         return body();
       });
     }

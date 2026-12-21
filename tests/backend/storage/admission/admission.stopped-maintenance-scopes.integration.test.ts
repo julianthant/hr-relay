@@ -444,8 +444,20 @@ it("grants stopped control and incomplete-publication inventory to the issued ow
     await convertHistoricalIncompleteProfileFixture(fixture);
     assert.deepEqual(JSON.parse(readFileSync(fixture.markerPath, "utf8")), { schemaVersion: 10 });
     fixture.assertStoreWitnessAbsent();
-    const maintenance = await RuntimeAdmission.issue.convertStoppedMachineControl(fixture.workspace, fixture.lifetime, { convertPredecessor: true });
+    const expectedRoots = [fixture.stateRoot, join(fixture.workspace, rebuildRuntimeIsolation.artifactRoot)];
+    const refused = new Error("profile-process-closure-unproved");
+    using census = vi.spyOn(processClosure, "proveProfileRootsUnused").mockImplementation(roots => {
+      assert.deepEqual(roots, expectedRoots);
+      if (census.mock.calls.length === 2) throw refused;
+    });
+    const convert = () => RuntimeAdmission.issue.convertStoppedMachineControl(fixture.workspace, fixture.lifetime, { convertPredecessor: true });
+    await assert.rejects(convert, error => error === refused);
+    assert.equal(census.mock.calls.length, 2);
+    assert.deepEqual(JSON.parse(readFileSync(fixture.markerPath, "utf8")), { schemaVersion: 10 });
+    fixture.assertStoreWitnessAbsent();
+    const maintenance = await convert();
     try {
+      assert.equal(census.mock.calls.length, 4);
       assert.deepEqual(JSON.parse(readFileSync(fixture.markerPath, "utf8")), { schemaVersion: 11 });
       const witness = requireStoreWitness(storeOwner(maintenance, fixture.profileId), fixture.databasePath);
       assert.equal(witness.profileId, fixture.profileId);
