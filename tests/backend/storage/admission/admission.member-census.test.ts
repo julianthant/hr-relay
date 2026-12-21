@@ -22,7 +22,8 @@ const FACETS = {
   ],
   machine: [
     "abortUnpublishedProfile", "acquireOfflineMaintenance", "assertColdPendingLogout",
-    "assertFixedProcessLockRoot", "assertOfflineMaintenance", "beginOfflineMaintenance",
+    "assertFixedProcessLockRoot", "assertOfflineMaintenance", "assertProfileAccountDeletionArchiveClear",
+    "beginOfflineMaintenance",
     "beginProfileSignUp", "beginStoppedMachineControlUpgrade", "deleteProfileAccount",
     "firstDuoOperation", "fixedLayoutBindings", "maintenanceOperation", "prepareFixedLayoutPublication", "prepareProfileAccountDeletion",
     "publishProfileOperation", "publishProfileRegistry", "readProfileOperations",

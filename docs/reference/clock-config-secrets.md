@@ -1246,7 +1246,7 @@ already absent. A changed source or uncertain closure retains the deletion recor
 
 Registry publication spools each selection change through the existing local timeline log with a closed reason code, fixed caller path and old/new generations. It records the attempt before the registry write and settlement after it, without profile IDs or credential values. An unavailable log refuses the transition; a failed publication retains its existing recovery evidence.
 
-Session settlement retains all three canonical records and the native key. The controller first blocks operator access and holds new-run admission for the active runtime generation, then cancels and awaits command and worker drainage, actual owned-child CLOSE and account closure under the current profile capability. UNKNOWN writes remain held and prevent settlement. A process-local drain proof binds the original profile epoch and exact native custody snapshot; synchronous settlement refuses a missing, pending or changed proof. Only then does the native database owner capture the logout source and the session publish its revoking operation and advance the epoch. A failed drain retains custody and leaves the epoch unchanged. The exact metadata prefixes normalize selection clear and cancelling state; stale epochs, another person or substituted source refuse. The controller then owns one stopped settlement operation. Its prepared→commit-intent→done evidence captures requests/time/IDs once and brackets one native SQL transaction with exact before/after images. Recovery reuses existing canonical receipts and preserves UNKNOWN fences; any third image holds. Native writer close precedes ready-row publication and operation removal. Stopped inspection copies come only from the fixed-source snapshot factory; generic copy delegation is refused. A subsequent dashboard activation issues a new runtime generation, so the previous generation's admission hold does not become an orphaned hold when the workspace reopens. Settlement alone never erases or restores credentials.
+Session settlement retains all three canonical records and the native key. The controller first blocks operator access and holds new-run admission for the active runtime generation, then cancels and awaits command and worker drainage, actual owned-child CLOSE and account closure under the current profile capability. UNKNOWN writes remain held and prevent settlement. A process-local drain proof binds the original profile epoch and exact native custody snapshot. The native database owner proves the logout source before Assistant revocation. Synchronous settlement refuses a missing, pending or changed proof, rechecks the source and publishes the revoking operation before advancing the epoch. A failed drain retains custody and leaves the epoch unchanged. The exact metadata prefixes normalize selection clear and cancelling state; stale epochs, another person or substituted source refuse. The controller then owns one stopped settlement operation. Its prepared→commit-intent→done evidence captures requests/time/IDs once and brackets one native SQL transaction with exact before/after images. Recovery reuses existing canonical receipts and preserves UNKNOWN fences; any third image holds. Native writer close precedes ready-row publication and operation removal. Stopped inspection copies come only from the fixed-source snapshot factory; generic copy delegation is refused. A subsequent dashboard activation issues a new runtime generation, so the previous generation's admission hold does not become an orphaned hold when the workspace reopens. Settlement alone never erases or restores credentials.
 
 Dashboard HTTP and SSE producers, timers and notification observation drain before settlement revokes
 the profile epoch. Final subscription diagnostics finish under that original authority. Reconnecting
@@ -1284,12 +1284,13 @@ The confirmed `POST /api/v1/profile/delete-account` command requires the confirm
 selection before acquiring its transition lock, with no intervening await. A mismatch refuses before
 draining work, detaching or erasing data. The command stops work and awaits native settlement.
 The route checks for retained upgrade archives before closing any open Duo re-enrolment.
-It rechecks the session and drains work. A refusal during these steps, such as
-`BROWSER_CLOSURE_UNPROVED` or `PROFILE_LOGOUT_BLOCKED`, leaves the session epoch unchanged and publishes no erase intent.
-After a successful drain, the route checks the session owner, confirmed epoch, protected registry
-and retained upgrade archives before publishing the intent in `account-deletion.json`. The intent
-binds the installation, operation, person and confirmed epoch. Session revocation follows in the
-same synchronous step. Only that live attempt can replace the
+It rechecks the session and drains work. The Assistant disconnect proves its resource closure,
+then holds credential custody while stopping the log writer and rechecking native custody, session owner,
+confirmed epoch, protected registry and retained upgrade archives. A refusal before intent
+publication leaves the Assistant connection and session epoch intact. The existing
+`account-deletion.json` intent binds the installation, operation, person and confirmed epoch before
+Assistant revocation. The workspace epoch advances after successful disconnect and account closure.
+The same checks and intent publication run when no Assistant session exists. Only that live attempt can replace the
 intent with a full erasure plan after native settlement at the next epoch. The plan captures exact
 file and directory membership, native key metadata and prior and next registry and browser
 documents. Stopped custody and process closure precede erasure.

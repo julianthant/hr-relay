@@ -58,9 +58,9 @@ function recordAccountClosure(effects: string[]) {
     const account = createAccount(input);
     return {
       ...account,
-      async signOut() {
+      async signOut(beforeRevocation) {
         effects.push("account sign-out started");
-        const signedOut = await account.signOut();
+        const signedOut = await account.signOut(beforeRevocation);
         effects.push("account signed out");
         return signedOut;
       },
@@ -168,7 +168,7 @@ it("commits the logout hold and run pause before stopping supervision and settli
     assert.deepEqual(effects, [
       "committed logout admission with unpaused run", "command cancellation requested", "command drain started",
       "committed logout admission with paused run", "supervisor stopping for logout", "supervisor stopped", "command drained",
-      "checking owned child closure", "account sign-out started", "account signed out", "account closure started", "account closed",
+      "checking owned child closure", "account sign-out started", "logout source captured", "account signed out", "account closure started", "account closed",
       "logout source captured",
       "checking owned child closure", "warm settlement started", "checking owned child closure",
       "settlement committed", "stopped custody proved", "logout completion started", "logout completion published", "stopped custody released",

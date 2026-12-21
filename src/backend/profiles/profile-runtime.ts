@@ -132,7 +132,7 @@ export interface ProfileRuntimeLogout {
   beginClose(purpose?: "logout" | "shutdown"): void;
   busyCounts(profileId: string): ProfileBusyCounts | undefined;
   logoutHeld(profileId: string): boolean;
-  drainForLogout(token: string): Promise<void>;
+  drainForLogout(token: string, boundary?: { close: () => Promise<void>; commit: () => void }): Promise<void>;
   awaitClosurePreparation(profileId: string): Promise<void>;
   close(purpose?: "logout" | "shutdown"): Promise<void>;
 }
@@ -140,7 +140,7 @@ export interface ProfileRuntimeLogout {
 type Preparation = { state: "pending"; completion: Promise<void> } | { state: "ready" } | { state: "failed"; error: unknown };
 type LogoutDrain = { epoch: number } & ({ state: "pending"; completion: Promise<void> }
   | { state: "ready"; commandId: string; custody: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]> }
-  | { state: "busy"; commandId: string }
+  | { state: "busy"; commandId: string; disconnected: boolean }
   | { state: "failed"; error: unknown });
 type Supervision = { state: "not-constructed" } | { state: "constructing" } | { state: "bound"; owner: ProfileWorkerPool };
 type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["logout"]["capturePendingLogoutSource"]>;

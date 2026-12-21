@@ -82,14 +82,14 @@ export function readAccount(ctx: AccountContext): ChatGptAccountState {
   }
 }
 
-export async function disconnect(ctx: AccountContext): Promise<ChatGptSignedOut> {
+export async function disconnect(ctx: AccountContext, beforeRevocation?: () => Promise<void>): Promise<ChatGptSignedOut> {
   active(ctx);
   const attempt = ctx.lifecycle.phase === "signing-in" ? ctx.lifecycle.attempt : undefined, lifetime = Promise.withResolvers<PromiseSettledResult<ChatGptSignedOut>>();
   ctx.lifecycle = nextChatGptLifecycle(ctx.lifecycle, { kind: "sign-out", lifetime: lifetime.promise });
   const epoch = ctx.lifecycle.epoch;
   const assertCurrent = () => { active(ctx); if (epoch !== ctx.lifecycle.epoch) throw fault("CHATGPT_AUTH_CANCELLED"); };
   const operation = (async (): Promise<ChatGptSignedOut> => {
-    ctx.rejectedSessionToken = undefined; ctx.planFailureToken = undefined;
+    if (beforeRevocation === undefined) { ctx.rejectedSessionToken = undefined; ctx.planFailureToken = undefined; }
     ctx.statusCheck?.controller.abort();
     for (const controller of ctx.requests) controller.abort();
     await attempt?.cancel(); assertCurrent();
@@ -97,7 +97,12 @@ export async function disconnect(ctx: AccountContext): Promise<ChatGptSignedOut>
     await Promise.all([...ctx.inferenceLifetimes]); assertCurrent(); assertResourceClosure(ctx);
     return ctx.repository.withLock(async transaction => {
       assertCurrent();
-      const current = transaction.read(); if (current === undefined || current.registration === null && current.clientId === null) return { state: "signed-out", remoteRevocation: "not-needed" };
+      const current = transaction.read();
+      if (beforeRevocation !== undefined) {
+        await beforeRevocation(); assertCurrent();
+        ctx.rejectedSessionToken = undefined; ctx.planFailureToken = undefined;
+      }
+      if (current === undefined || current.registration === null && current.clientId === null) return { state: "signed-out", remoteRevocation: "not-needed" };
       let remoteRevocation: "confirmed" | "unconfirmed" | "not-needed" = current.session?.refreshToken == null ? "not-needed" : "unconfirmed";
       try { if (current.session?.refreshToken != null && current.clientId !== null) {
         const discovered = await discovery(ctx); assertCurrent();

@@ -74,13 +74,16 @@ export function eraseHandler(ctx: ProfileContext) {
     checkDeletion(active, deletion);
     refuseDeletion(() => assertMaintenanceCustodyAvailable("account-deletion"));
     refuseDeletion(() => machine.machine.assertProfileAccountDeletionArchiveClear(active.profileId, active.epoch));
-    let attempt: AccountDeletionAttempt | undefined;
+    const deletionOwner: { attempt?: AccountDeletionAttempt } = {};
     sessions.transitioning = true;
     try {
       await closeReenrolment(ctx, active);
-      await active.runtime.drainForLogout();
-      if (sessions.selection !== active) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-      attempt = refuseDeletion(() => machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch));
+      await active.runtime.drainForLogout(() => {
+        if (sessions.selection !== active) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+        deletionOwner.attempt = refuseDeletion(() => machine.machine.prepareProfileAccountDeletion(active.profileId, active.epoch));
+      });
+      const attempt = deletionOwner.attempt;
+      if (attempt === undefined) throw new Error("profile-account-deletion-intent-unproved");
       sessions.completedDraft = undefined;
       revokeSelection(ctx, active, attempt);
       const operation = sessions.pending;
@@ -99,7 +102,7 @@ export function eraseHandler(ctx: ProfileContext) {
 
       return c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: machine.readProfileRegistry().profiles.length === 0 }));
     } finally {
-      attempt?.release();
+      deletionOwner.attempt?.release();
       sessions.transitioning = false;
     }
   };
