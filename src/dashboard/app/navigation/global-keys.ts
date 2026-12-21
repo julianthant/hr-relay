@@ -42,12 +42,13 @@ function scrollsVertically(element: HTMLElement): boolean {
 
 const TYPING_TAGS: readonly string[] = ["INPUT", "TEXTAREA", "SELECT"];
 const KEY_OWNERS = '[role="dialog"], [role="menu"], [role="listbox"], [role="combobox"], [role="tablist"]';
-const OPEN_OVERLAYS = '[role="dialog"][data-state="open"], [role="menu"][data-state="open"]';
+const OPEN_OVERLAYS = '[role="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="menu"][data-open]';
 
 function targetOwnsKey({ target, key }: KeyboardEvent): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return TYPING_TAGS.includes(target.tagName) || target.isContentEditable || target.closest(KEY_OWNERS) !== null
-    || (key === "ArrowDown" || key === "ArrowUp") && scrollsVertically(target);
+  if (TYPING_TAGS.includes(target.tagName) || target.isContentEditable || target.closest(KEY_OWNERS) !== null) return true;
+  if (key !== "ArrowDown" && key !== "ArrowUp") return false;
+  return scrollsVertically(target) || target.closest('[data-slot="dropdown-menu-trigger"]') !== null;
 }
 
 function overlayOpen(modalOpen: boolean): boolean {

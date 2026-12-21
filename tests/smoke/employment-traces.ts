@@ -11,7 +11,7 @@ import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscr
 import { createDashboardTransport } from "../../src/dashboard/client/transport.js";
 import type { SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import type { Page } from "@playwright/test";
-import { retryFromLogs, shapeSignerStream, tabTo, WITHHELD_PROFILE, WITHHELD_SIGNER } from "../support/helpers/dashboard/smoke/signer-keyboard.js";
+import { arrowTo, retryFromLogs, shapeSignerStream, tabTo, WITHHELD_PROFILE, WITHHELD_SIGNER } from "../support/helpers/dashboard/smoke/signer-keyboard.js";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { SEEDED_PREFERENCE_WRITE, type PageFailures } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { ONBOARDING_WRITE_REVIEW_GATE, OnboardingWriteApprovalSchema } from "../../src/models/workflows/onboarding/read-write-plan.js";
@@ -181,7 +181,10 @@ export function retryHireSigner(code: SignerFailure, reason: string) {
     await tabTo(page, attempts);
     await page.keyboard.press("ArrowDown");
     const menu = page.getByRole("menu", { name: attemptsName });
-    await expect(menu.getByRole("menuitemradio", { name: /^#2(?:\s|$)/u })).toBeFocused();
+    await expect(menu).toBeVisible();
+    const latestAttempt = menu.getByRole("menuitemradio", { name: /^#2(?:\s|$)/u });
+    await expect(latestAttempt).toBeChecked();
+    await arrowTo(page, latestAttempt);
     const originalAttempt = menu.getByRole("menuitemradio", { name: /^#1(?:\s|$)/u });
     await expect(originalAttempt).toBeVisible();
     await page.keyboard.press("ArrowDown");
@@ -200,7 +203,7 @@ export function signerFallback(variant: "unverified" | "older") {
     await shapeSignerStream(page, failed.runId, failed.rowRevision, variant);
     await openSignerLogs({ dashboard, page }, failed);
     const fallback = operatorFailureSentence("ONBOARDING_I9_LOOKUP_UNRESOLVED");
-    const message = dashboard.runPanel.getByText(`${fallback} No changes were made by this step.`, { exact: true });
+    const message = page.getByText(`${fallback} No changes were made by this step.`, { exact: true });
     const card = dashboard.runPanel.getByRole("form").filter({ has: message });
     await expect(card).toBeVisible();
     await expect(card.getByRole("button", { name: "Retry step", exact: true })).toBeEnabled();

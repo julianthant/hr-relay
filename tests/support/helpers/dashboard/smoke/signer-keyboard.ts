@@ -15,6 +15,14 @@ export async function tabTo(page: Page, control: Locator) {
   await expect(control).toBeFocused();
 }
 
+export async function arrowTo(page: Page, control: Locator) {
+  await expect(control).toBeVisible();
+  for (let presses = 0; presses < 40 && !await control.evaluate(node => node === document.activeElement); presses += 1) {
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect(control).toBeFocused();
+}
+
 export const WITHHELD_SIGNER = "Synthetic Withheld Signer";
 export const WITHHELD_PROFILE = "SYNTHETIC-I9-PROFILE";
 

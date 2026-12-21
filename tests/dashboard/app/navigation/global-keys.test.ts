@@ -51,6 +51,38 @@ try {
 await _afterEachFixture0();
 }
 });
+it_m0("a focused menu trigger or open overlay never gives ArrowDown to the queue",async()=>{
+try {
+
+
+  const calls=await mount();
+  const trigger=document.createElement("button");
+  trigger.setAttribute("data-slot","dropdown-menu-trigger");
+  document.body.append(trigger);
+  trigger.focus();
+  assert_m0.equal(document.activeElement === trigger, true);
+  const triggerDown=key(trigger,"ArrowDown");
+  key(trigger,"Escape");
+  key(window,"x");
+  assert_m0.equal(triggerDown.defaultPrevented,false);
+  assert_m0.deepEqual(calls,[]);
+  trigger.remove();
+  const menu=document.createElement("div");
+  menu.setAttribute("role","menu");
+  menu.setAttribute("data-state","open");
+  document.body.append(menu);
+  const overlayDown=key(window,"ArrowDown");
+  assert_m0.equal(overlayDown.defaultPrevented,false);
+  assert_m0.deepEqual(calls,[]);
+  menu.remove();
+  const queueDown=key(window,"ArrowDown");
+  assert_m0.equal(queueDown.defaultPrevented,true);
+  assert_m0.deepEqual(calls,["two"]);
+
+} finally {
+await _afterEachFixture0();
+}
+});
 }
 
 {
@@ -70,8 +102,6 @@ describe_m1("stepSelection — the j/k arithmetic", () => {
   });
 
   it_m1("lands on the first row when nothing is selected, in EITHER direction", () => {
-    // This is what makes the first keystroke of a session do something. Both
-    // arms answer the same row because index -1 clamps to 0 from both sides.
     assert_m1.equal(stepSelection_m1(ids, undefined, "next"), "a");
     assert_m1.equal(stepSelection_m1(ids, undefined, "previous"), "a");
   });
@@ -81,8 +111,6 @@ describe_m1("stepSelection — the j/k arithmetic", () => {
   });
 
   it_m1("treats a selection the list no longer holds as no selection", () => {
-    // A run whose row left the view (a filter change, a day change) must not
-    // freeze the keyboard: the id is simply not in the list, which is -1.
     assert_m1.equal(stepSelection_m1(ids, "gone", "next"), "a");
   });
 });
