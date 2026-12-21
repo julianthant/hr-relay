@@ -36,8 +36,8 @@ export function useWorkspaceLaunch({ route, setRoute }: WorkspaceNavigationInput
   return { controller, openStart, openStartFor };
 }
 
-export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeHistory }: WorkspaceNavigationInput, { day, served }: WorkspaceDay) {
-  const { leaveSettings, onSettingsExitGuardChange, popstateRevision } = useDashboardNavigation({ route, onPopstateRef, nativeHistory });
+export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeHistory }: WorkspaceNavigationInput, { day, served }: WorkspaceDay, showingDuoSetup: boolean) {
+  const { leaveSettings, onSettingsExitGuardChange, popstateRevision } = useDashboardNavigation({ route, onPopstateRef, nativeHistory, showingDuoSetup });
   const openRunAt = useCallback((runId: string, partitionDay: string, section = "logs") => {
     leaveSettings(() => setRoute(current => {
       const next = routeForCrossDateSearchResult(current, { runId, partitionDay });

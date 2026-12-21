@@ -6,7 +6,6 @@ import "../surfaces/shell/assistant-mark.css";
 import "../surfaces/shell/assistant-launcher.css";
 import "../surfaces/sessions/sessions.css";
 import "../surfaces/shell/permanent-shell.css";
-import { useEffect } from "react";
 import { Button, EmptyState } from "../ds/ui.js";
 import { DashboardCommandBindingProvider } from "../state/client-context.js";
 import { OperatorLabelContext } from "../state/operator-label.js";
@@ -21,13 +20,6 @@ import { WorkspaceAssistant, WorkspaceNavigationRail, WorkspaceSkipLinks } from 
 function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: WorkspaceInput }) {
   const Host = workspace.catalog.harness?.Host;
   const { duoSetup } = input.profile;
-  const { onSettingsExitGuardChange } = workspace.navigation;
-  const showingDuoSetup = duoSetup !== undefined;
-  useEffect(() => {
-    if (!showingDuoSetup) return;
-    onSettingsExitGuardChange((_proceed, cancel) => cancel?.());
-    return () => onSettingsExitGuardChange(undefined);
-  }, [showingDuoSetup, onSettingsExitGuardChange]);
 
   return (
     <div
