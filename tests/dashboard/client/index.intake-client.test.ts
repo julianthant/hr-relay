@@ -1,6 +1,7 @@
 
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
+import { ZodError } from "zod";
 import { createDashboardClient,DashboardClientError } from "../../../src/dashboard/client/index.js";
 import {
 FIXTURE_INTAKE_IDS,
@@ -41,7 +42,9 @@ describe("the intake session read", () => {
   it("refuses a valid session belonging to another request", async () => {
     const { client } = clientOver(() => ({ status: 200, body: FIXTURE_INTAKE_MAPPING }));
     await assert.rejects(client.intakeSession(FIXTURE_INTAKE_IDS.validated), (error: unknown) => {
-      assert.ok(error instanceof DashboardClientError); assert.equal(error.kind, "schema"); return true;
+      assert.ok(error instanceof DashboardClientError);
+      assert.equal(error.kind, "schema");
+      return true;
     });
   });
 
@@ -97,9 +100,20 @@ describe("exact intake command readback", () => {
     ]) {
       const h = clientOver(() => ({ status: 200, body }));
       await assert.rejects(h.client.intakeCommandResult(sessionId, commandId), (error: unknown) => {
-        assert.ok(error instanceof DashboardClientError); assert.equal(error.kind, "schema"); return true;
+        assert.ok(error instanceof DashboardClientError);
+        assert.equal(error.kind, "schema");
+        return true;
       });
       assert.equal(h.calls.length, 1);
     }
+    const pending = clientOver(() => ({ status: 200, body: { state: "recorded", appliedVersion: null, request, result: { state: "pending", commandId } } }));
+    await assert.rejects(pending.client.intakeCommandResult(sessionId, commandId), (error: unknown) => {
+      assert.ok(error instanceof DashboardClientError);
+      assert.equal(error.kind, "schema");
+      assert.ok(error.cause instanceof ZodError);
+      assert.deepEqual(error.cause.issues.map(issue => issue.message), ["intake command result identity mismatch"]);
+      return true;
+    });
+    assert.equal(pending.calls.length, 1);
   });
 });

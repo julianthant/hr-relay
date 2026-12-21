@@ -189,8 +189,7 @@ function IntakeSessionWorkspace({
   const [reviewedRejectionKey, setReviewedRejectionKey] = useState<string | undefined>(undefined);
   const [selectedTab, setSelectedTab] = useState<IntakeTab | undefined>(undefined);
   const [directStage, setDirectStage] = useState<{ tab: IntakeTab; version: number } | undefined>(undefined);
-  const applied = useCallback((command: IntakeRequest) => {
-    const version = command.target.expectedVersion + 1;
+  const applied = useCallback((command: IntakeRequest, version: number) => {
     if (command.type === "validate-intake") setDirectStage({ tab: "review", version });
     if (command.type === "enqueue-intake-manifest") setDirectStage({ tab: "manifest", version });
   }, []);
@@ -198,7 +197,7 @@ function IntakeSessionWorkspace({
   const { resource, session, issue, pending, busy } = wiring;
   const [confirmedReview, setConfirmedReview] = useState<string | undefined>(undefined);
   const [dryRun, setDryRun] = useState(false);
-  const tab = wiring.confirmation === null && directStage !== undefined && directStage.version === session?.expectedVersion
+  const tab = directStage !== undefined && directStage.version === session?.expectedVersion
     ? directStage.tab
     : selectedTab;
   const rejectionReview = session === undefined ? undefined : rejectionReviewEligibility(session, reviewedRejectionKey);

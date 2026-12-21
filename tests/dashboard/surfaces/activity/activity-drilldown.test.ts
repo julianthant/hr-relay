@@ -1,5 +1,5 @@
-import { vi } from "vitest";
 // @vitest-environment jsdom
+import { it, vi } from "vitest";
 import assert_m0 from 'node:assert/strict';
 import { act as act_m0,createElement as createElement_m0 } from 'react';
 import { createRoot as createRoot_m0 } from 'react-dom/client';
@@ -7,7 +7,6 @@ import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as descr
 import { type ActivityBrowse as ActivityBrowse_m0 } from '../../../../src/dashboard/surfaces/activity/activity-drilldown-model.js';
 import { ActivityDrilldown as ActivityDrilldown_m0 } from '../../../../src/dashboard/surfaces/activity/activity-drilldown.js';
 import { ACTIVITY_SAMPLE_RANGE as ACTIVITY_SAMPLE_RANGE_m0,activitySample as activitySample_m0 } from '../../../support/fixtures/dashboard/activity-sample.js';
-// @vitest-environment jsdom
 import assert_m1 from 'node:assert/strict';
 import { act as act_m1,createElement as createElement_m1 } from 'react';
 import { createRoot as createRoot_m1 } from 'react-dom/client';
@@ -32,6 +31,52 @@ function report(scenario: 'normal' | 'incomplete' | 'empty' = 'normal') {
   return { ...data.report, runs: data.report.runs };
 }
 
+it("returns focus after a repeated Runs refusal only while the heading owns focus", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const outside = document.body.appendChild(document.createElement("button"));
+  const root = createRoot_m0(host);
+  const value = report();
+  const onRetry = vi.fn();
+  const selection: ActivityBrowse_m0 = { metric: "failed", page: 0 };
+  const render = (pending: boolean) => act_m0(async () => root.render(createElement_m0(ActivityDrilldown_m0, {
+    report: value, selection, onSelection() {}, onRetry, pending, children: null,
+    browse: pending ? undefined : { state: "unavailable", reason: "Synthetic browse refusal" },
+  })));
+  const retry = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Retry");
+  try {
+    await render(false);
+    const heading = host.querySelector("h2");
+    const action = retry();
+    assert_m0(heading && action);
+    await act_m0(async () => {
+      action.focus();
+      action.click();
+    });
+    assert_m0.equal(onRetry.mock.calls.length, 1);
+    assert_m0.equal(document.activeElement === heading, true);
+    await render(true);
+    assert_m0.equal(action.isConnected, false);
+    await render(false);
+    const repeated = retry();
+    assert_m0(repeated);
+    assert_m0.equal(document.activeElement === repeated, true);
+    await act_m0(async () => repeated.click());
+    assert_m0.equal(onRetry.mock.calls.length, 2);
+    assert_m0.equal(document.activeElement === heading, true);
+    await render(true);
+    outside.focus();
+    await render(false);
+    assert_m0(retry());
+    assert_m0.equal(document.activeElement === outside, true);
+  } finally {
+    await act_m0(async () => root.unmount());
+    host.remove();
+    outside.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 describe_m0('Activity drilldown records and navigation', () => {
 beforeEach_m0(_beforeEachFixture0);
 afterEach_m0(_afterEachFixture1);
@@ -48,7 +93,7 @@ afterEach_m0(_afterEachFixture1);
     ];
     try {
       for (const scenario of cases) {
-        await act_m0(async () => root.render(createElement_m0(ActivityDrilldown_m0, { report: value, selection: scenario.selection, onSelection })));
+        await act_m0(async () => root.render(createElement_m0(ActivityDrilldown_m0, { report: value, selection: scenario.selection, onSelection, children: null })));
         assert_m0.equal(host.querySelector('h2')?.textContent, scenario.title);
         const table = host.querySelector('table'); assert_m0(table);
         assert_m0.equal(table.getAttribute('aria-label'), scenario.title);

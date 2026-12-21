@@ -171,7 +171,7 @@ it("retains the superseded save's version floor after reload and reopen", async 
 
 it("holds a recovered comparison conflict across a displaced reload and stale reads of the original session", async () => {
   const before = FIXTURE_INTAKE_MAPPING;
-  const other = { ...FIXTURE_INTAKE_VALIDATED, expectedVersion: before.expectedVersion + 5 };
+  const other = { ...FIXTURE_INTAKE_VALIDATED, expectedVersion: 1 };
   const minimum = before.expectedVersion + 1;
   const posts: ReturnType<typeof IntakeCommandRequestSchema.parse>[] = [];
   const reads: string[] = [];
@@ -219,7 +219,7 @@ it("holds a recovered comparison conflict across a displaced reload and stale re
   assert.equal(model.reloading, true);
   await mount(client, undefined);
   await mount(client, other.intakeSessionId);
-  assert.equal(session().intakeSessionId, other.intakeSessionId);
+  assert.deepEqual([session(), model.recovery, model.problem, model.draftOnly], [other, null, null, false]);
   assert.equal(model.busy, false);
   await act(async () => finishReload(json({ ...before, expectedVersion: minimum })));
   assert.equal(session().intakeSessionId, other.intakeSessionId);
@@ -247,13 +247,10 @@ async function reopenDuringCheck(checkOnNewDay = false) {
   const command = { type: "correct-intake-row", payload: correction } as const;
   const checkedAt = "2026-08-03T17:10:00.000Z";
   const reopenedAt = "2026-08-03T17:11:00.000Z";
-  const checked = IntakeSessionWireSchema.parse({
-    ...before, expectedVersion: before.expectedVersion + 1, updatedAt: checkedAt, corrections: [{ ...correction, correctedAt: checkedAt }],
-  });
-  const reopened = IntakeSessionWireSchema.parse({
-    ...checked, expectedVersion: checked.expectedVersion + 1, updatedAt: reopenedAt,
-    corrections: [{ ...correction, correctedValue: "10998801", correctedAt: reopenedAt }],
-  });
+  const checked = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 1,
+    updatedAt: checkedAt, corrections: [{ ...correction, correctedAt: checkedAt }] });
+  const reopened = IntakeSessionWireSchema.parse({ ...checked, expectedVersion: checked.expectedVersion + 1, updatedAt: reopenedAt,
+    corrections: [{ ...correction, correctedValue: "10998801", correctedAt: reopenedAt }] });
   const check = Promise.withResolvers<Response>();
   const reopen = Promise.withResolvers<Response>();
   const reads: string[] = [];
@@ -292,71 +289,74 @@ async function reopenDuringCheck(checkOnNewDay = false) {
   const expectedReads = [...(checkOnNewDay ? [sessionUrl] : []), sessionUrl, receiptUrl, sessionUrl, sessionUrl];
   assert.deepEqual(reads, expectedReads);
   return { client, command, checked, reopened, reads, posts, expectedReads,
-    finishCheck: check.resolve, finishReopen: reopen.resolve, failReopen: reopen.reject };
+    settleCheck: () => act(async () => check.resolve(json(checked))),
+    settleReopen: (wire = reopened) => act(async () => reopen.resolve(json(wire))),
+    failReopen: (cause: Error) => act(async () => reopen.reject(cause)) };
+}
+async function settleFirstReopen(checkOnNewDay: boolean, checkFirst: boolean, scenario: "control" | "regression") {
+  const race = await reopenDuringCheck(checkOnNewDay);
+  const { command, checked, reopened, settleCheck, settleReopen } = race;
+  await (checkFirst ? settleCheck() : settleReopen());
+  const reopenFirstControl = !checkFirst && scenario === "control";
+  if (!reopenFirstControl) assert.equal(model.recovery === null, checkFirst);
+  assert.equal(model.busy, true);
+  if (reopenFirstControl) await issue(command);
+  else await act(async () => model.issue(model.session ?? checked, command, "held"));
+  await (checkFirst ? settleReopen() : settleCheck());
+  if (scenario === "regression") assert.equal(model.recovery, null);
+  assert.equal(model.busy, false);
+  const { corrections, expectedVersion } = session();
+  assert.deepEqual({ corrections, expectedVersion }, { corrections: reopened.corrections, expectedVersion: reopened.expectedVersion });
+  return race;
+}
+function assertReopenRequests({ reads, posts }: Awaited<ReturnType<typeof reopenDuringCheck>>, expectedReads: readonly (string | undefined)[]) {
+  assert.deepEqual({ reads, postCount: posts.length, applied }, { reads: expectedReads, postCount: 1, applied: [] });
 }
 it.each([false, true])("waits for the newer reopen after Check settles first (new day before Check: %s)", async checkOnNewDay => {
-  const { command, checked, reopened, reads, posts, expectedReads, finishCheck, finishReopen } = await reopenDuringCheck(checkOnNewDay);
-  await act(async () => finishCheck(json(checked)));
-  assert.equal(model.recovery, null);
-  assert.equal(model.busy, true);
-  await act(async () => model.issue(model.session ?? checked, command, "held"));
-  await act(async () => finishReopen(json(reopened)));
-  assert.equal(model.busy, false);
-  assert.deepEqual(session().corrections, reopened.corrections);
-  assert.equal(session().expectedVersion, reopened.expectedVersion);
-  assert.deepEqual(reads, expectedReads);
-  assert.equal(posts.length, 1);
-  assert.deepEqual(applied, []);
+  const race = await settleFirstReopen(checkOnNewDay, true, "control");
+  assertReopenRequests(race, race.expectedReads);
 });
-
 it("keeps the newer reopen when it settles before Check", async () => {
-  const { command, checked, reopened, reads, posts, expectedReads, finishCheck, finishReopen } = await reopenDuringCheck();
-  await act(async () => finishReopen(json(reopened)));
-  assert.equal(model.busy, true);
-  await issue(command);
-  await act(async () => finishCheck(json(checked)));
-  assert.equal(model.busy, false);
-  assert.deepEqual(session().corrections, reopened.corrections);
-  assert.equal(session().expectedVersion, reopened.expectedVersion);
-  assert.deepEqual(reads, expectedReads);
-  assert.equal(posts.length, 1);
-  assert.deepEqual(applied, []);
+  const race = await settleFirstReopen(false, false, "control");
+  assertReopenRequests(race, race.expectedReads);
 });
-
-it.each([
-  ["failed", true],
-  ["failed", false],
-  ["wrong session", true],
-  ["wrong session", false],
-])("holds editing when the reopen read is %s (Check first: %s)", async (failure, checkFirst) => {
-  const { command, checked, reads, posts, expectedReads, finishCheck, finishReopen, failReopen } = await reopenDuringCheck();
-  const settleCheck = () => act(async () => finishCheck(json(checked)));
-  if (checkFirst) await settleCheck();
-  await act(async () => {
-    if (failure === "failed") failReopen(new Error("Synthetic reopen failure"));
-    else finishReopen(json(FIXTURE_INTAKE_VALIDATED));
+it.each([[false, true], [true, true], [false, false]] as const)(
+  "retains the newer reopen through another close (new day: %s, Check first: %s)", async (checkOnNewDay, checkFirst) => {
+    const race = await settleFirstReopen(checkOnNewDay, checkFirst, "regression");
+    const { client, command, checked, reopened, expectedReads } = race;
+    const day = Number(checkOnNewDay);
+    await mount(client, undefined, day);
+    await mount(client, reopened.intakeSessionId, day);
+    assert.equal(model.resource.state, "failed");
+    assert.equal(model.busy, true);
+    assert.deepEqual(model.session, reopened);
+    await act(async () => model.issue(model.session ?? checked, command, "held"));
+    assertReopenRequests(race, [...expectedReads, expectedReads.at(-1)]);
   });
+
+it.each([["failed", true], ["failed", false], ["wrong session", true], ["wrong session", false]])("holds editing when the reopen read is %s (Check first: %s)", async (failure, checkFirst) => {
+  const race = await reopenDuringCheck();
+  const { command, checked, settleCheck, settleReopen, failReopen } = race;
+  if (checkFirst) await settleCheck();
+  if (failure === "failed") await failReopen(new Error("Synthetic reopen failure"));
+  else await settleReopen(FIXTURE_INTAKE_VALIDATED);
   if (!checkFirst) await settleCheck();
-  assert.equal(model.recovery, null);
-  assert.equal(model.resource.state, "failed");
-  assert.equal(model.busy, true);
+  assert.deepEqual({ recovery: model.recovery, state: model.resource.state, busy: model.busy },
+    { recovery: null, state: "failed", busy: true });
   await act(async () => model.issue(model.session ?? checked, command, "held"));
-  assert.deepEqual(reads, expectedReads);
-  assert.equal(posts.length, 1);
-  assert.deepEqual(applied, []);
+  assertReopenRequests(race, race.expectedReads);
 });
 
 it("keeps editing held when the day scope changes during the reopen and Check", async () => {
-  const { client, command, checked, reopened, posts, finishCheck, finishReopen } = await reopenDuringCheck();
+  const { client, command, checked, posts, settleCheck, settleReopen } = await reopenDuringCheck();
   await mount(client, checked.intakeSessionId, 1);
-  await act(async () => finishReopen(json(reopened)));
-  await act(async () => finishCheck(json(checked)));
+  await settleReopen();
+  await settleCheck();
   assert.equal(model.recovery?.waiting, false);
   assert.equal(session().expectedVersion, checked.expectedVersion - 1);
   assert.equal(model.busy, true);
   await issue(command);
-  assert.equal(posts.length, 1);
-  assert.deepEqual(applied, []);
+  assert.deepEqual({ postCount: posts.length, applied }, { postCount: 1, applied: [] });
 });
 
 it("uses real intake mapping validation, keeps excluded rows and admits only the exact reviewed enqueue", async () => {

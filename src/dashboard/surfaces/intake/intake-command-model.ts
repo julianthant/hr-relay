@@ -23,9 +23,9 @@ type IntakeCommandFor<Request extends IntakeCommandInput> = Request extends Inta
   ? Pick<Request, "type"> & (Request extends { payload: infer Payload } ? { readonly payload: Payload } : object) : never;
 export type IntakeCommand = IntakeCommandFor<IntakeCommandInput>;
 export const intakeFailureMessage = () => formatErrorCatalogFailure(createErrorCatalogFailure("TASK_UNHANDLED_FAILURE", {})).text;
-type AdoptSession = (session: IntakeSessionWire, command?: IntakeRequest, keepRead?: boolean) => void;
+type AdoptSession = (session: IntakeSessionWire, command: IntakeRequest | undefined, settlement: Readonly<{ keepRead: boolean; version: number }>) => void;
 const checkScopes = new WeakMap<IntakeAttemptEvidence, DashboardCommandBinding["scope"]>();
-export function intakeCheckScope(executor: IntakeAttemptView["executor"], id: string) {
+function intakeCheckScope(executor: IntakeAttemptView["executor"], id: string) {
   const basis = intakeBasis(executor, id);
   return basis === undefined ? undefined : checkScopes.get(basis);
 }
@@ -44,15 +44,17 @@ function publishOutcome(
   { live, adopt, setProblem, setConfirmation }: CommandContext,
   request: IntakeRequest | undefined,
   outcome: CommandOutcome,
-  keepRead = false,
+  settlement: Readonly<{ keepRead: boolean; receipt?: IntakeReceipt | undefined }>,
 ): void {
   if (!live()) return;
   if (outcome.kind === "confirmed") {
     const { readback } = outcome;
     if (typeof readback !== "object" || readback === null || !("session" in readback)) throw new Error("Intake confirmation lacks session evidence");
     const confirmation = earlierIntakeConfirmation(readback);
-    adopt(IntakeSessionWireSchema.parse(readback.session), confirmation === null ? request : undefined, keepRead);
-    if (!keepRead) setConfirmation(confirmation);
+    const session = IntakeSessionWireSchema.parse(readback.session);
+    const version = settlement.receipt?.appliedVersion ?? settlement.receipt?.noOpVersion ?? session.expectedVersion;
+    adopt(session, request, { keepRead: settlement.keepRead, version });
+    if (!settlement.keepRead) setConfirmation(confirmation);
     setProblem(null);
     return;
   }
@@ -67,7 +69,6 @@ function canPublishCheck({ setProblem }: CommandContext, outcome: CommandOutcome
   const { view } = commandAttemptView(outcome);
   return view !== "call-refused" && view !== "not-sent";
 }
-
 function performIntake(ctx: CommandContext, request: IntakeRequest, basis: IntakeAttemptEvidence, recover: boolean): void {
   const { live, inFlight, view, binding, setPending, setProblem, setConfirmation } = ctx;
   if (!live()) return;
@@ -95,7 +96,7 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
       if (!live()) return;
       if (recover && !canPublishCheck(ctx, outcome)) return;
       binding.feedback(outcome);
-      publishOutcome(ctx, request, outcome, recover);
+      publishOutcome(ctx, request, outcome, { keepRead: recover, receipt });
     },
   };
   const observe = observeIntakeReceipt(view.client, request, found => { receipt = found; });
@@ -107,7 +108,6 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
     setPending(null);
   });
 }
-
 function issueIntake(ctx: CommandContext, session: IntakeSessionWire, command: IntakeCommand, pendingKey: string): void {
   const { live, inFlight, view, binding, setProblem } = ctx;
   if (!live() || inFlight.current === view || retainedIntake(view) !== undefined) return;
@@ -142,7 +142,7 @@ function settleObservedIntake(ctx: CommandContext, attempt: RetainedCommandAttem
   const { client, sessionId, executor } = ctx.view;
   if (!("family" in request) || request.family !== "intake" || request.target.intakeSessionId !== sessionId || scope.client !== client) return refresh();
   const checkScope = outcome.kind === "confirmed" ? intakeCheckScope(executor, request.commandId) : undefined;
-  if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome, true);
+  if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome, { keepRead: true });
   if (sameAuthority(ctx.view.scope, scope) && outcome.kind !== "confirmed") {
     ctx.setProblem(intakeCommandProblem(outcome));
   }

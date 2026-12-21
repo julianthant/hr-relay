@@ -1,22 +1,20 @@
+// @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { it } from "vitest";
-import { CommandExecutor, type CommandExecutionOptions } from "../../../../src/dashboard/app/commands/command-executor.js";
+import { act } from "react";
+import { afterEach, it } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { verifyIntakeCommand } from "../../../../src/dashboard/surfaces/intake/intake-command-effects.js";
-import { observeIntakeReceipt, type IntakeReceipt } from "../../../../src/dashboard/surfaces/intake/intake-receipt.js";
-import { IntakeCommandResultWireSchema } from "../../../../src/models/dashboard/workbooks.js";
+import { verifyIntakeCommand, type IntakeCommand, type IntakeRequest, type useIntakeCommands } from "../../../../src/dashboard/surfaces/intake/intake-command-model.js";
+import { IntakeCommandResultWireSchema, type IntakeCommandResultWire } from "../../../../src/models/dashboard/workbooks.js";
 import type { IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import { CommandResultSchema, IntakeCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { createIntakeAuthority } from "../../../support/fixtures/dashboard/fixture-intake-authority.js";
-import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
+import { capturedExecutor, FIXTURE_ZONE, mount, unmountRoot } from "../../../support/helpers/dashboard/intake-command-harness.js";
 import { id } from "./command-executor.harness.js";
 
 type Authority = Awaited<ReturnType<typeof createIntakeAuthority>>;
-type IntakeRequest = ReturnType<typeof IntakeCommandRequestSchema.parse>;
+type IntakeReceipt = Extract<IntakeCommandResultWire, { state: "recorded" }>;
 
-function dashboardRequest(authority: Authority, before: IntakeSessionWire, type: IntakeRequest["type"], payload?: unknown): IntakeRequest {
-  return IntakeCommandRequestSchema.parse({ ...authority.request(before, type, payload), source: "dashboard" });
-}
+afterEach(unmountRoot);
 
 async function advance(authority: Authority, request: unknown, before: IntakeSessionWire) {
   const response = await authority.post(request);
@@ -31,17 +29,20 @@ function bind(authority: Authority, before: IntakeSessionWire, targetFieldId: st
   return advance(authority, request, before);
 }
 
-function clientAttempt(authority: Authority, before: IntakeSessionWire, request: IntakeRequest) {
+async function clientAttempt(authority: Authority, before: IntakeSessionWire) {
   const calls: string[] = [];
   const sessionPath = `/api/v1/intake/${before.intakeSessionId}`;
   let failReadback = true, loseReply = false, substitutedReads = 0;
+  let submitted: IntakeRequest | undefined;
   let substitute: ((record: IntakeReceipt) => unknown) | undefined;
   const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
     calls.push(path);
     if (path === "/api/v1/commands") {
       assert.ok(init?.method === "POST" && typeof init.body === "string");
-      const response = await authority.post(JSON.parse(init.body));
+      const body: unknown = JSON.parse(init.body);
+      submitted = IntakeCommandRequestSchema.parse(body);
+      const response = await authority.post(body);
       if (loseReply) throw new Error("synthetic lost reply");
       return response;
     }
@@ -51,22 +52,52 @@ function clientAttempt(authority: Authority, before: IntakeSessionWire, request:
     if (!path.startsWith(`${sessionPath}/commands/`) || substitute === undefined) return response;
     const record = IntakeCommandResultWireSchema.parse(await response.json());
     assert.ok(record.state === "recorded");
-    assert.deepEqual(record.request, { ...request, requestedAt: record.request.requestedAt });
+    assert.ok(submitted);
+    assert.deepEqual(record.request, { ...submitted, requestedAt: record.request.requestedAt });
     const substituted = IntakeCommandResultWireSchema.parse(substitute(record));
     substitutedReads++;
     return Response.json(substituted);
   } });
-  const scope = { actorId: request.requestedBy, client, authority: {}, dayRequest: {} };
-  const executor = new CommandExecutor(() => scope);
-  let receipt: IntakeReceipt | undefined;
-  const options: CommandExecutionOptions = { scope, readback: (sent, reply) => {
-    assert.ok(sent.family === "intake" && !("outcome" in reply));
-    return verifyIntakeCommand(client, { before, zone: FIXTURE_BOOTSTRAP.serverClock.zone, receipt }, sent, reply);
-  } };
-  const observe = observeIntakeReceipt(client, request, value => { receipt = value; });
-  return { executor, calls, options, sessionPath, receiptPath: `${sessionPath}/commands/${request.commandId}`,
+  let model!: ReturnType<typeof useIntakeCommands>;
+  await mount(client, value => { model = value; }, () => undefined, { sessionId: before.intakeSessionId });
+  const executor = capturedExecutor();
+  assert.ok(executor);
+  const currentAttempt = () => {
+    const attempt = executor.retainedAttempts().find(entry => entry.scope.client === client);
+    assert.ok(attempt);
+    return attempt;
+  };
+  const settle = async (action: () => void) => {
+    await act(async () => {
+      action();
+      const attempt = currentAttempt();
+      assert.equal(attempt.state, "pending");
+      await executor.whenSettled(attempt.request.commandId);
+    });
+    const outcome = currentAttempt().outcome;
+    assert.ok(outcome);
+    return outcome;
+  };
+  return { executor, calls, sessionPath,
+    get receiptPath() { return `${sessionPath}/commands/${currentAttempt().request.commandId}`; },
+    async issue(input: IntakeCommand) {
+      const outcome = await settle(() => model.issue(before, input, input.type));
+      const command = IntakeCommandRequestSchema.parse(currentAttempt().request);
+      assert.deepEqual(submitted, command);
+      return { command, outcome };
+    },
     substitutedReads: () => substitutedReads,
-    check: () => executor.check(request.commandId, { ...options, observe }),
+    check: () => settle(() => {
+      assert.ok(model.recovery && !model.recovery.waiting);
+      model.recovery.retry();
+    }),
+    executeAgain: (command: IntakeRequest) => executor.execute(command, {
+      scope: currentAttempt().scope,
+      readback: (sent, reply) => {
+        assert.ok(sent.family === "intake" && !("outcome" in reply));
+        return verifyIntakeCommand(client, { before, zone: FIXTURE_ZONE }, sent, reply);
+      },
+    }),
     serve(transform?: typeof substitute) { substitute = transform; },
     allowReadback() { failReadback = false; },
     loseReply() { loseReply = true; } };
@@ -76,12 +107,11 @@ it("keeps an applied correction through inconclusive Checks and a contradictory 
   const authority = await createIntakeAuthority();
   try {
     const before = await bind(authority, (await authority.upload()).session, "emplId", 0);
-    const command = dashboardRequest(authority, before, "correct-intake-row", {
+    const h = await clientAttempt(authority, before);
+    const { command, outcome: applied } = await h.issue({ type: "correct-intake-row", payload: {
       sourceRow: 2, field: "emplId", correctedValue: "10456712",
-    });
+    } });
     assert.ok(command.type === "correct-intake-row");
-    const h = clientAttempt(authority, before, command);
-    const applied = await h.executor.execute(command, h.options);
     assert.equal(applied.kind, "uncertain");
     assert.equal(applied.reply && "state" in applied.reply && applied.reply.state, "applied");
     const generation = authority.database.getMeta().authorityGeneration;
@@ -102,7 +132,7 @@ it("keeps an applied correction through inconclusive Checks and a contradictory 
     assert.equal((await h.check()).kind, "uncertain");
     assert.equal(h.substitutedReads(), 4);
     assert.equal(h.executor.retainedAttempts()[0].outcome?.reply, applied.reply);
-    const blocked = await h.executor.execute({ ...command, commandId: id(100) }, h.options);
+    const blocked = await h.executeAgain({ ...command, commandId: id(100) });
     assert.equal(blocked.kind === "refused" && blocked.reason, "locked");
     h.serve();
     assert.equal((await h.check()).kind, "confirmed");
@@ -111,10 +141,10 @@ it("keeps an applied correction through inconclusive Checks and a contradictory 
     assert.equal(authority.database.getMeta().authorityGeneration, generation);
 
     const saved = await authority.intake.read(before.intakeSessionId);
-    const invalid = dashboardRequest(authority, saved, "correct-intake-row", { ...command.payload, sourceRow: 999 });
-    const lost = clientAttempt(authority, saved, invalid);
+    const lost = await clientAttempt(authority, saved);
     lost.loseReply();
-    assert.equal((await lost.executor.execute(invalid, lost.options)).kind, "uncertain");
+    const { command: invalid, outcome: lostReply } = await lost.issue({ type: "correct-intake-row", payload: { ...command.payload, sourceRow: 999 } });
+    assert.equal(lostReply.kind, "uncertain");
     lost.allowReadback();
     lost.serve(record => ({ ...record, appliedVersion: saved.expectedVersion + 2, result: {
       state: "applied", commandId: invalid.commandId, affectedTargets: [{ family: "intake", intakeSessionId: saved.intakeSessionId }],
@@ -136,11 +166,10 @@ it("rejects substituted enqueue targets before readback and accepts the original
     before = await bind(authority, before, "effectiveDate", 1);
     before = await advance(authority, authority.request(before, "exclude-intake-row", { sourceRow: 2, reason: "Synthetic invalid row" }), before);
     before = await advance(authority, authority.request(before, "validate-intake"), before);
-    const command = dashboardRequest(authority, before, "enqueue-intake-manifest", {
+    const h = await clientAttempt(authority, before);
+    const { outcome: applied } = await h.issue({ type: "enqueue-intake-manifest", payload: {
       dryRun: false, reviewBinding: before.reviewBinding,
-    });
-    const h = clientAttempt(authority, before, command);
-    const applied = await h.executor.execute(command, h.options);
+    } });
     assert.equal(applied.kind, "uncertain");
     assert.ok(applied.reply && "affectedTargets" in applied.reply);
     const generation = authority.database.getMeta().authorityGeneration;

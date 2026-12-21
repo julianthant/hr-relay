@@ -348,3 +348,50 @@ function assertCorrectionHistory(panel: HTMLElement, expectedRow: string) {
     .filter(text => text?.startsWith("row "));
   assert.deepEqual(rows, [expectedRow]);
 }
+
+it.each([
+  { accepted: false, title: "Earlier update confirmed" },
+  { accepted: true, title: "Earlier step accepted without a change" },
+])("waits for a compatible reopened session before announcing $title", async ({ accepted, title }) => {
+  const { before, latest } = historicalIntakeSessions(accepted);
+  const receipt = Promise.withResolvers<Response>();
+  const reopened = Promise.withResolvers<Response>();
+  const h = await mountIntakeWorkspace(before, {
+    post: async () => { throw new Error("Synthetic lost reply"); },
+    read: async (count, url) => {
+      if (url.includes("/commands/")) return receipt.promise;
+      if (count === 1) return Response.json(before);
+      if (count === 3) return reopened.promise;
+      if (count === 5) return Response.json({ ...latest, corrections: before.corrections });
+      assert.ok(count === 4 || count === 6);
+      return Response.json(latest);
+    },
+  });
+  await sendOriginal(h, accepted);
+  const original = verifyOriginalRequest(h.calls[0], accepted);
+  await flush(() => h.button(CHECK).click());
+  await h.render(false);
+  await h.render();
+  assert.equal(h.button(CHECK).disabled, true);
+  await flush(() => receipt.resolve(Response.json(historicalIntakeReceipt(original, accepted))));
+  assert.doesNotMatch(statusRegion(h).textContent ?? "", /Earlier update confirmed|Earlier step accepted/u);
+  assert.equal(h.button("Re-validate").disabled, true);
+  await flush(() => reopened.resolve(Response.json(before)));
+  assert.doesNotMatch(statusRegion(h).textContent ?? "", /Earlier update confirmed|Earlier step accepted/u);
+  assert.equal(h.button("Re-validate").disabled, true);
+  await flush(() => h.button("Retry reading the session").click());
+  assert.doesNotMatch(statusRegion(h).textContent ?? "", /Earlier update confirmed|Earlier step accepted/u);
+  assert.equal(h.button("Re-validate").disabled, true);
+  await flush(() => h.button("Re-validate").click());
+  await flush(() => h.button("Retry reading the session").click());
+  assert.ok(statusRegion(h).textContent?.includes(title));
+  assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.host.textContent?.includes(CHECK), false);
+  const review = stage(h, "Review");
+  await selectStage(review);
+  assert.ok(stagePanel(h, review).textContent?.includes(LATER_INTAKE_CORRECTION));
+  const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
+  assert.deepEqual(h.readUrls, [sessionUrl, `${sessionUrl}/commands/${original.commandId}`, sessionUrl, sessionUrl, sessionUrl, sessionUrl]);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.enqueued, 0);
+});
