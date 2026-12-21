@@ -353,8 +353,8 @@ The workbook catalogue serves rename, pin, tags, source and type changes, Sync, 
 Catalogue actions check both the catalogue and content revisions. The immutable action record
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 Runs with a workbook source bind its library ID, worksheet ID and content revision at planning.
-Start confirmation and live row choices check that revision. Bootstrap reports Standalone OCR
-workbook readiness when the local library is empty and there is no saved source selection.
+Start confirmation and live row choices check that revision. With an empty library, bootstrap
+reports Standalone OCR workbook sources as unavailable and offers the `import-workbook` fix.
 An explicit Standalone OCR no-roster entry plans and confirms with zero workbook references.
 Named-roster entries require the captured selection and revalidate it at confirmation. Old run
 reference envelopes keep their original bytes for historical evidence.

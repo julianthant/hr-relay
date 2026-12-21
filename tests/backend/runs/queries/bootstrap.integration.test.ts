@@ -99,6 +99,7 @@ describe("bootstrap start-surface block", () => {
   it("serves, for every registered workflow, exactly what its descriptor declares", async () => {
     const world = await makeWorld();
     try {
+      expect(world.database.authority.workbooks.catalog()).toEqual([]);
       const wire = FrontendBootstrapWireSchema.parse(await buildBootstrap(depsOf(world)));
       const served = new Map(
         WorkflowBootstrapPrimitiveSchema.array().parse(wire.workflows)
@@ -120,12 +121,13 @@ describe("bootstrap start-surface block", () => {
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };
       for (const descriptor of DESCRIPTORS) {
-        expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
+        const start = served.get(String(descriptor.id));
+        expect(start, String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
-          readiness: descriptor.requiredWorkbookFields.length === 0 || descriptor.id === "standalone-ocr"
+          readiness: descriptor.requiredWorkbookFields.length === 0
             ? { scope: "workbook-sources", state: "ready" }
             : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",
               reason: "Import a Library spreadsheet before choosing a source.",
@@ -161,6 +163,9 @@ describe("bootstrap start-surface block", () => {
             : { inputRun: descriptor.surfaces.inputRun }),
           ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === 'supported' } }),
         });
+        if (descriptor.id === "standalone-ocr") {
+          expect(start).toHaveProperty("uploadRun.pdfInput.fixed.rosterMode", "saved");
+        }
       }
       const doors = [...served.values()].map((start) => start?.inputRun !== undefined);
       expect(doors).toContain(true);

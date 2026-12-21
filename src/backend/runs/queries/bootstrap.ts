@@ -15,7 +15,6 @@ import { projectWorkbookCompatibilityFromRepository, type WorkbookReferenceWorkf
 import { WorkbookCompatibilitySchema, type WorkbookCompatibility } from "../../../models/dashboard/workbook-library.js";
 import { WorkflowWorkbookRequirementSchema } from "../../../models/dashboard/workbook-compatibility.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { StandaloneOcrCanonicalInput } from "../../../models/workflows/standalone-ocr/input.js";
 import { AuthorityMetaSchema } from "../../storage/sqlite/authority-connection.js";
 import { defineLaneRead, type DashboardReadLanes } from "../../storage/sqlite/dashboard-read-host.js";
 
@@ -98,8 +97,6 @@ export function projectWorkflowStartReadiness(
   }
   if (projection.sources.length > 0) return { scope: "workbook-sources", state: "selection-needed",
     fixAction: { kind: "choose-workbook-sources", workflowId } };
-  if (compatibility.libraries.length === 0 && projection.selectionState === "none"
-    && workflow.canonicalInput === StandaloneOcrCanonicalInput) return { scope: "workbook-sources", state: "ready" };
   if (compatibility.libraries.length === 0) return { scope: "workbook-sources", state: "unavailable",
     reasonCode: "WORKBOOK_LIBRARY_EMPTY", reason: ERROR_CATALOG.WORKBOOK_LIBRARY_EMPTY.text,
     fixAction: { kind: "import-workbook", workflowId } };
