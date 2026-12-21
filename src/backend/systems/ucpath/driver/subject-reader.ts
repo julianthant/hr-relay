@@ -1,3 +1,4 @@
+import { SCT_DISPLAYED_NAME } from "../../../../models/ui/ucpath-salary-cost-transfer.js";
 import { UCPATH_PAYPATH_DISPLAYED_NAME } from "../../../../models/ui/ucpath-paypath.js";
 import { UCPATH_HIRE_SUBJECT } from "../../../../models/ui/ucpath-hire.js";
 import { UCPATH_CONTACT_DISPLAYED_NAME } from "../../../../models/ui/ucpath-emergency-contact.js";
@@ -71,12 +72,14 @@ async function readDetailName(assertCurrent: () => void, page: Page, id: Observa
 }
 
 export function subjectReader(assertCurrent: () => void, page: Page, subjects: {
+  sct: Pick<UcpathStoreDriver, "readSalaryCostTransferSubject">;
   hire: Pick<UcpathStoreDriver, "readHireSubject">;
   paypath: Pick<UcpathStoreDriver, "readPayPathSubject">;
   sweep: { readonly emplId?: Eid };
 }): UcpathStoreDriver["read"] {
   const { hire, paypath } = subjects;
   return async (id) => {
+    if (id === SCT_DISPLAYED_NAME) return subjects.sct.readSalaryCostTransferSubject();
     if (id === UCPATH_HIRE_SUBJECT) return hire.readHireSubject();
     if (id === UCPATH_PAYPATH_DISPLAYED_NAME) return paypath.readPayPathSubject();
     if (id === UCPATH_CONTACT_DISPLAYED_NAME) {

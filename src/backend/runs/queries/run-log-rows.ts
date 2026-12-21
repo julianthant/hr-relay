@@ -7,6 +7,9 @@ import type { RunRecord } from "../../../models/run/record.js";
 import type { ObservedDataPointWire, SpanEventWire } from "../../../models/events/span-wire.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import { resolveObservationOrigin } from "../../../models/events/data-observation-origin.js";
+import { classifyEvidenceLeaf } from "../../../models/trust/evidence-classification.js";
+import { TaskIdSchema, type TaskId } from "../../../rules/identity/ids.js";
+import { RedactedFieldSchema, redactValue } from "../../../rules/redaction/redaction.js";
 import type { RunDetailQueryDeps, RunDetailDataOriginView } from "./run-detail-types.js";
 
 import type { RunLogScanEntry } from "./run-logs.js";
@@ -46,11 +49,33 @@ type Observation = Extract<SpanEventWire, { t: "data.observed" }>;
 type DisplayValue = ObservedDataPointWire["values"][number];
 type OperatorField = NonNullable<RunDetailDataOriginView["operatorFields"]>[number];
 
+function isSalaryCostTransferObservation(event: Observation): boolean {
+  return event.workflow === "salary-cost-transfer" || event.workflow === "salary-cost-transfer-transfer";
+}
+
+function projectTransferValue(taskId: TaskId, retained: DisplayValue): DisplayValue {
+  const { rawValue: _rawValue, ...value } = RedactedFieldSchema.parse(retained);
+  if (value.state === "redacted") return value;
+  const { classification, transform } = classifyEvidenceLeaf({ kind: "task-output", taskId }, value.key);
+  if (value.classification !== classification || (value.state === "transformed" && value.transform !== transform)
+    || (transform === "allow" && value.value !== null && typeof value.value === "object")) {
+    throw new Error(`Invalid Salary Cost Transfer observation field: ${value.key}`);
+  }
+  return value.state === "transformed" ? value : { key: value.key, ...redactValue(classification, transform, value.value) };
+}
+
+function operatorObservationPoints(event: Observation): Observation["points"] {
+  if (!isSalaryCostTransferObservation(event)) return event.points;
+  const taskId = TaskIdSchema.parse(event.taskId);
+  return event.points.map(point => ({ ...point, values: point.values.map(value => projectTransferValue(taskId, value)) }));
+}
+
 function fieldsAtPath(event: Observation, point: ObservedDataPointWire, value: DisplayValue,
   { field, historical }: { field: OperatorField; historical: boolean }) {
-  const retained = value.state === "allowed" ? value.value : undefined;
-  const values = value.state === "allowed" ? atPath(retained, field.fieldPath === value.key ? [] : field.fieldPath.slice(value.key.length + 1).split("."))
-    : value.state === "redacted" && field.fieldPath === value.key ? [{ observed: "Redacted", order: [], address: [] }] : [];
+  const exact = field.fieldPath === value.key;
+  const values = value.state === "allowed" ? atPath(value.value, exact ? [] : field.fieldPath.slice(value.key.length + 1).split("."))
+    : exact && (value.state === "redacted" || isSalaryCostTransferObservation(event))
+      ? [{ observed: value.state === "redacted" ? "Redacted" : value.value, order: [], address: [] }] : [];
   return values.flatMap<{ order: readonly number[]; field: ObservedOperatorField }>(({ observed, order, address }) => {
     if (typeof observed !== "string" && typeof observed !== "number" && typeof observed !== "boolean") return [];
     if (value.state === "allowed" && field.display !== undefined && historical) {
@@ -85,7 +110,7 @@ export function projectObservedOperatorFields(event: Extract<SpanEventWire, { t:
       }
       return 0;
     }).map(({ field }) => field);
-  return event.points.flatMap(point => point.values.flatMap(value => project(point, value)));
+  return operatorObservationPoints(event).flatMap(point => point.values.flatMap(value => project(point, value)));
 }
 
 function actionKind(action: NonNullable<RunAtRestNote["action"]>) {
@@ -171,7 +196,7 @@ export function logRowOf(entry: RunLogScanEntry, sequence: number,
       traceId: entry.event.traceId,
       spanPath: entry.event.spanPath,
       producer,
-      points: fields?.map(field => field.point) ?? entry.event.points,
+      points: fields?.map(field => field.point) ?? operatorObservationPoints(entry.event),
       ...(fields === undefined ? {} : { displayFields: [...fields.map(({ point: _point, ...field }) => field),
         ...unreadLabels.map(label => ({ direction: "read" as const, label, unread: true as const }))] }),
     };

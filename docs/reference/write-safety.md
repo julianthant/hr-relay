@@ -101,6 +101,10 @@ Natural keys remain private authority data. Public projections use digest refere
 | --- | --- | --- | --- | --- |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
+| `ucpath/save-sct-draft` | `ucpath:sct\|<emplId>\|<positionNumber>\|<effectiveDate>\|draft` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/create-sct-redistribution` | `ucpath:sct\|<draftId>\|run` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/save-sct-validation` | `ucpath:sct\|<draftId>\|validate` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/submit-sct` | `ucpath:sct\|<draftId>\|submit` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
@@ -109,7 +113,31 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
+Each Salary Cost Transfer receipt retains its earlier phases. The draft binds the employee,
+position and payroll selection. Synthetic reads supply stable payroll member IDs. The grid uses
+DOM suffixes to join controls and cells within one rendering. The protected Run receipt records
+each redistribution group with its independently observed member ID and pay-end date pairs.
+Receipt validation requires every selected draft member exactly once with its original pay-end
+date. Later phases apply the same checks to retained and reopened observations. Validation
+comments use the distinct dates from the verified pairs. A live preview
+holds before changing the payroll selection until stable member IDs can be verified.
+Validation binds each choice to a group.
+Submission requires the same draft ID and pending approval. Each action uses
+`matchesRetainedProof` to compare the expected employee and the full target before reuse.
+A fresh payroll read may have a different observation time. The selected rows, employment
+record and earlier receipts must still match.
+
+Salary Cost Transfer forbids repeat writes. Its production probe returns unknown because the
+staged employee and the exact draft cannot be independently verified. A blank form cannot
+prove absence. Relay refuses the Not saved command for all four actions and keeps an empty
+recheck parked. Before checking a later action, Relay authenticates each earlier receipt
+against the original run, attempt, permanent key, checkpoint and confirmation publication.
+It checks only the uncertain action and never repeats an earlier write. Missing evidence
+keeps the attempt parked. Inspect the draft and its approval in UCPath before taking any
+further action. A validation error, including service
+error (31001,94), never authorizes another click.
+
+These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,save-sct-phase,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
@@ -303,6 +331,10 @@ resolution evidence for a write. The parked-write commands retain that authority
 An UNKNOWN submission never authorizes generic retry, another occurrence, cancellation, or automatic success. It retains its fence until typed positive or permitted negative evidence settles that exact generation.
 
 ## 4.1 Parked-write resolution
+
+Run Detail describes an explicitly marked structured receipt field by kind and path only.
+Its nested observations stay in the validated receipt. The dashboard cannot submit a proof
+or edit these fields. Only the registered reader can supply a fresh observation for recheck.
 
 Dashboard composition uses the readable workflow registry for `recheck-write`,
 `resolve-write-absent`, and `fail-read-back` on stored runs, including child-only workflows.

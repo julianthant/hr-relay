@@ -3,6 +3,11 @@ import { describe,it } from "vitest";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 
 describe("Person Lookup task implementations", () => {
+  it("shares the separation form driver with all Kuali finalization tasks", () => {
+    const store = taskStoreRegistry.stores.find(entry => entry.namespace === "kuali");
+    assert.ok(store?.kind === "browser");
+    for (const task of Object.values(store.tasks)) assert.equal(task.driver, store.driver);
+  });
   it("binds every descriptor task into the one runtime task-store index", () => {
     assert.deepEqual(
       taskStoreRegistry.stores
@@ -17,7 +22,6 @@ describe("Person Lookup task implementations", () => {
         "crm/search-document-records",
         "crm/search-onboarding-records",
         "crm/verify-onboarding-record",
-        // The extraction service store lands before any descriptor consumes it.
         "extraction/extract-pdf-pages",
         "extraction/extract-spreadsheet",
         "i9/create-profile",
@@ -29,8 +33,6 @@ describe("Person Lookup task implementations", () => {
         "i9/stage-remote-record",
         "i9/verify-profile",
         "i9/verify-remote-record",
-        // Separations chunk 5's finalization family shares the SAME driver
-        // declaration as the separation form read.
         "kuali/match-separation-finalization",
 
         "kuali/read-separation-document",
@@ -58,6 +60,7 @@ describe("Person Lookup task implementations", () => {
         "roster/match-spreadsheet",
 
         "ucpath/create-hire",
+        "ucpath/create-sct-redistribution",
         "ucpath/create-termination",
         "ucpath/delete-pending-terminations",
         "ucpath/match-emergency-contact-plan",
@@ -65,6 +68,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/match-hire",
         "ucpath/match-paypath-work-study",
         "ucpath/match-pending-terminations",
+        "ucpath/match-sct-phase",
         "ucpath/read-contacts-with-other-phones",
         "ucpath/read-emergency-contacts",
         "ucpath/read-exact-transaction",
@@ -73,8 +77,11 @@ describe("Person Lookup task implementations", () => {
         "ucpath/read-job-summary",
         "ucpath/read-paypath-position",
         "ucpath/read-pending-termination-set",
+        "ucpath/read-sct-payroll",
         "ucpath/read-transaction-findings",
         "ucpath/save-emergency-contact",
+        "ucpath/save-sct-draft",
+        "ucpath/save-sct-validation",
         "ucpath/search-person-match",
         "ucpath/search-person-org",
         "ucpath/search-person-org-assignments",
@@ -82,12 +89,15 @@ describe("Person Lookup task implementations", () => {
         "ucpath/stage-hire",
         "ucpath/stage-paypath-work-study",
         "ucpath/stage-pending-termination-sweep",
+        "ucpath/stage-sct-phase",
         "ucpath/stage-termination",
         "ucpath/submit-paypath-work-study",
+        "ucpath/submit-sct",
         "ucpath/verify-emergency-contact-plan",
         "ucpath/verify-hire",
         "ucpath/verify-paypath-work-study",
         "ucpath/verify-pending-terminations-cleared",
+        "ucpath/verify-sct-phase",
         "ucpath/verify-termination",
         "ucpath/verify-termination-filing-present",
         "workbooks/read-reference",
@@ -123,6 +133,7 @@ describe("Person Lookup task implementations", () => {
         "workflow:person-lookup/read-active-status",
         "workflow:person-lookup/read-resolved-identity",
 
+        "workflow:salary-cost-transfer/read-selection",
         "workflow:separations/match-active-employment",
         "workflow:separations/match-department-option",
         "workflow:separations/match-identity",

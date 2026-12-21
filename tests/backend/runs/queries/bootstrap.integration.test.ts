@@ -115,6 +115,7 @@ describe("bootstrap start-surface block", () => {
         "emergency-contact": { "read-document": [], members: [] },
         "emergency-contact-member": { "contact-plan": ["ucpath"], "reference-check": [], "contact-preview": ["ucpath"] },
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
+        "salary-cost-transfer": { transfer: ["ucpath"] },
         "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };

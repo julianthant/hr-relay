@@ -8,6 +8,7 @@ import { canonicalInputSamples } from "../../src/models/workflow/canonical-input
 import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/start.js";
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
+import { SCT_INPUT_EXAMPLE } from "../../src/models/workflows/salary-cost-transfer/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
@@ -145,6 +146,7 @@ const seedInputs = new Map<string, unknown>([
   ["person-lookup", { name: "Example, Person" }],
   ["separations", { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST" }],
   ["onboarding", ONBOARDING_INPUT_EXAMPLE],
+  ["salary-cost-transfer", SCT_INPUT_EXAMPLE],
   ["work-study", canonicalInputSamples(WorkStudyCanonicalInput)[0]],
   ["i9-check-start", I9_CHECK_START_EXAMPLE],
   ["crm-doc-download", { people: "fixture@example.test" }],

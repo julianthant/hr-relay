@@ -31,6 +31,7 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | Emergency Contact | Reads scanned forms, waits for my review, then updates each record | In review |
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
+| Salary Cost Transfer | Checks the employee, position and eligible payroll rows in UCPath | Preview held pending verified payroll member IDs |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
 | More to come | New workflows are on the way | Planned |
 

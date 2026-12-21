@@ -6,6 +6,8 @@ import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
+import { SalaryCostTransferInput, SCT_INPUT_EXAMPLE } from "../../../../src/models/workflows/salary-cost-transfer/input.js";
+import { previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
 import { PersonLookupInput } from "../../../../src/models/workflows/person-lookup/input.js";
 
 const h = createRunStartDialogHarness();
@@ -129,4 +131,31 @@ it("retains the Search removal node through normalization and lets removal super
   await act(async () => box.blur());
   await dialog.rerender({});
   assert.equal(document.activeElement?.matches('[role="dialog"].launch-dialog'), true);
+});
+
+it("normalizes transfer entries without dropping dates or positions from requests", async () => {
+  const transfer = DESCRIPTORS.find(flow => flow.id === "salary-cost-transfer");
+  assert.ok(transfer?.surfaces.inputRun);
+  const surface = transfer.surfaces.inputRun;
+  const dialog = await h.openDialog(h.stubClient({}), { workflows: [{ ...h.WORKFLOWS[0],
+    workflowId: transfer.id, label: transfer.label, version: transfer.version, steps: projectStartSteps(transfer),
+    inputRun: { state: "present", surface } }], panelWorkflowId: transfer.id });
+  const box = dialog.typedInput();
+  assert.equal(box.getAttribute("aria-label"), "Transfer entries");
+  assert.equal(box.placeholder, "Employee ID MM/DD/YYYY eight-digit position number. Use spaces between fields and a comma, semicolon or new line between transfers.");
+  const first = "10000001 09/13/2026 00012345";
+  const second = "10000001 09/13/2026 00012346";
+  assert.deepEqual(previewRunInput(surface, first).submissions, [{ emplId: first }]);
+  await dialog.type(` ${first}, ${second};
+${first} `);
+  await act(async () => {
+    box.focus();
+    box.blur();
+  });
+  assert.equal(box.value, `${first}
+${second}`);
+  assert.match(document.querySelector('[aria-label="Parsed input"]')?.textContent ?? "", /2 runs/u);
+  const { submissions } = previewRunInput(surface, box.value);
+  assert.deepEqual(submissions, [{ emplId: first }, { emplId: second }]);
+  assert.deepEqual(submissions.map(value => SalaryCostTransferInput.parse(value)), [SCT_INPUT_EXAMPLE, { ...SCT_INPUT_EXAMPLE, positionNumber: "00012346" }]);
 });

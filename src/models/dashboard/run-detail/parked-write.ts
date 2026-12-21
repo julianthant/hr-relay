@@ -60,6 +60,7 @@ const ParkedWriteSubjectWireSchema = z.discriminatedUnion("state", [
 ]);
 
 const ProofFieldWireSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("structured"), path: ContractFieldPathSchema }),
   z.strictObject({
     kind: z.literal("fixed"),
     path: ContractFieldPathSchema, nullable: z.literal(true).optional(),

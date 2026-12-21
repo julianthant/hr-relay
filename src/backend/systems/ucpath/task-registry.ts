@@ -1,3 +1,4 @@
+import { salaryCostTransferTasks } from "./salary-cost-transfer-tasks.js";
 import { personnelTasks } from "./personnel-tasks.js";
 import { defineBrowserStore } from "../../../workflow-kit/task-registry.js";
 import { ucpathDriver } from "./driver-declaration.js";
@@ -23,6 +24,7 @@ export const ucpathStore = defineBrowserStore(
   ucpathSession,
   {
     ...personnelTasks,
+    ...salaryCostTransferTasks,
     searchPersonOrg: searchPersonOrgTask,
     searchPersonOrgAssignments: searchPersonOrgAssignmentsTask,
     readJobSummary: readJobSummaryTask,

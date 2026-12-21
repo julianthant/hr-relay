@@ -192,6 +192,7 @@
     "src/models/workflows/separations/match-separation-subject.ts",
     "src/models/workflows/separations/verify-identity-approval.ts",
     "src/models/workflows/separations/verify-termination-receipt.ts",
+    "src/models/workflows/salary-cost-transfer/input.ts",
     "src/models/workflows/work-study/input.ts",
     "src/models/workflows/work-study/read-transaction-plan.ts",
     "src/workflows/person-lookup/workflow.ts",

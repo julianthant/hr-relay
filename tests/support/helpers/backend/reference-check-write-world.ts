@@ -124,6 +124,6 @@ export function createReferenceCheckWriteWorld() {
       assert.ok(settled);
       return settled;
     };
-    return { database, clock, stateRoot, start, execute, spreadsheet, ...reviewActions(prepared) };
+    return { database, clock, stateRoot, closeDatabase: prepared.h.authority.closeDatabase, path: prepared.h.authority.path, start, execute, spreadsheet, ...reviewActions(prepared) };
   } };
 }

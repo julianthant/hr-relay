@@ -1,6 +1,7 @@
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { testRunService, testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
+import { verifyTerminationFilingPresentTask as filingTask } from "../../../../src/backend/systems/ucpath/tasks/verify-termination-filing-present.js";
 import { ucpathStore } from "../../../../src/backend/systems/ucpath/task-registry.js";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
@@ -25,7 +26,6 @@ import { FINALIZATION_EMPL_RECORD, FINALIZATION_JOB_SUMMARY_READ, FINALIZATION_N
 import { ManualScheduler, recordingLogger } from "../phase1f-executor-harness.js";
 import { separationsKualiFinalizationDescriptor } from "../registered-workflows.js";
 
-const filingTask = ucpathStore.tasks.verifyTerminationFilingPresent;
 const fixtureUcpathStore = defineBrowserStore("ucpath", ucpathStore.driver, ucpathStore.session, {
   ...ucpathStore.tasks,
   verifyTerminationFilingPresent: defineTask(ucpathStore.driver, filingTask.contract, {

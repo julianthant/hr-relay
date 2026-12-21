@@ -11,6 +11,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Emergency Contact | Reads scanned emergency-contact forms, waits for my review, then updates each person's record and files the form | UCPath, OnBase | In review |
 | Onboarding | Pulls a new hire's onboarding record, finds them in UCPath and starts their I-9 | CRM, UCPath, I-9 Complete | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath and looks up who signed Section 2 | UCPath, I-9 Complete | In review |
+| Salary Cost Transfer | Checks eligible payroll rows by position and date | UCPath | Preview held |
 | Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
 | CRM Document Download | Downloads the documents on an employee's onboarding record | CRM | Built |
 
@@ -24,6 +25,18 @@ automating.
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json) decides
 which workflows the dashboard offers. One more, Check in UCPath, is reachable only through the
 Assistant.
+
+### Salary Cost Transfer
+
+I enter one employee ID, effective date (MM/DD/YYYY) and eight-digit position number per
+transfer, separated by spaces. I separate transfers with commas, semicolons or new lines.
+Dry run checks Job Summary and observes payroll candidates through today. Relay holds before
+changing payroll selections until it can verify stable member IDs across grid refreshes.
+
+Relay blocks saving until it can verify the employee on the transfer page, reopen the exact
+draft and trace the payroll members through redistribution. If a previous action is uncertain,
+I check the draft and approval status in Review Salary Cost Transfer. I never repeat an action
+based on an empty search form.
 
 ## A workflow is a declaration
 

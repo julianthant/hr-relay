@@ -368,6 +368,11 @@ Manifest insert, run inserts, and session transition to `enqueued` share the out
 
 The query checks run, workflow/item, attempt, claim generation, descriptor identity, and output-schema hash before exposing a scalar. It distinguishes absent checkpoints, absent outcome fields, malformed coordinates, deleted runs, and unavailable readers/descriptors. Entries carry node/field coordinates, checkpoint evidence, provenance, and declared origin/freshness where available. Run observations remain separate from checkpoint entries.
 
+For Salary Cost Transfer and its Transfer step proof, Context Data applies the producing task's
+declared evidence transforms to observed values. Logs and failure-progress observations use the
+same transforms for operator fields. The projections preserve declared field keys and native
+observation identity. Relay keeps the original values in local evidence.
+
 ### 6.2 Source-bound Rerun
 
 `src/backend/runs/start/plan.ts` and `rerun.ts` plan a new run from operator-submitted values and selections. The source remains read-only. `buildRerunPlan` checks source id/version, descriptor/input/checkpoint compatibility, selected required steps and omission cascades, and copied-value attribution. Eligible sources include terminal `done`, `failed`, `interrupted`, or `cancelled` runs and the supported corrected-gate case. The planner refuses uncertain writes.

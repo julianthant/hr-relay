@@ -125,7 +125,7 @@ src/
 │           ui,validation,workflow,workflows,write-safety}/
 ├── rules/{activity,commands,crm-doc-download,i9-check,identity,intake,kronos,matching,normalization,
 │          notifications,onboarding,preflight,redaction,runs,separations,sessions,spreadsheets,
-│          storage,time,ucpath,validation,work-study,workflow,write-safety}/
+│          salary-cost-transfer,storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
@@ -360,6 +360,15 @@ Its `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the ar
 `worksheet-archives.collection` through the existing blocking documents sink. Shared run-bound
 reference reads live in `backend/workbooks/` and the `workbooks.library` provider; tasks accept
 lookup keys while the native run owner supplies the exact retained library and named version.
+
+`src/workflows/salary-cost-transfer/` checks Job Summary and payroll before branching by run mode.
+`src/rules/salary-cost-transfer/` owns the selection and receipt checks.
+`src/models/ui/ucpath-salary-cost-transfer.ts` owns the strict phase schemas and protected
+redistribution member pairs. Explorer links Draft,
+Redistribution, Validate and Save, and Submit to their shared contract
+(`src/models/systems/ucpath/save-sct-phase.ts`) and implementation
+(`src/backend/systems/ucpath/tasks/save-sct-phase.ts`). The UCPath driver keeps the four
+[transfer writes](write-safety.md#current-write-keys) blocked.
 
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare

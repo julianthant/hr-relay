@@ -4,7 +4,7 @@ import { describe,it } from "vitest";
 import { z } from "zod";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { ProofContractWireSchema } from "../../../src/models/dashboard/run-detail.js";
-import { describeProofShape } from "../../../src/models/validation/proof-shape.js";
+import { describeProofShape, structuredProofField } from "../../../src/models/validation/proof-shape.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 
 interface RegisteredCommit {
@@ -172,4 +172,51 @@ it("preserves declaration order across nested proof fields", () => {
   const shape = describeProofShape(z.strictObject({ z: z.boolean(), b: z.strictObject({ y: z.string(), a: z.string() }), a: z.boolean() }));
   assert.ok(shape.state === "described");
   assert.deepEqual(shape.fields.map(field => field.path), ["z", "b.y", "b.a", "a"]);
+});
+
+describe("read-only structured proof fields", () => {
+  it("keeps strict object and array types, refinements and marking local to each clone", () => {
+    const original = z.strictObject({ valid: z.boolean() }).refine(row => row.valid);
+    const list = z.array(original).min(1);
+    const prior: typeof original = structuredProofField(original);
+    const rows: typeof list = structuredProofField(list);
+    assert.notEqual(prior, original);
+    assert.notEqual(rows, list);
+    assert.equal(prior.shape.valid, original.shape.valid);
+    assert.equal(rows.element, original);
+    assert.equal(rows.safeParse([]).success, false);
+    assert.equal(prior.safeParse({ valid: false }).success, false);
+    assert.equal(rows.safeParse([{ valid: true, extra: true }]).success, false);
+    assert.deepEqual(describeProofShape(z.strictObject({ prior, rows })), { state: "described", fields: [
+      { kind: "structured", path: "prior" }, { kind: "structured", path: "rows" },
+    ] });
+    assert.equal(describeProofShape(z.strictObject({ rows: list })).state, "undescribable");
+    assert.throws(() => Reflect.apply(structuredProofField, undefined, [z.string()]), TypeError);
+  });
+
+  it("serves only kind and path for explicitly marked observations", () => {
+    const member = z.strictObject({ privateName: z.literal("hidden"), periods: z.array(z.string()) });
+    const shape = describeProofShape(z.strictObject({
+      prior: structuredProofField(z.strictObject({ member })),
+      rows: structuredProofField(z.array(member)),
+    }));
+    assert.ok(shape.state === "described");
+    assert.deepEqual(shape, { state: "described", fields: [
+      { kind: "structured", path: "prior" }, { kind: "structured", path: "rows" },
+    ] });
+    assert.equal(describeProofShape(z.strictObject({ member })).state, "undescribable");
+    const served = { state: "served", commitTaskId: "ucpath/terminate-person", completionKind: "save-verify",
+      schemaHash: "a".repeat(64), fields: shape.fields };
+    assert.deepEqual(ProofContractWireSchema.parse(served), served);
+    assert.equal(ProofContractWireSchema.safeParse({ ...served, fields: [{ ...shape.fields[0], value: [] }] }).success, false);
+  });
+
+  it.each([
+    ["unknown", z.unknown()], ["optional", z.string().optional()], ["union", z.union([z.string(), z.boolean()])],
+    ["loose", z.looseObject({ a: z.string() })], ["stripping", z.object({ a: z.string() })],
+    ["empty", z.strictObject({})], ["float", z.number()], ["transform", z.string().transform(Number)],
+  ] as const)("rejects a marked collection with an unsupported descendant (%s)", (_, child) => {
+    const schema = z.strictObject({ rows: structuredProofField(z.array(z.strictObject({ child }))) });
+    assert.equal(describeProofShape(schema).state, "undescribable");
+  });
 });
