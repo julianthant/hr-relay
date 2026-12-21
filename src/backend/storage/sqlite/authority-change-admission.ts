@@ -84,14 +84,21 @@ export function changeLogHighWater(database: DatabaseSync): number {
 
 function authorityChangeClosure() {
   return { keys: new Set<DependencyKey>(), rows: new Map<string, { table: AuthorityTableName; rowKey: ChangeEntry["rowKey"] }>(), searchRuns: new Set<string>(),
-    payloads: new Set<string>() };
+    payloads: new Set<string>(), versions: new Set<string>(), removedPayloads: new Set<string>() };
+}
+
+function includeWorkbookChange(closure: ReturnType<typeof authorityChangeClosure>, { table, rowKey: [key], op }: ChangeEntry): void {
+  if (table === "workbook_run_versions" && op !== "delete") closure.versions.add(String(key));
+  if (table !== "workbook_payloads") return;
+  if (op === "delete") closure.removedPayloads.add(String(key));
+  else closure.payloads.add(String(key));
 }
 
 function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosure>, entry: ChangeEntry): void {
   const { table, rowKey } = entry;
   for (const key of entry.keys) closure.keys.add(key);
   if (table === "run_search") closure.searchRuns.add(String(rowKey[0]));
-  if (table === "workbook_payloads" && entry.op !== "delete") closure.payloads.add(String(rowKey[0]));
+  includeWorkbookChange(closure, entry);
   const owner = ASSISTANT_CHAIN_OWNERS.find(([name]) => name === table);
   if (owner !== undefined) closure.keys.add(`${owner[1]}:${z.string().min(1).parse(rowKey[0])}`);
   if (table === "assistant_messages" || table === "assistant_run_watches") closure.keys.add(`watch:${z.string().min(1).parse(rowKey[0])}`);
@@ -258,7 +265,7 @@ function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeo
     }
   }
   interrupt();
-  validateAuthorityFamilies(context, true, new Set([...ofKind("family")].map(family => z.enum(["workbook", "assistant-preference", "settings"]).parse(family))), closure.payloads);
+  validateAuthorityFamilies(context, true, new Set([...ofKind("family")].map(family => z.enum(["workbook", "assistant-preference", "settings"]).parse(family))), { payloadDigests: closure.payloads, runVersions: { ids: closure.versions, digests: closure.removedPayloads } });
   const violations = invariantViolations(database, { run: runs, worker: ofKind("worker"), snapshot: ofKind("snapshot"), intent: ofKind("intent"), command: ofKind("command") });
   if (violations.length > 0) throw new Error("current composite authority is invalid");
   if (search === "none") return "scoped";
