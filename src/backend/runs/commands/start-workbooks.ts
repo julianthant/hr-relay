@@ -44,19 +44,22 @@ function refreshSource(descriptor: AnyWorkflowDescriptor, bound: Bound, captureR
   return { libraryId: snapshot.libraryId, sheetId: worksheet.sheetId };
 }
 
-function entrySources(descriptor: AnyWorkflowDescriptor, request: StartRequest, planned: PlannedRun, captureReference: Capture) {
-  const captured = planned.workbookReferences ?? [];
-  const sources: { libraryId: string; sheetId: string }[] = [];
-  const requirement = descriptor.workbookReference, check = descriptor.workbookCheck;
+function invalidSelection(descriptor: AnyWorkflowDescriptor, planned: PlannedRun, captured: readonly Bound[]) {
+  const check = descriptor.workbookCheck;
   const standalone = descriptor.canonicalInput === StandaloneOcrCanonicalInput
     ? StandaloneOcrCanonicalValue.parse(planned.input.value) : undefined;
   const checkCount = check === undefined ? 0 : captured.filter(bound => parseRunWorkbookReference(bound).request.typeId === check.id).length;
+  if (standalone?.rosterMode === "none") {
+    return captured.length !== 0 || standalone.roster !== null || standalone.rosterChoice !== "not-required";
+  }
   const requiredCount = captured.length - checkCount;
-  const invalidCount = requirement === undefined ? requiredCount !== 0 : requiredCount < 1 || requiredCount > MAX_SELECTED_WORKBOOK_SOURCES;
-  const invalidSelection = standalone?.rosterMode === "none"
-    ? captured.length !== 0 || standalone.roster !== null || standalone.rosterChoice !== "not-required"
-    : invalidCount;
-  if (invalidSelection) {
+  return descriptor.workbookReference === undefined ? requiredCount !== 0 : requiredCount < 1 || requiredCount > MAX_SELECTED_WORKBOOK_SOURCES;
+}
+
+function entrySources(descriptor: AnyWorkflowDescriptor, request: StartRequest, planned: PlannedRun, captureReference: Capture) {
+  const captured = planned.workbookReferences ?? [];
+  const sources: { libraryId: string; sheetId: string }[] = [];
+  if (invalidSelection(descriptor, planned, captured)) {
     reject(request, "replan-required", "Workbook source selection changed; review a fresh plan before starting");
   }
   for (const bound of captured) {

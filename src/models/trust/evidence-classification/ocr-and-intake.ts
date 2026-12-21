@@ -83,9 +83,10 @@ function i9ReferenceLeaves(scope: EvidenceValueScope): unknown[] {
 export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
   ...open(taskOutput("workflow:standalone-ocr/read-review"), "state"),
   ...["standalone-ocr", "standalone-ocr-read-document"].flatMap(id => [
-    ...ocrArtifactLeaves(workflowInput(id), "document."), ...ocrRosterLeaves(workflowInput(id), "roster."),
-    ...open(workflowInput(id), "formType", "rosterMode", "rosterChoice", "reading.kind"),
-    ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId"), ...open(workflowResult(id), "state"),
+    ...ocrArtifactLeaves(workflowInput(id), "document."),
+    ...open(workflowInput(id), "formType", "rosterMode", "rosterChoice", "reading.kind", "roster.readAt", "roster.workbookType", "roster.workbookVersion"),
+    ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "roster", "roster.workbookId", "roster.referenceDigest", "roster.rows"),
+    ...open(workflowResult(id), "state"),
   ]),
   ...approvedOcrRecordLeaves(taskOutput("ocr/read-approved-record"), "record."),
   ...approvedOcrSnapshotLeaves(taskOutput("ocr/read-approved-snapshot")),

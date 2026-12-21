@@ -7,7 +7,24 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "d3927ec6b18d942a4e4df9a65f4d8b59053ae7227844a9516febfe21791557e3";
+const NON_STANDALONE_OCR_DIGEST = "d3927ec6b18d942a4e4df9a65f4d8b59053ae7227844a9516febfe21791557e3";
+
+const standaloneOcrInput = {
+  allowed: ["document.bytes", "document.mediaType", "formType", "reading.kind", "rosterChoice", "rosterMode",
+    "roster.readAt", "roster.workbookType", "roster.workbookVersion"],
+  dropped: ["document.id", "document.sha256", "fileName", "readingId", "roster",
+    "roster.referenceDigest", "roster.rows", "roster.workbookId"],
+};
+const standaloneOcrResult = { allowed: ["state"], dropped: [] };
+const standaloneOcrChoice = { allowed: ["decision"], dropped: ["referenceDigest", "rows"] };
+const standaloneOcrRows = new Map<string, { allowed: readonly string[]; dropped: readonly string[] }>([
+  ...["standalone-ocr", "standalone-ocr-read-document"].flatMap(id => [
+    [`workflow-input:${id}`, standaloneOcrInput],
+    [`workflow-result:${id}`, standaloneOcrResult],
+    [`gate-result:${id}/worksheet-row-choice`, standaloneOcrChoice],
+  ] as const),
+  ["task-output:workflow:standalone-ocr/read-review", standaloneOcrResult] as const,
+]);
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +33,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3714);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 3757);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -26,14 +43,24 @@ it("declares each evidence scope and path only once", () => {
 });
 
 it("pins every evidence classification independent of declaration order", () => {
-  assert.equal(classificationDigest(EVIDENCE_FIELD_CLASSIFICATIONS), EXPECTED_DIGEST);
+  const otherRows = EVIDENCE_FIELD_CLASSIFICATIONS.filter(row => !standaloneOcrRows.has(evidenceScopeKey(row.scope)));
+  assert.equal(classificationDigest(otherRows), NON_STANDALONE_OCR_DIGEST);
+  for (const [key, { allowed, dropped }] of standaloneOcrRows) {
+    const actual = EVIDENCE_FIELD_CLASSIFICATIONS.filter(row => evidenceScopeKey(row.scope) === key)
+      .map(({ path, classification, transform }) => [path, classification, transform]);
+    const expected = [
+      ...allowed.map(path => [path, "safe-diagnostic", "allow"]),
+      ...dropped.map(path => [path, "sensitive-hr", "drop"]),
+    ];
+    assert.deepEqual(actual.sort(), expected.sort(), key);
+  }
 });
 
 it("detects a single reclassified evidence row", () => {
-  const [first, ...rest] = EVIDENCE_FIELD_CLASSIFICATIONS;
+  const [first, ...rest] = EVIDENCE_FIELD_CLASSIFICATIONS.filter(row => !standaloneOcrRows.has(evidenceScopeKey(row.scope)));
   assert.ok(first);
   const classification = first.classification === "secret" ? "sensitive-hr" : "secret";
-  assert.notEqual(classificationDigest([{ ...first, classification, transform: "drop" }, ...rest]), EXPECTED_DIGEST);
+  assert.notEqual(classificationDigest([{ ...first, classification, transform: "drop" }, ...rest]), NON_STANDALONE_OCR_DIGEST);
 });
 
 function classification(key: string, path: string) {

@@ -20,6 +20,9 @@ type Audit = z.infer<typeof CommandAuditRecordSchema>;
 type Descriptors = { resolve(id: string): AnyWorkflowDescriptor | undefined };
 type RetryAuthority = Pick<AuthorityDatabase, "withAuthorityReadSnapshot" | "authority">;
 type LifecycleReads = Pick<RetryAuthority["authority"]["lifecycleJournal"], "getCommand" | "findAuditByCommand">;
+type TopLevelCommandRead =
+  | { readonly state: "read"; readonly request: CommandRequest | undefined }
+  | { readonly state: "refused"; readonly reason: "command-identity-conflict" };
 
 function matchesIntent(request: CommandRequest | undefined, { commandId, actor, target }: RetryLookup): boolean {
   return request?.family === "run" && request.type === "retry" && request.commandId === commandId
@@ -87,11 +90,11 @@ function matchesRunLineage(reader: Pick<RunRecordService, "read">, descriptors: 
     && successor.attempt > envelope.attempt && next.run.sessionId === source.sessionId;
 }
 
-function readTopLevelCommand(database: RetryAuthority, id: CommandId): CommandRequest | undefined {
+function readTopLevelCommand(database: RetryAuthority, id: CommandId): TopLevelCommandRead {
   try {
-    return database.authority.commands.get(id);
+    return { state: "read", request: database.authority.commands.get(id) };
   } catch (error) {
-    if (error instanceof CommandIdentityConflictError) return undefined;
+    if (error instanceof CommandIdentityConflictError) return { state: "refused", reason: "command-identity-conflict" };
     throw error;
   }
 }
@@ -102,7 +105,9 @@ export function createRetryCommandResultQuery(database: RetryAuthority, reader: 
     const { commandId: id, target } = lookup;
     return database.withAuthorityReadSnapshot(() => {
       if (database.authority.commands.parentId(id) !== null) return { state: "unavailable" };
-      const request = readTopLevelCommand(database, id);
+      const command = readTopLevelCommand(database, id);
+      if (command.state === "refused") return { state: "unavailable" };
+      const { request } = command;
       if (!matchesIntent(request, lookup)) return { state: "unavailable" };
       const audit = database.authority.commandAudits.findByCommand(id);
       if (audit === undefined || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(request)) return { state: "unavailable" };

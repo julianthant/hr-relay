@@ -21,7 +21,6 @@ const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.fr
 const XLSX_ACCEPT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 export const unansweredReason = (error: unknown): string => readDeadlineExpired(error) ? "read-deadline"
   : error instanceof DashboardClientError && error.kind === "http" ? "response-json-invalid" : "network-failed";
-
 function profileWait(body: unknown): boolean {
   const state = PublicProfileStateSchema.safeParse(body).data;
   return state?.state === "refused" && PROFILE_WAIT_CODES.has(state.code);
@@ -80,6 +79,7 @@ function readCode(route: string, account: boolean, retry: boolean): ErrorCatalog
   if (account) return "CHATGPT_AUTH_UNAVAILABLE";
   if (route === "/api/v1/preflight") return "PREFLIGHT_READ_UNAVAILABLE";
   if (route === "/api/v1/settings/editable") return "SETTINGS_INITIAL_READ_UNAVAILABLE";
+  if (/^\/api\/v1\/runs\/[^/]+\/rerun-values$/u.test(route)) return "RERUN_SOURCE_READ_FAILED";
   return route.startsWith("/api/v1/workbooks") || route === "/api/v1/explorer" || route.startsWith("/api/v1/reports/activity") || retry
     ? "DASHBOARD_READ_FAILED" : undefined;
 }

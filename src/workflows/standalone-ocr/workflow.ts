@@ -1,4 +1,5 @@
 import { STANDARD_WORKFLOW_ACTIONS } from "../../models/workflow/presentation.js";
+import { WORKSHEET_ROW_CHOICE_GATE } from "../../models/processing/workbooks/reference-choice.js";
 import { StandaloneOcrCanonicalInput, StandaloneOcrInput } from "../../models/workflows/standalone-ocr/input.js";
 import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../models/workflows/ocr/roster.js";
 import { PositiveIntSchema } from "../../rules/identity/ids.js";
@@ -35,5 +36,11 @@ export const standaloneOcrWorkflow = defineWorkflow({
   ],
   identity: { matchKey: input => `${input.document.sha256}:${input.formType}:${input.readingId}` },
   presentation: { title: input => input.fileName, subtitle: () => "OCR document review" },
+  nodePurposes: [
+    { nodeId: WORKSHEET_ROW_CHOICE_GATE, purpose: "Wait for the operator to choose one roster row for each employee with conflicting rows." },
+    { nodeId: "read-roster-choice", purpose: "Pass any recorded roster row choices to the PDF reading step." },
+    { nodeId: "read-document", purpose: "Read the PDF through the private OCR reader, using the resolved roster when available." },
+    { nodeId: "read-review", purpose: "Confirm that the reader returned a review-only result and count the records available for correction." },
+  ],
   steps: standaloneOcrReadDocument.build,
 });

@@ -392,7 +392,6 @@
     "src/backend/logs/diagnostics/diagnostic-retention.ts": 1,
     "src/backend/processing/spreadsheet/intake-parser.ts": 1,
     "src/backend/profiles/onboarding-duo.ts": 3,
-    "src/backend/runs/commands/start-plan-service.ts": 1,
     "src/backend/runs/decisions/decision-catalog.ts": 1,
     "src/backend/runs/queries/run-detail-types.ts": 1,
     "src/backend/runs/queries/run-detail.ts": 4,

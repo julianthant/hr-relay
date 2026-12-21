@@ -5,7 +5,10 @@ import { ZodError } from "zod";
 import { createRetryCommandResultQuery } from "../../../../src/backend/runs/queries/retry-command-result.js";
 import { RetryCommandResultWireSchema } from "../../../../src/models/dashboard/retry-command-result.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
-import { CommandAuditRecordSchema, CommandIdentityConflictError, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../../src/rules/commands/commands.js";
+import {
+  BulkRunCommandRequestSchema, CommandAuditRecordSchema, CommandIdentityConflictError, CommandRequestSchema,
+  deriveBulkRunCommandFingerprint, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema,
+} from "../../../../src/rules/commands/commands.js";
 import { ActorIdSchema, FingerprintSchema, PositiveIntSchema, RunIdSchema, RunSessionIdSchema } from "../../../../src/rules/identity/ids.js";
 import { retryAuditFixture, retryCommandResultFixture, retryLifecycleFixture } from "../../../support/fixtures/retry-command-result-fixture.js";
 import { foundationFixture } from "../../../support/helpers/database-foundation/fixtures.js";
@@ -224,6 +227,21 @@ it("answers unavailable when the command ID names a bulk parent journal row", ()
   f.evidence.faults.set("journal", new CommandIdentityConflictError());
   assert.deepEqual(f.query(f.lookup), { state: "unavailable" });
   assert.deepEqual(f.snapshots, ["membership", "journal"]);
+});
+
+it("refuses a validated bulk parent in the actual Retry command journal", () => {
+  const { db } = storage;
+  const { lookup, request: retry } = retryCommandResultFixture();
+  const { commandId, actor, target } = lookup;
+  const request = BulkRunCommandRequestSchema.parse({ commandId, bulkCommandId: commandId, requestedBy: actor,
+    requestedAt: retry.requestedAt, source: "dashboard", family: "run", type: "cancel", targets: [target], mode: "best-effort" });
+  const acceptance = { bulkCommandId: commandId, request, requestFingerprint: deriveBulkRunCommandFingerprint(request) };
+  assert.equal(db.authority.commands.acceptBulk(acceptance).state, "inserted");
+  assert.equal(db.authority.commands.parentId(commandId), null);
+  assert.throws(() => db.authority.commands.get(commandId), CommandIdentityConflictError);
+  const query = createRetryCommandResultQuery(db, { read: () => assert.fail("unexpected run read") },
+    { resolve: () => assert.fail("unexpected workflow resolution") });
+  assert.deepEqual(query(lookup), { state: "unavailable" });
 });
 
 it.each([
