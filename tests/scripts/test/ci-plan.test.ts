@@ -60,7 +60,7 @@ describe("flat CI plan", () => {
     expect(() => createCiPlan({ ...fast, event: "pull_request", draft: true })).toThrow();
     expect(() => createCiPlan({ ...fast, affected: { ...affected, shards: [[]] } })).toThrow();
     expect(() => createCiPlan({ ...fast, affected: { ...affected, shards: [["src/a.ts"]] } })).toThrow();
-    fast = { ...fast, affected: { ...affected, shardCount: 3, shards: [...shards, ["tests/d.integration.test.ts"]] } };
+    fast = context("fast", { ...fast, affected: { ...affected, shardCount: 3, shards: [...shards, ["tests/d.integration.test.ts"]] } });
     expect(createCiPlan(fast).testJobs).toBe(3);
     expect(() => createCiPlan({ ...fast, landing: false })).toThrow("Affected shard count");
   });
