@@ -1,9 +1,13 @@
 import { useMemo, useRef, useState } from "react";
+import { createErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { PublicProfileState } from "../../../models/profiles/public-profile.js";
+import { ErrorCodeSchema } from "../../../rules/identity/ids.js";
 import { readDeadlineExpired } from "../../client/read-deadline.js";
 import { isFinalSignedOut } from "../../client/profile-wire.js";
 import { failedState } from "./onboarding-profile-state.js";
 import type { SessionCore } from "./onboarding-session-model.js";
+
+export const DASHBOARD_READ_FAILED = ErrorCodeSchema.parse(createErrorCatalogFailure("DASHBOARD_READ_FAILED", {}).code);
 
 type ProfileAccountDeletion = { state: "idle" } | { state: "deleting" } | { state: "uncertain"; reason?: "pending" | "incomplete" }
   | { state: "refused"; code: Extract<PublicProfileState, { state: "refused" | "error" }>["code"] };
@@ -47,7 +51,7 @@ export function useProfileAccountActions(core: SessionCore, active: ActiveProfil
               if (watched()) core.settle(fresh);
             }, (error: unknown) => {
               if (!watched()) return;
-              if (readDeadlineExpired(error)) core.settle({ state: "error", code: "DASHBOARD_READ_FAILED" });
+              if (readDeadlineExpired(error)) core.settle({ state: "error", code: DASHBOARD_READ_FAILED });
               else core.fail();
             });
           }

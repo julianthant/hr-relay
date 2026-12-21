@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -39,7 +40,6 @@ vi.mock("../../../src/backend/app/config/runtime-isolation.js", async original =
 vi.mock("../../../src/backend/storage/admission/lifetime-lock.js", async original => ({
   ...await original<typeof import("../../../src/backend/storage/admission/lifetime-lock.js")>(), acquireRuntimeLifetimeLock: vi.fn(),
 }));
-
 afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 function releaseHarness(workspace: string, lifetime: RuntimeLifetimeLock) {
@@ -54,7 +54,7 @@ function releaseHarness(workspace: string, lifetime: RuntimeLifetimeLock) {
   vi.mocked(gitInCheckout).mockImplementation((_root, args) => args[0] === "remote" ? remote : checkout);
   vi.mocked(cleanCheckoutTree).mockReturnValue("a".repeat(40));
   vi.mocked(acquireRuntimeLifetimeLock).mockResolvedValueOnce(lifetime).mockImplementation(() => RuntimeLifetimeLock.acquire(0));
-  const launcher = { isHeld: vi.fn(() => true), close: vi.fn(async () => {}) };
+  const launcher = { server: new Server(), isHeld: vi.fn(() => true), close: vi.fn(async () => {}) };
   vi.mocked(acquireProductionLauncherLock).mockResolvedValue(launcher);
   const publish = vi.fn(), syncStaging = vi.fn(), deployAndRestartDashboard = vi.fn<() => Promise<void>>(),
     descriptors = vi.fn(() => "p123\nfcwd\ntDIR\nn/synthetic-other\n");

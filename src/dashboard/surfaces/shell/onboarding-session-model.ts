@@ -8,7 +8,7 @@ import { STARTUP_READ_DEADLINE_MS } from "../../state/use-bootstrap.js";
 import { createServedOnboardingPort, scopeReplaced, type ServedOnboardingPort } from "./onboarding-model.js";
 import { closureUncertain, failedState, sameDraft } from "./onboarding-profile-state.js";
 import { nextSettlement, sessionView, waitFlags, type SessionSettlement } from "./onboarding-settlement.js";
-import { runExclusive, useProfileAccountActions } from "./onboarding-account-model.js";
+import { DASHBOARD_READ_FAILED, runExclusive, useProfileAccountActions } from "./onboarding-account-model.js";
 
 const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
 
@@ -22,7 +22,7 @@ export type SessionCore = Readonly<{
 function readSession(core: SessionCore, current: () => boolean, settle = core.settle): Promise<void> {
   return core.read().then(value => { if (current()) settle(value); }, (error: unknown) => {
     if (!current()) return;
-    if (readDeadlineExpired(error)) settle({ state: "error", code: "DASHBOARD_READ_FAILED" });
+    if (readDeadlineExpired(error)) settle({ state: "error", code: DASHBOARD_READ_FAILED });
     else if (error instanceof DashboardClientError && error.kind === "schema") settle({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
     else core.fail();
   });

@@ -32,17 +32,19 @@ it("awaits stopped admission under the release lock before composing with the re
   const lifetime = await runtimeLifetimeLock();
   acquireEntrypointAdmission(workspace, "exclusive", lifetime).release();
   const stopped = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, lifetime);
-  const outcome = { exitCode: 0, output: "synthetic check" };
-  const compose = vi.spyOn(testData, "composeTestDataCommand").mockImplementation(async (admission, _isolation, args, options) => {
-    lifetime.assertHeld();
-    expect(admission.lifetime).toBe(lifetime);
-    expect(() => admission.checks.assertExclusive()).toThrow(/exclusive offline admission required/u);
-    expect(admission.readProfileRegistry().profiles).toEqual([]);
-    expect(() => stopped.assertLive()).toThrow(/released admission/u);
-    expect(args).toEqual(["check", "--json", "--subject", PERSON_LOOKUP_CANARY.testSubject, "--workflow", PERSON_LOOKUP_CANARY.workflowId]);
-    expect(options.repoRoot).toBe(checkout);
-    return outcome;
-  });
+  const outcome: Awaited<ReturnType<typeof testData.composeTestDataCommand>> = { exitCode: 0, output: "synthetic check" };
+  const compose = vi.spyOn(testData, "composeTestDataCommand").mockImplementation(
+    async (...call: Parameters<typeof testData.composeTestDataCommand>): ReturnType<typeof testData.composeTestDataCommand> => {
+      const [admission, , args, options] = call;
+      lifetime.assertHeld();
+      expect(admission.lifetime).toBe(lifetime);
+      expect(() => admission.checks.assertExclusive()).toThrow(/exclusive offline admission required/u);
+      expect(admission.readProfileRegistry().profiles).toEqual([]);
+      expect(() => stopped.assertLive()).toThrow(/released admission/u);
+      expect(args).toEqual(["check", "--json", "--subject", PERSON_LOOKUP_CANARY.testSubject, "--workflow", PERSON_LOOKUP_CANARY.workflowId]);
+      expect(options.repoRoot).toBe(checkout);
+      return outcome;
+    });
   const maintenance = vi.spyOn(RuntimeAdmission.issue, "acquireStoppedMachineControlMaintenance").mockResolvedValue(stopped);
   try {
     await expect(checkPersonLookupCanaryUnderReleaseLock(lifetime, checkout)).resolves.toEqual(outcome);
