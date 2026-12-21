@@ -475,19 +475,22 @@ one." One status per person needs a rule from the operator for mixed statuses.
 
 **What to decide.** Report status as observed today unless the operator needs historic status. The date for
 effective-dated job details is a required input, because a bind cannot read the clock. Employee ID is the key.
-People without an ID are outside the run, so tell the operator to resolve them with Person Lookup first.
+Prepare the roster by hand for this keyed design. Keep each original row's sheet and row number,
+use Person Lookup to resolve missing IDs where possible, and submit each confirmed ID once. Keep
+unresolved rows and every row that shares an ID in the reconciliation list.
 
 **What to reuse.**
 
 | Need | Registered owner |
 | --- | --- |
 | A list of IDs in one run | The whole-text parser pattern in CRM Document Download |
-| The roster row for each ID | `workbookReference` keyed by `eid`, with `writableFields: []`, and `workbooks/read-reference` |
-| Whether UCPath has the person | `ucpath/search-person-org` with `kind: "by-eid"` |
+| Roster rows matching the submitted IDs | `workbookReference` keyed by `eid`, with `writableFields: []`, and `workbooks/read-reference` |
 | Every job for the person | `ucpath/read-job-summary` |
 | The results workbook | `workbooks/read-result` |
 
-Check in UCPath does not fit: it reports several rows as `multiple-matches` without listing the jobs.
+Check in UCPath reports several rows as `multiple-matches` without listing the jobs. If you also
+check Person Org, its results grid is filtered to SDCMP. Report an empty result as
+`No SDCMP match in Person Org`. Read Job Summary for each submitted ID.
 `ucpath/read-job-summary` returns one row for each employee record. Bind `asOf`, because without it the
 task returns the latest row for each record, which can differ from the row in effect on that date.
 A record with no detail row in effect on `asOf` fails the read.
@@ -505,11 +508,12 @@ acceptable proof if historic status is required. A new read capability may be ne
 1. `job-status` (parent, `PUBLIC_WORKFLOWS`) takes the IDs and an `asOf` date. It reads the roster rows,
    delegates one child per ID with `join: "all-settled"` and `onChildFailed: "allow-partial"`, folds the
    outcomes into table rows, and saves the workbook with `dryRun: "stop-before-publish"`.
-2. `job-status-person` (child, `CHILD_ONLY_WORKFLOWS`) searches by ID, reads Job Summary `when` the
-   selection is `resolved`, and folds one entry per employee record.
+2. `job-status-person` (child, `CHILD_ONLY_WORKFLOWS`) reads Job Summary by ID and folds one entry per
+   employee record.
 
-The search comes first because a missing person is data there. In `ucpath/read-job-summary` it is the
-task failure `employee-not-found`, and a failed child gives its parent only a failure ID.
+An explicit empty Job Summary result is the task failure `employee-not-found`. A failed child gives
+its parent only a failure ID, so the fold reports `Not read`. Report `No record in Job Summary` only
+after manually confirming `employee-not-found` in the child's failure details.
 
 **What the workbook says.** Every requested ID appears at least once:
 
@@ -519,21 +523,25 @@ task failure `employee-not-found`, and a failed child gives its parent only a fa
 | Several jobs | One row per employee record |
 | UCPath shows no status | `Not shown`; never assume Active |
 | Historic status lacks date-specific proof | `Unknown` for historic status, with any observed grid status separately labeled |
-| No person in UCPath | `Not found` |
-| The child failed or was stopped | `Not read`, never `Not found` |
+| The child failed or was stopped | `Not read` |
 | ID missing from the roster | The UCPath result, with `Not in roster` in the roster column |
 | Several roster rows for one ID | The UCPath result, with `Several roster rows` in the roster column; use neither row's name |
 | Roster name differs from the UCPath name | Both names, marked for review |
 
 Add a `Read at` column from `observedAt` and keep the requested detail date and actual effective date
 distinct. The fold checks that every requested ID is accounted for and refuses otherwise.
+The keyed read cannot check coverage of the original roster. Reconcile the output against that
+roster by hand before calling the report complete. In a separate worksheet, record each original
+sheet and row number, link duplicate rows to the same ID's job results, and give every excluded row
+a reason such as `Unresolved identity (not checked)`. If rows remain unchecked, label the job-status
+results partial.
 
 **Identity.** The match key is the `asOf` date with the sorted IDs. Each child's key is its ID and date.
 Each table row's ID is the Employee ID with the employee record number, or the Employee ID alone when
 there is no record.
 
-**Approval and preview.** Nothing external changes, so there is no gate. A dry run reads UCPath, builds
-the rows and stops before saving the workbook. An ordinary run saves one new workbook to the library.
+**Approval and preview.** The keyed design needs no approval gate. A dry run reads UCPath, builds the
+rows and stops before saving the workbook. An ordinary run saves one new workbook to the library.
 
 **If the operator wants the roster updated.** That is a separate decision. It needs a writable mapped
 field, the keyed `patch-reference` operation and a rule for people with several jobs. Relay fills only
@@ -541,13 +549,16 @@ empty cells and its own unchanged fills.
 
 **Launch surfaces.** The parent stays `hidden` until it is accepted. Once `served`, the Assistant can
 describe it, but the required roster means it starts from the dashboard. A required date control that
-the entry text does not supply has the same effect. If starting from chat matters more than the roster
-columns, make the roster an optional `referenceCheck` and read the date from the entry text. The child
+the entry text does not supply has the same effect. For a chat-startable variant, take the IDs and
+date from the entry text and make the roster unnecessary. An optional `referenceCheck` compares
+mapped values when a worksheet is picked. Without a pick, it skips the comparison. Differences
+that need review pause the run at an operator gate, including in a dry run. The comparison supplies
+review evidence. To include roster columns in the result, read and bind them explicitly. The child
 has no start surface.
 
 **Tests.** Use invented IDs and names, and mirror the source paths under `tests/`:
 
-- the child's fold: one job, two jobs with different statuses, status not shown, unknown historic status, and person not found;
+- the child's fold: one job, two jobs with different statuses, status not shown, and unknown historic status;
 - the parent's fold: a failed child, a missing roster row, several roster rows and a lost ID;
 - the workflow integration test: a changed roster revision refuses, a dry run saves nothing, and an
   ordinary run saves one workbook;
