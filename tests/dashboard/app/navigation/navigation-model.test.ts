@@ -53,7 +53,7 @@ it("replaces retired setup coordinates during Back and preserves Forward", async
   }
 });
 
-it("accepts browser Back from Settings while Duo setup is open", async () => {
+async function backDuringDuo(launch: boolean) {
   const profileId = "00000000-0000-4000-8000-000000000001";
   const session = PublicProfileStateSchema.parse({ state: "active", profileId, epoch: 1, duoState: "ready",
     account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL" } });
@@ -61,11 +61,12 @@ it("accepts browser Back from Settings while Duo setup is open", async () => {
     step: "duo", browser: { state: "open", generation: 1 }, methods: { key: { state: "idle",
       ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false } } };
   const { app } = createFixtureBff();
+  const begin = vi.fn(async () => setup);
   const client: DashboardClient = {
     ...createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) }),
     readProfileSession: async () => session,
     readProfileDuoKeys: async () => ({ revision: 1, keys: [] }),
-    beginProfileDuoReenrol: async () => setup,
+    beginProfileDuoReenrol: begin,
     readProfileDuoReenrol: async () => setup,
     cancelProfileDuoReenrol: async () => session,
     subscribeDay: options => {
@@ -76,8 +77,11 @@ it("accepts browser Back from Settings while Duo setup is open", async () => {
   };
   const previousUrl = window.location.href;
   const previousState: unknown = window.history.state;
-  window.history.replaceState({ hrDashboardRouteCursor: 0 }, "", "/");
-  window.history.pushState({ hrDashboardRouteCursor: 1 }, "", "/?settings=account");
+  const accountUrl = launch ? "/?start=1&settings=account&settingsFrom=run" : "/?settings=account";
+  const accountEntry = { hrDashboardRouteCursor: 1, marker: "account" };
+  window.history.replaceState({ hrDashboardRouteCursor: 0 }, "", launch ? "/?start=1" : "/");
+  window.history.pushState(accountEntry, "", accountUrl);
+  const length = window.history.length;
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -101,15 +105,26 @@ it("accepts browser Back from Settings while Duo setup is open", async () => {
       assert.ok(control);
       return control;
     });
+    const workspace = host.querySelector(".dashboard-shell");
     await act(async () => openSetup.click());
     assert.equal(host.querySelector("h1")?.textContent, "Set up Duo again");
     assert.ok(settings() === null, "Duo setup unmounts Settings");
 
-    await act(async () => {
-      const popped = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
-      window.history.back();
-      await popped;
-    });
+    const ceremony = host.querySelector(".hub-duo-setup");
+    await traverse("back");
+    if (launch) {
+      await vi.waitFor(() => assert.equal(window.location.pathname + window.location.search, accountUrl));
+      const [error] = errors;
+      if (error !== undefined) throw error;
+      assert.deepEqual(window.history.state, accountEntry);
+      assert.equal(window.history.length, length);
+      assert.ok(workspace);
+      assert.equal(host.querySelector(".dashboard-shell"), workspace);
+      assert.ok(ceremony);
+      assert.equal(host.querySelector(".hub-duo-setup"), ceremony);
+      assert.equal(begin.mock.calls.length, 1);
+      return;
+    }
 
     const cancelSetup = button("Cancel setup");
     assert.ok(cancelSetup);
@@ -125,7 +140,10 @@ it("accepts browser Back from Settings while Duo setup is open", async () => {
     host.remove();
     window.history.replaceState(previousState, "", previousUrl);
   }
-});
+}
+
+it("accepts browser Back from Settings while Duo setup is open", () => backDuringDuo(false));
+it("keeps the launch Account history entry on Back during Duo setup", () => backDuringDuo(true));
 
 function accountButton(label: string) {
   const control = [...document.querySelectorAll("button")].find(node => (node.getAttribute("aria-label") ?? node.textContent) === label);

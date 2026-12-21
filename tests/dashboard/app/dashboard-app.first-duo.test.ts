@@ -58,6 +58,7 @@ it.each(["cancel", "commit"])("keeps the launch workspace mounted during first D
     await click("Close settings");
     await vi.waitFor(() => assert.ok(document.querySelector(".launch-dialog")));
     assert.equal(app.calls.length, 2);
+    assert.equal(app.paths.includes("/api/v1/commands"), false);
   } finally {
     await app.stop();
   }
