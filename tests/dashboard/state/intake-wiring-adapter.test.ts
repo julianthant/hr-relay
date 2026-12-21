@@ -14,7 +14,6 @@ import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../src/mo
 import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import type { IntakeCommand } from "../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import { INTAKE_FIXTURE_WORKFLOW_ID } from "../../support/fixtures/intake-workflow-fixture.js";
-
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
 const authorities: Awaited<ReturnType<typeof createIntakeAuthority>>[] = [];
@@ -132,6 +131,44 @@ it("blocks dispatch after a conflict until a current session read succeeds", asy
   assert.equal(posts[1].target.expectedVersion, latest.expectedVersion);
 });
 
+it("retains the superseded save's version floor after reload and reopen", async () => {
+  const before = FIXTURE_INTAKE_MAPPING;
+  const latest = { ...before, expectedVersion: before.expectedVersion + 2 };
+  const command = { type: "validate-intake" } as const;
+  const reads: string[] = [];
+  let posts = 0;
+  const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {
+    if (init?.method !== "POST") {
+      reads.push(url);
+      return json(reads.length % 2 === 0 ? latest : before);
+    }
+    posts++;
+    assert.ok(typeof init.body === "string");
+    const { commandId } = IntakeCommandRequestSchema.parse(JSON.parse(init.body));
+    return json({ state: "applied", commandId,
+      affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] });
+  } });
+  await mount(client, before.intakeSessionId);
+  await issue(command);
+  assert.equal(model.problem?.kind === "conflict" && model.problem.applied, true);
+  assert.deepEqual({ recovery: model.recovery, busy: model.busy }, { recovery: null, busy: true });
+  assert.equal(reads.length, 2);
+  for (const read of [async () => act(async () => model.reload()), async () => mount(client, before.intakeSessionId)]) {
+    await read();
+    assert.ok(model.resource.state === "failed", "accepted read below superseded save's version floor");
+    assert.match(String(model.resource.cause),
+      new RegExp(`version ${before.expectedVersion}, below recorded version ${latest.expectedVersion}`, "u"));
+    assert.equal(model.busy, true);
+    await act(async () => model.issue(model.session ?? before, command, "held"));
+    await act(async () => model.reload());
+    assert.equal(session().expectedVersion, latest.expectedVersion);
+    assert.equal(model.busy, false);
+    await mount(client, undefined);
+  }
+  assert.deepEqual(reads, Array<string>(6).fill(`http://intake.test/api/v1/intake/${before.intakeSessionId}`));
+  assert.equal(posts, 1);
+});
+
 it("holds a recovered comparison conflict across a displaced reload and stale reads of the original session", async () => {
   const before = FIXTURE_INTAKE_MAPPING;
   const other = { ...FIXTURE_INTAKE_VALIDATED, expectedVersion: before.expectedVersion + 5 };
@@ -217,9 +254,8 @@ async function reopenDuringCheck(checkOnNewDay = false) {
     ...checked, expectedVersion: checked.expectedVersion + 1, updatedAt: reopenedAt,
     corrections: [{ ...correction, correctedValue: "10998801", correctedAt: reopenedAt }],
   });
-  let finishCheck!: (response: Response) => void;
-  let finishReopen!: (response: Response) => void;
-  let failReopen!: (cause: Error) => void;
+  const check = Promise.withResolvers<Response>();
+  const reopen = Promise.withResolvers<Response>();
   const reads: string[] = [];
   const posts: ReturnType<typeof IntakeCommandRequestSchema.parse>[] = [];
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
@@ -237,9 +273,8 @@ async function reopenDuringCheck(checkOnNewDay = false) {
       return json({ state: "recorded", request, appliedVersion: checked.expectedVersion,
         result: { state: "applied", commandId: request.commandId, affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] } });
     }
-    if (reads.length < checkRead) return json(before);
-    if (reads.length === checkRead) return new Promise(resolve => { finishCheck = resolve; });
-    if (reads.length === checkRead + 1) return new Promise((resolve, reject) => { finishReopen = resolve; failReopen = reject; });
+    if (reads.length === checkRead) return check.promise;
+    if (reads.length === checkRead + 1) return reopen.promise;
     return json(before);
   } });
   await mount(client, before.intakeSessionId);
@@ -256,9 +291,9 @@ async function reopenDuringCheck(checkOnNewDay = false) {
   const receiptUrl = `${sessionUrl}/commands/${posts[0]?.commandId}`;
   const expectedReads = [...(checkOnNewDay ? [sessionUrl] : []), sessionUrl, receiptUrl, sessionUrl, sessionUrl];
   assert.deepEqual(reads, expectedReads);
-  return { client, command, checked, reopened, reads, posts, expectedReads, finishCheck, finishReopen, failReopen };
+  return { client, command, checked, reopened, reads, posts, expectedReads,
+    finishCheck: check.resolve, finishReopen: reopen.resolve, failReopen: reopen.reject };
 }
-
 it.each([false, true])("waits for the newer reopen after Check settles first (new day before Check: %s)", async checkOnNewDay => {
   const { command, checked, reopened, reads, posts, expectedReads, finishCheck, finishReopen } = await reopenDuringCheck(checkOnNewDay);
   await act(async () => finishCheck(json(checked)));

@@ -90,31 +90,61 @@ it.each(["confirmed", "rejected", "failed readback"] as const)(
   },
 );
 
-it("keeps confirmed validation and a new draft when the reopened workspace read fails after settlement", async () => {
+it.each(["newer read after command", "failed read after command", "failed read before command"])("preserves the reopen read with response order %s", async order => {
   const before = FIXTURE_INTAKE_VALIDATED;
   assert.ok(before.validation.state === "validated");
   const validatedAt = "2026-08-03T17:10:00.000Z";
-  const latest = {
+  const reopenedAt = "2026-08-03T17:11:00.000Z";
+  const confirmed = {
     ...before, expectedVersion: before.expectedVersion + 1, updatedAt: validatedAt,
     validation: { ...before.validation, validatedAt, readAt: validatedAt },
   };
-  let finish!: (response: Response) => void;
+  const reopened = {
+    ...confirmed,
+    expectedVersion: confirmed.expectedVersion + 1,
+    updatedAt: reopenedAt,
+    validation: { ...confirmed.validation, validatedAt: reopenedAt, readAt: reopenedAt },
+  };
+  let finishReadback!: (response: Response) => void;
+  let finishOpenRead!: (response: Response) => void;
   let failOpenRead!: (error: Error) => void;
   const h = await mountIntakeWorkspace(before, {
-    post: async () => new Promise(resolve => { finish = resolve; }),
+    post: async body => {
+      const { commandId } = IntakeCommandRequestSchema.parse(body);
+      return Response.json({ state: "applied", commandId, affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] });
+    },
     read: async count => {
-      if (count === 2) return new Promise((_resolve, reject) => { failOpenRead = reject; });
-      return Response.json(count === 1 ? before : latest);
+      if (count === 2) return new Promise(resolve => { finishReadback = resolve; });
+      if (count === 3) return new Promise((resolve, reject) => { finishOpenRead = resolve; failOpenRead = reject; });
+      return Response.json(count === 1 ? before : reopened);
     },
   });
   await flush(() => h.button("Re-validate").click());
-  const { commandId } = IntakeCommandRequestSchema.parse(h.calls[0]);
   await h.render(false);
   await h.render();
-  await flush(() => finish(Response.json({
-    state: "applied", commandId, affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }],
-  })));
+  const status = () => h.host.querySelector('[data-intake-status] [role="status"]')?.textContent;
+  const editingEnabled = () => [...h.host.querySelectorAll("button")].some(button => button.textContent?.trim() === "Re-validate" && !button.disabled);
+  const fail = () => flush(() => failOpenRead(new Error("Synthetic reopen read failure")));
+  assert.equal(status(), "Waiting for Relay to answer…");
+  assert.equal(h.readUrls.length, 3);
+  if (order === "failed read before command") await fail();
+  await flush(() => finishReadback(Response.json(confirmed)));
+  assert.equal(h.readUrls.length, 3);
+  if (order !== "failed read before command") {
+    const loading = h.host.querySelector('[role="status"][aria-label="Loading intake session"]');
+    assert.equal(loading?.getAttribute("aria-busy"), "true", "command settlement replaced the pending reopen read");
+    assert.equal(editingEnabled(), false, "editing opened before the reopen read settled");
+  }
+  if (order === "newer read after command") await flush(() => finishOpenRead(Response.json(reopened)));
+  else {
+    if (order === "failed read after command") await fail();
+    assert.equal(status(), "Could not read the latest session.", "command readback hid the reopen failure");
+    assert.equal(editingEnabled(), false, "editing opened while the reopen read had failed");
+    assert.ok(!h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+    await flush(() => h.button("Retry reading the session").click());
+  }
   assert.equal(h.button("Re-validate").disabled, false);
+  assert.doesNotMatch(h.host.textContent ?? "", /Check what happened/u);
   await flush(() => h.button("Fix cell").click());
   const draft = h.host.querySelector<HTMLInputElement>('input[name="intake-corrected-value"]');
   assert.ok(draft);
@@ -123,14 +153,14 @@ it("keeps confirmed validation and a new draft when the reopened workspace read 
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(draft, "10456712");
     draft.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await flush(() => failOpenRead(new Error("Synthetic reopen read failure")));
   assert.equal(draft.isConnected, true);
   assert.equal(draft.value, "10456712");
   assert.equal(document.activeElement === draft, true);
-  assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
+  assert.ok(h.host.textContent?.includes(`validated ${formatTime(reopenedAt)}`));
   assert.equal(h.button("Re-validate").disabled, false);
   assert.equal(h.calls.length, 1);
-  assert.equal(h.readUrls.length, 3);
+  const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
+  assert.deepEqual(h.readUrls, Array<string>(order === "newer read after command" ? 3 : 4).fill(sessionUrl));
 });
 
 async function assertDayRequestOutcome(

@@ -82,10 +82,10 @@ function mappingEffect(payload: Payload<"confirm-intake-mapping">, before: Intak
     && keeps(before, next, "corrections", "exclusions");
 }
 
-function correctionEffect(payload: Payload<"correct-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire): boolean {
+function correctionEffect(payload: Payload<"correct-intake-row">, before: IntakeSessionWire, next: IntakeSessionWire, atAppliedRevision: boolean): boolean {
   const { sourceRow, field, correctedValue } = payload;
-  return replacesOne(before.corrections, next.corrections,
-    row => row.sourceRow === sourceRow && row.field === field, row => row.correctedValue === correctedValue)
+  return replacesOne(before.corrections, next.corrections, row => row.sourceRow === sourceRow && row.field === field,
+    row => row.correctedValue === correctedValue && (!atAppliedRevision || row.correctedAt === next.updatedAt))
     && keeps(before, next, "bindings", "exclusions");
 }
 
@@ -132,14 +132,14 @@ async function enqueueEffect(client: DashboardClient, { request, before, next, r
     && runIds.size === 0 && items.size === 0;
 }
 
-async function typedEffect(client: DashboardClient, input: EffectInput, atReceiptRevision = false): Promise<boolean> {
+async function typedEffect(client: DashboardClient, input: EffectInput, receipt: IntakeReceipt | undefined, atReceiptRevision = false): Promise<boolean> {
   const { request, before, next, changed } = input;
   if (request.type === "inspect-intake") return inspectEffect(request.payload, before, next, atReceiptRevision && changed);
   if (!snapshotAdmits(request, next)) return false;
   const rowHolds = () => changed ? reviewCleared(next) : keeps(before, next, "state", "validation");
   switch (request.type) {
     case "confirm-intake-mapping": return mappingEffect(request.payload, before, next) && rowHolds();
-    case "correct-intake-row": return correctionEffect(request.payload, before, next) && rowHolds();
+    case "correct-intake-row": return correctionEffect(request.payload, before, next, receipt?.appliedVersion === next.expectedVersion) && rowHolds();
     case "exclude-intake-row": return exclusionEffect(request.payload, before, next) && rowHolds();
     case "validate-intake": return validateEffect(before, next);
     case "enqueue-intake-manifest": return enqueueEffect(client, input, request.payload.dryRun);
@@ -157,7 +157,7 @@ async function commandEffect(client: DashboardClient, input: EffectInput, receip
   return commandVersionHolds(input, receipt) && snapshotBindingsResolve(before) && same(before.constants, next.constants)
     && (changed || keeps(before, next, "workbookSource", "state", "validation",
       "createdAt", "updatedAt", "sheet", "headerRowIndex", "headerFingerprint", "comparisonManifestId",
-      "bindings", "corrections", "exclusions", "intakeManifestId", "manifest")) && await typedEffect(client, input)
+      "bindings", "corrections", "exclusions", "intakeManifestId", "manifest")) && await typedEffect(client, input, receipt)
     && (request.type === "inspect-intake" || layoutKept(before, next) && keeps(before, next, "headerFingerprint", "comparisonManifestId"))
     && (request.type === "enqueue-intake-manifest" || reply.affectedTargets.length === 1);
 }
@@ -181,7 +181,7 @@ async function earlierReceiptMatches(client: DashboardClient, input: EffectInput
     && same(result.affectedTargets, reply.affectedTargets) && earlierReceiptVersionHolds(receipt, input)
     && ((appliedVersion ?? noOpVersion) !== next.expectedVersion
       || (appliedVersion !== null || openSession(next))
-        && await typedEffect(client, { ...input, before: next, changed: appliedVersion !== null }, true));
+        && await typedEffect(client, { ...input, before: next, changed: appliedVersion !== null }, receipt, true));
 }
 
 type VerifyBasis = Readonly<{ before: IntakeSessionWire; zone: string; receipt?: IntakeReceipt | undefined }>;

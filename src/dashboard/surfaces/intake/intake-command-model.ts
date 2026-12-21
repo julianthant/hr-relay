@@ -2,8 +2,7 @@ import type { z } from "zod";
 import { sameAuthority, sameScope } from "../../app/commands/command-attempt.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import { IntakeSessionWireSchema } from "../../../models/intake/wire.js";
+import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../models/intake/wire.js";
 import { IntakeCommandRequestSchema, type CommandRequest, type CommandResult, type BulkRunCommandOutcome, type DashboardCommandRequest } from "../../../rules/commands/commands.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { DashboardClient } from "../../client/index.js";
@@ -17,8 +16,7 @@ import {
 } from "./intake-receipt.js";
 import { intakeCommandProblem, type CommandProblem } from "./intake-model.js";
 
-export { verifyIntakeCommand };
-export type { IntakeConfirmation };
+export { verifyIntakeCommand, type IntakeConfirmation };
 export type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;
 export type IntakeCommand = IntakeCommandInput extends infer Request ? Request extends IntakeCommandInput ? Pick<Request, "type"> & (Request extends { payload: infer Payload } ? { readonly payload: Payload } : object) : never : never;
@@ -91,7 +89,7 @@ function performIntake(ctx: CommandContext, request: IntakeRequest, basis: Intak
     },
     publish: (outcome: CommandOutcome) => {
       if (!live()) {
-        if (recover && outcome.kind === "confirmed") keepIntakeConfirmation(executor, scope, request, outcome.readback);
+        if (outcome.kind === "confirmed") keepIntakeConfirmation(executor, scope, request, outcome.readback);
         return;
       }
       if (recover && !canPublishCheck(ctx, outcome)) return;
@@ -140,10 +138,11 @@ function retryIntake(ctx: CommandContext, id: string): void {
 function settleObservedIntake(ctx: CommandContext, attempt: RetainedCommandAttempt | undefined, refresh: () => void): void {
   if (attempt?.outcome === undefined) return refresh();
   const { outcome, scope, request } = attempt;
-  const basis = intakeBasis(ctx.view.executor, request.commandId);
+  const { client, sessionId, executor } = ctx.view;
+  if (!("family" in request) || request.family !== "intake" || request.target.intakeSessionId !== sessionId || scope.client !== client) return refresh();
+  const basis = intakeBasis(executor, request.commandId);
   const checkScope = outcome.kind === "confirmed" && basis !== undefined ? checkScopes.get(basis) : undefined;
-  if (checkScope === undefined && outcome.kind === "confirmed" && earlierIntakeConfirmation(outcome.readback) !== null) return refresh();
-  if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome, checkScope !== undefined);
+  if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome, true);
   if (sameAuthority(ctx.view.scope, scope) && outcome.kind !== "confirmed") {
     ctx.setProblem(intakeCommandProblem(outcome));
   }
@@ -179,7 +178,7 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
     if (view.openedAttempt === undefined) return;
     inFlight.current = view;
     return observeIntakeSettlement(view.executor, view.openedAttempt, attempt => {
-      if (current.current !== view) return;
+      if (!active.current || current.current !== view) return;
       inFlight.current = undefined;
       acceptRetained(attempt);
     });
@@ -192,6 +191,7 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   const recovery = retained === undefined ? null : { waiting: retained.state === "pending", retry: () => retryIntake(ctx, retained.request.commandId) };
   const confirmation = publication?.view === view ? publication.confirmation : null;
   const publishConfirmation = useCallback(() => {
+    if (!active.current || current.current !== view) return;
     const next = takeIntakeConfirmation(view);
     if (next !== null) setPublication({ view, confirmation: next });
   }, [view]);

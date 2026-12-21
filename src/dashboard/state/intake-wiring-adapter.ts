@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
-import type { IntakeSessionWire } from "../../models/intake/wire.js";
+import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../models/intake/wire.js";
 import { sameAuthority } from "../app/commands/command-attempt.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
@@ -15,6 +15,7 @@ type IntakeCommandView = ReturnType<typeof useIntakeCommands>["commandView"];
 interface IntakeOwner { readonly client: DashboardClient; readonly sessionId: string; readonly commandView: IntakeCommandView; readonly generation: number }
 
 type IntakeSnapshot = { owner?: IntakeOwner | undefined; resource: IntakeResource; checked?: IntakeSessionWire };
+type IntakeConflict = { outcome: Extract<CommandOutcome, { kind: "conflict" }>; version: number | undefined };
 const confirmedConflicts = new WeakSet<CommandOutcome>();
 
 function displayedSession(resource: IntakeResource): IntakeSessionWire | undefined {
@@ -24,6 +25,9 @@ function displayedSession(resource: IntakeResource): IntakeSessionWire | undefin
 
 function refreshing(snapshot: IntakeSnapshot, owner: IntakeOwner): IntakeResource {
   if (snapshot.owner?.client !== owner.client || snapshot.owner.sessionId !== owner.sessionId) return { state: "loading" };
+  const previous = snapshot.owner.commandView.scope;
+  const next = owner.commandView.scope;
+  if (previous !== next && (previous === undefined || !sameAuthority(next, previous))) return { state: "loading" };
   const session = displayedSession(snapshot.resource);
   return session === undefined ? { state: "loading" } : { state: "loaded", session, stale: true };
 }
@@ -40,27 +44,46 @@ function newestSession(session: IntakeSessionWire, other: IntakeSessionWire | un
 }
 
 function adoptedSession(current: IntakeSnapshot, session: IntakeSessionWire, keepRead: boolean): IntakeSnapshot {
-  if (keepRead && (current.resource.state !== "loaded" || current.resource.stale)) return { ...current, checked: session };
+  if (keepRead && (current.resource.state !== "loaded" || current.resource.stale)) {
+    return { ...current, checked: newestSession(session, current.checked) };
+  }
   const displayed = displayedSession(current.resource);
   const next = keepRead && displayed !== undefined ? newestSession(displayed, session) : newestSession(session, displayed);
   return { owner: current.owner, resource: { state: "loaded", session: next, stale: false } };
 }
 
-function unresolvedConflicts({ client, sessionId, scope, executor }: IntakeCommandView) {
+function retainedConflicts({ client, sessionId, scope, executor }: IntakeCommandView): IntakeConflict[] {
   if (scope?.client !== client || executor === undefined) return [];
-  return executor.retainedAttempts().flatMap(({ request, outcome, scope: originalScope }) => {
+  return executor.retainedAttempts().flatMap<IntakeConflict>(({ request, outcome, scope: originalScope }) => {
     if (!("family" in request) || request.family !== "intake" || request.target.intakeSessionId !== sessionId) return [];
-    if (outcome === undefined || confirmedConflicts.has(outcome) || !sameAuthority(scope, originalScope)) return [];
+    if (outcome?.kind !== "conflict" || !sameAuthority(scope, originalScope)) return [];
     const view = commandAttemptView(outcome);
-    return view.view === "conflict" && view.currentVersion !== undefined ? [{ outcome, version: view.currentVersion }] : [];
+    if (view.view === "superseded") return [{ outcome, version: undefined }];
+    return view.view === "conflict" && view.currentVersion !== undefined && !confirmedConflicts.has(outcome)
+      ? [{ outcome, version: view.currentVersion }] : [];
   });
 }
 
-function reloadMismatch(session: IntakeSessionWire, owner: IntakeOwner, conflicts: readonly { version: number }[]): Error | undefined {
+function conflictVersion({ outcome, version }: IntakeConflict, sessionId: string): number {
+  if (version !== undefined) return version;
+  const { readback } = outcome;
+  if (typeof readback !== "object" || readback === null || !("session" in readback)) {
+    throw new Error("Superseded Intake save lacks session evidence");
+  }
+  const session = IntakeSessionWireSchema.parse(readback.session);
+  if (session.intakeSessionId !== sessionId) throw new Error("Superseded Intake save returned a different session");
+  return session.expectedVersion;
+}
+
+function reloadMismatch(session: IntakeSessionWire, owner: IntakeOwner, conflicts: readonly IntakeConflict[]): Error | undefined {
   if (session.intakeSessionId !== owner.sessionId) return new Error("Intake reload returned a different session");
-  const minimum = conflicts.reduce((version, conflict) => Math.max(version, conflict.version), 0);
-  if (session.expectedVersion < minimum) {
-    return new Error(`Intake reload returned version ${session.expectedVersion}, below recorded version ${minimum}`);
+  try {
+    const minimum = conflicts.reduce((version, conflict) => Math.max(version, conflictVersion(conflict, owner.sessionId)), 0);
+    if (session.expectedVersion < minimum) {
+      return new Error(`Intake reload returned version ${session.expectedVersion}, below recorded version ${minimum}`);
+    }
+  } catch (cause) {
+    return new Error("Could not verify the recorded Intake version", { cause });
   }
   return undefined;
 }
@@ -69,9 +92,8 @@ function settleRead(
   owner: IntakeOwner,
   session: IntakeSessionWire,
   setSnapshot: (update: (current: IntakeSnapshot) => IntakeSnapshot) => void,
-  clearConflict: () => void,
+  conflicts: readonly IntakeConflict[],
 ): boolean {
-  const conflicts = unresolvedConflicts(owner.commandView);
   const mismatch = reloadMismatch(session, owner, conflicts);
   if (mismatch !== undefined) {
     setSnapshot(current => failedRead(current, owner, mismatch));
@@ -80,10 +102,7 @@ function settleRead(
   setSnapshot(current => current.owner !== owner ? current : {
     owner, resource: { state: "loaded", session: newestSession(session, current.checked), stale: false },
   });
-  if (conflicts.length > 0) {
-    for (const { outcome } of conflicts) confirmedConflicts.add(outcome);
-    clearConflict();
-  }
+  for (const { outcome } of conflicts) confirmedConflicts.add(outcome);
   return true;
 }
 
@@ -132,11 +151,12 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
   const resource = snapshot.owner === owner ? snapshot.resource : refreshing(snapshot, owner);
   const acceptRead = useEffectEvent((request: IntakeOwner, session: IntakeSessionWire) => {
     if (request !== owner) return;
-    const canPublish = problem?.kind !== "conflict" || unresolvedConflicts(commandView).length > 0;
-    const accepted = settleRead(owner, session, setSnapshot, () => {
-      setProblem(current => current === problem && current?.kind === "conflict" ? null : current);
-    });
-    if (!accepted || !canPublish) return;
+    const conflicts = retainedConflicts(commandView);
+    if (!settleRead(owner, session, setSnapshot, conflicts)) return;
+    if (problem?.kind === "conflict") {
+      if (problem.applied || !conflicts.some(({ version }) => version !== undefined)) return;
+      setProblem(current => current === problem ? null : current);
+    }
     publishAfterRead.current = publishConfirmation;
     publishConfirmation();
   });
@@ -147,7 +167,8 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     return dispose;
   }, [owner]);
 
-  const busy = commands.busy || problem?.kind === "conflict" || resource.state !== "loaded" || resource.stale || unresolvedConflicts(commandView).length > 0;
+  const busy = commands.busy || problem?.kind === "conflict" || resource.state !== "loaded" || resource.stale
+    || retainedConflicts(commandView).some(({ outcome }) => !confirmedConflicts.has(outcome));
   const issue: typeof commands.issue = (session, command, pendingKey) => {
     if (!busy && resource.session === session) commands.issue(session, command, pendingKey);
   };
