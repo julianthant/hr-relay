@@ -64,7 +64,10 @@ async function interruptMarker10Settlement(start: () => Promise<void>, registry:
   });
   syncBuiltinESMExports();
   try { await assert.rejects(start); }
-  finally { interrupt.mockRestore(); syncBuiltinESMExports(); }
+  finally {
+    interrupt.mockRestore();
+    syncBuiltinESMExports();
+  }
 }
 
 async function exercisePredecessorHandoff({ workspace, lifetime, clock, control, profileId }: {
@@ -99,7 +102,10 @@ async function exercisePredecessorHandoff({ workspace, lifetime, clock, control,
         catch (error) { contention = error; }
       }));
     });
-  } finally { observe.mockRestore(); syncBuiltinESMExports(); }
+  } finally {
+    observe.mockRestore();
+    syncBuiltinESMExports();
+  }
 }
 
 it.each(marker10States)(
@@ -176,7 +182,12 @@ it.each(marker10States)(
       assert.equal(readdirSync(directory).filter(name => name.endsWith(".manifest.json")).length, 2);
       assert.deepEqual(readFileSync(credentials), credentialBytes);
       assertRepairedDatabase(f.path, undefined);
-    } finally { vi.restoreAllMocks(); syncBuiltinESMExports(); await lifetime?.close(); await f.close(); }
+    } finally {
+      vi.restoreAllMocks();
+      syncBuiltinESMExports();
+      await lifetime?.close();
+      await f.close();
+    }
   });
 
 it("keeps a machine-control plan terminal and leaves projection repair and stale-lock recovery to fresh startup", async () => {
@@ -218,7 +229,10 @@ it("keeps a machine-control plan terminal and leaves projection repair and stale
       error => error instanceof Error && error.cause instanceof Error && error.cause.message === "profile-control-inspection-lifetime-read-only");
     await assert.rejects(RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(workspace, inspectionLifetime, { convertPredecessor: true }),
       /profile-control-inspection-lifetime-read-only/u);
-    const send = vi.fn((_message: unknown, _handle: unknown, done: (error: null) => void) => { done(null); return true; });
+    const send = vi.fn((_message: unknown, _handle: unknown, done: (error: null) => void) => {
+      done(null);
+      return true;
+    });
     const child = Object.assign(new EventEmitter(), { connected: true, exitCode: null, signalCode: null, send }) as unknown as Parameters<RuntimeLifetimeLock["share"]>[0];
     try { assert.throws(() => inspectionLifetime.share(child), /runtime-lifetime-workspace-unproved/u); }
     finally { child.emit("close"); }
@@ -231,7 +245,10 @@ it("keeps a machine-control plan terminal and leaves projection repair and stale
     await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, clock);
     assert.equal(existsSync(stale), false);
     assertRepairedDatabase(f.path, undefined);
-  } finally { await lifetime?.close(); await f.close(); }
+  } finally {
+    await lifetime?.close();
+    await f.close();
+  }
 });
 
 function openWorkspace(workspace: string, lifetime: RuntimeLifetimeLock, clock: TestClock) {

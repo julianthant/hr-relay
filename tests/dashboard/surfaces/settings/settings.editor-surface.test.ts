@@ -13,7 +13,8 @@ it.each([
   ["ucpathPassword", "ucpathUserId", "conflict"],
   ["ucpathUserId", "ucpathPassword", "conflict"],
 ] as const)("sends only the active Account field when saving %s then %s after %s", async (first, second, failure) => {
-  const authority = await syntheticSettingsAuthority(); authorities.push(authority);
+  const authority = await syntheticSettingsAuthority();
+  authorities.push(authority);
   const initial = authority.credentials.read().revision;
   const labels = { ucpathUserId: "UCSD username", ucpathPassword: "UCSD password" };
   const values = { ucpathUserId: "synthetic-operator", ucpathPassword: "synthetic-pencil-secret" };

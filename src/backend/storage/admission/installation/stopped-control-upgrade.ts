@@ -88,7 +88,10 @@ function holdUpgrade(source: OpenStoppedControlUpgrade) {
   function held(): void {
     lease.assertHeld();
     if (inspection) restore.assertHeld();
-    else { assertRestoreHeld(workspace, restore); lifetime.assertOfflineMaintenance(restore, workspace); }
+    else {
+      assertRestoreHeld(workspace, restore);
+      lifetime.assertOfflineMaintenance(restore, workspace);
+    }
     if (!equalLocator(readLocator(control, workspace), locator)) fail("profile-control-upgrade-locator-changed");
     if (lstatMaybe(join(control, "profile-publication.json"))) fail("profile-control-upgrade-publication-pending");
   }

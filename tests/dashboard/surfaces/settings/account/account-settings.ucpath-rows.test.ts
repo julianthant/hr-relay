@@ -21,7 +21,12 @@ function fakeEditor(draft: Draft = {}, failedNames: string[] = []): never {
     editor: { state: "loaded", document: { protectedSettings: { state: "available", rows: [{ name: "ucpathUserId", label: "UCPath user ID", purpose: "p" }, { name: "ucpathPassword", label: "UCPath password", purpose: "p" }],
       entries: { ucpathUserId: { value: "ucp-user", valueId: "a" }, ucpathPassword: { value: SAVED_PASSWORD, valueId: "b" } } } } },
     readProblem: undefined,
-    protectedEditor: { locked: false, savingNames: Object.keys(draft).filter(name => !failedNames.includes(name)), save: { state: "idle" }, draft, errors: {}, setExplicitSave: () => {}, reset: (name: string) => { calls.push(`reset ${name}`); }, submit: (name: string) => { calls.push(`submit ${name}`); }, update: () => {}, clear: () => {} },
+    protectedEditor: {
+      locked: false, savingNames: Object.keys(draft).filter(name => !failedNames.includes(name)),
+      save: { state: "idle" }, draft, errors: {}, setExplicitSave: () => {},
+      reset: (name: string) => { calls.push(`reset ${name}`); },
+      submit: (name: string) => { calls.push(`submit ${name}`); }, update: () => {}, clear: () => {},
+    },
   } as never;
 }
 type Access = "installed" | "sample" | "unavailable";

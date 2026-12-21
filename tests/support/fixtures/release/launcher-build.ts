@@ -12,7 +12,11 @@ export async function syntheticLauncherLock(closed: () => void = () => undefined
   const server = await bindLauncherLock(0);
   if (server === undefined) throw new Error("Missing synthetic launcher bind.");
   heldLaunchers.add(server);
-  return { server, isHeld: () => server.listening, close: async () => { heldLaunchers.delete(server); await closeServer(server); closed(); } };
+  return { server, isHeld: () => server.listening, close: async () => {
+    heldLaunchers.delete(server);
+    await closeServer(server);
+    closed();
+  } };
 }
 
 async function sharedLauncherBuild(checkout: string, message: unknown, handle: unknown, operations: string[]) {
@@ -36,7 +40,10 @@ export function syntheticBoundBuild<T extends EventEmitter>(create: () => T, che
     };
     Object.defineProperty(child, "send", { value: (message: unknown, handle: unknown, sent: (error: Error | null) => void) => {
       void sharedLauncherBuild(checkout, message, handle, operations).then(code === 0 ? publish : undefined)
-        .then(() => child.emit("exit", code, null), (error: unknown) => { operations.push(String(error)); child.emit("exit", 1, null); });
+        .then(() => child.emit("exit", code, null), (error: unknown) => {
+          operations.push(String(error));
+          child.emit("exit", 1, null);
+        });
       sent(null);
       return true;
     } });

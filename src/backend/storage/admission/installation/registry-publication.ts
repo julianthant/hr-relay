@@ -281,8 +281,6 @@ export function createRegistryPublication(ports: RegistryPublicationPorts): Regi
     publishProfileOperation: publisher.publishProfileOperation,
   };
 }
-
-
 export function retirePublishedWorkspace(
   source: Readonly<Omit<Parameters<typeof prepareProfileRegistryPublication>[0], "intent"> & { publicationPath: string }>,
   operationId: string, assertStopped: () => void): void {
@@ -291,8 +289,12 @@ export function retirePublishedWorkspace(
     prior: witness, document, operation: { kind: "delete", operationId } });
   if (intent.kind !== "profile" || Buffer.byteLength(JSON.stringify(intent)) + 1 > 1_048_576) throw new Error("profile-startup-workspace-publication-invalid");
   const operationPath = join(locator.stateRoot, "machine", "operations", `${operationId}.json`);
-  assertStopped(); atomicJson(publicationPath, intent);
-  assertStopped(); unlinkSync(operationPath); fsyncPath(dirname(operationPath));
+  assertStopped();
+  atomicJson(publicationPath, intent);
+  assertStopped();
+  unlinkSync(operationPath);
+  fsyncPath(dirname(operationPath));
   const settle = prepareProfileRegistryPublication({ ...source, intent });
-  assertStopped(); settle();
+  assertStopped();
+  settle();
 }

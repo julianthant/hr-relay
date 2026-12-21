@@ -15,7 +15,11 @@ export type ReenrolScope = {
 };
 export type SwitchState = { held?: boolean; scope: ReenrolScope; feedback?: string | undefined; switching: boolean; waiting: boolean };
 export type Finish = (action: "complete" | "cancel", automatic?: boolean) => Promise<PublicProfileState>;
-export type ReenrolView = Readonly<{ setDraft: (draft: DuoReenrolState | undefined) => void; setUnavailable: (value: boolean) => void; setSwitchState: Dispatch<SetStateAction<SwitchState | undefined>> }>;
+export type ReenrolView = Readonly<{
+  setDraft: (draft: DuoReenrolState | undefined) => void;
+  setUnavailable: (value: boolean) => void;
+  setSwitchState: Dispatch<SetStateAction<SwitchState | undefined>>;
+}>;
 export const settled = (scope: ReenrolScope, feedback: string): SwitchState => ({ scope, switching: false, waiting: scope.pending !== undefined, feedback });
 export const firstSetup = (scope: ReenrolScope) => scope.account?.duoState === "not-set-up";
 

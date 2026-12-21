@@ -72,7 +72,10 @@ export function beginShutdownQuit(binding: QuitBinding) {
   let completionStarted = false;
   return {
     assertHeld,
-    clearRejected() { assertHeld(); hold.clear(); },
+    clearRejected() {
+      assertHeld();
+      hold.clear();
+    },
     async complete(assertStopped: () => void) {
       if (completionStarted) throw new ProductionQuitHoldError("This quit's backup proof has already been attempted.");
       completionStarted = true;

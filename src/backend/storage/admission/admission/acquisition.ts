@@ -111,7 +111,6 @@ function beginStoppedMachineControl(workspace: string, lifetime: RuntimeLifetime
 }
 
 type StoppedMachine = ReturnType<typeof beginStoppedMachineControl>;
-
 function stoppedMachineLease({ workspace, lifetime, restore }: StoppedMachine) {
   return acquireInstallation(workspace, "exclusive", lifetime, { stoppedControlForward: true, offlineOperation: restore });
 }
@@ -128,7 +127,10 @@ function failStoppedMachineControl(stopped: StoppedMachine, lease: InstallationL
     lifetime.retainSourceClosure(error);
     throw retainAuthoritySourceClosure([error], { restore, admission: lease });
   }
-  try { restore.release(); lease?.release(); }
+  try {
+    restore.release();
+    lease?.release();
+  }
   catch (cleanup) {
     const failure = retainAuthoritySourceClosure([error, cleanup], { restore, admission: lease });
     lifetime.retainSourceClosure(failure);
@@ -169,7 +171,10 @@ async function acquireStoppedMachineControlMaintenanceAsync(issue: IssueAdmissio
   try {
     while (lease === undefined) {
       const attempt = inspectStoppedMachineLease(stopped);
-      if (attempt.lease !== undefined) { lease = attempt.lease; break; }
+      if (attempt.lease !== undefined) {
+        lease = attempt.lease;
+        break;
+      }
       const { repairOrConvertPredecessor } = await import("./predecessor-repair.js");
       const successor = await repairOrConvertPredecessor(issue, { ...stopped, plan: attempt.plan }, repairAtStartup);
       if (successor !== undefined) stopped = { ...stopped, restore: successor };
@@ -180,7 +185,6 @@ async function acquireStoppedMachineControlMaintenanceAsync(issue: IssueAdmissio
 }
 
 type AcquireInput = Readonly<{ workspace: string; mode: "shared" | "exclusive"; lifetime: RuntimeLifetimeLock }>;
-
 function acquireDashboard(issuers: AdmissionIssuers, input: AcquireInput): RuntimeAdmission {
   const { mode, lifetime } = input;
   const canonical = heldCanonical(lifetime, input.workspace, RuntimeLifetimeLock);

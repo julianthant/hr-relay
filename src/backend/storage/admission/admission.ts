@@ -41,10 +41,23 @@ function inspectionFacet<T extends object>(facet: T, allowed: Partial<T> = {}): 
 
 function inspectionMachine(self: RuntimeAdmission, inspection: NonNullable<IssueAdmissionInput["inspection"]>): Partial<AdmissionMachine> {
   return {
-    acquireOfflineMaintenance() { self.assertLive(); inspection.operation.assertAvailable(); return inspection.operation; },
-    maintenanceOperation() { self.assertLive(); return inspection.operation; },
-    assertFixedProcessLockRoot(workspace, root) { self.assertLive(); inspection.assertFixedProcessLockRoot(workspace, root); },
-    beginStoppedMachineControlUpgrade(operation) { self.assertLive(); return inspection.beginUpgrade(operation); },
+    acquireOfflineMaintenance() {
+      self.assertLive();
+      inspection.operation.assertAvailable();
+      return inspection.operation;
+    },
+    maintenanceOperation() {
+      self.assertLive();
+      return inspection.operation;
+    },
+    assertFixedProcessLockRoot(workspace, root) {
+      self.assertLive();
+      inspection.assertFixedProcessLockRoot(workspace, root);
+    },
+    beginStoppedMachineControlUpgrade(operation) {
+      self.assertLive();
+      return inspection.beginUpgrade(operation);
+    },
   };
 }
 
@@ -77,7 +90,9 @@ export class RuntimeAdmission {
 
   private constructor(token: typeof issuanceToken, input: IssueAdmissionInput) {
     if (token !== issuanceToken) throw new Error("runtime-admission: unissued capability");
-    const { authority, stateRoot, artifactRoot, authorityDatabasePaths, scope, mode, locator, binding, profileParent, pendingLogout, readyUpgrade, flatBackup, predecessorBackup, predecessorRestore } = input;
+    const { authority, stateRoot, artifactRoot, authorityDatabasePaths, scope, mode, locator,
+      binding, profileParent, pendingLogout, readyUpgrade, flatBackup, predecessorBackup,
+      predecessorRestore } = input;
     if ((scope === "stopped-control-inspection") !== (input.inspection !== undefined)) refuseInspection();
     this.#r = { authority, stateRoot, artifactRoot, authorityDatabasePaths: new Set(authorityDatabasePaths), scope, mode, released: false,
       sourceFailures: new Set<unknown>(), stoppedControlInventory: undefined, layoutClaim: undefined, readLaneCheckpoint: false, stoppedLogout: undefined,

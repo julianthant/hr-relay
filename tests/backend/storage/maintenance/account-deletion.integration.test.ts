@@ -403,7 +403,8 @@ it.each(["before-drain", "before-plan", "after-plan"] as const)("recovers the er
     assert.deepEqual([journal, head, f.retained].map(path => existsSync(path)), [false, false, false]);
   } else {
     await assert.rejects(f.restart(), AccountDeletionIntentUnresolvedError);
-    assert.deepEqual(readFileSync(journal), bytes); assert.equal(existsSync(stage), false);
+    assert.deepEqual(readFileSync(journal), bytes);
+    assert.equal(existsSync(stage), false);
     assert.ok(existsSync(head) && existsSync(f.retained));
     assert.deepEqual(FakeKeyringEntry.snapshot(), keyring);
   }

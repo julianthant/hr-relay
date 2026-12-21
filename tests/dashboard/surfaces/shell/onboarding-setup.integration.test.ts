@@ -77,7 +77,10 @@ it.each(["owned", "moved", "stale", "passive"])("settles Reopen with %s focus ow
   const opened = draft({ state: "open", generation: 2 });
   const late = Promise.withResolvers<typeof opened>();
   let requests = 0;
-  const f = await mount(draft({ state: "closed", generation: 1 }), { firstSetup: true, reopenBrowser: () => { requests++; return late.promise; } });
+  const f = await mount(draft({ state: "closed", generation: 1 }), { firstSetup: true, reopenBrowser: () => {
+    requests++;
+    return late.promise;
+  } });
   try {
     const reopen = f.button("Reopen"), cancel = f.button("Cancel setup");
     assert.ok(reopen && cancel);

@@ -78,7 +78,6 @@ function assertCanonicalCredentialConversion(f: Awaited<ReturnType<typeof priorF
   inspectOutput(directory);
   for (const path of [f.keyPath, f.protectedPath, f.controlPath, f.registryPath, f.markerPath]) inspectOutput(path);
 }
-
 it("finishes older control before backed login removal and leaves the restart unchanged", async ({ onTestFinished }) => {
   const f = await priorFormatFixture(), original = sourceBytes(f), database = readFileSync(f.databasePath);
   assertNoStoppedStoreWitness(f);
@@ -106,7 +105,8 @@ it("finishes older control before backed login removal and leaves the restart un
   for (const source of original) assert.equal(readFileSync(source.path).equals(source.bytes), true);
   maintenance.release();
   await f.lifetime.close();
-  const markerTenLifetime = await RuntimeLifetimeLock.acquire(0); onTestFinished(() => markerTenLifetime.close());
+  const markerTenLifetime = await RuntimeLifetimeLock.acquire(0);
+  onTestFinished(() => markerTenLifetime.close());
   assert.throws(() => RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, markerTenLifetime), /profile-login-upgrade-verified-authority-backup-required/u);
   assertNoStoppedStoreWitness(f);
   const convertedOwner = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, markerTenLifetime, { convertPredecessor: true });
@@ -114,7 +114,8 @@ it("finishes older control before backed login removal and leaves the restart un
   finally { convertedOwner.release(); }
   const converted = storageTree(f.workspace);
   await markerTenLifetime.close();
-  const restarted = await RuntimeLifetimeLock.acquire(0); onTestFinished(() => restarted.close());
+  const restarted = await RuntimeLifetimeLock.acquire(0);
+  onTestFinished(() => restarted.close());
   maintenance = await RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, restarted, { convertPredecessor: true });
   const current = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
     composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
@@ -122,7 +123,8 @@ it("finishes older control before backed login removal and leaves the restart un
   assert.throws(() => maintenance.profiles.admitProfile(f.profileId), /offline-maintenance-busy/u);
   assert.deepEqual(readFileSync(f.databasePath), database);
   maintenance.release();
-  assert.deepEqual(storageTree(f.workspace), converted); assert.deepEqual(storageTree(backup), archived);
+  assert.deepEqual(storageTree(f.workspace), converted);
+  assert.deepEqual(storageTree(backup), archived);
   const machine = acquireEntrypointAdmission(f.workspace, "exclusive", restarted);
   assert.throws(() => machine.profiles.admitProfile(f.profileId), /profile-storage-claim-unavailable/u);
   const profile = composeProfileRuntime({ admission: machine,  hostFacts, clock: systemClock });
@@ -132,9 +134,9 @@ it("finishes older control before backed login removal and leaves the restart un
   assert.equal(signed.code, "PROFILE_TRANSITION_BLOCKED");
   await profile.logout.close(); machine.release();
   assert.deepEqual(readFileSync(f.databasePath), database);
-  await restarted.close(); await f.close();
+  await restarted.close();
+  await f.close();
 });
-
 it("converts stopped schema2 only with authenticated empty suspect membership and preserves Duo and source bytes", async () => {
   const f = await priorFormatFixture(2), original = sourceBytes(f), database = readFileSync(f.databasePath);
   const prior = z.looseObject({ duo: z.array(z.looseObject({ profileId: z.uuid() })) }).parse(JSON.parse(readFileSync(f.controlPath, "utf8")));
@@ -146,8 +148,7 @@ it("converts stopped schema2 only with authenticated empty suspect membership an
       const result = await upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
         composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe });
       assert.equal(result.state, "upgraded"); assert.equal(result.runtimeAccess, "onboarding-incomplete");
-      const current = z.looseObject({ schemaVersion: z.literal(7), operations: z.array(z.unknown()) })
-        .parse(JSON.parse(readFileSync(f.controlPath, "utf8")));
+      const current = z.looseObject({ schemaVersion: z.literal(7), operations: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(f.controlPath, "utf8")));
       assert.deepEqual(current.operations, []);
       for (const name of ["credentials", "erasures", "duo", "completedRestores"]) assert.equal(Object.hasOwn(current, name), false);
       assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
@@ -164,7 +165,6 @@ it("converts stopped schema2 only with authenticated empty suspect membership an
   catch (error) { throw new AggregateError(primary === undefined ? [error] : [primary.error, error], "schema2-conversion-fixture-close-failed", { cause: error }); }
   if (primary !== undefined) throw primary.error;
 });
-
 it("refuses a stopped-store witness member in a legacy machine before publication", async () => {
   const f = await priorFormatFixture();
   try {
@@ -178,7 +178,6 @@ it("refuses a stopped-store witness member in a legacy machine before publicatio
     assert.deepEqual(storageTree(f.workspace), before);
   } finally { await f.close(); }
 });
-
 it("retains the legacy intent when a backup changes as the completion receipt is archived", async () => {
   const f = await priorFormatFixture(), directory = join(f.workspace, ".tracker", "control");
   const intent = join(directory, "profile-control-upgrade.json");
@@ -201,10 +200,11 @@ it("retains the legacy intent when a backup changes as the completion receipt is
       assert.deepEqual(readFileSync(intent), readFileSync(join(archive, `${operationId}.receipt.json`)));
       assert.deepEqual(JSON.parse(readFileSync(f.markerPath, "utf8")), { schemaVersion: 10 });
       assertNoStoppedStoreWitness(f);
-    } finally { fault.mockRestore(); syncBuiltinESMExports(); maintenance.release(); }
+    } finally { fault.mockRestore();
+      syncBuiltinESMExports();
+      maintenance.release(); }
   } finally { await f.close(); }
 });
-
 it("retains unbound schema2 suspect files and refuses conversion before control or key effects", async () => {
   const f = await priorFormatFixture(2);
   const suspects = join(f.profileRoot, "backups", "suspects");
@@ -425,7 +425,9 @@ for (const change of ["bytes", "same-byte-inode"] as const) it(`holds the actual
   const maintenance = RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
   try { await assert.rejects(upgradeStoppedMachineControl(maintenance, { plan: false, hostFacts }, { clock: systemClock,
     composeInventory: composeStoppedControlCredentialInventory, createProbe: createNativeBrowserProbe })); }
-  finally { fault.mockRestore(); syncBuiltinESMExports(); maintenance.release(); }
+  finally { fault.mockRestore();
+    syncBuiltinESMExports();
+    maintenance.release(); }
   assert.equal(fired, true);
   const directory = join(f.workspace, ".tracker", "control", "profile-control-upgrades");
   const stage = readdirSync(directory).find(name => name.endsWith(".control.stage")); assert.ok(stage);

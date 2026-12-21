@@ -100,7 +100,10 @@ function Notice({ failed, recovery, children }: { failed: boolean; recovery?: bo
     ref={recovery ? focusRecovery : undefined} tabIndex={recovery ? -1 : undefined}>{children}</p>;
 }
 
-type NoticesProps = { statusReadFailed: boolean; status: string | undefined; browserNotice: string | undefined; canReopen: boolean; reopenFailure: string | undefined; actionFailure: string | undefined };
+type NoticesProps = {
+  statusReadFailed: boolean; status: string | undefined; browserNotice: string | undefined;
+  canReopen: boolean; reopenFailure: string | undefined; actionFailure: string | undefined;
+};
 
 function SetupNotices({ statusReadFailed, status, browserNotice, canReopen, reopenFailure, actionFailure }: NoticesProps) {
   return <>

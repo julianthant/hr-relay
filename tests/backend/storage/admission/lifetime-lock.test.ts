@@ -175,10 +175,12 @@ it("hands the released slot to one exact unconsumed successor and keeps close wa
   let drained = false;
   const closing = f.lock.close().then(() => { drained = true; });
   await new Promise<void>(resolve => setImmediate(resolve));
-  assert.equal(drained, false); assert.equal(f.closes(), 0);
+  assert.equal(drained, false);
+  assert.equal(f.closes(), 0);
   successor.release();
   await closing;
-  assert.equal(drained, true); assert.equal(f.closes(), 1);
+  assert.equal(drained, true);
+  assert.equal(f.closes(), 1);
 });
 
 it("finishes the slot without a successor when close starts before the source release", async () => {
@@ -208,7 +210,8 @@ it.each(["before", "after"] as const)("frees the slot exactly once when the hand
   if (successor !== undefined) assert.equal(isOfflineMaintenanceOperationActive(successor), false);
   assert.throws(() => handoff.successor(), { reason: "offline-maintenance-unissued" });
   const next = f.lock.beginOfflineMaintenance(f.workspace);
-  assert.notEqual(next, operation); assert.notEqual(next, successor);
+  assert.notEqual(next, operation);
+  assert.notEqual(next, successor);
   next.release();
   await f.lock.close();
   assert.equal(f.closes(), 1);
@@ -256,5 +259,6 @@ it.each(["before", "after"] as const)("keeps the handoff held when the source cl
   assert.equal(isOfflineMaintenanceOperationActive(held), true);
   assert.throws(() => f.lock.handOffOfflineMaintenance(held, f.workspace), error => error === failure);
   await assert.rejects(f.lock.close(), error => error === failure);
-  f.lock.assertHeld(); assert.equal(f.closes(), 0);
+  f.lock.assertHeld();
+  assert.equal(f.closes(), 0);
 });

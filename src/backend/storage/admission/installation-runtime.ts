@@ -21,7 +21,8 @@ import { initializeInstallationWorkspace, settleLoginControl } from "./installat
 import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
 import { assertIssuedInstallationLease, assertLoginUpgradeCustody, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
 import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
-import { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime, preflightProfileFormats, prepareRegistryWrite, hasPublishedWorkspace, settlePublishedWorkspace } from "./installation-registry.js";
+import { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime,
+  preflightProfileFormats, prepareRegistryWrite, hasPublishedWorkspace, settlePublishedWorkspace } from "./installation-registry.js";
 import { bindWorkspaceRegistration } from "./workspace-registration-custody.js";
 import { openPredecessorRestore, type PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
 
@@ -31,8 +32,9 @@ export type { PredecessorRestoreClaim } from "./installation/predecessor-restore
 export type StoppedControlInspection = ReturnType<typeof acquireStoppedControlInspection>;
 export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
 export { consumeFixedLayoutPublication, recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
-export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] { return readFixedLayoutBindings({ lease, readLocator: () => lease.locator }, targetWorkspace); }
-
+export function fixedLayoutBindings(lease: InstallationLease, targetWorkspace: string): FixedLayoutIntent["bindings"] {
+  return readFixedLayoutBindings({ lease, readLocator: () => lease.locator }, targetWorkspace);
+}
 export function prepareFixedLayoutPublication(options: Readonly<{
   lease: InstallationLease;
   machine: RuntimeAdmission;
@@ -44,7 +46,6 @@ export function prepareFixedLayoutPublication(options: Readonly<{
   return prepareLayoutPublication({ ...options, readLocator: () => lease.locator });
 }
 export function assertInstallationLease(value: InstallationLeaseIdentity): asserts value is InstallationLease { assertIssuedInstallationLease(value); }
-
 type InstallationLifetime = RuntimeLifetimeLock | WorkerRuntimeLifetimeLock;
 type SharedOptions = Readonly<{ machine?: true; readonlyControl?: true; inspectOnly?: never }>;
 type ExclusiveOptions = SharedOptions & Readonly<{
@@ -74,7 +75,6 @@ export function acquireInstallation(workspacePath: string, mode: InstallationMod
   const shared = assembleSharedLease(input, custody, methods);
   return issueWithRegistrationCustody(mode === "shared" ? shared : assembleExclusiveLease(input, custody, shared, methods.mutate));
 }
-
 function prepareRuntimeInstallation({ control, workspace, mode, lifetime, options, coldLogoutObservations }: LeaseInput): void {
   assertStoppedStartup(workspace, mode, lifetime, options);
   try { preflightProfileFormats({ control, workspace, stoppedForward: options?.stoppedControlForward === true }, {
@@ -97,12 +97,10 @@ function prepareRuntimeInstallation({ control, workspace, mode, lifetime, option
   } else lifetime.assertWorkspace(workspace);
   prepareInstallationControl(control, workspace, mode, options);
 }
-
 function initializeRootInstallationWorkspace(lifetime: RuntimeLifetimeLock, workspace: string, options: Parameters<typeof initializeInstallationWorkspace>[0]["options"],
   coldLogoutObservations: LeaseInput["coldLogoutObservations"]): void {
   initializeInstallationWorkspace({ lifetime, workspace, options, coldLogoutObservations, readLocator: readInstallationLocator, readMachineRegistry });
 }
-
 function issueWithRegistrationCustody<T extends InstallationLease>(lease: T): T {
   bindWorkspaceRegistration(lease, {
     inspect(operation, validate) {
@@ -112,7 +110,10 @@ function issueWithRegistrationCustody<T extends InstallationLease>(lease: T): T 
     complete(operation, restore, proveCredentials, validate) {
       const control = join(lease.readInstallationContext().workspace, CONTROL);
       withInstallationControl(control, held => {
-        const assertStopped = () => { held.assertHeld(); assertStoppedMachineMaintenance(lease, restore); };
+        const assertStopped = () => {
+          held.assertHeld();
+          assertStoppedMachineMaintenance(lease, restore);
+        };
         assertStopped();
         const { locator } = lease.readInstallationContext();
         settlePublishedWorkspace({ control, locator, operation, validate }, {
@@ -123,7 +124,6 @@ function issueWithRegistrationCustody<T extends InstallationLease>(lease: T): T 
   });
   return issueInstallationLease(lease);
 }
-
 function admitInstallationWorkspace(workspacePath: string, mode: InstallationMode, lifetime: InstallationLifetime, options: ExclusiveOptions | undefined): string {
   const workspace = realpathSync(workspacePath);
   if (!(lifetime instanceof RuntimeLifetimeLock) && !(lifetime instanceof WorkerRuntimeLifetimeLock)) fail("runtime-lifetime-required");
@@ -142,7 +142,6 @@ function assertForwardAdmission(workspace: string, mode: InstallationMode, lifet
   if ((mode === "exclusive" || forward) && !(lifetime instanceof RuntimeLifetimeLock)) fail("exclusive-root-lifetime-required");
   if (forward && mode !== "exclusive") fail("stopped-control-forward-exclusive-required");
 }
-
 function assertStoppedStartup(workspace: string, mode: InstallationMode, lifetime: InstallationLifetime, options: ExclusiveOptions | undefined): void {
   if (options?.stoppedControlForward === true) {
     if (options.offlineOperation === undefined || !(lifetime instanceof RuntimeLifetimeLock)) fail("offline-maintenance-exclusive-root-required");
@@ -153,14 +152,12 @@ function assertStoppedStartup(workspace: string, mode: InstallationMode, lifetim
     lifetime.assertOfflineMaintenance(options.recoverAuthorityRestore.restoreAdmission, workspace);
   }
 }
-
 function readInstallationLocator(control: string, workspace: string, recovery?: ExclusiveOptions["recoverAuthorityRestore"]) {
   return readLocator(control, workspace, recovery && {
     operationId: recovery.operationId,
     assertHeld: () => assertRestoreHeld(workspace, recovery.restoreAdmission),
   });
 }
-
 function acquireCustody({ control, workspace, mode, lifetime, options }: LeaseInput) {
   return openLeaseCustody({ control, workspace, mode, lifetime, options }, () => {
     const resolved = existsSync(join(control, "installation.json"))
@@ -174,7 +171,6 @@ function acquireCustody({ control, workspace, mode, lifetime, options }: LeaseIn
     return resolved;
   });
 }
-
 export type LeaseCustody = ReturnType<typeof acquireCustody>;
 function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput, custody: LeaseCustody,
   { registryReads, registryPublication, readStartupRegistry, readRegistry, mutate, reclassifyDraft, resumeIncompleteProfileDraft,
@@ -223,7 +219,6 @@ function assembleSharedLease({ control, workspace, mode, lifetime }: LeaseInput,
     release: custody.release,
   });
 }
-
 function assembleExclusiveLease({ control, workspace, options }: LeaseInput, custody: LeaseCustody,
   shared: InstallationLease, mutate: ReturnType<typeof prepareLeaseMethods>["mutate"]): ExclusiveInstallationLease {
   const { resolvedLocator: locator, assertHeld, assertLocalRestoreHeld } = custody;
@@ -238,11 +233,9 @@ function assembleExclusiveLease({ control, workspace, options }: LeaseInput, cus
     }),
   });
 }
-
 export function inspectFlatOfflineRunMaintenance(workspacePath: string) {
   return inspectFlatCustody(workspacePath, readLocator);
 }
-
 export function assertStoppedMachineMaintenance(lease: InstallationLease, restore: OfflineMaintenanceOperation): void {
   assertInstallationLease(lease);
   if (lease.mode !== "exclusive") fail("profile-control-upgrade-runtime-active");
@@ -270,15 +263,23 @@ function acquireStoppedControlInspection(workspace: string, lifetime: Installati
   const control = join(workspace, CONTROL);
   if (hasLocalAdmission(control)) fail("installation lease busy");
   const operation = lifetime.beginWorkspaceInspection(workspace);
-  const assertStopped = () => { operation.assertHeld(); assertNoOldBuildRuntimeArtifacts(workspace); };
+  const assertStopped = () => {
+    operation.assertHeld();
+    assertNoOldBuildRuntimeArtifacts(workspace);
+  };
   const refuse = () => fail("profile-control-inspection-read-only");
   try {
-    assertStopped(); assertNoSymlinkComponents(control); prepareInstallationControl(control, workspace, "shared");
+    assertStopped();
+    assertNoSymlinkComponents(control);
+    prepareInstallationControl(control, workspace, "shared");
     preflightProfileFormats({ control, workspace, stoppedForward: true, inspectOnly: true }, { restoreOperationId: undefined, assertStopped, assertBackupHeld: refuse, settle: refuse });
     const locator = Object.freeze(readLocator(control, workspace)), context = Object.freeze({ workspace, locator });
     const lease = Object.freeze({ locator, lifetime, mode: "exclusive" as const, assertHeld: assertStopped,
       retainSourceClosure: (error: unknown) => lifetime.retainSourceClosure(error), release: operation.release,
-      readInstallationContext() { assertStopped(); return context; } });
+      readInstallationContext() {
+        assertStopped();
+        return context;
+      } });
     return Object.freeze({ locator, operation, assertHeld: lease.assertHeld, release: lease.release,
       retainSourceClosure: lease.retainSourceClosure, readInstallationContext: lease.readInstallationContext,
       assertFixedProcessLockRoot(target: string, root: string) {

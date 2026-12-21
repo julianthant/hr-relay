@@ -40,7 +40,12 @@ vi.mock("../../../src/backend/app/config/runtime-isolation.js", async original =
 vi.mock("../../../src/backend/storage/admission/lifetime-lock.js", async original => ({
   ...await original<typeof import("../../../src/backend/storage/admission/lifetime-lock.js")>(), acquireRuntimeLifetimeLock: vi.fn(),
 }));
-afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 function releaseHarness(workspace: string, lifetime: RuntimeLifetimeLock) {
   const home = mkdtempSync(join(realpathSync(tmpdir()), "relay-release-preflight-"));
@@ -82,7 +87,10 @@ function verifiedQuit(fixture: Awaited<ReturnType<typeof stoppedReleaseWorkspace
       requestedAt, commandId: randomUUID() });
     syntheticReleaseShutdownBackup(fixture, requestedAt);
     vi.mocked(productionListener).mockReturnValue(undefined);
-    return async assertStopped => { await hold.complete(assertStopped); verified(); };
+    return async assertStopped => {
+      await hold.complete(assertStopped);
+      verified();
+    };
   });
   return verified;
 }
@@ -116,14 +124,14 @@ it.each(["already stopped", "verified quit", "current format"])("publishes %s wi
   expect(syncStaging).toHaveBeenCalledOnce();
   expect(deployAndRestartDashboard).toHaveBeenCalledOnce();
 });
-
 it.each(["missing witness", "wrong witness", "unproved inactive member", "interrupted control", "missing marker", "wrong continuity"])(
   "refuses publication and stopped retry with %s", async fault => {
     const fixture = await stoppedReleaseWorkspace("predecessor");
     const { run, publish, syncStaging, deployAndRestartDashboard } = releaseHarness(fixture.workspace, fixture.lifetime);
     const verified = fault === "unproved inactive member" ? verifiedQuit(fixture) : undefined;
     switch (fault) {
-      case "missing witness": unlinkSync(fixture.witness); break;
+      case "missing witness": unlinkSync(fixture.witness);
+        break;
       case "wrong witness": {
         const prior = readFileSync(fixture.witness, "utf8");
         const wrong = prior.replace(/"mac":"[0-9a-f]{64}"/u, `"mac":"${"0".repeat(64)}"`);
@@ -131,10 +139,14 @@ it.each(["missing witness", "wrong witness", "unproved inactive member", "interr
         writeFileSync(fixture.witness, wrong);
         break;
       }
-      case "unproved inactive member": fixture.addUnprovedMember(); break;
-      case "interrupted control": writeFileSync(join(fixture.control, ".login-removal.stage"), "incomplete", { mode: 0o600 }); break;
-      case "missing marker": unlinkSync(fixture.marker); break;
-      case "wrong continuity": writeFileSync(join(fixture.control, "profile-registry.json"), "{}"); break;
+      case "unproved inactive member": fixture.addUnprovedMember();
+        break;
+      case "interrupted control": writeFileSync(join(fixture.control, ".login-removal.stage"), "incomplete", { mode: 0o600 });
+        break;
+      case "missing marker": unlinkSync(fixture.marker);
+        break;
+      case "wrong continuity": writeFileSync(join(fixture.control, "profile-registry.json"), "{}");
+        break;
     }
     const before = fixture.snapshot();
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -221,7 +233,6 @@ it.each(["current", "predecessor"] as const)("refuses %s release for a schema-va
   rewriteContinuity(fixture, continuity => ({ ...continuity, digest: continuity.digest === "0".repeat(64) ? "1".repeat(64) : "0".repeat(64) }));
   await expectNamedRefusal(fixture, harness, /profile-registry-continuity-mismatch/u);
 });
-
 it("holds marker 10 release before publication while an unrelated process holds its database", async () => {
   const fixture = await stoppedReleaseWorkspace("predecessor");
   const harness = releaseHarness(fixture.workspace, fixture.lifetime), held = `p124\nf7\ntREG\nn${fixture.database}\n`;
@@ -232,7 +243,6 @@ it("holds marker 10 release before publication while an unrelated process holds 
   });
   await expectNamedRefusal(fixture, harness, /^profile-process-closure-unproved$/u);
 });
-
 const privateWrite = { mode: 0o600 } as const;
 
 function retainBrowserStage(fixture: Fixture, suffix: "tmp" | "compact.tmp"): string[] {
@@ -240,14 +250,12 @@ function retainBrowserStage(fixture: Fixture, suffix: "tmp" | "compact.tmp"): st
   writeFileSync(stage, readFileSync(fixture.browserRegistryPath), privateWrite);
   return [stage];
 }
-
 it("holds marker 10 release for an unfinished logout with matching continuity", async () => {
   const fixture = await stoppedReleaseWorkspace("predecessor");
   const operation = writeOperation(fixture, unfinishedReleaseLogout(fixture));
   await expectNamedRefusal(fixture, releaseHarness(fixture.workspace, fixture.lifetime),
     /^Person Lookup workspace has an unfinished profile operation\.$/u, [operation]);
 });
-
 it("holds marker 10 release for an unrecognized retained control archive entry", async () => {
   const fixture = await stoppedReleaseWorkspace("predecessor");
   const archive = join(fixture.control, "profile-control-upgrades");
@@ -257,9 +265,11 @@ it("holds marker 10 release for an unrecognized retained control archive entry",
   await expectNamedRefusal(fixture, releaseHarness(fixture.workspace, fixture.lifetime),
     /^runtime-control: profile-control-upgrade-archive-unrecognized: "other\.json"$/u, [entry]);
 });
-
 const browserFaults = [
-  ["missing browser registry", (f: Fixture) => { unlinkSync(f.browserRegistryPath); return []; },
+  ["missing browser registry", (f: Fixture) => {
+    unlinkSync(f.browserRegistryPath);
+    return [];
+  },
     /^runtime-control: profile-registry-evidence-missing$/u],
   ["malformed browser registry", (f: Fixture) => {
     writeFileSync(f.browserRegistryPath, JSON.stringify({ ...f.browserRegistry, unexpected: true }));
@@ -282,7 +292,6 @@ it.each((["current", "predecessor"] as const).flatMap(format =>
   const extraPaths = change(fixture);
   await expectNamedRefusal(fixture, releaseHarness(fixture.workspace, fixture.lifetime), cause, extraPaths);
 });
-
 it.each([
   ["obsolete pepper", "current", (f: Fixture) => writeFileSync(join(f.machine, "profile-pepper"), Buffer.alloc(32), privateWrite), /profile-login-upgrade-obsolete-files/u],
   ["obsolete verifier", "current", (f: Fixture) => writeFileSync(join(f.machine, "profile-verifiers.json"), "{}", privateWrite), /profile-login-upgrade-obsolete-files/u],
@@ -305,7 +314,6 @@ it.each([
   change(fixture);
   await expectNamedRefusal(fixture, harness, cause);
 });
-
 it.each(["publication.stage", "account-deletion.tmp"])("refuses interrupted erase residue %s and preserves its bytes", async suffix => {
   const fixture = await stoppedReleaseWorkspace("current");
   const harness = releaseHarness(fixture.workspace, fixture.lifetime);
@@ -314,7 +322,6 @@ it.each(["publication.stage", "account-deletion.tmp"])("refuses interrupted eras
   await expectNamedRefusal(fixture, harness, /account-deletion-publication-stage-changed/u);
   expect(readFileSync(residue)).toEqual(bytes);
 });
-
 function damageAuthorityPage(path: string): void {
   const offset = withReadonlyAuthoritySnapshot(path, database => {
     const pageSize = z.number().int().positive().parse(database.prepare("PRAGMA page_size").get()?.page_size);
@@ -325,7 +332,6 @@ function damageAuthorityPage(path: string): void {
   bytes[offset] = 0xff;
   writeFileSync(path, bytes);
 }
-
 it.each(["current", "predecessor"] as const)("holds %s release before publication when stopped authority is unusable", async format => {
   const fixture = await stoppedReleaseWorkspace(format);
   const harness = releaseHarness(fixture.workspace, fixture.lifetime);
@@ -340,14 +346,12 @@ it.each(["current", "predecessor"] as const)("holds %s release before publicatio
   await expectNamedRefusal(fixture, harness, /authority-backup-source-missing/u);
   expect(fixture.snapshotAuthority()).toEqual([undefined, ...setupCompanions]);
 });
-
 it.each(["current", "predecessor"] as const)("holds %s release for an otherwise valid foreign authority", async format => {
   const fixture = await stoppedReleaseWorkspace(format);
   const other = await stoppedReleaseWorkspace(format);
   writeFileSync(fixture.database, readFileSync(other.database));
   await expectNamedRefusal(fixture, releaseHarness(fixture.workspace, fixture.lifetime), /release-authority-membership-mismatch/u);
 });
-
 it.each(["current", "predecessor"] as const)("holds %s release when the source generation disagrees with its witness", async format => {
   const fixture = await stoppedReleaseWorkspace(format);
   const database = new DatabaseSync(fixture.database);
@@ -360,7 +364,6 @@ it.each(["current", "predecessor"] as const)("holds %s release when the source g
   finally { database.close(); }
   await expectNamedRefusal(fixture, releaseHarness(fixture.workspace, fixture.lifetime), /release-authority-witness-mismatch/u);
 });
-
 it.each(["witness", "pin", "enrollment", "lock"] as const)("holds marker 11 release for interrupted stopped proof involving %s", async fault => {
   const fixture = await stoppedReleaseWorkspace("current");
   const { control, profileId, witness } = fixture;
@@ -368,7 +371,6 @@ it.each(["witness", "pin", "enrollment", "lock"] as const)("holds marker 11 rele
   else unlinkSync(fault === "witness" ? witness : join(control, `stopped-store-${profileId}.${fault === "pin" ? "pin" : "enrolled"}`));
   await expectNamedRefusal(fixture, releaseHarness(fixture.workspace, fixture.lifetime), /stopped-store-witness-(?:interrupted|missing|enrollment)/u);
 });
-
 it("holds release while a machine registry lock remains", async () => {
   const fixture = await stoppedReleaseWorkspace("current");
   const lock = join(fixture.machine, ".profile-registry.lock"), bytes = Buffer.from(randomUUID());
@@ -376,14 +378,12 @@ it("holds release while a machine registry lock remains", async () => {
   await expectNamedRefusal(fixture, releaseHarness(fixture.workspace, fixture.lifetime), /release-profile-control-interrupted/u);
   expect(readFileSync(lock)).toEqual(bytes);
 });
-
 it("holds marker 10 release before first stopped-store enrollment", async () => {
   const fixture = await stoppedReleaseWorkspace("predecessor");
   unlinkSync(fixture.witness);
   for (const suffix of ["pin", "enrolled"]) unlinkSync(join(fixture.control, `stopped-store-${fixture.profileId}.${suffix}`));
   await expectNamedRefusal(fixture, releaseHarness(fixture.workspace, fixture.lifetime), /stopped-store-witness-missing/u);
 });
-
 it.each(["blank", "pristine"] as const)("holds a %s release workspace without initializing it", async state => {
   const fixture = await pristineReleaseWorkspace();
   if (state === "blank") rmSync(join(fixture.workspace, ".tracker"), { recursive: true });

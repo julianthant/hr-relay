@@ -136,12 +136,8 @@ async function startRelay(args: readonly string[], start: ReturnType<typeof star
 }
 
 function requireProductionRelease(pin?: ReleasePin): void {
-  const controls = pin === undefined ? [] : [
-    "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
-  ];
-  const git = (...args: string[]) => execFileSync("git", [...controls, ...args], {
-    cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+  const controls = pin === undefined ? [] : ["--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"];
+  const git = (...args: string[]) => execFileSync("git", [...controls, ...args], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   let head = "unknown";
   try {
     if (pin !== undefined && Object.keys(process.env).some(key => key.startsWith("GIT_"))) {
@@ -225,7 +221,10 @@ export function watchReleaseController(channel: ReleaseChannel = process) {
 }
 function sendReleaseProof(channel: ReleaseChannel, type: string, generation: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (channel.send === undefined || !channel.connected) { reject(new Error("Missing release launch channel.")); return; }
+    if (channel.send === undefined || !channel.connected) {
+      reject(new Error("Missing release launch channel."));
+      return;
+    }
     channel.send({ type, generation }, error => { if (error) reject(error); else resolve(); });
   });
 }

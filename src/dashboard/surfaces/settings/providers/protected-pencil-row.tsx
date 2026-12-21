@@ -63,7 +63,10 @@ export function ProtectedPencilRow({ editor, name, label, description }: {
         <DialogBody><ProtectedSettingField editor={editor} name={name} description={description} inDialog /></DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={close}>Cancel</Button>
-          <Button variant="primary" disabled={disabled || !changed || credentials.errors[name] !== undefined} onClick={() => { credentials.submit(name); setOpen(false); }}>Save</Button>
+          <Button variant="primary" disabled={disabled || !changed || credentials.errors[name] !== undefined} onClick={() => {
+            credentials.submit(name);
+            setOpen(false);
+          }}>Save</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

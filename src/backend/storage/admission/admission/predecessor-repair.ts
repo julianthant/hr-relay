@@ -55,7 +55,8 @@ function admitUnavailableProfile(issue: IssueAdmission, lease: RepairLease, prof
     lease.assertOfflineMaintenance(operation);
     if (!noSymlinkAncestry(stateRoot, ancestry)) throw new Error("profile-storage-root-disappeared");
   };
-  assertBeforeJournal(); assertRoot();
+  assertBeforeJournal();
+  assertRoot();
   const loss = captureUnavailableStore(machine, store);
   if (loss === undefined) throw new Error("profile-restore-source-changed");
   return issueRestoreProfile({ issue, machine, lease, operation, stateRoot, store, loss, assertRoot });
@@ -66,7 +67,10 @@ function issueRestoreProfile({ issue, machine, lease, operation, stateRoot, stor
   store: Parameters<typeof assertLoss>[0]; loss: NonNullable<ReturnType<typeof captureUnavailableStore>>; assertRoot(): void;
 }>) {
   const { custody, authority } = profileRestoreCustody(machine, store.binding.profileId, loss);
-  const assertCurrent = () => { assertRoot(); lease.assertBeforeJournal(); };
+  const assertCurrent = () => {
+    assertRoot();
+    lease.assertBeforeJournal();
+  };
   const assertHeld = () => {
     assertRoot();
     if (custody.settled) throw new Error("profile-restore-context-expired");
@@ -135,7 +139,9 @@ function settleStartupRepair({ claim, lease, admission, handoff, primary, succes
 }>): OfflineMaintenanceOperation {
   try {
     if (primary !== undefined) handoff?.cancel();
-    admission?.release(); claim.restore.release(); lease.release();
+    admission?.release();
+    claim.restore.release();
+    lease.release();
   } catch (cleanup) {
     const failure = retainAuthoritySourceClosure(primary === undefined ? [cleanup] : [primary.error, cleanup], { admission: { admission, lease }, restore: { restore: claim.restore, handoff } });
     claim.lifetime.retainSourceClosure(failure);
@@ -149,7 +155,10 @@ function settleStartupRepair({ claim, lease, admission, handoff, primary, succes
 function admitLoginBackup(issue: IssueAdmission, { workspace, lifetime, plan }: PredecessorRestoreClaim, profileId: string): RuntimeAdmission {
   if (!plan.profileIds.includes(profileId)) throw new Error("runtime-control: profile-login-upgrade-backup-membership-changed");
   const { locator } = plan, stateRoot = join(locator.stateRoot, "profiles", profileId);
-  const assertHeld = () => { plan.assertCurrent(); plan.backupDirectory(stateRoot); };
+  const assertHeld = () => {
+    plan.assertCurrent();
+    plan.backupDirectory(stateRoot);
+  };
   assertHeld();
   return issue({ authority: { assertHeld, retainSourceClosure: error => lifetime.retainSourceClosure(error),
     readInstallationContext: () => ({ workspace, locator }), release() {} },

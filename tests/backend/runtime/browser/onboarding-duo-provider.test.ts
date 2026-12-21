@@ -244,7 +244,9 @@ it.each(["prelaunch", "clean-setup", "unproved-setup"] as const)("proves old rec
     const oldDirectory = w.profile();
     await assert.rejects(recover(w.owner, 0));
     await assert.rejects(recover({ ...w.owner, operationId: randomUUID() }, 1));
-    assert.equal(w.nativeProbes(), 0); assert.equal(w.launches(), 1); assert.equal(existsSync(oldDirectory), true);
+    assert.equal(w.nativeProbes(), 0);
+    assert.equal(w.launches(), 1);
+    assert.equal(existsSync(oldDirectory), true);
     await recover(w.owner, 1);
     assert.equal(w.nativeProbes(), 1); assert.equal(existsSync(oldDirectory), false); assert.equal(w.launches(), 1);
     assert.deepEqual(readState(w.owner.operationId), { state: "closed", generation: 1 });

@@ -20,7 +20,6 @@ import { createBoundProfileFixture } from "../../../support/helpers/admission-fi
 const digest = (value: unknown) => createHash("sha256").update(canonicalJsonStringify(value)).digest("hex");
 const write = (path: string, value: unknown) => writeFileSync(path, canonicalJsonStringify(value), { mode: 0o600 });
 const read = (path: string) => z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(path, "utf8")));
-
 async function cold(pending = false) {
   const f = await createBoundProfileFixture(pending ? { pending: "storage" } : {});
   onTestFinished(() => f.close());
@@ -46,7 +45,6 @@ async function cold(pending = false) {
     prior: read(paths.witness), document: read(paths.registry), source: f.path,
     backups: join(f.stateRoot, "backups", "authority") };
 }
-
 function storeEvidence(f: Awaited<ReturnType<typeof cold>>) {
   const control = dirname(f.witness);
   return f.current.profiles.map(({ profileId }) => {
@@ -54,7 +52,6 @@ function storeEvidence(f: Awaited<ReturnType<typeof cold>>) {
     return { profileId, enrolled, files: [join(f.machine, name + ".json"), join(control, name + ".pin"), enrolled] };
   });
 }
-
 it.each(["initial", "document", "witness", "foreign", "lost enrollment"] as const)(
   "enrolls a never-enrolled marker 10 store only after validating a %s registry publication", async boundary => {
     const f = await cold(), stores = storeEvidence(f), files = stores.flatMap(store => store.files);
@@ -152,7 +149,11 @@ it.each([["backup", "timeline.db"], ["backup", "dashboard.db"], ["stage", "timel
       || boundary === "backup" && dirname(String(path)) === f.backups && String(source).endsWith(".manifest.json.tmp")) mutate();
   });
   syncBuiltinESMExports();
-  try { await assert.rejects(f.convert(), /profile-login-upgrade-backup-source-mismatch/u); } finally { afterSync.mockRestore(); afterRename.mockRestore(); syncBuiltinESMExports(); }
+  try { await assert.rejects(f.convert(), /profile-login-upgrade-backup-source-mismatch/u); } finally {
+    afterSync.mockRestore();
+    afterRename.mockRestore();
+    syncBuiltinESMExports();
+  }
   assert.equal(mutate.mock.calls.length, 1);
   assert.deepEqual(read(f.marker), { schemaVersion: boundary === "marker" ? 11 : 10 });
   assert.equal(existsSync(f.intent), boundary === "marker");

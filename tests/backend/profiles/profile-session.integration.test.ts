@@ -204,7 +204,8 @@ describe("profile session", () => {
     assert.equal(alex.state, "active");
     if (alex.state !== "active") return;
     assert.equal((await settleLogout(session, session.settlement.beginErasure(alex.token, { at: "2026-09-06T12:01:00.000Z" }))).state, "signed-out");
-    const machine = machineAdmissions.get(root); assert.ok(machine);
+    const machine = machineAdmissions.get(root);
+    assert.ok(machine);
     await seedHistoricalProfile(machine, {
       firstName: "Sam", lastName: "Ortiz", email: "sam@ucsd.edu", password: "secret-two", createdAt: "2026-09-06T12:01:00.000Z",
     }, "ready");
@@ -274,7 +275,8 @@ describe("profile session", () => {
 
   it("refuses a historical credential provider bound to a different admission for the same profile", async () => {
     const root = await temp();
-    const machine = machineAdmissions.get(root); assert.ok(machine);
+    const machine = machineAdmissions.get(root);
+    assert.ok(machine);
     let sibling: ReturnType<typeof machine.profiles.admitProfile> | undefined;
     const session = createProfileSession({
       machineRoot: root,
@@ -306,7 +308,8 @@ describe("profile session", () => {
       firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z",
     }));
     assert.ok(result.state === "refused" && result.code === "PROFILE_SETUP_REFUSED");
-    const machine = machineAdmissions.get(root); assert.ok(machine);
+    const machine = machineAdmissions.get(root);
+    assert.ok(machine);
     assert.deepEqual(machine.readProfileRegistry().profiles, []);
     const [operation] = machine.machine.readProfileOperations();
     assert.ok(operation?.kind === "sign-up");
@@ -326,7 +329,8 @@ describe("profile session", () => {
       firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z",
     }));
     assert.ok(draft.state === "onboarding");
-    const machine = machineAdmissions.get(root); assert.ok(machine);
+    const machine = machineAdmissions.get(root);
+    assert.ok(machine);
     assert.equal(machine.readProfileRegistry().profiles.length, 0);
     const ready = await readyProfileOnboarding(session, draft);
     assert.ok(ready.state === "onboarding" && ready.step === "ready");
@@ -351,7 +355,8 @@ describe("profile session", () => {
       firstName: "Alex", lastName: "Rivera", email: "alex@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z",
     })));
     assert.equal(alex.state, "active"); if (alex.state !== "active") return;
-    const machine = machineAdmissions.get(root); assert.ok(machine);
+    const machine = machineAdmissions.get(root);
+    assert.ok(machine);
     const originalEpoch = machine.readProfileRegistry().sessionGeneration, owner = machine.profiles.admitProfile(alex.profileId);
     const database = AuthorityDatabase.open(owner, { path: join(owner.stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "profile-session-test" });
     let originalSource: ReturnType<typeof database.logout.capturePendingLogoutSource>;

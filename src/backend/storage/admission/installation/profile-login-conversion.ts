@@ -54,8 +54,7 @@ function loginSchemas<P extends Publication>(ports: ConversionPorts<P>) {
     manifestDigest: ports.digestSchema, sourceIdentity: ports.digestSchema }) satisfies z.ZodType<LoginPersonBackup>;
   const bound = z.strictObject({ schemaVersion: z.literal(4), ...fields, locatorDigest: ports.digestSchema,
     authorityBackups: z.array(person).min(1).max(10_000), authorityWitnesses: z.array(ports.digestSchema).max(10_000), publication: ports.publicationSchema.optional() });
-  return { original, bound, intent: z.strictObject({
-    backup: z.discriminatedUnion("schemaVersion", [original, bound]), mac: ports.digestSchema }) };
+  return { original, bound, intent: z.strictObject({ backup: z.discriminatedUnion("schemaVersion", [original, bound]), mac: ports.digestSchema }) };
 }
 type LoginSchemas<P extends Publication> = ReturnType<typeof loginSchemas<P>>;
 type Intent<P extends Publication> = z.infer<LoginSchemas<P>["intent"]>;
@@ -74,14 +73,12 @@ function converted<P extends Publication>(ports: ConversionPorts<P>, backup: Bac
   const updated = operations.map(operation => convertOperation(ports.assertConvertibleSetup, document, operation));
   return { document: next, operations: updated, witness: { ...(successor?.witness ?? witness), digest: digest(next), operations: inventory(updated) } };
 }
-
 function convertOperation(assertConvertibleSetup: ConversionPorts<Publication>["assertConvertibleSetup"], document: Registry, operation: Operation) {
   if (operation.kind !== "sign-up") return operation;
   assertConvertibleSetup(document, operation);
   const { emailKey: _key, relay: _relay, ...setup } = operation;
   return ProfileOperationSchema.parse(setup);
 }
-
 function files<P extends Publication>(conversion: LoginConversion<P>, control: string, root: string) {
   const { privateDirectory } = conversion.ports;
   const machine = join(root, "machine");
@@ -92,29 +89,24 @@ function files<P extends Publication>(conversion: LoginConversion<P>, control: s
     publication: join(control, "profile-publication.json") };
 }
 type Files<P extends Publication> = ReturnType<typeof files<P>>;
-
 function readLoginIntent<P extends Publication>(paths: Files<P>, archiveIdentity: string) {
   const { fail, readStrict, readProfileOperations, controlUpgradeFile, operationSchema, witnessSchema } = paths.ports;
   const { moved, path: seal, file: sealFile, key: sealKey } = observeLoginSeal(paths);
   const unpublished = !lstatMaybe(paths.intent);
-  const sign = (backup: Backup<P>) => ({
-    backup, mac: createHmac("sha256", sealKey).update("relay:login-removal:v1\0").update(canonicalJsonStringify(backup)).digest("hex"),
-  });
+  const sign = (backup: Backup<P>) => ({ backup, mac: createHmac("sha256", sealKey).update("relay:login-removal:v1\0").update(canonicalJsonStringify(backup)).digest("hex") });
   const original = () => paths.schemas.original.parse({ schemaVersion: 3, archiveIdentity, document: readStrict(paths.registry, StoppedRegistryV5Schema),
     witness: readStrict(paths.witness, witnessSchema), operations: readProfileOperations(paths.root, operationSchema),
     verifiers: readStrict(paths.verifier, ProfileVerifierDocumentSchema), verifierFile: controlUpgradeFile(paths.verifier), sealFile });
   const staged = unpublished && !!lstatMaybe(paths.stage);
   if (unpublished && moved) fail("profile-login-upgrade-source-changed");
   const intent = unpublished && !staged ? sign(original()) : readLoginJournal(staged ? paths.stage : paths.intent, paths.schemas.intent, paths.ports);
-  if (!same(sign(intent.backup), intent) || !same(sealFile, intent.backup.sealFile)
-    || !same(controlUpgradeFile(seal), sealFile)) fail("profile-login-upgrade-backup-changed");
+  if (!same(sign(intent.backup), intent) || !same(sealFile, intent.backup.sealFile) || !same(controlUpgradeFile(seal), sealFile)) fail("profile-login-upgrade-backup-changed");
   if (intent.backup.archiveIdentity !== archiveIdentity) fail("profile-login-upgrade-archive-changed");
   if (staged) assertStagedBackup(paths, original(), intent.backup);
   return { intent, unpublished, staged, sign, sealKey };
 }
 type LoginIntent<P extends Publication> = ReturnType<typeof readLoginIntent<P>>;
-function readLoginWitnesses<P extends Publication>(paths: Files<P>, { intent: { backup }, unpublished, staged, sealKey }: LoginIntent<P>,
-  publicationValidated: boolean) {
+function readLoginWitnesses<P extends Publication>(paths: Files<P>, { intent: { backup }, unpublished, staged, sealKey }: LoginIntent<P>, publicationValidated: boolean) {
   const initial = unpublished && !staged && (publicationValidated || !lstatMaybe(paths.publication));
   const witnesses = readLoginStoreWitnesses(paths, backup.document, sealKey, initial);
   if (backup.schemaVersion === 4 && !same(loginStoreWitnessDigests(witnesses), backup.authorityWitnesses)) paths.ports.fail("profile-login-upgrade-backup-changed");
@@ -132,12 +124,10 @@ function assertLoginAuthority<P extends Publication>(paths: Files<P>, backup: Ba
     backup.authorityWitnesses)) fail("profile-login-upgrade-backup-changed");
 }
 function assertStagedBackup<P extends Publication>(paths: Files<P>, before: z.infer<Files<P>["schemas"]["original"]>, backup: Backup<P>) {
-  const expected = backup.schemaVersion === 3 ? before : { ...before, schemaVersion: 4,
-    locatorDigest: backup.locatorDigest, authorityBackups: backup.authorityBackups, authorityWitnesses: backup.authorityWitnesses,
-    ...(backup.publication === undefined ? {} : { publication: backup.publication }) };
+  const expected = backup.schemaVersion === 3 ? before : { ...before, schemaVersion: 4, locatorDigest: backup.locatorDigest,
+    authorityBackups: backup.authorityBackups, authorityWitnesses: backup.authorityWitnesses, ...(backup.publication === undefined ? {} : { publication: backup.publication }) };
   if (!same(expected, backup)) paths.ports.fail("profile-login-upgrade-backup-changed");
 }
-
 function publication<P extends Publication>(paths: Files<P>, before: Backup<P>, after: ReturnType<typeof converted<P>>, priorPublication?: P) {
   const { fail, atomicJson, readStrict, readProfileOperations, operationSchema, witnessSchema, controlUpgradeFile, assertLoginPublicationFile } = paths.ports;
   const pending: (() => void)[] = [];
@@ -187,7 +177,6 @@ function priorLoginPublication<P extends Publication>(paths: Files<P>, { intent,
   if (unpublished && !staged && intent.backup.document.profiles.length) return paths.ports.readLoginPublication(paths.publication);
   return undefined;
 }
-
 function inspectLogin<P extends Publication>(conversion: LoginConversion<P>, { control, locator }: ConversionInput, assertStopped: () => void) {
   const { fail, readStrict } = conversion.ports;
   const paths = files(conversion, control, locator.stateRoot);
@@ -213,28 +202,22 @@ function inspectLogin<P extends Publication>(conversion: LoginConversion<P>, { c
   const validated = predecessor ? converted(conversion.ports, before, locator.installationId, priorPublication) : undefined;
   const evidence = { ...source, witnesses: readLoginWitnesses(paths, source, predecessor) };
   const after = validated ?? converted(conversion.ports, before, locator.installationId, priorPublication);
-  return { paths, evidence, before, after, priorPublication, installationId: locator.installationId,
-    pending: publication(paths, before, after, priorPublication).pending };
+  return { paths, evidence, before, after, priorPublication, installationId: locator.installationId, pending: publication(paths, before, after, priorPublication).pending };
 }
-
 export function createLoginConversion<P extends Publication>(ports: ConversionPorts<P>) {
   const conversion = { ports, schemas: loginSchemas(ports) };
   return {
-    publishStoppedLogin: (input: ConversionInput, assertStopped: () => void, backupRequired: () => never) =>
-      publishStoppedLogin(conversion, input, assertStopped, backupRequired),
-    prepareLoginConversion: (input: ConversionInput, assertStopped: () => void, rootIdentity: string) =>
-      prepareLoginConversion(conversion, input, assertStopped, rootIdentity),
+    publishStoppedLogin: (input: ConversionInput, assertStopped: () => void, backupRequired: () => never) => publishStoppedLogin(conversion, input, assertStopped, backupRequired),
+    prepareLoginConversion: (input: ConversionInput, assertStopped: () => void, rootIdentity: string) => prepareLoginConversion(conversion, input, assertStopped, rootIdentity),
   };
 }
-function publishStoppedLogin<P extends Publication>(conversion: LoginConversion<P>, input: ConversionInput, assertStopped: () => void,
-  backupRequired: () => never): void {
+function publishStoppedLogin<P extends Publication>(conversion: LoginConversion<P>, input: ConversionInput, assertStopped: () => void, backupRequired: () => never): void {
   const source = inspectLogin(conversion, input, assertStopped);
   if (source === undefined) return;
   if (source.before.document.profiles.length || source.before.schemaVersion !== 3) backupRequired();
   assertCompletedFlatBackup(source.paths, input.workspace, source.before, { ...conversion.ports, backupRequired });
   publishLogin(source, source.evidence.intent, assertStopped);
 }
-
 function prepareLoginConversion<P extends Publication>(conversion: LoginConversion<P>, input: ConversionInput,
   assertStopped: () => void, rootIdentity: string): Pick<StoppedLoginPlan, "profileIds" | "backups" | "assertCurrent" | "publish"> | undefined {
   const { fail } = conversion.ports;
@@ -265,7 +248,10 @@ function prepareLoginConversion<P extends Publication>(conversion: LoginConversi
       const authorityWitnesses = bindLoginStoreWitnesses(observed.evidence.witnesses, verified, observed.evidence.sealKey, current);
       const bound = observed.paths.schemas.bound.parse({ ...before, schemaVersion: 4, locatorDigest, authorityBackups: backups, authorityWitnesses,
         ...(priorPublication === undefined ? {} : { publication: priorPublication }) });
-      publishLogin(observed, observed.evidence.sign(bound), () => { held(); verified.forEach(row => row.assertSource()); });
+      publishLogin(observed, observed.evidence.sign(bound), () => {
+        held();
+        verified.forEach(row => row.assertSource());
+      });
     },
   };
 }
@@ -296,7 +282,10 @@ function publishLogin<P extends Publication>({ paths, evidence, pending, after, 
     publish();
   }
   assertStopped();
-  finishStoppedLogin(paths, intent, after, () => { assertStopped(); assertJournal(); });
+  finishStoppedLogin(paths, intent, after, () => {
+    assertStopped();
+    assertJournal();
+  });
 }
 function finishStoppedLogin<P extends Publication>(paths: Files<P>, intent: Intent<P>, after: ReturnType<typeof converted<P>>, assertStopped: () => void): void {
   const { fail, profileRegistryWitness } = paths.ports;
