@@ -49,7 +49,6 @@ it("preserves served sheets, canonical fields, exclusions and exact review autho
   assert.deepEqual(rejectionReviewEligibility(served, undefined), rejectionReviewEligibility(wire, undefined));
   assert.equal(model.busy, false);
 });
-
 it("suppresses superseded reads and refuses commands using a displaced session object", async () => {
   let release!: (response: Response) => void;
   const posts: string[] = [];
@@ -65,7 +64,6 @@ it("suppresses superseded reads and refuses commands using a displaced session o
   await act(async () => model.issue(FIXTURE_INTAKE_MAPPING, { type: "validate-intake" }, "old"));
   assert.deepEqual(posts, []);
 });
-
 it("retains stale data during refresh, blocks writes and exposes failed refresh distinctly", async () => {
   let reads = 0, reject!: (cause: unknown) => void;
   const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async () => {
@@ -84,7 +82,6 @@ it("retains stale data during refresh, blocks writes and exposes failed refresh 
   if (model.resource.state !== "failed") throw new Error("refresh did not fail");
   assert.equal(model.resource.retained, before); assert.equal(model.busy, true);
 });
-
 it("blocks dispatch after a conflict until a current session read succeeds", async () => {
   const before = FIXTURE_INTAKE_VALIDATED;
   const latest = { ...before, expectedVersion: before.expectedVersion + 2 };
@@ -130,7 +127,6 @@ it("blocks dispatch after a conflict until a current session read succeeds", asy
   assert.equal(posts.length, 2);
   assert.equal(posts[1].target.expectedVersion, latest.expectedVersion);
 });
-
 it("retains the superseded save's version floor after reload and reopen", async () => {
   const before = FIXTURE_INTAKE_MAPPING;
   const latest = { ...before, expectedVersion: before.expectedVersion + 2 };
@@ -239,7 +235,7 @@ it("holds a recovered comparison conflict across a displaced reload and stale re
   assert.deepEqual(applied, []);
 });
 
-async function reopenDuringCheck(checkOnNewDay = false) {
+async function reopenDuringCheck(checkOnNewDay = false, holdDayRead = false) {
   const before = FIXTURE_INTAKE_MAPPING;
   const binding = before.bindings[0];
   assert.ok(binding);
@@ -252,7 +248,7 @@ async function reopenDuringCheck(checkOnNewDay = false) {
   const reopened = IntakeSessionWireSchema.parse({ ...checked, expectedVersion: checked.expectedVersion + 1, updatedAt: reopenedAt,
     corrections: [{ ...correction, correctedValue: "10998801", correctedAt: reopenedAt }] });
   const check = Promise.withResolvers<Response>();
-  const reopen = Promise.withResolvers<Response>();
+  const reopen = Promise.withResolvers<IntakeSessionWire>();
   const reads: string[] = [];
   const posts: ReturnType<typeof IntakeCommandRequestSchema.parse>[] = [];
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
@@ -271,7 +267,7 @@ async function reopenDuringCheck(checkOnNewDay = false) {
         result: { state: "applied", commandId: request.commandId, affectedTargets: [{ family: "intake", intakeSessionId: before.intakeSessionId }] } });
     }
     if (reads.length === checkRead) return check.promise;
-    if (reads.length === checkRead + 1) return reopen.promise;
+    if (reads.length === checkRead + 1 || (holdDayRead && reads.length === checkRead + 2)) return json(await reopen.promise);
     return json(before);
   } });
   await mount(client, before.intakeSessionId);
@@ -290,7 +286,7 @@ async function reopenDuringCheck(checkOnNewDay = false) {
   assert.deepEqual(reads, expectedReads);
   return { client, command, checked, reopened, reads, posts, expectedReads,
     settleCheck: () => act(async () => check.resolve(json(checked))),
-    settleReopen: (wire = reopened) => act(async () => reopen.resolve(json(wire))),
+    settleReopen: (wire = reopened) => act(async () => reopen.resolve(wire)),
     failReopen: (cause: Error) => act(async () => reopen.reject(cause)) };
 }
 async function settleFirstReopen(checkOnNewDay: boolean, checkFirst: boolean, scenario: "control" | "regression") {
@@ -347,15 +343,19 @@ it.each([["failed", true], ["failed", false], ["wrong session", true], ["wrong s
   assertReopenRequests(race, race.expectedReads);
 });
 
-it("keeps editing held when the day scope changes during the reopen and Check", async () => {
-  const { client, command, checked, posts, settleCheck, settleReopen } = await reopenDuringCheck();
+it.each([false, true])("keeps editing held when the day scope changes during the reopen and Check (pending read: %s)", async holdDayRead => {
+  const { client, command, checked, reopened, reads, expectedReads, posts, settleCheck, settleReopen } = await reopenDuringCheck(false, holdDayRead);
   await mount(client, checked.intakeSessionId, 1);
-  await settleReopen();
+  if (!holdDayRead) await settleReopen();
   await settleCheck();
   assert.equal(model.recovery?.waiting, false);
   assert.equal(session().expectedVersion, checked.expectedVersion - 1);
   assert.equal(model.busy, true);
   await issue(command);
+  if (holdDayRead) await settleReopen();
+  assert.deepEqual(session(), holdDayRead ? reopened : FIXTURE_INTAKE_MAPPING);
+  assert.equal(model.busy, true);
+  assert.deepEqual(reads, [...expectedReads, expectedReads.at(-1)]);
   assert.deepEqual({ postCount: posts.length, applied }, { postCount: 1, applied: [] });
 });
 

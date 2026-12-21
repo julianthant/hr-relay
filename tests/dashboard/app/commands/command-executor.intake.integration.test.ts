@@ -9,7 +9,8 @@ import type { IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import { CommandResultSchema, IntakeCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { CommandIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createIntakeAuthority } from "../../../support/fixtures/dashboard/fixture-intake-authority.js";
-import { capturedExecutor, FIXTURE_ZONE, mount, unmountRoot } from "../../../support/helpers/dashboard/intake-command-harness.js";
+import { FIXTURE_INTAKE_MAPPING } from "../../../support/fixtures/dashboard/fixture-intake.js";
+import { applied, capturedExecutor, clientFor, FIXTURE_ZONE, mount, unmountRoot, validated } from "../../../support/helpers/dashboard/intake-command-harness.js";
 import { id } from "./command-executor.harness.js";
 
 type Authority = Awaited<ReturnType<typeof createIntakeAuthority>>;
@@ -158,6 +159,75 @@ it("keeps an applied correction through inconclusive Checks and a contradictory 
   } finally {
     await authority.close();
   }
+});
+
+async function lostValidationCheck(credible: boolean) {
+  const before = FIXTURE_INTAKE_MAPPING;
+  const latest = validated(before);
+  const sent: IntakeRequest[] = [];
+  const reads: string[] = [];
+  const adopted: IntakeSessionWire[] = [];
+  let check = 0;
+  const client = clientFor(url => {
+    reads.push(new URL(url).pathname);
+    const [request] = sent;
+    if (!url.includes("/commands/")) {
+      if (check === 1) throw new Error("synthetic session read failure");
+      return latest;
+    }
+    check++;
+    if (check === 2) return { state: "recorded", request, appliedVersion: null, result: {
+      state: "rejected", commandId: request.commandId, code: "invalid-state", message: "Synthetic refusal",
+    } };
+    return { state: "recorded", request, appliedVersion: credible ? latest.expectedVersion : before.expectedVersion, result: applied(request) };
+  }, request => { sent.push(request); throw new Error("synthetic lost POST reply"); });
+  let model!: ReturnType<typeof useIntakeCommands>;
+  await mount(client, value => { model = value; }, session => { adopted.push(session); });
+  await act(async () => model.issue(before, { type: "validate-intake" }, "validate"));
+  const executor = capturedExecutor();
+  assert.ok(executor);
+  const retained = () => executor.retainedAttempts()[0];
+  const retry = () => act(async () => { assert.ok(model.recovery); model.recovery.retry(); });
+  const sessionPath = `/api/v1/intake/${before.intakeSessionId}`;
+  const receiptPath = `${sessionPath}/commands/${sent[0].commandId}`;
+  assert.equal(retained().outcome?.kind, "uncertain");
+  assert.equal(retained().outcome?.reply, undefined);
+  await retry();
+  assert.equal(retained().outcome?.kind, "uncertain");
+  assert.equal(model.busy, true);
+  const firstReply = retained().outcome?.reply;
+  await retry();
+  assert.deepEqual(reads, [receiptPath, sessionPath, receiptPath]);
+  assert.deepEqual(adopted, []);
+  assert.equal(sent.length, 1);
+  return { executor, retained, retry, current: () => model, sent, reads, adopted, receiptPath, sessionPath, latest, firstReply };
+}
+
+it("keeps Check locked when a lost POST is followed by an applied receipt, a failed read, and a refusal", async () => {
+  const h = await lostValidationCheck(true);
+  assert.equal(h.retained().outcome?.kind, "uncertain");
+  assert.equal(h.current().busy, true);
+  assert.deepEqual(h.firstReply, applied(h.sent[0]));
+  assert.deepEqual(h.retained().outcome?.reply, h.firstReply);
+  const blocked = await h.executor.execute({ ...h.sent[0], commandId: id(100) }, {
+    scope: h.retained().scope, readback: async () => ({ state: "matched", evidence: h.latest }),
+  });
+  assert.equal(blocked.kind === "refused" && blocked.reason, "locked");
+  await h.retry();
+  assert.equal(h.retained().outcome?.kind, "confirmed");
+  assert.deepEqual(h.reads, [h.receiptPath, h.sessionPath, h.receiptPath, h.receiptPath, h.sessionPath]);
+  assert.deepEqual(h.adopted, [h.latest]);
+  assert.equal(h.current().busy, false);
+  assert.equal(h.current().recovery, null);
+  assert.equal(h.sent.length, 1);
+});
+
+it("accepts a definitive refusal after a failed read with an incompatible applied receipt", async () => {
+  const h = await lostValidationCheck(false);
+  assert.equal(h.firstReply, undefined);
+  assert.equal(h.retained().outcome?.kind, "refused");
+  assert.equal(h.current().busy, false);
+  assert.equal(h.current().recovery, null);
 });
 
 it("rejects substituted enqueue targets before readback and accepts the original targets in any order", async () => {

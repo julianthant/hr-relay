@@ -279,7 +279,7 @@ it("releases Check after reopening during a receipt read started on a new day re
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.button("Re-validate").disabled, true);
   assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent|Nothing was saved/u);
-  assert.equal(h.readUrls.filter(url => url.endsWith(`/commands/${commandId}`)).length, 1);
+  assert.deepEqual([h.readUrls.filter(url => url.endsWith(`/commands/${commandId}`)).length, h.readUrls.length], [1, 5]);
   assert.equal(h.calls.length, 1);
 });
 

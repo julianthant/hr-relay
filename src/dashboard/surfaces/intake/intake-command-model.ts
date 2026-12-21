@@ -19,7 +19,7 @@ type IntakeCommandInput = z.input<typeof IntakeCommandRequestSchema>;
 export type IntakeCommand = IntakeCommandInput extends infer Request ? Request extends IntakeCommandInput ? Pick<Request, "type"> & (Request extends { payload: infer Payload } ? { readonly payload: Payload } : object) : never : never;
 interface IntakeAttemptEvidence { readonly before: IntakeSessionWire; readonly pendingKey: string; readonly zone: string; checkScope?: DashboardCommandBinding["scope"] }
 const intakeEvidence = new WeakMap<CommandExecutor, Map<string, IntakeAttemptEvidence>>();
-export const intakeCheckScope = (executor: CommandExecutor | undefined, id: string | undefined) =>
+const intakeCheckScope = (executor: CommandExecutor | undefined, id: string | undefined) =>
   executor === undefined || id === undefined ? undefined : intakeEvidence.get(executor)?.get(id)?.checkScope;
 export const intakeFailureMessage = () => formatErrorCatalogFailure(createErrorCatalogFailure("TASK_UNHANDLED_FAILURE", {})).text;
 
@@ -142,12 +142,12 @@ function retainedIntake({ client, executor, sessionId }: CommandView) {
 function settleObservedIntake(ctx: CommandContext, attempt: RetainedCommandAttempt | undefined, refresh: () => void): void {
   if (attempt?.outcome === undefined) return refresh();
   const { outcome, scope } = attempt;
-  const checkScope = outcome.kind === "confirmed" ? ctx.view.openedCheckScope : undefined;
+  const checkScope = ctx.view.openedCheckScope;
   if (sameScope(ctx.view.scope, checkScope ?? scope)) return publishOutcome(ctx, undefined, outcome);
   if (sameAuthority(ctx.view.scope, scope) && outcome.kind !== "confirmed") {
     ctx.setProblem(intakeCommandProblem(outcome));
   }
-  refresh();
+  if (checkScope === undefined) refresh();
 }
 
 export function useIntakeCommands(client: DashboardClient, sessionId: string, adopt: AdoptSession, refresh: () => void) {

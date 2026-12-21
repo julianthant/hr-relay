@@ -14,7 +14,7 @@ function assertReadLocked(findButton: (text: string) => HTMLButtonElement | unde
   assert.equal(findButton("Save and recheck")?.disabled ?? true, true);
 }
 
-it("keeps confirmed validation and a new draft when the reopened workspace read fails after settlement", async () => {
+it.each([false, true])("keeps confirmed validation and a new draft when the reopened workspace read fails after settlement (new day: %s)", async newDay => {
   const before = FIXTURE_INTAKE_VALIDATED;
   assert.ok(before.validation.state === "validated");
   const validatedAt = "2026-08-03T17:10:00.000Z";
@@ -77,7 +77,8 @@ it("keeps confirmed validation and a new draft when the reopened workspace read 
   assert.ok(loading() === null);
   assert.ok(!h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
 
-  await flush(() => h.button("Retry reading the session").click());
+  if (newDay) await h.render(true, 1);
+  else await flush(() => h.button("Retry reading the session").click());
   assertReadLocked(findButton);
   const recovering = draftState();
   await flush(() => retry.resolve(Response.json(latest)));
@@ -90,6 +91,31 @@ it("keeps confirmed validation and a new draft when the reopened workspace read 
   assert.deepEqual({ inFlight, refused, recovering, recovered: draftState() }, {
     inFlight: expected, refused: expected, recovering: expected, recovered: expected,
   });
+});
+
+it("keeps the retained session and tab focus while retrying a failed reopen read", async () => {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  const retry = Promise.withResolvers<Response>();
+  const h = await mountIntakeWorkspace(before, {
+    read: async count => {
+      if (count === 2) throw new Error("Synthetic reopen read failure");
+      return count === 3 ? retry.promise : Response.json(before);
+    },
+  });
+  await h.render(false);
+  await h.render();
+  const tab = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+  assert.ok(tab);
+  tab.focus();
+  await flush(() => h.button("Retry reading the session").click());
+  assert.equal(document.activeElement, tab);
+  assert.equal(h.button("Fix cell").disabled, true);
+  assert.equal(h.button("Re-validate").disabled, true);
+  await flush(() => retry.resolve(Response.json(before)));
+  assert.equal(document.activeElement, tab);
+  assert.equal(h.button("Re-validate").disabled, false);
+  assert.equal(h.readUrls.length, 3);
+  assert.equal(h.calls.length, 0);
 });
 
 async function openComparison(host: HTMLElement): Promise<HTMLInputElement> {
@@ -150,6 +176,7 @@ it("keeps editing and preparation locked below a recovered conflict version afte
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
   assert.ok(h.host.querySelector('[role="tablist"]'));
   assert.equal(h.button("Re-validate").disabled, true);
+  assert.equal(h.button("Fix cell").disabled, true);
   assert.ok(!h.host.textContent?.includes("Check what happened"));
 
   served = current;
