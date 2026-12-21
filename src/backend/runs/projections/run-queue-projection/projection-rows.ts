@@ -150,9 +150,9 @@ function displayNameOf(run: RunRecord): QueueSurfaceWire["displayName"] {
       : { state: "present", value: run.displayName };
 }
 
-function pauseControlOf(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, resumeAwaitsRetries: boolean): NonNullable<QueueSurfaceWire["pauseControl"]> {
+function pauseControlOf(run: RunRecord, descriptor: AnyWorkflowDescriptor | undefined, resumeAwaitsRetries: boolean, queuedParkedWriteRecheck: boolean): NonNullable<QueueSurfaceWire["pauseControl"]> {
   const pending = pendingInterruptOf(run);
-  const pauseUnavailable = interruptTransition(run, { kind: "pause" }).state === "refused";
+  const pauseUnavailable = queuedParkedWriteRecheck || interruptTransition(run, { kind: "pause" }).state === "refused";
   const command = pending === "none" ? "pause" as const : resumeAwaitsRetries ? undefined : "resume" as const;
   return { expectedVersion: run.version,
     state: pauseUnavailable ? "unavailable" : pending === "pause-requested" ? "pause-pending" : pending === "paused" ? "paused" : "running",
@@ -181,11 +181,12 @@ function prepareRow(input: QueueRowInput) {
   const displayName = displayNameOf(run);
   const pendingInterrupt = pendingInterruptOf(run);
   const resumeAwaitsRetries = (pendingInterrupt === "paused" || pendingInterrupt === "pause-requested") && deps.authority.resumeAwaitsRetriedMembers?.(queued.runId) === true;
-  const pauseControl = pauseControlOf(run, descriptor, resumeAwaitsRetries);
+  const queuedParkedWriteRecheck = run.lifecycle.state === "queued" && deps.authority.pendingParkedWriteRecheck?.(queued.runId) === true;
+  const pauseControl = pauseControlOf(run, descriptor, resumeAwaitsRetries, queuedParkedWriteRecheck);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
   return { state, delegationWait, operatorWait, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
-    operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
+    operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, queuedParkedWriteRecheck, resumeAwaitsRetries, claim, interrupt,
     notStarting: notStarting(input, status) };
 }
 
@@ -280,7 +281,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   };
 }
 
-function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds }: PreparedRow) {
+function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, queuedParkedWriteRecheck, claim, status, memberChildIds }: PreparedRow) {
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
     : descriptor.actions, {
@@ -292,7 +293,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
     parkedWrite: run.lifecycle.state === "parked-write",
-    queuedParkedWriteRecheck: run.lifecycle.state === "queued" && deps.authority.pendingParkedWriteRecheck?.(run.envelope.runId) === true,
+    queuedParkedWriteRecheck,
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
     isMember: run.envelope.shape === "operation-member",
     named: run.displayName !== undefined,

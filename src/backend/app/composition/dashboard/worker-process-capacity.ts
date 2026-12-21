@@ -15,7 +15,7 @@ import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-a
 import { coldPreflightRecheckPort, type RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { WorkerPoolCompositionInput } from "./worker-process.js";
 
-export type ColdCapacityLifecycle = SignInHoldCancellationInput["lifecycle"] & ReturnType<typeof coldPreflightRecheckPort>;
+type ColdCapacityLifecycle = SignInHoldCancellationInput["lifecycle"] & ReturnType<typeof coldPreflightRecheckPort>;
 
 export function coldCapacityLifecycle(service: RunRecordService): ColdCapacityLifecycle {
   return Object.freeze({ transition: service.transition.bind(service), ...coldPreflightRecheckPort(service) });

@@ -61,16 +61,22 @@ function continuationFenceMatches(
     && command.fence.expectedVersion === intent.recheck.expectedRunVersion;
 }
 
-function continuationRequest(repositories: AuthorityRepositories, intent: RequestedIntent) {
-  const commandId = lifecycleCommandId("write-recheck", intent.recheck.commandId);
+function appliedLifecycleCommand(repositories: AuthorityRepositories, commandId: string) {
   const command = repositories.lifecycleJournal.getCommand(commandId);
   const audit = repositories.lifecycleJournal.findAuditByCommand(commandId);
-  if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "transition"
-    || !continuationFenceMatches(command, commandId, intent)
+  if (command === undefined || !("kind" in command) || command.kind !== "run-lifecycle" || command.commandId !== commandId
     || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.result.kind !== "run") return undefined;
   if (String(audit.auditId) !== commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return undefined;
-  const parsed = CanonicalWriteResolutionTransitionRequestSchema.safeParse(command.request);
-  return parsed.success && parsed.data.commandId === commandId ? { request: parsed.data, applied: audit.result } : undefined;
+  return { command, applied: audit.result, completedAt: audit.completedAt };
+}
+
+function continuationRequest(repositories: AuthorityRepositories, intent: RequestedIntent) {
+  const commandId = lifecycleCommandId("write-recheck", intent.recheck.commandId);
+  const entry = appliedLifecycleCommand(repositories, commandId);
+  if (entry === undefined || entry.command.operation !== "transition"
+    || !continuationFenceMatches(entry.command, commandId, intent)) return undefined;
+  const parsed = CanonicalWriteResolutionTransitionRequestSchema.safeParse(entry.command.request);
+  return parsed.success && parsed.data.commandId === commandId ? { request: parsed.data, applied: entry.applied } : undefined;
 }
 
 function continuationBindsIntent(request: NonNullable<ReturnType<typeof continuationRequest>>["request"], intent: RequestedIntent): boolean {
@@ -101,26 +107,77 @@ function parksIntent(event: TimelineEvent, run: RunRecord, intent: RequestedInte
     && intent.bindingProof.afterPrepareSpanPath === `${traceId}/${payload.nodeId}/prepare`;
 }
 
-function originalPark(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent,
-  attempt: ReturnType<typeof authenticateParkedWriteRecheck>["attempt"]): TimelineEvent["occurredAt"] | undefined {
-  const readBack = attempt.outcome.state === "parked" && isFailedReadBack(attempt.outcome.authorityReason.code);
+function parkedLifecycle(intent: RequestedIntent, parkedAt: TimelineEvent["occurredAt"]): ParkedLifecycle {
+  return { state: "parked-write", writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
+    parkedAt, code: intent.parkedCode, message: intent.message };
+}
+
+function authenticatedWorkerPark(repositories: AuthorityRepositories, run: RunRecord,
+  { event, lifecycle }: Readonly<{ event: TimelineEvent; lifecycle: ParkedLifecycle }>, version: number): boolean {
+  const { runId } = run.envelope;
+  for (const operation of ["sequencer-transition", "executor-transition"]) {
+    const commandId = lifecycleCommandId(operation, { runId, generation: run.claimGeneration, version: version - 1 });
+    if (event.eventId !== lifecycleCommandId("timeline-lifecycle", commandId)) continue;
+    const entry = appliedLifecycleCommand(repositories, commandId);
+    if (entry === undefined || entry.command.operation !== "worker-transition" || entry.command.fence.kind !== "claim"
+      || entry.applied.runId !== runId || entry.applied.appliedVersion !== version || entry.applied.terminal !== undefined
+      || Date.parse(event.recordedAt) > Date.parse(entry.completedAt)) return false;
+    const { workerId, claimGeneration } = entry.command.fence;
+    const request = { commandId, runId, claim: { workerId, claimGeneration }, lifecycle,
+      ...(operation === "sequencer-transition" ? { expectedVersion: version - 1 } : {}) };
+    return claimGeneration === run.claimGeneration && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify(request);
+  }
+  return false;
+}
+
+function authenticatedPriorRestore(repositories: AuthorityRepositories, runId: string, lifecycle: ParkedLifecycle, version: number): boolean {
+  const expectedVersion = version - 1;
+  const commandId = lifecycleCommandId("held-write-recheck", { runId, version: expectedVersion });
+  const entry = appliedLifecycleCommand(repositories, commandId);
+  return entry !== undefined && entry.command.operation === "transition" && entry.command.fence.kind === "version"
+    && entry.command.fence.expectedVersion === expectedVersion && entry.applied.runId === runId
+    && entry.applied.appliedVersion === version && entry.applied.terminal === undefined
+    && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify({ commandId, runId, expectedVersion, lifecycle });
+}
+
+function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, event: TimelineEvent): boolean {
+  const lifecycle = parkedLifecycle(intent, event.occurredAt);
+  for (let version = intent.recheck.expectedRunVersion; version > 1; version -= 2) {
+    if (authenticatedWorkerPark(repositories, run, { event, lifecycle }, version)) return true;
+    if (!authenticatedPriorRestore(repositories, run.envelope.runId, lifecycle, version)) return false;
+  }
+  return false;
+}
+
+function nativeParkHistory(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, attemptedAt: number) {
   const requestedAt = Date.parse(intent.recheck.requestedAt);
-  const attemptedAt = Date.parse(attempt.recordedAt);
-  let parkedAt: TimelineEvent["occurredAt"] | undefined;
+  let latest: TimelineEvent | undefined;
+  let repeated = false;
   for (let after = 0; ;) {
     const page = repositories.timelineEvents.page({ runId: run.envelope.runId, after, limit: TIMELINE_PAGE });
     for (const event of page) {
       const { payload } = event;
       if (payload.kind !== "write-parked" || payload.writeIntentId !== intent.writeIntentId || payload.generation !== intent.generation) continue;
       const occurredAt = Date.parse(event.occurredAt);
-      if (!parksIntent(event, run, intent) || (parkedAt !== undefined && !readBack)
+      if (!parksIntent(event, run, intent)
         || occurredAt < attemptedAt || occurredAt > requestedAt || Date.parse(event.recordedAt) > requestedAt) return undefined;
-      parkedAt = event.occurredAt;
+      repeated ||= latest !== undefined;
+      latest = event;
     }
     const last = page.at(-1);
-    if (last === undefined || page.length < TIMELINE_PAGE) return parkedAt;
+    if (last === undefined || page.length < TIMELINE_PAGE) break;
     after = last.cursor;
   }
+  return latest === undefined ? undefined : { latest, repeated };
+}
+
+function originalPark(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent,
+  attempt: ReturnType<typeof authenticateParkedWriteRecheck>["attempt"]): TimelineEvent["occurredAt"] | undefined {
+  const history = nativeParkHistory(repositories, run, intent, Date.parse(attempt.recordedAt));
+  if (history === undefined) return undefined;
+  const readBack = attempt.outcome.state === "parked" && isFailedReadBack(attempt.outcome.authorityReason.code);
+  if (history.repeated && !readBack && !authenticatedLatestPark(repositories, run, intent, history.latest)) return undefined;
+  return history.latest.occurredAt;
 }
 
 function authenticatedRequest(repositories: AuthorityRepositories, intent: RequestedIntent) {
@@ -149,8 +206,7 @@ export function hasHeldWriteRecheckEvidence(repositories: AuthorityRepositories,
 function restoreProvedRecheck({ journal, repositories, now }: HeldRecheckRestore, run: RunRecord, held: NonNullable<ReturnType<typeof heldRecheck>>): boolean {
   const { intent, parkedAt } = held;
   const { runId } = run.envelope;
-  const lifecycle: ParkedLifecycle = { state: "parked-write", writeIntentId: intent.writeIntentId,
-    intentGeneration: intent.generation, parkedAt, code: intent.parkedCode, message: intent.message };
+  const lifecycle = parkedLifecycle(intent, parkedAt);
   const request = { commandId: lifecycleCommandId("held-write-recheck", { runId, version: run.version }),
     runId, expectedVersion: run.version, lifecycle };
   const entry = journal.inspectJournal(repositories, "transition", request, { kind: "version", expectedVersion: run.version });

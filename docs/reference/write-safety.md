@@ -431,8 +431,11 @@ Both require the same proved held-check evidence: a plain queued lifecycle with 
 request; exactly one parked intent for the run whose recheck binds that run, attempt, workflow, item
 and start node; no attempting intent for the item; the audited `write-recheck` continuation at the
 queued revision; the authenticated operator command, audit and immutable attempt; and the original
-native `write-parked` timeline event for that generation, whose time falls between the attempt and
-the request. Failed read-back may repeat that park event; any other check may not.
+native `write-parked` timeline evidence for that generation, with times between the attempt and
+the request. Failed read-back retains its existing repeated-park proof. For other repeated parks,
+the latest event must match the applied worker transition, claim generation, and exact held
+lifecycle. Earlier cold restorations can retain that park through their authenticated lifecycle
+journal entries.
 
 | Site | Snapshot | Restores when | Leaves the check queued |
 | --- | --- | --- | --- |
@@ -450,11 +453,12 @@ the waiting run's Logs. [Capacity for a submitted start](execution-and-sessions.
 owns that retry. When every exited slot is a sign-in hold, Preflight is skipped and the startup
 catch restores the current runnable set.
 
-While the parked intent carries a queued request, the lifecycle service refuses Run next and
-run name changes before either can advance the audited revision. Queue actions omit both controls.
+While the parked intent carries a queued request, the lifecycle service refuses Run next,
+run name changes, Pause and Resume before they can advance the audited revision. Queue actions
+omit those controls.
 A direct queued-to-`parked-write` transition is illegal. Restoration journals `held-write-recheck`
-and `parkRecheck` in one transaction. The original intent generation, attempt, code, message, park
-time and timeline evidence remain available for review. Restoration issues no claim, retry, write,
+and `parkRecheck` in one transaction. The original intent generation and attempt, latest held code,
+message and park time, and earlier timeline evidence remain available for review. Restoration issues no claim, retry, write,
 fence, write attempt or receipt. It does not rewrite the original command audit, continuation
 journal, write-parked timeline events or attempt rows. Replaying the original resolution command is
 `already-applied` and starts no worker. A later independent operator command is required to check

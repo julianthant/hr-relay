@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { RunRecordService, coldPreflightRecheckPort, lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
@@ -17,13 +17,35 @@ import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/ba
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
 
-async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" | "fail-read-back" = "recheck-write") {
+async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" | "fail-read-back" = "recheck-write", repark = false) {
   const readBack = type === "fail-read-back";
   const descriptor = readBack ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
   const { database, clock, kernel } = harness;
   if (readBack) harness.world.verifyResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
   await harness.park(!readBack);
+  if (repark) {
+    const firstPark = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    const original = parkedIntent(database);
+    assert.ok(firstPark?.lifecycle.state === "parked-write" && original.status === "parked");
+    const attempts = database.authority.writeAttempts.listByIntent(original.writeIntentId);
+    const first = resolutionCommand("recheck-write", { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: firstPark.version,
+      writeIntentId: original.writeIntentId, intentGeneration: original.generation }, {});
+    assert.equal(kernel.execute(first).state, "applied");
+    const audit = database.authority.commandAudits.findByCommand(first.commandId);
+    assert.ok(audit);
+    clock.advanceWall(1_000);
+    harness.world.events.length = 0;
+    harness.world.probeResults.push({ state: "unknown", reason: "Still UNKNOWN", observedAt: clock.now().toISOString() });
+    assert.equal((await harness.resume()).outcomes[0]?.state, "parked-write");
+    assert.deepEqual(harness.world.events, ["probe"]);
+    assert.deepEqual(database.authority.writeAttempts.listByIntent(original.writeIntentId), attempts);
+    assert.deepEqual(database.authority.commandAudits.findByCommand(first.commandId), audit);
+    const latest = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(latest?.lifecycle.state === "parked-write");
+    assert.notDeepEqual(latest.lifecycle, firstPark.lifecycle);
+    assert.equal(latest.lifecycle.parkedAt, clock.now().toISOString());
+  }
   const parked = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   const intent = parkedIntent(database);
   assert.ok(parked?.lifecycle.state === "parked-write" && intent.status === "parked");
@@ -238,6 +260,7 @@ it("refuses Run next and Rename on a queued parked-write continuation and keeps 
   const heldRow = projection.queueSurface(queued.envelope.runId);
   const siblingRow = projection.queueSurface(sibling.envelope.runId);
   assert.ok(heldRow && siblingRow);
+  assert.equal(siblingRow.pauseControl?.command, "pause");
   const editKeys = (keys: readonly { key: string }[]) => keys.map(action => action.key).filter(key => key === "bump" || key === "rename");
   assert.deepEqual(editKeys(heldRow.actions), []);
   assert.deepEqual(editKeys(siblingRow.actions), ["bump", "rename"]);
@@ -253,4 +276,85 @@ it("refuses Run next and Rename on a queued parked-write continuation and keeps 
   assert.equal(runs.get(sibling.envelope.runId)?.displayName, "Synthetic preview");
   assert.equal(runs.get(sibling.envelope.runId)?.version, bumped.version + 1);
   assert.deepEqual(runs.get(queued.envelope.runId), queued);
+});
+
+it("restores the most recent UNKNOWN park after a second audited read-only check is held cold", async () => {
+  const { harness: { database, kernel, clock, world }, command, intent, parked, queued, service } = await queueHeldRecheck("recheck-write", true);
+  const { runs, writeAttempts, commandAudits, lifecycleJournal, timelineEvents } = database.authority;
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId);
+  const timeline = timelineEvents.page({ runId: queued.envelope.runId });
+  assert.equal(timeline.filter(event => event.payload.kind === "write-parked").length, 2);
+  const audit = commandAudits.findByCommand(command.commandId);
+  const continuation = lifecycleJournal.findAuditByCommand(lifecycleCommandId("write-recheck", command.commandId));
+  assert.ok(audit && continuation);
+  const events = [...world.events];
+  clock.advanceWall(1_000);
+
+  coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], queued.envelope.workflow);
+
+  const restored = runs.get(queued.envelope.runId);
+  assert.ok(restored?.lifecycle.state === "parked-write");
+  assert.deepEqual(restored.lifecycle, parked.lifecycle);
+  assert.equal(restored.version, queued.version + 1);
+  assert.equal(restored.claimGeneration, queued.claimGeneration);
+  assert.deepEqual(restored.envelope, queued.envelope);
+  const retained = parkedIntent(database);
+  assert.ok(retained.status === "parked" && intent.status === "parked");
+  assert.deepEqual(retained, { ...intent, version: intent.version + 2, updatedAt: clock.now().toISOString() });
+  assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  assert.deepEqual(commandAudits.findByCommand(command.commandId), audit);
+  assert.deepEqual(lifecycleJournal.findAuditByCommand(lifecycleCommandId("write-recheck", command.commandId)), continuation);
+  assert.deepEqual(timelineEvents.page({ runId: queued.envelope.runId }), timeline);
+  assert.equal(kernel.execute(command).state, "already-applied");
+  const again = resolutionCommand("recheck-write", { runId: restored.envelope.runId, expectedVersion: restored.version,
+    writeIntentId: retained.writeIntentId, intentGeneration: retained.generation }, {});
+  assert.equal(kernel.execute(again).state, "applied");
+  const queuedAgain = runs.get(restored.envelope.runId);
+  assert.ok(queuedAgain?.lifecycle.state === "queued");
+  coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queuedAgain], queuedAgain.envelope.workflow);
+  assert.deepEqual(runs.get(restored.envelope.runId)?.lifecycle, parked.lifecycle);
+  assert.deepEqual(writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  assert.deepEqual(timelineEvents.page({ runId: queued.envelope.runId }), timeline);
+  assert.deepEqual(world.events, events);
+});
+
+it("refuses to restore a repeated park with an unauthenticated latest native event", async () => {
+  const { harness: { database }, queued, service } = await queueHeldRecheck("recheck-write", true);
+  const { timelineEvents, runs } = database.authority;
+  const latest = timelineEvents.page({ runId: queued.envelope.runId }).filter(event => event.payload.kind === "write-parked").at(-1);
+  assert.ok(latest);
+  const { cursor: _cursor, ...event } = latest;
+  timelineEvents.append({ ...event, eventId: randomUUID() });
+  const timeline = timelineEvents.page({ runId: queued.envelope.runId });
+  const requested = parkedIntent(database);
+  coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], queued.envelope.workflow);
+  assert.deepEqual(runs.get(queued.envelope.runId), queued);
+  assert.deepEqual(parkedIntent(database), requested);
+  assert.deepEqual(timelineEvents.page({ runId: queued.envelope.runId }), timeline);
+});
+
+it("refuses Pause and Resume on an unclaimed parked-write check without stranding the cold hold", async () => {
+  const { harness: { database, kernel, clock, profile }, queued, parked, service } = await queueHeldRecheck();
+  const { runs } = database.authority;
+  const requested = parkedIntent(database);
+  const projection = createOperatorQueueProjection({ database, clock, reader: service, stateRoot: profile.stateRoot, appVersion: "0.1.0",
+    descriptorSetHash: queued.envelope.contractFingerprint, ledger: createTransactionHistory(database.authority),
+    descriptors: { resolve: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined } });
+  const row = projection.queueSurface(queued.envelope.runId);
+  assert.ok(row);
+  expect.soft(row.pauseControl?.command).toBeUndefined();
+  expect.soft(row.actions.some(action => action.key === "pause" || action.key === "resume")).toBe(false);
+  const pause = kernel.execute({ family: "run", type: "pause", commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW,
+    requestedBy: "local-operator", source: "dashboard", target: { runId: queued.envelope.runId, expectedVersion: queued.version } });
+  expect.soft(pause).toMatchObject({ state: "rejected", code: "policy-refused" });
+  const current = runs.get(queued.envelope.runId);
+  assert.ok(current);
+  const resume = service.resumePaused({ commandId: randomUUID(), runId: current.envelope.runId, expectedVersion: current.version });
+  expect.soft(resume).toMatchObject({ state: "refused", refusal: { reason: "policy-refused" } });
+  const candidate = runs.get(queued.envelope.runId);
+  assert.ok(candidate);
+  expect.soft(candidate).toEqual(queued);
+  assert.deepEqual(parkedIntent(database), requested);
+  coldPreflightRecheckPort(service).restoreColdPreflightRechecks([candidate], candidate.envelope.workflow);
+  assert.deepEqual(runs.get(queued.envelope.runId)?.lifecycle, parked.lifecycle);
 });
