@@ -12,7 +12,7 @@ export const initialRunDialogState: RunDialogState = { nextRequest: 1, stage: "I
 const requests = (state: RunDialogState): readonly DetachedRequest[] =>
   state.activity.kind === "idle" ? state.detached : [state.activity, ...state.detached];
 
-const sending = (request: DetachedRequest) => request.kind === "submitting" || request.kind === "replanning";
+const sending = (request: DetachedRequest) => request.kind === "submitting" || request.kind === "replanning" || request.kind === "checking-start";
 
 export const sendingExists = (state: RunDialogState) => requests(state).some(sending);
 
@@ -20,8 +20,10 @@ export function heldFingerprint(state: RunDialogState, fingerprint: string): str
   return requests(state).find(sending)?.for ?? fingerprint;
 }
 
-export const withoutAnswer = (recovery: LaunchRecovery): LaunchRecovery =>
-  recovery.state === "retained" && recovery.answer !== undefined ? { state: "retained", command: recovery.command } : recovery;
+export function withoutAnswer(recovery: LaunchRecovery): LaunchRecovery {
+  if (recovery.state !== "retained" || recovery.answer === undefined) return recovery;
+  return { state: "retained", command: recovery.command, ...(recovery.checkOnly ? { checkOnly: true } : {}) };
+}
 
 export function shownRepeatWarning(state: RunDialogState, fingerprint: string): RerunWarningWire | undefined {
   if (state.source.kind !== "rerun" || state.source.load.state !== "ready") return undefined;
@@ -55,4 +57,15 @@ export function visibleRunDialog(state: RunDialogState, fingerprint: string): Ru
   const staleAnswer = state.recovery.state === "retained" && state.recovery.answer !== undefined && state.recovery.answer.for !== fingerprint;
   if (!staleShown && !staleAnswer) return state;
   return { ...(staleShown ? cleared(state, ["shown"]) : state), recovery: staleAnswer ? withoutAnswer(state.recovery) : state.recovery };
+}
+
+export function recoveryFacts({ recovery, activity }: RunDialogState) {
+  const retained = recovery.state === "retained" ? recovery : undefined;
+  return {
+    recovery: retained?.command ?? null,
+    recoveryError: recovery.state === "unreadable" ? recovery.message : null,
+    readback: retained?.answer !== undefined,
+    checkOnly: retained?.checkOnly === true,
+    checkingStart: activity.kind === "checking-start",
+  };
 }

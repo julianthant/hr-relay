@@ -226,7 +226,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/run-commands/:commandId/resume-result` and `GET /api/v1/run-commands/:commandId/start-result` |
+| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`, `startCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/run-commands/:commandId/resume-result` and `GET /api/v1/run-commands/:commandId/start-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
@@ -270,11 +270,18 @@ readback confirms only when the reported runs equal those changes, the selected 
 at the expected version, a nested run's Resume changed that run alone, and each changed run reads
 back unpaused at or after its recorded version.
 
-After a lost Start reply, use the authenticated `GET /api/v1/run-commands/:commandId/start-result`
+After a lost dedicated live Rehire Start reply, **Check result** uses the authenticated
+`GET /api/v1/run-commands/:commandId/start-result`
 with `commandFingerprint` from `startCommandFingerprint(retainedCommand)` and `dryRun=true` or
 `dryRun=false` from the retained verified plan. The fingerprint covers the original Start intent
 except for `requestedAt` and `source`, which the BFF stamps at admission. The API compares the full
 journaled request with its audit inside one authority snapshot.
+
+The dialog reads the command and verified plan from the original actor's tab storage. New
+submissions bind recovery to the selected profile and session epoch when installed profile authority
+is present. A changed session, closed dialog or superseded check cannot settle the saved submission.
+The Rehire action performs reads only. Ordinary Start replay and generic live-mode holds retain
+their existing controls.
 
 Parse the response with `StartCommandResultWireSchema`. A recorded receipt carries the fingerprint,
 mode, and accepted result with its exact plan and run targets. The API checks the request actor,

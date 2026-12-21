@@ -120,3 +120,13 @@ export function submitSettled(state: RunDialogState, event: SubmitSettled, finge
 export function submitThrew(state: RunDialogState, event: Extract<RunDialogEvent, { type: "submit-threw" }>, fingerprint: string): RunDialogStep {
   return settle(state, [event.request, fingerprint], ["submitting"], released => step({ ...released, problem: event.message }));
 }
+
+export function startChecked(state: RunDialogState, { request, opening }: Extract<RunDialogEvent, { type: "start-checked" }>): RunDialogStep {
+  if (state.activity.kind !== "checking-start" || state.activity.request !== request || state.recovery.state !== "retained") return { refused: "superseded" };
+  if (opening === undefined) return step({ ...state, activity: IDLE, problem: "The Rehire start could not be confirmed and stays locked." });
+  const { command } = state.recovery;
+  const closed = closeState({ ...state, recovery: NONE }).next;
+  return step(cleared(closed, ["prepared"]), [
+    { kind: "recovered", workflowId: command.target.workflowId, opening }, { kind: "close-dialog" },
+  ]);
+}

@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { runStartRefusalToast, sampleRunRefusalToast } from "../../app/commands/command-result.js";
 import { useRunDialogMachine } from "./run-dialog-machine.js";
 import type { AuthorityCheck, RunDialogEffects } from "./run-dialog-model.js";
-import { heldFingerprint, visibleRunDialog } from "./run-dialog-state.js";
+import { heldFingerprint, recoveryFacts, sendingExists, visibleRunDialog } from "./run-dialog-state.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchRestore from "./run-launch-draft-restore.js";
-import { readLaunchVerificationPlan, retainLaunchFinal, dismissLaunchRecovery } from "./run-launch-recovery.js";
+import { dismissLaunchRecovery } from "./run-launch-recovery.js";
+import { checkRetainedRehire } from "./run-launch-readback.js";
 import { useRunStartDraft, type RunStartLifecycleOptions } from "./run-start-lifecycle-draft.js";
 import { workflowById } from "./run-start-model.js";
-import { openRunStartDialog, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
+import { openRunStartDialog, retainRunStart, useOpenRefs, type OpenContext } from "./run-start-open-model.js";
 import { restorePdfRun } from "./run-start-pdfs.js";
 import { canReplay, retainedModeAllowed, type EffectiveMode } from "./run-start-request-model.js";
 
@@ -56,10 +57,7 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       return launchService.previewWarnings({ workflowId, source: { runId: snapshot.source.runId,
         expectedVersion: snapshot.source.version, intent: "rerun", selectedStepKeys } });
     },
-    retain: (command, planned) => {
-      retainLaunchFinal(window.sessionStorage, command, planned);
-      return readLaunchVerificationPlan(window.sessionStorage, command.requestedBy);
-    },
+    retain: retainRunStart(form),
     submit: (command, verification) => {
       const binding = commandBindingRef.current;
       if (binding === undefined || binding.scope.readOnlyReason !== undefined) return Promise.reject(new Error("RUN_LAUNCH_AUTHORITY_UNAVAILABLE"));
@@ -69,6 +67,14 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       return launchService.submit(command, binding, verification);
     },
     dismissRecovery: command => dismissLaunchRecovery(window.sessionStorage, command),
+    checkStart: (command, signal) => checkRetainedRehire(command, form.client, () => commandBindingRef.current, signal),
+    recovered: (workflowId, { count, runId, partitionDay }) => {
+      refs.live.keptPending = false;
+      form.pdfInput.reset();
+      form.update(() => launchDraft.freshLaunchDraft(form.workflow, commandBindingRef.current?.authority.today));
+      form.setCustomizeSteps(false);
+      options.onApplied?.(workflowId, count, runId, partitionDay);
+    },
     feedback: outcome => commandBindingRef.current?.feedback(outcome),
     applied: (applied, count, _workerStartup, runId) => options.onApplied?.(applied, count, runId),
     closeDialog: () => onOpenChange(false),
@@ -83,22 +89,13 @@ function sourceFacts(view: DialogView) {
   return { snapshot: ready?.snapshot ?? null, sourceError: load?.state === "failed" ? load.message : null, acknowledgment: ready?.acknowledgment };
 }
 
-function recoveryFacts(view: DialogView) {
-  const retained = view.recovery.state === "retained" ? view.recovery : undefined;
-  return {
-    recovery: retained?.command ?? null,
-    recoveryError: view.recovery.state === "unreadable" ? view.recovery.message : null,
-    readback: retained !== undefined && retained.answer !== undefined,
-  };
-}
-
 function lifecycleView(machine: Machine["state"], requestFingerprint: string, requestProblem: string | null) {
   const fingerprint = heldFingerprint(machine, requestFingerprint);
   const view = visibleRunDialog(machine, fingerprint);
   return {
     fingerprint, view, plan: view.shown?.plan ?? null, ...recoveryFacts(view), ...sourceFacts(view),
     busy: view.activity.kind !== "idle", error: requestProblem ?? view.problem ?? null,
-    sending: [view.activity, ...view.detached].some(request => request.kind === "submitting" || request.kind === "replanning"),
+    sending: sendingExists(view),
   };
 }
 
@@ -152,7 +149,8 @@ function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: 
 
 function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: Refs, callbacks: { submitRef: RefObject<(() => void) | null>; currentMode: RefObject<EffectiveMode | undefined> }) {
   const [requestProblem, setRequestProblem] = useState<string | null>(null);
-  const { state: machine, send } = useRunDialogMachine({
+  const { state: machine, send, cancelCheck } = useRunDialogMachine({
+    open: options.open && !options.hidden,
     stage: form.currentStage,
     setStage: next => { if (!refs.live.suppressStage) form.setCurrentStage(next); },
     fingerprint: form.requestFingerprint,
@@ -167,7 +165,7 @@ function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, ref
     send({ type: "draft-changed" });
     setRequestProblem(null);
   }, [derived.fingerprint, send]);
-  useEffect(() => { send({ type: "binding-changed" }); }, [form.commandBinding?.scope, send]);
+  useLayoutEffect(() => { send({ type: "binding-changed" }); return cancelCheck; }, [form.commandBinding?.scope, send, cancelCheck]);
   return { ...derived, send, setRequestProblem };
 }
 
@@ -196,5 +194,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     form.launchService, form.routed, form.setCustomizeSteps, form.pdfInput.reset, form.update, send, form.setPickerQuery]);
   const closeAndReset = useCloseAndReset(form, options, send, refs);
   useDraftKeptNotice(open, refs);
-  return { ...form, ...machine, authority, drawn, replayAllowed: canReplay(form.workflows, machine.recovery, options.actorId) === true, draftKept: refs.draftKept, closeAndReset, pickWorkflow };
+  return { ...form, ...machine, authority, drawn,
+    replayAllowed: !machine.checkOnly && canReplay(form.workflows, machine.recovery, options.actorId) === true,
+    draftKept: refs.draftKept, closeAndReset, pickWorkflow };
 }

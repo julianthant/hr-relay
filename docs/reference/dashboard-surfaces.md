@@ -348,6 +348,10 @@ until the operator selects one. Fresh Onboarding uses saved rows and one common 
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)
 owns entry admission, partial refusals and independent run creation.
 
+If the reply to a dedicated live Rehire start is lost, **Check result** reads the original
+submission. Start stays locked while the check runs and whenever Relay cannot verify the result.
+A confirmed check opens the original run in Logs and clears the saved submission and launch draft.
+
 The Start run text editor links a refusal to the field and marks it invalid until the entry is
 corrected or removed. Employee ID and Kuali document number guidance comes from the declared
 entry pattern. In a mixed list, the preview marks each refused identifier row and keeps the other

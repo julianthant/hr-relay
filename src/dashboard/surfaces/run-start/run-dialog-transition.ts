@@ -1,7 +1,7 @@
 import type { RerunLoad, RunDialogEvent, RunDialogState, RunDialogStep, RunStartStage } from "./run-dialog-model.js";
 import { continueRefusal } from "./run-dialog-refusals.js";
-import { planSettled, settledFailure, submitSettled, submitThrew, warningsSettled } from "./run-dialog-settle.js";
-import { bindingChanged, replayTransition, retainedTransition, startTransition } from "./run-dialog-start.js";
+import { planSettled, settledFailure, startChecked, submitSettled, submitThrew, warningsSettled } from "./run-dialog-settle.js";
+import { bindingChanged, checkStartTransition, replayTransition, retainedTransition, startTransition } from "./run-dialog-start.js";
 import { IDLE, catalogText, cleared, closeState, sendingExists, step, withoutAnswer } from "./run-dialog-state.js";
 import { rerunsInOneClick } from "./run-start-rerun-model.js";
 
@@ -80,6 +80,8 @@ function settleRequest(state: RunDialogState, event: RequestEvent, fingerprint: 
     case "plan-settled": return planSettled(state, event, fingerprint);
     case "start": return startTransition(state, event, fingerprint);
     case "replay": return replayTransition(state, event, fingerprint);
+    case "check-start": return checkStartTransition(state, event, fingerprint);
+    case "start-checked": return startChecked(state, event);
     case "retained": return retainedTransition(state, event);
     case "submit-threw": return submitThrew(state, event, fingerprint);
     case "submit-settled": return submitSettled(state, event, fingerprint);

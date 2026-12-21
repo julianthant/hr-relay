@@ -282,6 +282,8 @@ describe("useRunDialogMachine", () => {
         loadSource: () => Promise.reject(new Error("unused")), restoreSource: () => {},
         requestPlan: request => { calls.push(`plan ${String(request.dryRun)}`); return Promise.resolve(plan(PLAN_A)); },
         checkWarnings: () => Promise.reject(new Error("unused")),
+        checkStart: () => Promise.reject(new Error("unused")),
+        recovered: () => { throw new Error("unexpected recovery"); },
         retain: retained => { calls.push(`retain ${retained.target.startPlanId}`); return undefined; },
         submit: () => { calls.push("submit"); return Promise.resolve(outcome); },
         dismissRecovery: () => calls.push("dismiss"), feedback: settled => calls.push(`feedback ${settled.kind}`),

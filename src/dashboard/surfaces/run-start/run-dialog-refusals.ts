@@ -5,7 +5,7 @@ const sourceNotReady = (state: RunDialogState): boolean => state.source.kind ===
 
 function recoveryBlocksStart(state: RunDialogState, current: Planned | undefined): boolean {
   if (state.recovery.state === "unreadable") return true;
-  return state.recovery.state === "retained" && current?.plan.startPlanId !== state.recovery.command.target.startPlanId;
+  return state.recovery.state === "retained" && (state.recovery.checkOnly === true || current?.plan.startPlanId !== state.recovery.command.target.startPlanId);
 }
 
 function startBlocked(state: RunDialogState, gates: LaunchGates, current: Planned | undefined): boolean {
@@ -31,6 +31,6 @@ export function continueRefusal(state: RunDialogState, gates: LaunchGates): RunD
 }
 
 export function replayRefusal(state: RunDialogState): RunDialogRefusal | undefined {
-  if (state.recovery.state !== "retained" || state.recovery.answer !== undefined) return "not-here";
+  if (state.recovery.state !== "retained" || state.recovery.checkOnly || state.recovery.answer !== undefined) return "not-here";
   return state.activity.kind !== "idle" || sendingExists(state) ? "busy" : undefined;
 }

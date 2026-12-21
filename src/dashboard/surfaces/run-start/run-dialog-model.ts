@@ -7,6 +7,7 @@ import type { CommandAttemptView } from "../../app/commands/command-outcome.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
 import type { LaunchFinalCommand, LaunchVerificationPlan } from "./run-launch-recovery.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
+import type { RecoveredStart } from "./run-launch-readback.js";
 
 export type RunStartStage = "Input" | "Steps" | "Start";
 
@@ -39,6 +40,7 @@ export type LaunchRecovery =
   | { readonly state: "none" }
   | { readonly state: "unreadable"; readonly message: string }
   | { readonly state: "retained"; readonly command: LaunchFinalCommand;
+      readonly checkOnly?: true;
       readonly answer?: Readonly<{ reply: LaunchAnswer; for: string }> };
 
 export type LaunchActivity =
@@ -46,6 +48,7 @@ export type LaunchActivity =
   | { readonly kind: "planning"; readonly request: number; readonly for: string }
   | { readonly kind: "checking-warnings"; readonly request: number; readonly for: string;
       readonly acknowledgmentAtDispatch?: string }
+  | { readonly kind: "checking-start"; readonly request: number; readonly for: string }
   | { readonly kind: "submitting"; readonly request: number; readonly for: string; readonly command: LaunchFinalCommand;
       readonly expiryRequest?: StartPlanRequest; readonly plannedCount?: number }
   | { readonly kind: "replanning"; readonly request: number; readonly for: string; readonly planRequest: StartPlanRequest };
@@ -92,7 +95,9 @@ export type RunDialogEvent =
   | { type: "start"; gates: LaunchGates; authority: AuthorityCheck; planRequest: () => StartPlanRequest;
       prepare: (plan: StartPlanResponse) => LaunchFinalCommand }
   | { type: "replay"; authority: AuthorityCheck }
-  | { type: "retained"; request: number }
+  | { type: "check-start"; authority: AuthorityCheck }
+  | { type: "start-checked"; request: number; opening?: RecoveredStart }
+  | { type: "retained"; request: number; checkOnly?: true }
   | { type: "submit-settled"; request: number; view: CommandAttemptView; reply?: CommandResult }
   | { type: "submit-threw"; request: number; message: string }
   | { type: "binding-changed" }
@@ -106,9 +111,11 @@ export type RunDialogEffect =
   | { kind: "load-source"; request: number }
   | { kind: "request-plan"; request: number; planRequest: StartPlanRequest }
   | { kind: "retain-and-submit"; request: number; command: LaunchFinalCommand; plan?: StartPlanResponse }
+  | { kind: "check-start"; request: number; command: LaunchFinalCommand }
   | { kind: "dismiss-recovery"; command: LaunchFinalCommand }
   | { kind: "feedback" }
   | { kind: "applied"; workflowId: string; count?: number; runId?: string; workerStartup?: RunWorkerStartupFailure }
+  | { kind: "recovered"; workflowId: string; opening: RecoveredStart }
   | { kind: "close-dialog" } | { kind: "refusal-toast" }
   | { kind: "check-warnings"; request: number }
   | { kind: "auto-start" };
@@ -119,6 +126,8 @@ export type RunDialogEffects = Readonly<{
   requestPlan: (planRequest: StartPlanRequest) => Promise<StartPlanResponse>;
   retain: (command: LaunchFinalCommand, plan: StartPlanResponse | undefined) => LaunchVerificationPlan | undefined;
   submit: (command: LaunchFinalCommand, verification: LaunchVerificationPlan | undefined) => Promise<CommandOutcome>;
+  checkStart: (command: LaunchFinalCommand, signal: AbortSignal) => Promise<RecoveredStart | undefined>;
+  recovered: (workflowId: string, opening: RecoveredStart) => void;
   dismissRecovery: (command: LaunchFinalCommand) => void;
   feedback: (outcome: CommandOutcome) => void;
   applied: (workflowId: string, count?: number, workerStartup?: RunWorkerStartupFailure, runId?: string) => void;

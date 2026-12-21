@@ -3,7 +3,7 @@ import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
@@ -13,6 +13,11 @@ import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest } fr
 import { RerunValuesRequestSchema, RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { RunStartDialog, type RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
+import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { startCommandFingerprint, StartCommandResultWireSchema } from "../../../../src/models/dashboard/start-command-result.js";
+import { ItemAttemptHistoryResponseSchema } from "../../../../src/models/dashboard/item-attempt-history.js";
+import { readLaunchRecovery, readLaunchVerificationPlan } from "../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
+import type { CommandResult } from "../../../../src/rules/commands/commands.js";
 
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
@@ -21,6 +26,7 @@ import type { AppRouteState } from "../../../../src/dashboard/app/navigation/url
 import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { servedFixtureSources } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
+import { FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-queue.js";
 
 const h = createRunStartDialogHarness();
 let routedRoot: Root | undefined;
@@ -171,6 +177,133 @@ it("retains the original issued envelope after an unknown result and later mode 
   assert.equal(window.sessionStorage.getItem(window.sessionStorage.key(0) ?? ""), retained);
   assert.equal(commands.length, 1); assert.equal(dialog.disabled("Next"), true);
 });
+
+const receiptScenarios = ["recorded", "unavailable", "lost", "wrong fingerprint", "wrong mode", "wrong command", "wrong plan", "wrong run", "unmounted"] as const;
+const differentReceiptId = "40000000-0000-4000-8000-000000000024";
+const browserModeText = () => document.querySelector('[data-run-choice="Browser mode"]')?.textContent;
+
+function rehireReceipt(original: Extract<CommandResult, { affectedTargets: unknown }>, fingerprint: string, scenario: typeof receiptScenarios[number]) {
+  if (scenario === "unavailable") return StartCommandResultWireSchema.parse({ state: "unavailable" });
+  const firstRun = original.affectedTargets.find(target => target.family === "run");
+  return StartCommandResultWireSchema.parse({ state: "recorded", dryRun: scenario === "wrong mode",
+    commandFingerprint: scenario === "wrong fingerprint" ? h.HASH : fingerprint,
+    result: { ...original, commandId: scenario === "wrong command" ? differentReceiptId : original.commandId,
+      affectedTargets: original.affectedTargets.map(target => {
+        if (target.family === "start" && scenario === "wrong plan") return { ...target, startPlanId: differentReceiptId };
+        if (target === firstRun && scenario === "wrong run") return { ...target, runId: differentReceiptId };
+        return target;
+      }) } });
+}
+
+it.each(receiptScenarios)(
+  "checks the original live Rehire Start once per activation when proof is %s", async scenario => {
+    const submitted = vi.fn(async () => h.APPLIED);
+    const served = h.stubClient({ ...libraryReads, submitStartPlan: async input => proposal(StartPlanRequestSchema.parse(input)), executeCommand: submitted });
+    const receipt = Promise.withResolvers<Response>();
+    const lookup = vi.fn((_url: string, _init?: RequestInit) => receipt.promise);
+    const resultClient = createDashboardClient({ baseUrl: window.location.origin, fetchImpl: lookup });
+    const missingRun = vi.fn((runId: string) => ItemAttemptHistoryResponseSchema.parse({
+      schemaVersion: 1, state: "unavailable", selected: { state: "absent", disposition: "absent", runId }, reason: "run-not-found",
+    }));
+    let original: Awaited<ReturnType<typeof served.executeCommand>> | undefined;
+    let shown = true;
+    const applied = vi.fn();
+    const dialog = await h.openDialog({
+      ...served,
+      startCommandResult: (...args) => resultClient.startCommandResult(...args),
+      itemAttemptHistory: (runId, options) => runId === differentReceiptId ? Promise.resolve(missingRun(runId)) : served.itemAttemptHistory(runId, options),
+      executeCommand: async input => {
+        original = await served.executeCommand(input);
+        throw new Error("Start reply lost");
+      },
+    }, { workflows: [workflow], panelWorkflowId: descriptorId }, applied, child => shown ? child : createElement("div"));
+    await h.settle();
+    assert.deepEqual(h.closed, [], "initial mount does not request close");
+    await chooseCurrent();
+    assert.deepEqual(h.closed, [false], "the worksheet helper sends Escape before recovery begins");
+    h.closed.length = 0;
+    await mode("rehire");
+    await dialog.press("Next");
+    await dialog.chooseBrowserMode("headless");
+    await dialog.press("Start live run");
+    const retained = readLaunchRecovery(window.sessionStorage, h.ACTOR_ID);
+    assert.ok(retained);
+    assert.equal(submitted.mock.calls.length, 1);
+    assert.deepEqual(readLaunchVerificationPlan(window.sessionStorage, h.ACTOR_ID)?.rehire, {});
+    const saved = window.sessionStorage.getItem(`hrauto:run-launch:v1:${h.ACTOR_ID}`);
+    assert.ok(saved);
+    assert.doesNotMatch(saved, /duplicate@example\.test|Row [12]|logicalKey|matchKey|submissions|rawInput|sourceInput/u);
+    assert.equal(lookup.mock.calls.length, 0);
+    assert.deepEqual(h.closed, []);
+    assert.equal(h.buttons().some(button => h.buttonName(button) === "Replay exact submission"), false);
+    const check = h.buttons().find(button => h.buttonName(button) === "Check result");
+    assert.ok(check);
+    await act(async () => { check.click(); check.click(); });
+    assert.equal(lookup.mock.calls.length, 1);
+    assert.equal(dialog.disabled("Check result"), true);
+    assert.equal(dialog.disabled("Start live run"), true);
+    assert.equal(browserModeText(), "Hidden");
+    assert.deepEqual([h.closed, applied.mock.calls], [[], []]);
+    assert.deepEqual(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), retained);
+    const [url, init] = lookup.mock.calls[0];
+    const fingerprint = startCommandFingerprint(retained);
+    assert.equal(String(url), `${window.location.origin}/api/v1/run-commands/${retained.commandId}/start-result?commandFingerprint=${fingerprint}&dryRun=false`);
+    assert.equal(init?.method ?? "GET", "GET");
+    assert.equal(init?.body, undefined);
+    assert.ok(original && (original.state === "applied" || original.state === "already-applied"));
+    const root = original.affectedTargets.find(target => target.family === "run");
+    assert.ok(root);
+    if (scenario === "unmounted") {
+      shown = false;
+      await dialog.rerender({});
+      assert.equal(init?.signal?.aborted, true);
+      shown = true;
+      await dialog.rerender({});
+      assert.equal(dialog.stage(), "Input");
+      assert.equal(dialog.disabled("Next"), true);
+      assert.equal(dialog.disabled("Check result"), false);
+      assert.equal(dialog.disabled(workflow.label), true);
+      assert.equal(h.buttons().some(button => h.buttonName(button) === "Replay exact submission"), false);
+      await dialog.press("Next");
+    }
+    const reply = rehireReceipt(original, fingerprint, scenario);
+    await act(async () => {
+      if (scenario === "lost") receipt.reject(new Error("Check reply lost"));
+      else receipt.resolve(Response.json(reply));
+    });
+    for (let wait = 0; wait < 6; wait += 1) await h.settle();
+    assert.equal(submitted.mock.calls.length, 1);
+    assert.equal(lookup.mock.calls.length, 1);
+    assert.deepEqual(missingRun.mock.calls, scenario === "wrong run" ? [[differentReceiptId]] : []);
+    if (scenario === "recorded") {
+      assert.deepEqual(applied.mock.calls, [[descriptorId, 2, root.runId, FIXTURE_DAY_WIRE.day]]);
+      assert.equal(h.closed.at(-1), false);
+      assert.deepEqual(h.closed, [false]);
+      assert.equal(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), null);
+      assert.equal(readLaunchVerificationPlan(window.sessionStorage, h.ACTOR_ID), undefined);
+      assert.equal(dialog.stage(), "Input");
+      assert.equal(savedRows().length, 0);
+      assert.equal(dialog.disabled(workflow.label), false);
+    } else {
+      assert.deepEqual(applied.mock.calls, []);
+      assert.deepEqual(h.closed, []);
+      assert.deepEqual(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), retained);
+      assert.equal(window.sessionStorage.getItem(`hrauto:run-launch:v1:${h.ACTOR_ID}`), saved);
+      if (scenario !== "unmounted") {
+        assert.match(dialog.text(), /Rehire start could not be confirmed and stays locked/u);
+        assert.equal(dialog.disabled("Start live run"), true);
+        assert.equal(dialog.disabled("Check result"), false);
+        assert.equal(dialog.disabled("1 Input"), true);
+        assert.equal(browserModeText(), "Hidden");
+        await dialog.press("Start live run");
+        assert.equal(submitted.mock.calls.length, 1);
+      } else {
+        assert.equal(dialog.disabled("Next"), true);
+        assert.equal(dialog.disabled(workflow.label), true);
+        assert.equal(dialog.disabled("Check result"), false);
+      }
+    }
+  });
 
 it("runs every row of both selected sheets and pins each row to its own sheet", async () => {
   let planned: StartPlanRequest | undefined;

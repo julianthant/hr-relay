@@ -12,6 +12,7 @@ import type { JsonValue } from "../../../../src/rules/validation/canonical-json.
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
+import { RunHistoryTargetSchema } from "../../../../src/models/dashboard/run-history.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
@@ -184,21 +185,24 @@ it("recomputes conditional Onboarding availability after a saved-row mode edit",
   }
 });
 
-it("retains the exact live Rehire submission across remount when receipt evidence is unavailable", async () => {
+async function remountRetainedLive(kind: "Rehire" | "Rehire from another session" | "held live") {
   const descriptor = DESCRIPTORS.find(entry => entry.id === "onboarding");
   assert.ok(descriptor?.surfaces.inputRun);
-  const flow = { ...typed, workflowId: descriptor.id, label: descriptor.label, version: descriptor.version, launchModes: conditional,
+  const flow = { ...typed, workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
+    launchModes: kind === "held live" ? previewOnly.launchModes : conditional,
     inputRun: { state: "present" as const, surface: descriptor.surfaces.inputRun } };
   const plan = { ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId: descriptor.id, dryRun: false };
   const command = StartCommandRequestSchema.parse({ commandId: h.APPLIED.commandId, requestedBy: plan.plannedBy,
     requestedAt: "2026-08-26T21:00:00.000Z", source: "run-start", family: "start", type: "start-run",
     target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
-  retainLaunchFinal(window.sessionStorage, command, plan);
+  const session = RunHistoryTargetSchema.parse({ profileId: "40000000-0000-4000-8000-000000000024", epoch: 1 });
+  retainLaunchFinal(window.sessionStorage, command, plan, kind === "Rehire from another session" ? { session } : undefined);
   const planned = vi.fn(async (request: unknown) => planFor(request));
   const executed = vi.fn(async () => h.APPLIED);
   const applied = vi.fn();
+  const checked = vi.fn(async () => ({ state: "unavailable" as const }));
   let mount = 0;
-  const client = h.stubClient({ submitStartPlan: planned, executeCommand: executed, workbookList: async () => [],
+  const client = h.stubClient({ submitStartPlan: planned, executeCommand: executed, startCommandResult: checked, workbookList: async () => [],
     workbookCatalog: async () => [], workbookTypes: async () => [], workbookCompatibility: async () => ({ workflows: [], libraries: [] }) });
   const dialog = await h.openDialog(client,
     { workflows: [flow], panelWorkflowId: flow.workflowId }, applied, child => createElement(Fragment, { key: mount }, child));
@@ -208,9 +212,29 @@ it("retains the exact live Rehire submission across remount when receipt evidenc
   await dialog.rerender({});
   assert.equal(original.isConnected, false);
   assert.match(dialog.text(), /A previous submission needs readback/u);
+  assert.deepEqual(checked.mock.calls, []);
+  return { dialog, checked, assertLocked: () => {
+    assert.deepEqual(readLaunchRecovery(window.sessionStorage, plan.plannedBy), command);
+    assert.equal(readLaunchVerificationPlan(window.sessionStorage, plan.plannedBy)?.dryRun, false);
+    assert.deepEqual([planned.mock.calls, executed.mock.calls, applied.mock.calls], [[], [], []]);
+  } };
+}
+
+it.each(["Rehire", "Rehire from another session"] as const)("retains the exact %s submission across remount when receipt evidence is unavailable", async kind => {
+  const { dialog, checked, assertLocked } = await remountRetainedLive(kind);
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Replay exact submission"), false);
+  assert.equal(dialog.disabled("Check result"), false);
+  await dialog.press("Check result");
+  assert.equal(checked.mock.calls.length, kind === "Rehire" ? 1 : 0);
+  assert.match(dialog.text(), /Rehire start could not be confirmed and stays locked/u);
+  assertLocked();
+});
+
+it("keeps a held generic live submission locked across remount", async () => {
+  const { dialog, checked, assertLocked } = await remountRetainedLive("held live");
   assert.equal(dialog.disabled("Replay exact submission"), true);
   await dialog.press("Replay exact submission");
-  assert.deepEqual(readLaunchRecovery(window.sessionStorage, plan.plannedBy), command);
-  assert.equal(readLaunchVerificationPlan(window.sessionStorage, plan.plannedBy)?.dryRun, false);
-  assert.deepEqual([planned.mock.calls, executed.mock.calls, applied.mock.calls], [[], [], []]);
+  assert.equal(h.buttons().some(button => h.buttonName(button) === "Check result"), false);
+  assert.equal(checked.mock.calls.length, 0);
+  assertLocked();
 });

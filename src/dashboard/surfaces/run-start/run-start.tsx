@@ -41,13 +41,13 @@ type DialogState = ReturnType<typeof useRunStartDialog>;
 type Lifecycle = DialogState["lifecycle"];
 
 function StageBar({ lifecycle, path }: { lifecycle: Lifecycle; path: DialogState["gates"]["gates"]["path"] }) {
-  const { launchStages, currentStage, sending, send } = lifecycle;
+  const { launchStages, currentStage, sending, checkOnly, send } = lifecycle;
   const activeIndex = launchStages.findIndex(entry => entry.label === currentStage);
   return <ol aria-label="Run configuration path" className="launch-stagebar">
     {launchStages.map((stage, index) => {
       const current = index === activeIndex;
       return <li key={stage.label} aria-current={current ? "step" : undefined}>
-        <BareButton disabled={index > activeIndex || sending} aria-label={`${stage.number} ${stage.label}`} className={dsFocus} onClick={() => send({ type: "go-to", stage: stage.label, path })}>
+        <BareButton disabled={index > activeIndex || sending || checkOnly} aria-label={`${stage.number} ${stage.label}`} className={dsFocus} onClick={() => send({ type: "go-to", stage: stage.label, path })}>
           <span aria-hidden className="launch-stage-marker" data-current={current || undefined} data-completed={index < activeIndex || undefined}>
             {index < activeIndex ? <Check aria-hidden className={dsIcon.sm} /> : stage.number}
           </span>
@@ -103,8 +103,8 @@ export function RunStartDialog(props: RunStartDialogProps) {
         description={dialogDescription(lifecycle, rerun)}
         className={cn("launch-design launch-dialog", isRerun && "launch-rerun")}
       >
-        {!isRerun && <RunWorkflowPicker catalog={catalog} value={workflowId} locked={sending} onChange={pickWorkflow} query={pickerQuery} onQuery={setPickerQuery} />}
-        {launchRefusal ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} /> : <>
+        {!isRerun && <RunWorkflowPicker catalog={catalog} value={workflowId} locked={sending || lifecycle.checkOnly} onChange={pickWorkflow} query={pickerQuery} onQuery={setPickerQuery} />}
+        {launchRefusal && !lifecycle.checkOnly ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} /> : <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
             <LaunchNotices state={state} />
@@ -113,6 +113,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
               actions={{
                 update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),
                 replay: checks.readOnlyReason === undefined && lifecycle.replayAllowed ? () => send({ type: "replay", authority: authority() }) : null,
+                checkStart: checks.readOnlyReason === undefined && authority().state === "ok" ? () => send({ type: "check-start", authority: authority() }) : null,
               }}
             />
           </div>

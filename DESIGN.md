@@ -667,6 +667,9 @@ Composition and gallery references are in [the dashboard gallery guide](src/dash
 - Use one row pattern for fixed and editable Run Options, with a fixed value’s reason visible.
 - Derive visible form-group membership and numbering together; a workflow that declares no flags shows no empty flags group.
 - Offer spreadsheet intake from its declared capability and show only reachable launcher stages.
+- Put **Check result** in the retained Rehire submission notice. Keep the control visible and
+  disabled during the check, announce progress, and show the existing failure notice if the
+  submission remains locked.
 - Move labels and shared file-limit text with an upload control; intake routes always identify a real session.
 - Use `TakeoverFrame` for a full-page replacement and keep nested Settings sections free of duplicate takeover chrome.
 - Preserve arrival focus and restore the launching control or main region when a takeover closes. When access is lost with a run confirmation or rename dialog open, close the dialog and return focus to the launching control or main region.

@@ -59,7 +59,7 @@ export function runStartDerived({ lifecycle, checks, preview, openRows, typedOcr
   const dialogView = runDialogView(lifecycle.view, gates.gates, lifecycle.fingerprint, {
     ...lifecycle, ...gates, priority, typedOcr, browserMode: draft.browserMode, checks: checks.state,
     readOnlyReason: checks.readOnlyReason, authorityReplaced: authority.state === "replaced",
-    input: { ...lifecycle, typedInputRef, preview },
+    input: { ...lifecycle, sending: lifecycle.sending || lifecycle.checkOnly, typedInputRef, preview },
     stepsView: { ...lifecycle, ...gates, openRows, manualRows: draft.manualRows, copiedOmissions: draft.copiedOmissions },
   });
   const notice = launchNotice(lifecycle, gates, dialogView.planRefusal, readiness.spreadsheetsError);

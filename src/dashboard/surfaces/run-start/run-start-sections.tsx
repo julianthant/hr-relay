@@ -22,6 +22,7 @@ type SectionActions = {
   recheck: (() => void) | null;
   retrySource: (() => void) | null;
   replay: (() => void) | null;
+  checkStart?: (() => void) | null;
 };
 type Fact = { key: string; value: string };
 
@@ -58,17 +59,17 @@ function stepLabelOf(steps: RunDialogView["steps"]) {
   };
 }
 
-function RecoveryNotice({ view, replay }: { view: RunDialogView; replay: SectionActions["replay"] }) {
-  const { readback, workflows, input: { busy, recovery } } = view;
-  return <>
-    {recovery !== null && !readback && !busy && (
-      <Banner tone="warning" title="A previous submission needs readback">
-        <MetaLine items={[workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"]} />
-        {replay === null && <p className="text-body">The saved submission cannot be sent with current launch access or support.</p>}
-        <Button disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>
-      </Banner>
-    )}
-  </>;
+function RecoveryNotice({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
+  const { readback, workflows, checkOnly, checkingStart, input: { busy, recovery } } = view;
+  if (recovery === null || readback || (busy && !checkingStart)) return null;
+  const action = checkOnly ? actions.checkStart : actions.replay;
+  return <Banner tone="warning" title="A previous submission needs readback">
+    <MetaLine items={[workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"]} />
+    {checkOnly
+      ? <p className="text-body" role="status">{checkingStart ? "Checking the original Rehire start…" : "Check for the original Rehire run. Starting again is locked."}</p>
+      : action === null && <p className="text-body">The saved submission cannot be sent with current launch access or support.</p>}
+    <Button disabled={busy || action == null} onClick={action ?? undefined}>{checkOnly ? "Check result" : "Replay exact submission"}</Button>
+  </Banner>;
 }
 
 function SourceNotices({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
@@ -78,7 +79,7 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
     {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
     {sourceError !== null && <RetryNotice sentence={sourceError} onRetry={retrySource ?? undefined} />}
     {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
-    <RecoveryNotice view={view} replay={actions.replay} />
+    <RecoveryNotice view={view} actions={actions} />
     {error !== null && <FailureNotice sentence={error} />}
   </>;
 }

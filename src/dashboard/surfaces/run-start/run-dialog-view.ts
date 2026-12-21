@@ -57,6 +57,8 @@ type RunDialogViewInput = Readonly<{
   sourceError: string | null;
   recoveryError: string | null;
   readback: boolean;
+  checkOnly?: boolean;
+  checkingStart?: boolean;
   error: string | null;
   sentOmittedSteps: readonly string[];
   planOmittedSteps: readonly string[];

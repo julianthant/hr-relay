@@ -1,11 +1,12 @@
 import type { z } from "zod";
 import { ITEM_ATTEMPT_HISTORY_MAX_LIMIT, type ItemAttemptHistoryRun } from "../../../models/dashboard/item-attempt-history.js";
 import type { QueueSurfaceWire } from "../../../models/dashboard/projection.js";
+import { startCommandFingerprint, StartCommandResultWireSchema } from "../../../models/dashboard/start-command-result.js";
 import type { CommandResult, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import type { CommandReadbackVerification } from "../../app/commands/command-executor.js";
 import type { DashboardClient } from "../../client/index.js";
-import type { LaunchVerificationPlan } from "./run-launch-recovery.js";
+import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
+import { readLaunchRecovery, readLaunchVerificationPlan, type LaunchVerificationPlan } from "./run-launch-recovery.js";
 
 type ReadbackClient = Pick<DashboardClient, "dashboardDay" | "itemAttemptHistory">;
 type StartCommand = z.infer<typeof StartCommandRequestSchema>;
@@ -14,6 +15,7 @@ type Mismatch = Readonly<{ state: "mismatch"; evidence: unknown }>;
 type ReplyTargets = Extract<CommandResult, { affectedTargets: unknown }>["affectedTargets"];
 type SupersedeTarget = NonNullable<LaunchVerificationPlan["planned"][number]["supersedeTargets"]>[number];
 type DaySnapshot = Awaited<ReturnType<ReadbackClient["dashboardDay"]>>;
+export type RecoveredStart = Readonly<{ runId: string; partitionDay: string; count: number }>;
 type RunReadback = Readonly<{ command: StartCommand; plan: LaunchVerificationPlan | undefined; runs: readonly string[]; liveRuns: ReadonlyMap<string, LiveRun>; snapshots: readonly DaySnapshot[] }>;
 
 function mismatch(evidence: unknown): Mismatch {
@@ -51,11 +53,13 @@ function liveEntryOf(history: Extract<HistoryPage, { state: "available" }>, runI
   return entry;
 }
 
-async function readLiveRun(client: ReadbackClient, runId: string, command: StartCommand): Promise<LiveRun | Mismatch> {
+async function readLiveRun(client: ReadbackClient, runId: string, command: StartCommand, signal?: AbortSignal): Promise<LiveRun | Mismatch> {
   let cursor: string | undefined;
   let offset = 0;
   do {
-    const history = await client.itemAttemptHistory(runId, { limit: ITEM_ATTEMPT_HISTORY_MAX_LIMIT, ...(cursor === undefined ? {} : { cursor }) });
+    const history = await client.itemAttemptHistory(runId, { limit: ITEM_ATTEMPT_HISTORY_MAX_LIMIT,
+      ...(cursor === undefined ? {} : { cursor }), ...(signal === undefined ? {} : { signal }) });
+    signal?.throwIfAborted();
     const selected = historySelected(history, runId, command, offset);
     if (selected === undefined || history.state !== "available") return mismatch(history);
     const found = liveEntryOf(history, runId, selected);
@@ -92,7 +96,7 @@ function runRowMatches(runId: string, readback: RunReadback, rootIds: ReadonlySe
   return supersededRowMatches(row, superseded.find(target => target.runId === runId));
 }
 
-function queueReadback(readback: RunReadback, reply: CommandResult): CommandReadbackVerification {
+function queueReadback(readback: RunReadback, reply: CommandResult) {
   const { command, plan, runs, liveRuns, snapshots } = readback;
   const rows = snapshots.flatMap(snapshot => snapshot.queueSurfaces);
   const evidence = { reply, snapshots, liveRuns: [...liveRuns.values()] };
@@ -101,10 +105,19 @@ function queueReadback(readback: RunReadback, reply: CommandResult): CommandRead
   if (roots.length === 0 || roots.some(row => !runs.includes(row.runId)) || (plan !== undefined && roots.length !== plan.planned.length)) return mismatch(evidence);
   const superseded = plan?.planned.flatMap(entry => entry.supersedeTargets ?? []) ?? [];
   if (!runs.every(runId => runRowMatches(runId, readback, rootIds, superseded)) || superseded.some(target => !runs.includes(target.runId))) return mismatch(evidence);
-  return { state: "matched", evidence: { ...evidence, createdRuns: roots.map(row => row.runId) } };
+  const root = roots[0];
+  const partitionDay = root === undefined ? undefined : liveRuns.get(root.runId)?.partitionDay;
+  if (root === undefined || partitionDay === undefined) return mismatch(evidence);
+  return { state: "matched" as const, evidence: { ...evidence, createdRuns: roots.map(row => row.runId) },
+    opening: { runId: root.runId, partitionDay, count: roots.length } };
 }
 
-export async function verifyRunLaunchReadback(client: ReadbackClient, command: StartCommand, reply: CommandResult, plan?: LaunchVerificationPlan): Promise<CommandReadbackVerification> {
+export function verifyRunLaunchReadback(client: ReadbackClient, command: StartCommand, reply: CommandResult, plan?: LaunchVerificationPlan) {
+  return readLaunchTargets(client, command, reply, { plan });
+}
+
+async function readLaunchTargets(client: ReadbackClient, command: StartCommand, reply: CommandResult,
+  { plan, signal }: { plan: LaunchVerificationPlan | undefined; signal?: AbortSignal }) {
   if (reply.state !== "applied" && reply.state !== "already-applied") return mismatch(reply);
   const targets = reply.affectedTargets;
   if (!startTargetMatches(command, targets)) return mismatch(reply);
@@ -113,10 +126,46 @@ export async function verifyRunLaunchReadback(client: ReadbackClient, command: S
   if (runs.length === 0 || new Set(runs).size !== runs.length) return mismatch(reply);
   const liveRuns = new Map<string, LiveRun>();
   for (const runId of runs) {
-    const found = await readLiveRun(client, runId, command);
+    const found = await readLiveRun(client, runId, command, signal);
     if ("evidence" in found) return found;
     liveRuns.set(runId, found);
   }
-  const snapshots = await Promise.all([...new Set([...liveRuns.values()].map(entry => entry.partitionDay))].map(day => client.dashboardDay(day)));
+  const days = new Set([...liveRuns.values()].map(entry => entry.partitionDay));
+  const snapshots = await Promise.all([...days].map(day => signal === undefined ? client.dashboardDay(day) : client.dashboardDay(day, signal)));
   return queueReadback({ command, plan, runs, liveRuns, snapshots }, reply);
+}
+
+async function checkRehireStart(client: ReadbackClient & Pick<DashboardClient, "startCommandResult">, command: StartCommand,
+  plan: LaunchVerificationPlan, signal: AbortSignal): Promise<RecoveredStart | undefined> {
+  if (plan.dryRun || !planMatchesCommand(plan, command)) return undefined;
+  const receipt = StartCommandResultWireSchema.parse(await client.startCommandResult(command, plan.dryRun, signal, plan.rehire?.session));
+  signal.throwIfAborted();
+  if (receipt.state !== "recorded" || receipt.commandFingerprint !== startCommandFingerprint(command)
+    || receipt.dryRun !== plan.dryRun || receipt.result.commandId !== command.commandId) return undefined;
+  const checked = await readLaunchTargets(client, command, receipt.result, { plan, signal });
+  return checked.state === "matched" ? checked.opening : undefined;
+}
+
+export async function checkRetainedRehire(command: StartCommand, client: DashboardClient, owner: () => DashboardCommandBinding | undefined,
+  signal: AbortSignal): Promise<RecoveredStart | undefined> {
+  signal.throwIfAborted();
+  const binding = owner();
+  if (binding === undefined || binding.scope.actorId !== command.requestedBy || binding.scope.client !== client
+    || binding.scope.readOnlyReason !== undefined || !binding.executor.isCurrentAuthority(binding.scope)) return undefined;
+  return readBoundRehire(command, client, { binding, owner }, signal);
+}
+
+async function readBoundRehire(command: StartCommand, client: DashboardClient,
+  { binding, owner }: { binding: DashboardCommandBinding; owner: () => DashboardCommandBinding | undefined }, signal: AbortSignal) {
+  const storage = window.sessionStorage;
+  const current = () => canonicalJsonStringify(readLaunchRecovery(storage, command.requestedBy)) === canonicalJsonStringify(command);
+  if (!current()) return undefined;
+  const plan = readLaunchVerificationPlan(storage, command.requestedBy);
+  if (plan === undefined || canonicalJsonStringify(plan.rehire?.session ?? null) !==
+    canonicalJsonStringify(binding.authority.profileTarget ?? null)) return undefined;
+  const opening = await checkRehireStart(client, command, plan, signal);
+  signal.throwIfAborted();
+  if (owner()?.scope !== binding.scope || !binding.executor.isCurrentAuthority(binding.scope) || !current()
+    || canonicalJsonStringify(readLaunchVerificationPlan(storage, command.requestedBy) ?? null) !== canonicalJsonStringify(plan)) return undefined;
+  return opening;
 }
