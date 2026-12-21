@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { AssistantAppliedEditRowSchema } from "../../../../src/backend/storage/sqlite/assistant-applied-edits.js";
-import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { encodeSavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
-import { initializeWorkbookPredecessor, originalAt, predecessorWorkbookEdits, seedSettledOmission, seedSpreadsheet, upgrade, workbook } from "../../../support/fixtures/storage/workbook-no-versions.js";
+import { initializeWorkbookPredecessor, originalAt, predecessorWorkbookEdits, seedRemovedWorksheetSave, seedSettledOmission, seedSpreadsheet, upgrade, workbook } from "../../../support/fixtures/storage/workbook-no-versions.js";
 
 it("promotes each spreadsheet's selected content and removes the named snapshot and history tables", () => {
   using database = new DatabaseSync(":memory:");
@@ -74,6 +77,64 @@ it("upgrades schema 58 with a settled General Sync that appended an omitted owne
   assert.deepEqual(JSON.parse(replay.ownership_json), ownership);
   assert.deepEqual(JSON.parse(replay.sync_context_json), { captured: true, witnesses: [witness] });
   assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+it("upgrades schema 58 with a settled save removing a populated worksheet", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-workbook-removal-")), file = join(root, "authority.sqlite");
+  let database: DatabaseSync | undefined;
+  try {
+    database = new DatabaseSync(file);
+    initializeWorkbookPredecessor(database);
+    const id = "Removed worksheet";
+    const { record, ownership, receipt } = seedRemovedWorksheetSave(database, id);
+    validateWorkbookLibrary(database, { version: 58 });
+    assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
+
+    upgrade(database);
+
+    database.close();
+    database = undefined;
+    database = new DatabaseSync(file, { readOnly: true });
+    validateWorkbookLibrary(database);
+    const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error("read-only proof"); } });
+    const current = repository.read(id);
+    assert.ok(current);
+    assert.deepEqual(encodeSavedWorkbook(current), record);
+    assert.deepEqual(repository.journal(id), [receipt]);
+    const replay = database.prepare("SELECT ownership_json, sync_context_json FROM workbook_library WHERE id=?").get(id);
+    assert.ok(typeof replay?.ownership_json === "string" && typeof replay.sync_context_json === "string");
+    assert.deepEqual(JSON.parse(replay.ownership_json), ownership);
+    assert.deepEqual(JSON.parse(replay.sync_context_json), { captured: false, witnesses: [] });
+    assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    database?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each(["malformed", "missing", "added"] as const)("refuses %s removed-worksheet ownership during schema 58 upgrade", kind => {
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
+  const id = "Removed worksheet";
+  const { ownership } = seedRemovedWorksheetSave(database, id);
+  validateWorkbookLibrary(database, { version: 58 });
+
+  const { '["sheet","row","roster.status"]': owner, ...remaining } = ownership;
+  const tampered = {
+    malformed: { ...remaining, "invalid-ownership-address": owner },
+    missing: remaining,
+    added: { ...ownership, '["sheet","absent-row","roster.status"]': owner },
+  };
+  assert.equal(database.prepare("UPDATE workbook_library SET ownership_json=? WHERE id=?")
+    .run(JSON.stringify(tampered[kind]), id).changes, 1);
+  const librarySql = "SELECT * FROM workbook_library ORDER BY id";
+  const snapshotsSql = "SELECT * FROM workbook_library_snapshots ORDER BY id";
+  const library = database.prepare(librarySql).all();
+  const snapshots = database.prepare(snapshotsSql).all();
+
+  assert.throws(() => upgrade(database), { code: "WORKBOOK_STORAGE_CORRUPT" });
+  assert.deepEqual(database.prepare(librarySql).all(), library);
+  assert.deepEqual(database.prepare(snapshotsSql).all(), snapshots);
 });
 
 it("marks version-era undo entries unproved and preserves entries with prior content", () => {

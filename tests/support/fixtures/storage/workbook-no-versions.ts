@@ -96,6 +96,47 @@ export function seedSpreadsheet(database: DatabaseSync, libraryId: string, selec
   return { expected: contents[selected], revision };
 }
 
+export function seedRemovedWorksheetSave(database: DatabaseSync, libraryId: string) {
+  const baseline = workbook(libraryId, "synthetic-key");
+  baseline.sheets[1].rows.push({ id: "retained-row", cells: [{ value: "retained-value" }] });
+  const creation = { libraryId, version: 1, createdAt: originalAt, savedAt: originalAt, workbook: baseline };
+  const settled = { ...baseline, sheets: [baseline.sheets[1]] };
+  const record = { ...creation, version: 2, savedAt: carriedAt, workbook: settled };
+  const ownership = {
+    '["sheet","header","roster.code"]': { owner: "operator" },
+    '["sheet","header","roster.status"]': { owner: "operator" },
+    '["sheet","row","roster.code"]': { owner: "operator" },
+    '["sheet","row","roster.status"]': { owner: "operator" },
+  };
+  database.prepare("INSERT INTO workbook_library(id,version,created_at,saved_at,payload_json,ownership_json) VALUES (?,?,?,?,?,?)")
+    .run(libraryId, record.version, record.createdAt, record.savedAt, payloadJson(database, record), canonicalJsonStringify(ownership));
+  database.prepare("INSERT INTO workbook_creations(id,payload_json) VALUES (?,?)").run(libraryId, payloadJson(database, creation));
+  const versions = [creation, record].map((saved, index) => {
+    const id = index === 0 ? "original" : "revision:2", snapshotId = JSON.stringify([libraryId, id]);
+    const snapshot = { id: snapshotId, libraryId, workbook: saved.workbook };
+    database.prepare("INSERT INTO workbook_library_snapshots(id,workbook_id,payload_json) VALUES (?,?,?)")
+      .run(snapshotId, libraryId, payloadJson(database, snapshot));
+    return { id, snapshotId, name: index === 0 ? "Original version" : "Saved revision 2", version: saved.version,
+      savedAt: saved.savedAt, source: index === 0 ? "import" : "operator" };
+  });
+  database.prepare("INSERT INTO workbook_library_state(id,payload_json) VALUES (?,?)").run(libraryId, canonicalJsonStringify({
+    libraryId, revision: 2, selectedVersionId: "revision:2", removed: false, pinned: false, tags: [], origin: { kind: "local" }, versions,
+  }));
+  const operation = WorkbookOperationSchema.parse({ operationId: "remove-worksheet", source: { kind: "operator" }, at: carriedAt,
+    change: { kind: "save", expectedVersion: 1, workbook: settled } });
+  const json = canonicalJsonStringify(operation);
+  const inserted = database.prepare("INSERT INTO workbook_operations(workbook_id,operation_id,digest,request_json) VALUES (?,?,?,?)")
+    .run(libraryId, operation.operationId, sha256Hex(json), json);
+  const receipt = WorkbookOperationReceiptSchema.parse({ libraryId, operationId: operation.operationId, sequence: Number(inserted.lastInsertRowid),
+    state: "applied", version: 2, candidates: [], source: operation.source, at: operation.at, changes: [
+      { sheetId: "sheet", rowId: "header", fieldId: "roster.code", oldValue: "Code", newValue: null },
+      { sheetId: "sheet", rowId: "header", fieldId: "roster.status", oldValue: "Status", newValue: null },
+      { sheetId: "sheet", rowId: "row", fieldId: "roster.code", oldValue: "synthetic-key", newValue: null },
+    ] });
+  database.prepare("UPDATE workbook_operations SET receipt_json=? WHERE sequence=?").run(canonicalJsonStringify(receipt), receipt.sequence);
+  return { record, ownership, receipt };
+}
+
 export function seedSettledOmission(database: DatabaseSync, libraryId: string) {
   const original = workbook(libraryId, "synthetic-key"), [sheet] = original.sheets;
   const { columnBindings, ...download } = sheet;
