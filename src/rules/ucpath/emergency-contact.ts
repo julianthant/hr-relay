@@ -161,13 +161,15 @@ export function compareSavedContactAddition(
   return "present";
 }
 
+export class InvalidApprovedContactFieldError extends Error {}
+
 export function approvedEmergencyContact(record: z.output<typeof OcrReviewRecordSchema>) {
   function value(path: string, required = false): string | null {
     const answers = record.fields.answers.filter(answer => answer.path === path);
     const answer = answers[0];
     if (answers.length !== 1 || answer === undefined || answer.state === "unreadable"
       || answer.state === "read" && typeof answer.value !== "string"
-      || answer.state === "absent" && (required || answer.reason !== "blank")) throw new Error("invalid-approved-contact-field");
+      || answer.state === "absent" && (required || answer.reason !== "blank")) throw new InvalidApprovedContactFieldError("invalid-approved-contact-field");
     return answer.state === "read" ? String(answer.value) : null;
   }
   const address = record.contactAddress;

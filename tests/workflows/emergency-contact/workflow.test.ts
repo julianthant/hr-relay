@@ -124,7 +124,17 @@ it("declares its OCR approval refusal: complete contacts pass and an unresolved 
   assert.equal(refusal([first, { ...first, recordId: recordIds[1] }]), undefined);
   const { contactAddress: _address, ...unresolved } = first;
   assert.equal(refusal([first, { ...unresolved, recordId: recordIds[1] }]), "CONTACT_APPROVED_FIELDS_INVALID");
+  assert.equal(refusal([{ ...first, assertedEid: null }]), "CONTACT_APPROVED_FIELDS_INVALID");
+  assert.equal(refusal([{ ...first, fields: { ...first.fields, answers: [] } }]), "CONTACT_APPROVED_FIELDS_INVALID");
   assert.equal(refusal([]), undefined);
+});
+
+it("propagates an unexpected mapper fault from the OCR approval hook", () => {
+  const refusal = descriptor.approvedOcrRecordsRefusal;
+  assert.ok(refusal !== undefined);
+  const fault = new TypeError("synthetic mapper fault");
+  const record = { ...first, get fields(): typeof first.fields { throw fault; } };
+  assert.throws(() => refusal([first, record]), error => error === fault);
 });
 
 it("refuses a run input without an OnBase pick: the pick has no default", () => {
