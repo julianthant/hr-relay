@@ -5,6 +5,7 @@ import { OPERATOR_JSON_HEADERS, disposeHttpRouteHarness, harness } from "../../.
 import { WorkflowExplorerWireSchema, type ExplorerWorkflowWire } from "../../../../../src/models/dashboard/explorer.js";
 import type { ExplorerReviewSpec, ExplorerSpecGate, ExplorerSpecValue } from "../../../../../src/models/dashboard/explorer-review-spec.js";
 import { failureCodeFromTaskCode, operatorFailureSentence } from "../../../../../src/models/failures/error-catalog.js";
+import { isUnlistedStorageFailure, operatorFailureLabel } from "../../../../../src/models/failures/failure-labels.js";
 import { DASHBOARD_CATALOG_MODULES, READABLE_WORKFLOW_MODULES, descriptorSetHash } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { buildBootstrap } from "../../../../../src/backend/runs/queries/bootstrap.js";
 import { projectWorkbookCompatibilityFromRepository } from "../../../../../src/backend/workbooks/workbook-library-service.js";
@@ -289,16 +290,18 @@ it("names the delegated workflow on each child-run outcome", async () => {
   assert.deepEqual(await outcomes("ocr", "lookup-identities"), [["succeeded", "Person Lookup: all finished"], ["child-failed", "Person Lookup: some failed"]]);
 });
 
-const WORKBOOK_STORAGE_FAULTS = ["WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE",
-  "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE", "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID",
-  "WORKBOOK_VERSION_CONFLICT", "WORKBOOK_PROVIDER_UNAVAILABLE"];
-
 it("leaves workbook storage faults to the unlisted-failure rule because the operator cannot act on them in a review", async () => {
   let declared = 0;
-  for (const workflow of await served()) for (const { node, code } of taskFailures(workflow.nodes)) {
+  for (const workflow of await served()) for (const { node, task, code } of taskFailures(workflow.nodes)) {
+    const catalog = failureCodeFromTaskCode(code);
     const listed = decisionsOf(workflow.reviewSpec).some(decision => decision.outcomes.some(outcome => outcome.value === code));
-    const storage = WORKBOOK_STORAGE_FAULTS.includes(failureCodeFromTaskCode(code));
-    if (storage) declared += 1;
+    const storage = isUnlistedStorageFailure(catalog);
+    if (storage) {
+      declared += 1;
+      assert.equal(operatorFailureLabel(catalog), undefined, `${workflow.id}/${node.id}/${code}`);
+      assert.equal(task.writeSafety, undefined, `${workflow.id}/${node.id}/${code}`);
+      assert.equal(workflow.reviewSpec.unlistedFailure, "Anything not listed stops the run with a failure card.");
+    }
     assert.equal(listed, !storage, `${workflow.id}/${node.id}/${code}`);
   }
   assert.ok(declared > 0);
