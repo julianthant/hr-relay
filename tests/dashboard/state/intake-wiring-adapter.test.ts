@@ -7,7 +7,7 @@ import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { useIntakeWiringAdapter } from "../../../src/dashboard/state/intake-wiring-adapter.js";
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
-import { FIXTURE_INTAKE_MAPPING, FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
+import { FIXTURE_INTAKE_MANIFEST, FIXTURE_INTAKE_MAPPING, FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { createIntakeAuthority } from "../../support/fixtures/dashboard/fixture-intake-authority.js";
 import { intakeReadinessBlockers, rejectionReviewEligibility } from "../../../src/dashboard/surfaces/intake/intake-review-model.js";
 import type { IntakeSessionWire } from "../../../src/models/intake/wire.js";
@@ -27,10 +27,10 @@ function Harness({ client, sessionId }: { client: ReturnType<typeof createDashbo
   model = useIntakeWiringAdapter(client, sessionId, onApplied);
   return null;
 }
-async function mount(client: ReturnType<typeof createDashboardClient>, sessionId: string, requestKey = 0, nowIso?: string) {
+async function mount(client: ReturnType<typeof createDashboardClient>, sessionId: string | undefined, requestKey = 0, nowIso?: string) {
   if (!root) { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); applied.length = 0; }
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId: "local-operator", requestKey, nowIso,
-    children: createElement(Harness, { client, sessionId }) }) })));
+    children: sessionId === undefined ? null : createElement(Harness, { client, sessionId }) }) })));
 }
 function session(): IntakeSessionWire { assert.equal(model.resource.state, "loaded"); if (model.resource.state !== "loaded") throw new Error("session not loaded"); return model.resource.session; }
 async function issue(command: IntakeCommand) { const before = session(); await act(async () => model.issue(before, command, command.type)); }
@@ -100,7 +100,8 @@ it("blocks dispatch after a conflict until a current session read succeeds", asy
     }
     reads++;
     if (reads === 2) throw new Error("Synthetic read failure");
-    return json(reads === 1 ? before : latest);
+    if (reads === 3) return json({ ...FIXTURE_INTAKE_MAPPING, expectedVersion: latest.expectedVersion });
+    return json(reads < 5 ? before : latest);
   } });
   await mount(client, before.intakeSessionId);
   await issue({ type: "validate-intake" });
@@ -114,12 +115,91 @@ it("blocks dispatch after a conflict until a current session read succeeds", asy
   assert.equal(model.busy, true);
   await act(async () => model.issue(before, correction, "fix"));
   assert.equal(posts.length, 1);
+  for (const failedRead of [3, 4]) {
+    await act(async () => model.reload());
+    assert.equal(reads, failedRead);
+    assert.equal(model.resource.state, "failed");
+    assert.deepEqual(model.session, before);
+    assert.equal(model.busy, true);
+    await act(async () => { if (model.session !== undefined) model.issue(model.session, correction, "fix"); });
+    assert.equal(posts.length, 1);
+  }
   await act(async () => model.reload());
   assert.equal(model.busy, false);
   assert.equal(session().expectedVersion, latest.expectedVersion);
   await issue(correction);
   assert.equal(posts.length, 2);
   assert.equal(posts[1].target.expectedVersion, latest.expectedVersion);
+});
+
+it("holds a recovered comparison conflict across a displaced reload and stale reads of the original session", async () => {
+  const before = FIXTURE_INTAKE_MAPPING;
+  const other = { ...FIXTURE_INTAKE_VALIDATED, expectedVersion: before.expectedVersion + 5 };
+  const minimum = before.expectedVersion + 1;
+  const posts: ReturnType<typeof IntakeCommandRequestSchema.parse>[] = [];
+  const reads: string[] = [];
+  let originalReads = 0;
+  let receiptReads = 0;
+  let finishReload!: (response: Response) => void;
+  const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {
+    if (init?.method === "POST") {
+      assert.ok(typeof init.body === "string");
+      posts.push(IntakeCommandRequestSchema.parse(JSON.parse(init.body)));
+      throw new Error("Synthetic lost reply");
+    }
+    reads.push(url);
+    if (url.includes("/commands/")) {
+      if (++receiptReads === 1) return json({ state: "unavailable" });
+      const [request] = posts;
+      assert.ok(request);
+      return json({ state: "recorded", request, appliedVersion: null,
+        result: { state: "conflict", commandId: request.commandId, currentVersion: minimum, message: "Synthetic conflict." } });
+    }
+    if (url.endsWith(other.intakeSessionId)) return json(other);
+    originalReads++;
+    if (originalReads === 2) return new Promise(resolve => { finishReload = resolve; });
+    return json(originalReads < 4 ? before : { ...before, expectedVersion: minimum + 1 });
+  } });
+  const comparisonManifestId = FIXTURE_INTAKE_MANIFEST.intakeManifestId;
+  assert.ok(comparisonManifestId);
+  const compare = { type: "inspect-intake", payload: { comparisonManifestId } } as const;
+  await mount(client, before.intakeSessionId);
+  await issue(compare);
+  const recovery = model.recovery;
+  assert.ok(recovery);
+  assert.equal(model.busy, true);
+  await act(async () => recovery.retry());
+  const retry = model.recovery;
+  assert.ok(retry);
+  assert.equal(model.busy, true);
+  await issue(compare);
+  assert.equal(posts.length, 1);
+  await act(async () => retry.retry());
+  assert.equal(model.recovery, null);
+  assert.equal(model.problem?.kind === "conflict" && model.problem.currentVersion, minimum);
+  assert.equal(model.busy, true);
+  await act(async () => model.reload());
+  assert.equal(model.reloading, true);
+  await mount(client, undefined);
+  await mount(client, other.intakeSessionId);
+  assert.equal(session().intakeSessionId, other.intakeSessionId);
+  assert.equal(model.busy, false);
+  await act(async () => finishReload(json({ ...before, expectedVersion: minimum })));
+  assert.equal(session().intakeSessionId, other.intakeSessionId);
+  await mount(client, undefined);
+  await mount(client, before.intakeSessionId);
+  assert.equal(model.resource.state, "failed");
+  assert.equal(model.busy, true);
+  await act(async () => model.issue(before, compare, "comparison"));
+  await act(async () => model.reload());
+  assert.equal(session().expectedVersion, minimum + 1);
+  assert.equal(model.busy, false);
+  const sessionUrl = reads[0];
+  const receiptUrl = `${sessionUrl}/commands/${posts[0]?.commandId}`;
+  assert.deepEqual(reads, [sessionUrl, receiptUrl, receiptUrl, sessionUrl,
+    `http://intake.test/api/v1/intake/${other.intakeSessionId}`, sessionUrl, sessionUrl]);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(applied, []);
 });
 
 it("uses real intake mapping validation, keeps excluded rows and admits only the exact reviewed enqueue", async () => {

@@ -482,7 +482,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.equal(adopted.length, 0);
   });
 
-  it.each(["ack-lost", "not-applied", "duplicate-queue-run"] as const)("exact enqueue recovery reads only recorded receipts after midnight: %s", async (firstDelivery) => {
+  it.each(["ack-lost", "not-applied", "duplicate-queue-run", "omitted-binding", "mismatched-binding"] as const)("exact enqueue recovery reads only recorded receipts after midnight: %s", async (firstDelivery) => {
     const fixture = FIXTURE_INTAKE_MANIFEST;
     assert.ok(fixture.manifest && fixture.headerRowIndex !== null && fixture.headerFingerprint !== null);
     const before = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_VALIDATED, intakeSessionId: FIXTURE_INTAKE_MAPPING.intakeSessionId,
@@ -521,14 +521,14 @@ describe("mounted Intake shares retained executor attempts", () => {
     } });
     let model!: ReturnType<typeof useIntakeCommands>;
     const adopted: IntakeSessionWire[] = [];
-    const capture = (value: typeof model) => { model = value; };
-    const adopt = (value: IntakeSessionWire) => { adopted.push(value); };
-    await mount(client, capture, adopt);
-    await act(async () => { model.issue(before, { type: "enqueue-intake-manifest", payload: { dryRun: true, reviewBinding: before.reviewBinding } }, "run"); });
+    const open = (options?: Parameters<typeof mount>[3]) => mount(client, value => { model = value; }, value => { adopted.push(value); }, options);
+    await open();
+    const reviewBinding = firstDelivery === "mismatched-binding" ? "b".repeat(64) : before.reviewBinding;
+    await act(async () => { model.issue(before, { type: "enqueue-intake-manifest", payload: firstDelivery === "omitted-binding" ? { dryRun: true } : { dryRun: true, reviewBinding } }, "run"); });
     assert.ok(model.recovery);
-    await mount(client, capture, adopt, { requestKey: 1, unsubscribed: true, today: tomorrow.toISOString().slice(0, 10) });
+    await open({ requestKey: 1, unsubscribed: true, today: tomorrow.toISOString().slice(0, 10) });
     await act(async () => { model.recovery?.retry(); });
-    assert.deepEqual([sent.length, dayReads], [1, firstDelivery === "not-applied" ? [] : [originalDay]]);
+    assert.deepEqual([sent.length, dayReads], [1, firstDelivery === "ack-lost" || firstDelivery === "duplicate-queue-run" ? [originalDay] : []]);
     assert.equal(adopted.length, firstDelivery === "ack-lost" ? 1 : 0);
     if (firstDelivery === "ack-lost") assert.equal(model.recovery, null);
     else { assert.ok(model.recovery); assert.equal(model.busy, true); }
