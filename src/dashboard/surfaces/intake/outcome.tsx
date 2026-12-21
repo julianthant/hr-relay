@@ -34,7 +34,9 @@ function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem
   const run = view.action === "check" ? recovery.onCheck : recovery.onReload;
   const action = view.action === undefined || run === undefined ? undefined
     : <Button size="sm" variant="secondary" disabled={recovery.busy} onClick={event => {
-      if (view.action === "check") event.currentTarget.closest<HTMLElement>("[data-intake-status]")?.focus();
+      if (view.action === "check" && document.activeElement === event.currentTarget) {
+        event.currentTarget.closest<HTMLElement>("[data-intake-status]")?.focus();
+      }
       run();
     }}>{label}</Button>;
   return (
