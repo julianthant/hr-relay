@@ -8,6 +8,7 @@ const contextSchema = z.object({
   landing: z.boolean().optional(),
   base: z.string(), head: z.string(), draft: z.boolean(), filters: z.record(z.string(), z.string()),
   affected: z.object({ core: z.boolean(), underfilled: z.boolean().optional(), shardCount: z.number().int().nonnegative(),
+    pastCapCount: z.number().int().nonnegative().optional(),
     shards: z.array(z.array(z.string().startsWith("tests/")).min(1)) }).optional(),
 });
 const matrixSchema = z.object({ include: z.array(z.object({
@@ -54,10 +55,11 @@ function validateRelease(context: Context, manual: boolean, release: boolean) {
 function affectedShards(context: Context, fast: boolean) {
   if (!fast && context.affected === undefined) return [];
   if (fast && context.affected !== undefined) {
-    const { shards, shardCount } = context.affected;
+    const { shards, shardCount, pastCapCount } = context.affected;
     const expected = Math.min(shardCount, context.landing ? 6 : 2);
     if (context.affected.underfilled) {
-      if (context.landing || !context.affected.core || shards.length >= expected) {
+      if (context.landing || !context.affected.core || shards.length >= expected
+        || pastCapCount === undefined || pastCapCount < shardCount - shards.length) {
         throw new Error("Invalid omitted shard plan.");
       }
     } else if (shards.length !== expected) {

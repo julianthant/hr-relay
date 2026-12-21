@@ -55,6 +55,7 @@ describe("development task push", () => {
     expect(checks).toContain("SOURCE_GUARDS: &source-guards >-");
     expect(checks).toContain('npm run test:architecture -- "${guards[@]}" --reporter=verbose --maxWorkers=3');
     const ubuntu = job(development, "ubuntu", false);
+    expect(ubuntu.match(/^ {4}if: (.+)$/mu)?.[1]).not.toMatch(/always\(|cancelled\(|failure\(/u);
     expect(ubuntu).toContain("SOURCE_GUARDS: *source-guards");
     const runner = readFileSync("scripts/test/ci-run.sh", "utf8");
     expect(runner).toContain('read -ra checked <<< "$SOURCE_GUARDS"');
@@ -79,6 +80,20 @@ describe("development task push", () => {
     expect(header).toContain("group: ci-${{ github.workflow }}-${{ github.ref }}");
     expect(header).toContain("cancel-in-progress: true");
   });
+
+  it.each([{ pastCap: [], excluded: [] }, { pastCap: [], excluded: ["tests/native.integration.test.ts"] },
+    { pastCap: ["tests/native.integration.test.ts"], excluded: ["tests/native.integration.test.ts"] },
+    { pastCap: ["tests/scheduled.integration.test.ts"], excluded: [] }])(
+    "rejects underfilled selection with invalid cap omissions $pastCap and exclusions $excluded", ({ pastCap, excluded }) => {
+      const script = development.match(/id: affected\n[\s\S]*?\| node -e '([^']+)'/u)?.[1];
+      assert.ok(script);
+      const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", input: JSON.stringify({
+        core: true, shardCount: 2, shards: [["tests/scheduled.integration.test.ts"]], underfilled: true,
+        pastCap, excluded,
+      }) });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Invalid omitted shard evidence.");
+    });
 
   it.each([{ landing: false, offset: 8, cap: 2 }, { landing: true, offset: 4, cap: 6 }])(
     "selects affected shards for landing=$landing and rejects pull requests", ({ landing, offset, cap }) => {

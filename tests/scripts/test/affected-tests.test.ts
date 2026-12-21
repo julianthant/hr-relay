@@ -40,7 +40,7 @@ describe("affected integration job summary", () => {
       input: JSON.stringify({ ...scheduled, pastCap, excluded }),
       env: { ...process.env, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: jobSummary },
     });
-    expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify(scheduled)}\n`);
+    expect(readFileSync(output, "utf8")).toBe(`plan=${JSON.stringify({ ...scheduled, pastCapCount: pastCap.length })}\n`);
     expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
   });
 });

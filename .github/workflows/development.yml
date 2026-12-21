@@ -150,6 +150,12 @@ jobs:
             const { readFileSync, appendFileSync } = require("node:fs");
             const { pastCap, excluded, ...scheduled } = JSON.parse(readFileSync(0, "utf8"));
             const { core, shards, shardCount } = scheduled;
+            if (scheduled.underfilled && (!Array.isArray(pastCap) || pastCap.length < shardCount - shards.length
+              || pastCap.length === 0 || new Set(pastCap).size !== pastCap.length
+              || pastCap.some(file => typeof file !== "string" || !file.startsWith("tests/")
+                || !file.endsWith(".integration.test.ts") || excluded.includes(file) || shards.flat().includes(file)))) {
+              throw new Error("Invalid omitted shard evidence.");
+            }
             console.log(`core=${core} shards=${shards.length}/${shardCount}`);
             shards.forEach((s, i) => console.log(`shard ${i + 1}: ${s.join(" ")}`));
             const hasOmissions = pastCap.length > 0 || excluded.length > 0;
@@ -163,7 +169,7 @@ jobs:
             const summary = lines.join("\n") + "\n";
             appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
             console.log(summary);
-            appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify(scheduled)}\n`);
+            appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify({ ...scheduled, pastCapCount: pastCap.length })}\n`);
           '
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter

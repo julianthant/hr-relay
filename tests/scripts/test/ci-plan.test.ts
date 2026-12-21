@@ -89,7 +89,7 @@ describe("flat CI plan", () => {
 
   it.each([{ shards: [] }, { shards: [["tests/small.integration.test.ts"]] }])(
     "requires explicit evidence when ordinary files exceed available coder capacity ($shards)", ({ shards }) => {
-      const affected = { core: true, shardCount: shards.length + 1, shards, underfilled: true };
+      const affected = { core: true, shardCount: shards.length + 1, shards, underfilled: true, pastCapCount: 1 };
       const push = context("fast", { base: "development", head: "task/ci/push", event: "push", affected });
       const plan = createCiPlan(push);
       expect(plan).toMatchObject({ integration: shards.length > 0, testJobs: 8 + shards.length });
@@ -98,7 +98,11 @@ describe("flat CI plan", () => {
       expect(() => createCiPlan({ ...push, affected: { ...affected, underfilled: false } })).toThrow();
       expect(() => createCiPlan({ ...push, affected: { ...affected, core: false } })).toThrow();
       expect(() => createCiPlan({ ...push, affected: { ...affected, shardCount: shards.length } })).toThrow();
-      const complete = { ...affected, shardCount: shards.length, underfilled: false };
+      for (const pastCapCount of [undefined, 0, -1, 0.5]) {
+        expect(() => createCiPlan({ ...push, affected: { ...affected, pastCapCount } })).toThrow();
+      }
+      expect(() => createCiPlan({ ...push, affected: { ...affected, shardCount: shards.length + 2 } })).toThrow("Invalid omitted shard plan.");
+      const complete = { ...affected, shardCount: shards.length, underfilled: false, pastCapCount: 0 };
       expect(createCiPlan({ ...push, affected: complete }).ubuntu.include).toEqual(plan.ubuntu.include);
     });
 
