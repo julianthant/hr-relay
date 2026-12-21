@@ -4,6 +4,12 @@ import type { PanelRoot } from "./driver-controls.js";
 
 const modal = ".modal-window-pe, .pe-modal-container";
 
+export const peopleSelectors = deepFreeze({
+  person: ".empName",
+  grid: "#payRuleGrid",
+  save: '[id="com.kronos.wfc.ngui.peopleeditor.save"] button[aria-label="Save"]',
+});
+
 export const payRuleUi = deepFreeze({
   home: (page: Page) => new URL("/wfd/home", page.url()).href,
   peopleOption: (root: PanelRoot) => root.getByRole("option", { name: /^\s*People\s*$/iu })
@@ -12,9 +18,9 @@ export const payRuleUi = deepFreeze({
     const url = URL.parse(frame.url());
     return url !== null && url.origin === new URL(page.url()).origin && /\/managePeople(?:[/?#]|$)/iu.test(url.pathname);
   }),
-  person: (root: Frame) => root.locator(".empName:visible"),
+  person: (root: Frame) => root.locator(`${peopleSelectors.person}:visible`),
   timekeeper: (root: Frame) => root.locator('.panel-heading[data-target="#TimekeeperPanelPlugin"]'),
-  grid: (root: Frame) => root.locator("#payRuleGrid"),
+  grid: (root: Frame) => root.locator(peopleSelectors.grid),
   column: (root: Frame) => root.locator("#payRuleGrid .renderer-grid-header").filter({ hasText: /^Pay Rule$/u }),
   add: (root: Frame, index: number) => root.locator(`#row${index}payRuleGrid .iconBtn[title='Add Row']`),
   editorCells: (root: Frame, index: number) => root.locator(`#row${index}payRuleGrid [role='gridcell']`),
@@ -25,5 +31,5 @@ export const payRuleUi = deepFreeze({
   calendarButton: (root: Frame) => root.locator("#datetimeeditorpayRuleGrideffectiveDate .jqx-icon-calendar"),
   calendar: (root: Frame) => root.locator(".jqx-calendar:visible"),
   dateInput: (root: Frame) => root.locator("#inputdatetimeeditorpayRuleGrideffectiveDate"),
-  save: (root: Frame) => root.locator('[id="com.kronos.wfc.ngui.peopleeditor.save"] button[aria-label="Save"]'),
+  save: (root: Frame) => root.locator(peopleSelectors.save),
 });

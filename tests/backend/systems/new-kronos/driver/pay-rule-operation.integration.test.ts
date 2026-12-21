@@ -191,23 +191,55 @@ describe("People editor through the New Kronos driver", () => {
     assert.equal(await f.saves(), 0);
   });
 
-  it("blocks employee drift during the Save gesture", async () => {
-    const f = await fixture({ fullPage: true });
+  it.each(["replacement before press", "replacement during press", "duplicate during press"])(
+    "blocks Save after %s",
+    async change => {
+      const f = await fixture();
+      await f.driver.stagePayRule(target);
+      const editor = f.page.frameLocator("iframe");
+      await editor.locator("#save").evaluate((node, kind) => {
+        const event = kind === "replacement before press" ? "pointermove" : "pointerdown";
+        window.addEventListener(event, () => {
+          const copy = node.cloneNode(true);
+          if (kind === "duplicate during press") node.after(copy);
+          else node.replaceWith(copy);
+          document.body.dataset.saveChange = kind;
+        }, { once: true });
+        document.addEventListener("click", () => { document.body.dataset.saveClick = "received"; });
+      }, change);
+      await assert.rejects(f.driver.savePayRule(target, capability()), /dispatch was not observed|not attached/u);
+      assert.equal(await editor.locator("body").getAttribute("data-save-change"), change);
+      assert.equal(await editor.locator("body").getAttribute("data-save-click"), null);
+      assert.equal(await f.saves(), 0);
+      await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
+    },
+  );
+
+  it.each([true, false])("blocks employee drift during the Save gesture, full page = %s", async fullPage => {
+    const f = await fixture({ fullPage });
     assert.deepEqual(await f.driver.stagePayRule(target), target);
-    const employee = f.page.locator(".empName");
+    const editor = fullPage ? f.page : f.page.frameLocator("iframe");
+    const employee = editor.locator(".empName");
     const other = "Other 10000002";
     await employee.evaluate((node, title) => {
       window.addEventListener("pointerdown", () => { node.setAttribute("title", title); }, { once: true });
     }, other);
+    const saveButton = editor.locator("#save");
+    await saveButton.evaluate(button => {
+      for (const event of ["mousedown", "pointerup", "mouseup", "focus"]) {
+        button.addEventListener(event, () => { button.setAttribute("data-unsafe-event", event); });
+      }
+    });
     const save = f.driver.savePayRule(target, capability());
     await assert.rejects(save);
     assert.equal(await employee.getAttribute("title"), other);
+    assert.equal(await saveButton.getAttribute("data-unsafe-event"), null);
     assert.equal(await f.saves(), 0);
     await assert.rejects(save, /dispatch was not observed/u);
     await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
   });
 
-  it.each(["missing", "hidden", "duplicated", "conflicting"])("blocks %s employee identity during the Save gesture", async identity => {
+  it.each(["missing", "hidden", "duplicated", "conflicting", "rendered contents"])("blocks %s employee identity during the Save gesture", async identity => {
     const f = await fixture({ fullPage: true });
     await f.driver.stagePayRule(target);
     await f.page.locator(".empName").evaluate((node, change) => {
@@ -217,6 +249,9 @@ describe("People editor through the New Kronos driver", () => {
         if (change === "hidden") node.setAttribute("style", "visibility:hidden");
         if (change === "duplicated") document.body.append(node.cloneNode(true));
         if (change === "conflicting") node.textContent = "Other 10000002";
+        if (change === "rendered contents") {
+          node.insertAdjacentHTML("afterend", '<div class="empName" style="display:contents"><span>Other 10000002</span></div>');
+        }
       }, { once: true });
     }, identity);
     await assert.rejects(f.driver.savePayRule(target, capability()), /dispatch was not observed/u);
@@ -225,14 +260,26 @@ describe("People editor through the New Kronos driver", () => {
     assert.equal(await f.saves(), 0);
   });
 
-  it("saves the visible employee when a hidden header names another", async () => {
+  it.each(["hidden", 'style="visibility:hidden"'])("saves the visible employee with a concealed header %#", async concealment => {
     const f = await fixture({ fullPage: true });
     await f.driver.stagePayRule(target);
-    await f.page.locator(".empName").evaluate(node => {
-      node.insertAdjacentHTML("afterend", '<div class="empName" title="Other 10000002" hidden></div>');
-    });
+    await f.page.locator(".empName").evaluate((node, attribute) => {
+      node.insertAdjacentHTML("afterend", `<div class="empName" title="Other 10000002" ${attribute}>Other 10000002</div>`);
+    }, concealment);
     await f.driver.savePayRule(target, capability());
     assert.equal(await f.saves(), 1);
+  });
+
+  it("continues to settlement when Save reloads People", async () => {
+    const f = await fixture({ fullPage: true });
+    await f.driver.stagePayRule(target);
+    await f.page.locator("#save").evaluate(button => {
+      button.addEventListener("click", () => location.reload(), { once: true });
+    });
+    await f.driver.savePayRule(target, capability());
+    assert.equal(f.visits(), 2);
+    assert.equal(await f.saves(), 1);
+    await assert.rejects(f.driver.savePayRule(target, capability()), /not staged/u);
   });
 
   it.each(["code", "employee", "expiry", "cancellation"])("prevents Save after %s changes", async mismatch => {

@@ -11,7 +11,7 @@ import { assertMintedMutationCapability } from "../../../../workflow-kit/mutatio
 import { recordBrowserAction } from "../../browser-shared/action-notes.js";
 import { clickWithMutationCapability } from "../../browser-shared/mutation-click.js";
 import { CONTROL_TIMEOUT_MS, NewKronosDriverError, pollUntil, type KronosVisit } from "./driver-controls.js";
-import { gridDate, observePeopleGrid, peopleEmployee, readGridRows, readPeopleGrid } from "./pay-rule-grid.js";
+import { gridDate, observePeopleSave, peopleEmployee, readGridRows, readPeopleGrid } from "./pay-rule-grid.js";
 import { payRuleUi as ui } from "./pay-rule-ui-registry.js";
 import { assertPerson, openPayRules, peopleClick, peopleFrame } from "./people-visit.js";
 
@@ -152,68 +152,36 @@ async function stage(visit: KronosVisit, target: ReviewedPayRule) {
   return { ...staged, values };
 }
 
-function guardSaveEmployee(button: Element, emplId: string) {
-  const controller = new AbortController();
-  window.addEventListener("click", event => {
-    if (!event.composedPath().includes(button)) return;
-    let allow = false;
-    try {
-      const people = Array.from(document.querySelectorAll(".empName")).filter(person => {
-        const { width, height } = person.getBoundingClientRect();
-        return width > 0 && height > 0 && person.checkVisibility({ visibilityProperty: true });
-      });
-      const ids = new Set(people.flatMap(person =>
-        `${person.getAttribute("title") ?? ""} ${person.textContent ?? ""}`.match(/(?<!\d)\d{8}(?!\d)/gu) ?? []));
-      allow = people.length === 1 && ids.size === 1 && ids.has(emplId);
-    } finally {
-      if (!allow) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-    }
-  }, { capture: true, signal: controller.signal });
-  return { stop() { controller.abort(); } };
-}
+type SaveObservation = Awaited<ReturnType<typeof observePeopleSave>>;
 
-async function clickForEmployee(
-  visit: KronosVisit, button: ElementHandle<HTMLElement | SVGElement>, emplId: string, capability: MutationCapability,
-) {
-  const identity = await button.evaluateHandle(guardSaveEmployee, emplId);
-  try {
-    visit.assertCurrent();
-    await clickWithMutationCapability(capability, button, CONTROL_TIMEOUT_MS);
-  } finally {
-    try {
-      await identity.evaluate(guard => guard.stop());
-    } finally {
-      await identity.dispose();
-    }
-  }
+async function releaseSaveObservation(button: ElementHandle, observation: SaveObservation | undefined) {
+  const [stop] = await Promise.allSettled([observation?.evaluate(guard => guard.stop())]);
+  const disposals = await Promise.allSettled([observation?.dispose(), button.dispose()]);
+  return [stop, ...disposals];
 }
 
 async function clickSave(visit: KronosVisit, staged: StagedRule, capability: MutationCapability) {
   visit.assertCurrent();
   const button = await ui.save(staged.root).elementHandle({ timeout: CONTROL_TIMEOUT_MS });
+  let observation: SaveObservation | undefined;
+  let cleanup: Awaited<ReturnType<typeof releaseSaveObservation>>;
   try {
     visit.assertCurrent();
-    const observation = await ui.grid(staged.root).evaluateHandle(observePeopleGrid, button, { timeout: CONTROL_TIMEOUT_MS });
-    try {
-      const rows = readGridRows(await observation.evaluate(state => state.grid));
-      await stagedValues(visit, staged, rows);
-      await observation.evaluate(({ guard }) => {
-        if (!guard) throw new Error("Missing People grid guard");
-        guard.armed = true;
-      });
-      await clickForEmployee(visit, button, staged.values.emplId, capability);
-    } finally {
-      try {
-        await observation.evaluate(({ guard }) => guard?.stop());
-      } finally {
-        await observation.dispose();
-      }
-    }
+    observation = await observePeopleSave(staged.root, button, staged.values.emplId);
+    const rows = readGridRows(await observation.evaluate(state => state.grid));
+    await stagedValues(visit, staged, rows);
+    visit.assertCurrent();
+    await observation.evaluate(guard => guard.arm());
+    visit.assertCurrent();
+    await clickWithMutationCapability(capability, button, CONTROL_TIMEOUT_MS);
   } finally {
-    await button.dispose();
+    cleanup = await releaseSaveObservation(button, observation);
+  }
+  for (const result of cleanup) {
+    if (result.status === "fulfilled") continue;
+    const error: unknown = result.reason;
+    if (error instanceof Error && /Execution context was destroyed|Cannot find context with specified id/u.test(error.message)) continue;
+    throw error;
   }
 }
 
