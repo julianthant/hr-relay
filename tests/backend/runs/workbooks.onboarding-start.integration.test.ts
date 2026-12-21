@@ -5,12 +5,16 @@ import { UUID_4 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { launchRefusal } from "../../../src/backend/runs/start/launch-modes.js";
 import { readableWorkflowDescriptor } from "../../../src/backend/app/registries/workflow-descriptors.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
+import { createStartCommandResultQuery } from "../../../src/backend/runs/queries/start-command-result.js";
 import { authenticateOnboardingRosterExecution } from "../../../src/backend/runs/workbooks.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { RunWorkbookReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
+import { startCommandFingerprint } from "../../../src/models/dashboard/start-command-result.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_FIELDS } from "../../../src/models/workflows/onboarding/roster.js";
+import { StartCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.js";
@@ -71,6 +75,25 @@ async function fixture(workflow: AnyWorkflowDescriptor = descriptor) {
 }
 
 describe("selected saved Onboarding row start authority", () => {
+  it("reconciles a lost live Rehire reply while the generic live launch is held", async () => {
+    const installed = readableWorkflowDescriptor("onboarding");
+    assert.ok(installed);
+    assert.ok(launchRefusal(installed, false));
+    const f = await fixture(installed);
+    const { record } = f.plan();
+    const command = StartCommandRequestSchema.parse(world.startCommand(record));
+    const result = f.kernel.execute(command);
+    assert.ok(result.state === "applied");
+    const read = createStartCommandResultQuery(f.database);
+    const lookup = { commandId: command.commandId, actorId: LOCAL_OPERATOR_ACTOR_ID,
+      commandFingerprint: startCommandFingerprint(command), dryRun: false };
+    const position = f.database.changes.capturedChangeKey();
+    assert.deepEqual(read(lookup), { state: "recorded", commandFingerprint: lookup.commandFingerprint,
+      dryRun: false, result: { state: "applied", commandId: command.commandId, affectedTargets: result.affectedTargets } });
+    assert.deepEqual(read({ ...lookup, dryRun: true }), { state: "unavailable" });
+    assert.deepEqual(f.database.changes.capturedChangeKey(), position);
+  });
+
   it("blocks registered new-hire Start and Rerun before planning and admits explicit preview and live rehire", async () => {
     const installed = readableWorkflowDescriptor("onboarding");
     assert.ok(installed);

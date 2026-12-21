@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CommandIdSchema } from "../../../../rules/identity/ids.js";
+import { CommandIdSchema, FingerprintSchema } from "../../../../rules/identity/ids.js";
 import { CommandRefusal } from "../../../runs/commands/command-refusal.js";
 import { BulkRunCommandRequestSchema, DashboardCommandRequestSchema } from "../../../../rules/commands/commands.js";
 import { createOperatorCommandIngress } from "../../../runs/commands/operator-command-ingress.js";
@@ -10,7 +10,11 @@ import type { HonoRequest } from "hono";
 import type { DashboardApp } from "./api-types.js";
 import type { CommandsRouteDeps } from "./commands-types.js";
 
-const WorkerCommandPathSchema = z.strictObject({ commandId: CommandIdSchema });
+const CommandResultPathSchema = z.strictObject({ commandId: CommandIdSchema });
+const StartResultQuerySchema = z.strictObject({
+  commandFingerprint: z.tuple([FingerprintSchema]),
+  dryRun: z.tuple([z.enum(["true", "false"])]),
+});
 
 async function readCommandJson(request: HonoRequest): Promise<unknown> {
   const text = await request.text();
@@ -20,6 +24,26 @@ async function readCommandJson(request: HonoRequest): Promise<unknown> {
     if (!(cause instanceof SyntaxError)) throw cause;
     throw new MalformedCommandJsonError(cause);
   }
+}
+
+function registerCommandResultRoutes(app: DashboardApp, deps: CommandsRouteDeps): void {
+  app.get("/api/v1/worker-commands/:commandId", c => {
+    const { commandId } = CommandResultPathSchema.parse(c.req.param());
+    if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
+    return c.json(deps.workerCommandResult(commandId));
+  });
+  app.get("/api/v1/run-commands/:commandId/resume-result", c => {
+    const { commandId } = CommandResultPathSchema.parse(c.req.param());
+    if (deps.resumeCommandResult === undefined) throw new Error("resume-command-result-unavailable");
+    return c.json(deps.resumeCommandResult(commandId));
+  });
+  app.get("/api/v1/run-commands/:commandId/start-result", c => {
+    const { commandId } = CommandResultPathSchema.parse(c.req.param());
+    const { commandFingerprint: [commandFingerprint], dryRun: [dryRun] } = StartResultQuerySchema.parse(c.req.queries());
+    if (deps.startCommandResult === undefined) throw new Error("start-command-result-unavailable");
+    c.header("Cache-Control", "no-store");
+    return c.json(deps.startCommandResult({ commandId, actorId: c.get("requestActorId"), commandFingerprint, dryRun: dryRun === "true" }));
+  });
 }
 
 export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDeps): void {
@@ -53,17 +77,7 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
   });
 
 
-  // Outside /api/v1/commands/: a read must not cross the mutation ingress guard.
-  app.get("/api/v1/worker-commands/:commandId", c => {
-    const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
-    if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");
-    return c.json(deps.workerCommandResult(commandId));
-  });
-  app.get("/api/v1/run-commands/:commandId/resume-result", c => {
-    const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
-    if (deps.resumeCommandResult === undefined) throw new Error("resume-command-result-unavailable");
-    return c.json(deps.resumeCommandResult(commandId));
-  });
+  registerCommandResultRoutes(app, deps);
 
   app.post("/api/v1/commands/bulk", async (c) => {
     const body = await readCommandJson(c.req);

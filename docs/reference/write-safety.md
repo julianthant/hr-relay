@@ -322,7 +322,9 @@ including delegated successors. Existing command replay returns its recorded out
 Same-attempt requeue retains the original mode and lifecycle recovery checks; it has no new
 launch check of its own. The runtime Preflight `runScope` checks the resolved run descriptor and
 envelope mode for top-level queued-run admission, worker claim and run session construction.
-A refusal there is blocked Preflight. This also constrains queued work created before a hold.
+Canonical worker claim selection skips queued runs whose resolved descriptor refuses their retained
+launch mode, including runs created before a hold. They stay visible in Queue and can be cancelled.
+Eligible runs keep their claim order and still pass final Preflight before claiming.
 A hold grants no authority to change an interrupted attempt's mode or resolve an uncertain write.
 
 ## Dry runs
