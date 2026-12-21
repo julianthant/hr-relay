@@ -1,7 +1,7 @@
 
 import { z } from "zod";
 import { flow } from "../../../src/workflow-kit/flow.js";
-import { defineWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
+import { bindWorkflowDelegationTargets, defineWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { defineTaskContract } from "../../../src/models/task/task-contract.js";
 import { ContractFieldPathSchema } from "../../../src/models/task/task-contract.js";
 import type { ItemId } from "../../../src/rules/identity/ids.js";
@@ -65,7 +65,7 @@ export const FixtureStage = defineTaskContract({
 export const FixtureCommit = defineTaskContract({
   id: TaskIdSchema.parse("ucpath/submit-termination"),
   title: "Submit Termination",
-  effect: "commit" as const,
+  effect: "commit" as const, launch: { state: "live" },
   input: SubjectInput,
   output: ProofSchema,
   errorCodes: ["submit-failed", "wrong-subject"] as const,
@@ -118,7 +118,6 @@ const FixtureCanonicalInput = defineCanonicalInput(
   [{ eid: "10800000", mode: "write" }, { eid: "10800001", mode: "read-only", notes: ["a"] }],
 );
 
-/** Derived per child, from the note — never an array index or a run id. */
 export function fixtureChildItemId(input: { readonly note: string }): ItemId {
   const suffix = [...input.note]
     .map((character) => character.codePointAt(0)?.toString(16) ?? "0")
@@ -227,3 +226,5 @@ export const fixtureChildDescriptor = defineWorkflowDescriptor({
     .step("probe", FixtureReadReceipt, { dependsOn: [], replay: "checkpoint", bind: ({ input }) => ({ eid: input.eid }) })
     .build({ schema: FixtureChildResult, dependsOn: ["probe"], derive: ({ outputs }) => ({ acknowledged: outputs.probe.present }) }),
 });
+
+bindWorkflowDelegationTargets([fixtureDescriptor, fixtureChildDescriptor]);

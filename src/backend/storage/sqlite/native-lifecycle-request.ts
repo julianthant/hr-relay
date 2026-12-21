@@ -8,6 +8,10 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, CanonicalAcknowledgePauseRequestSchema, CanonicalCreateRunRequestSchema, CanonicalClaimNextRequestSchema, CanonicalTransitionRequestSchema, CanonicalRenewClaimRequestSchema, CanonicalWorkerTransitionRequestSchema, CanonicalFailureTerminalizeRequestSchema, CanonicalSuccessTerminalizeRequestSchema, CanonicalCancellationTerminalizeRequestSchema, CanonicalRequeueRequestSchema, CanonicalRetrySourceRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalDeleteRequestSchema, CanonicalPurgeRequestSchema } from "./run-store-contracts.js";
 
+const RetainedCreateRunRequestSchema = CanonicalCreateRunRequestSchema.extend({
+  sourceBound: PublicRerunPlanSchema.extend({ confirmationCommandId: SourceBoundRunSchema.shape.confirmationCommandId }).optional(),
+});
+
 const schemas = {
   "application-admission": ApplicationAdmissionRequestSchema,
   pause: CanonicalPauseRequestSchema, resume: CanonicalPauseRequestSchema, "acknowledge-pause": CanonicalAcknowledgePauseRequestSchema,
@@ -17,7 +21,7 @@ const schemas = {
   "delegation-settlement": DelegationSettlementRequestSchema,
   "delegation-refresh": DelegationRefreshRequestSchema, DelegationRefreshRequestSchema,
   "delegation-retry": DelegationRetryRequestSchema,
-  create:CanonicalCreateRunRequestSchema.extend({sourceBound:PublicRerunPlanSchema.extend({confirmationCommandId:SourceBoundRunSchema.shape.confirmationCommandId}).optional()}),"claim-next":CanonicalClaimNextRequestSchema,transition:CanonicalTransitionRequestSchema,
+  create:RetainedCreateRunRequestSchema,"claim-next":CanonicalClaimNextRequestSchema,transition:CanonicalTransitionRequestSchema,
   "renew-claim":CanonicalRenewClaimRequestSchema,"worker-transition":CanonicalWorkerTransitionRequestSchema,
   terminalize:z.union([CanonicalFailureTerminalizeRequestSchema,CanonicalSuccessTerminalizeRequestSchema,CanonicalCancellationTerminalizeRequestSchema]),
   recover:CanonicalRecoverRunRequestSchema,requeue:CanonicalRequeueRequestSchema,retry:CanonicalRetrySourceRequestSchema,

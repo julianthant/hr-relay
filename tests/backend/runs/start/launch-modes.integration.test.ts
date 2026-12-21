@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { it } from "vitest";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { launchModes, launchRefusal } from "../../../../src/backend/runs/start/launch-modes.js";
+import { LaunchModesSchema } from "../../../../src/models/dashboard/bootstrap.js";
+import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
+import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
+import { oneTimeWriteDescriptor, unverifiedWriteDescriptor, writeFixtureDescriptorWithoutDryRunArm } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { WRITE_FIXTURE_EID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { childWriteRecoveryRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
+import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
+import { UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+
+const hold = { state: "preview-only", reason: "The saved draft cannot be verified.", stopPoint: "Stops before Save." } as const;
+
+function candidate(launch?: typeof hold, dryRun: "unsupported" | "stop-after-prepare" = "stop-after-prepare") {
+  const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
+  return oneTimeWriteDescriptor(defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example,
+    ...(launch === undefined ? {} : { launch }) }), { dryRun });
+}
+
+it("blocks both modes when a commit has no capability declaration", () => {
+  const descriptor = candidate();
+  const modes = LaunchModesSchema.parse(launchModes(descriptor));
+  assert.equal(modes.state, "unverified");
+  assert.equal(modes.supportsDryRun, true);
+  assert.match(launchRefusal(descriptor, false) ?? "", /cannot verify/u);
+  assert.match(launchRefusal(descriptor, true) ?? "", /cannot verify/u);
+});
+
+it.each(["missing", "preview-only"])("blocks %s metadata before unsupported dry-run advice or plan storage", async state => {
+  const descriptor = state === "missing" ? unverifiedWriteDescriptor() : candidate(hold, "unsupported");
+  const h = await sourceBoundHarness(descriptor, undefined, undefined, { admitTestSubject: async () => assert.fail("unexpected test subject lookup") });
+  try {
+    const message = "Relay cannot verify a supported launch mode for this workflow.";
+    assert.deepEqual(launchModes(descriptor), { state: "unverified", supportsDryRun: false, reason: message });
+    const { planner } = h;
+    assert.ok(typeof planner.prepareAndPlan === "function");
+    for (const dryRun of [false, true]) {
+      assert.throws(() => h.proposal(undefined, undefined, dryRun), { message });
+      await assert.rejects(planner.prepareAndPlan({ workflowId: descriptor.id, submissions: [], dryRun,
+        rerunSource: { runId: UUID_4, expectedVersion: 1, intent: "rerun", selectedStepKeys: [] } }, new AbortController().signal), { message });
+    }
+    await assert.rejects(planner.prepareAndPlan({ workflowId: descriptor.id, submissions: [{}], dryRun: true, testSubject: "synthetic" },
+      new AbortController().signal), { message });
+    assert.deepEqual(h.planIds.minted(), []);
+    assert.deepEqual(h.queueRoots, []);
+  } finally { await h.dispose(); }
+});
+
+it("keeps live Start available when only preview is unsupported", async () => {
+  const h = await sourceBoundHarness(writeFixtureDescriptorWithoutDryRunArm);
+  try {
+    assert.deepEqual(launchModes(h.descriptor), { state: "live", supportsDryRun: false });
+    const preview = h.proposal(undefined, undefined, true);
+    assert.equal(preview.refused[0].code, "dry-run-unsupported");
+    assert.match(preview.refused[0].message, /declares dryRun:"unsupported"/u);
+    assert.equal(h.start(h.proposal()).envelope.dryRun, false);
+  } finally { await h.dispose(); }
+});
+
+it("carries a delegated preview boundary to the parent without authorizing live work", () => {
+  const parent = childWriteRecoveryRoot.descriptor;
+  bindWorkflowDelegationTargets([parent, candidate(hold)]);
+  assert.deepEqual(launchModes(parent), { ...hold, supportsDryRun: true });
+  assert.equal(launchRefusal(parent, false), hold.reason);
+  assert.equal(launchRefusal(parent, true), undefined);
+});
+
+it("refuses direct live Start and Rerun before planning and preserves explicit preview", async () => {
+  const h = await sourceBoundHarness();
+  try {
+    h.registerDescriptor(candidate(hold));
+    assert.deepEqual(LaunchModesSchema.parse(launchModes(h.descriptor)), { ...hold, supportsDryRun: true });
+    assert.throws(() => h.proposal(), { message: hold.reason });
+    await assert.rejects(h.planner.prepareAndPlan?.({ workflowId: h.descriptor.id, submissions: [], dryRun: false,
+      rerunSource: { runId: UUID_4, expectedVersion: 1, intent: "rerun", selectedStepKeys: [] } },
+    new AbortController().signal) ?? assert.fail("missing prepared planner"),
+    { code: "target-not-found", message: "Rerun source does not exist" });
+    assert.deepEqual(h.planIds.minted(), []);
+    assert.deepEqual(h.queueRoots, []);
+    const preview = h.proposal(undefined, undefined, true);
+    assert.equal(preview.dryRun, true);
+    assert.equal(preview.planned.length, 1);
+    assert.equal(h.start(preview).envelope.dryRun, true);
+  } finally { await h.dispose(); }
+});
+
+it("rechecks a reviewed live plan against a newly held commit before enqueue", async () => {
+  const h = await sourceBoundHarness();
+  try {
+    const plan = h.proposal();
+    assert.equal(plan.dryRun, false);
+    h.registerDescriptor(candidate(hold));
+    const result = await h.kernel.executeStart(h.command(plan));
+    assert.ok(result.state === "rejected");
+    assert.equal(result.code, "policy-refused");
+    assert.equal(result.message, hold.reason);
+    assert.equal(h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy, undefined);
+    assert.deepEqual(h.database.authority.runs.listByWorkflow(h.descriptor.id), []);
+    assert.deepEqual(h.queueRoots, []);
+  } finally { await h.dispose(); }
+});
+
+it("refuses a live parent before enqueue when its registered child is preview-only", async () => {
+  const parent = compileWorkflow({ ...childWriteRecoveryRoot.definition }).descriptor;
+  const child = candidate(hold);
+  const h = await sourceBoundHarness(parent, undefined, undefined, { childDescriptors: [child] });
+  try {
+    assert.throws(() => h.planner.plan({ workflowId: parent.id, submissions: [{ eid: WRITE_FIXTURE_EID }], dryRun: false }), { message: hold.reason });
+    assert.deepEqual(h.planIds.minted(), []);
+    assert.deepEqual(h.database.authority.runs.listByWorkflow(parent.id), []);
+    assert.deepEqual(h.queueRoots, []);
+  } finally { await h.dispose(); }
+});
+
+it("returns the launch reason when Retry would create a forbidden live successor", async () => {
+  const h = await sourceBoundHarness();
+  try {
+    const source = h.start(h.proposal());
+    const run = requireLifecycleApplied(h.lifecycle.transition({ commandId: h.ids.uuid(),
+      runId: source.envelope.runId, expectedVersion: source.version,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: h.clock.now().toISOString() } }));
+    h.registerDescriptor(candidate(hold));
+    assert.equal(h.descriptor.contractFingerprint, run.envelope.contractFingerprint);
+    const result = h.kernel.execute({ commandId: h.ids.uuid(), requestedAt: h.clock.now().toISOString(),
+      requestedBy: "local-operator", source: "dashboard", family: "run", type: "retry",
+      target: { runId: run.envelope.runId, expectedVersion: run.version } });
+    assert.ok(result.state === "rejected");
+    assert.equal(result.code, "policy-refused");
+    assert.equal(result.message, hold.reason);
+    assert.equal(h.queueRoots.length, 1);
+    assert.deepEqual(h.database.authority.runs.listByWorkflow(h.descriptor.id), [run]);
+  } finally { await h.dispose(); }
+});

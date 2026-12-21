@@ -51,6 +51,31 @@ inputs. A changed or new presentation requires operator approval, a UI-only impl
 mock data and references, then wiring. Workflow-varying counts, order, text, branches, and sources
 use existing components. Served Explorer timelines come from registered backend definitions.
 
+## Launch mode wire
+
+`GET /api/v1/bootstrap` serves `workflows[].start.launchModes` from
+`src/backend/runs/queries/bootstrap.ts`, using the shared graph policy in
+[Write safety](write-safety.md#launch-availability). The strict `LaunchModesSchema` and
+`LaunchModes` type live in `src/models/dashboard/bootstrap.ts`.
+
+| State | Fields besides `state` | Consumer contract |
+| --- | --- | --- |
+| `live` | `supportsDryRun` (boolean) | Preserve live choice and default. Offer dry run only when supported. |
+| `preview-only` | `supportsDryRun: true`, `reason`, `stopPoint`, optional `liveInputMode` | Allow live only when every input has the declared `mode`. Otherwise display the reason and stop point and require an explicit dry run, including on Rerun. |
+| `unverified` | `supportsDryRun` (boolean), `reason` | Block both modes. The boolean describes graph support only. |
+
+The producer emits the field for every served workflow. The explanation and stop point come from
+sealed repository task declarations or fixed Relay copy. The wire schema permits omission in
+older fixtures. Consumers must treat missing availability as unverified and reject malformed wire
+data. Start, Rerun (including one-click Rerun) and Intake must consult the current workflow's
+entry, independently of sample read-only access and environment readiness. They must send the
+existing `dryRun` boolean, preserving an interrupted attempt's mode. Prior runs, upload dry-run
+support and workflow selection grant no live capability.
+
+The wire and backend checks are available independently of presentation. The mounted mode
+choices require the separate Start and Rerun UI work. Port-specific preview holds require the
+corresponding sealed task declarations and verified workflow stop points in the installed ports.
+
 ## Assistant setup and preference transport
 
 `AssistantQueries` exposes the respond, turn queue, history, conversation, attachment and activity routes, plus the model catalog and
@@ -201,7 +226,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
+| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/run-commands/:commandId/resume-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
@@ -244,6 +269,14 @@ and the runs its audit changed, with each run's version before and after, or `un
 readback confirms only when the reported runs equal those changes, the selected run's change starts
 at the expected version, a nested run's Resume changed that run alone, and each changed run reads
 back unpaused at or after its recorded version.
+
+After a lost Start reply, refresh the ordinary Queue and run history to read committed run status.
+A failed refresh is an unavailable status, and an empty successful refresh cannot establish
+whether an admitted Start is still in flight. Do not submit automatically. An explicit Start
+using the original valid plan can proceed if no previous request consumed it. The command
+journal, atomic plan consumption and active-run admission checks preserve the normal Start fences.
+A different command on a consumed plan is refused. Queued, running and terminal runs retain
+their stored status and normal lifecycle actions.
 
 The BFF stamps `requestedAt` when it admits an operator command, so OCR review readback compares
 every other field of the recorded request with the one sent, both after the reply and on Check

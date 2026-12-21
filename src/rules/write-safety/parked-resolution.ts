@@ -5,6 +5,10 @@ import { parseCommand } from "../commands/parse-command.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../identity/ids.js";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
 
+export function hasPendingParkedWriteRecheck(intents: readonly WriteIntentRecord[]): boolean {
+  return intents.some(intent => intent.status === "parked" && intent.recheck !== undefined);
+}
+
 export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInput: unknown, commandInput: unknown, auditInput: unknown) {
   const intent = WriteIntentRecordSchema.parse(intentInput);
   const attempt = WriteAttemptRecordSchema.parse(attemptInput);

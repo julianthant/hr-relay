@@ -11,7 +11,7 @@ import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-
 import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
+import { activeRunsForItem, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
 import { protectedSubjectDisplay } from "../start/protected-input.js";
@@ -331,20 +331,16 @@ export function executeBump(
       + "so only a queued run's claim order can be bumped",
     );
   }
-  if (current.envelope.priority === "interactive") {
-    return applied(request, [runTarget(request.target.runId)], []);
-  }
-  const outcome = dependencies.lifecycle.transition({
+  const next = lifecycleRun(request, dependencies.lifecycle.transition({
     commandId: lifecycleCommandId("operator-bump", request.commandId),
     priority: "interactive",
     runId: request.target.runId,
     expectedVersion: request.target.expectedVersion,
-  });
-  requireApplied(outcome, `bumping run ${request.target.runId}`);
-  return applied(request, [runTarget(request.target.runId)], [{
+  }));
+  return applied(request, [runTarget(request.target.runId)], next.version === current.version ? [] : [{
     target: runTarget(request.target.runId),
     before: current.version,
-    after: current.version + 1,
+    after: next.version,
   }]);
 }
 

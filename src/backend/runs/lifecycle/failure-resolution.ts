@@ -4,9 +4,8 @@ import type { CommandApplication } from "../commands/command-application.js";
 import type { FailureResolutionCommand } from "../../../rules/commands/commands.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { rejectCommandRequest } from "../commands/command-refusal.js";
-import { lifecycleCommandId } from "./run-record-service.js";
+import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 
-/** The command kernel owns the surrounding annotation/journal/audit/event transaction. */
 export function executeFailureResolution(
   repositories: AuthorityRepositories, request: FailureResolutionCommand, now: string,
 ): CommandApplication {

@@ -20,6 +20,7 @@ import { UcpathStageTermination } from "../../../../../src/models/systems/ucpath
 import { UcpathTerminationTargetSchema } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { defineCanonicalInput } from "../../../../../src/models/workflow/canonical-input.js";
+import { defineTaskContract } from "../../../../../src/models/task/task-contract.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../../../src/models/workflow/presentation.js";
 import { WorkflowIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { deriveWriteAuthorityReason, deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../../../../src/rules/write-safety/write-safety.js";
@@ -32,18 +33,23 @@ const target = UcpathTerminationTargetSchema.parse({ emplId: "10800000", expecte
   effectiveDate: "06/11/2026", template: "UC_VOL_TERM", reasonCode: "Resign - No Reason Given", lastDateWorked: "06/10/2026",
   initiatorComments: "Synthetic held check" });
 const canonicalInput = defineCanonicalInput(UcpathTerminationTargetSchema, UcpathTerminationTargetSchema, [target]);
-const graph = flow(UcpathTerminationTargetSchema).transaction("submit-write", { dependsOn: [],
-  prepare: { uses: UcpathStageTermination, bind: ({ input }) => input },
-  commit: { uses: UcpathCreateTermination, bind: ({ input }) => input },
-  dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
-}).build({ schema: UcpathCreateTerminationOutputSchema, dependsOn: ["submit-write"], derive: ({ outputs }) => outputs["submit-write"].output });
-const descriptor = defineWorkflowDescriptor({ id: WorkflowIdSchema.parse("separations"), version: 1, contractFingerprint: "a".repeat(64),
-  code: "sep", label: "Synthetic held check", icon: "ShieldCheck", category: "operations", canonicalInput, inputSubject: "eid",
-  surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
-  identity: { matchKey: input => `eid:${input.emplId}` }, presentation: { title: () => "Synthetic held check" },
-  scenarios: ["parked-check/read"], flow: graph });
+function terminationDescriptor(commit: typeof UcpathCreateTermination) {
+  const graph = flow(UcpathTerminationTargetSchema).transaction("submit-write", { dependsOn: [],
+    prepare: { uses: UcpathStageTermination, bind: ({ input }) => input },
+    commit: { uses: commit, bind: ({ input }) => input },
+    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 30_000,
+  }).build({ schema: UcpathCreateTerminationOutputSchema, dependsOn: ["submit-write"], derive: ({ outputs }) => outputs["submit-write"].output });
+  return defineWorkflowDescriptor({ id: WorkflowIdSchema.parse("separations"), version: 1, contractFingerprint: "a".repeat(64),
+    code: "sep", label: "Synthetic held check", icon: "ShieldCheck", category: "operations", canonicalInput, inputSubject: "eid",
+    surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
+    identity: { matchKey: input => `eid:${input.emplId}` }, presentation: { title: () => "Synthetic held check" },
+    scenarios: ["parked-check/read"], flow: graph });
+}
+
+const descriptor = terminationDescriptor(UcpathCreateTermination);
 
 type Stale = "run" | "worker" | "intent";
+type ParkedFixtureOptions = { readBack?: boolean; stale?: Stale; currentDescriptor?: typeof descriptor };
 
 function parkedOccurrence(readBack: boolean) {
   const original = WriteIntentRecordSchema.parse(FIXTURE_PARKED_WRITE_INTENT);
@@ -69,7 +75,7 @@ function parkedOccurrence(readBack: boolean) {
   return { run, intent, attempt };
 }
 
-function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?: Stale } = {}) {
+function parkedFixture({ readBack = false, stale, currentDescriptor = descriptor }: ParkedFixtureOptions = {}) {
   const { run, intent, attempt } = parkedOccurrence(readBack);
   const { runId, traceId, attempt: runAttempt } = run.envelope;
   const at = intent.updatedAt;
@@ -99,8 +105,8 @@ function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?
     workerMembers: () => live.workers,
     authorityIdentity: { installationId: uuidOf(9803), profileId: uuidOf(9804) },
     timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => read("run_evidence", live.evidence ? [event] : []) },
-    descriptors: { resolve: () => descriptor },
-    canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
+    descriptors: { resolve: () => currentDescriptor },
+    canonical: { descriptors: { resolve: () => currentDescriptor }, database: { authority: {
       runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
         get: () => read("runs", stale === "run" ? { ...run, version: run.version + 1 } : run) },
       writeIntents: { get: () => read("write_intents", stale === "intent" ? { ...intent, version: intent.version + 1 } : intent) },
@@ -114,7 +120,7 @@ function parkedFixture({ readBack = false, stale }: { readBack?: boolean; stale?
   return { run, runId, deps, live, worker, event, intent, source, history };
 }
 
-function parkedSection(options: { readBack?: boolean; stale?: Stale } = {}) {
+function parkedSection(options: ParkedFixtureOptions = {}) {
   const { deps, runId, source, history } = parkedFixture(options);
   const tables = new Set<string>();
   const record = (table: string) => { tables.add(table); };
@@ -164,6 +170,21 @@ it("binds read-back and confirmed absence to separate actions after a failed rea
     ["Withdrawn in UCPath, file again", { via: "action", actionKey: "resolve-write-absent" }],
     ["Mark as failed", { via: "action", actionKey: "fail-read-back" }],
   ]);
+});
+
+it("keeps the held read and evidence available when launch admission blocks every queued resolution", () => {
+  const { __sealed: _sealed, ...commit } = UcpathCreateTermination;
+  const currentDescriptor = terminationDescriptor(defineTaskContract({ ...commit,
+    launch: { state: "preview-only", reason: "The fixture cannot verify a live save.", stopPoint: "Stops before Save." } }));
+  const before = parkedSection({ readBack: true });
+  const held = parkedSection({ readBack: true, currentDescriptor });
+  assert.ok(before.check?.state === "available" && before.native !== undefined);
+  assert.deepEqual(held.check, before.check);
+  assert.deepEqual(held.native, before.native);
+  assert.deepEqual(held.subject, before.subject);
+  assert.deepEqual(held.actions, before.actions.filter(action => action.key === "check-parked-write"));
+  assert.deepEqual(held.actions.map(action => action.key), ["check-parked-write"]);
+  assert.deepEqual(held.decision?.options.map(option => option.id), ["check-again"]);
 });
 
 function pinnedParkedPanel() {

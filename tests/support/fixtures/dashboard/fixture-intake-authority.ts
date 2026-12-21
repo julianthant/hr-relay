@@ -77,7 +77,8 @@ function compose(state: IntakeState) {
     getIntakeManifest: id => state.database.authority.intakeManifests.get(id),
     findIntakeManifestsBySource: sha => state.database.authority.intakeManifests.findBySource(sha),
   }, artifacts, parser, projections, descriptors, clock, ids, actorId: LOCAL_OPERATOR_ACTOR_ID });
-  const kernel = createCommandKernel({ lifecycle: new RunRecordService({ database: state.database, clock, ids: lifecycleIds, publishQueued: (run, publication) => {
+  const kernel = createCommandKernel({ lifecycle: new RunRecordService({ database: state.database, clock, ids: lifecycleIds,
+    resolveDescriptor: descriptors.resolve, publishQueued: (run, publication) => {
     if (publication === undefined) throw new Error("command-created run lacks queue presentation");
     spans.emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
   } }),

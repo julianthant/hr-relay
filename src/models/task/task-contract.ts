@@ -9,7 +9,7 @@ import { TaskEffectSchema } from "./contract-vocabulary.js";
 import { ContractFieldPathSchema, FreshnessPolicySchema, ProvenancePolicySchema } from "./contract-vocabulary.js";
 
 import { assertCommon, assertRead, assertWriteSafety } from "./task-validation.js";
-import { TaskErrorCodeSchema, SubjectBindingSpecSchema, TaskContractResolutionCorpusSchema, RuntimeTaskContractDefinitionSchema } from "./task-definition.js";
+import { type CommitLaunch, TaskErrorCodeSchema, SubjectBindingSpecSchema, TaskContractResolutionCorpusSchema, RuntimeTaskContractDefinitionSchema } from "./task-definition.js";
 export { TaskErrorCodeSchema, SubjectBindingSpecSchema, TaskContractResolutionCorpusSchema, RuntimeTaskContractDefinitionSchema };
 export { ContractFieldPathSchema, FreshnessPolicySchema, ProvenancePolicySchema } from "./contract-vocabulary.js";
 export { BrowserSystemIdSchema, ProviderCapabilityIdSchema, ServiceSystemIdSchema, TaskIdSchema } from "../../rules/identity/ids.js";
@@ -74,6 +74,7 @@ export interface CommitTaskContract<
   Codes extends ErrorCodes,
 > extends TaskContractBase<Id, Input, Output, Codes> {
   readonly effect: "commit";
+  readonly launch?: CommitLaunch;
   readonly writeSafety: WriteSafety<Input, Output, Proof>;
 }
 
@@ -125,6 +126,7 @@ interface RuntimePrepareTaskContract extends RuntimeTaskContractBase {
 }
 interface RuntimeCommitTaskContract extends RuntimeTaskContractBase {
   readonly effect: "commit";
+  readonly launch?: CommitLaunch;
   readonly writeSafety: z.output<typeof WriteSafetyRuntimeSchema>;
 }
 export type AnyReadTaskContract = RuntimeReadTaskContract & { readonly __sealed: true };

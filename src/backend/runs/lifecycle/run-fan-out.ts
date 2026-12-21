@@ -25,7 +25,7 @@ export function runTarget(runId: string): TargetReference {
   return { family: "run", runId };
 }
 
-export function requireApplied(outcome: { state: string }, what: string): void {
+function requireApplied(outcome: { state: string }, what: string): void {
   if (outcome.state !== "applied") {
     throw new Error(`${what} unexpectedly reported ${outcome.state} inside an exclusive authority transaction`);
   }

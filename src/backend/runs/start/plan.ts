@@ -1,5 +1,5 @@
 import { WorkbookActiveSelectionSchema } from "../../../models/dashboard/workbook-library.js";
-import { type ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
+import type { ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
 import { admitProtectedInput, hasProtectedSubject, protectedSubjectDisplay, protectedSubjectMatchKey } from "./protected-input.js";
 import { errorText } from "../lifecycle/support.js";
 import type { ProtectedSecretSource } from "../../../models/config/secrets.js";
@@ -29,6 +29,7 @@ import { z } from "zod";
 import { workbookInputBinding } from "../workbooks.js";
 import { assertStartStepOmissionInputs } from "./step-selection.js";
 
+import { checkPlanLaunch, launchRefusal } from "./launch-modes.js";
 import { planInput } from "./plan-input.js";
 
 export interface StartPlannerDeps {
@@ -92,19 +93,9 @@ export function supportsDryRun(descriptor: AnyWorkflowDescriptor): boolean {
 }
 
 export function dryRunRefusalMessage(descriptor: AnyWorkflowDescriptor): string {
-  const support = workflowDryRunSupport(descriptor);
-  if (support.state === "supported") {
-    throw new Error(`${descriptor.id} supports a dry run; there is no refusal to describe`);
-  }
-  if (support.reason === "no-transaction-node") {
-    return `${descriptor.id} has no transaction node, so a dry run would be indistinguishable from a real `
-      + "run; start it for real or not at all";
-  }
-  if (support.reason === "descendant-declares-unsupported") {
-    return `${descriptor.id} reaches ${support.workflowId} transaction node "${support.nodeId}", which declares dryRun:"unsupported"; start it for real or not at all`;
-  }
-  return `${descriptor.id} transaction node "${support.nodeId}" declares dryRun:"unsupported"; `
-    + "start it for real or not at all";
+  const refusal = launchRefusal(descriptor, true);
+  if (refusal !== undefined) return refusal;
+  throw new Error(`${descriptor.id} supports a dry run; there is no refusal to describe`);
 }
 
 function applyTypedDates(descriptor: AnyWorkflowDescriptor, submissions: readonly JsonValue[]):
@@ -175,6 +166,8 @@ function prepareStart(deps: StartPlannerDeps, request: StartPlanRequest) {
   if (selections.some(selection => selection.entry > request.submissions.length)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
 
   const rawSubmissions = readSubmissions(request);
+  const modeRefusal = checkPlanLaunch(descriptor, request.dryRun,
+    interruptedRun === undefined ? rawSubmissions : [interruptedRun.input.parsed.value], request.testSubject);
   const typedDates = applyTypedDates(descriptor, rawSubmissions);
   const admittedSubmissions = interruptedRun === undefined
     ? admitProtectedInput(descriptor, "submissions" in typedDates ? typedDates.submissions : rawSubmissions,
@@ -187,7 +180,7 @@ function prepareStart(deps: StartPlannerDeps, request: StartPlanRequest) {
 
   const captureReference = interruptedRun === undefined ? deps.workbooks?.createReferenceCapture() : undefined;
   const inputBinding = workbookInputBinding(descriptor.canonicalInput);
-  return { request, deps, rawSubmissions, typedDates, admittedSubmissions, planning, now, ingressSchemaHash,
+  return { request, deps, modeRefusal, rawSubmissions, typedDates, admittedSubmissions, planning, now, ingressSchemaHash,
     canonicalSchemaHash, resolvedInstance, captureReference, inputBinding, selections, omittedSteps };
 }
 
@@ -202,11 +195,10 @@ function planEntry(context: StartContext, batch: StartBatch, index: number, rawI
   const refuse = (code: StartRefusal["code"], message: string): void => {
     refused.push({ entry, rawInput, code, message });
   };
-  if (request.dryRun && !supportsDryRun(descriptor)) {
-    refuse("dry-run-unsupported", dryRunRefusalMessage(descriptor));
+  if (context.modeRefusal !== undefined) {
+    refuse("dry-run-unsupported", context.modeRefusal);
     return;
   }
-
   const plannedInput = planInput(context, index, rawInput, refuse);
   if (plannedInput === undefined) return;
   const { input } = plannedInput;

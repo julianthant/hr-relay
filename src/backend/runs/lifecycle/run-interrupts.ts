@@ -5,6 +5,7 @@ import { interruptTransition, pendingInterruptOf } from "../../../rules/runs/run
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { CanonicalCrashRecoveryRequestSchema } from "../../../models/run/worker.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { hasPendingParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from "../../../workflow-kit/workflow.js";
 import { RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -117,6 +118,9 @@ export abstract class RunInterrupts extends RunHistory {
       if (source.state !== "present") return source;
       const current = source.run;
       if (current.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: current.version });
+      if (current.lifecycle.state === "queued" && hasPendingParkedWriteRecheck(repositories.writeIntents.listByRun(request.runId))) {
+        return refused({ reason: "policy-refused", message: "Pause and Resume are unavailable while a parked-write check is queued." });
+      }
       const next = interruptTransition(current, { kind: operation });
       if (source.disposition !== "live" || next.state === "refused" && next.reason !== "not-paused") return refused({ reason: "invalid-state" });
       const admission = repositories.runs.admission();

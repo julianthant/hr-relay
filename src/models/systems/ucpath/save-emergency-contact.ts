@@ -7,7 +7,7 @@ contactEffectIdentity, UcpathContactEffectProofSchema,
 UcpathContactWriteTargetSchema, UCPATH_CONTACT_REFUSAL_CODES
 } from "./emergency-contacts.js";
 export const UcpathSaveEmergencyContact = defineTaskContract({
-  id: taskId("ucpath/save-emergency-contact"), title: "Save Emergency Contact", effect: "commit",
+  id: taskId("ucpath/save-emergency-contact"), title: "Save Emergency Contact", effect: "commit", launch: { state: "live" },
   input: UcpathContactWriteTargetSchema, output: z.strictObject({ proof: UcpathContactEffectProofSchema }),
   errorCodes: ["CONTACT_SAVE_UNAVAILABLE", "saved-effect-mismatch", ...UCPATH_CONTACT_REFUSAL_CODES], subject: { ...subject, requiredAt: "after-prepare-before-fence" }, scenarios: writeScenarios,
   writeSafety: {

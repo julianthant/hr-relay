@@ -414,7 +414,7 @@ async function assertRetriedChildClaimPreflight(env: Awaited<ReturnType<typeof o
   if (claimed.state !== "applied") throw new Error("healthy child claim must apply");
   assert.equal(claimed.run.envelope.runId, retried.envelope.runId);
   assert.equal(claimed.run.lifecycle.state, "claimed");
-  const expectedChecks = requiredPreflightChecks(preflight.runScope(retried.envelope).requestedCapabilities);
+  const expectedChecks = requiredPreflightChecks(preflight.runScope(retried.envelope, retried.input.parsed.value).requestedCapabilities);
   for (const check of expectedChecks) assert.ok(observedChecks.includes(check), `missing check ${check}`);
   return claimed.run;
 }

@@ -48,13 +48,13 @@ async function openTrustWorld(profileFixture: () => Promise<BoundProfileStorageF
 }
 
 function trustCommands({ world, database, workerId, service, reader, runtimeConfig }: Awaited<ReturnType<typeof openTrustWorld>>) {
-  const create = (seed: number) => {
-    const template = RunRecordSchema.parse(personLookupQueuedRun({ runId: uuidOf(seed) }));
+  const create = (seed: number, options: { dryRun?: boolean } = {}) => {
+    const template = RunRecordSchema.parse(personLookupQueuedRun({ runId: uuidOf(seed), ...options }));
     const outcome = service.create({ commandId: uuidOf(seed), code: personLookupDescriptor.code,
       matchKey: `trust-item-${String(seed)}`, workflow: personLookupDescriptor.id,
       descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
       configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: CONFIG_SNAPSHOT.configSnapshotId,
-      resolvedInstance: template.envelope.resolvedInstance, priority: "bulk", shape: "single", dryRun: true,
+      resolvedInstance: template.envelope.resolvedInstance, priority: "bulk", shape: "single", dryRun: template.envelope.dryRun,
       input: template.input, runtimeConfig });
     assert.equal(outcome.state, "applied");
     if (outcome.state !== "applied") throw new Error("fixture create failed");

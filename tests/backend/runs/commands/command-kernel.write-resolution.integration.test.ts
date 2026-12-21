@@ -3,9 +3,10 @@ import { runWorkerLoop } from "../../../../src/backend/runtime/workers/worker-lo
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { testRunLifecycle, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { WRITE_FIXTURE_RUN_ID, absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { WRITE_FIXTURE_RUN_ID, WriteFixtureCommit, absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { oneTimeWriteDescriptor, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { fixtureDuoCeremonyGates } from "../../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import assert from "node:assert/strict";
@@ -17,6 +18,10 @@ import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtu
 
 const { roots, openDatabases, profiles, createHarness, runCommand } = createCommandKernelTestWorld();
 
+const holdReason = "The fixture cannot verify a live save.";
+const { __sealed: _sealed, ...commit } = WriteFixtureCommit;
+const heldDescriptor = oneTimeWriteDescriptor(defineTaskContract({ ...commit,
+  launch: { state: "preview-only", reason: holdReason, stopPoint: "Stops before Save." } }));
 
 afterEach(async () => {
   for (const database of openDatabases.splice(0)) database.close();
@@ -62,6 +67,38 @@ describe("write resolution", () => {
     assert.equal(result.state, "applied");
     assert.deepEqual(harness.writeCalls, [`resolve-write-absent:${parked.runId}`]);
     assert.equal(harness.database.authority.runs.get(parked.runId)?.lifecycle.state, "queued");
+    const queuedIntent = harness.database.authority.writeIntents.get(parked.intent.writeIntentId);
+    assert.ok(queuedIntent?.status === "parked");
+    assert.equal(queuedIntent.recheck?.commandId, result.commandId);
+  });
+
+  it.each(["recheck-write", "resolve-write-absent"] as const)("refuses %s under a live launch hold and preserves parked authority", async type => {
+    const harness = await createHarness(undefined, { descriptors: [heldDescriptor] });
+    const { runId, version, intent } = await parkOnWrite(harness);
+    const { runs, writeIntents, writeAttempts, timelineEvents, workerSlots, commandAudits } = harness.database.authority;
+    const retained = () => ({
+      run: runs.get(runId),
+      intent: writeIntents.get(intent.writeIntentId),
+      attempts: writeAttempts.listByIntent(intent.writeIntentId),
+      events: timelineEvents.page({ runId }),
+      workers: workerSlots.list(writeFixtureDescriptor.id),
+    });
+    const before = retained();
+    assert.equal(before.run?.lifecycle.state, "parked-write");
+    assert.deepEqual(before.intent, intent);
+    assert.equal(before.attempts[0]?.outcome.state, "parked");
+    const request = runCommand(type, runId, version, {
+      target: { runId, expectedVersion: version, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
+        bindingProofDigest: intent.bindingProofDigest, intentGeneration: intent.generation },
+      payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest },
+    });
+    const result = harness.kernel.execute(request);
+    assert.ok(result.state === "rejected");
+    assert.equal(result.code, "policy-refused");
+    assert.equal(result.message, holdReason);
+    assert.equal(commandAudits.findByCommand(request.commandId)?.writeResolution, undefined);
+    assert.deepEqual(harness.writeCalls, []);
+    assert.deepEqual(retained(), before);
   });
 
   it("refuses every parked-write command when the stored workflow is undeclared", async () => {

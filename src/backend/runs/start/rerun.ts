@@ -18,7 +18,7 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { projectStartSteps } from "./step-selection.js";
 import { isInterruptedRerunSource, planInterruptedRerun } from "./recovery-plan.js";
 import { RunContinuationSchema } from "../../../models/run/continuation.js";
-import { RerunRefusedError } from "./rerun-source.js";
+import { requireRerunSource, RerunRefusedError } from "./rerun-source.js";
 import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelegationOutput, matchesKey, validateRerunWriteProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
 
 export { RerunRefusedError } from "./rerun-source.js";
@@ -54,9 +54,7 @@ export function previewRerunWarnings(repositories: AuthorityRepositories, descri
 
 function warningSource(request: WarningRequest): WarningSource {
   const { repositories, descriptor, source } = request;
-  if (repositories.deletedRuns.get(source.runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
-  const run = repositories.runs.get(source.runId);
-  if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
+  const run = requireRerunSource(repositories, source);
   if (run.version !== source.expectedVersion) throw new RerunRefusedError("source-stale", "Rerun source revision changed; replan");
   if (run.envelope.workflow !== descriptor.id) throw new RerunRefusedError("schema-mismatch", "Rerun source workflow changed");
   const older = run.envelope.contractFingerprint !== descriptor.contractFingerprint || run.envelope.descriptorVersion !== descriptor.version;

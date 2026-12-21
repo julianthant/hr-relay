@@ -5,6 +5,7 @@ import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import type { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema } from "../../../rules/commands/commands.js";
 import { lifecycleCommandId, type IdFactory } from "../../../rules/identity/identifiers.js";
 import type { Clock } from "../../../rules/time/clock.js";
+import { hasPendingParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
@@ -15,10 +16,11 @@ import {
   type CanonicalPauseRequestSchema, CanonicalRenewClaimRequestSchema, type CanonicalSuccessTerminalizeRequestSchema,
   CanonicalTransitionRequestSchema, CanonicalWriteResolutionTransitionRequestSchema,
 } from "../../storage/sqlite/run-store-contracts.js";
-import { delegatedCandidateEligible } from "./run-claim-admission.js";
+import { claimCandidateEligible } from "./run-claim-admission.js";
 import { journalRun, refused, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 import { terminalDependencyRefusal } from "./run-terminalization.js";
 import { claimSettlingCancellations } from "./queued-cancellation.js";
+import { restoreColdPreflightRechecks, restoreHeldWriteRecheck } from "./held-write-recheck.js";
 import { RunDelegation } from "./run-delegation.js";
 import { ownerLostRefusal } from "./run-interrupts.js";
 import type { LifecycleOperation, LifecycleFence, LifecycleJournalInspection } from "./run-journal.js";
@@ -28,22 +30,18 @@ import { cancellationOrigin, cascadeMembers, transitionRefusal, verifyResolution
 export const CreateRunRequestSchema = CanonicalCreateRunRequestSchema;
 export type CreateRunRequest = z.input<typeof CreateRunRequestSchema>;
 export type RelatedRunChange = Readonly<{ runId: RunRecord["envelope"]["runId"]; before: number; after: number }>;
-
 export type RunMutationOutcome =
   | Readonly<{ state: "applied" | "applied-already"; run: RunRecord; relatedRunChanges?: readonly RelatedRunChange[] }>
   | Readonly<{ state: "applied-already"; tombstone: DeletedRunRecord; appliedVersion: number }>
   | Readonly<{ state: "refused"; refusal: RunRecordRefusal }>;
-
 export type RunDeletionOutcome =
   | Readonly<{ state: "deleted"; tombstones: readonly DeletedRunRecord[] }>
   | Readonly<{ state: "applied-already"; tombstones: readonly DeletedRunRecord[] }>
   | Readonly<{ state: "refused"; refusal: RunRecordRefusal }>
   | RunExistence;
-
 export type RunPurgeOutcome =
   | Readonly<{ state: "purged" | "applied-already"; evidenceClass: "diagnostic-bundle"; purged: number }>
   | Readonly<{ state: "refused"; refusal: RunRecordRefusal }>;
-
 export type WorkerRunLifecyclePort = Pick<RunRecordService,
   "claimNext" | "renewClaim" | "workerTransition" | "acknowledgePause" | "terminalize" | "requeue" | "admitDelegation" | "assertCurrentExecution" | "delegationRetryExecution">;
 
@@ -67,7 +65,6 @@ export function runContinuationPort(service: RunRecordService): RunContinuationP
   return Object.freeze({ transition: (input: z.input<typeof CanonicalWriteResolutionTransitionRequestSchema>) =>
     service.transition(CanonicalWriteResolutionTransitionRequestSchema.parse(input)) });
 }
-
 export { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 export { requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 export { hasStartupResume, resumeSystemPausedRuns } from "./system-paused-runs.js";
@@ -79,12 +76,10 @@ export function isOwnerLost(error: unknown): error is RunLifecycleRefusedError {
 export function rethrowIfOwnerLost(error: unknown): void {
   if (isOwnerLost(error)) throw error;
 }
-
 export type RunRecoveryOutcome = RunMutationOutcome | RunExistence | Readonly<{
   state: "recovery-required"; run: RunRecord; writeIntentId: string; intentGeneration: number;
   parked: boolean; message: string;
 }>;
-
 export interface RunQueuedPublication { readonly title: string; readonly subtitle?: string; readonly actorId: string; }
 
 export type RunRecordServiceDependencies = Readonly<{
@@ -96,7 +91,6 @@ export type RunRecordServiceDependencies = Readonly<{
   admitQueuedRun?: (run: RunRecord) => void;
   resolveDescriptor?: (workflowId: string) => AnyWorkflowDescriptor | undefined;
 }>;
-
 export interface RunRecordOperationPort {
   readonly ownerLostRefusal: typeof ownerLostRefusal;
   read(runId: string): RunExistence;
@@ -112,7 +106,6 @@ export interface RunRecordOperationPort {
     ReturnType<AuthorityDatabase["runLifecycle"]["terminalizeSuccess"]>;
   pause(request: z.input<typeof CanonicalPauseRequestSchema>): RunMutationOutcome | RunExistence;
 }
-
 type Context = {
   repositories: AuthorityRepositories;
   current: Extract<RunExistence, { state: "present" }>;
@@ -152,8 +145,10 @@ export class RunRecordService extends RunDelegation {
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
       const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
-      const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit, claim: prepare => repositories.runs.claimEligible(claim, prepare,
-        run => delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor)) });
+      const restore = this.#heldRecheckRestore(repositories, claim.now);
+      const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit,
+        restore: run => restoreHeldWriteRecheck(restore, run),
+        claim: prepare => repositories.runs.claimEligible(claim, prepare, run => claimCandidateEligible(repositories, run, workflow, restore.resolveDescriptor)) });
       if (outcome.state === "refused") return outcome;
       if (outcome.state === "idle") return refused({ reason: "none-eligible" });
       if (outcome.state === "deferred") return refused({ reason: "none-eligible", notBefore: outcome.nextEligibleAt });
@@ -162,6 +157,17 @@ export class RunRecordService extends RunDelegation {
     });
   }
 
+  #heldRecheckRestore(repositories: AuthorityRepositories, now: string) {
+    return { repositories, resolveDescriptor: this.dependencies.resolveDescriptor, now, journal: {
+      inspectJournal: this.inspectJournal.bind(this), recordJournal: this.recordJournal.bind(this),
+      transitionRun: (store: AuthorityRepositories, request: unknown) => store.runs.transition(request),
+    } };
+  }
+  static coldPreflightRecheckPort(service: RunRecordService) {
+    const { database, clock } = service.dependencies;
+    return Object.freeze({ restoreColdPreflightRechecks: (candidates: readonly RunRecord[], homeWorkflow: string) => database.withAuthorityTransaction(repositories =>
+      restoreColdPreflightRechecks(service.#heldRecheckRestore(repositories, clock.now().toISOString()), candidates, homeWorkflow)) });
+  }
   #replayClaim(journal: Extract<LifecycleJournalInspection, { state: "replay" }>, workerId: string) {
     const replayed = this.replayRun(journal.result);
     if (replayed.state !== "refused" && "run" in replayed && "workerId" in replayed.run.lifecycle
@@ -215,16 +221,13 @@ export class RunRecordService extends RunDelegation {
     return this.#changeState(context, request);
   }
 
-  #updatePresentation({ repositories, current, journal }: Context,
-    request: Exclude<Transition, StateChange | { ocrReviewRevision: unknown }>): RunMutationOutcome {
+  #updatePresentation({ repositories, current, journal }: Context, request: Exclude<Transition, StateChange | { ocrReviewRevision: unknown }>): RunMutationOutcome {
     if (runClaim(current.run) !== undefined) return refused({ reason: "owned-by-worker" });
+    if (current.run.lifecycle.state === "queued" && hasPendingParkedWriteRecheck(repositories.writeIntents.listByRun(request.runId))) {
+      return refused({ reason: "policy-refused", message: "Run next and name changes are unavailable while a parked-write check is queued." });
+    }
     if (current.run.lifecycle.state === "terminal" && !("displayName" in request)) {
-      return refused({
-        reason: "illegal-transition",
-        from: current.run.lifecycle.state,
-        to: current.run.lifecycle.state,
-        message: TERMINAL_SELF_EDGE_REFUSAL,
-      });
+      return refused({ reason: "illegal-transition", from: "terminal", to: "terminal", message: TERMINAL_SELF_EDGE_REFUSAL });
     }
     const now = this.dependencies.clock.now().toISOString();
     if ("priority" in request && current.run.lifecycle.state !== "queued") return refused({ reason: "invalid-state" });
@@ -392,5 +395,5 @@ export class RunRecordService extends RunDelegation {
       return { state: "applied", run: outcome.run };
     });
   }
-
 }
+export const coldPreflightRecheckPort = RunRecordService.coldPreflightRecheckPort.bind(RunRecordService);

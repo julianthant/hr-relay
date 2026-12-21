@@ -1,3 +1,4 @@
+import { unverifiedWriteDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { createProfileFixtureSet, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
@@ -76,32 +77,28 @@ async function harness(sessionOverrides: Record<string, unknown> = {}, preReserv
     database.withAuthorityTransaction((repositories) => repositories.intakeSessions.create(session));
   }
 
+  let descriptor = intakeFixtureDescriptor;
+  const resolveDescriptor = (workflowId: string) => {
+    if (workflowId === INTAKE_FIXTURE_WORKFLOW_ID) return descriptor;
+    if (workflowId === INTAKE_SERIAL_WORKFLOW_ID) return intakeSerialFixtureDescriptor;
+    return undefined;
+  };
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
+    lifecycle: new RunRecordService({ database, clock, resolveDescriptor, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
     clock,
     ids: sequentialIdFactory("b"),
     configIdentity: { configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: UUID_1 },
-    descriptors: {
-      resolve: (workflowId) => {
-        if (workflowId === INTAKE_FIXTURE_WORKFLOW_ID) return intakeFixtureDescriptor;
-        if (workflowId === INTAKE_SERIAL_WORKFLOW_ID) return intakeSerialFixtureDescriptor;
-        return undefined;
-      },
-    },
+    descriptors: { resolve: resolveDescriptor },
     writeResolution: {
       recheck: () => { throw new Error("unused"); },
       resolveAbsent: () => { throw new Error("unused"); },
     },
     workerRuntime: { pool: unusedWorkerPool() },
     intakeParser: fixtureParser,
-    intakeProjections: {
-      resolve: (workflowId) =>
-        (workflowId === INTAKE_FIXTURE_WORKFLOW_ID || workflowId === INTAKE_SERIAL_WORKFLOW_ID
-          ? intakeFixtureProjection
-          : undefined),
-    },
+    intakeProjections: { resolve: workflowId => workflowId === INTAKE_FIXTURE_WORKFLOW_ID || workflowId === INTAKE_SERIAL_WORKFLOW_ID
+      ? intakeFixtureProjection : undefined },
   });
 
   const current = () => {
@@ -120,11 +117,7 @@ async function harness(sessionOverrides: Record<string, unknown> = {}, preReserv
     });
   };
 
-  const bindEid = () => send("confirm-intake-mapping", {
-    targetFieldId: "emplId",
-    sourceColumnId: EID_COLUMN,
-    headerFingerprint: LAYOUT_FINGERPRINT,
-  });
+  const bindEid = () => send("confirm-intake-mapping", { targetFieldId: "emplId", sourceColumnId: EID_COLUMN, headerFingerprint: LAYOUT_FINGERPRINT });
 
   const mapAndValidate = () => {
     bindEid();
@@ -136,7 +129,7 @@ async function harness(sessionOverrides: Record<string, unknown> = {}, preReserv
     send("validate-intake");
   };
 
-  return { database, kernel, current, send, bindEid, mapAndValidate };
+  return { database, kernel, current, send, bindEid, mapAndValidate, hold: () => { descriptor = unverifiedWriteDescriptor(INTAKE_FIXTURE_WORKFLOW_ID); } };
 }
 
 describe("intake arms — confirm-intake-mapping", () => {
@@ -354,7 +347,6 @@ describe("enqueue-intake-manifest — the readiness gate", () => {
     mapAndValidate();
 
     const result = enqueue(send);
-
     assert.equal(result.state, "rejected");
     assert.equal(result.state === "rejected" ? result.code : "", "invalid-state");
     assert.match(result.state === "rejected" ? result.message : "", new RegExp(`intake session ${UUID_7}`));
@@ -406,10 +398,8 @@ describe("enqueue-intake-manifest — the readiness gate", () => {
     assert.equal(result.state, "rejected");
     assert.equal(result.state === "rejected" ? result.code : "", "policy-refused");
 
-    assert.match(
-      result.state === "rejected" ? result.message : "",
-      /has no transaction node, so a dry run would be indistinguishable from a real run/,
-    );
+    assert.match(result.state === "rejected" ? result.message : "",
+      /has no transaction node, so a dry run would be indistinguishable from a real run/);
   });
 
   it("conflicts when the session moved since the plan was reviewed", async () => {
@@ -438,6 +428,18 @@ describe("enqueue-intake-manifest — the fan-out", () => {
     created.mapAndValidate();
     return created;
   }
+
+  it.each([true, false])("blocks an unverified Intake before fan-out with dryRun %s", async dryRun => {
+    const { database, current, send, hold } = await readyHarness();
+    hold();
+    const result = enqueue(send, dryRun);
+    assert.ok(result.state === "rejected");
+    assert.equal(result.code, "policy-refused");
+    assert.equal(result.message, "Relay cannot verify a supported launch mode for this workflow.");
+    assert.equal(current().state, "validated");
+    assert.deepEqual(database.authority.intakeManifests.findBySource(HASH_A), []);
+    assert.deepEqual(database.authority.runs.listByWorkflow(INTAKE_FIXTURE_WORKFLOW_ID), []);
+  });
 
   it("mints one immutable manifest and one queued run per valid row", async () => {
     const { database, current, send } = await readyHarness();
@@ -580,6 +582,7 @@ describe("enqueue-intake-manifest — the fan-out", () => {
     assert.equal(result.state, "rejected");
     assert.equal(result.state === "rejected" ? result.code : "", "policy-refused");
 
+    assert.match(result.state === "rejected" ? result.message : "", /already has an active run/u);
     assert.equal(database.authority.intakeManifests.findBySource(HASH_A).length, 0, "no manifest survives");
     const survivingRow1 = database.authority.runs.listByItem({
       workflow: INTAKE_SERIAL_WORKFLOW_ID,

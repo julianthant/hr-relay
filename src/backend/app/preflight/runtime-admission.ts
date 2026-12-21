@@ -1,3 +1,4 @@
+import { launchRefusal } from "../../runs/start/launch-modes.js";
 import { readDuoKeyReadiness, type DuoSigningSource } from "../../storage/configuration/duo-signing.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { assertCredentialStoreOwner } from "../../storage/configuration/credential-store.js";
@@ -152,11 +153,15 @@ export function composeRuntimePreflight(input: RuntimeInput) {
       ? PreflightAdmissionScopeSchema.parse({ ...identity, descriptorFingerprint: input.descriptorSetHash, requestedCapabilities: ["executor.run"] })
       : workflowPreflightScope(descriptor(workflowId), { ...identity, ...(requestedInstance === undefined ? {} : { resolvedInstance: requestedInstance }) });
   };
-  const runScope = (envelope: RunEnvelope): PreflightAdmissionScope => workflowPreflightScope(
-    resolveWorkflowDescriptor(input.runDescriptors ?? input.descriptors, envelope.workflow), {
+  const runScope = (envelope: RunEnvelope, inputValue: unknown): PreflightAdmissionScope => {
+    const workflow = resolveWorkflowDescriptor(input.runDescriptors ?? input.descriptors, envelope.workflow);
+    const reason = launchRefusal(workflow, envelope.dryRun, envelope.parent !== undefined, [inputValue]);
+    if (reason !== undefined) throw new PreflightAdmissionRefusal("blocked", reason);
+    return workflowPreflightScope(workflow, {
       configSnapshotId: envelope.configSnapshotId, configFingerprint: envelope.configFingerprint,
       descriptorFingerprint: envelope.contractFingerprint, resolvedInstance: envelope.resolvedInstance,
     });
+  };
   return Object.freeze({ admission, prepareSession, currentScope, runScope, descriptor });
 }
 export type RuntimePreflight = ReturnType<typeof composeRuntimePreflight>;

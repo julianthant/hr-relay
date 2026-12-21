@@ -232,10 +232,13 @@ function parkedWriteActionsWithCheck(
   authority: RunRecord,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
   check: { state: "available"; target: ParkedWriteCheckTarget } | { state: "unavailable"; code: "PARKED_CHECK_UNAVAILABLE" },
-  { canFileAgain, canMarkFailed, readBack }: ReturnType<typeof parkedPermissions>,
+  { canFileAgain, canMarkFailed, readBack, canDispatch }: ReturnType<typeof parkedPermissions>,
 ): unknown[] {
   const serveHeldCheck = intent.taskId === "ucpath/create-termination" && check.state === "available";
-  return [...parkedWriteActions(authority, intent, { canFileAgain, canMarkFailed, needsQueuedCheck: readBack && !serveHeldCheck }), ...(!serveHeldCheck ? [] : [{
+  const queuedActions = canDispatch
+    ? parkedWriteActions(authority, intent, { canFileAgain, canMarkFailed, needsQueuedCheck: readBack && !serveHeldCheck })
+    : [];
+  return [...queuedActions, ...(!serveHeldCheck ? [] : [{
       key: "check-parked-write", label: "Check again", detail: "Files nothing.",
       intent: "warning", icon: "resolve", placement: ["review"], kind: "command", command: "check-parked-write",
       expectedVersion: authority.version, checkTarget: check.target,

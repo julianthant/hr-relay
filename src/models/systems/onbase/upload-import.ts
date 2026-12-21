@@ -4,7 +4,7 @@ import { defineTaskContract } from "../../task/task-contract.js";
 import { ONBASE_EXAMPLE_PROOF, ONBASE_IMPORT_ERROR_CODES, ONBASE_IMPORT_SUBJECT, OnbaseImportOutputSchema, OnbaseSavedDocumentSchema, OnbaseTargetSchema, onbaseImportKey, type OnbaseSavedDocument } from "./import-document.js";
 
 export const OnbaseCommitImport = defineTaskContract({
-  id: taskId("onbase/upload-import"), title: "Import Emergency Contact once", effect: "commit", input: OnbaseTargetSchema, output: OnbaseImportOutputSchema,
+  id: taskId("onbase/upload-import"), title: "Import Emergency Contact once", effect: "commit", launch: { state: "live" }, input: OnbaseTargetSchema, output: OnbaseImportOutputSchema,
   errorCodes: ONBASE_IMPORT_ERROR_CODES, subject: ONBASE_IMPORT_SUBJECT, scenarios: ["onbase/committed", "onbase/unknown"],
   writeSafety: {
     completion: { kind: "upload-verify", verify: { taskId: TaskIdSchema.parse("onbase/verify-import"), effect: "read" }, proofSchema: OnbaseSavedDocumentSchema,

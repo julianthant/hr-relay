@@ -25,6 +25,7 @@ export interface QueueRowActionFacts {
   readonly dryRun: boolean;
   readonly isChild: boolean;
   readonly parkedWrite: boolean;
+  readonly queuedParkedWriteRecheck?: boolean;
   readonly memberCount: number;
 
   readonly isMember: boolean;
@@ -41,9 +42,9 @@ type ServedCommand = "cancel" | "bump" | "rename" | "delete";
 const KERNEL_ADMITS: Readonly<Record<ServedCommand, (facts: QueueRowActionFacts) => boolean>> = {
   cancel: (facts) => !TERMINAL_QUEUE_STATUSES.has(facts.status) && !facts.parkedWrite,
 
-  bump: (facts) => facts.status === "queued",
+  bump: (facts) => facts.status === "queued" && !facts.queuedParkedWriteRecheck,
 
-  rename: (facts) => !facts.isMember,
+  rename: (facts) => !facts.isMember && !facts.queuedParkedWriteRecheck,
 
   delete: (facts) => TERMINAL_QUEUE_STATUSES.has(facts.status) && !facts.isChild,
 };

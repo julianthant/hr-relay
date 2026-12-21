@@ -2,10 +2,12 @@ import { afterAll, afterEach, describe, it } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { CreateRunRequestSchema } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
+import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
 import { sourceBoundReadDescriptor,sourceBoundReadStores } from "../../../support/fixtures/source-bound-read-fixtures.js";
 import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
@@ -85,12 +87,26 @@ describe("source-bound repeat through planner, kernel, service and interpreter",
       const accepted = h.planner.plan({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345", documentNumber }],
         dryRun: true, selectedStepKeys, warningAcknowledgment: wire.rerun.warningDigest,
         rerunSource: { runId: storedSource.envelope.runId, expectedVersion: storedSource.version, intent: "rerun", selectedStepKeys } });
-      const preview = h.start(accepted);
+      const command = StartCommandRequestSchema.parse(h.command(accepted));
+      const acceptedResult = h.kernel.execute(command);
+      const previewId = singleAppliedRunId(acceptedResult);
+      const preview = h.database.authority.runs.get(previewId);
+      assert.ok(preview);
       h.world.probeResults.push({ state: "present", proof: { transactionId: "T123456", documentNumber } });
       const result = await h.execute(preview);
       assert.equal(result.state, "done", JSON.stringify(result.state === "failed" ? h.database.authority.failures.get(result.failureId) : result));
       assert.equal(h.world.events.filter((event) => event.startsWith("commit-click")).length, 0);
       assert.deepEqual(h.database.authority.writeIntents.listByRun(preview.envelope.runId), []);
+      const origin = h.database.authority.lifecycleJournal.findRunOrigin(previewId);
+      assert.equal(origin?.operation, "create");
+      assert.partialDeepStrictEqual(origin?.request, { sourceBound: { warnings: [{ businessKeyDigest: "withheld-protected-input" }] } });
+      const position = h.database.changes.capturedChangeKey();
+      assert.deepEqual(h.database.authority.commandAudits.findByCommand(command.commandId)?.result, acceptedResult);
+      assert.equal(h.database.authority.startPlans.get(accepted.startPlanId)?.consumedBy?.commandId, command.commandId);
+      const storedPreview = h.fresh(preview);
+      assert.equal(storedPreview.envelope.dryRun, true);
+      assert.ok(storedPreview.lifecycle.state === "terminal" && storedPreview.lifecycle.outcome === "done");
+      assert.deepEqual(h.database.changes.capturedChangeKey(), position);
       const livePlan = h.planner.plan({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345", documentNumber }],
         dryRun: false, selectedStepKeys, warningAcknowledgment: wire.rerun.warningDigest,
         rerunSource: { runId: storedSource.envelope.runId, expectedVersion: storedSource.version, intent: "rerun", selectedStepKeys } });

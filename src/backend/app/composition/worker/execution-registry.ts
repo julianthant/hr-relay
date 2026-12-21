@@ -2,7 +2,7 @@ import { deriveSchemaHash } from "../../../../models/validation/schema-bound-val
 import type { TaskStoreRegistry } from "../../../../workflow-kit/task-registry.js";
 import { compileWorkflow, composeWorkflowModule, type AnyWorkflowDefinition, type WorkflowModule } from "../../../../workflow-kit/workflow-definition.js";
 import {
-  descriptorRuntimeNodes, workflowProjections, workflowTerminalResultExecution, type AnyWorkflowDescriptor,
+  bindWorkflowDelegationTargets, descriptorRuntimeNodes, workflowProjections, workflowTerminalResultExecution, type AnyWorkflowDescriptor,
 } from "../../../../workflow-kit/workflow.js";
 import {
   ASSISTANT_ONLY_WORKFLOWS, CHILD_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS,
@@ -77,6 +77,7 @@ export function createWorkerExecution(workflowId: string, selected?: WorkerExecu
     }
   };
   qualify(descriptor, []);
+  if (selected !== undefined) bindWorkflowDelegationTargets([...selectedModules.values()].map(module => module.descriptor));
   const resolveDescriptor = (id: string) => {
     if (id === workflowId) return resolve(id);
     const admitted = parents.get(id);

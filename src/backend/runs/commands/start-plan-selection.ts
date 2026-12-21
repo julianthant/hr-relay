@@ -7,7 +7,7 @@ import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validati
 import type { RunRecord } from "../../../models/run/record.js";
 import { type StartPlanIngress } from "../../../models/dashboard/start-plan.js";
 import { type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { validateRerunSourcePlan, RerunRefusedError } from "../start/rerun-source.js";
+import { requireRerunSource, validateRerunSourcePlan, RerunRefusedError } from "../start/rerun-source.js";
 import { type PlannedRun, type StartPlanRecord } from "../../../models/run/start-plan.js";
 import { StartStepOmissionRefusedError, resolveStartStepOmissions } from "../start/step-selection.js";
 import { isInterruptedRerunSource } from "../start/recovery-plan.js";
@@ -56,9 +56,7 @@ function assertInterruptedSource(run: RunRecord, rerunSource: NonNullable<StartP
 function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descriptor: AnyWorkflowDescriptor) {
   const rerunSource = ingress.rerunSource;
   return rerunSource === undefined ? undefined : deps.authority.withAuthorityTransaction((repositories): RerunInput => {
-    if (repositories.deletedRuns.get(rerunSource.runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
-    const run = repositories.runs.get(rerunSource.runId);
-    if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
+    const run = requireRerunSource(repositories, rerunSource);
     const testSubject = validateRerunSourcePlan(repositories, run)?.testSubject;
     if (testSubject !== undefined && !ingress.dryRun)
       throw new RerunRefusedError("invalid-value", "A test subject can only be rerun as a dry run.");

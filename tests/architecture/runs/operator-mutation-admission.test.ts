@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { dirname, resolve } from "node:path";
 import { describe, it } from "vitest";
-import { dashboardRouteRegistrations, publicProfileRouteRegistrations } from "../dashboard/helpers/dashboard-route-source.js";
+import {
+  dashboardRouteRegistrations,
+  publicProfileRouteRegistrations,
+  type DashboardRouteRegistration,
+} from "../dashboard/helpers/dashboard-route-source.js";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
 
 type Admission = "operatorMutationIngressGuard" | "operatorOpaqueIngressGuard" | "preflightRerunIngressGuard";
@@ -40,6 +44,17 @@ const ADMITTED_MUTATIONS: Readonly<Record<string, Admission>> = Object.freeze({
 
 const MUTATION_METHODS = new Set(["post", "put", "patch", "delete"]);
 
+function isMatchingMutationMiddleware(use: DashboardRouteRegistration, path: string): boolean {
+  const matches = use.path === "*" || use.path === path || (use.path.endsWith("/*") && path.startsWith(use.path.slice(0, -1)));
+  return use.method === "use" && use.firstGuard !== undefined && matches;
+}
+
+function commandRouteRegistrations(
+  registrations: readonly DashboardRouteRegistration[], method: "get" | "post", path: string,
+) {
+  return registrations.filter(route => (route.method === method && route.path === path) || isMatchingMutationMiddleware(route, path));
+}
+
 function auditOperatorMutationAdmission(
   source: ReturnType<typeof dashboardRouteRegistrations>,
   table: Readonly<Record<string, Admission>>,
@@ -58,8 +73,7 @@ function auditOperatorMutationAdmission(
       continue;
     }
     const guardedUses = registrations.flatMap((use, position) => {
-      const matches = use.path === "*" || use.path === path || (use.path.endsWith("/*") && path.startsWith(use.path.slice(0, -1)));
-      return use.method === "use" && matches && use.firstGuard !== undefined ? [{ position, guard: use.firstGuard }] : [];
+      return isMatchingMutationMiddleware(use, path) ? [{ position, guard: use.firstGuard }] : [];
     });
     const guard = guardedUses.find(({ position }) => position < index)?.guard ?? route.firstGuard;
     if (guard === expected) continue;
@@ -82,6 +96,35 @@ describe("operator mutation admission", () => {
     const audit = auditOperatorMutationAdmission(dashboardRouteRegistrations(), ADMITTED_MUTATIONS);
     assert.deepEqual(audit.violations, []);
     assert.deepEqual([...audit.mutations].sort(), Object.keys(ADMITTED_MUTATIONS).sort());
+  });
+
+  it("keeps command result GET routes outside mutation ingress and guards both command POST routes exactly", () => {
+    const { registrations, violations } = dashboardRouteRegistrations();
+    assert.deepEqual(violations, []);
+    for (const path of [
+      "/api/v1/worker-commands/:commandId",
+      "/api/v1/run-commands/:commandId/resume-result",
+    ]) {
+      assert.deepEqual(commandRouteRegistrations(registrations, "get", path), [
+        { method: "get", path, firstGuard: undefined },
+      ]);
+    }
+    for (const path of ["/api/v1/commands", "/api/v1/commands/bulk"]) {
+      assert.deepEqual(commandRouteRegistrations(registrations, "post", path), [
+        { method: "use", path, firstGuard: "operatorMutationIngressGuard" },
+        { method: "post", path, firstGuard: undefined },
+      ]);
+    }
+
+    const wildcard = fixtureRegistrations(`
+      app.use("/api/v1/run-commands/*", operatorOpaqueIngressGuard);
+      app.get("/api/v1/run-commands/:commandId/resume-result", handler);
+    `);
+    assert.deepEqual(wildcard.violations, []);
+    assert.deepEqual(commandRouteRegistrations(wildcard.registrations, "get", "/api/v1/run-commands/:commandId/resume-result"), [
+      { method: "use", path: "/api/v1/run-commands/*", firstGuard: "operatorOpaqueIngressGuard" },
+      { method: "get", path: "/api/v1/run-commands/:commandId/resume-result", firstGuard: undefined },
+    ]);
   });
 
   it("admits the public profile routes before request-body effects", () => {

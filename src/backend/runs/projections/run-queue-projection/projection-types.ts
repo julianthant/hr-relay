@@ -54,6 +54,7 @@ export interface QueueProjectionReadDeps {
     workerStartupPending?(workflowId: string): boolean;
     heldDuoLeases?(workerId: string): readonly { system: BrowserSystemId; since: IsoInstant }[];
     writeInFlight?(runId: string): boolean;
+    pendingParkedWriteRecheck?(runId: string): boolean;
     changeKey?(): number | undefined;
     workerTablesKey?(): number | undefined;
     checkDaySources?: CheckQueueDaySources;
