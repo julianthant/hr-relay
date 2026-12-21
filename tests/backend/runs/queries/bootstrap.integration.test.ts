@@ -125,7 +125,7 @@ describe("bootstrap start-surface block", () => {
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
-          readiness: descriptor.requiredWorkbookFields.length === 0
+          readiness: descriptor.requiredWorkbookFields.length === 0 || descriptor.id === "standalone-ocr"
             ? { scope: "workbook-sources", state: "ready" }
             : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",
               reason: "Import a Library spreadsheet before choosing a source.",

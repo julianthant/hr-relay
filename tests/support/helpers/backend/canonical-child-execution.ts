@@ -34,6 +34,7 @@ interface ChildOptions {
   checkpointPublication?: (reader: Pick<RunRecordService, "read">, run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined) => NonNullable<RunExecutorDependencies["publishCheckpoint"]>,
   options?: Readonly<{ poolIndex?: number; workbooks?: StartPlannerDeps["workbooks"]; protectedSecrets?: ProtectedSecretSource;
     ocrProviderAvailable?: () => boolean;
+    verifyOcrRerunPdf?: Parameters<typeof createStartPlanService>[0]["verifyOcrRerunPdf"];
     diagnostics?: Parameters<typeof createDurableChildRunExecutor>[0]["diagnostics"];
     workerRuntime?: (lifecycle: RunRecordService) => WorkerPoolRuntimeAdoption;
     resources?(reader: Pick<RunRecordService, "read">, run: RunRecord): Pick<RunExecutorDependencies, "providers" | "artifactProjector" | "taskNotes"> }>;
@@ -52,6 +53,7 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
   const kernel = createCommandKernel({ authority: database, lifecycle, clock, ids: { uuid: randomUUID }, appVersion: "0.1.0",
     workbookRows,
     ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
+    ...(options?.verifyOcrRerunPdf === undefined ? {} : { verifyOcrRerunPdf: options.verifyOcrRerunPdf }),
     ensureReceipt: runId => {
       const run = database.authority.runs.get(runId); assert.ok(run);
       const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);
@@ -138,6 +140,12 @@ function childStep(deps: RunExecutorDependencies, { lifecycle, childRuns }: Retu
 
 function childPlans(database: AuthorityDatabase, clock: RunExecutorDependencies["clock"], kernel: ReturnType<typeof childServices>["kernel"], { resolve, options }: ChildOptions) {
   const plans: ReturnType<ReturnType<typeof createStartPlanService>["plan"]>[] = [];
+  const plannerOptions = {
+    ...(options?.workbooks === undefined ? {} : { workbooks: options.workbooks }),
+    ...(options?.protectedSecrets === undefined ? {} : { protectedSecrets: options.protectedSecrets }),
+    ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
+    ...(options?.verifyOcrRerunPdf === undefined ? {} : { verifyOcrRerunPdf: options.verifyOcrRerunPdf }),
+  };
   return {
     plans,
     start(descriptor: AnyWorkflowDescriptor, input: unknown, startOptions: Readonly<{ dryRun: boolean; protectedSubmissionBindings?: readonly ProtectedInputBinding[];
@@ -146,9 +154,7 @@ function childPlans(database: AuthorityDatabase, clock: RunExecutorDependencies[
       const active = database.authority.runtimeConfig.get();
       assert.ok(active);
       const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors: { resolve },
-        ...(options?.workbooks === undefined ? {} : { workbooks: options.workbooks }),
-        ...(options?.protectedSecrets === undefined ? {} : { protectedSecrets: options.protectedSecrets }),
-        ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
+        ...plannerOptions,
         clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: LOCAL_OPERATOR_ACTOR_ID,
         configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId,
         ...(startOptions.protectedSubmissionBindings === undefined ? {} : { protectedSubmissionBindings: startOptions.protectedSubmissionBindings }) });
