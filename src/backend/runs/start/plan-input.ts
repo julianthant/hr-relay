@@ -1,3 +1,4 @@
+import { StandaloneOcrCanonicalInput, StandaloneOcrInput } from "../../../models/workflows/standalone-ocr/input.js";
 import type { WorkbookActiveSelectionSchema } from "../../../models/dashboard/workbook-library.js";
 import type { admitProtectedInput } from "./protected-input.js";
 import { errorText } from "../lifecycle/support.js";
@@ -111,6 +112,18 @@ function selectSources(input: SourceInput, references: Selection[], captureRefer
   }
 }
 
+function selectStandaloneOcrSources(input: SourceInput, references: Selection[], captureReference: Capture | undefined, refuse: Refuse) {
+  const { rosterMode } = StandaloneOcrInput.parse(input.parsed);
+  if (rosterMode === "none" && references.length === 0) return { workbookReferences: undefined, checkReferences: [] };
+  const first = references[0];
+  if (rosterMode === "none" || references.some(({ libraryId, expectedVersion }) =>
+    libraryId !== first?.libraryId || expectedVersion !== first?.expectedVersion)) {
+    refuse("capability-unavailable", ERROR_CATALOG.WORKBOOK_INVALID.text);
+    return;
+  }
+  return selectSources(input, references, captureReference, refuse);
+}
+
 type InputContext = {
   request: StartPlanRequest; planning: Planning; now: z.infer<typeof IsoInstantSchema>; canonicalSchemaHash: string;
   inputBinding: ReturnType<typeof workbookInputBinding>; captureReference: Capture | undefined;
@@ -142,7 +155,9 @@ export function planInput(context: InputContext, index: number, rawInput: JsonVa
   }
 
   const references = selections.filter(selection => selection.entry === index + 1);
-  const sources = selectSources({ planning, descriptor, parsed, lookups }, references, captureReference, refuse);
+  const sources = descriptor.canonicalInput === StandaloneOcrCanonicalInput
+    ? selectStandaloneOcrSources({ planning, descriptor, parsed, lookups }, references, captureReference, refuse)
+    : selectSources({ planning, descriptor, parsed, lookups }, references, captureReference, refuse);
   if (sources === undefined) return;
   const { workbookReferences, checkReferences } = sources;
   try {

@@ -35,7 +35,7 @@ export function readWithDeadline<Value>(read: (signal: AbortSignal) => Promise<V
     };
     const timer = setTimeout(() => {
       const expired = code === "READBACK_DEADLINE" ? new Error(code)
-        : new DashboardClientError({ kind: "network", code, message: ERROR_CATALOG[code].text });
+        : new DashboardClientError({ kind: "network", code, message: ERROR_CATALOG[code].text, retryable: code === "RERUN_SOURCE_READ_FAILED" });
       expiredReads.add(expired);
       controller.abort(expired);
       finish(() => reject(expired));

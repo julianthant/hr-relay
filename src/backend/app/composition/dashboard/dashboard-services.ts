@@ -22,6 +22,7 @@ import { createWorkbookLibraryService } from "../../../workbooks/workbook-librar
 
 import { createAssistantSessionRead } from "./queue.js";
 import { composeDataQueries } from "./data.js";
+import { composeRerunValuesQuery } from "./rerun-values-query.js";
 import { composeIntake } from "./intake.js";
 import { composeNotificationRoutes, createHistoryNotificationTarget, notificationDescriptors } from "./notification-wiring.js";
 import type { composeShell } from "./shell.js";
@@ -96,8 +97,8 @@ function dashboardQueries(ctx: CommandDashboard) {
   const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
     reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
       correlationId: randomUUID(), area: "notification-list", reason: "poll-read-failed" })); } });
-  const nativeDataQueries = composeDataQueries(runDetailDeps);
-  const dataQueries = { ...nativeDataQueries, rerunValues: (request: unknown) => samples?.rerunValues(request) ?? nativeDataQueries.rerunValues(request) };
+  const nativeRerunValues = composeRerunValuesQuery(runDetailDeps, ctx.verifyOcrRerunPdf);
+  const dataQueries = composeDataQueries(runDetailDeps, request => samples?.rerunValues(request) ?? nativeRerunValues(request));
   const ocrSources = createOcrSourceService({ database, reader: lifecycle, clock, artifacts, artifactReader, assertCurrent });
   return { notifications, dataQueries, ocrSources };
 }

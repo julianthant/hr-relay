@@ -14,6 +14,7 @@ import { reviseOcrReview } from "../lifecycle/ocr-review-authority.js";
 import { runTarget, type TargetReference } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RunRecordService } from "../lifecycle/run-record-service.js";
 import type { NotificationInbox } from "../notifications/inbox.js";
+import type { VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 import { applied, applyAdministrative, rollbackSettings, bulkChildFailure, commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { isAdmittedUnsettled, replay } from "./command-replay.js";
@@ -45,6 +46,7 @@ export interface CommandKernelDependencies {
   }>;
   readonly preflight?: PreflightAdmission;
   readonly ocrProviderAvailable?: () => boolean;
+  readonly verifyOcrRerunPdf?: VerifyOcrRerunPdf;
   readonly prepareOcrProvider?: (signal: AbortSignal) => Promise<void>;
   readonly applicationQuitAvailable?: boolean;
   readonly authority: CommandAuthority;

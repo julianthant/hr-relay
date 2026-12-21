@@ -6,6 +6,7 @@
   "i9-lookup": "hidden",
   "work-study": "served",
   "ocr": "hidden",
+  "standalone-ocr": "served",
   "emergency-contact": "served",
   "onbase": "hidden",
   "i9-check-start": "served",

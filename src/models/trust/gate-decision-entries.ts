@@ -7,7 +7,7 @@ export const gateDecisionEntries = deepFreeze([
     resolution: { source: "workbook-reference", boundNodeId: "read-reference", boundOutputPath: "referenceDigest" },
     arms: [{ value: "selected", outcome: "taken", summary: "an operator selected retained worksheet rows for the retention review", label: "Use the selected rows" }],
   })),
-  ...["ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].map(workflowId => ({
+  ...["ocr", "ocr-source-pages", "standalone-ocr", "standalone-ocr-read-document", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].map(workflowId => ({
     workflowId, gateId: WORKSHEET_ROW_CHOICE_GATE, decisionPath: "decision", boundEvidencePath: "referenceDigest",
     resolution: { source: "workbook-reference", boundInputPath: "roster.referenceDigest", inputCondition: { path: "rosterChoice", equals: "required" } },
     arms: [{ value: "selected", outcome: "taken", summary: "an operator selected retained worksheet rows for the employee roster", label: "Use the selected rows" }],

@@ -20,6 +20,7 @@ import { isInterruptedRerunSource, planInterruptedRerun } from "./recovery-plan.
 import { RunContinuationSchema } from "../../../models/run/continuation.js";
 import { RerunRefusedError } from "./rerun-source.js";
 import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelegationOutput, matchesKey, validateRerunWriteProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
+import { assertCompletedStandaloneOcrPlan, isCompletedStandaloneOcr, type VerifyOcrRerunPdf } from "./standalone-ocr-rerun.js";
 
 export { RerunRefusedError } from "./rerun-source.js";
 
@@ -34,17 +35,29 @@ function field(value: unknown, path: string): JsonValue {
   return JsonValueSchema.parse(current);
 }
 
+type CompletedOcrOptions = { dryRun: boolean; verify: VerifyOcrRerunPdf | undefined };
+
 type WarningRequest = {
   repositories: AuthorityRepositories; descriptor: AnyWorkflowDescriptor; source: RerunSource;
   entry?: PlannedRun; acknowledgment?: string; stepOmissions?: StepOmissions; plannedLength?: number; schemaReader?: EvidenceSchemaReader;
+  ocr?: CompletedOcrOptions | undefined;
 };
 type WarningSource = WarningRequest & { run: RunRecord; older: boolean };
 
 export function buildRerunPlan(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, source: RerunSource,
-  { planned, acknowledgment, stepOmissions, schemaReader }: { planned: readonly PlannedRun[],
-    acknowledgment?: string, stepOmissions?: StepOmissions, schemaReader?: EvidenceSchemaReader }): RerunPlan {
-  return buildWarnings({ repositories, descriptor, source, entry: planned[0], acknowledgment, stepOmissions,
+  { planned, acknowledgment, stepOmissions, schemaReader, ocr }: { planned: readonly PlannedRun[],
+    acknowledgment?: string, stepOmissions?: StepOmissions, schemaReader?: EvidenceSchemaReader,
+    ocr?: CompletedOcrOptions }): RerunPlan {
+  return buildWarnings({ repositories, descriptor, source, entry: planned[0], acknowledgment, stepOmissions, ocr,
     plannedLength: planned.length, schemaReader: rerunEvidenceReader(schemaReader) });
+}
+
+function validateCompletedOcr({ run, repositories, descriptor, entry, ocr, source, stepOmissions }: WarningSource) {
+  if (entry === undefined || !isCompletedStandaloneOcr(descriptor, run)) return;
+  if (ocr === undefined || source.failureCorrection !== undefined || source.gateCorrection !== undefined
+    || (source.copiedFrom?.length ?? 0) > 0 || stepOmissions !== undefined)
+    throw new RerunRefusedError("invalid-value", "Completed Standalone OCR requires one new review attempt.");
+  assertCompletedStandaloneOcrPlan(repositories, run, descriptor, { entry, ...ocr });
 }
 
 export function previewRerunWarnings(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor,
@@ -312,6 +325,7 @@ function buildWarnings(request: WarningRequest): RerunPlan {
   const { source, descriptor, acknowledgment } = request;
   const context = warningSource(request);
   const continuation = selectedContinuation(context);
+  validateCompletedOcr(context);
   const evidence = warningEvidence(context);
   validateCoordinates(evidence);
   const { selected, protectedBindings, warnings } = collectWarnings(evidence, continuation);

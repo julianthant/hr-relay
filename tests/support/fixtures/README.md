@@ -111,6 +111,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/red-on-base-cases.ts` | Synthetic test source for added, changed, unchanged and unparseable declarations in Git history. |
 | `fixtures/reference-check-graph.ts` | shared expected reference comparison and review nodes in pinned workflow graphs |
 | `fixtures/rerun-values-fixtures.ts` | rerun values fixtures |
+| `fixtures/retry-command-result-fixture.ts` | Synthetic Standalone OCR Retry requests, journal and audit evidence, and successor runs for the Retry result query and HTTP route suites. |
 | `fixtures/run-launch-fixtures.ts` | run launch fixtures |
 | `fixtures/dashboard/run-dialog-machine-fixtures.ts` | synthetic Run dialog plans, commands, warnings and events with the transition helpers its model suites share |
 | `fixtures/dashboard/run-launch-draft-fixtures.ts` | synthetic launch-draft workflows, rerun snapshot and copied-value candidates |

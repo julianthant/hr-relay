@@ -8,12 +8,8 @@ import type { RunRecord } from "../../models/run/record.js";
 import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../../models/validation/schema-bound-value.js";
 import { parseCanonicalInputSnapshot } from "../../models/workflow/canonical-input.js";
 import { CRM_DOCUMENT_ROW_CHOICE_GATE_ID } from "../../models/workflows/crm-doc-download/read-document-rows.js";
-import { EmergencyContactInputSchema } from "../../models/workflows/emergency-contact/input.js";
 import { I9_CHECK_REFERENCE, I9CheckStartCanonicalInput } from "../../models/workflows/i9-check/start.js";
-import { OcrCanonicalInputSchema } from "../../models/workflows/ocr/input.js";
-import { OCR_ROSTER_TYPE_ID } from "../../models/workflows/ocr/roster.js";
 import { parseI9RetentionRosterRow, resolveI9WorksheetRows } from "../../rules/i9-check/batch.js";
-import { bindOcrRoster, ocrRosterNameUsable } from "../../rules/spreadsheets/ocr-roster.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
@@ -21,11 +17,12 @@ import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import { readRetainedWorkbookReference } from "../workbooks/carried-run-references.js";
 import { referenceCheckpoint } from "./workbook-reference-checkpoint.js";
 import { crmReferenceRows } from "./workbook-crm-rows.js";
-import { references, referencesFor, worksheetCandidate, type Reference } from "./workbook-sources.js";
+import { ocrReferenceRows } from "./workbook-ocr-rows.js";
+import { referencesFor, worksheetCandidate, type Reference } from "./workbook-sources.js";
 
 const crmReferenceWorkflows = new Set(["crm-doc-download", "crm-doc-download-reference", "crm-doc-download-package-worksheets"]);
 const i9ReferenceWorkflows = new Set(["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention"]);
-const ocrReferenceWorkflows = new Set(["ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"]);
+const ocrReferenceWorkflows = new Set(["ocr", "ocr-source-pages", "standalone-ocr", "standalone-ocr-read-document", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"]);
 const batchReferenceWorkflows = new Set([...crmReferenceWorkflows, ...i9ReferenceWorkflows, ...ocrReferenceWorkflows]);
 
 export function isBatchReferenceWorkflow(workflow: string): boolean {
@@ -47,7 +44,6 @@ export type BatchRows = Readonly<{
   choiceRefusal?(key: string, candidate: BatchCandidate): string | undefined;
 }>;
 
-const invalidNameChoice = "This row's name cells are invalid. Correct the worksheet or choose another row.";
 const invalidRetentionChoice = "This retention roster row is invalid. Correct the worksheet or choose another row.";
 
 function worksheetBatchRows(data: Omit<BatchRows, "gateId" | "complete">): BatchRows {
@@ -121,20 +117,9 @@ export function batchReferenceRows(repositories: AuthorityRepositories, run: Run
   const { workflow } = run.envelope;
   if (crmReferenceWorkflows.has(workflow)) return crmReferenceRows(repositories, run, retained);
   if (i9ReferenceWorkflows.has(workflow)) return i9ReferenceRows(repositories, run, retained);
-  const canonical = run.input.parsed.value;
-  if (!ocrReferenceWorkflows.has(workflow) || canonical === null || typeof canonical !== "object" || !Object.hasOwn(canonical, "rosterChoice")) return undefined;
-  const input = (workflow.startsWith("emergency-contact") ? EmergencyContactInputSchema : OcrCanonicalInputSchema).parse(canonical);
-  if (input.rosterChoice === "not-required") return undefined;
-  if (input.roster === null) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const sources = references(run).filter(reference => reference.value.request.typeId === OCR_ROSTER_TYPE_ID);
-  const { roster, conflicts } = bindOcrRoster(sources.map(source => source.bound), input.roster.readAt);
-  if (conflicts.size === 0 || canonicalJsonStringify(roster) !== canonicalJsonStringify(input.roster)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const pending = [...conflicts].map(([key, rows]) => ({ key, reason: "row-ambiguous" as const, title: "Employee roster rows",
-    candidates: rows.map(row => worksheetCandidate(sources, row)) }));
-  return worksheetBatchRows({ typeId: OCR_ROSTER_TYPE_ID, sources, pending, sourceAttempt: run.envelope.attempt,
-    checkpointDigest: sha256Hex(canonicalJsonStringify(run.input.parsed)),
-    choiceRefusal: (_key, candidate) =>
-      ocrRosterNameUsable(candidate.values.find(cell => cell.fieldId === "fullName")?.value ?? null) ? undefined : invalidNameChoice });
+  if (!ocrReferenceWorkflows.has(workflow)) return undefined;
+  const rows = ocrReferenceRows(run);
+  return rows === undefined ? undefined : worksheetBatchRows(rows);
 }
 
 export { references, referencesFor, onbaseParentReferenceReview, type Reference } from "./workbook-sources.js";

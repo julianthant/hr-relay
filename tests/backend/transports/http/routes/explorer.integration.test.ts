@@ -226,6 +226,7 @@ it("lists main workflows in the picker and serves delegated workflows on the ste
   assert.deepEqual([...new Set(pairs)].sort(), [
     "emergency-contact > emergency-contact-member", "emergency-contact > ocr", "emergency-contact-member > onbase",
     "i9-check > person-lookup", "i9-check-start > i9-check", "i9-check-start > ocr", "ocr > i9-lookup", "ocr > ocr-page", "ocr > person-lookup", "onboarding > i9-lookup",
+    "standalone-ocr > ocr",
   ]);
   const titles = workflows.map(workflow => workflow.label);
   assert.deepEqual(titles.filter((title, index) => titles.indexOf(title) !== index), []);
@@ -244,6 +245,7 @@ it("lists main workflows in the picker and serves delegated workflows on the ste
       { id: "i9-check-start", title: "I-9 Check", depth: 0 },
       { id: "onboarding", title: "Onboarding", depth: 0 },
       { id: "work-study", title: "Work-Study", depth: 0 },
+      { id: "standalone-ocr", title: "Standalone OCR", depth: 0 },
       { id: "emergency-contact", title: "Emergency Contact", depth: 0 },
     ]);
   } finally {
@@ -294,14 +296,25 @@ const WORKBOOK_STORAGE_FAULTS = ["WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADA
   "WORKBOOK_VERSION_CONFLICT", "WORKBOOK_PROVIDER_UNAVAILABLE"];
 
 it("leaves workbook storage faults to the unlisted-failure rule because the operator cannot act on them in a review", async () => {
-  let declared = 0;
-  for (const workflow of await served()) for (const { node, code } of taskFailures(workflow.nodes)) {
-    const listed = decisionsOf(workflow.reviewSpec).some(decision => decision.outcomes.some(outcome => outcome.value === code));
-    const storage = WORKBOOK_STORAGE_FAULTS.includes(failureCodeFromTaskCode(code));
-    if (storage) declared += 1;
-    assert.equal(listed, !storage, `${workflow.id}/${node.id}/${code}`);
+  const omitted = new Set<string>();
+  let listed = 0;
+  for (const { id, nodes, reviewSpec } of await served()) {
+    const outcomes = decisionsOf(reviewSpec).flatMap(decision => decision.outcomes);
+    assert.equal(reviewSpec.unlistedFailure, "Anything not listed stops the run with a failure card.", id);
+    for (const { node, code } of taskFailures(nodes)) {
+      const catalogCode = failureCodeFromTaskCode(code);
+      const location = `${id}/${node.id}/${code}`;
+      if (WORKBOOK_STORAGE_FAULTS.includes(catalogCode)) {
+        assert.ok(!outcomes.some(outcome => outcome.value === code || outcome.value === catalogCode), location);
+        omitted.add(catalogCode);
+      } else {
+        assert.ok(outcomes.some(outcome => outcome.value === code && outcome.stops), location);
+        listed += 1;
+      }
+    }
   }
-  assert.ok(declared > 0);
+  assert.deepEqual(omitted, new Set(WORKBOOK_STORAGE_FAULTS));
+  assert.ok(listed > 0);
 });
 
 it("removes the Explorer validation endpoint", async () => {

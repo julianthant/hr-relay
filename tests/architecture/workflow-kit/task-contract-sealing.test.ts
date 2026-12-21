@@ -234,6 +234,7 @@ describe("task contract sealing architecture", () => {
       "src/models/workflows/separations/read-separation-plan.ts",
       "src/models/workflows/separations/verify-identity-approval.ts",
       "src/models/workflows/separations/verify-termination-receipt.ts",
+      "src/models/workflows/standalone-ocr/read-review.ts",
       "src/models/workflows/ucpath-check/read-job-row.ts",
       "src/models/workflows/work-study/read-transaction-plan.ts",
     ]);

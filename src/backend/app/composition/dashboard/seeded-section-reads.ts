@@ -25,6 +25,7 @@ import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.
 import { createWorkbookLibraryService, type WorkbookLibraryRepository } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS } from "../../registries/workflow-registry.js";
 import { composeDataQueries } from "./data.js";
+import { composeRerunValuesQuery } from "./rerun-values-query.js";
 import { composeExplorer } from "./explorer.js";
 import type { SeededStore } from "./seeded-store.js";
 
@@ -114,7 +115,7 @@ export function mountSeededSectionReads(app: DashboardApp, store: SeededStore, i
   });
   registerAssistantRoutes(app, seededAssistant(store, input.clock));
   registerExplorerRoutes(app, composeExplorer({ clock: input.clock, descriptorSetHash: input.setHash }));
-  registerDataRoutes(app, () => composeDataQueries(input.runDetail));
+  registerDataRoutes(app, () => composeDataQueries(input.runDetail, composeRerunValuesQuery(input.runDetail)));
   const syncRefusal = new WorkbookLibraryError("WORKBOOK_SYNC_LINK_REQUIRED");
   const library = createWorkbookLibraryService({ repository: readOnlyWorkbooks(database.authority.workbooks), clock: input.clock,
     sync: { withDownload: () => Promise.reject(syncRefusal) } });

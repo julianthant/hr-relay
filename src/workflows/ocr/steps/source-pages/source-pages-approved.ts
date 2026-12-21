@@ -10,7 +10,7 @@ import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { OcrInputSchema } from "../../../../models/workflows/ocr/input.js";
 import { OcrReviewedResultSchema, OcrWorkflowResultSchema } from "../../../../models/workflows/ocr/result.js";
 import type { WorkflowAuthor } from "../../../../workflow-kit/workflow-definition.js";
-import { buildRosterChoice } from "./source-pages-roster.js";
+import { buildRosterChoice } from "../../../../workflow-kit/reference-check.js";
 
 export function buildApprovedOcrRecords<Input extends z.ZodType, MemberInput extends z.ZodType, MemberResult extends z.ZodType>(
   { delegate, gate, task }: WorkflowAuthor<Input>, options: Readonly<{

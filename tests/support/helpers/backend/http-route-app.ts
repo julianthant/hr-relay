@@ -155,7 +155,7 @@ function routeActivity({ clock, database, profile }: Storage,
 function routeBootstrap({ database, clock }: Storage, { workbookLibrary }: ReturnType<typeof routeActivity>,
   { projection, report, credentials, options }: Pick<RouteContext, "projection" | "report" | "credentials" | "options">):
   Pick<DashboardAppDeps, "protectedCommandAcceptedAt" | "requestIdentity" | "intake" | "ocr" | "notifications" |
-    "intakeCommandResult" | "workerCommandResult" | "resumeCommandResult" | "workbooks" | "bootstrap"> {
+    "intakeCommandResult" | "workerCommandResult" | "resumeCommandResult" | "retryCommandResult" | "workbooks" | "bootstrap"> {
   return {
     protectedCommandAcceptedAt: options.protectedCommandAcceptedAt ?? ((commandId) => credentials.acceptedAt(commandId)),
     requestIdentity: options.requestIdentity ?? createSoloRequestIdentityCheckpoint({
@@ -168,6 +168,7 @@ function routeBootstrap({ database, clock }: Storage, { workbookLibrary }: Retur
     intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, { resolve: () => true }),
     resumeCommandResult: createResumeCommandResultQuery(database),
+    ...(options.retryCommandResult === undefined ? {} : { retryCommandResult: options.retryCommandResult }),
     workbooks: { library: workbookLibrary, workflows: options.workbookWorkflows ?? [fixtureDescriptor],
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => serve(database.changes.capturedChangeKey().changeLogSeq)) },
     bootstrap: {

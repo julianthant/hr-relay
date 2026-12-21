@@ -1,4 +1,4 @@
-import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
+import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, cancelledReadingRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { CopySamples } from "./copy-samples.js";
@@ -35,6 +35,8 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
   return {
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
+    cancelledReadingRetryAvailable: run => database.withAuthorityReadSnapshot(() =>
+      cancelledReadingRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id))),
     resumeAwaitsRetriedMembers: runId => resumeAwaitsRetriedMembers(database.authority, runId),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
     requiresDaySnapshot: queueDaySnapshotRun,

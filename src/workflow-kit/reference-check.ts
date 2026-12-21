@@ -7,6 +7,21 @@ import { deepFreeze } from "../rules/validation/immutability.js";
 import { canonicalJsonStringify } from "../rules/validation/canonical-json.js";
 import { REFERENCE_CHECK_ID, ReferenceKeyFieldSchema } from "../models/processing/workbooks/reference-fields.js";
 import type { StepOmissionForm, StepOmissionProduceContext } from "../models/workflow/step-omission.js";
+import { ReadWorksheetRowChoice } from "../models/processing/workbooks/read-reference.js";
+import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../models/processing/workbooks/reference-choice.js";
+import type { WorkflowAuthor } from "./workflow-definition.js";
+
+const rosterChoiceGate = {
+  id: WORKSHEET_ROW_CHOICE_GATE, label: "Choose roster rows", resolvedBy: "operator", result: WorksheetRowChoiceSchema,
+  when: { kind: "equals", of: { from: "input", path: "rosterChoice" }, value: "required" },
+} as const;
+
+export function buildRosterChoice<Input extends z.ZodType>({ gate, task }: Pick<WorkflowAuthor<Input>, "gate" | "task">) {
+  const choice = gate(rosterChoiceGate, []);
+  const bound = task({ id: "read-roster-choice", contract: ReadWorksheetRowChoice, replay: "checkpoint" }, [choice],
+    ({ outputs }) => ({ choice: outputs[WORKSHEET_ROW_CHOICE_GATE] ?? null }));
+  return { choice, bound };
+}
 
 export const REFERENCE_RESULT_FORM = deepFreeze({
   fields: [{ key: "referenceResult", label: "Reference spreadsheet result", kind: "enum", values: ["Confirmed", "Unconfirmed", "Not checked"] }],

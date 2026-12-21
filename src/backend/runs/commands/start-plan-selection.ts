@@ -12,6 +12,7 @@ import { type PlannedRun, type StartPlanRecord } from "../../../models/run/start
 import { StartStepOmissionRefusedError, resolveStartStepOmissions } from "../start/step-selection.js";
 import { isInterruptedRerunSource } from "../start/recovery-plan.js";
 import type { StartPlanServiceDeps } from "./start-plan-service.js";
+import { assertCompletedStandaloneOcrSelection } from "../start/standalone-ocr-rerun.js";
 
 interface RerunInput {
   readonly input: RunRecord["input"]["parsed"];
@@ -59,6 +60,7 @@ function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descr
     if (repositories.deletedRuns.get(rerunSource.runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
     const run = repositories.runs.get(rerunSource.runId);
     if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
+    assertCompletedStandaloneOcrSelection(descriptor, run, ingress, rerunSource);
     const testSubject = validateRerunSourcePlan(repositories, run)?.testSubject;
     if (testSubject !== undefined && !ingress.dryRun)
       throw new RerunRefusedError("invalid-value", "A test subject can only be rerun as a dry run.");

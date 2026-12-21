@@ -99,6 +99,7 @@ export type RouteOptions = {
   readonly profileFixture?: () => Promise<BoundProfileStorageFixture>;
   readonly protectedCommandAcceptedAt?: DashboardAppDeps["protectedCommandAcceptedAt"];
   readonly requestIdentity?: RequestIdentityCheckpoint;
+  readonly retryCommandResult?: DashboardAppDeps["retryCommandResult"];
   readonly intake?: IntakeService;
   readonly ocr?: DashboardAppDeps["ocr"];
   readonly notifications?: (database: AuthorityDatabase) => NonNullable<DashboardAppDeps["notifications"]>;
