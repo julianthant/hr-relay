@@ -10,7 +10,9 @@ import { standaloneOcrWorkflow } from "../../../../src/workflows/standalone-ocr/
 
 const ACTOR = "local-operator";
 const READING = "00000000-0000-4000-8000-0000000000c1";
-const artifact = { id: "00000000-0000-4000-8000-000000000007", mediaType: "application/pdf", bytes: 12, sha256: "7".repeat(64) } as const;
+const artifact = StandaloneOcrInput.shape.document.parse({
+  id: "00000000-0000-4000-8000-000000000007", mediaType: "application/pdf", bytes: 12, sha256: "7".repeat(64),
+});
 function surfaceOf(workflow: Parameters<typeof compileWorkflow>[0]) {
   const surface = compileWorkflow(workflow).descriptor.surfaces.uploadRun; assert.ok(surface); return surface;
 }

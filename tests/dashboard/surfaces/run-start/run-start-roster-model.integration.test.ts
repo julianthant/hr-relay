@@ -8,6 +8,7 @@ import type { DashboardClient } from "../../../../src/dashboard/client/index.js"
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { useWorkbookSession } from "../../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
+import { RerunValuesRequestSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
@@ -248,7 +249,7 @@ it("keeps completed OCR Rerun attended across restored access, Settings and reop
   let access: "installed" | "unavailable" = "installed";
   const dialog = await h.openDialog({ ...served(plans, ROSTER_READS, commands), previewRerunWarnings: warnings,
     rerunValues: async () => ({ state: "available", snapshot }) },
-    { workflows: [flow], panelWorkflowId: flow.workflowId, rerunSource: source, rerunInOneClick: true },
+    { workflows: [flow], panelWorkflowId: flow.workflowId, rerunSource: RerunValuesRequestSchema.parse(source), rerunInOneClick: true },
     undefined, child => createElement(DashboardAccessContext.Provider, { value: access }, child));
   await h.settle();
   expect(dialog.stage()).toBe("Steps");
@@ -275,7 +276,7 @@ it.each(["saved", "none"] as const)("shows the retained %s choice for interrupte
   const plans: unknown[] = [];
   const dialog = await h.openDialog({ ...served(plans), rerunValues: async () => ({
     state: "available", snapshot: { ...snapshot, source: { ...snapshot.source, outcome: "interrupted" }, retainedSteps: [] },
-  }) }, { workflows: [flow], panelWorkflowId: flow.workflowId, rerunSource: source });
+  }) }, { workflows: [flow], panelWorkflowId: flow.workflowId, rerunSource: RerunValuesRequestSchema.parse(source) });
   await h.settle();
   await dialog.press("Next");
   expect(dialog.stage()).toBe("Start");

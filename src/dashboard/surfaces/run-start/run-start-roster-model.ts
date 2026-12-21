@@ -35,6 +35,10 @@ export function pdfRosterValues(surface: UploadRunSurface, picks: Picks): Readon
   return mode === null ? {} : { [PDF_ROSTER_FIELD]: mode };
 }
 
+function isObjectRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export function restoredRosterPick(surface: UploadRunSurface, record: Readonly<Record<string, unknown>>): Readonly<Record<string, PdfRosterMode>> | null {
   if (!hasPdfRosterChoice(surface)) return {};
   const value = record[PDF_ROSTER_FIELD];
@@ -44,8 +48,7 @@ export function restoredRosterPick(surface: UploadRunSurface, record: Readonly<R
 export function rerunRosterMode(surface: UploadRunSurface | undefined, snapshot: RerunValuesSnapshot | null): PdfRosterMode | null {
   if (snapshot === null || snapshot.sourceInput.state === "unavailable" || surface === undefined) return null;
   const input = snapshot.sourceInput.value;
-  if (input === null || typeof input !== "object" || Array.isArray(input)) return null;
-  return restoredRosterPick(surface, input)?.[PDF_ROSTER_FIELD] ?? null;
+  return isObjectRecord(input) ? restoredRosterPick(surface, input)?.[PDF_ROSTER_FIELD] ?? null : null;
 }
 
 export function hasCompletedOcrSource(snapshot: RerunValuesSnapshot): boolean {

@@ -282,7 +282,7 @@ it("checks the lost Standalone OCR Retry from served Logs without another POST",
   await act(async () => { firstCheck.click(); firstCheck.click(); });
   assert.equal(document.body.textContent?.includes("Not confirmed yet"), true);
   assert.equal(retryResult.mock.calls.length, 1);
-  assert.deepEqual(runDetail.mock.calls, []);
+  assert.deepEqual(runDetail.mock.calls.slice(), []);
   assert.equal(button(document.body, "Retry step").disabled, true);
 
   retryResult.mockReturnValueOnce(Response.json({
