@@ -65,23 +65,32 @@ type Mode = "saved" | "none";
 type SourceRefusal = Extract<RerunValuesRefusalCode, "source-invalid" | "source-stale">;
 type OcrFixture = ReturnType<typeof completedOcrFixture> & Partial<Pick<ReturnType<typeof selectiveOcrRetryFixture>, "retryReads">> & {
   sourceRead?: (url: string, signal: AbortSignal | null | undefined) => Promise<Response> | undefined;
+  retryResult?: (url: string, init: RequestInit | undefined) => Response;
 };
 
+function rerunValuesResponse(code: SourceRefusal | undefined, snapshot: OcrFixture["snapshot"]) {
+  if (code === undefined) return Response.json({ state: "available", snapshot });
+  return Response.json(RerunValuesResponseSchema.parse({ state: "refused", code }), { status: 409 });
+}
+
 function fixtureClient(entry: Entry, mode: Mode, sample: boolean, fixture: OcrFixture & { refusal: SourceRefusal | undefined }) {
-  const { profile, row, source, snapshot, refusal, retryReads, sourceRead } = fixture;
+  const { profile, row, source, snapshot, refusal, retryReads, sourceRead, retryResult } = fixture;
   const { app } = createFixtureBff({ profile });
+  const retryPosts: unknown[] = [];
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const { pathname, searchParams } = new URL(url);
     if (pathname === "/api/v1/start-plans" && init?.method === "POST") {
       return Response.json(planFor(await new Request(url, init).json(), mode));
     }
     if (retryReads !== undefined && pathname === "/api/v1/commands" && init?.method === "POST") {
-      return Response.json(await retryReads.executeCommand(await new Request(url, init).json()));
+      const request: unknown = await new Request(url, init).json();
+      retryPosts.push(request);
+      return Response.json(await retryReads.executeCommand(request));
     }
+    if (retryResult !== undefined && pathname.endsWith("/retry-result")) return retryResult(url, init);
     if (pathname !== `/api/v1/runs/${source.runId}/rerun-values`) return app.request(url, init);
     const code = searchParams.get("expectedVersion") === String(source.expectedVersion) ? refusal : "source-stale";
-    return sourceRead?.(url, init?.signal) ?? (code === undefined ? Response.json({ state: "available", snapshot })
-      : Response.json(RerunValuesResponseSchema.parse({ state: "refused", code }), { status: 409 }));
+    return sourceRead?.(url, init?.signal) ?? rerunValuesResponse(code, snapshot);
   } });
   const reruns = vi.fn((input: unknown) => transport.rerunValues(input));
   const plans = vi.fn((input: unknown) => transport.submitStartPlan(input));
@@ -105,7 +114,7 @@ function fixtureClient(entry: Entry, mode: Mode, sample: boolean, fixture: OcrFi
     },
     rerunValues: reruns, submitStartPlan: plans, executeCommand: sent, previewRerunWarnings: warnings, uploadOcrSource: upload,
   };
-  return { client, reruns, plans, sent, warnings, upload, runDetail };
+  return { client, reruns, plans, sent, warnings, upload, runDetail, retryPosts };
 }
 
 async function openRerun(entry: Entry, runId: string) {
@@ -247,6 +256,48 @@ it.each(["wrong retryOf", "same attempt", "parented", "lost"] as const)("holds u
   });
   assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Replay exact decision"), false);
   assert.doesNotMatch(document.body.textContent ?? "", /Decision confirmed/u);
+  assert.equal(sent.mock.calls.length, 1);
+  assert.deepEqual([reruns.mock.calls, plans.mock.calls, warnings.mock.calls, upload.mock.calls], [[], [], [], []]);
+});
+
+it("checks the lost Standalone OCR Retry from served Logs without another POST", async () => {
+  const fixture = selectiveOcrRetryFixture("lost");
+  const retryResult = vi.fn<(url: string, init: RequestInit | undefined) => Response>()
+    .mockReturnValueOnce(Response.json({ state: "unavailable" }));
+  const { source, sent, retryPosts, reruns, plans, warnings, upload, runDetail } =
+    await mountOcrSurface("Logs", "saved", false, { ...fixture, retryResult });
+  const retry = await vi.waitFor(() => button(document.body, "Retry step"));
+  await submitFocusedRetry(retry);
+  const firstCheck = await vi.waitFor(() => button(document.body, "Check outcome"));
+  const [request] = retryPosts.map(input => CommandRequestSchema.parse(input));
+  assert.ok(request);
+  assert.deepEqual(request.target, source);
+  assert.equal(request.requestedBy, fixture.profile.bootstrap.actor.id);
+  assert.equal(firstCheck.type, "button");
+  assert.equal(retryResult.mock.calls.length, 0);
+  runDetail.mockClear();
+  await act(async () => { firstCheck.click(); firstCheck.click(); });
+  assert.equal(document.body.textContent?.includes("Not confirmed yet"), true);
+  assert.equal(retryResult.mock.calls.length, 1);
+  assert.deepEqual(runDetail.mock.calls, []);
+  assert.equal(button(document.body, "Retry step").disabled, true);
+
+  retryResult.mockReturnValueOnce(Response.json({
+    state: "recorded", commandId: request.commandId, target: source, successorRunId: fixture.replacementId,
+  }));
+  await click(button(document.body, "Check outcome"));
+  await vi.waitFor(() => assert.match(document.body.textContent ?? "", /Decision confirmed/u));
+  assert.equal(retryResult.mock.calls.length, 2);
+  for (const [url, init] of retryResult.mock.calls) {
+    assert.equal(url, `http://fixture.test/api/v1/run-commands/${request.commandId}/retry-result?runId=${source.runId}&expectedVersion=${source.expectedVersion}`);
+    assert.equal(init?.method ?? "GET", "GET");
+    assert.equal(init?.body, undefined);
+  }
+  assert.deepEqual(runDetail.mock.calls.slice(0, 2).map(([id]) => id), [source.runId, fixture.replacementId]);
+  const held = button(document.body, "Retry step");
+  assert.equal(held.disabled, true);
+  await click(held);
+  assert.equal(retryPosts.length, 1);
   assert.equal(sent.mock.calls.length, 1);
   assert.deepEqual([reruns.mock.calls, plans.mock.calls, warnings.mock.calls, upload.mock.calls], [[], [], [], []]);
 });

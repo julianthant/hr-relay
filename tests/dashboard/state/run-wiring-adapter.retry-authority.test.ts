@@ -100,7 +100,8 @@ it("keeps Standalone OCR Retry unresolved when the day becomes stale during Chec
   const { client, sent, prove } = ocrRetryClient("current");
   const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   let holdSuccessor = false;
-  const h = await ocrHarness({ ...client, runDetail: async id => {
+  const h = await ocrHarness({ ...client, executeCommand: async input =>
+    CommandResultSchema.parse({ ...await client.executeCommand(input), state: "already-applied" }), runDetail: async id => {
     if (holdSuccessor && id === ocr.replacementId) {
       started.resolve();
       await release.promise;
@@ -111,6 +112,9 @@ it("keeps Standalone OCR Retry unresolved when the day becomes stale during Chec
   const retry = logsButton("Retry step");
   assert.ok(retry && !retry.disabled);
   await act(async () => retry.click());
+  const original = h.outcomes.at(-1)?.reply;
+  assert.ok(original && "state" in original);
+  assert.equal(original.state, "already-applied");
   const check = logsButton("Check outcome");
   assert.ok(check);
   prove("exact");
@@ -119,9 +123,11 @@ it("keeps Standalone OCR Retry unresolved when the day becomes stale during Chec
   assert.equal(logsButton("Retry step")?.disabled, true);
   assert.equal(logsButton("Check outcome"), undefined);
 
+  const feedbackCount = h.outcomes.length;
   h.day = { state: "loading" };
   await h.render(ocrSelection);
   await act(async () => release.resolve());
+  assert.equal(h.outcomes.length, feedbackCount);
   assert.equal(h.outcomes.at(-1)?.kind, "uncertain");
   assert.ok(h.outcomes.at(-1)?.reply);
   assert.equal(sent.length, 1);
@@ -146,7 +152,7 @@ it("keeps a lost Standalone OCR Retry reply blocked in Logs", async () => {
   assert.equal(h.outcomes.at(-1)?.kind, "uncertain");
   assert.equal(h.outcomes.at(-1)?.reply, undefined);
   assert.equal(logsButton("Retry step")?.disabled, true);
-  assert.equal(logsButton("Check outcome"), undefined);
+  assert.ok(logsButton("Check outcome"));
   assert.equal(logsButton("Replay exact decision"), undefined);
   assert.equal(sent.length, 1);
   assert.deepEqual(reads, []);

@@ -12,7 +12,8 @@ import type { UcpathFoundDecision } from "../surfaces/run-detail/logs/ucpath-fou
 import { createRowWait } from "./row-wait.js";
 import { composeAnswer, type ComposeExtras, type RunWiringConfirm } from "./run-answer-send.js";
 import { correctionLaunchesFor, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
-import { checkRunRetry, decisionHeld, dispatchIfDecisionCurrent, retainedRetryCheck, sendRunCommand, type LiveRun, type RunCommandSession } from "./run-command-send.js";
+import { decisionHeld, dispatchIfDecisionCurrent, sendRunCommand, type LiveRun, type RunCommandSession } from "./run-command-send.js";
+import { usePendingRetrySettlement, useRetryCheck } from "./run-retry-check.js";
 import { answerDecision } from "./run-decision-answer.js";
 import { commandBlocksDecision, isStandaloneRetry, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
 import { keepRunLogs, keptRunLogsState, projectRunLogs, runPanelSnapshot, type RowIdentity, type RunLogAuthority, type RunLogSnapshot } from "./run-log-adapter.js";
@@ -101,8 +102,9 @@ function useCommandSession(client: DashboardClient, row: LogSelection["row"], bi
 }
 
 function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, command: RunCommandAttempt | undefined): RunCommandAttempt | undefined {
-  const { owner, binding } = session;
-  const newest = newestDecision(binding, facts);
+  const { owner } = session;
+  const newest = newestDecision(session.binding, facts);
+  usePendingRetrySettlement(session.binding?.executor, newest !== undefined && isStandaloneRetry(facts, newest.envelope) ? newest.envelope.commandId : undefined);
   const kept = retainedDecision(newest, facts);
   const envelope = kept?.envelope, state = kept?.state, feedback = kept?.feedback;
   const retained = useMemo<RunCommandAttempt | undefined>(() => envelope === undefined || state === undefined ? undefined : { owner, envelope, state, feedback },
@@ -159,13 +161,6 @@ function useReplay(session: RunCommandSession, facts: RunDecisionFacts, shown: R
   return envelope === undefined || isStandaloneRetry(facts, envelope) || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
 }
 
-function useRetryCheck(current: LiveRun, shown: RunCommandAttempt | undefined) {
-  const { session } = current;
-  const id = shown?.state === "uncertain" ? shown.envelope.commandId : undefined;
-  const check = useCallback(() => { if (id !== undefined) void checkRunRetry(session, id); }, [id, session]);
-  return id !== undefined && retainedRetryCheck(current, id) !== undefined ? check : undefined;
-}
-
 export function useRunWiring(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined, confirm?: RunWiringConfirm) {
   const { row, workflowLabel } = selection;
   const value = useStreamedRun(client, row, binding);
@@ -175,7 +170,11 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections }), [row, snapshot, loaded, corrections]);
   const writable = binding?.scope.readOnlyReason === undefined;
   const answerable = writable && facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
-  const current = { session, facts, answerable, command };
+  const route = binding?.authority.selection.route, executor = binding?.executor, { owner } = session;
+  const { runId, rowRevision, traceId, attempt } = row;
+  const retryView = useMemo(() => ({ owner, route, executor, answerable, runId, rowRevision, traceId, attempt }),
+    [owner, route, executor, answerable, runId, rowRevision, traceId, attempt]);
+  const current = { session, facts, answerable, command, retryView };
   live.current = current;
   const shown = useShownCommand(session, facts, command);
   const handlers = { ...useRetries(session, facts, loaded && writable), ...useDecisionAnswers({ session, facts, loaded, workflowLabel, confirm }) };

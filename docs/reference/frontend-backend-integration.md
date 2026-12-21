@@ -201,7 +201,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/run-commands/:commandId/resume-result`, and `GET /api/v1/run-commands/:commandId/retry-result` |
+| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`, `retryCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/run-commands/:commandId/resume-result`, and `GET /api/v1/run-commands/:commandId/retry-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
@@ -253,6 +253,12 @@ source is the live top-level run at its terminal revision with any outcome Retry
 failed, cancelled or interrupted, and never done. Missing or mismatched evidence returns
 `{ state: "unavailable" }`, and a command ID that names a bulk parent does too. Corrupt stored
 records fail the request instead. The caller holds the attempt in memory for the current session.
+
+Logs issues this lookup once per explicit **Check outcome** when the original Retry reply was
+lost. It uses a bounded read outside the tab's latest-wins slots. A recorded result must name the
+original command and exact source revision. Logs then verifies the source and the successor with
+the same readback used for an applied Retry reply. A retained applied reply goes directly to
+readback. A change of view or session invalidates an outstanding Check.
 
 The BFF stamps `requestedAt` when it admits an operator command, so OCR review readback compares
 every other field of the recorded request with the one sent, both after the reply and on Check

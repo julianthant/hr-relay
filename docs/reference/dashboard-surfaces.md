@@ -267,6 +267,12 @@ The Logs body holds member Pause and Stop, Retry, pending feedback and Replay ex
 Decision cards hold the actions for their steps. Opening a decision never approves it.
 The server sends a refused log panel again. The dashboard shows the refusal without a client Retry button.
 
+When **Retry step** for Standalone OCR has an uncertain outcome, Logs keeps it disabled and
+offers **Check outcome** while the original source authority is current. Check reads evidence for
+the same command. It confirms only after verifying the exact source and its successor. Missing
+or mismatched evidence keeps the outcome uncertain and leaves Check available when the source
+is current. Check never submits another Retry. [Retry result contract](frontend-backend-integration.md#command-outcomes-and-recovery).
+
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
 `visualLogSteps` removes compute fields and entries/steps left without visible content. Field and

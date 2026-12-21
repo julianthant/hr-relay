@@ -4,6 +4,7 @@ import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchQueryS
 import { ArtifactIdSchema, DiagnosticBundleIdSchema } from "../../../rules/identity/ids.js";
 import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../models/dashboard/run-panel-batch.js";
 import { ResumeCommandResultWireSchema, type ResumeCommandResultWire } from "../../../models/dashboard/resume-command-result.js";
+import { RetryCommandResultWireSchema, type RetryCommandResultWire } from "../../../models/dashboard/retry-command-result.js";
 import { DashboardClientError } from "../errors.js";
 import { parseOrThrow } from "./query-parse.js";
 import type { DashboardTransport } from "../transport.js";
@@ -29,8 +30,10 @@ export interface DetailQueries {
   diagnosticBundleAttachmentUrl(bundleId: string, artifactId: string): string;
   artifactUrl(artifactId: string): string;
   resumeCommandResult(commandId: string, signal?: AbortSignal): Promise<ResumeCommandResultWire>;
+  retryCommandResult(commandId: string, target: RetryCommandTarget, signal?: AbortSignal): Promise<RetryCommandResultWire>;
 }
 
+type RetryCommandTarget = Readonly<{ runId: string; expectedVersion: number }>;
 type RunSectionPage = { cursor?: string; signal?: AbortSignal; hostedRunIds?: readonly string[] };
 type AttemptHistoryOptions = Readonly<{ limit?: number; cursor?: string; signal?: AbortSignal }>;
 
@@ -153,6 +156,18 @@ async function readResumeCommandResult(transport: DashboardTransport, commandId:
   return result;
 }
 
+async function readRetryCommandResult(transport: DashboardTransport, commandId: string, target: RetryCommandTarget, signal?: AbortSignal): Promise<RetryCommandResultWire> {
+  const path = `/api/v1/run-commands/${encodeURIComponent(commandId)}/retry-result`;
+  const query = new URLSearchParams({ runId: target.runId, expectedVersion: String(target.expectedVersion) });
+  const result = parseOrThrow(RetryCommandResultWireSchema, `GET ${path}`,
+    await transport.requestJson(`${path}?${query.toString()}`, { cache: "no-store", signal }));
+  if (result.state === "recorded" && (result.commandId !== commandId || result.target.runId !== target.runId
+    || result.target.expectedVersion !== target.expectedVersion)) {
+    throw new DashboardClientError({ kind: "schema", code: "RETRY_COMMAND_IDENTITY_MISMATCH", message: `GET ${path}: retry result names another command or source` });
+  }
+  return result;
+}
+
 export function createDetailQueries(transport: DashboardTransport): DetailQueries {
   const queries: DetailQueries = {
     runDetail: (runId, signal) => readRunDetail(transport, runId, signal),
@@ -164,6 +179,7 @@ export function createDetailQueries(transport: DashboardTransport): DetailQuerie
     diagnosticBundleAttachmentUrl: (bundleId, artifactId) => diagnosticBundleAttachmentUrl(transport, bundleId, artifactId),
     artifactUrl: artifactId => artifactUrl(transport, artifactId),
     resumeCommandResult: (commandId, signal) => readResumeCommandResult(transport, commandId, signal),
+    retryCommandResult: (commandId, target, signal) => readRetryCommandResult(transport, commandId, target, signal),
   };
   return Object.freeze(queries);
 }

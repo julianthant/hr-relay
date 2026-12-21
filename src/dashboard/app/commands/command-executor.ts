@@ -52,8 +52,7 @@ export interface RetainedCommandAttempt {
 
 const READ_ONLY_FAMILIES: ReadonlySet<RetainedCommandRequest["family"]> = new Set(["start", "run", "gate", "workflow-batch", "notification", "ocr-review", "failure-resolution", "worker-browser", "assistant-model-preference"]);
 const RESOLVABLE: ReadonlySet<DashboardCommandRequest["family"]> = new Set(["settings", "assistant-model-preference", "worker-browser"]);
-type CheckOptions = CommandExecutionOptions & { readonly observe: (request: DashboardCommandRequest) => Promise<CommandResult | undefined> };
-
+type CheckOptions = CommandExecutionOptions & { readonly observe: (request: DashboardCommandRequest) => Promise<CommandResult | undefined>; readonly current?: () => boolean };
 export class CommandExecutor {
   private readonly attempts = new Map<string, Attempt>();
   private readonly reservations = new AttemptReservations();
@@ -98,7 +97,8 @@ export class CommandExecutor {
     if (!this.reservations.holds(key, attempt)) return this.publish(this.refuse(commandId, "attempt-unavailable"), options);
     enter(attempt, opened);
     const release = this.reservations.settling([key]);
-    const outcome = staleWorkerRefusal(request, await this.observe(request, options));
+    const observed = staleWorkerRefusal(request, await this.observe(request, options));
+    const outcome = options.current?.() === false ? uncertainOutcome(commandId, "check-view-replaced", attempt.outcome?.reply) : observed;
     const settled = attemptTransition(attempt.state, { type: "reply", via: "check", outcome, scopeCurrent: sameScope(this.currentScope(), options.scope) });
     enter(attempt, settled);
     release(settled);
