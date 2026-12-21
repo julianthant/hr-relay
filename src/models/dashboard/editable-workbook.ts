@@ -133,6 +133,17 @@ function intakeConflictVersionHolds(request: z.infer<typeof IntakeCommandRequest
     && (request.type === "enqueue-intake-manifest" || request.type === "inspect-intake" && request.payload.comparisonManifestId !== undefined);
 }
 
+function intakeResultTargetsHold({ request, result }: z.infer<typeof RecordedIntakeResultSchema>): boolean {
+  if (result.state !== "applied" && result.state !== "already-applied") return true;
+  const { affectedTargets } = result;
+  const hasRequestedIntake = affectedTargets.some(target =>
+    target.family === "intake" && target.intakeSessionId === request.target.intakeSessionId);
+  if (!hasRequestedIntake) return false;
+  if (request.type !== "enqueue-intake-manifest") return affectedTargets.length === 1;
+  const runIds = new Set(affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []));
+  return runIds.size > 0 && affectedTargets.length === runIds.size + 1;
+}
+
 function intakeResultVersionHolds({ request, result, appliedVersion, noOpVersion }: z.infer<typeof RecordedIntakeResultSchema>): boolean {
   if (result.state !== "applied" && result.state !== "already-applied") {
     if (appliedVersion !== null || noOpVersion !== undefined) return false;
@@ -151,8 +162,9 @@ export const IntakeCommandResultWireSchema = z.discriminatedUnion("state", [
       context.addIssue({ code: "custom", path: ["appliedVersion"], message: "intake command result version mismatch" });
     }
     if (record.request.commandId !== record.result.commandId || record.request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID
-      || record.result.state === "pending"
-      || ((record.result.state === "applied" || record.result.state === "already-applied") && (record.result.affectedTargets.filter(target => target.family === "intake").length !== 1 || record.result.affectedTargets.some(target => target.family === "intake" && target.intakeSessionId !== record.request.target.intakeSessionId)))) context.addIssue({ code: "custom", message: "intake command result identity mismatch" });
+      || record.result.state === "pending" || !intakeResultTargetsHold(record)) {
+      context.addIssue({ code: "custom", message: "intake command result identity mismatch" });
+    }
   }),
 ]);
 export type IntakeCommandResultWire = z.infer<typeof IntakeCommandResultWireSchema>;

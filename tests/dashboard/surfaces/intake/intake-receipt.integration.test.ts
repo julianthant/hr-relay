@@ -416,9 +416,37 @@ it("requires the next applied revision for explicit comparison and enqueue recei
     assert.equal((await verifyIntakeCommand(client, { before, zone: FIXTURE_ZONE, receipt }, comparison, receipt.result)).state, expected);
   }
   const enqueue = intakeRequest(before, { type: "enqueue-intake-manifest", payload: { dryRun: true } });
-  const queued = { ...record, request: enqueue, result: applied(enqueue) };
+  const queued = { ...record, request: enqueue, result: applied(enqueue, [randomUUID()]) };
   assert.equal(IntakeCommandResultWireSchema.safeParse(queued).success, false);
   assert.equal(IntakeCommandResultWireSchema.safeParse({ ...queued, appliedVersion: before.expectedVersion + 1 }).success, true);
+});
+
+it.each(["applied", "already-applied"] as const)("requires exact affected targets for %s Intake receipts", state => {
+  const before = FIXTURE_INTAKE_MAPPING;
+  const prepare = intakeRequest(before, correction);
+  const enqueue = intakeRequest(before, { type: "enqueue-intake-manifest", payload: { dryRun: true } });
+  const intake = { family: "intake", intakeSessionId: before.intakeSessionId };
+  const foreignIntake = { ...intake, intakeSessionId: randomUUID() };
+  const run = { family: "run", runId: randomUUID() };
+  const secondRun = { family: "run", runId: randomUUID() };
+  const foreignEffect = { family: "application", runtimeGeneration: 1 };
+  const cases = [
+    { name: "exact preparation target", request: prepare, targets: [intake], valid: true },
+    { name: "preparation with an extra run", request: prepare, targets: [intake, run], valid: false },
+    { name: "preparation for another Intake", request: prepare, targets: [foreignIntake], valid: false },
+    { name: "enqueue with unique runs", request: enqueue, targets: [run, intake, secondRun], valid: true },
+    { name: "enqueue without runs", request: enqueue, targets: [intake], valid: false },
+    { name: "enqueue without Intake", request: enqueue, targets: [run], valid: false },
+    { name: "enqueue with duplicate runs", request: enqueue, targets: [intake, run, secondRun, run], valid: false },
+    { name: "enqueue with duplicate Intake", request: enqueue, targets: [intake, run, intake], valid: false },
+    { name: "enqueue for another Intake", request: enqueue, targets: [foreignIntake, run], valid: false },
+    { name: "enqueue with a foreign effect", request: enqueue, targets: [intake, run, foreignEffect], valid: false },
+  ];
+  for (const { name, request, targets, valid } of cases) {
+    const result = CommandResultSchema.parse({ state, commandId: request.commandId, affectedTargets: targets });
+    const receipt = { state: "recorded", request, result, appliedVersion: before.expectedVersion + 1 };
+    assert.equal(IntakeCommandResultWireSchema.safeParse(receipt).success, valid, name);
+  }
 });
 
 it.each(["earlier advance from a no-op", "audited no-op with changed timestamp", "unaudited no-op with changed timestamp"] as const)(

@@ -335,9 +335,12 @@ The same waiting status appears when reopening the workspace or refreshing its d
 or receipt check is in flight. Editing, submission and **Check what happened**
 stay disabled until the attempt settles. After a day request change, the workspace rereads the
 session and shows any refusal from the same authority.
-A failed read or a missing receipt leaves an unknown result unresolved. An exact receipt for a
-version conflict with no effects offers **Reload the session** and keeps edits disabled until the
-session read succeeds. For preparation commands that evaluate against current authority, Check
+A failed read or a missing receipt leaves an unknown result unresolved and keeps editing and
+submission locked. The banner directs the operator to Check from the original dashboard session
+and to keep the step on hold and ask for help verifying it if the result stays unknown. A recorded
+refusal for the exact command resolves the hold and reports that nothing was saved. An exact
+receipt for a version conflict with no effects offers **Reload the session** and keeps edits
+disabled until the session read succeeds. For preparation commands that evaluate against current authority, Check
 can confirm a save whose audited `appliedVersion` is after the submitted revision and at or before
 the served revision. An explicit comparison or enqueue receipt for a save requires the submitted
 revision plus one. Enqueue also requires exact manifest and Queue readback. Each audited run ID
