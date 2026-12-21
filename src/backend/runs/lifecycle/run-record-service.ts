@@ -19,6 +19,7 @@ import { claimCandidateEligible } from "./run-claim-admission.js";
 import { journalRun, refused, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 import { terminalDependencyRefusal } from "./run-terminalization.js";
 import { claimSettlingCancellations } from "./queued-cancellation.js";
+import { restoreHeldWriteRecheck } from "./held-write-recheck.js";
 import { RunDelegation } from "./run-delegation.js";
 import { ownerLostRefusal } from "./run-interrupts.js";
 import type { LifecycleOperation, LifecycleFence, LifecycleJournalInspection } from "./run-journal.js";
@@ -152,8 +153,12 @@ export class RunRecordService extends RunDelegation {
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
       const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
-      const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit, claim: prepare => repositories.runs.claimEligible(claim, prepare,
-        run => claimCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor)) });
+      const { resolveDescriptor } = this.dependencies;
+      const restore = { repositories, resolveDescriptor, now: claim.now,
+        journal: { inspectJournal: this.inspectJournal.bind(this), recordJournal: this.recordJournal.bind(this) } };
+      const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit,
+        restore: run => restoreHeldWriteRecheck(restore, run),
+        claim: prepare => repositories.runs.claimEligible(claim, prepare, run => claimCandidateEligible(repositories, run, workflow, resolveDescriptor)) });
       if (outcome.state === "refused") return outcome;
       if (outcome.state === "idle") return refused({ reason: "none-eligible" });
       if (outcome.state === "deferred") return refused({ reason: "none-eligible", notBefore: outcome.nextEligibleAt });
@@ -392,5 +397,4 @@ export class RunRecordService extends RunDelegation {
       return { state: "applied", run: outcome.run };
     });
   }
-
 }
