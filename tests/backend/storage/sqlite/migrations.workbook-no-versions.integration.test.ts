@@ -81,8 +81,9 @@ it("upgrades schema 58 with a settled General Sync that appended an omitted owne
 
 it("upgrades schema 58 with a settled save removing a populated worksheet", () => {
   const root = mkdtempSync(join(tmpdir(), "relay-workbook-removal-")), file = join(root, "authority.sqlite");
-  let database = new DatabaseSync(file);
+  let database: DatabaseSync | undefined;
   try {
+    database = new DatabaseSync(file);
     initializeWorkbookPredecessor(database);
     const id = "Removed worksheet";
     const { record, ownership, receipt } = seedRemovedWorksheetSave(database, id);
@@ -92,6 +93,7 @@ it("upgrades schema 58 with a settled save removing a populated worksheet", () =
     upgrade(database);
 
     database.close();
+    database = undefined;
     database = new DatabaseSync(file, { readOnly: true });
     validateWorkbookLibrary(database);
     const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error("read-only proof"); } });
@@ -104,7 +106,32 @@ it("upgrades schema 58 with a settled save removing a populated worksheet", () =
     assert.deepEqual(JSON.parse(replay.ownership_json), ownership);
     assert.deepEqual(JSON.parse(replay.sync_context_json), { captured: false, witnesses: [] });
     assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
-  } finally { database.close(); rmSync(root, { recursive: true, force: true }); }
+  } finally { database?.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it.each(["malformed", "missing", "added"] as const)("refuses %s removed-worksheet ownership during schema 58 upgrade", kind => {
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
+  const id = "Removed worksheet";
+  const { ownership } = seedRemovedWorksheetSave(database, id);
+  validateWorkbookLibrary(database, { version: 58 });
+
+  const { '["sheet","row","roster.status"]': owner, ...remaining } = ownership;
+  const tampered = {
+    malformed: { ...remaining, "invalid-ownership-address": owner },
+    missing: remaining,
+    added: { ...ownership, '["sheet","absent-row","roster.status"]': owner },
+  };
+  assert.equal(database.prepare("UPDATE workbook_library SET ownership_json=? WHERE id=?")
+    .run(JSON.stringify(tampered[kind]), id).changes, 1);
+  const librarySql = "SELECT * FROM workbook_library ORDER BY id";
+  const snapshotsSql = "SELECT * FROM workbook_library_snapshots ORDER BY id";
+  const library = database.prepare(librarySql).all();
+  const snapshots = database.prepare(snapshotsSql).all();
+
+  assert.throws(() => upgrade(database), { code: "WORKBOOK_STORAGE_CORRUPT" });
+  assert.deepEqual(database.prepare(librarySql).all(), library);
+  assert.deepEqual(database.prepare(snapshotsSql).all(), snapshots);
 });
 
 it("marks version-era undo entries unproved and preserves entries with prior content", () => {
