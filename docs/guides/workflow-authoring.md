@@ -1,5 +1,9 @@
 # Workflow authoring
 
+Coding agents working from an ordinary request start with the
+[workflow-authoring skill](../../.agents/skills/workflow-authoring/SKILL.md). It gives the shortest
+order of work and links back here for the rules.
+
 Start with the assigned brief, its README and the [codebase map](../reference/codebase-structure.md).
 Activation order and operator acceptance are in
 [Dashboard ready on the Mac](https://github.com/users/julianthant/projects/5).
@@ -404,7 +408,205 @@ pass, an old live receipt or a declared scenario as current external-state proof
 Grouping/options changes need no new implementation file. Update affected tests and derived
 products. Do not add per-workflow adapters, checkpoint writers, screenshot hooks or bootstraps.
 
+## 13 · Start from an ordinary request
+
+Use the checklist to translate the operator’s request into a workflow. Apply the rows relevant to
+the requested behavior. The linked pages own the contracts.
+
+| Behavior | What to decide and declare |
+| --- | --- |
+| Step order | Dependencies set execution order and tuples set display order (§4.2). Resolve identity, read facts, fold them, ask for approval, then write or publish. |
+| Skipping | Use `when` for a condition in the data and `manual` for a step the operator may switch off (§7). A skipped output is `undefined`, so the result schema needs an arm for it. |
+| Failure | A task failure ends its run. Return an expected business outcome, such as no match, as data. A batch puts each person in a child joined with `all-settled`, so one failure keeps the other results. |
+| Lookup | Carry zero, one and several matches as separate states. Compare the person the page displays with the person requested. |
+| Stale facts | Relay checks the age of replayed facts that can reach a transaction. A report has no transaction, so show when each fact was read. [Freshness](../reference/workflow-model.md#55-freshness-and-provenance). |
+| Recovery | Retry, Resume and Rerun follow from `replay` and the delegation policy. An unproved write parks as UNKNOWN and leaves only through [parked-write resolution](../reference/write-safety.md#41-parked-write-resolution). |
+| Preview | A transaction declares `stop-after-prepare`. A task that saves a workbook declares `dryRun: "stop-before-publish"`. A standalone graph with only reads offers no dry run. |
+| Approval | Add a gate when a person must choose or authorize. The gate shows the evidence it binds, and a later task checks the answer against that evidence. |
+| Write identity | One natural key per external effect, with a probe and an independent saved-effect verifier. Two different effects never share a key. [Write safety](../reference/write-safety.md#write-contracts). |
+| Reference rows | `referenceCheck` compares picked worksheets with what the run finds. A batch child receives the parent's picks and compares again. Only the OnBase filing child reuses a parent's accepted review. |
+| Timeline | `rows` groups steps, including a child's steps, under one label. Once a row names a child workflow, the rows must show every node of that child exactly once. |
+| Records | The Records dialog reviews OCR records. Other workflows show their results through `details`, `operatorFields` and output workbooks. |
+| Exports | Save results through `workbooks/read-result` into the [Spreadsheets library](../decisions/spreadsheets-workflow-output.md); the operator downloads from there. Document ZIPs use `artifactProjections`. |
+| Privacy | Classify every new output leaf in `src/models/trust/evidence-classification.ts` or its workflow file. An unclassified leaf refuses. |
+| Assistant | It lists workflows whose source is `served` or `assistant-only`, using facts generated from the definition. A workflow that declares `workbookReference` can be described in chat but starts from the dashboard. |
+| Tests | Cover each arm above with fictional data (§10). |
+
+Two reference limits shape spreadsheet requests:
+
+- The library captures all data rows of a selected worksheet at its selected revision in
+  `src/backend/workbooks/reference-capture.ts`. Both OCR and Emergency Contact declare
+  `workbookReference.mode: "all"`. Their specific input binding in
+  `src/backend/runs/workbook-input.ts` binds roster evidence for matching PDF records, and
+  `chooseOcrRoster` applies retained row choices. The document supplies the subjects.
+- Generic `workbooks/read-reference` is keyed. The retained reader in
+  `src/backend/workbooks/carried-run-references.ts` refuses an all-mode reference.
+  Use `mode: "keys"` and `referenceKeys` for the roster example. A generic workbook-driven run
+  that takes every selected row as a subject still needs implementation.
+- The worksheet row-choice gates serve the workflows listed in
+  `src/backend/runs/workbook-references.ts`. A new workflow that needs one changes that owner first.
+
+### Visibility
+
+`src/workflows/registry.ts` decides who may start a workflow, and
+[`dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json) decides whether it is
+offered. The parser refuses `served` for an Assistant-only workflow and `assistant-only` for a public
+one. Keep a workflow `hidden` until its wiring and acceptance are complete, and keep an existing
+workflow's visibility unless the ticket changes it.
+[Source policy](../reference/frontend-backend-integration.md#static-workflow-source-policy).
+
+After a definition, its label or its visibility changes, regenerate the Assistant facts with
+`scripts/build/generate-assistant-knowledge.ts`. Startup refuses stale facts. A label that shares words
+with another workflow can make the Assistant ask which one was meant; check
+`src/backend/assistant/workflow-selection.ts`.
+
+## 14 · Example: job status roster
+
+This example is a design. No `job-status` workflow is registered.
+
+> Here's my student roster. Can you check everyone's job status in UCPath and give me a spreadsheet?
+
+**What the request settles.** The subjects are employees, the fact is UCPath job status, and the answer
+is a new workbook. It names no change to UCPath or to the roster, so the workflow writes to neither.
+
+**What to ask.** Some students hold several jobs. Ask one question and recommend an answer: "Should a
+person with two jobs get two rows? I recommend one row per job, so an ended job cannot hide an active
+one." One status per person needs a rule from the operator for mixed statuses.
+
+**What to decide.** Report status as observed today unless the operator needs historic status. The date for
+effective-dated job details is a required input, because a bind cannot read the clock. Employee ID is the key.
+People without an ID are outside the run, so tell the operator to resolve them with Person Lookup first.
+
+**What to reuse.**
+
+| Need | Registered owner |
+| --- | --- |
+| A list of IDs in one run | The whole-text parser pattern in CRM Document Download |
+| The roster row for each ID | `workbookReference` keyed by `eid`, with `writableFields: []`, and `workbooks/read-reference` |
+| Whether UCPath has the person | `ucpath/search-person-org` with `kind: "by-eid"` |
+| Every job for the person | `ucpath/read-job-summary` |
+| The results workbook | `workbooks/read-result` |
+
+Check in UCPath does not fit: it reports several rows as `multiple-matches` without listing the jobs.
+`ucpath/read-job-summary` returns one row for each employee record. Bind `asOf`, because without it the
+task returns the latest row for each record, which can differ from the row in effect on that date.
+A record with no detail row in effect on `asOf` fails the read.
+
+The [Job Summary reader](../../src/backend/systems/ucpath/driver/workforce-job-summary-operation.ts)
+selects effective-dated Work Location and Job Information details per employee record. It populates
+`hrStatus` from Payroll Status on the search grid at read time. If UCPath opens the detail page
+directly, status is absent. The `asOf` selection dates the details only. For a historic request,
+report historic status as `Unknown` until a date-specific source proves it. Show any observed grid
+status separately with its read time. Ask the operator which date-specific source constitutes
+acceptable proof if historic status is required. A new read capability may be needed.
+
+**What to write.** Two definitions and their folds:
+
+1. `job-status` (parent, `PUBLIC_WORKFLOWS`) takes the IDs and an `asOf` date. It reads the roster rows,
+   delegates one child per ID with `join: "all-settled"` and `onChildFailed: "allow-partial"`, folds the
+   outcomes into table rows, and saves the workbook with `dryRun: "stop-before-publish"`.
+2. `job-status-person` (child, `CHILD_ONLY_WORKFLOWS`) searches by ID, reads Job Summary `when` the
+   selection is `resolved`, and folds one entry per employee record.
+
+The search comes first because a missing person is data there. In `ucpath/read-job-summary` it is the
+task failure `employee-not-found`, and a failed child gives its parent only a failure ID.
+
+**What the workbook says.** Every requested ID appears at least once:
+
+| Case | Row |
+| --- | --- |
+| One job | Observed Payroll Status, when shown, with the record number, department, title and effective date of the job details |
+| Several jobs | One row per employee record |
+| UCPath shows no status | `Not shown`; never assume Active |
+| Historic status lacks date-specific proof | `Unknown` for historic status, with any observed grid status separately labeled |
+| No person in UCPath | `Not found` |
+| The child failed or was stopped | `Not read`, never `Not found` |
+| ID missing from the roster | The UCPath result, with `Not in roster` in the roster column |
+| Several roster rows for one ID | The UCPath result, with `Several roster rows` in the roster column; use neither row's name |
+| Roster name differs from the UCPath name | Both names, marked for review |
+
+Add a `Read at` column from `observedAt` and keep the requested detail date and actual effective date
+distinct. The fold checks that every requested ID is accounted for and refuses otherwise.
+
+**Identity.** The match key is the `asOf` date with the sorted IDs. Each child's key is its ID and date.
+Each table row's ID is the Employee ID with the employee record number, or the Employee ID alone when
+there is no record.
+
+**Approval and preview.** Nothing external changes, so there is no gate. A dry run reads UCPath, builds
+the rows and stops before saving the workbook. An ordinary run saves one new workbook to the library.
+
+**If the operator wants the roster updated.** That is a separate decision. It needs a writable mapped
+field, the keyed `patch-reference` operation and a rule for people with several jobs. Relay fills only
+empty cells and its own unchanged fills.
+
+**Launch surfaces.** The parent stays `hidden` until it is accepted. Once `served`, the Assistant can
+describe it, but the required roster means it starts from the dashboard. A required date control that
+the entry text does not supply has the same effect. If starting from chat matters more than the roster
+columns, make the roster an optional `referenceCheck` and read the date from the entry text. The child
+has no start surface.
+
+**Tests.** Use invented IDs and names, and mirror the source paths under `tests/`:
+
+- the child's fold: one job, two jobs with different statuses, status not shown, unknown historic status, and person not found;
+- the parent's fold: a failed child, a missing roster row, several roster rows and a lost ID;
+- the workflow integration test: a changed roster revision refuses, a dry run saves nothing, and an
+  ordinary run saves one workbook;
+- registration, source policy and Assistant facts for the parent, and no start surface for the child.
+
+These tests do not show that UCPath renders these pages today. A live run is a separate operator decision.
+
+## 15 · Example: approve a PDF, save and file
+
+For “Review these contact PDFs, update UCPath and file each approved page to OnBase,” reuse the
+existing [Emergency Contact](../../src/workflows/emergency-contact/workflow.ts),
+[member](../../src/workflows/emergency-contact-member/workflow.ts) and
+[OnBase](../../src/workflows/onbase/workflow.ts) definitions. Apply the checklist in §13 to the
+approval and two effects. This example describes the implementation, with live acceptance pending.
+
+| Action | Evidence required |
+| --- | --- |
+| Review PDF | Operator release of the exact source, included records and approved fields. The parent reads the immutable approved snapshot and delegates records in order. |
+| Identify and plan | Authenticate member lineage, match the displayed Employee ID and name, read the complete saved contact set and plan the ordered primary changes. Refuse unresolved or conflicting values. |
+| Prepare UCPath Save | Probe for the exact effect, stage and read back the approved plan against the original contact set. Dry run stops before Save. |
+| Confirm UCPath Save | The independent `ucpath/verify-emergency-contact-plan` read proves the exact effect in the complete persisted contact set, including primary flags and planned demotion. An exact already-present effect can settle through the probe. |
+| Prepare OnBase Import | When filing is selected, delegate the approved person's exact source page after the contact transaction settles (preview in dry run). Probe for that page and verify the employee, document type, keywords and single-page upload queue. |
+| Confirm OnBase Import | `onbase/verify-import` requires a complete fresh retrieval census, matching employee/document metadata and downloaded PDF digest. See [OnBase import](../reference/write-safety.md#onbase-emergency-contact-import). |
+
+The UCPath key binds the employee and contact effect. The OnBase key binds the employee,
+document type, source-document digest and page. Each has its own prepare, commit, probe and
+saved-effect verifier. See [current write keys](../reference/write-safety.md#current-write-keys).
+Approval authorizes the reviewed work. Each persisted effect needs its own confirmation.
+
+For a different business-specific verification, ask what proves the saved result, for example
+“If the saved record cannot be retrieved, which alternate proof identifies the same employee,
+transaction and exact saved values?” Check that the proposed proof is available and sufficient
+for the contract before implementing the verifier. A click, success banner, staged form or
+operator approval alone cannot establish either saved effect here.
+
+If a connection drops after Save or Import and verification is inconclusive, show that effect as
+UNKNOWN in Logs with its own parked intent and reason. Retain proved earlier effects and show
+later unattempted actions as pending or not run. Recheck the original write read-only through
+[parked-write resolution](../reference/write-safety.md#41-parked-write-resolution).
+Both contracts have operator-only negative recovery. An empty or failed read cannot authorize
+another Save or Import. If filing fails after a confirmed Save, retain the Save proof and use
+the applicable [filing recovery](../reference/dashboard-surfaces.md#emergency-contact-filing) path.
+
 ## Not built yet
+
+These capabilities are absent from the current branch. The proposed Job Status workflows, their
+roster output and historical-status verification are also unimplemented.
+
+- Generic Records for workflows other than OCR review. Declare workflow-provided record facts as
+  typed task outputs and results. Reuse them through existing display projections such as
+  `details` and `operatorFields` and permitted Assistant evidence reads. Generated Assistant
+  workflow facts describe the definition. Preserve identity, provenance, uncertainty and evidence
+  classification when presenting run facts. Generic per-record display and Assistant support for
+  arbitrary workflow records need implemented contracts before use.
+- Starting a workflow with a required spreadsheet from the Assistant.
+- A run that takes every row of a saved roster as its subjects.
+- A reusable worksheet row-choice gate for a new workflow.
+
+## Activation
 
 - Workflow wiring connects Run, Rerun, Queue, Logs, Explorer, applicable OCR/Records, notifications
   and Analytics through existing components; Explorer timelines come from registered definitions.
