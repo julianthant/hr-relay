@@ -1,3 +1,4 @@
+import { OcrReviewRecordSchema } from "../../../../src/models/ocr/review-record.js";
 import { OcrApprovedSnapshotSchema, ocrSnapshotDigest } from "../../../../src/models/ocr/review.js";
 import { z } from "zod";
 import { AdmittedRecordSchema } from "../../../../src/models/ocr/extraction.js";
@@ -28,12 +29,15 @@ const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) ===
 
 const originalRecord = z.strictObject({ recordId: StableRecordIdSchema, fields: AdmittedRecordSchema,
   assertedEid: EidSchema.nullable(), discarded: z.boolean() });
+export const originalSnapshotOutput = z.strictObject({ snapshot: OcrApprovedSnapshotSchema.safeExtend({ records: z.array(originalRecord).min(1) }) });
 const { __sealed: _snapshotSeal, ...snapshotSpec } = ReadApprovedOcrSnapshot;
 export const retainedSnapshotContract = defineTaskContract({ ...snapshotSpec,
-  output: z.strictObject({ snapshot: OcrApprovedSnapshotSchema.safeExtend({ records: z.array(originalRecord).min(1) }) }) });
+  output: z.strictObject({ snapshot: OcrApprovedSnapshotSchema.safeExtend({ records: z.array(
+    OcrReviewRecordSchema.omit({ provenance: true }).required({ contactAddress: true }),
+  ).min(1) }) }) });
 export const retainedSnapshotStore = defineServiceStore("ocr", { ...ocrStore.tasks,
   readApprovedSnapshot: defineTask(retainedSnapshotContract, { sessions: [],
-    run: args => readApprovedOcrSnapshotTask.impl.run(args) }),
+    async run(args) { return retainedSnapshotContract.output.parse(await readApprovedOcrSnapshotTask.impl.run(args)); } }),
 });
 
 type ReaderDeps = Readonly<{
