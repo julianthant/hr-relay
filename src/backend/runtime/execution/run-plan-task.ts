@@ -208,6 +208,10 @@ export function replaySettledSaveRead(p: Planning, node: RuntimeFlowNode) {
     p.problems.push(`Committed write "${settled.node.id}" has no matching "${node.id}" checkpoint for its claim; refusing a fresh read after Save`);
     return true;
   }
+  if (p.injectedByNode.delete(String(node.id))) {
+    p.problems.push(`Committed write "${settled.node.id}" refuses a correction to its verified "${node.id}" checkpoint`);
+    return true;
+  }
   planCheckpoint(p, node, record, { explicit: false, retainedAccounting: false, recheckAncestor: false });
   return true;
 }

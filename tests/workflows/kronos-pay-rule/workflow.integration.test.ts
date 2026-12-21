@@ -423,6 +423,26 @@ it("replays the committed pay rule on a new claim before the same run publishes 
   await reclaimAfterSettlement(f, await stopAfterSettlement(f, true));
 });
 
+it("refuses a substituted history digest on a requeued committed Save before publishing a checkpoint", async () => {
+  const f = await fixture();
+  const { first, claim, unchanged, events } = await stopAfterSettlement(f, true);
+  const { runId, workflow, itemId, attempt } = first.started.envelope;
+  const { runs, runCheckpoints, failures } = f.database.authority;
+  const checkpoints = () => runCheckpoints.listByRunAttempt(workflow, itemId, runId, attempt);
+  const original = checkpoints();
+  assert.equal(f.lifecycle.requeue({ commandId: randomUUID(), runId, expectedVersion: f.current(first.started).version,
+    claim, cause: "recovery" }).state, "applied");
+  const now = f.clock.now().toISOString();
+  assert.equal(runs.injectCheckpointPatches({ runId, expectedVersion: f.current(first.started).version, now,
+    patches: [{ nodeId: "rule-history", fieldPath: "historyDigest", value: "0".repeat(64), correctedAt: now, reason: "Synthetic correction" }] }).state, "applied");
+  const resumed = await f.resume(f.current(first.started));
+  assert.deepEqual(checkpoints(), original);
+  assert.ok(resumed.lifecycle.state === "terminal" && resumed.lifecycle.outcome === "failed");
+  assert.match(failures.listByRun(runId)[0]?.summary ?? "", /Committed write "save-rule".*correction.*"rule-history"/u);
+  assert.deepEqual(f.events, events);
+  unchanged();
+});
+
 it.each(["fresh", "retained"] as const)("replays a recovered run's own committed pay rule bound to %s history while People is unavailable", async source => {
   const f = await fixture();
   const execute = f.writeSequencer.executeTransaction.bind(f.writeSequencer);
