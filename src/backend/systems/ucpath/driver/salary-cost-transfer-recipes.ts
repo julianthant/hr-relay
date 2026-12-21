@@ -1,5 +1,11 @@
 import type { Frame, Page, FrameLocator, Locator } from "playwright";
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
+const payroll = {
+  next: 'img[id^="OPRID$hdown$img$"]',
+  checks: 'input[type="checkbox"][id^="UC_SCT_PRCS_DTL_SELECTED$"]',
+  positions: '[id^="UC_SCT_PRCS_DTL_POSITION_NBR$"]',
+  dates: '[id^="UC_SCT_PRCS_DTL_PAY_END_DT$"]',
+};
 export const SCT_RECIPES = deepFreeze({
   verification: "pending-live-verification", source: { release: "69e4ec6714d083c636ad0e71ca6307a7fc43c5a4", path: "legacy:src/systems/ucpath/selectors.ts" },
   subject: { state: "unverified", reason: "The pinned SCT source has no independently resolved displayed person selector." },
@@ -22,12 +28,10 @@ export const SCT_RECIPES = deepFreeze({
   recordLink: (row: Locator) => row.getByRole("link", { name: /^\d+$/u }),
   search: (frame: FrameLocator) => frame.getByRole("button", { name: "Search", exact: true }),
   columns: (frame: FrameLocator) => frame.getByRole("img", { name: "Show all columns", exact: true }),
-  next: (frame: FrameLocator) => frame.locator('img[id^="OPRID$hdown$img$"]'),
+  payroll,
   clear: (frame: FrameLocator) => frame.getByRole("link", { name: "Deselect All", exact: true }),
-  checks: (frame: FrameLocator) => frame.locator('input[type="checkbox"][id^="UC_SCT_PRCS_DTL_SELECTED$"]:visible'),
+  checks: (frame: FrameLocator) => frame.locator(`${payroll.checks}:visible`),
   checkbox: (frame: FrameLocator, index: string) => frame.locator(`input[type="checkbox"][id="UC_SCT_PRCS_DTL_SELECTED$${index}"]`),
-  positions: (frame: FrameLocator) => frame.locator('[id^="UC_SCT_PRCS_DTL_POSITION_NBR$"]:visible'),
-  dates: (frame: FrameLocator) => frame.locator('[id^="UC_SCT_PRCS_DTL_PAY_END_DT$"]:visible'),
   busy: (frame: FrameLocator) => frame.locator("#processing:visible, #WAIT_win0:visible, .ps_box-processing:visible"),
   dialog: (frame: Frame) => frame.locator('[id="#ICOK"]:visible'),
   errors: (frame: FrameLocator) => frame.locator(".PSERROR:visible, #ALERTMSG:visible, .ps_alert-error:visible"),

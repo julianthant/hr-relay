@@ -4,11 +4,14 @@
 <input aria-label="From Date:"><input aria-label="Thru Date:">
 <input aria-label="Empl ID"><input aria-label="Empl Record" id="record">
 <button onclick="parent.document.querySelector('#ptModFrame_0').hidden = false">Look up Empl Record</button>
-<button onclick="document.querySelector('section').hidden = false">Search</button>
+<button onclick="showPayroll()">Search</button>
 <section hidden>
   <img alt="Show all columns">
   <a href="#" onclick="clearRows()">Deselect All</a>
-  <table><tbody></tbody></table>
+  <table>
+    <thead><tr><td colspan="3"><img id="OPRID$hdown$img$0" alt="Show next row (inactive button)" width="16" height="16"></td></tr></thead>
+    <tbody></tbody>
+  </table>
 </section>
 <button onclick="document.body.dataset.saved = 'true'">Save</button>
 <script>
@@ -22,4 +25,30 @@ function clearRows() {
   document.querySelectorAll('[type=checkbox]').forEach(node => node.checked = false);
   if (parent.document.body.dataset.changed) document.getElementById("UC_SCT_PRCS_DTL_POSITION_NBR$0").textContent = "76543210";
 }
+function showPayroll() {
+  const next = document.getElementById("OPRID$hdown$img$0");
+  switch (parent.document.body.dataset.pagination) {
+    case "missing": next.remove(); break;
+    case "hidden": next.hidden = true; break;
+    case "unscoped": document.querySelector("section").append(next); break;
+  }
+  document.querySelector("section").hidden = false;
+}
+document.getElementById("UC_SCT_PRCS_DTL_SELECTED$2").addEventListener("change", () => {
+  const table = document.querySelector("table");
+  const refreshed = table.cloneNode(true);
+  const next = refreshed.querySelector("img");
+  switch (parent.document.body.dataset.pagination) {
+    case "late-active": next.alt = "Show next row"; break;
+    case "late-missing": next.remove(); break;
+    case "late-duplicate": {
+      const duplicate = next.cloneNode();
+      duplicate.id = "OPRID$hdown$img$1";
+      duplicate.hidden = true;
+      next.after(duplicate);
+      break;
+    }
+  }
+  table.replaceWith(refreshed);
+});
 </script>
