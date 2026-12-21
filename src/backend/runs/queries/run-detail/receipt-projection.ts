@@ -52,10 +52,12 @@ function observationPolicy(receipt: RunEvidenceReceipt): PolicyFor {
   };
 }
 
+export function isSalaryCostTransferReceipt({ workflowId }: RunEvidenceReceipt): boolean {
+  return workflowId === "salary-cost-transfer" || workflowId === "salary-cost-transfer-transfer";
+}
+
 export function projectRunDetailReceipt(receipt: RunEvidenceReceipt) {
-  const { workflowId } = receipt;
-  const value = workflowId === "salary-cost-transfer" || workflowId === "salary-cost-transfer-transfer"
-    ? maskSalaryCostTransferReceipt(receipt) : receipt;
+  const value = isSalaryCostTransferReceipt(receipt) ? maskSalaryCostTransferReceipt(receipt) : receipt;
   return projectReceiptForOperator(value);
 }
 

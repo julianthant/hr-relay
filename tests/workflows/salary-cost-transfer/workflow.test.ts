@@ -60,15 +60,15 @@ it("refuses regrouping of two independently observed rows that share a period", 
   selection.payroll.rows.push(next);
   selection.selectedRows.push(next);
   selection.selectionDigest = sctSelectionDigest(selection.payroll);
-  run.groups.push({ groupId: "B", rowIds: ["member-other"], dates: [next.payEndDate] });
+  run.groups.push({ groupId: "B", members: [{ rowId: "member-other", payEndDate: next.payEndDate }] });
   validation.choices.push({ groupId: "B", label: "Apply Work-study" });
   const changed = SctSubmissionProof.parse(submission);
-  changed.validation.run.groups[0].rowIds = ["member-other"];
-  changed.validation.run.groups[1].rowIds = ["member-earned"];
+  changed.validation.run.groups[0].members[0].rowId = "member-other";
+  changed.validation.run.groups[1].members[0].rowId = "member-earned";
   expect(() => assertSctProofTarget({ phase: "submit", validation }, SctSubmissionProof.parse(changed))).toThrow(/SCT_RECEIPT_MISMATCH/u);
 });
 
-it.each(["draft", "employee", "period", "choice", "approval", "comment", "extra"] as const)("rejects a stale or malformed %s inside the approved receipt", key => {
+it.each(["draft", "employee", "period", "choice", "approval", "comment", "extra", "extra member field"] as const)("rejects a stale or malformed %s inside the approved receipt", key => {
   const receipt = structuredClone(SubmitSct.example.receipt);
   const { run } = receipt.validation;
   switch (key) {
@@ -79,7 +79,7 @@ it.each(["draft", "employee", "period", "choice", "approval", "comment", "extra"
       run.draft.displayedName = "Different";
       break;
     case "period":
-      run.groups[0].dates = ["10/10/2026"];
+      run.groups[0].members[0].payEndDate = "10/10/2026";
       break;
     case "choice":
       receipt.validation.choices[0].groupId = "B";
@@ -92,6 +92,9 @@ it.each(["draft", "employee", "period", "choice", "approval", "comment", "extra"
       break;
     case "extra":
       Object.assign(run.draft, { extra: true });
+      break;
+    case "extra member field":
+      Object.assign(run.groups[0].members[0], { extra: true });
       break;
   }
   expect(SubmitSct.output.safeParse({ receipt }).success).toBe(false);

@@ -86,6 +86,34 @@ it("tracks the same payroll members through reordering and renumbering after cle
 });
 
 it.each([
+  ["final-page", /Previous does not prove a single page/u, { cleared: null, clicked: null, checkedSlots: [1] }],
+  ["previous-missing", /Previous is missing or ambiguous/u, { cleared: null, clicked: null, checkedSlots: [1] }],
+  ["previous-hidden", /Previous is hidden/u, { cleared: null, clicked: null, checkedSlots: [1] }],
+  ["previous-unscoped", /Previous is missing or ambiguous/u, { cleared: null, clicked: null, checkedSlots: [1] }],
+  ["previous-duplicate", /Previous is missing or ambiguous/u, { cleared: null, clicked: null, checkedSlots: [1] }],
+  ["previous-malformed", /Previous does not prove a single page/u, { cleared: null, clicked: null, checkedSlots: [1] }],
+  ["pager-mismatch", /paging controls do not match/u, { cleared: null, clicked: null, checkedSlots: [1] }],
+  ["next-malformed", /Next does not prove a single page/u, { cleared: null, clicked: null, checkedSlots: [1] }],
+  ["next-actionable", /Next does not prove a single page/u, { cleared: null, clicked: null, checkedSlots: [1] }],
+  ["after-clear-previous", /Previous does not prove a single page/u, { cleared: "true", clicked: null, checkedSlots: [] }],
+  ["after-click-previous", /Previous does not prove a single page/u, { cleared: "true", clicked: "member-earned", checkedSlots: [0] }],
+] as const)("holds payroll selection when the grid paging evidence is %s", async (pagination, reason, { cleared, clicked, checkedSlots }) => {
+  await withPayrollPage(async page => {
+    await page.evaluate(value => { document.body.dataset.pagination = value; }, pagination);
+    await expect(readSyntheticPayroll(page)).rejects.toThrow(reason);
+    const frame = page.frameLocator("#main_target_win0");
+    const body = frame.locator("body");
+    expect(await body.getAttribute("data-cleared")).toBe(cleared);
+    expect(await body.getAttribute("data-clicked")).toBe(clicked);
+    expect(await body.getAttribute("data-paged")).toBeNull();
+    expect(await body.getAttribute("data-saved")).toBeNull();
+    expect(await frame.locator("input[type=checkbox]:checked").evaluateAll(inputs => inputs.map(input => input.id))).toEqual(
+      checkedSlots.map(slot => `UC_SCT_PRCS_DTL_SELECTED$${slot}`),
+    );
+  });
+});
+
+it.each([
   ["missing-key", /payroll member key/u, null, null],
   ["duplicate-key", /payroll member key/u, null, null],
   ["suffix-key", /payroll member key/u, null, null],

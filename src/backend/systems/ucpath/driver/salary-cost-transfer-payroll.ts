@@ -8,10 +8,30 @@ import { SCT_RECIPES as ui } from "./salary-cost-transfer-recipes.js";
 import { openSctPage, SCT_ACTION_MS, SCT_PROCESSING_MS, type SctPage } from "./salary-cost-transfer-page.js";
 
 type SyntheticMemberAttribute = "data-synthetic-payroll-member";
+const syntheticPrevious = '[id^="OPRID$hup$img$"]';
+const syntheticNextCandidates = '[id^="OPRID$hdown$img$"]';
 
-function observePayrollGrid(nodes: Element[], { selectors, memberAttribute }: {
+type PagerControl = { visible: boolean; image: boolean; id: string; alt: string | null; actionable: boolean };
+
+function assertInactivePager(controls: PagerControl[], direction: "Next" | "Previous") {
+  const [control] = controls;
+  const label = `SCT_SELECTION_INVALID: payroll grid ${direction}`;
+  if (controls.length !== 1 || !control) throw new Error(`${label} is missing or ambiguous`);
+  if (!control.visible) {
+    throw new Error(`${label} is hidden`);
+  }
+  const slot = /^OPRID\$h(?:up|down)\$img\$(\d+)$/u.exec(control.id)?.[1];
+  if (!control.image || !slot || control.actionable
+    || control.alt !== `Show ${direction.toLowerCase()} row (inactive button)`) {
+    throw new Error(`${label} does not prove a single page`);
+  }
+  return slot;
+}
+
+function observePayrollGrid(nodes: Element[], { selectors, memberAttribute, pager }: {
   selectors: typeof ui.payroll;
   memberAttribute: SyntheticMemberAttribute | undefined;
+  pager: { next: string; previous: string | undefined };
 }) {
   const checkboxes = nodes.filter(node => node.matches(selectors.checks));
   const positions = nodes.filter(node => node.matches(selectors.positions));
@@ -20,23 +40,27 @@ function observePayrollGrid(nodes: Element[], { selectors, memberAttribute }: {
   if (!table || [...checkboxes, ...positions, ...dates].some(node => node.closest("table") !== table)) {
     throw new Error("SCT_SELECTION_INVALID: payroll rows do not share one grid");
   }
-  const next = nodes.filter(node => node.matches(selectors.next) && node.closest("table") === table);
-  const [control] = next;
-  if (next.length !== 1 || !control) throw new Error("SCT_SELECTION_INVALID: payroll grid Next is missing or ambiguous");
-  const { width, height } = control.getBoundingClientRect();
-  if (!width || !height || getComputedStyle(control).visibility !== "visible") {
-    throw new Error("SCT_SELECTION_INVALID: payroll grid Next is hidden");
-  }
-  if (control.getAttribute("alt") !== "Show next row (inactive button)") {
-    throw new Error("SCT_SELECTION_INVALID: payroll grid Next does not prove a single page");
-  }
   const slot = (node: Element) => node.id.slice(node.id.lastIndexOf("$") + 1);
   const rowIndex = (node: Element) => {
     const row = node.closest("tr");
     return row instanceof HTMLTableRowElement && row.closest("table") === table ? row.rowIndex : -1;
   };
   const read = (cells: Element[]) => cells.map(node => [slot(node), { rowIndex: rowIndex(node), text: node.textContent?.trim() }] as const);
+  const readPager = (selector: string): PagerControl[] => nodes
+    .filter(node => node.matches(selector) && node.closest("table") === table)
+    .map(node => {
+      const { width, height } = node.getBoundingClientRect();
+      return {
+        visible: width > 0 && height > 0 && getComputedStyle(node).visibility === "visible" && !node.closest('[aria-hidden="true"]'),
+        image: node instanceof HTMLImageElement,
+        id: node.id,
+        alt: node.getAttribute("alt"),
+        actionable: node.closest('a, button, [role="button"], [role="link"], [onclick], [tabindex], [aria-disabled="false"]') !== null,
+      };
+    });
   return {
+    nextControls: readPager(pager.next),
+    previousControls: pager.previous ? readPager(pager.previous) : [],
     checkboxes: checkboxes.map(node => {
       if (!(node instanceof HTMLInputElement)) throw new Error("SCT_SELECTION_INVALID: payroll selection is not a checkbox");
       return { slot: slot(node), rowIndex: rowIndex(node), rowId: memberAttribute && node.getAttribute(memberAttribute), selected: node.checked, disabled: node.disabled };
@@ -45,12 +69,23 @@ function observePayrollGrid(nodes: Element[], { selectors, memberAttribute }: {
     dates: read(dates),
   };
 }
-async function readPayrollRows(port: SctPage, memberAttribute: SyntheticMemberAttribute | undefined) {
+async function readPayrollGrid(port: SctPage, memberAttribute: SyntheticMemberAttribute | undefined) {
   port.assertCurrent();
   const { next, positions: positionSelector, dates: dateSelector } = ui.payroll;
-  const cellsAndNext = port.frame.locator(`${positionSelector}:visible, ${dateSelector}:visible, ${next}`);
-  const { checkboxes, positions, dates } = await ui.checks(port.frame).or(cellsAndNext)
-    .evaluateAll(observePayrollGrid, { selectors: ui.payroll, memberAttribute });
+  const pager = { next: memberAttribute ? syntheticNextCandidates : next, previous: memberAttribute ? syntheticPrevious : undefined };
+  const cellsAndPager = port.frame.locator(
+    [`${positionSelector}:visible`, `${dateSelector}:visible`, pager.next, pager.previous].filter(Boolean).join(", "),
+  );
+  const { checkboxes, positions, dates, nextControls, previousControls } = await ui.checks(port.frame).or(cellsAndPager)
+    .evaluateAll(observePayrollGrid, { selectors: ui.payroll, memberAttribute, pager });
+  const nextSlot = assertInactivePager(nextControls, "Next");
+  if (memberAttribute && nextSlot !== assertInactivePager(previousControls, "Previous")) {
+    throw new Error("SCT_SELECTION_INVALID: payroll grid paging controls do not match");
+  }
+  return { checkboxes, positions, dates };
+}
+async function readPayrollRows(port: SctPage, memberAttribute: SyntheticMemberAttribute | undefined) {
+  const { checkboxes, positions, dates } = await readPayrollGrid(port, memberAttribute);
   const positionsBySlot = new Map(positions), datesBySlot = new Map(dates);
   if (new Set(checkboxes.map(row => row.slot)).size !== checkboxes.length
     || positionsBySlot.size !== checkboxes.length || datesBySlot.size !== checkboxes.length

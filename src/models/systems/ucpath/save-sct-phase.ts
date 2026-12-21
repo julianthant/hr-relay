@@ -27,7 +27,8 @@ function policy<T extends z.ZodType<Proof, z.input<typeof SctProof>>>(proofSchem
     },
   } as const;
 }
-const run = SctRunProof.parse({ phase: "run", draft: draftExample, groups: [{ groupId: "A", rowIds: ["member-earned"], dates: ["09/26/2026"] }], observedAt: draftExample.observedAt });
+const run = SctRunProof.parse({ phase: "run", draft: draftExample,
+  groups: [{ groupId: "A", members: [{ rowId: "member-earned", payEndDate: "09/26/2026" }] }], observedAt: draftExample.observedAt });
 const validation = SctValidationProof.parse({ phase: "validate", run, comments: "Retroactively charging Work Study for PPE 09/26/2026.",
   reasonCode: "Other (Specify in Comments)", choices: [{ groupId: "A", label: "Apply Work-study" }], messages: "", submitEnabled: true, observedAt: draftExample.observedAt });
 const submitted = SctSubmissionProof.parse({ phase: "submit", validation, transactionId: draftExample.draftId, status: "Submitted", approval: "Pending", observedAt: draftExample.observedAt });

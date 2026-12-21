@@ -7,7 +7,7 @@ import { SctDraftProof, SctRunProof, SctValidationProof, SctSubmissionProof, Sct
 import type { SalaryCostTransferInput } from "../../../../models/workflows/salary-cost-transfer/input.js";
 import { ReadSelection } from "../../../../models/workflows/salary-cost-transfer/read-selection.js";
 import { assertSctProofTarget, sctSelectionOf } from "../../../../rules/salary-cost-transfer/plan.js";
-import { sctComment, validateSctGroups } from "../../../../rules/salary-cost-transfer/selection.js";
+import { sctComment, sctGroupDates, validateSctGroups } from "../../../../rules/salary-cost-transfer/selection.js";
 import { defineStep, defineStepEntries, inheritStepProof, type WorkflowAuthor, type WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 
 const group = { key: "transfer", label: "Salary Cost Transfer", system: "ucpath",
@@ -62,7 +62,7 @@ function validationTarget(scope: Parameters<typeof runTarget>[0] & { outputs: { 
   const run = SctRunProof.parse(scope.outputs.redistribute.output.receipt);
   assertSctProofTarget(runTarget(scope).target, run);
   const groups = validateSctGroups(run.groups, run.draft.selection.selectedRows);
-  return bind({ phase: "validate", run, comments: sctComment(groups.map(group => group.dates)).comment, reasonCode: "Other (Specify in Comments)" });
+  return bind({ phase: "validate", run, comments: sctComment(sctGroupDates(groups)).comment, reasonCode: "Other (Specify in Comments)" });
 }
 function submissionTarget(scope: Parameters<typeof validationTarget>[0] & { outputs: { validate: Filed<typeof SaveSctValidation.output> } }) {
   const validation = SctValidationProof.parse(scope.outputs.validate.output.receipt);

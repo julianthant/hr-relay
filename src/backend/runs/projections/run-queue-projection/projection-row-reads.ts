@@ -2,10 +2,11 @@ import { TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_
 import type { QueueParent } from "../../../../models/dashboard/queue-parent.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
-import { projectReceiptForOperator, type OperatorReceiptProjection } from "../../../../models/trust/evidence.js";
+import type { OperatorReceiptProjection } from "../../../../models/trust/evidence.js";
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
 import { deriveRunStatus, panelKindOf } from "../../../../rules/runs/run-status.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
+import { projectRunDetailReceipt } from "../../queries/run-detail/receipt-projection.js";
 import { readStoredRunTitle, storedWorkflowView } from "../../queries/stored-run-read.js";
 import { runStatePresentation } from "../run-state-presentation.js";
 import { resolveResultTitle, resolveSubjectTitle } from "../run-subject-title.js";
@@ -124,7 +125,7 @@ class QueueRowRead {
   receipt(run: RunRecord, status: QueueSurfaceWire["status"]): OperatorReceiptProjection | undefined {
     if (this.#receipts.has(run.envelope.runId)) return this.#receipts.get(run.envelope.runId);
     const stored = TERMINAL_QUEUE_STATUSES.has(status) ? this.#deps.authority.getReceipt(run.envelope.runId) : undefined;
-    const receipt = stored === undefined ? undefined : projectReceiptForOperator(stored);
+    const receipt = stored === undefined ? undefined : projectRunDetailReceipt(stored);
     this.#receipts.set(run.envelope.runId, receipt);
     return receipt;
   }

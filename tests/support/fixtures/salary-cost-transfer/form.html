@@ -9,7 +9,10 @@
   <img alt="Show all columns">
   <a href="#" onclick="clearRows()">Deselect All</a>
   <table>
-    <thead><tr><td colspan="3"><img id="OPRID$hdown$img$0" alt="Show next row (inactive button)" width="16" height="16"></td></tr></thead>
+    <thead><tr><td colspan="3">
+      <img id="OPRID$hdown$img$0" alt="Show next row (inactive button)" width="16" height="16">
+      <img id="OPRID$hup$img$0" alt="Show previous row (inactive button)" width="16" height="16">
+    </td></tr></thead>
     <tbody></tbody>
   </table>
 </section>
@@ -52,6 +55,9 @@ function rotateRows() {
 function clearRows() {
   document.body.dataset.cleared = "true";
   document.querySelectorAll('[type=checkbox]').forEach(node => node.checked = false);
+  if (parent.document.body.dataset.pagination === "after-clear-previous") {
+    document.getElementById("OPRID$hup$img$0").alt = "Show previous row";
+  }
   if (parent.document.body.dataset.changed) document.getElementById("UC_SCT_PRCS_DTL_POSITION_NBR$0").textContent = "76543210";
   switch (parent.document.body.dataset.membership) {
     case "reorder": rotateRows(); break;
@@ -60,12 +66,46 @@ function clearRows() {
     case "drop-after-clear": checkbox(2).closest("tr").remove(); break;
   }
 }
+function showFinalPage(previous) {
+  const earlierRow = checkbox(0).closest("tr");
+  earlierRow.remove();
+  const link = document.createElement("a");
+  link.href = "#previous";
+  previous.replaceWith(link);
+  link.append(previous);
+  previous.alt = "Show previous row";
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    document.querySelector("tbody").replaceChildren(earlierRow);
+    document.body.dataset.paged = "true";
+  });
+}
 function showPayroll() {
   const next = document.getElementById("OPRID$hdown$img$0");
+  const previous = document.getElementById("OPRID$hup$img$0");
   switch (parent.document.body.dataset.pagination) {
     case "missing": next.remove(); break;
     case "hidden": next.hidden = true; break;
     case "unscoped": document.querySelector("section").append(next); break;
+    case "final-page": showFinalPage(previous); break;
+    case "previous-missing": previous.remove(); break;
+    case "previous-hidden": previous.hidden = true; break;
+    case "previous-unscoped": {
+      const otherGrid = document.querySelector("table").cloneNode();
+      document.querySelector("section").append(otherGrid);
+      otherGrid.insertRow().insertCell().append(previous);
+      break;
+    }
+    case "previous-duplicate": {
+      const duplicate = previous.cloneNode();
+      duplicate.hidden = true;
+      previous.after(duplicate);
+      break;
+    }
+    case "previous-malformed": previous.alt = "Previous"; break;
+    case "pager-mismatch": previous.id = "OPRID$hup$img$1"; break;
+    case "next-malformed": next.id = "OPRID$hdown$img$unknown$0"; break;
+    case "next-actionable": next.setAttribute("role", "button"); break;
   }
   switch (parent.document.body.dataset.membership) {
     case "missing-key": delete checkbox(2).dataset.syntheticPayrollMember; break;
@@ -83,6 +123,9 @@ document.addEventListener("change", event => {
   if (!key) return;
   document.body.dataset.clicked = [document.body.dataset.clicked, key].filter(Boolean).join(",");
   if (key === "member-earned") {
+    if (parent.document.body.dataset.pagination === "after-click-previous") {
+      document.getElementById("OPRID$hup$img$0").alt = "Show previous row";
+    }
     switch (parent.document.body.dataset.membership) {
       case "reorder": rotateRows(); break;
       case "replace-after-click": replaceMember(2); break;

@@ -52,22 +52,23 @@ export function sctComment(dateGroups: readonly (readonly string[])[]) {
   return { dates, comment };
 }
 export function matchesSctGroups(groups: readonly z.output<typeof SctGroup>[], selected: readonly z.output<typeof SctPayrollRow>[]) {
-  if (new Set(groups.map(group => group.groupId)).size !== groups.length) return false;
+  if (!groups.length || new Set(groups.map(group => group.groupId)).size !== groups.length) return false;
   const remaining = new Map(selected.map(row => [row.rowId, row.payEndDate]));
-  for (const group of groups) {
-    const periods = new Set<string>();
-    for (const id of group.rowIds) {
-      const date = remaining.get(id);
-      if (date === undefined) return false;
-      remaining.delete(id);
-      periods.add(date);
+  if (remaining.size !== selected.length) return false;
+  for (const { members } of groups) {
+    if (!members.length) return false;
+    for (const { rowId, payEndDate } of members) {
+      if (remaining.get(rowId) !== payEndDate) return false;
+      remaining.delete(rowId);
     }
-    if (periods.size !== group.dates.length || !group.dates.every(date => periods.delete(date))) return false;
   }
   return remaining.size === 0;
 }
+export function sctGroupDates(groups: readonly z.output<typeof SctGroup>[]) {
+  return groups.map(group => group.members.map(member => member.payEndDate));
+}
 export function validateSctGroups(groups: readonly z.output<typeof SctGroup>[], selected: readonly z.output<typeof SctPayrollRow>[]) {
   if (!matchesSctGroups(groups, selected)) throw new Error("SCT_PERIODS_INVALID: redistribution members differ from selected payroll");
-  sctComment(groups.map(group => group.dates));
+  sctComment(sctGroupDates(groups));
   return groups;
 }

@@ -5,14 +5,13 @@ import { UcpathReadJobSummary } from "../../../../src/models/systems/ucpath/read
 import { payrollExample } from "../../../../src/models/systems/ucpath/read-sct-payroll.js";
 import type { UcpathStoreDriver } from "../../../../src/models/ui/ucpath-driver.js";
 import { UcpathJobSummarySchema } from "../../../../src/models/ui/ucpath-job-summary.js";
-import { SCT_DISPLAYED_NAME, SCT_STAGED_STATE, SctProof, SctVerdict, type SctPayrollRow, type SctTarget } from "../../../../src/models/ui/ucpath-salary-cost-transfer.js";
+import { SCT_DISPLAYED_NAME, SCT_STAGED_STATE, SctProof, SctRunProof, SctVerdict, type SctTarget } from "../../../../src/models/ui/ucpath-salary-cost-transfer.js";
 import { type Fingerprint, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { matchesSctProofTarget, planSctSelection, sctIdempotencyKey, sctTargetDigest } from "../../../../src/rules/salary-cost-transfer/plan.js";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mutation-capability.js";
 
 type Target = z.output<typeof SctTarget>;
-type PayrollRow = z.output<typeof SctPayrollRow>;
 type Phase = Target["phase"];
 type DriverOptions = {
   lost?: Phase; emptyRecheck?: boolean; rowDrift?: boolean;
@@ -39,8 +38,8 @@ export function sctRemote({ sameDate = false } = {}) {
     employee: summary,
     draft: { draftId, status: "Initiated", displayedName },
     groups: [
-      { groupId: "A", members: [{ rowId: "member-retro", date: payEndDate }], memberCount: 1 },
-      { groupId: "B", members: [{ rowId: "member-earned", date: "09/26/2026" }], memberCount: 1 },
+      { groupId: "A", members: [{ rowId: "member-retro", payEndDate }], memberCount: 1 },
+      { groupId: "B", members: [{ rowId: "member-earned", payEndDate: "09/26/2026" }], memberCount: 1 },
     ],
     groupCount: 2,
     validation: {
@@ -56,30 +55,13 @@ export function sctRemote({ sameDate = false } = {}) {
 
 type Remote = ReturnType<typeof sctRemote>;
 
-function assertObservedMemberPeriods(groups: Remote["groups"], selectedRows: readonly PayrollRow[]) {
-  if (new Set(groups.map(({ groupId }) => groupId)).size !== groups.length) {
-    throw new Error("Duplicate synthetic redistribution group ID");
-  }
-  const remaining = new Map(selectedRows.map(({ rowId, payEndDate }) => [rowId, payEndDate]));
-  for (const { members } of groups) {
-    for (const { rowId, date } of members) {
-      const expected = remaining.get(rowId);
-      if (expected === undefined || expected !== date) {
-        throw new Error("Synthetic redistribution member or pay-end date differs from the protected draft");
-      }
-      remaining.delete(rowId);
-    }
-  }
-  if (remaining.size !== 0) throw new Error("Synthetic redistribution omits a protected draft member");
-}
-
-function readGroups(remote: Remote, options: DriverOptions, selectedRows: readonly PayrollRow[]) {
+function readGroups(remote: Remote, options: DriverOptions) {
   const groups = structuredClone(remote.groups);
   const [first, second] = groups;
   if (options.damage === "missing") groups.pop();
   if (options.damage === "missing-member") first.members.pop();
   if (options.damage === "extra") {
-    first.members.push({ rowId: "member-other", date: "10/10/2026" });
+    first.members.push({ rowId: "member-other", payEndDate: "10/10/2026" });
     first.memberCount += 1;
   }
   if (options.damage === "duplicate") first.members[0] = second.members[0];
@@ -88,13 +70,9 @@ function readGroups(remote: Remote, options: DriverOptions, selectedRows: readon
   if (groups.length !== remote.groupCount || groups.some(group => group.memberCount === 0 || group.members.length !== group.memberCount)) {
     throw new Error("Incomplete synthetic redistribution grid");
   }
-  assertObservedMemberPeriods(groups, selectedRows);
   if (options.reopened) groups.reverse();
-  return groups.map(group => ({
-    groupId: group.groupId,
-    rowIds: group.members.map(member => member.rowId),
-    dates: group.members.map(member => member.date),
-  })).sort((left, right) => left.groupId.localeCompare(right.groupId));
+  return groups.map(({ groupId, members }) => ({ groupId, members }))
+    .sort((left, right) => left.groupId.localeCompare(right.groupId));
 }
 
 function observeSaved(remote: Remote, target: Target, time: typeof observedAt, options: DriverOptions) {
@@ -108,11 +86,11 @@ function observeSaved(remote: Remote, target: Target, time: typeof observedAt, o
     || !matchesSctProofTarget({ phase: "draft", selection: priorDraft.selection }, SctProof.parse(draft))) {
     throw new Error("Synthetic draft differs from the earlier confirmation");
   }
-  const groups = readGroups(remote, options, priorDraft.selection.selectedRows);
-  if (phase === "run") return SctProof.parse({ phase, draft: priorDraft, groups, observedAt: time });
+  const currentRun = SctRunProof.parse({ phase: "run", draft: priorDraft, groups: readGroups(remote, options), observedAt: time });
+  if (phase === "run") return currentRun;
 
   const priorRun = phase === "validate" ? target.run : target.validation.run;
-  if (!isDeepStrictEqual(priorRun.groups, groups)) throw new Error("Synthetic redistribution differs from the earlier confirmation");
+  if (!isDeepStrictEqual(priorRun.groups, currentRun.groups)) throw new Error("Synthetic redistribution differs from the earlier confirmation");
   const validation = { phase: "validate" as const, run: priorRun, ...remote.validation, observedAt: time };
   if (phase === "validate") return SctProof.parse(validation);
 

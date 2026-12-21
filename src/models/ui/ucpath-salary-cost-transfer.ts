@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { probeVerdictSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import { structuredProofField } from "../validation/proof-shape.js";
-import { SctUsDate, sctSelectionDigest, matchesSctGroups, sctCommentText, payrollDatesMatch } from "../../rules/salary-cost-transfer/selection.js";
+import { SctUsDate, sctSelectionDigest, matchesSctGroups, sctCommentText, payrollDatesMatch, sctGroupDates } from "../../rules/salary-cost-transfer/selection.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { FingerprintSchema, IsoInstantSchema, PageStateIdSchema } from "../../rules/identity/ids.js";
 import { SalaryCostTransferRequest } from "../workflows/salary-cost-transfer/input.js";
@@ -25,7 +25,10 @@ export const SctSelection = z.strictObject({ request: SalaryCostTransferRequest,
     && canonicalJsonStringify(eligible) === canonicalJsonStringify(selectedRows)
     && payroll.rows.every(row => row.selected === (row.positionNumber === request.positionNumber && !row.disabled));
 });
-export const SctGroup = z.strictObject({ groupId: z.string().min(1), rowIds: z.array(SctPayrollRow.shape.rowId).min(1), dates: z.array(SctUsDate).min(1) });
+export const SctGroup = z.strictObject({
+  groupId: z.string().min(1),
+  members: z.array(z.strictObject({ rowId: SctPayrollRow.shape.rowId, payEndDate: SctUsDate })).min(1),
+});
 export const SctDraftProof = z.strictObject({ phase: z.literal("draft"), selection: structuredProofField(SctSelection), draftId: SctId,
   status: z.literal("Initiated"), displayedName: z.string().min(1), observedAt: IsoInstantSchema }).refine(value => value.displayedName === value.selection.expectedName);
 export const SctRunProof = z.strictObject({ phase: z.literal("run"), draft: structuredProofField(SctDraftProof),
@@ -37,7 +40,7 @@ export const SctValidationProof = z.strictObject({ phase: z.literal("validate"),
   messages: z.literal(""), submitEnabled: z.literal(true), observedAt: IsoInstantSchema,
 }).refine(({ run, choices, comments }) => choices.length === run.groups.length
   && choices.every((choice, index) => choice.groupId === run.groups[index].groupId)
-  && comments === sctCommentText(run.groups.map(group => group.dates)).comment);
+  && comments === sctCommentText(sctGroupDates(run.groups)).comment);
 export const SctSubmissionProof = z.strictObject({ phase: z.literal("submit"), validation: structuredProofField(SctValidationProof),
   transactionId: SctId, status: z.literal("Submitted"), approval: z.literal("Pending"), observedAt: IsoInstantSchema,
 }).refine(value => value.transactionId === value.validation.run.draft.draftId);

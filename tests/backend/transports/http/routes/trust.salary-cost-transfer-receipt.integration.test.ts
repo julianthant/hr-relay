@@ -6,9 +6,12 @@ import { createOperatorRunDetail } from "../../../../../src/backend/app/composit
 import { createReceiptService } from "../../../../../src/backend/runs/trust/receipt-service.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
+import { registerQueueReadRoutes } from "../../../../../src/backend/transports/http/routes/queue-reads.js";
 import { registerTrustRoutes } from "../../../../../src/backend/transports/http/routes/trust.js";
+import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
-import { SubmitSct } from "../../../../../src/models/systems/ucpath/save-sct-phase.js";
+import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
+import { CreateSctRedistribution, SubmitSct } from "../../../../../src/models/systems/ucpath/save-sct-phase.js";
 import { SctSubmissionProof } from "../../../../../src/models/ui/ucpath-salary-cost-transfer.js";
 import { SCT_INPUT_EXAMPLE } from "../../../../../src/models/workflows/salary-cost-transfer/input.js";
 import { compileWorkflow } from "../../../../../src/workflow-kit/workflow-definition.js";
@@ -26,10 +29,10 @@ const { descriptor } = compileWorkflow(salaryCostTransferWorkflow);
 const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
 const payrollValues = /member-earned|member-retro|09\/26\/2026|10\/10\/2026|Retroactively charging Work Study|"(?:rowIds|payEndDate|groupId|rawValue)"\s*:/u;
 
-async function fixture(lost?: "submit") {
+async function fixture(lost?: "run" | "submit", options: { dryRun?: true } = {}) {
   const { driver } = sctDriver(lost === undefined ? {} : { lost });
   const h = await world.fixture(descriptor, sessionFactoryHarness({ ucpath: () => driver }));
-  const run = await h.execute(h.start(SCT_INPUT_EXAMPLE, []));
+  const run = await h.execute(h.start(SCT_INPUT_EXAMPLE, [], options.dryRun));
   const { database, clock, path, stateRoot } = h;
   const reader = testRunService(database, clock);
   const trust = createReceiptService({ database, runReader: reader, descriptors: [descriptor] });
@@ -51,6 +54,22 @@ function transport(h: Awaited<ReturnType<typeof fixture>>, timeline: Parameters<
     assert.doesNotMatch(body, payrollValues);
     return RunDetailSectionResponseSchema.parse(JSON.parse(body));
   };
+}
+
+async function readQueue({ run, projection }: Awaited<ReturnType<typeof fixture>>) {
+  const app: DashboardApp = new Hono();
+  registerQueueReadRoutes(app, { queue: { day: (day, request) => projection.servedDashboardDay(day, { signal: request.signal }) } });
+  const day = searchPartitionDay(new Date(run.envelope.enqueuedAt));
+  const response = await app.request(`/api/v1/dashboard?day=${day}`);
+  const body = await response.text();
+  assert.equal(response.status, 200);
+  const { queueSurfaces } = DashboardDayWireSchema.parse(JSON.parse(body));
+  const row = queueSurfaces.find(candidate => candidate.runId === run.envelope.runId);
+  assert.ok(row);
+  assert.equal(row.workflowId, descriptor.id);
+  assert.equal(row.status, "done");
+  assert.doesNotMatch(body, payrollValues);
+  return { body, row };
 }
 
 it("masks payroll values on the settled receipt route and preserves the verified authority receipt", async () => {
@@ -85,6 +104,10 @@ it("masks payroll values on the settled receipt route and preserves the verified
   const intent = h.database.authority.writeIntents.listByRun(runId).find(row => row.taskId === SubmitSct.id);
   assert.ok(intent?.status === "committed");
   const complete = SctSubmissionProof.parse(intent.completionProof.value);
+  assert.deepEqual(complete.validation.run.groups, [
+    { groupId: "A", members: [{ rowId: "member-retro", payEndDate: "10/10/2026" }] },
+    { groupId: "B", members: [{ rowId: "member-earned", payEndDate: "09/26/2026" }] },
+  ]);
   assert.deepEqual(retained.values.find(field => field.key === groups), {
     key: groups, classification: "sensitive-hr", state: "allowed", transform: "allow",
     value: complete.validation.run.groups,
@@ -92,11 +115,34 @@ it("masks payroll values on the settled receipt route and preserves the verified
   assert.match(JSON.stringify(complete), /member-retro/u);
   assert.match(JSON.stringify(complete), /member-earned/u);
   assert.match(JSON.stringify(retained), /Retroactively charging Work Study/u);
+  assert.ok(JSON.stringify(stored.output).includes(complete.transactionId));
+  assert.ok(!JSON.stringify(served).includes(complete.transactionId));
+  const { body, row } = await readQueue(h);
+  assert.ok(!body.includes(complete.transactionId));
+  assert.equal(row.facts.state, "absent");
   assert.deepEqual(h.trust.ensureReceipt(runId), stored);
 });
 
-it("serves value-free parked proof metadata and keeps the settled receipt unavailable", async () => {
-  const h = await fixture("submit");
+it("serves the Transfer warning count in Queue without the retained warning text", async () => {
+  const h = await fixture(undefined, { dryRun: true });
+  assert.ok(h.run.lifecycle.state === "terminal" && h.run.lifecycle.outcome === "done");
+  const runId = h.run.envelope.runId;
+  const stored = h.trust.ensureReceipt(runId);
+  const first = stored.warnings[0];
+  assert.ok(first);
+  assert.equal(first.code, "DRY_RUN_PREVIEW");
+  assert.match(first.summary, /this run was a DRY RUN/u);
+  const { body, row } = await readQueue(h);
+  assert.ok(!body.includes(JSON.stringify(first.summary)));
+  assert.deepEqual(row.warnings, { state: "present", count: stored.warnings.length, first: "Open the run for warning details." });
+  assert.deepEqual(h.database.authority.evidenceReceipts.findByRun(runId), stored);
+});
+
+it.each([
+  { phase: "run", taskId: CreateSctRedistribution.id, paths: ["draft", "groups"] },
+  { phase: "submit", taskId: SubmitSct.id, paths: ["validation"] },
+] as const)("serves value-free parked $phase proof metadata and keeps the settled receipt unavailable", async ({ phase, taskId, paths }) => {
+  const h = await fixture(phase);
   assert.equal(h.run.lifecycle.state, "parked-write");
   using logs = bindFixtureLogFiles(h.database, { path: h.path, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.path) }, true);
   const read = transport(h, { ...h.database.authority.timelineEvents, ...logs.reader });
@@ -107,9 +153,9 @@ it("serves value-free parked proof metadata and keeps the settled receipt unavai
   const section = await read("parked-write");
   assert.equal(section.section, "parked-write");
   assert.ok(section.section === "parked-write" && section.payload.proofContract.state === "served");
-  assert.equal(section.payload.proofContract.commitTaskId, SubmitSct.id);
+  assert.equal(section.payload.proofContract.commitTaskId, taskId);
   assert.deepEqual(section.payload.proofContract.fields.filter(field => field.kind === "structured"),
-    [{ kind: "structured", path: "validation" }]);
+    paths.map(path => ({ kind: "structured", path })));
   assert.equal(section.payload.acceptsTransactionId, false);
   assert.equal(h.database.authority.evidenceReceipts.findByRun(h.run.envelope.runId), undefined);
 });

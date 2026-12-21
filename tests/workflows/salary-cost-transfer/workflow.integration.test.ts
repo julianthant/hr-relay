@@ -1,4 +1,4 @@
-import { SctRunProof, SctSubmissionProof } from "../../../src/models/ui/ucpath-salary-cost-transfer.js";
+import { SctRunProof, SctSubmissionProof, SctTarget } from "../../../src/models/ui/ucpath-salary-cost-transfer.js";
 import { CreateSctRedistribution, SaveSctDraft, SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import assert from "node:assert/strict";
@@ -270,12 +270,13 @@ function groupBothPayrollMembers() {
 function swapObservedPeriods(remote: ReturnType<typeof sctRemote>) {
   const [{ members }] = remote.groups;
   const [retro, earned] = members;
-  assert.notEqual(retro.date, earned.date);
-  [retro.date, earned.date] = [earned.date, retro.date];
+  assert.notEqual(retro.payEndDate, earned.payEndDate);
+  [retro.payEndDate, earned.payEndDate] = [earned.payEndDate, retro.payEndDate];
 }
 
 it.each(["initial", "reopened"] as const)("keeps Run parked on a same-group member-period swap in the %s observation", async observation => {
   const remote = groupBothPayrollMembers();
+  const observedGroups = remote.groups.map(({ groupId, members }) => ({ groupId, members: structuredClone(members) }));
   if (observation === "initial") swapObservedPeriods(remote);
   const f = await fixture(observation === "reopened" ? { lost: "run" } : undefined, remote);
   const initial = await f.run();
@@ -292,13 +293,25 @@ it.each(["initial", "reopened"] as const)("keeps Run parked on a same-group memb
 
   if (observation === "reopened") swapObservedPeriods(remote);
   const [{ groupId, members }] = remote.groups;
-  const aggregate = {
-    phase: "run",
+  const observed = {
+    phase: "run" as const,
     draft: SaveSctDraft.writeSafety.completion.proofSchema.parse(draft.completionProof.value),
-    groups: [{ groupId, rowIds: members.map(member => member.rowId), dates: members.map(member => member.date) }],
+    groups: observedGroups,
     observedAt: sctReopenedReadAt,
   };
-  expect(SctRunProof.parse(aggregate)).toEqual(aggregate);
+  expect(SctRunProof.parse(observed)).toEqual(observed);
+  const aggregate = { rowIds: members.map(member => member.rowId), dates: members.map(member => member.payEndDate) };
+  expect(new Set(aggregate.rowIds)).toEqual(new Set(observed.draft.selection.selectedRows.map(row => row.rowId)));
+  expect(new Set(aggregate.dates)).toEqual(new Set(observed.draft.selection.selectedRows.map(row => row.payEndDate)));
+  expect(SctRunProof.safeParse({ ...observed, groups: [{ groupId, ...aggregate }] }).success).toBe(false);
+  const swapped = { ...observed, groups: [{ groupId, members }] };
+  expect(SctRunProof.safeParse(swapped).success).toBe(false);
+  const validation = { phase: "validate", run: observed, ...remote.validation, observedAt: sctReopenedReadAt };
+  const validate = { phase: "validate", run: observed, comments: validation.comments, reasonCode: validation.reasonCode };
+  expect(SctTarget.parse(validate)).toEqual(validate);
+  expect(SctTarget.safeParse({ ...validate, run: swapped }).success).toBe(false);
+  expect(SctTarget.parse({ phase: "submit", validation })).toEqual({ phase: "submit", validation });
+  expect(SctTarget.safeParse({ phase: "submit", validation: { ...validation, run: swapped } }).success).toBe(false);
   if (observation === "initial") return;
 
   const held = await recheckAfterReopen(f, initial);
@@ -342,8 +355,8 @@ it.each(["run", "validate", "submit"] as const)("authenticates prior receipts be
   assert.ok(submitted?.status === "committed");
   const { validation } = SctSubmissionProof.parse(submitted.completionProof.value);
   expect(validation.run.groups).toEqual([
-    { groupId: "A", rowIds: ["member-retro"], dates: ["09/26/2026"] },
-    { groupId: "B", rowIds: ["member-earned"], dates: ["09/26/2026"] },
+    { groupId: "A", members: [{ rowId: "member-retro", payEndDate: "09/26/2026" }] },
+    { groupId: "B", members: [{ rowId: "member-earned", payEndDate: "09/26/2026" }] },
   ]);
   expect(validation.comments).toBe("Retroactively charging Work Study for PPE 09/26/2026.");
 });
@@ -450,8 +463,8 @@ it("reopens all four receipts with every payroll member and reconstructs the val
       expect(task.output.parse(output)).toEqual({ receipt });
     }
     expect(proof.validation.run.groups).toEqual([
-      { groupId: "A", rowIds: ["member-retro"], dates: ["10/10/2026"] },
-      { groupId: "B", rowIds: ["member-earned"], dates: ["09/26/2026"] },
+      { groupId: "A", members: [{ rowId: "member-retro", payEndDate: "10/10/2026" }] },
+      { groupId: "B", members: [{ rowId: "member-earned", payEndDate: "09/26/2026" }] },
     ]);
     expect(proof.validation.run.draft.selection.selectedRows.map(row => row.rowId)).toEqual(["member-earned", "member-retro"]);
     expect(proof.validation.choices.map(choice => choice.groupId)).toEqual(["A", "B"]);
