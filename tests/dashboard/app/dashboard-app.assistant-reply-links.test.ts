@@ -93,10 +93,16 @@ function workbookCatalogResponse(path: string, get: boolean): Response | undefin
   return undefined;
 }
 
+function libraryWorkbook(libraryId: string, name: string) {
+  const document = newEditableWorkbook();
+  const sheet = document.sheets[0];
+  return encodeSavedWorkbook({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE, workbook: { ...document, libraryId, name, sheets: [{
+    ...sheet, columnBindings: sheet.columnBindings?.map(binding => binding.fieldId === "roster.notes" ? { ...binding, fieldId: null, basis: "unmapped" } : binding) }] } });
+}
+
 async function workbookFileResponse(path: string, get: boolean, beforeSave: ((libraryId: string) => Promise<void> | undefined) | undefined): Promise<Response | undefined> {
   for (const [libraryId, name] of BOOKS) {
-    if (get && path === `/api/v1/workbooks/${libraryId}`) return json(encodeSavedWorkbook({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE,
-      workbook: { ...newEditableWorkbook(), libraryId, name } }));
+    if (get && path === `/api/v1/workbooks/${libraryId}`) return json(libraryWorkbook(libraryId, name));
     if (!get && path === `/api/v1/workbooks/${libraryId}/save`) {
       await beforeSave?.(libraryId);
       return json({ state: "error", code: "WORKBOOK_VERSION_CONFLICT", message: "Read the current version before saving.", retryable: false }, 409);
@@ -282,9 +288,13 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   const warning = /Column changes aren't saved/u;
   const back = () => clickElement(sheets()?.querySelector<HTMLButtonElement>('nav[aria-label="Breadcrumb"] button'));
   const changeColumns = async () => {
-    const column = (name: string) => sheets()?.querySelector<HTMLButtonElement>(`button[aria-label="Employee ID column, ${name}"]`);
+    const column = (name: string) => sheets()?.querySelector<HTMLButtonElement>(`aside[aria-label="Columns"] button[aria-label="Employee ID column, ${name}"]`);
+    await vi.waitFor(() => assert.ok(column("Employee ID")));
     await clickElement(column("Employee ID"));
-    await clickElement([...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.startsWith("Notes")));
+    const notes = () => [...document.body.querySelectorAll<HTMLElement>('[data-slot="dropdown-menu-content"][data-open] [role="menuitemradio"]')]
+      .find(item => item.textContent?.trim().startsWith("Notes"));
+    await vi.waitFor(() => assert.ok(notes()));
+    await clickElement(notes());
     assert.ok(column("Notes"));
   };
 

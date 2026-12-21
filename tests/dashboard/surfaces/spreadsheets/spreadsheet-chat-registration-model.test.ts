@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it, vi } from 'vitest';
-import { SavedWorkbookSchema, type SavedWorkbook, type WorkbookSummary } from '../../../../src/models/dashboard/workbooks.js';
+import { EditableWorkbookSchema, SavedWorkbookSchema, WorkbookSaveStateSchema, type SavedWorkbook, type WorkbookSummary } from '../../../../src/models/dashboard/workbooks.js';
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
-import { createSpreadsheetChatRegistrationPort } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-chat-registration-model.js';
+import { createSpreadsheetChatRegistrationPort, type SpreadsheetRegistrationRequest } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-chat-registration-model.js';
 import { newEditableWorkbook } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
-import { type EditableWorkbook } from '../../../../src/rules/spreadsheets/workbook-io.js';
 import { exportSheetInWorker } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-client.js';
 import type { WorkbookLibraryQueries } from '../../../../src/dashboard/client/queries/workbook-library-queries.js';
 import { WorkbookCompatibilitySchema } from '../../../../src/models/dashboard/workbook-library.js';
@@ -16,12 +15,21 @@ const summaryOf = (record: SavedWorkbook): WorkbookSummary => ({ libraryId: reco
     ...(sheet.columnBindings === undefined ? {} : { columnBindings: sheet.columnBindings }) })) });
 function world() {
   const versions: SavedWorkbook[] = [];
-  const record = (workbook: unknown, version: number) => SavedWorkbookSchema.parse({ libraryId: 'library-id', version, createdAt: '2026-10-01T00:00:00Z', savedAt: '2026-10-01T00:00:00Z', workbook: { ...workbook as EditableWorkbook, libraryId: 'library-id' } });
+  const record = (workbook: unknown, version: number) => SavedWorkbookSchema.parse({
+    libraryId: 'library-id', version, createdAt: '2026-10-01T00:00:00Z', savedAt: '2026-10-01T00:00:00Z',
+    workbook: { ...EditableWorkbookSchema.parse(workbook), libraryId: 'library-id' }
+  });
   const client = {
     workbookClone: vi.fn<WorkbookLibraryQueries['workbookClone']>(async () => { throw new Error('Unexpected workbookClone call'); }),
     workbookImport: vi.fn<WorkbookLibraryQueries['workbookImport']>(async () => { throw new Error('Unexpected workbookImport call'); }),
     workbookList: vi.fn(async () => versions.length ? [summaryOf(versions.at(-1)!)] : []),
     workbookOpen: vi.fn(async () => { const saved = versions.at(-1); if (!saved) throw new Error('not found'); return saved; }),
+    workbookSaveState: vi.fn<WorkbookLibraryQueries['workbookSaveState']>(async requestedId => {
+      const saved = versions.at(-1);
+      if (!saved || saved.libraryId !== requestedId) throw new Error('Workbook not found');
+      const { libraryId, version, createdAt } = saved;
+      return WorkbookSaveStateSchema.parse({ libraryId, version, createdAt, hasQueuedOperation: false });
+    }),
     workbookCreate: vi.fn(async (workbook: unknown) => { const saved = record(workbook, 1); versions.push(saved); return saved; }),
     workbookSave: vi.fn(async (_id: string, expected: number, workbook: unknown) => { assert.equal(expected, versions.at(-1)?.version); const saved = record(workbook, expected + 1); versions.push(saved); return saved; }),
     workbookCopyMapping: vi.fn<WorkbookLibraryQueries['workbookCopyMapping']>(async () => { throw new Error('Unexpected workbookCopyMapping call'); }),
@@ -34,7 +42,7 @@ describe('chat spreadsheet registration', () => {
   it('registers an attachment once, publishes real version metadata, downloads the current update and refuses an earlier save', async () => {
     const { port, client, adapter, versions } = world();
     const document = { ...newEditableWorkbook(), name: 'Autumn.csv' };
-    const request = { operationId: 'attach-1', status: 'Attached' as const, workbook: document };
+    const request: SpreadsheetRegistrationRequest = { operationId: 'attach-1', status: 'Attached', workbook: document };
     const [first, duplicate] = await Promise.all([port.register(request), port.register(request)]);
     assert.deepEqual(first, duplicate); assert.equal(first.state, 'confirmed'); assert.equal(client.workbookCreate.mock.calls.length, 1);
     if (first.state !== 'confirmed') throw new Error('expected confirmation');
@@ -50,7 +58,7 @@ describe('chat spreadsheet registration', () => {
   });
   it('never resends an UNKNOWN create and never matches identity by filename/content', async () => {
     const { port, client, versions } = world(); client.workbookCreate.mockRejectedValue(new Error('response lost'));
-    const request = { operationId: 'generated-1', status: 'Generated' as const, workbook: newEditableWorkbook() };
+    const request: SpreadsheetRegistrationRequest = { operationId: 'generated-1', status: 'Generated', workbook: newEditableWorkbook() };
     assert.equal((await port.register(request)).state, 'uncertain');
     assert.equal((await port.register(request)).state, 'uncertain'); assert.equal(client.workbookCreate.mock.calls.length, 1); assert.equal(versions.length, 0);
     assert.equal((await port.register({ ...request, workbook: { ...request.workbook, name: 'changed.xlsx' } })).state, 'refused');
@@ -59,7 +67,7 @@ describe('chat spreadsheet registration', () => {
   it('recovers an UNKNOWN update by reading its original version without another save', async () => {
     const { port, client, versions } = world();
     const first = await port.register({ operationId: 'attach', status: 'Attached', workbook: newEditableWorkbook() }); assert.equal(first.state, 'confirmed');
-    const request = { operationId: 'update', status: 'Updated' as const, workbook: { ...versions[0].workbook, name: 'Updated.xlsx' }, base: { libraryId: 'library-id', version: 1 } };
+    const request: SpreadsheetRegistrationRequest = { operationId: 'update', status: 'Updated', workbook: { ...versions[0].workbook, name: 'Updated.xlsx' }, base: { libraryId: 'library-id', version: 1 } };
     client.workbookOpen.mockRejectedValueOnce(new Error('readback offline'));
     assert.equal((await port.register(request)).state, 'uncertain'); assert.equal((await port.register(request)).state, 'confirmed'); assert.equal(client.workbookSave.mock.calls.length, 1);
   });
@@ -67,7 +75,7 @@ describe('chat spreadsheet registration', () => {
     const { port, client, adapter, versions } = world();
     await port.register({ operationId: 'create', status: 'Attached', workbook: newEditableWorkbook() });
     const workbook = { ...versions[0].workbook, name: 'Updated.xlsx' };
-    const request = { operationId: 'update', status: 'Updated' as const, workbook, base: { libraryId: 'library-id', version: 1 } };
+    const request: SpreadsheetRegistrationRequest = { operationId: 'update', status: 'Updated', workbook, base: { libraryId: 'library-id', version: 1 } };
     let release!: () => void;
     const blocked = new Promise<void>(resolve => { release = resolve; });
     const save = client.workbookSave.getMockImplementation(); assert(save);
@@ -88,7 +96,7 @@ describe('chat spreadsheet registration', () => {
     assert.equal((await port.register({ operationId: 'missing', status: 'Updated', workbook: newEditableWorkbook() })).state, 'refused');
     await port.register({ operationId: 'create', status: 'Generated', workbook: newEditableWorkbook() });
     const base = { libraryId: 'library-id', version: 1 }, workbook = versions[0].workbook;
-    const mismatch = { operationId: 'bad-attach', status: 'Attached' as const, base, workbook: { ...workbook, name: 'Different.xlsx' } };
+    const mismatch: SpreadsheetRegistrationRequest = { operationId: 'bad-attach', status: 'Attached', base, workbook: { ...workbook, name: 'Different.xlsx' } };
     assert.equal((await port.register(mismatch)).state, 'refused'); assert.equal((await port.register(mismatch)).state, 'refused');
     adapter.change('library-id', { ...workbook, name: 'Unsent.xlsx' }, true);
     assert.equal((await port.register({ operationId: 'draft', status: 'Updated', base, workbook })).state, 'conflict');
