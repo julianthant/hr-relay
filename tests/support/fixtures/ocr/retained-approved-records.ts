@@ -31,10 +31,11 @@ const originalRecord = z.strictObject({ recordId: StableRecordIdSchema, fields: 
   assertedEid: EidSchema.nullable(), discarded: z.boolean() });
 export const originalSnapshotOutput = z.strictObject({ snapshot: OcrApprovedSnapshotSchema.safeExtend({ records: z.array(originalRecord).min(1) }) });
 const { __sealed: _snapshotSeal, ...snapshotSpec } = ReadApprovedOcrSnapshot;
-export const retainedSnapshotContract = defineTaskContract({ ...snapshotSpec,
-  output: z.strictObject({ snapshot: OcrApprovedSnapshotSchema.safeExtend({ records: z.array(
+const retainedSnapshotOutput = z.strictObject({ snapshot: OcrApprovedSnapshotSchema.safeExtend({ records: z.array(
     OcrReviewRecordSchema.omit({ provenance: true }).required({ contactAddress: true }),
-  ).min(1) }) }) });
+  ).min(1) }) });
+export const retainedSnapshotContract = defineTaskContract({ ...snapshotSpec,
+  output: retainedSnapshotOutput, example: retainedSnapshotOutput.parse(snapshotSpec.example) });
 export const retainedSnapshotStore = defineServiceStore("ocr", { ...ocrStore.tasks,
   readApprovedSnapshot: defineTask(retainedSnapshotContract, { sessions: [],
     async run(args) { return retainedSnapshotContract.output.parse(await readApprovedOcrSnapshotTask.impl.run(args)); } }),
