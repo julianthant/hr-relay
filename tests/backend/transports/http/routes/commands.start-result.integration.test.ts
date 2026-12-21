@@ -4,7 +4,8 @@ import { afterEach, it } from "vitest";
 import { StartCommandResultWireSchema, startCommandFingerprint } from "../../../../../src/models/dashboard/start-command-result.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema, StartCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
-import { ActorIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
+import { lifecycleCommandId } from "../../../../../src/rules/identity/identifiers.js";
+import { ActorIdSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { OPERATOR_JSON_HEADERS, disposeHttpRouteHarness, harness } from "../../../../support/helpers/backend/http-route-harness.js";
 
 afterEach(disposeHttpRouteHarness);
@@ -110,3 +111,58 @@ it("rejects missing, duplicate and malformed receipt lookup fields", async () =>
     assert.equal(response.status, 400, path);
   }
 });
+
+it.each(["inflated creation revision", "missing creation audit", "different creation slot", "extra root posing as Retry"] as const)(
+  "refuses corrupt historical Start evidence after cancellation: %s", async fault => {
+    const h = await harness();
+    const command = await startRequest(h);
+    const submitted = await post(h, "/api/v1/commands", command);
+    assert.equal(submitted.status, 200, await submitted.clone().text());
+    const result = CommandResultSchema.parse(await submitted.json());
+    assert.ok(result.state === "applied");
+    const [target] = result.affectedTargets.filter(row => row.family === "run");
+    assert.ok(target);
+    const authority = h.database.authority;
+    const root = authority.runs.get(target.runId);
+    assert.ok(root?.sessionId);
+    const cancel = await post(h, "/api/v1/commands", { family: "run", type: "cancel", source: "run-detail",
+      requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: h.clock.now().toISOString(), commandId: randomUUID(),
+      target: { runId: target.runId, expectedVersion: root.version } });
+    assert.equal(cancel.status, 200, await cancel.clone().text());
+    assert.equal(CommandResultSchema.parse(await cancel.json()).state, "applied");
+    const current = authority.runs.get(target.runId);
+    assert.ok(current?.lifecycle.state === "terminal" && current.lifecycle.outcome === "cancelled");
+    assert.ok(current.version > root.version);
+    const position = h.database.changes.capturedChangeKey();
+    const response = await h.app.request(resultPath(command));
+    assert.equal(response.status, 200);
+    assert.deepEqual(StartCommandResultWireSchema.parse(await response.json()),
+      { state: "recorded", commandFingerprint: startCommandFingerprint(command), dryRun: false, result });
+    const createId = lifecycleCommandId("operator-create", { commandId: command.commandId, entry: 0 });
+    const otherCreateId = lifecycleCommandId("operator-create", { commandId: command.commandId, entry: 1 });
+    const extra = { ...root, envelope: { ...root.envelope, runId: RunIdSchema.parse(randomUUID()),
+      retryOf: root.envelope.runId, attempt: root.envelope.attempt + 1 } };
+    Object.defineProperty(h.database, "authority", { value: { ...authority,
+      commandAudits: { ...authority.commandAudits, findByCommand: id => {
+        const audit = authority.commandAudits.findByCommand(id);
+        if (id !== command.commandId || audit === undefined || fault !== "inflated creation revision") return audit;
+        return { ...audit, versionChanges: audit.versionChanges.map(change => change.target.family === "run"
+          && change.target.runId === target.runId ? { ...change, after: current.version } : change) };
+      } },
+      lifecycleJournal: { ...authority.lifecycleJournal, findAuditByCommand: id => {
+        if (id !== createId) return authority.lifecycleJournal.findAuditByCommand(id);
+        if (fault === "missing creation audit") return undefined;
+        return authority.lifecycleJournal.findAuditByCommand(fault === "different creation slot" ? otherCreateId : id);
+      } },
+      runs: { ...authority.runs, listBySession: id => {
+        const members = authority.runs.listBySession(id);
+        return fault === "extra root posing as Retry" ? [...members, extra] : members;
+      } },
+    } satisfies Harness["database"]["authority"] });
+    try {
+      await unavailable(h, command);
+      assert.deepEqual(h.database.changes.capturedChangeKey(), position);
+    } finally {
+      Object.defineProperty(h.database, "authority", { value: authority });
+    }
+  });

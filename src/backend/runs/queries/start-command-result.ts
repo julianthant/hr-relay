@@ -1,10 +1,15 @@
 import type { z } from "zod";
 import { StartCommandResultWireSchema, startCommandFingerprint, type StartCommandResultWire } from "../../../models/dashboard/start-command-result.js";
 import { deriveCanonicalInputDigest, type StartPlanRecord } from "../../../models/run/start-plan.js";
+import type { RunRecord } from "../../../models/run/record.js";
+import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import type { CommandAuditRecord, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
 import { CommandIdSchema, type ActorId } from "../../../rules/identity/ids.js";
+import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
+import { validateNativeLifecycleRequest } from "../../storage/sqlite/native-lifecycle-request.js";
+import { CanonicalCreateRunRequestSchema, CanonicalRecoverRunRequestSchema, CanonicalTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 
 type StartRequest = z.infer<typeof StartCommandRequestSchema>;
 type ReceiptLookup = Readonly<{ commandId: string; actorId: ActorId; commandFingerprint: string; dryRun: boolean }>;
@@ -21,59 +26,168 @@ function matchesPlan(plan: StartPlanRecord, request: StartRequest, lookup: Recei
     && plan.inputFingerprint === payload.inputFingerprint;
 }
 
-function matchesCreatedRuns(authority: Authority, plan: StartPlanRecord, created: ReadonlyMap<string, number>): boolean {
-  const firstId = created.keys().next().value;
-  const sessionId = firstId === undefined ? undefined : authority.runs.get(firstId)?.sessionId;
-  if (sessionId === undefined) return false;
+type PlannedEntry = StartPlanRecord["planned"][number];
+type RunChange = CommandAuditRecord["versionChanges"][number];
+type SupersedeTarget = NonNullable<PlannedEntry["supersedeTargets"]>[number];
+
+function same(left: unknown, right: unknown): boolean {
+  return canonicalJsonStringify(left ?? null) === canonicalJsonStringify(right ?? null);
+}
+
+function lifecycleEvidence(authority: Authority, id: string, operation: "create" | "transition" | "retry" | "recover") {
+  const command = authority.lifecycleJournal.getCommand(id);
+  const audit = authority.lifecycleJournal.findAuditByCommand(id);
+  if (command === undefined || !("kind" in command) || command.operation !== operation || command.commandId !== id
+    || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.result.kind !== "run"
+    || !same(audit.request, command)) return undefined;
+  validateNativeLifecycleRequest(command);
+  return { command, result: audit.result };
+}
+
+function matchesPlannedInput(plan: StartPlanRecord, entry: PlannedEntry, run: RunRecord): boolean {
+  const { envelope, input } = run;
+  return envelope.parent === undefined && envelope.itemId === entry.itemId
+    && envelope.workflow === plan.workflowId && envelope.dryRun === plan.dryRun
+    && envelope.configSnapshotId === plan.configSnapshotId && envelope.configFingerprint === plan.configFingerprint
+    && envelope.contractFingerprint === plan.descriptorFingerprint && input.ingressSchemaHash === plan.ingressSchemaHash
+    && input.parsed.schemaHash === plan.canonicalInputSchemaHash
+    && deriveCanonicalInputDigest(input.parsed.value, input.parsed.protectedBindings) === entry.canonicalInputDigest
+    && same(input.workbookReferences ?? [], entry.workbookReferences ?? []);
+}
+
+function matchesCreatePlanBinding(plan: StartPlanRecord, request: z.infer<typeof CanonicalCreateRunRequestSchema>): boolean {
+  return request.workflow === plan.workflowId && request.dryRun === plan.dryRun
+    && request.configSnapshotId === plan.configSnapshotId && request.configFingerprint === plan.configFingerprint
+    && request.contractFingerprint === plan.descriptorFingerprint;
+}
+
+function matchesCreatedRun(plan: StartPlanRecord, entry: PlannedEntry, run: RunRecord, creation: NonNullable<ReturnType<typeof lifecycleEvidence>>): boolean {
+  const request = CanonicalCreateRunRequestSchema.parse(creation.command.request);
+  return creation.result.appliedVersion === 1 && creation.result.terminal === undefined
+    && same(creation.result.continuation, plan.rerun?.continuation)
+    && same(request.continuation, plan.rerun?.continuation)
+    && request.parent === undefined && request.retryOf === run.envelope.retryOf
+    && request.sessionId === run.sessionId && request.matchKey === entry.matchKey && request.appVersion === run.appVersion
+    && matchesCreatePlanBinding(plan, request)
+    && same(request.input, valueFreeProtectedData(run.input, retainedRunProtectedBindings(run)));
+}
+
+function matchesSuccessorCommand(authority: Authority, runId: string, previousId: string,
+  origin: NonNullable<ReturnType<Authority["lifecycleJournal"]["findRunOrigin"]>>): boolean {
+  const request = CanonicalRecoverRunRequestSchema.parse(origin.request);
+  if (request.runId !== previousId) return false;
+  if (request.sourceCommandId === undefined) return false;
+  const source = authority.commands.readForNotice(request.sourceCommandId);
+  const type = origin.operation === "retry" ? "retry" : "recover-run";
+  return origin.commandId === lifecycleCommandId(`operator-${type}`, request.sourceCommandId)
+    && source?.state === "succeeded" && source.request.family === "run" && source.request.type === type
+    && source.request.commandId === request.sourceCommandId && source.request.target.runId === request.runId
+    && source.request.target.expectedVersion === request.expectedVersion
+    && source.result?.state === "applied" && source.result.commandId === request.sourceCommandId
+    && source.result.affectedTargets.filter(target => same(target, { family: "run", runId })).length === 1;
+}
+
+function mismatchesSuccessorLineage(previous: RunRecord, envelope: RunRecord["envelope"]): boolean {
+  return envelope.parent !== undefined || previous.envelope.parent !== undefined
+    || previous.envelope.attempt >= envelope.attempt || previous.envelope.itemId !== envelope.itemId
+    || previous.envelope.workflow !== envelope.workflow || previous.envelope.dryRun !== envelope.dryRun
+    || previous.lifecycle.state !== "terminal";
+}
+
+function matchesSuccessor(authority: Authority, members: ReadonlyMap<string, RunRecord>, run: RunRecord): boolean {
+  const { envelope } = run;
+  const previous = envelope.retryOf === undefined ? undefined : members.get(envelope.retryOf);
+  if (previous === undefined || mismatchesSuccessorLineage(previous, envelope)) return false;
+  const origin = authority.lifecycleJournal.findRunOrigin(envelope.runId);
+  if (origin?.operation !== "retry" && origin?.operation !== "recover") return false;
+  const evidence = lifecycleEvidence(authority, origin.commandId, origin.operation);
+  if (evidence?.result.runId !== envelope.runId || evidence.result.appliedVersion !== 1 || evidence.result.terminal !== undefined
+    || !same(origin, evidence.command)) return false;
+  return matchesSuccessorCommand(authority, envelope.runId, previous.envelope.runId, origin);
+}
+
+function matchesSession(authority: Authority, plan: StartPlanRecord, roots: readonly RunRecord[]): boolean {
+  const sessionId = roots[0]?.sessionId;
+  if (sessionId === undefined || roots.some(run => run.sessionId !== sessionId)) return false;
   const session = authority.runSessions.get(sessionId);
   if (session?.workflow !== plan.workflowId || session.origin.kind !== "start-plan"
     || session.origin.startPlanId !== plan.startPlanId || session.origin.actorId !== plan.plannedBy
     || session.startedAt !== plan.consumedBy?.consumedAt) return false;
-  const runs = authority.runs.listBySession(sessionId);
-  if (runs.length !== created.size || runs.length !== plan.planned.length) return false;
-  const planned = new Map(plan.planned.map(entry => [entry.itemId, entry]));
-  return runs.every(({ envelope, input, version }) => {
-    const createdVersion = created.get(envelope.runId);
-    const entry = planned.get(envelope.itemId);
-    if (entry === undefined || createdVersion === undefined) return false;
-    planned.delete(envelope.itemId);
-    return version >= createdVersion && envelope.parent === undefined
-      && envelope.workflow === plan.workflowId && envelope.dryRun === plan.dryRun
-      && envelope.configSnapshotId === plan.configSnapshotId && envelope.configFingerprint === plan.configFingerprint
-      && envelope.contractFingerprint === plan.descriptorFingerprint && input.ingressSchemaHash === plan.ingressSchemaHash
-      && input.parsed.schemaHash === plan.canonicalInputSchemaHash
-      && deriveCanonicalInputDigest(input.parsed.value, input.parsed.protectedBindings) === entry.canonicalInputDigest
-      && canonicalJsonStringify(input.workbookReferences ?? []) === canonicalJsonStringify(entry.workbookReferences ?? []);
-  });
+  const rootIds = new Set(roots.map(run => run.envelope.runId));
+  const members = new Map(authority.runs.listBySession(sessionId).map(run => [run.envelope.runId, run]));
+  return rootIds.size === roots.length && roots.every(run => same(members.get(run.envelope.runId), run))
+    && [...members.values()].every(run => run.sessionId === sessionId
+      && (rootIds.has(run.envelope.runId) || matchesSuccessor(authority, members, run)));
 }
 
-function matchesRunChanges(authority: Authority, plan: StartPlanRecord, changes: CommandAuditRecord["versionChanges"]): boolean {
-  const superseded = new Map(plan.planned.flatMap(entry => entry.supersedeTargets ?? []).map(target => [target.runId, target.version]));
-  const created = new Map<string, number>();
-  for (const { target, before, after } of changes) {
-    if (target.family !== "run") return false;
-    const plannedVersion = superseded.get(target.runId);
-    if (before === 0 && after > 0 && plannedVersion === undefined) created.set(target.runId, after);
-    else if (plannedVersion !== undefined && after === plannedVersion + 1 && before === plannedVersion) superseded.delete(target.runId);
-    else return false;
+function matchesSupersessionRevision(change: RunChange, target: SupersedeTarget): boolean {
+  const { runId, version } = target;
+  const nextVersion = version + 1;
+  return same(change.target, { family: "run", runId }) && change.before === version && change.after === nextVersion;
+}
+
+function matchesSupersession(authority: Authority, plan: StartPlanRecord, itemId: PlannedEntry["itemId"],
+  { change, target }: { change: RunChange; target: SupersedeTarget }): boolean {
+  const { runId, version } = target;
+  if (!matchesSupersessionRevision(change, target)) return false;
+  const commandId = lifecycleCommandId("operator-supersede", { commandId: plan.consumedBy?.commandId, runId });
+  const evidence = lifecycleEvidence(authority, commandId, "transition");
+  const endedAt = plan.consumedBy?.consumedAt;
+  const terminal = { outcome: "superseded", endedAt };
+  const run = authority.runs.get(runId);
+  return evidence !== undefined && evidence.result.runId === runId && evidence.result.appliedVersion === change.after
+    && same(evidence.result.terminal, terminal)
+    && same(CanonicalTransitionRequestSchema.parse(evidence.command.request),
+      { commandId, runId, expectedVersion: version, lifecycle: { state: "terminal", ...terminal } })
+    && run?.envelope.runId === runId && run.envelope.workflow === plan.workflowId && run.envelope.itemId === itemId
+    && run.envelope.traceId === target.traceId && run.envelope.attempt === target.attempt;
+}
+
+function readCreatedRoot(authority: Authority, plan: StartPlanRecord, byRun: ReadonlyMap<string, RunChange>,
+  { commandId, index, entry }: { commandId: string; index: number; entry: PlannedEntry }): RunRecord | undefined {
+  const createId = lifecycleCommandId("operator-create", { commandId, entry: index });
+  const creation = lifecycleEvidence(authority, createId, "create");
+  if (creation === undefined) return undefined;
+  const { runId } = creation.result;
+  const change = byRun.get(runId);
+  const run = authority.runs.get(runId);
+  if (change?.before !== 0 || change.after !== creation.result.appliedVersion || run?.envelope.runId !== runId
+    || !matchesPlannedInput(plan, entry, run) || !matchesCreatedRun(plan, entry, run, creation)
+    || !same(authority.lifecycleJournal.findRunOrigin(runId), creation.command)) return undefined;
+  return run;
+}
+
+function matchesRunChanges(authority: Authority, plan: StartPlanRecord, commandId: string, changes: readonly RunChange[]): boolean {
+  const byRun = new Map(changes.flatMap(change => change.target.family === "run" ? [[change.target.runId, change] as const] : []));
+  if (byRun.size !== changes.length || new Set(plan.planned.map(entry => entry.itemId)).size !== plan.planned.length) return false;
+  const roots: RunRecord[] = [];
+  for (const [index, entry] of plan.planned.entries()) {
+    for (const target of entry.supersedeTargets ?? []) {
+      const change = byRun.get(target.runId);
+      if (change === undefined || !matchesSupersession(authority, plan, entry.itemId, { change, target })) return false;
+      byRun.delete(target.runId);
+    }
+    const run = readCreatedRoot(authority, plan, byRun, { commandId, index, entry });
+    if (run === undefined) return false;
+    roots.push(run);
+    byRun.delete(run.envelope.runId);
   }
-  return superseded.size === 0 && matchesCreatedRuns(authority, plan, created);
+  return byRun.size === 0 && matchesSession(authority, plan, roots);
 }
 
 function startReceipt(authority: Authority, request: StartRequest, audit: CommandAuditRecord, lookup: ReceiptLookup): StartCommandResultWire {
   const { result, versionChanges } = audit;
   if ((result.state !== "applied" && result.state !== "already-applied") || result.commandId !== request.commandId
-    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(request)) return { state: "unavailable" };
+    || audit.affectedDependencyIds.length !== 0 || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(request)) return { state: "unavailable" };
   const plan = authority.startPlans.get(request.target.startPlanId);
   if (plan === undefined || !matchesPlan(plan, request, lookup, audit.completedAt)) return { state: "unavailable" };
   const receipt = StartCommandResultWireSchema.safeParse({ state: "recorded", commandFingerprint: lookup.commandFingerprint,
     dryRun: plan.dryRun, result: { state: result.state, commandId: result.commandId, affectedTargets: result.affectedTargets } });
-  if (!receipt.success || canonicalJsonStringify(versionChanges.map(change => change.target))
-    !== canonicalJsonStringify(result.affectedTargets)) return { state: "unavailable" };
+  if (!receipt.success || !same(versionChanges.map(change => change.target), result.affectedTargets)) return { state: "unavailable" };
   const [consumption, ...runChanges] = versionChanges;
   if (consumption === undefined || canonicalJsonStringify(consumption.target) !== canonicalJsonStringify({ family: "start", ...request.target })
     || consumption.before !== request.target.expectedVersion || consumption.after !== plan.version
-    || !matchesRunChanges(authority, plan, runChanges)) return { state: "unavailable" };
+    || !matchesRunChanges(authority, plan, request.commandId, runChanges)) return { state: "unavailable" };
   return receipt.data;
 }
 

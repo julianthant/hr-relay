@@ -19,6 +19,7 @@ import { parkedWriteRecordId } from "../../decisions/decision-catalog.js";
 
 import type { CommandAuditRecord } from "../../../../rules/commands/commands.js";
 import { parkedWriteDecision } from "./parked-write-decision.js";
+import { launchRefusal } from "../../start/launch-modes.js";
 
 function parkedSource(deps: RunDetailQueryDeps, authority: RunRecord) {
   const { lifecycle } = authority;
@@ -144,11 +145,13 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
 }
 
 export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent }: ParkedWrite) {
+  const { dryRun, parent } = authority.envelope;
+  const canDispatch = descriptor === undefined || launchRefusal(descriptor, dryRun, parent !== undefined, [authority.input.parsed.value]) === undefined;
   const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
   const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint;
-  return { canFileAgain: absence === undefined && canFileAgain, canMarkFailed, readBack };
+  return { canFileAgain: absence === undefined && canFileAgain, canMarkFailed, readBack, canDispatch };
 }
 
 export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof parkedCheck>,

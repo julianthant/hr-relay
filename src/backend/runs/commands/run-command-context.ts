@@ -39,8 +39,8 @@ export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkfl
   if (reason !== undefined) reject(request, "policy-refused", reason);
 }
 
-export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
-  requireWorkflowDescriptor(dependencies.readableDescriptors ?? dependencies.descriptors, request, run.envelope.workflow);
+export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): AnyWorkflowDescriptor {
+  return requireWorkflowDescriptor(dependencies.readableDescriptors ?? dependencies.descriptors, request, run.envelope.workflow);
 }
 
 export function requireOcrReviewDescriptor(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories,

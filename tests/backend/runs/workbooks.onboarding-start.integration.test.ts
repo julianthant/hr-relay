@@ -14,14 +14,18 @@ import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_FIELDS } from "../../../src/models/workflows/onboarding/roster.js";
 import { StartCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.js";
 import { createProfileFixtureSet } from "../../support/helpers/admission-fixture.js";
 import { createCommandKernelTestWorld } from "../../support/helpers/backend/command-kernel-harness.js";
+import { recordHistoricalRecover } from "../../support/helpers/backend/record-historical-recover.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
-import { appliedRunIds } from "../../support/fixtures/operator-command-fixtures.js";
+import { appliedRunIds, singleAppliedRunId } from "../../support/fixtures/operator-command-fixtures.js";
+import { sourceBoundHarness } from "../../support/fixtures/integration/source-bound-fixtures.js";
+import { failedSourceReadDescriptor, sourceBoundReadStores } from "../../support/fixtures/source-bound-read-fixtures.js";
 
 const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
 const profiles = createProfileFixtureSet();
@@ -74,6 +78,12 @@ async function fixture(workflow: AnyWorkflowDescriptor = descriptor) {
   return { ...h, library, repository, id: saved.libraryId, selection, submission, request, plan, start };
 }
 
+function readReceipt(database: Awaited<ReturnType<typeof fixture>>["database"], command: ReturnType<typeof StartCommandRequestSchema.parse>) {
+  const lookup = { commandId: command.commandId, actorId: LOCAL_OPERATOR_ACTOR_ID,
+    commandFingerprint: startCommandFingerprint(command), dryRun: false };
+  return createStartCommandResultQuery(database)(lookup);
+}
+
 describe("selected saved Onboarding row start authority", () => {
   it("reconciles a lost live Rehire reply while the generic live launch is held", async () => {
     const installed = readableWorkflowDescriptor("onboarding");
@@ -92,6 +102,63 @@ describe("selected saved Onboarding row start authority", () => {
       dryRun: false, result: { state: "applied", commandId: command.commandId, affectedTargets: result.affectedTargets } });
     assert.deepEqual(read({ ...lookup, dryRun: true }), { state: "unavailable" });
     assert.deepEqual(f.database.changes.capturedChangeKey(), position);
+  });
+
+  it("reconciles the original live Rehire after the operator retries a cancelled member", async () => {
+    const installed = readableWorkflowDescriptor("onboarding");
+    assert.ok(installed);
+    const f = await fixture(installed);
+    const command = StartCommandRequestSchema.parse(world.startCommand(f.plan().record));
+    const result = f.kernel.execute(command);
+    const id = singleAppliedRunId(result);
+    const root = f.database.authority.runs.get(id);
+    assert.ok(root?.sessionId);
+    assert.equal(f.kernel.execute(world.runCommand("cancel", id, root.version)).state, "applied");
+    const cancelled = f.database.authority.runs.get(id);
+    assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+    const retry = f.kernel.execute(world.runCommand("retry", id, cancelled.version));
+    const [retryId] = appliedRunIds(retry).filter(runId => runId !== id);
+    const successor = f.database.authority.runs.get(retryId);
+    assert.ok(successor);
+    assert.equal(successor.sessionId, root.sessionId);
+    assert.equal(successor.envelope.retryOf, id);
+    assert.equal(f.database.authority.lifecycleJournal.findRunOrigin(retryId)?.operation, "retry");
+    const position = f.database.changes.capturedChangeKey();
+    assert.deepEqual(readReceipt(f.database, command),
+      { state: "recorded", commandFingerprint: startCommandFingerprint(command), dryRun: false, result });
+    assert.deepEqual(f.database.changes.capturedChangeKey(), position);
+  });
+
+  it("reconciles a Start after genuine supersession and requires the replacement Start's exact transition", async () => {
+    const f = await fixture(compileWorkflow({ ...onboardingWorkflow, enqueue: "supersede-active" }).descriptor);
+    const original = StartCommandRequestSchema.parse(world.startCommand(f.plan().record));
+    const firstResult = f.kernel.execute(original);
+    const originalId = singleAppliedRunId(firstResult);
+    const replacement = StartCommandRequestSchema.parse(world.startCommand(f.plan().record));
+    const result = f.kernel.execute(replacement);
+    const affected = appliedRunIds(result);
+    assert.equal(affected.length, 2);
+    assert.ok(affected.includes(originalId));
+    const authority = f.database.authority;
+    const prior = authority.runs.get(originalId);
+    assert.ok(prior?.lifecycle.state === "terminal" && prior.lifecycle.outcome === "superseded");
+    const position = f.database.changes.capturedChangeKey();
+    assert.deepEqual(readReceipt(f.database, original),
+      { state: "recorded", commandFingerprint: startCommandFingerprint(original), dryRun: false, result: firstResult });
+    assert.deepEqual(readReceipt(f.database, replacement),
+      { state: "recorded", commandFingerprint: startCommandFingerprint(replacement), dryRun: false, result });
+    const supersession = lifecycleCommandId("operator-supersede", { commandId: replacement.commandId, runId: originalId });
+    assert.ok(authority.lifecycleJournal.findAuditByCommand(supersession));
+    Object.defineProperty(f.database, "authority", { value: { ...authority,
+      lifecycleJournal: { ...authority.lifecycleJournal,
+        findAuditByCommand: id => id === supersession ? undefined : authority.lifecycleJournal.findAuditByCommand(id) },
+    } satisfies typeof authority });
+    try {
+      assert.deepEqual(readReceipt(f.database, replacement), { state: "unavailable" });
+      assert.deepEqual(f.database.changes.capturedChangeKey(), position);
+    } finally {
+      Object.defineProperty(f.database, "authority", { value: authority });
+    }
   });
 
   it("blocks registered new-hire Start and Rerun before planning and admits explicit preview and live rehire", async () => {
@@ -288,4 +355,30 @@ describe("selected saved Onboarding row start authority", () => {
     const reference = RunWorkbookReferenceSchema.parse(run.input.workbookReferences?.[0].value);
     assert.equal(reference.request.expectedVersion, f.library.read(f.id).version);
   });
+});
+
+it("reconciles the original Start after a historically supported Recover journals a same-session successor", async () => {
+  const h = await sourceBoundHarness(failedSourceReadDescriptor, world => sourceBoundReadStores(world, [2]));
+  try {
+    const command = StartCommandRequestSchema.parse(h.command(h.proposal()));
+    const result = h.kernel.execute(command);
+    const id = singleAppliedRunId(result);
+    const root = h.database.authority.runs.get(id);
+    assert.ok(root?.sessionId);
+    assert.equal((await h.execute(root)).state, "failed");
+    const failed = h.fresh(root);
+    const recovery = recordHistoricalRecover(h, h.descriptor, world.runCommand("recover-run", id, failed.version));
+    const [recoveredId] = appliedRunIds(recovery).filter(runId => runId !== id);
+    const recovered = h.database.authority.runs.get(recoveredId);
+    assert.ok(recovered?.envelope.continuation);
+    assert.equal(recovered.envelope.retryOf, id);
+    assert.equal(recovered.sessionId, root.sessionId);
+    assert.equal(h.database.authority.lifecycleJournal.findRunOrigin(recoveredId)?.operation, "recover");
+    const position = h.database.changes.capturedChangeKey();
+    assert.deepEqual(readReceipt(h.database, command),
+      { state: "recorded", commandFingerprint: startCommandFingerprint(command), dryRun: false, result });
+    assert.deepEqual(h.database.changes.capturedChangeKey(), position);
+  } finally {
+    await h.dispose();
+  }
 });
