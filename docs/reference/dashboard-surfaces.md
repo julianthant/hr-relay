@@ -414,6 +414,11 @@ When repairing a conflicting address, edits stay local until you select the mode
 conflicting fields. You can do either first. Saving normalizes spacing and recognized US state
 names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
+Review uses the workflow's contact selection rule. Selected records for one employee block approval
+if they specify different contact changes, including different address modes with identical address
+fields. The footer identifies blocking records by position and source page. The affected cards stay
+editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
+corrections keep approval blocked until saved and confirmed.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
 before downstream outcomes. Approved inputs become read-only and immutable. Standalone OCR has no

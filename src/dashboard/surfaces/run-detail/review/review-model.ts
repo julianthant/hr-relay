@@ -6,7 +6,7 @@ import { OcrOperatorPagesSchema, ocrRecordSourcePages, type OcrReviewRecord } fr
 import { admitOcrExtraction, type SubmittedAnswer } from "../../../../models/ocr/extraction.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
 import { OcrReviewCommandRequestSchema } from "../../../../rules/commands/commands.js";
-import { contactAddressFields, contactAddressPath, correctedContactAddress, contactApprovalBlocker } from "./review-contact-address.js";
+import { contactAddressFields, contactAddressPath, correctedContactAddress } from "./review-contact-address.js";
 import type { ReviewField, ReviewRecordView, ReviewSourcePage } from "./review-record-model.js";
 
 const IDENTITY_HOLD_LABELS = { "lookup-failed": "Lookup failed", "not-looked-up": "Not looked up", "no-match": "No UCPath match", "multiple-matches": "Several UCPath matches",
@@ -81,11 +81,9 @@ function recordView(review: OcrReview, record: RevisionRecord, fields: readonly 
   const label = (path: string) => labels.get(path) ?? path;
   const hold = record.assertedEid === null ? review.identityHolds.find(item => item.recordId === record.recordId) : undefined;
   const unconfirmed = record.assertedEid === null ? hold === undefined ? "Not confirmed" : IDENTITY_HOLD_LABELS[hold.reason] : undefined;
-  const contactBlocker = supportsContactAddressReview(review.revision.seed.review.formType) ? contactApprovalBlocker(record) : undefined;
   return { id: record.recordId, page: sourcePages[0],
     ...(unconfirmed === undefined ? {} : { unconfirmed }), blockers: [...(unconfirmed === undefined ? [] : [unconfirmed]),
-      ...record.fields.blockingPaths.map(path => `${label(path)} needs review`),
-      ...(contactBlocker === undefined ? [] : [contactBlocker])],
+      ...record.fields.blockingPaths.map(path => `${label(path)} needs review`)],
     ...(record.provenance === undefined ? {} : { manualEntry: true, sourcePageCount: review.revision.seed.review.accounting.manifest.pages.length }),
     fields, warnings: recordWarnings(record, label) };
 }

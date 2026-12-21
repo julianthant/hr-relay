@@ -54,7 +54,7 @@ type RecordedLookup = "recorded" | "missing" | "mismatched-request" | "mismatche
 type OcrReview = NonNullable<ReviewPage["ocr"]>;
 type WorldState = { runVersion: number; deliveredVersion: number; page: ReviewPage; delegated: boolean; hosted?: HostedWorld; onParent: boolean;
   commands: CommandRequest[]; recorded: Map<string, { request: CommandRequest; result: CommandResult }>; loseReply: boolean;
-  lookup: RecordedLookup; show: () => void; churn: () => void; refreshPaused: boolean; dayRefreshes: number; replyHeld?: Promise<void>;
+  lookup: RecordedLookup; rejectNextSave?: boolean; show: () => void; churn: () => void; refreshPaused: boolean; dayRefreshes: number; replyHeld?: Promise<void>;
   day: LocalDate; open: boolean; streams: DayStream[]; scope?: CommandExecutionScope };
 
 function dayFrame(state: WorldState, day: string) {
@@ -121,6 +121,11 @@ function commitCommand(state: WorldState, body: unknown) {
   assert.ok(typeof body === "string");
   const request = CommandRequestSchema.parse(JSON.parse(body)); state.commands.push(request);
   const ocr = state.page.ocr; assert.ok(ocr);
+  if (state.rejectNextSave && request.family === "ocr-review") {
+    state.rejectNextSave = false;
+    return Response.json(CommandResultSchema.parse({ state: "rejected", commandId: request.commandId,
+      code: "OCR_REVIEW_REFUSED", message: "Synthetic save refused" }));
+  }
   if (request.family === "ocr-review") applyReviewCommand(state, ocr, request);
   else applyApproval(state, ocr, request);
   setTimeout(() => { if (!state.refreshPaused) deliverDay(state); }, 0);
@@ -216,6 +221,7 @@ export function editorWorld(unknownOnce = false, delegated = true, hosted?: Host
   return { client, executor, epoch, actor: ACTOR, commands: state.commands, dayRefreshes: () => state.dayRefreshes, page: () => state.page,
     Harness: () => createElement(DashboardClientProvider, { client, children: createElement(DayHost) }),
     pauseRefresh: () => { state.refreshPaused = true; }, recordedLookup: (mode: RecordedLookup) => { state.lookup = mode; },
+    rejectNextSave: () => { state.rejectNextSave = true; },
     holdReplies: () => holdReplies(state), resumeRefresh: () => { state.refreshPaused = false; deliverDay(state); }, serveStaleDay: () => serveFrames(state), churnBinding: () => state.churn(),
     showParent: (value: boolean) => reshow(state, world => { world.onParent = value; }),
     openRecords: (open: boolean) => reshow(state, world => { world.open = open; }),

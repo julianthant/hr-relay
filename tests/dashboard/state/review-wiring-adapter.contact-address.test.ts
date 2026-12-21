@@ -149,3 +149,72 @@ it("recovers a phone-only lost reply with the original address and restores it o
   assert.equal(reopened.querySelector<HTMLInputElement>('input[name="contactAddress.fields.address2"]')?.value, "Unit 2");
   assert.equal(reopened.querySelector<HTMLInputElement>('input[name="contactAddress.fields.country"]')?.value, "Canada");
 });
+
+function reviewRow(host: HTMLElement, index: number) {
+  const row = host.querySelectorAll<HTMLElement>("[data-review-record-id]")[index];
+  assert.ok(row);
+  return row;
+}
+
+async function conflictingModes(host: HTMLElement) {
+  const first = reviewRow(host, 0), second = reviewRow(host, 1);
+  await act(async () => changeInput(first, "employee.employeeId", "10800000"));
+  await saveEdits();
+  await act(async () => changeInput(second, "employee.employeeId", "10800000"));
+  await saveEdits();
+  assert.equal(button(host, "Approve records").disabled, false);
+  await chooseAddressMode(second, "same-as-employee");
+  await saveEdits();
+  return { first, second };
+}
+
+function assertConflictRows(host: HTMLElement, rows: readonly HTMLElement[]) {
+  const blockers = host.querySelector('[aria-label="Blocking records"]');
+  assert.match(blockers?.textContent ?? "", /Record 1.*different emergency contact changes.*Record 2.*different emergency contact changes/u);
+  assert.doesNotMatch(blockers?.textContent ?? "", /10800000|Example, Avery|Example, Robin/u);
+  for (const row of rows) {
+    assert.match(row.textContent ?? "", /different emergency contact changes/u);
+    assert.equal(addressMode(row).disabled, false);
+  }
+}
+
+it.each(["correct", "deselect"] as const)("blocks different address modes for one person, then approves after %s", async resolution => {
+  const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
+  const { first, second } = await conflictingModes(host);
+  const records = world.page().ocr?.revision.records;
+  assert.ok(records?.[0].contactAddress && records[1].contactAddress);
+  assert.deepEqual(records[0].contactAddress.fields, records[1].contactAddress.fields);
+  assert.notEqual(records[0].contactAddress.kind, records[1].contactAddress.kind);
+  assert.equal(button(host, "Approve records").disabled, true);
+  assertConflictRows(host, [first, second]);
+  if (resolution === "correct") {
+    await chooseAddressMode(second, "explicit");
+    assert.match(host.querySelector('[aria-label="Blocking records"]')?.textContent ?? "", /different emergency contact changes/u);
+  } else {
+    const include = second.querySelector<HTMLButtonElement>('[role="checkbox"]');
+    assert.ok(include);
+    await act(async () => include.click());
+    assert.equal(host.querySelector('[aria-label="Blocking records"]'), null);
+  }
+  assert.equal(button(host, "Approve records").disabled, true);
+  await saveEdits();
+  assert.equal(host.querySelector('[aria-label="Blocking records"]'), null);
+  assert.equal(button(host, "Approve records").disabled, false);
+  await act(async () => button(host, "Approve records").click());
+  assert.equal(world.page().ocr?.approvedSnapshots[0]?.records.length, resolution === "correct" ? 2 : 1);
+});
+
+it("keeps the conflict visible when the correction save is refused", async () => {
+  const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
+  const { first, second } = await conflictingModes(host);
+  assertConflictRows(host, [first, second]);
+  world.rejectNextSave();
+  await chooseAddressMode(second, "explicit");
+  await saveEdits();
+  assert.equal(addressMode(second).dataset.value, "explicit");
+  assert.equal(world.page().ocr?.revision.records[1].contactAddress?.kind, "same-as-employee");
+  assert.match(second.textContent ?? "", /different emergency contact changes/u);
+  assert.equal(button(host, "Approve records").disabled, true);
+  assert.ok(button(host, "Discard local changes"));
+  assert.equal(world.page().ocr?.approvedSnapshots.length, 0);
+});

@@ -35,12 +35,14 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
   if (missing) return <FailureNotice sentence="Record unavailable: not part of this review." />;
   if (cards === undefined) return resource.state === "failed" ? <FailureNotice sentence={`Review unavailable: ${resource.error}`} /> : <LogSkeleton />;
   const { discarded } = resource;
+  const approval = approvalSummary(resource.page?.ocr, resource.includes);
   return <>
     {renderNotices(resource)}
     <RecordReview runId={selection.row.runId} subject={selection.row.title} readOnly={resource.readOnly || discarded} discarded={discarded}
-      cards={cards.map(card => ({ ...card, disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}
+      cards={cards.map(card => ({ ...card, approvalError: approval.contactBlockers.get(card.record.id),
+        disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}
       disabled={resource.disabled} actionsDisabled={resource.actionsDisabled} focusId={focus?.recordId}
-      approval={approvalSummary(resource.page?.ocr, resource.includes)} actions={reviewActions(resource, cards, resource.page?.ocr)} />
+      approval={approval} actions={reviewActions(resource, cards, resource.page?.ocr)} />
   </>;
 }
 
@@ -56,7 +58,10 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
   const { onApprove, onDiscard } = actions;
   if (!onApprove && !onDiscard) return null;
   const { selectedCount: count, error } = approval;
-  const blocked = cards.filter(card => card.record.selected && (card.record.blockers?.length ?? 0) > 0);
+  const blocked = cards.flatMap(({ record, approvalError }, index) => {
+    const reasons = [...(record.blockers ?? []), ...(approvalError === undefined ? [] : [approvalError])];
+    return record.selected && reasons.length > 0 ? [{ record, row: index + 1, reasons }] : [];
+  });
   const settle = (act: () => void) => () => {
     act();
     refocus();
@@ -66,7 +71,7 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus }: {
       <span className="text-ui-muted">{count} selected for approval</span>
       {error && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}
       {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 list-none space-y-0.5 p-0 text-ui-warning">
-        {blocked.map(({ record, name }) => <li key={record.id}>Page {record.page} · {name}: {record.blockers?.join("; ")}</li>)}
+        {blocked.map(({ record, row, reasons }) => <li key={record.id}>Record {row} · Page {record.page}: {reasons.join(". ")}</li>)}
       </ul>}
     </div>}
     <div className="ml-auto flex flex-wrap items-center gap-2">
