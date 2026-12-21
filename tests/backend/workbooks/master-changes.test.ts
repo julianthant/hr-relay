@@ -2,8 +2,9 @@ import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { applyMasterChange, WorkbookOwnershipSchema, type WorkbookOwnership } from '../../../src/backend/workbooks/master-changes.js';
 import { WorkbookLibraryError } from '../../../src/backend/workbooks/workbook-library-error.js';
-import { EditableWorkbookWireSchema, WorkbookOperationSchema } from '../../../src/models/dashboard/workbooks.js';
+import { decodeEditableWorkbook, EditableWorkbookWireSchema, encodeEditableWorkbook, WorkbookOperationSchema } from '../../../src/models/dashboard/workbooks.js';
 import { ERROR_CATALOG } from '../../../src/models/failures/error-catalog.js';
+import { initializeMissingColumnBindings } from '../../../src/rules/spreadsheets/column-mapping.js';
 
 function syncInput(ownership: WorkbookOwnership = {}) {
   const workbook = EditableWorkbookWireSchema.parse({
@@ -267,6 +268,59 @@ it('keeps ownership created by a legacy mapping-only clear when current evidence
   expect(restored.receipt).toMatchObject({ state: 'refused', reason: 'invalid', version: 2, changes: [] });
   expect(restored.workbook).toEqual(cleared);
   expect(restored.ownership).toEqual(legacy.ownership);
+});
+
+it('refuses keyed Sync after setup and mapping leave an earlier operator edit owned by position', () => {
+  const input = syncInput(), { workbook, libraryId } = input;
+  const sheet = workbook.sheets[0];
+  delete sheet.columnBindings;
+  sheet.rows[0].cells = [{ value: 'Employee ID' }, { value: 'Full Name' }];
+  sheet.rows[1].cells[1].value = 'Original name';
+  const edited = structuredClone(workbook);
+  edited.sheets[0].rows[1].cells[1].value = 'Operator name';
+  const save = (before: typeof workbook, after: typeof workbook, version: number, ownership: WorkbookOwnership) => applyMasterChange({
+    workbook: before, ownership, version, type: { keyFieldId: null, fields: [] }, libraryId, sequence: version, preserveUnmappedPositions: true,
+    operation: WorkbookOperationSchema.parse({ ...input.operation, operationId: `synthetic-save-${version}`, source: { kind: 'operator' },
+      change: { kind: 'save', expectedVersion: version, workbook: after } }),
+  });
+  const edit = save(workbook, edited, 1, {});
+  const positionalOwner = { '["people","first","column:1"]': { owner: 'operator' } };
+  expect(edit.receipt).toMatchObject({ state: 'applied', version: 2,
+    changes: [expect.objectContaining({ rowId: 'first', fieldId: 'column:1', oldValue: 'Original name', newValue: 'Operator name' })] });
+  expect(edit.ownership).toEqual(positionalOwner);
+
+  const initialized = encodeEditableWorkbook(initializeMissingColumnBindings(decodeEditableWorkbook(edit.workbook), sheet.id));
+  const setup = save(edit.workbook, initialized, 2, edit.ownership);
+  expect(setup.receipt).toMatchObject({ state: 'applied', version: 3, changes: [] });
+  expect(setup.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId)).toEqual([null, null]);
+  expect(setup.ownership).toEqual(positionalOwner);
+  const mapped = structuredClone(setup.workbook);
+  mapped.sheets[0].columnBindings = mapped.sheets[0].columnBindings?.map((binding, index) => ({
+    ...binding, fieldId: index === 0 ? 'eid' : 'fullName', basis: 'manual',
+  }));
+  const mapping = save(setup.workbook, mapped, 3, setup.ownership);
+  expect(mapping.receipt).toMatchObject({ state: 'applied', version: 4, changes: [] });
+  expect(mapping.workbook).toEqual(mapped);
+  expect(mapping.ownership).toEqual(positionalOwner);
+
+  const incoming = structuredClone(workbook);
+  incoming.sheets[0].rows.forEach((row, index) => { row.id = `incoming-${index}`; });
+  incoming.sheets[0].rows[1].cells[1].value = 'Downloaded name';
+  const current = { ...input, workbook: mapping.workbook, ownership: mapping.ownership, version: 4, sequence: 4,
+    context: { captured: false, witnesses: [] }, type: { keyFieldId: 'eid', fields: ['eid', 'fullName'] },
+    operation: WorkbookOperationSchema.parse({ ...input.operation, change: { kind: 'sync', expectedVersion: 4, workbook: incoming } }),
+  };
+  const before = structuredClone(current);
+  const refused = applyMasterChange({ ...current, preserveUnmappedPositions: true });
+  expect(refused.receipt).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: 4, changes: [] });
+  expect(refused.workbook).toEqual(mapped);
+  expect(refused.ownership).toEqual(positionalOwner);
+  expect(current).toEqual(before);
+
+  const historical = applyMasterChange(current);
+  expect(historical.receipt).toMatchObject({ state: 'applied', version: 5 });
+  expect(historical.workbook.sheets[0].rows[1].cells[1].value).toBe('Downloaded name');
+  expect(historical.ownership).toEqual({});
 });
 
 it('syncs operator-owned fields of a large keyed workbook with a bounded number of row scans', () => {

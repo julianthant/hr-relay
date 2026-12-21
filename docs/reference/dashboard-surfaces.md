@@ -651,12 +651,20 @@ Spreadsheets lists the served library and workflow outputs. The list supports se
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.
 If the setup save remains unconfirmed, Back keeps the workbook open, even when chosen again.
-With write access, Reload saved columns reads the library version and reports whether it confirms
-the earlier save. A failed reload leaves the save unconfirmed and the reload action available.
+With write access, Reload saved columns checks whether Relay can confirm the earlier save or
+safely reopen the saved version. If the read fails or the proof is incomplete, Relay keeps the
+draft held and leaves Reload available.
 When a save becomes unconfirmed or access becomes read-only, a keyboard-focused field picker
 that disappears hands focus to Reload saved columns if enabled, or to the worksheet cells.
 The handoff preserves scroll and leaves focus alone after the operator moves to another control
 or selects cells with the pointer.
+
+Selection follows the worksheet preview that Reload accepts. Keeping a selection does not
+confirm the save, and clearing it does not prevent later edits to the accepted version.
+Pointer selection stays in place through failed reads, same-revision refreshes and confirmed
+mapping saves when the selected cells retain their positions in the filtered preview. A reload
+clears selection and Copy when it moves, removes or replaces a selected cell, or when Relay
+cannot establish continuity with the new revision. The worksheet viewport stays mounted.
 
 The preview preserves source header text. An unmapped column with a competing field match is
 marked in the grid and in each field picker that offers the column. Ordinary unmapped columns show
@@ -739,9 +747,14 @@ cloning, download and SharePoint Sync. Action receipts and exact readback drive 
 A refused column save keeps the draft available for explicit discard. An unconfirmed column save
 keeps its pending intent and blocks Back. A reply from a superseded authority leaves the save
 unconfirmed. When editing is available again, **Reload saved columns** reads the same workbook
-without resending the save. Reload confirms the save only if the version is the expected next
-version and the content matches the pending intent exactly. Otherwise, a verified current version
-replaces the local draft and the earlier save remains unconfirmed.
+without resending the save or settling or canceling queued operations. Reload confirms the save
+only if the expected next version matches the pending content exactly. A newer version prevents
+the earlier save from applying at its original version, even if the new content cannot confirm it.
+At the original version, Relay releases the draft only after an explicit storage failure response
+from the same authority and a matching read snapshot that shows an empty operation queue. After a
+lost or unreadable reply, an empty queue at that version cannot rule out admission still in flight.
+When Reload can safely reopen the saved version, Back and later mapping edits are available again.
+Those edits use the reopened version, even when the earlier save remains unconfirmed.
 
 ## Intake workspace
 

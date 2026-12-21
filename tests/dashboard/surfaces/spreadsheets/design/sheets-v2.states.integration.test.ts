@@ -140,6 +140,116 @@ it('offers column setup only with installed access and keeps the selected previe
   assert.ok(host.querySelector('button[aria-label="Email column, not mapped"]'));
 });
 
+function workbookWithReservedColumns(rowCount: number): EditableWorkbook {
+  const headers = ['Employee ID', 'Notes', 'Project code', 'Alternate ID'];
+  const fieldIds = ['eid', 'roster.notes', 'roster.projectCode', null];
+  const sheet: EditableWorkbook['sheets'][number] = {
+    id: 'people', name: 'People', width: headers.length, hidden: [],
+    columnBindings: headers.map((sourceHeader, column) => ({
+      id: `col-${column}`, sourceColumn: column, sourceHeader, fieldId: fieldIds[column],
+      basis: fieldIds[column] === null ? 'unmapped' : 'manual',
+    })),
+    rows: [{ id: 'header', cells: headers.map(value => ({ value })) },
+      ...Array.from({ length: rowCount }, (_, index) => ({ id: `row-${index}`, cells: headers.map(() => ({ value: '' })) }))],
+  };
+  return { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [sheet] };
+}
+
+it.each([1, 40])('reserves existing mappings outside the workflow until explicitly cleared with %i preview rows', async rowCount => {
+  const workbook = workbookWithReservedColumns(rowCount);
+  const settling = Promise.withResolvers<{ state: 'confirmed' }>();
+  let stored = workbook;
+  let dirty = false;
+  wiring.draft = { document: stored, opened: { workbook } };
+  wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['eid'] }] };
+  wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored }));
+  wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => { stored = next; dirty = true; });
+  wiring.adapter.save = vi.fn(async () => { dirty = false; return { state: 'confirmed' }; }).mockImplementationOnce(async () => {
+    const result = await settling.promise;
+    dirty = false;
+    return result;
+  });
+  const pickField = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  const options = () => [...document.body.querySelectorAll('[data-slot="dropdown-menu-content"][data-open] [role="menuitemradio"]')];
+  const optionLabels = () => options().map(option => option.textContent?.trim());
+
+  await render(undefined, 'sample');
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  const panel = host.querySelector('aside[aria-label="Columns"]');
+  assert.ok(panel);
+  for (const access of ['sample', 'unavailable'] as const) {
+    await render(undefined, access);
+    assert.match(panel.textContent ?? '', /NotesNotes/u);
+    assert.match(panel.textContent ?? '', /roster\.projectCodeProject code/u);
+    assert.ok(panel.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
+  }
+  assert.equal(wiring.adapter.change.mock.calls.length, 0);
+
+  await render();
+  const employee = pickField('Employee ID column, Employee ID');
+  assert.ok(employee);
+  employee.focus();
+  await act(async () => employee.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  assert.deepEqual(optionLabels(), ['Employee ID', 'Alternate ID', 'None']);
+  await act(async () => options()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+
+  const notes = pickField('Notes column, Notes');
+  assert.ok(notes);
+  notes.focus();
+  await act(async () => notes.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  assert.deepEqual(optionLabels(), ['Notes', 'None']);
+  await click(options().find(option => option.textContent?.trim() === 'None'));
+  assert.deepEqual(stored.sheets[0].columnBindings?.map(binding => binding.fieldId), ['eid', null, 'roster.projectCode', null]);
+  await act(async () => { settling.resolve({ state: 'confirmed' }); });
+  wiring.draft = { document: stored, opened: { workbook: stored } };
+  await render();
+  const focused = document.activeElement;
+  assert.ok(focused === panel.querySelector('h3'), `clearing Notes should focus the Columns heading, active tag is ${focused?.tagName ?? 'none'}`);
+  assert.ok(pickField('Notes column, Notes') === null, 'the Notes picker should disappear after clearing its saved mapping');
+
+  await click(employee);
+  assert.deepEqual(optionLabels(), ['Employee ID', 'Notes', 'Alternate ID', 'None']);
+  await click(options().find(option => option.textContent?.trim() === 'Notes'));
+  assert.deepEqual(stored.sheets[0].columnBindings?.map(binding => binding.fieldId), [null, 'eid', 'roster.projectCode', null]);
+  assert.equal(wiring.adapter.save.mock.calls.length, 2);
+});
+
+it('preserves focus moved to worksheet search while saving a cleared reserved column', async () => {
+  const workbook = workbookWithReservedColumns(1);
+  const settling = Promise.withResolvers<{ state: 'confirmed' }>();
+  let stored = workbook;
+  let dirty = false;
+  wiring.draft = { document: workbook, opened: { workbook } };
+  wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['eid'] }] };
+  wiring.adapter.draft = vi.fn(() => ({ phase: dirty ? 'edited' : 'saved', dirty, document: stored }));
+  wiring.adapter.change = vi.fn((_id: string, next: EditableWorkbook) => { stored = next; dirty = true; });
+  wiring.adapter.save = vi.fn(() => settling.promise);
+
+  await render();
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  const notes = host.querySelector<HTMLButtonElement>('button[aria-label="Notes column, Notes"]');
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Search this sheet"]');
+  assert.ok(notes && search);
+  notes.focus();
+  await act(async () => notes.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  const none = [...document.body.querySelectorAll('[data-slot="dropdown-menu-content"][data-open] [role="menuitemradio"]')]
+    .find(option => option.textContent?.trim() === 'None');
+  await click(none);
+  assert.equal(wiring.adapter.save.mock.calls.length, 1);
+  assert.ok(notes.isConnected, 'the Notes picker should remain before the updated workbook is published');
+  await act(async () => { search.focus(); });
+  assert.ok(document.activeElement === search, `search should retain focus while the save is pending, active tag is ${document.activeElement?.tagName ?? 'none'}`);
+
+  await act(async () => {
+    dirty = false;
+    settling.resolve({ state: 'confirmed' });
+  });
+  wiring.draft = { document: stored, opened: { workbook: stored } };
+  await render();
+  assert.equal(notes.isConnected, false);
+  assert.ok(document.activeElement === search, `confirming the clear should preserve search focus, active tag is ${document.activeElement?.tagName ?? 'none'}`);
+});
+
 it('saves the prepared workbook and tags with one Add to library write and replays that import after a lost receipt', async () => {
   const { app } = await harness();
   const writes: { path: string; body: unknown }[] = [];

@@ -3,10 +3,16 @@ import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendi
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import { fieldsOf, sheetOf, useImportDraft } from './sheets-v2-model.js';
+import { fieldsOf, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
 import { prepareSpreadsheetColumns } from '../../../../rules/spreadsheets/column-mapping.js';
 import { importSpreadsheetInWorker } from '../spreadsheet-import-client.js';
+import { SPREADSHEET_FIELDS } from '../../../../models/fields/workbook-fields.js';
+
+export function additionalMappedFields(fields: readonly Field[], mappedKeys: readonly string[]): readonly Field[] {
+  const active = new Set(fields.map(field => field.key));
+  return mappedKeys.filter(key => !active.has(key)).map(key => ({ key, label: SPREADSHEET_FIELDS.find(field => field.id === key)?.label ?? key }));
+}
 
 function unusableRowsNote(count: number) {
   return count > 0 ? `${count} ${count === 1 ? 'row has' : 'rows have'} no usable employee ID and will be read as missing.` : undefined;

@@ -4,12 +4,13 @@ import { at, masterWorkbookFixture } from "./master-workbook.js";
 
 const { open } = masterWorkbookFixture();
 
-function generalFixture(outputHeader: string | number = 'roster.result') {
+function generalFixture(outputHeader: string | number | Date = 'roster.result') {
   const f = open();
+  const sourceHeader = outputHeader instanceof Date ? outputHeader.toISOString().slice(0, 10) : String(outputHeader);
   const saved = f.service.create({ name: 'General.xlsx', themes: [], hasFormulas: false,
     sheets: [{ id: 'people', name: 'People', width: 3, hidden: [], headerRow: 1,
       columnBindings: ['email', 'roster.result', 'roster.notes'].map((fieldId, index) => ({ id: `field-${index}`,
-        sourceColumn: index, sourceHeader: index === 1 ? String(outputHeader) : fieldId, fieldId, basis: 'manual' })),
+        sourceColumn: index, sourceHeader: index === 1 ? sourceHeader : fieldId, fieldId, basis: 'manual' })),
       rows: [{ id: 'header', cells: [{ value: 'email' },
         { value: outputHeader, ...(typeof outputHeader === 'number' ? { numFmt: '0000' } : {}) }, { value: 'roster.notes' }] },
         { id: 'alice', cells: [{ value: 'alice@example.test' }, { value: null }, { value: null }] },
@@ -133,6 +134,38 @@ it.each(['General', 'keyed'] as const)('keeps the original typed header and owne
   expect(returned.columnBindings).toEqual(initial.columnBindings);
   expect(returned.rows[0].cells[1]).toEqual(header);
   expect(returned.rows[1].cells[1].value).toBe('complete');
+});
+it('syncs an owned legacy date header only to its unique typed match after the sheet widens', () => {
+  const date = new Date('2026-01-01T00:00:00.000Z');
+  const f = generalFixture(date);
+  expect(f.repository.operation(f.id, f.captured('fill-date-output'))).toMatchObject({ state: 'applied', version: 2 });
+  const before = f.service.read(f.id), incoming = encodeSavedWorkbook(before).workbook;
+  const remote = incoming.sheets[0];
+  const dateCell = remote.rows[0].cells[1];
+  delete remote.columnBindings;
+  remote.width++;
+  remote.rows[0].cells.splice(1, 0, { value: '2026-01-01' });
+  remote.rows[1].cells.splice(1, 1, { value: 'remote-text' }, { value: 'remote-date' });
+  remote.rows[2].cells.splice(1, 0, { value: null });
+  const sync = (id: string, workbook: typeof incoming) => f.repository.operation(f.id, {
+    operationId: id, source: { kind: 'sync', syncId: id }, at,
+    change: { kind: 'sync', expectedVersion: before.version, workbook },
+  });
+  for (const [id, headers] of [
+    ['text-only', [{ value: '2026-01-01' }, { value: 'Other' }]],
+    ['duplicate-date', [dateCell, dateCell]],
+  ] as const) {
+    const ambiguous = structuredClone(incoming);
+    ambiguous.sheets[0].rows[0].cells.splice(1, 2, ...headers);
+    expect(sync(id, ambiguous)).toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: before.version, changes: [] });
+    expect(f.service.read(f.id)).toEqual(before);
+  }
+  expect(sync('unique-date', incoming)).toMatchObject({ state: 'applied', version: before.version + 1 });
+  const synced = f.service.read(f.id).workbook.sheets[0];
+  expect(synced.columnBindings?.[1]).toMatchObject({ sourceHeader: '2026-01-01', fieldId: null });
+  expect(synced.columnBindings?.[2]).toEqual({ ...before.workbook.sheets[0].columnBindings?.[1], sourceColumn: 2 });
+  expect(synced.rows[0].cells[2].value).toEqual(date);
+  expect(synced.rows[1].cells.map(cell => cell.value)).toEqual(['alice@example.test', 'remote-text', 'complete', null]);
 });
 it('refuses scoped Sync when two differently keyed old rows would merge into one incoming row', () => {
   const f = open();

@@ -298,6 +298,7 @@ function documents(deps: LibraryDeps, read: ReadWorkbook) {
       return deps.repository.create(input(SavedWorkbookSchema, { libraryId, version: 1, createdAt: now, savedAt: now, workbook: { ...workbook, libraryId } }));
     },
     read,
+    hasQueuedOperation: (libraryId: string) => deps.repository.hasQueuedOperation(libraryId),
     list: () => deps.repository.list(),
     listWithType: () => deps.repository.listWithType(),
     listWire: () => deps.repository.list().map(record => {
@@ -372,7 +373,6 @@ export function createWorkbookLibraryService(deps: LibraryDeps) {
   });
 }
 export type WorkbookLibraryService = ReturnType<typeof createWorkbookLibraryService>;
-
 type WorkbookCompatibilityRepository = Pick<WorkbookLibraryRepository, "catalog" | "read" | "lastUsed">;
 const compatibilitySources = new WeakMap<WorkbookCompatibilityRepository, Readonly<{
   catalog: readonly WorkbookLibraryEntry[];

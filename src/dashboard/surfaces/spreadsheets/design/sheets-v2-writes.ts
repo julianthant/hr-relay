@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from 'react';
+import { ZodError } from 'zod';
 import type { createSpreadsheetWiringAdapter, LibraryChangeResult } from '../../../state/spreadsheet-wiring-adapter.js';
 import { draftHasUnsavedWork } from '../../../state/spreadsheet-draft.js';
 import type { SpreadsheetSaveResult } from '../spreadsheet-editor-model.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
+import { WorkbookLocalImportRequestSchema, type WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
+import { encodeEditableWorkbook } from '../../../../models/dashboard/workbooks.js';
 import { initializeMissingColumnBindings } from '../../../../rules/spreadsheets/column-mapping.js';
 import { mappingHeadersOf, withSheetMapping } from './sheets-v2-dataset-model.js';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
@@ -17,10 +19,22 @@ const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapt
 
 export type ImportOutcome = { state: 'added'; name: string; rowsWithoutEid: number } | { state: 'pending' | 'failed'; reason: string };
 
+function localImportRefusal(importId: string, document: EditableWorkbook, tags: readonly string[]): string | undefined {
+  try {
+    WorkbookLocalImportRequestSchema.parse({ importId, workbook: encodeEditableWorkbook(document), tags });
+  } catch (error) {
+    if (!(error instanceof ZodError)) throw error;
+    return 'Review the spreadsheet name, column mappings and tags before trying again.';
+  }
+  return undefined;
+}
+
 export function importWorkbook(adapter: Adapter, importId: string, document: EditableWorkbook, tags: readonly string[]): Promise<ImportOutcome> {
   const writes = writesOf(adapter);
-  if (writes.held && writes.held.importId !== importId) {
-    if (writes.held.running) return Promise.resolve({ state: 'pending', reason: 'Another spreadsheet is still being added.' });
+  if (writes.held?.importId !== importId) {
+    if (writes.held?.running) return Promise.resolve({ state: 'pending', reason: 'Another spreadsheet is still being added.' });
+    const reason = localImportRefusal(importId, document, tags);
+    if (reason) return Promise.resolve({ state: 'failed', reason });
     dropImport(adapter);
   }
   const held = writes.held ??= { importId, document, tags };

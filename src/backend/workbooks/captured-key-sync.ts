@@ -90,8 +90,10 @@ function newBindingId(sheet: Sheet, column: number, reserved: ReadonlySet<string
 }
 
 type HeaderText = (cell: Row['cells'][number]) => Row['cells'][number]['value'];
+type HeaderValue = ReturnType<HeaderText>;
 
-function mappedColumns(current: Sheet, bindings: Binding[], header: Row, { text, verifyLayout }: { text: HeaderText; verifyLayout: boolean }) {
+function mappedColumns(current: Sheet, bindings: Binding[], header: Row, { text, verified }: { text: HeaderText; verified?: Map<number, Binding> }) {
+  const verifyLayout = verified !== undefined;
   const reserved = new Set(verifyLayout ? bindings.map(binding => binding.id) : []);
   const repeated = new Set<Row['cells'][number]['value']>();
   const seen = new Set<Row['cells'][number]['value']>();
@@ -102,24 +104,52 @@ function mappedColumns(current: Sheet, bindings: Binding[], header: Row, { text,
   }
   return header.cells.map((cell, index) => {
     const value = text(cell);
+    const proved = verified?.get(index);
+    if (proved !== undefined) return { ...proved, sourceColumn: index };
     const matches = bindings.filter(binding => binding.sourceHeader === value);
-    if (matches.length === 1 && (!verifyLayout || !repeated.has(value))) return { ...matches[0], sourceColumn: index };
+    if (matches.length === 1 && (!verifyLayout || (matches[0].fieldId === null && !repeated.has(value)))) {
+      return { ...matches[0], sourceColumn: index };
+    }
     return { id: newBindingId(current, index, reserved), sourceColumn: index, sourceHeader: typeof value === 'string' ? value : '',
       fieldId: null, basis: 'unmapped' as const };
   });
 }
 
-function mappedHeadersMatch(old: Sheet, bindings: Binding[], header: Row, mapped: Binding[]) {
+function sameHeaderValue(left: HeaderValue, right: HeaderValue) {
+  return left === right || (left !== null && right !== null && typeof left === 'object' && typeof right === 'object' && left.value === right.value);
+}
+
+function capturedHeaders(old: Sheet, bindings: Binding[], mapped: Binding[]) {
   const original = old.rows[(old.headerRow ?? 1) - 1];
-  return mapped.every(binding => {
-    const source = bindings.filter(candidate => candidate.sourceHeader === binding.sourceHeader);
-    const matches = header.cells.filter(cell => spreadsheetSourceHeader(cell.value) === binding.sourceHeader);
-    if (source.length !== 1 || matches.length > 1) return false;
-    if (matches.length === 0) return true;
-    const value = original.cells[bindings.indexOf(binding)].value;
-    return spreadsheetSourceHeader(value) === binding.sourceHeader ? same(value, matches[0].value)
-      : matches[0].value === binding.sourceHeader;
-  });
+  if (original === undefined) return undefined;
+  const values = new Map<Binding, HeaderValue>();
+  for (const binding of mapped) {
+    const cell = original.cells[bindings.indexOf(binding)];
+    if (!cell || bindings.filter(candidate => candidate.sourceHeader === binding.sourceHeader).length !== 1) return undefined;
+    const { value } = cell;
+    const legacyDate = value !== null && typeof value === 'object' && value.value.slice(0, 10) === binding.sourceHeader;
+    if (spreadsheetSourceHeader(value) !== binding.sourceHeader && !legacyDate) return undefined;
+    if (original.cells.filter(candidate => sameHeaderValue(candidate.value, value)).length !== 1) return undefined;
+    values.set(binding, value);
+  }
+  return values;
+}
+
+function verifiedColumns(header: Row, captured: Map<Binding, HeaderValue>) {
+  const verified = new Map<number, Binding>();
+  for (const [binding, value] of captured) {
+    const matchesValue = (cell: Row['cells'][number]) => sameHeaderValue(cell.value, value);
+    const first = header.cells.findIndex(matchesValue);
+    const displayMatches = header.cells.filter(cell => spreadsheetSourceHeader(cell.value) === binding.sourceHeader);
+    if (displayMatches.length > 1 || first !== header.cells.findLastIndex(matchesValue)) return undefined;
+    if (first < 0) {
+      const originalLabel = spreadsheetSourceHeader(value);
+      if (displayMatches.length || header.cells.some(cell => spreadsheetSourceHeader(cell.value) === originalLabel)) return undefined;
+      continue;
+    }
+    verified.set(first, binding);
+  }
+  return verified;
 }
 
 function bindMapped(old: Sheet, current: Sheet, bindings: Binding[], { owners, witnesses, verifyLayout, keyFieldId }: SyncProof) {
@@ -129,14 +159,20 @@ function bindMapped(old: Sheet, current: Sheet, bindings: Binding[], { owners, w
   const anchors = mapped.filter(binding => keyFieldId !== undefined ? binding.fieldId === keyFieldId
     : binding.fieldId !== null && (!ownedFields.has(binding.fieldId) || keyFields.has(binding.fieldId)));
   if (anchors.length === 0 || new Set(mapped.map(binding => binding.sourceHeader)).size !== mapped.length) return false;
+  const captured = verifyLayout ? capturedHeaders(old, bindings, mapped) : undefined;
+  if (verifyLayout && captured === undefined) return false;
   const text = (cell: Row['cells'][number]) => verifyLayout ? spreadsheetSourceHeader(cell.value) : cell.value;
-  const headers = current.rows.flatMap((row, index) => anchors.every(binding => row.cells.filter(cell => text(cell) === binding.sourceHeader).length === 1) ? [index] : []);
+  const headers = current.rows.flatMap((row, index) => anchors.every(binding => {
+    const value = captured?.get(binding);
+    return row.cells.filter(cell => value === undefined ? cell.value === binding.sourceHeader : sameHeaderValue(cell.value, value)).length === 1;
+  }) ? [index] : []);
   if (headers.length !== 1) return false;
   const header = current.rows[headers[0]];
-  if (verifyLayout && !mappedHeadersMatch(old, bindings, header, mapped)) return false;
+  const verified = captured === undefined ? undefined : verifiedColumns(header, captured);
+  if (verifyLayout && verified === undefined) return false;
   current.headerRow = headers[0] + 1;
   current.sourceHeaderRow = (verifyLayout ? header.sourceRow : undefined) ?? current.headerRow;
-  current.columnBindings = mappedColumns(current, bindings, header, { text, verifyLayout });
+  current.columnBindings = mappedColumns(current, bindings, header, { text, verified });
   return true;
 }
 

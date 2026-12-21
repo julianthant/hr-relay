@@ -392,10 +392,11 @@ it('keeps focus on the library background when the catalog renders again', async
   }
 });
 
-it.each([true, false])('reconciles a lost setup reply after a failed readback and repeated Back (committed: %s)', async committed => {
+it.each([true, false])('reconciles setup after a failed readback and repeated Back (committed: %s)', async committed => {
   wiring.actual = true;
   const { client } = sheetsStoryServer({ seed: 'few' });
-  const served = { ...client };
+  const proof = vi.fn<DashboardClient['workbookSaveState']>().mockResolvedValue({ libraryId: 'plain', version: 1, createdAt: (await client.workbookOpen('plain')).createdAt, hasQueuedOperation: false });
+  const served = { ...client, workbookSaveState: proof };
   const open = vi.spyOn(served, 'workbookOpen').mockImplementation(async id => {
     const original = await client.workbookOpen(id);
     return { ...original, workbook: { ...original.workbook, sheets: original.workbook.sheets.map(sheet => ({ ...sheet, columnBindings: undefined })) } };
@@ -406,7 +407,7 @@ it.each([true, false])('reconciles a lost setup reply after a failed readback an
       open.mockImplementation(id => client.workbookOpen(id));
     }
     open.mockRejectedValueOnce(new Error('Readback unavailable'));
-    throw new Error('Save reply lost');
+    throw committed ? new Error('Save reply lost') : new DashboardClientError({ kind: 'http', status: 500, code: 'WORKBOOK_STORAGE_FAILED', message: 'Save finished before admission.' });
   });
   await render(served);
   const row = () => host.querySelector('li[aria-label="Onboarding list.xlsx"]');
@@ -417,14 +418,14 @@ it.each([true, false])('reconciles a lost setup reply after a failed readback an
   const reload = () => button('Reload saved columns');
   await vi.waitFor(() => assert.ok(reload()));
   assert.equal(button('Set up column mapping'), undefined);
-  await click(button('Back'));
-  await click(button('Back'));
+  await click(button('Back')); await click(button('Back'));
   assert.ok(reload());
   assert.doesNotMatch(document.body.textContent ?? '', /Back again to discard/u);
   assert.equal(open.mock.calls.length, 2);
   await click(reload());
   assert.match(document.body.textContent ?? '', committed ? /Column save confirmed/u : /The earlier save remains unconfirmed/u);
   assert.equal(save.mock.calls.length, 1);
+  assert.deepEqual(proof.mock.calls, committed ? [] : [['plain']]);
   await click(button('Back'));
   await click(row());
   await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
@@ -432,7 +433,6 @@ it.each([true, false])('reconciles a lost setup reply after a failed readback an
   assert.equal(Boolean(button('Set up column mapping')), !committed);
   assert.equal(open.mock.calls.length, 4);
 });
-
 it('keeps a small grid selection and background focus after a pending mapping save confirms', async () => {
   wiring.actual = true;
   const { client } = sheetsStoryServer({ seed: 'few' });

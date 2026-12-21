@@ -117,7 +117,9 @@ describe('typed spreadsheet field contract', () => {
     assert.throws(() => setSpreadsheetHeaderRow(sheet, 99), /SPREADSHEET_HEADER_ROW_INVALID/);
   });
   it('checks all data rows and rejects duplicate mappings only among kept columns', () => {
-    const pending = prepareSpreadsheetColumns(book([['UCPath ID', 'Employee ID'], ...Array.from({ length: 30 }, () => ['10000001', '10000002']), ['99999999', '10000003']]));
+    const prepared = prepareSpreadsheetColumns(book([['UCPath ID', 'Employee ID'], ...Array.from({ length: 30 }, () => ['10000001', '10000002']), ['99999999', '10000003']]));
+    const [sheet] = prepared.sheets;
+    const pending = { ...prepared, sheets: [setSpreadsheetColumnField(setSpreadsheetColumnField(sheet, 0, 'eid'), 1, 'eid')] };
     assert.match(spreadsheetColumnErrors(pending).join(), /mapped more than once/);
     assert.match(spreadsheetColumnValueIssues(pending).join(), /row 32/);
     assert.throws(() => selectSpreadsheetColumns(pending), /SPREADSHEET_COLUMNS_INVALID/);

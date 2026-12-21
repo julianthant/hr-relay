@@ -58,7 +58,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
       back();
     }} onMenu={readOnly ? undefined : action => menu(open.id, action)} focusRef={focus.detail} mappingReadOnly={columnSave.readOnly}>
       {columnSave.notice}
-      {draft ? <SheetDetailGrid sheet={open} document={draft.document} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
+      {draft ? <SheetDetailGrid sheet={open} draft={draft} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
         : openFailure?.id === open.id ? <div ref={element => focus.failure(element)} onKeyDown={event => {
           if (event.key === 'Enter' && event.repeat) event.preventDefault();
         }}>

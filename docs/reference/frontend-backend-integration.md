@@ -339,6 +339,23 @@ new run. Rerun creates a new attempt with explicit lineage, never overwrites the
 The workbook catalogue serves rename, pin, tags, source and type changes, Sync, and removal.
 Catalogue actions check both the catalogue and content revisions. The immutable action record
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
+
+Mapping Save checks the expected content version. For an unconfirmed Save, Reload saved columns
+reads the workbook and checks its library ID and creation timestamp. The expected next version
+with an exact pending-content match confirms the save. A version above the original expected
+version prevents the earlier save from applying there and lets later edits use the reopened
+version. Relay accepts the read only while the draft, write access, and read authority still apply.
+
+At the original version, Reload requires the Save's HTTP 500 `WORKBOOK_STORAGE_FAILED` response
+under the current read authority. It then uses `GET /api/v1/workbooks/:libraryId?saveState=1`,
+an uncached read that returns strictly validated `libraryId`, `createdAt`, `version`, and
+`hasQueuedOperation` from one snapshot. The identity and version must match the workbook read,
+and `hasQueuedOperation` must be `false`. This releases the draft for Back and later mapping edits
+while leaving the earlier save unconfirmed. A lost or unreadable reply supplies no completion
+proof, so the same version and an empty queue cannot release the draft. Reload only reads. The
+preview separately checks cell continuity before retaining selection and Copy when it adopts a
+saved version. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets).
+
 Runs read the current spreadsheet and bind its library ID, worksheet ID and content revision at
 planning. Start confirmation and live row choices check that revision. Old run reference envelopes
 keep their original bytes for historical evidence.

@@ -41,6 +41,22 @@ it('identifies competing suggestions and invalid header layouts separately from 
   expect(spreadsheetHeaderDiagnostics(blank)).toEqual({ kind: 'invalid-header', reason: 'blank-header' });
 });
 
+it('leaves identical Employee ID headers unmapped in either import and retains typed headers', () => {
+  const source = workbook(), [sheet] = source.sheets;
+  const date = new Date('2026-10-05T00:00:00.000Z');
+  const header = { id: 'header', sourceRow: 7, cells: ['Employee ID', 'Employee ID', 12, date].map(value => ({ value })) };
+  const duplicate = { ...source, sheets: [{ ...sheet, rows: [header, sheet.rows[2]] }] };
+  for (const prepared of [prepareSpreadsheetColumns(duplicate), prepareLinkedWorkbookColumns(duplicate)]) {
+    const [result] = prepared.sheets;
+    expect(result.rows[0]).toBe(header);
+    expect(result.columnBindings?.map(({ sourceHeader }) => sourceHeader)).toEqual(['Employee ID', 'Employee ID', '12', date.toISOString()]);
+    expect(result.columnBindings?.map(({ fieldId, basis }) => [fieldId, basis])).toEqual(Array.from({ length: 4 }, () => [null, 'unmapped']));
+    expect(spreadsheetHeaderDiagnostics(result)).toMatchObject({
+      kind: 'ready', ambiguities: [{ column: 0, fieldIds: ['eid'] }, { column: 1, fieldIds: ['eid'] }],
+    });
+  }
+});
+
 it('proves the exact physical header row and raw typed values before allowing positional reuse', () => {
   const header = { sourceRow: 7, cells: [{ value: ' Employee ID ' }, { value: ' Employee ID ' }, { value: 12 }] };
   const intro = { sourceRow: 3, cells: [{ value: 'Intro' }, { value: null }, { value: null }] };

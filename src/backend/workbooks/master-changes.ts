@@ -206,6 +206,7 @@ function copyField(source: { sheet: Sheet; row: Row; verifyLayout: boolean }, ta
 function syncByType(workbook: EditableWorkbookWire, incomingWorkbook: EditableWorkbookWire, type: KeyedType,
   state: { ownership: WorkbookOwnership; witnesses: WorkbookReplayContext['witnesses']; verifyLayout: boolean }) {
   const { ownership } = state;
+  const unrelocated = state.verifyLayout ? new Set(Object.keys(ownership)) : undefined;
   const next = structuredClone(incomingWorkbook), nextOwnership: WorkbookOwnership = {};
   const legacyTargets = new Map<string, Match>();
   for (const incoming of next.sheets) {
@@ -218,7 +219,8 @@ function syncByType(workbook: EditableWorkbookWire, incomingWorkbook: EditableWo
     if (keyCol.length !== 1) return undefined;
     const key = workbookKey(row.cells[keyCol[0]].value);
     const copied = type.fields.every(field => {
-      const owner = ownership[address(sheet.id, row.id, field)];
+      const sourceAddress = address(sheet.id, row.id, field);
+      const owner = ownership[sourceAddress];
       if (!owner) return true;
       if (key === undefined || currentMatches(key).length !== 1) return false;
       const matches = incomingMatches(key);
@@ -227,10 +229,12 @@ function syncByType(workbook: EditableWorkbookWire, incomingWorkbook: EditableWo
       legacyTargets.set(JSON.stringify([sheet.id, row.id]), target);
       if (!copyField({ sheet, row, verifyLayout: state.verifyLayout }, target, field, owner)) return false;
       nextOwnership[address(target.sheetId, target.rowId, field)] = owner;
+      unrelocated?.delete(sourceAddress);
       return true;
     });
     if (!copied) return undefined;
   }
+  if (unrelocated?.size) return undefined;
   const witnesses = state.witnesses.flatMap(witness => {
     const target = legacyTargets.get(JSON.stringify([witness.sheetId, witness.rowId]));
     if (target === undefined) return [];

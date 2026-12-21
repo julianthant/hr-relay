@@ -1,7 +1,8 @@
-import { useState, type FocusEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
 import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import { useSheetAccess } from './sheets-v2-access-model.js';
+import type { Mapping } from './sheets-v2-dataset-model.js';
 
 const ROW = 'li[data-sheet]';
 const SEARCH = 'input[aria-label="Search spreadsheets"]';
@@ -147,4 +148,33 @@ export function useSheetView() {
     return !catalogLoading && !catalogRefreshing && !catalogError;
   });
   return { openId, setOpenId, wiring, focus, access };
+}
+
+type ClearedPicker = { key: string; trigger: HTMLButtonElement; popup: HTMLElement | null; heading: HTMLElement };
+
+export function useClearedMappingFocus(mapping: Mapping) {
+  const pending = useRef<ClearedPicker | null>(null);
+  useLayoutEffect(() => {
+    const trackFocus = ({ target }: globalThis.FocusEvent) => {
+      const picker = pending.current;
+      if (picker && target instanceof Node && target !== picker.trigger && !picker.popup?.contains(target)) pending.current = null;
+    };
+    document.addEventListener('focusin', trackFocus, true);
+    return () => document.removeEventListener('focusin', trackFocus, true);
+  }, []);
+  useLayoutEffect(() => {
+    const picker = pending.current;
+    if (!picker || picker.trigger.isConnected) return;
+    pending.current = null;
+    if (Object.hasOwn(mapping, picker.key) || !picker.heading.isConnected) return;
+    const active = document.activeElement;
+    if (active === document.body || picker.popup?.contains(active)) picker.heading.focus({ preventScroll: true });
+  });
+  return (key: string, trigger: HTMLButtonElement | null, popup: HTMLElement | null) => {
+    const heading = trigger?.closest('aside')?.querySelector('h3');
+    const active = document.activeElement;
+    if (trigger && heading && (active === document.body || active === trigger || popup?.contains(active))) {
+      pending.current = { key, trigger, popup, heading };
+    }
+  };
 }

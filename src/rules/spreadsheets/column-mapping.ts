@@ -101,7 +101,7 @@ export function prepareLinkedWorkbookColumns(document: EditableWorkbook): Editab
   return { ...document, sheets: document.sheets.map(sheet => {
     if (sheet.columnBindings !== undefined) return sheet;
     const row = sheet.headerRow ?? suggestedHeaderRow(sheet);
-    return prepareHeader(sheet, row, true);
+    return setSpreadsheetHeaderRow(sheet, row);
   }) };
 }
 
@@ -109,9 +109,6 @@ export function spreadsheetHeaderRow(sheet: EditableSheet): number {
   const row = sheet.headerRow ?? 1;
   if (!Number.isSafeInteger(row) || row < 1 || row > sheet.rows.length) throw new Error('SPREADSHEET_HEADER_ROW_INVALID');
   return row;
-}
-export function setSpreadsheetHeaderRow(sheet: EditableSheet, row: number) {
-  return prepareHeader(sheet, row, false);
 }
 
 type ColumnSuggestion = { fieldId: string | null; basis: 'header' | 'values' | 'unmapped' };
@@ -143,10 +140,10 @@ function competingColumns(candidates: readonly (readonly string[])[], suggestion
     ? [{ column, fieldIds: fields }] : []);
 }
 
-function prepareHeader(sheet: EditableSheet, row: number, suppressCompeting: boolean) {
+export function setSpreadsheetHeaderRow(sheet: EditableSheet, row: number) {
   const diagnostics = spreadsheetHeaderDiagnostics(sheet, row);
   if (diagnostics.kind === 'invalid-header' && diagnostics.reason !== 'blank-header') throw new Error('SPREADSHEET_HEADER_ROW_INVALID');
-  const competing = new Set(diagnostics.kind === 'ready' && suppressCompeting ? diagnostics.ambiguities.map(issue => issue.column) : []);
+  const competing = new Set(diagnostics.kind === 'ready' ? diagnostics.ambiguities.map(issue => issue.column) : []);
   return { ...sheet, headerRow: row, sourceHeaderRow: sourceHeaderRow(sheet, row) ?? row,
     columnBindings: columnBindingsAt(sheet, row).map((binding, column) => diagnostics.kind === 'ready' && !competing.has(column)
       ? { ...binding, ...diagnostics.suggestions[column] } : binding),
