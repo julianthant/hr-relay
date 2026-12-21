@@ -120,6 +120,7 @@ async function assertCertifiedRerun({ f, database, admission, machine, credentia
   const { repeatEvidenceDigest } = await import("../../../../src/models/run/rerun.js");
   const { profileInitials } = await import("../../../../src/models/profiles/profile-identity.js");
   const identity = readAdmittedProfileIdentity(machine, admission), request = { runId: f.run.envelope.runId, expectedVersion: f.run.version };
+  assert.ok(identity);
   const descriptors = { resolve: () => descriptor }, reader = { read: () => ({ state: "present" as const, disposition: "live" as const, run: f.run }) };
   const values = readRerunValues({ database, reader, descriptors }, request);
   assert.equal(values.state, "available"); if (values.state !== "available") throw new Error("converted-rerun-values-refused");

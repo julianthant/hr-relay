@@ -1,3 +1,7 @@
+import { readyPublicSignUp } from "../../../support/helpers/backend/public-profile-shell.js";
+import { BOUND_FIXTURE_SIGN_IN, finishProfileOnboarding } from "../../../support/helpers/fixture-onboarding.js";
+import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
+import { fixturePerson } from "../../../support/helpers/backend/historical-profile.js";
 import { DatabaseSync } from "node:sqlite";
 import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
@@ -22,7 +26,7 @@ import { fileStatus } from "../../../../src/backend/storage/file-identity.js";
 import { privatePathRejects } from "../../../../src/backend/storage/private-path.js";
 import { ProfileVerifierDocumentSchema } from "../../../../src/models/profiles/profile.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
-import { finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { syntheticOnboardingDuo } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 import { sharedProfileCookieTabs } from "../../../support/helpers/dashboard/shared-profile-cookie-tabs.js";
 import * as notificationHealthOwner from "../../../../src/backend/app/composition/dashboard/notification-health.js";
@@ -34,7 +38,7 @@ vi.mock("../../../../src/backend/app/composition/dashboard/notification-health.j
   return { ...actual, readNotificationHealth: vi.fn(actual.readNotificationHealth) };
 });
 
-async function fixture() {
+async function installation() {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "account-deletion-")));
   let lifetime = await RuntimeLifetimeLock.acquire(0), machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
   mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
@@ -42,8 +46,8 @@ async function fixture() {
   const runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts: { primaryDisplay: null }, onboardingDuo: syntheticOnboardingDuo() });
   async function signUp(address: string) {
     email = address;
-    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
-      password: "disposable-fixture-password", createdAt: systemClock.now().toISOString() })));
+    const active = await fixturePerson(machine, runtime.storage.session, { firstName: "Fixture", lastName: "Operator", email,
+      password: "disposable-fixture-password", createdAt: systemClock.now().toISOString() });
     if (active.state !== "active") throw new Error("actual signup required"); return active;
   }
   async function logOut(active: Awaited<ReturnType<typeof signUp>>) {
@@ -61,11 +65,7 @@ async function fixture() {
     const manifest = backup.manifests.at(-1); assert.ok(manifest);
     return join(directory, manifest.backupFileName);
   }
-  const other = await signUp("other@ucsd.edu"), otherRetained = await retainBackup(other); await logOut(other);
-  const active = await signUp("fixture@ucsd.edu");
-  const root = join(machine.stateRoot, "profiles", active.profileId), otherRoot = join(machine.stateRoot, "profiles", other.profileId);
-  const retained = await retainBackup(active), operationId = await logOut(active);
-  return { workspace, runtime, active, other, root, otherRoot, operationId, retained, otherRetained,
+  return { workspace, runtime, signUp, retainBackup, logOut,
     get machine() { return machine; }, get lifetime() { return lifetime; },
     async restart() {
       await runtime.logout.close(); machine.release(); await lifetime.close();
@@ -73,6 +73,129 @@ async function fixture() {
     },
     async close() { await runtime.logout.close(); machine.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); } };
 }
+
+async function fixture() {
+  const setup = await installation();
+  const { signUp, retainBackup, logOut, machine } = setup;
+  const other = await signUp("other@ucsd.edu"), otherRetained = await retainBackup(other); await logOut(other);
+  const active = await signUp("fixture@ucsd.edu");
+  const root = join(machine.stateRoot, "profiles", active.profileId), otherRoot = join(machine.stateRoot, "profiles", other.profileId);
+  const retained = await retainBackup(active), operationId = await logOut(active);
+  return Object.assign(setup, { active, other, root, otherRoot, operationId, retained, otherRetained });
+}
+
+function syntheticProcessCensus() {
+  const query = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(command => ({ pid: 0, output: [], stderr: "", status: 0, signal: null,
+    stdout: command === "/bin/ps" ? " 1 synthetic-proof\n" : "p1\nfcwd\ntDIR\nn/synthetic-other-root\n" }));
+  onTestFinished(() => { query.mockRestore(); });
+}
+
+it("requires current confirmation to erase a login-free profile through the dashboard and set up again", async () => {
+  const f = await installation();
+  onTestFinished(() => f.close());
+  syntheticProcessCensus();
+  await f.runtime.logout.close();
+  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
+  const app = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation,
+    repoRoot: f.workspace, backendPortOverride: 0, frontendPortOverride: 0, onboardingDuo: syntheticOnboardingDuo(),
+    env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  onTestFinished(() => app.stop());
+  const base = `http://127.0.0.1:${app.port}`;
+  const first = await readyPublicSignUp(base, "confirmed", null), response = await first.finish();
+  const active = PublicProfileStateSchema.parse(await response.json());
+  assert.ok(active.state === "active");
+  const credential = response.headers.get("x-relay-session");
+  assert.ok(credential);
+  const confirmation = { confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch };
+  const path = "/api/v1/profile/delete-account";
+  assert.equal((await first.post(path, confirmation)).status, 409);
+  assert.equal((await first.post(path, { ...confirmation, expectedEpoch: active.epoch + 1 }, credential)).status, 409);
+  assert.equal((await first.post(path, { ...confirmation, confirmed: false }, credential)).status, 400);
+  const erased = await first.post(path, confirmation, credential);
+  assert.equal(erased.status, 200);
+  assert.deepEqual(await erased.json(), { state: "signed-out", signUpRequired: true });
+  const second = await readyPublicSignUp(base, "confirmed", null);
+  const next = PublicProfileStateSchema.parse(await (await second.finish()).json());
+  assert.ok(next.state === "active");
+  assert.notEqual(next.profileId, active.profileId);
+});
+
+async function loginFreeInstallation() {
+  const f = await installation();
+  onTestFinished(() => f.close());
+  syntheticProcessCensus();
+  const session = f.runtime.storage.session;
+  const setup = () => finishProfileOnboarding(session, session.signUp({ firstName: "Fixture", lastName: "Operator",
+    createdAt: systemClock.now().toISOString(), ucpathUsername: BOUND_FIXTURE_SIGN_IN.email, ucpathPassword: BOUND_FIXTURE_SIGN_IN.password }));
+  const active = await setup();
+  assert.equal(active.state, "active");
+  const backup = await f.retainBackup(active);
+  const operation = await f.logOut(active);
+  const journal = join(f.workspace, ".tracker", "control", "account-deletion.json");
+  const root = join(f.machine.stateRoot, "profiles", active.profileId);
+  const key = `Relay:${f.machine.locator.installationId}:${active.profileId}`;
+  const hasKey = () => FakeKeyringEntry.snapshot().some(([account]) => account === key);
+  assert.equal(hasKey(), true);
+  return { f, session, setup, active, operation, backup, journal, root, hasKey };
+}
+
+it("erases a login-free profile and permits fresh setup", async () => {
+  const { f, session, setup, active, operation, backup, journal, root, hasKey } = await loginFreeInstallation();
+  assert.throws(() => session.deleteLoggedOutAccount("foreign"), { code: "PROFILE_SESSION_STALE" });
+  assert.equal(existsSync(journal), false);
+  assert.equal(existsSync(backup), true);
+  session.deleteLoggedOutAccount(operation);
+  assert.equal(hasKey(), false);
+  assert.equal(existsSync(root), false);
+  assert.equal(existsSync(journal), false);
+  assert.equal(existsSync(backup), false);
+  assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
+  const next = await setup();
+  assert.equal(next.state, "active");
+  assert.notEqual(next.profileId, active.profileId);
+});
+
+it("resumes login-free erasure after interruption with a verified backup", async () => {
+  const { f, session, operation, backup, journal, root, hasKey } = await loginFreeInstallation();
+  const unlink = nativeFs.unlinkSync;
+  const stop = vi.spyOn(nativeFs, "unlinkSync").mockImplementation(path => {
+    if (String(path) === backup) throw new Error("synthetic erasure interruption");
+    unlink(path);
+  });
+  syncBuiltinESMExports();
+  try { assert.throws(() => session.deleteLoggedOutAccount(operation), { code: "PROFILE_ACCOUNT_DELETION_REFUSED" }); }
+  finally {
+    stop.mockRestore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(hasKey(), false);
+  assert.equal(existsSync(backup), true);
+  const plan = AccountDeletionSchema.parse(JSON.parse(readFileSync(journal, "utf8")));
+  assert.equal(plan.pending, true);
+  assert.deepEqual(plan.priorVerifiers.profiles, []);
+  assert.deepEqual(plan.verifiers, plan.priorVerifiers);
+  await f.restart();
+  assert.equal(existsSync(journal), false);
+  assert.equal(existsSync(root), false);
+  assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
+});
+
+it("refuses erasure before effects when a paired verifier is missing", async () => {
+  const f = await installation();
+  onTestFinished(() => f.close());
+  const active = await f.signUp(BOUND_FIXTURE_SIGN_IN.email);
+  const backup = await f.retainBackup(active), operation = await f.logOut(active);
+  const path = join(f.machine.stateRoot, "machine", "profile-verifiers.json");
+  const document = ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  assert.deepEqual(document.profiles.map(row => row.profileId), [active.profileId]);
+  writeFileSync(path, JSON.stringify({ ...document, profiles: [] }));
+  const before = fixedLayoutEntries(f.machine.stateRoot);
+  assert.throws(() => f.runtime.storage.session.deleteLoggedOutAccount(operation),
+    error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-verifier-missing");
+  assert.deepEqual(fixedLayoutEntries(f.machine.stateRoot), before);
+  assert.equal(existsSync(backup), true);
+  assert.equal(existsSync(join(f.workspace, ".tracker", "control", "account-deletion.json")), false);
+});
 
 it("deletes only the confirmed logged-out account, including native key and local backups", async () => {
   const f = await fixture();
@@ -234,15 +357,30 @@ it("refuses deletion before effects when a shared installation upgrade backup re
   } finally { await f.close(); }
 });
 
+function insertUnresolvedWrite(root: string) {
+  const database = new DatabaseSync(join(root, "state.db"));
+  try {
+    const intent = WRITE_INTENT_ATTEMPTING;
+    database.prepare("INSERT INTO write_intents (id,system,idempotency_key,idempotency_key_digest,status,generation,run_id,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status, intent.generation,
+        intent.runId, JSON.stringify(intent), intent.createdAt, intent.updatedAt);
+  } finally { database.close(); }
+}
+
+it("preserves the login-free profile and backup while a write is unresolved", async () => {
+  const { session, operation, root, backup, journal, hasKey } = await loginFreeInstallation();
+  insertUnresolvedWrite(root);
+  assert.throws(() => session.deleteLoggedOutAccount(operation),
+    error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-unresolved-write");
+  assert.equal(hasKey(), true);
+  assert.equal(existsSync(backup), true);
+  assert.equal(existsSync(journal), false);
+});
+
 it("keeps UNKNOWN write evidence and credentials instead of deleting an unresolved account", async () => {
   const f = await fixture();
   try {
-    const database = new DatabaseSync(join(f.root, "state.db"));
-    try {
-      const intent = WRITE_INTENT_ATTEMPTING;
-      database.prepare("INSERT INTO write_intents (id,system,idempotency_key,idempotency_key_digest,status,generation,run_id,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-        .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status, intent.generation, intent.runId, JSON.stringify(intent), intent.createdAt, intent.updatedAt);
-    } finally { database.close(); }
+    insertUnresolvedWrite(f.root);
     const head = join(f.machine.stateRoot, "machine", "credential-keys", `${f.active.profileId}.json`), before = readFileSync(head);
     assert.throws(() => f.runtime.storage.session.deleteLoggedOutAccount(f.operationId), error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-unresolved-write");
     assert.deepEqual(readFileSync(head), before); assert.equal(existsSync(f.retained), true);

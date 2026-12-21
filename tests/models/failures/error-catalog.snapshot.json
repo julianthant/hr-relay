@@ -309,6 +309,7 @@
   {"code":"PREFLIGHT_TIMEOUT","text":"A readiness check took too long. Check again.","parameterKeys":[]},
   {"code":"PRIVATE_FILE_LOCK_UNAVAILABLE","text":"Local storage is busy. Wait for the other operation, then try again.","parameterKeys":[]},
   {"code":"PROFILE_ACCOUNT_DELETION_REFUSED","text":"Account deletion did not finish. Restart Relay to settle it.","parameterKeys":[]},
+  {"code":"PROFILE_ALREADY_SET_UP","text":"Relay is already set up.","parameterKeys":[]},
   {"code":"PROFILE_AUTHORITY_CHANGED","text":"The profile changed. Reload it before continuing.","parameterKeys":[]},
   {"code":"PROFILE_AUTHORITY_UNAVAILABLE","text":"The profile is unavailable.","parameterKeys":[]},
   {"code":"PROFILE_BROWSER_CLEANUP_UNPROVED","text":"Browser profile cleanup could not be confirmed.","parameterKeys":[]},

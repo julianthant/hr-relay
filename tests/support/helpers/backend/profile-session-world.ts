@@ -1,3 +1,4 @@
+import { fixturePerson } from "./historical-profile.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -25,7 +26,7 @@ import { runtimeLifetimeLock } from "./runtime-lifetime.js";
 type Session = ReturnType<typeof createSyntheticProfileSession>;
 type SessionInput = Omit<Parameters<typeof createSyntheticProfileSession>[0], "admission" | "machineRoot">;
 
-export function signUpWithLegacyOperation(machineRoot: string, session: Pick<Session, "signUp">, fields: Parameters<Session["signUp"]>[0]) {
+export function signUpWithLegacyOperation(machineRoot: string, session: Pick<Session, "signUp">, fields: Parameters<Session["signUp"]>[0] & { email: string; password: string }) {
   const draft = session.signUp(withFixtureUcpath(fields));
   if (draft.state !== "onboarding") throw new Error("legacy sign-up fixture requires a draft");
   const path = join(machineRoot, "machine", "operations", `${draft.operationId}.json`);
@@ -45,7 +46,7 @@ export function signUpWithLegacyOperation(machineRoot: string, session: Pick<Ses
 }
 
 export async function selectUnupgradedProfile(world: Awaited<ReturnType<typeof createProfileSessionWorld>>,
-  fields: Parameters<Session["signUp"]>[0]): Promise<string> {
+  fields: Parameters<typeof signUpWithLegacyOperation>[2]): Promise<string> {
   const session = world.open();
   const draft = signUpWithLegacyOperation(world.machineRoot, session, fields);
   const rename = fs.renameSync;
@@ -67,8 +68,8 @@ export async function selectUnupgradedProfile(world: Awaited<ReturnType<typeof c
   return row.profileId;
 }
 
-async function signUp(session: Session, fields: { firstName: string; lastName: string; email: string; password: string; createdAt: string }) {
-  const active = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath(fields)));
+async function signUp(machine: RuntimeAdmission, session: Session, fields: { firstName: string; lastName: string; email: string; password: string; createdAt: string }) {
+  const active = await fixturePerson(machine, session, fields);
   if (active.state !== "active") throw new Error(`profile-session-world sign-up ${active.state}`);
   return active;
 }
@@ -160,10 +161,10 @@ function profileCredentials(machine: ReturnType<typeof acquireEntrypointAdmissio
   return { credentialsFor, savedLogin, saveInSettings, credentialBytes, verifierBytes };
 }
 
-export async function createProfileSessionWorld() {
+export async function createProfileSessionWorld(mode: "shared" | "exclusive" = "shared") {
   const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), "hr-profiles-")));
   const lifetime = await runtimeLifetimeLock();
-  const machine = acquireEntrypointAdmission(root, "shared", lifetime);
+  const machine = acquireEntrypointAdmission(root, mode, lifetime);
   mkdirSync(join(root, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
   const machineRoot = machine.stateRoot;
   const { credentialsFor, savedLogin, saveInSettings, credentialBytes, verifierBytes } = profileCredentials(machine);
@@ -173,5 +174,17 @@ export async function createProfileSessionWorld() {
     finally { sessions.clear(); machine.release(); rmSync(root, { recursive: true, force: true }); }
   }
 
-  return { machine, machineRoot, open, logOut, signUp, savedLogin, saveInSettings, credentialBytes, verifierBytes, close };
+  function firstDuoDraft(session: ReturnType<typeof open>, fields: { createdAt: string; email: string; password: string }) {
+    const active = session.openInstallationPerson({ at: fields.createdAt, createWorkspace: true });
+    assert.ok(active.state === "active");
+    const { token, profileId } = active;
+    assert.throws(() => session.beginDuoReenrol(token), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    saveInSettings(profileId, { ucpathUserId: { set: fields.email } });
+    assert.throws(() => session.beginDuoReenrol(token), { code: "PROFILE_AUTHORITY_UNAVAILABLE" });
+    saveInSettings(profileId, { ucpathPassword: { set: fields.password } });
+    const { operationId } = session.beginDuoReenrol(token);
+    return { session, profileId, token, operationId };
+  }
+
+  return { machine, machineRoot, open, firstDuoDraft, logOut, signUp: signUp.bind(null, machine), savedLogin, saveInSettings, credentialBytes, verifierBytes, close };
 }

@@ -39,7 +39,7 @@ export async function closeOrphanWorker(worker: Parameters<RuntimeLifetimeLock["
   await requireOwnedBrowserExit(browserPid);
 }
 
-export async function privateDraftFixture(onboardingDuo?: ProfileOnboardingDuoProvider, legacy = false, clock = systemClock) {
+export async function privateDraftFixture(onboardingDuo?: ProfileOnboardingDuoProvider, legacy: boolean | "no-login" = false, clock = systemClock) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "draft-duo-recovery-")));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(root, name));
   const lifetime = await runtimeLifetimeLock();
@@ -49,8 +49,9 @@ export async function privateDraftFixture(onboardingDuo?: ProfileOnboardingDuoPr
     ...(onboardingDuo === undefined ? {} : { onboardingDuo }) });
   const fields = { firstName: "Recovery", lastName: "Fixture", email: "draft-recovery@ucsd.edu",
     password: "disposable-draft-recovery", createdAt: clock.now().toISOString() };
-  const signup = { ...fields, ucpathUsername: "draft-recovery-sso@ucsd.edu", ucpathPassword: "disposable-draft-ucpath" };
-  const draft = legacy ? signUpWithLegacyOperation(machine.stateRoot, profile.storage.session, fields) : profile.storage.session.signUp(signup);
+  const identity = legacy === "no-login" ? { firstName: fields.firstName, lastName: fields.lastName, createdAt: fields.createdAt } : fields;
+  const signup = { ...identity, ucpathUsername: "draft-recovery-sso@ucsd.edu", ucpathPassword: "disposable-draft-ucpath" };
+  const draft = legacy === true ? signUpWithLegacyOperation(machine.stateRoot, profile.storage.session, fields) : profile.storage.session.signUp(signup);
   if (draft.state !== "onboarding") throw new Error("fixture genuine draft required");
   return { root, lifetime, machine, machineRoot: machine.stateRoot, profile, draft, processLockRoot };
 }
@@ -106,6 +107,7 @@ export function installPredecessorRegistration(f: Awaited<ReturnType<typeof read
     const owner = f.machine.profiles.admitProfile(draft.profileId);
     try { source = captureProfileCredentialFixture(owner); } finally { owner.release(); }
   }
+  assert.ok(operation.firstName !== undefined && operation.lastName !== undefined);
   installPredecessorProfileCredentials(source, `${operation.firstName.charAt(0)}${operation.lastName.charAt(0)}`.toUpperCase());
 }
 

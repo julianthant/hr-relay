@@ -156,6 +156,14 @@ export function createDuoCredentialStore(admission: RuntimeAdmission, clock: Clo
       return FingerprintSchema.parse(createHash("sha256").update(canonicalJsonStringify(credentials)).digest("hex"));
     },
     credentials: publicCredentials,
+    canEnrollFirst() {
+      return settle(() => {
+        const frame = owner.readRecord("duo");
+        if (frame === undefined) return true;
+        const record = DuoCredentialRecordSchema.parse(frame.value);
+        return record.credentials.length === 0 && !record.keyChanges?.length;
+      });
+    },
     readSettings() { return access(() => owner.readDuoSettings()); },
     changeKey(change: DuoKeyChange) { return access(() => owner.changeDuoKey(change, clock.now().toISOString())); },
     recordEnrollmentName(credentialId: string, scope: DuoEnrollmentScope, name: string) {

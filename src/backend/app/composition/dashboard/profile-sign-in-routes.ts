@@ -89,7 +89,10 @@ export function logoutHandler(ctx: ProfileContext, waitThrough: Wait) {
           ? { state: "refused", code: result.code } : { state: "cancelling", operationId: operation.operationId }) });
         return c.json(unsettled, waitStatus(unsettled));
       }
-      if (operation.deleting) profileRuntime.storage.session.deleteLoggedOutAccount(operation.operationId);
+      if (operation.deleting) {
+        profileRuntime.storage.session.deleteLoggedOutAccount(operation.operationId);
+        sessions.opening = undefined;
+      }
       sessions.pending = undefined;
 
       return c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: machine.readProfileRegistry().profiles.length === 0 }));

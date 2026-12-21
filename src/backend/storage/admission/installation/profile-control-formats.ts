@@ -30,8 +30,10 @@ const StoppedPriorProfileContinuitySchema = z.discriminatedUnion("schemaVersion"
 const StoppedCurrentProfileContinuitySchema = PriorProfileContinuitySchema.extend({ schemaVersion: z.literal(3), duo: z.array(DuoContinuityRowSchema).max(10_000),
   completedRestores: z.array(CompletedRestoreCustodySchema).max(10_000).refine(rows => new Set(rows.map(row => row.operationId)).size === rows.length) })
   .refine(value => value.completedRestores.every(row => row.profile.installationId === value.installationId));
-const StoppedProfileRegistryRowV4Schema = ProfileRegistryRowSchema.omit({ relayEmail: true }).extend({ registration: ProfileRegistryRowSchema.shape.registration.extend({
-  onboardingCompletion: ProfileOnboardingCompletionSchema.extend({ touch: z.strictObject({ receiptDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+const StoppedProfileRegistryRowV4Schema = ProfileRegistryRowSchema.omit({ relayEmail: true })
+  .required({ firstName: true, lastName: true, initials: true, timekeeperName: true, timekeeperInitials: true })
+  .extend({ registration: ProfileRegistryRowSchema.shape.registration.omit({ workspace: true }).extend({
+  onboardingCompletion: ProfileOnboardingCompletionSchema.omit({ loginFree: true }).extend({ touch: z.strictObject({ receiptDigest: z.string().regex(/^[0-9a-f]{64}$/u),
     softwareInterceptionDisabled: z.literal(true), operatorConfirmedAt: ProfileOnboardingCompletionSchema.shape.finishedAt.optional() }).optional() }).optional() }) });
 export const StoppedProfileRegistryDocumentV4Schema = ProfileRegistryDocumentSchema.extend({ schemaVersion: z.literal(4), profiles: z.array(StoppedProfileRegistryRowV4Schema) });
 export type StoppedProfileRegistryDocumentV4 = z.infer<typeof StoppedProfileRegistryDocumentV4Schema>;
@@ -39,12 +41,10 @@ export const StoppedProfileRegistryDocumentV3Schema = ProfileRegistryDocumentSch
   profiles: z.array(StoppedProfileRegistryRowV4Schema.omit({ timekeeperInitials: true })) });
 export type StoppedProfileRegistryDocumentV3 = z.infer<typeof StoppedProfileRegistryDocumentV3Schema>;
 export const StoppedProfileRegistryDocumentSchema = z.union([StoppedProfileRegistryDocumentV3Schema.omit({ installationId: true, revision: true }).extend({ schemaVersion: z.literal(2) }), StoppedProfileRegistryDocumentV3Schema]);
-/** The version 4 registry for a version 3 one: each row's timekeeper initials are seeded from its timekeeper name and nothing else changes. */
 export function seededTimekeeperInitials(prior: StoppedProfileRegistryDocumentV3): StoppedProfileRegistryDocumentV4 {
   return StoppedProfileRegistryDocumentV4Schema.parse({ ...prior, schemaVersion: 4,
     profiles: prior.profiles.map(row => ({ ...row, timekeeperInitials: profileInitials(row.timekeeperName) })) });
 }
-/** The version 5 registry for a version 4 one: each onboarding completion loses its retired `touch` receipt and nothing else changes. */
 export function securityKeyOnlyRegistry(prior: StoppedProfileRegistryDocumentV4): ProfileRegistryDocument {
   return ProfileRegistryDocumentSchema.parse({ ...prior, schemaVersion: 5, profiles: prior.profiles.map(({ registration: { onboardingCompletion, ...registration }, ...row }) => {
     if (onboardingCompletion === undefined) return { ...row, registration };
@@ -56,10 +56,10 @@ const StoppedSignUpDuoAttemptSchema = SignUpDuoAttemptSchema.extend({ method: z.
   ceremony: z.strictObject({ credentialId: z.string().min(1), requestId: z.string().min(1),
     mechanism: z.enum(["fast-duo", "native-platform", "chromium-platform"]), softwareInterceptionDisabled: z.boolean() }).optional() });
 export const StoppedProfileOperationSchema = z.union([
-  SignUpOperationSchema.extend({ onboarding: SignUpOnboardingSchema.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }).optional() }),
+  z.strictObject({ ...SignUpOperationSchema.shape, workspace: z.never().optional(), firstName: z.string().min(1), lastName: z.string().min(1), emailKey: SignUpOperationSchema.shape.emailKey.unwrap(),
+    onboarding: SignUpOnboardingSchema.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }).optional() }),
   LogoutOperationSchema,
   z.strictObject({ ...DuoReenrolOperationSchema.shape, draft: DuoReenrolOperationSchema.shape.draft.extend({ attempts: z.array(StoppedSignUpDuoAttemptSchema) }) })]);
-/** Keeps the security-key attempts without their retired ceremony fields; an open operation still holding a live `touch` attempt refuses. */
 function securityKeyOnlyAttempts(attempts: readonly z.infer<typeof StoppedSignUpDuoAttemptSchema>[], open: boolean) {
   if (open && attempts.some(row => row.method === "touch" && (row.state !== "closed" || row.ceremony !== undefined))) fail("security-key-upgrade-touch-attempt-in-flight");
   return attempts.flatMap(({ ceremony, ...row }) => row.method === "touch" ? []

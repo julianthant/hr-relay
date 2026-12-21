@@ -29,7 +29,7 @@ function assertIncompleteDraftTarget(locator: InstallationLocator, intent: Incom
   const { capture, priorDocument } = intent, operation = capture.operation;
   const target = priorDocument.profiles.find(row => row.profileId === operation.profileId);
   if (intent.installationId !== locator.installationId || binding.installationId !== locator.installationId || binding.profileId !== operation.profileId
-    || target === undefined || target.registration.onboardingCompletion !== undefined || target.duoState !== "not-set-up" || target.migratedFromLegacy !== undefined
+    || target === undefined || (target.registration.onboardingCompletion !== undefined || target.registration.workspace) || target.duoState !== "not-set-up" || target.migratedFromLegacy !== undefined
     || target.registration.operationId !== operation.operationId || target.registration.commandId !== operation.commandId || target.registration.writeId !== operation.writeId) fail("profile-incomplete-reclassification-invalid");
 }
 
