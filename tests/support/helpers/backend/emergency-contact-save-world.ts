@@ -27,7 +27,7 @@ import { deriveSchemaHash, schemaBoundValueSchema } from "../../../../src/models
 import type { StepOmissions } from "../../../../src/models/workflow/step-omission.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../../src/models/workflows/emergency-contact-member/input.js";
 import { EidSchema, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
-import { approvedEmergencyContact,contactEffect,defaultEmergencyContactCountry,planEmergencyContact } from "../../../../src/rules/ucpath/emergency-contact.js";
+import { approvedEmergencyContact,contactEffect,planEmergencyContact } from "../../../../src/rules/ucpath/emergency-contact.js";
 import { defineBrowserStore,defineServiceStore,defineTaskStoreRegistry,type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { emergencyContactMemberStore } from "../../../../src/workflows/emergency-contact-member/task-registry.js";
 import { emergencyContactMemberWorkflow } from "../../../../src/workflows/emergency-contact-member/workflow.js";
@@ -137,7 +137,7 @@ async function openMember(world: ReturnType<typeof createRunExecutorTestWorld>, 
     if (context.trigger.kind !== "task-point") return;
     if (options.failure === "identity-before-click" && context.trigger.boundary === "before-submit") state.wrongPerson = true;
     if (options.failure === "staged-page-drift" && context.trigger.boundary === "before-submit") {
-      await port.demotePrimary(1, defaultEmergencyContactCountry(desired));
+      await port.demotePrimary(1, desired);
     }
     if (options.failure === "capture-prepare" && snapshot.observation === "staged" && context.trigger.boundary === "step") throw new Error("fixture-prepare-capture-failed");
     if (options.failure === "capture-before" && context.trigger.boundary === "before-submit") throw new Error("fixture-before-capture-failed");

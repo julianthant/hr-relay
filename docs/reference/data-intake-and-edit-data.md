@@ -250,11 +250,27 @@ binding. Each call checks the current review revision and approval digest; forei
 altered records and later drafts refuse. Snapshot records keep the operator's selected order.
 
 The shared graph builder lives in `src/workflows/ocr/steps/source-pages/source-pages-approved.ts`.
-The Emergency Contact consumer
-maps only approved contact fields, requests Primary, and keeps blank address fields null. It does
-not copy the employee's address or infer a country. A reviewed relationship maps to its UCPath option
-through the exact option label or the fixed alias table in `src/rules/ucpath/emergency-contact.ts`.
-Any other value refuses as `relationship-unmapped` for manual correction and never becomes Other. Conflicting desired primary effects for one EID
+The Emergency Contact draft stores an operator-reviewed `contactAddress` on each review record.
+The `correct-ocr-record` payload accepts this optional strict object with `kind` equal to `explicit`
+(separate address) or `same-as-employee`, and `fields` containing all six keys `address1`,
+`address2`, `city`, `state`, `postalCode`, and `country`. Each field is nullable, but a country
+must be explicitly supplied for release to Emergency Contact. The editor submits the full choice
+with each correction; omitting it clears the choice. Extraction answers remain the original
+reviewed form fields, including blank or unreadable evidence. The draft editor must let the
+operator explicitly select the mode, enter or confirm every address field, and verify the
+landed correction including `contactAddress`. Older records without this choice require a fresh
+review and approval before member admission. The record and its choice are included in the
+existing review revision and immutable approval digest.
+
+The Emergency Contact consumer preserves the reviewed address and country exactly. Nonblank
+reviewed contact address fields must agree with the choice, and a same-as-employee choice must
+also agree with any readable employee address fields. Missing or ambiguous evidence refuses
+release to Emergency Contact. The driver checks the same-address flag and reads the complete
+staged address back. The separate-address editor cancels and refuses as `staged-effect-mismatch`
+when the country UCPath displays differs from the approved country. A reviewed relationship
+maps to its UCPath option through the exact option label or the fixed alias table in
+`src/rules/ucpath/emergency-contact.ts`. Any other value refuses as `relationship-unmapped` for
+manual correction and never becomes Other. Conflicting desired primary effects for one EID
 refuse before member admission. Equal effects retain every selected record and share the permanent
 desired-effect key.
 

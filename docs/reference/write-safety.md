@@ -131,8 +131,12 @@ The PayPath Save-path anchors also need live proof.
 
 Emergency Contact declares the full ordered demotion/addition plan under the OCR release. Its
 probe checks the complete persisted protected set, and its key validates the raw desired contact
-against the plan. The permanent key uses one SHA-256 digest of the employee and canonical
-desired-effect identity. Original and freshly read stable content must agree; observation timestamps do
+against the plan, including the exact approved address choice, both address lines and country.
+A missing country or a plan that substitutes an inferred country refuses binding. The permanent key uses one SHA-256 digest of the employee and canonical
+desired-effect identity. A separate address explicitly approved as United States retains the
+existing key for the released US-address effect, so an unresolved historical Save still blocks
+the equivalent effect. The key projection leaves the approved target, plan and proof intact.
+Original and freshly read stable content must agree; observation timestamps do
 not become transaction identity. The member authenticates the approved OCR record and native child
 lineage before acquiring contacts.
 

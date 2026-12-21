@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PERSON_LOOKUP_EXAMPLE_EID } from "../../workflows/person-lookup/input.js";
-import { contactEffect, defaultEmergencyContactCountry, sameEffect } from "../../../rules/ucpath/emergency-contact.js";
+import { contactEffect } from "../../../rules/ucpath/emergency-contact.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { probeVerdictSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { ContractFieldPathSchema } from "../../task/task-contract.js";
@@ -38,15 +39,18 @@ export const example = UcpathContactReadOutputSchema.parse({
   },
 });
 const effectExample = UcpathContactEffectSchema.parse({ name: "Example Contact", relationship: "Parent", primary: true, phone: null,
-  address: { kind: "explicit", fields: { address1: "1 Example Street", address2: null, city: "Example", state: "CA", postalCode: "90000", country: null } } });
+  address: { kind: "explicit", fields: { address1: "1 Example Street", address2: null, city: "Example", state: "CA", postalCode: "90000", country: "United States" } } });
 export const completeExample = UcpathContactSetSchema.parse({ ...example.contacts, rows: [{ kind: "contact", rowIndex: 0, effect: effectExample }] });
 export function emergencyContactIdempotencyKey(input: UcpathContactWriteTarget): string {
   const target = UcpathContactWriteTargetSchema.parse(input);
   const desired = contactEffect(target);
-  if (!sameEffect(desired, target.plan.effect) && !sameEffect(defaultEmergencyContactCountry(desired), target.plan.effect)) {
+  if (desired.address.kind === "unspecified" || desired.address.fields.country === null
+    || canonicalJsonStringify(desired) !== canonicalJsonStringify(target.plan.effect)) {
     throw new UcpathContactRefusedError("contact-plan-refused");
   }
-  const effectDigest = sha256Hex(JSON.stringify([target.emplId, contactEffectIdentity(desired)]));
+  const identityEffect = desired.address.kind === "explicit" && desired.address.fields.country === "United States"
+    ? { ...desired, address: { ...desired.address, fields: { ...desired.address.fields, country: null } } } : desired;
+  const effectDigest = sha256Hex(JSON.stringify([target.emplId, contactEffectIdentity(identityEffect)]));
   return `ucpath:emergency-contact|${effectDigest}`;
 }
 export const UcpathContactVerdictSchema = probeVerdictSchema(UcpathContactEffectProofSchema);

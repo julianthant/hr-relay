@@ -7,6 +7,7 @@ import { createReceiptService } from "../../../src/backend/runs/trust/receipt-se
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { DelegationRetryRequestSchema } from "../../../src/backend/storage/sqlite/delegation-contracts.js";
+import { authorizeFinishedEmergencyContactFilingRetry } from "../../../src/backend/storage/sqlite/emergency-contact-filing-retry.js";
 import { proveRetainedContactSave } from "../../../src/backend/storage/sqlite/emergency-contact-filing-retry-writes.js";
 import { runLifecycleRequestFingerprint } from "../../../src/backend/storage/sqlite/native-lifecycle-request.js";
 import { parseCurrentRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
@@ -128,6 +129,7 @@ describe("Stop while a joined filing is held", () => {
     const { root, member, filing } = stoppedAncestors();
     for (const run of [root, member]) assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled");
     const before = ancestorEvidence([root, member]);
+    assert.doesNotThrow(() => authorizeFinishedEmergencyContactFilingRetry(f.database.authority, filing));
     assert.equal(available(filing), true);
     const retry = command(filing);
     assert.equal(f.canonical.kernel.execute(retry).state, "applied");
@@ -145,6 +147,7 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(stepped.run.envelope.retryOf, filing.envelope.runId);
     assert.equal(stepped.outcome.state, "done");
     assert.equal(f.filing.imports(), 1);
+    assert.equal(f.sessionOpens("ucpath"), 0);
     assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
     assert.equal(ancestorEvidence([root, member]), before);
   });
@@ -222,13 +225,33 @@ describe("Stop while a joined filing is held", () => {
     const contact = approvedEmergencyContact(EmergencyContactMemberInputSchema.parse(member.input.parsed.value).record);
     const { address } = contact.contact;
     assert.ok(address.kind === "explicit");
-    assert.equal(address.fields.country, null);
+    assert.equal(address.fields.country, "United States");
     assert.doesNotThrow(() => proveRetainedContactSave(repositories, { run: member, result }, contact));
     const changed = field === "country"
       ? { ...contact.contact, address: { ...address, fields: { ...address.fields, country: "Canada" } } }
       : { ...contact.contact, cellPhone: "2025550198" };
     assert.throws(() => proveRetainedContactSave(repositories, { run: member, result }, { ...contact, contact: changed }),
       /finished-emergency-contact-filing-save-binding-mismatch/u);
+    assert.equal(f.filing.imports(), 0);
+  });
+
+  it("holds retained Save evidence when the approval has no country, changes address choice or identifies another employee", () => {
+    const { member } = stoppedAncestors();
+    const repositories = f.database.authority;
+    const result = repositories.runResults.get(member.envelope.runId);
+    assert.ok(result);
+    const approved = approvedEmergencyContact(EmergencyContactMemberInputSchema.parse(member.input.parsed.value).record);
+    const { address } = approved.contact;
+    assert.ok(address.kind === "explicit");
+    const alternatives: (typeof approved)[] = [
+      { ...approved, contact: { ...approved.contact, address: { ...address, fields: { ...address.fields, country: null } } } },
+      { ...approved, contact: { ...approved.contact, address: { ...address, kind: "same-as-employee" } } },
+      { ...approved, emplId: approvedEmergencyContact(EmergencyContactMemberInputSchema.parse(f.children()[1]?.input.parsed.value).record).emplId },
+    ];
+    for (const alternative of alternatives) {
+      assert.throws(() => proveRetainedContactSave(repositories, { run: member, result }, alternative),
+        /finished-emergency-contact-filing-save-binding-mismatch/u);
+    }
     assert.equal(f.filing.imports(), 0);
   });
 
@@ -376,6 +399,7 @@ describe("all-settled filing edge", () => {
       descriptors: [f.root.descriptor, accountingMember.descriptor] });
     const issued = [root, member].map(run => receipts.ensureReceipt(run.envelope.runId));
     const before = ancestorEvidence([root, member]);
+    assert.doesNotThrow(() => authorizeFinishedEmergencyContactFilingRetry(f.database.authority, filing));
     assert.equal(available(filing), true);
     assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
     const stepped = await f.raw.step(f.parentRun, signal());

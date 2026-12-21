@@ -28,9 +28,10 @@ export function applyOcrReviewCommand(current: OcrReviewRevision, request: Extra
       if (retained === undefined && request.type === "restore-ocr-record") assertOcrSelectionCurrent(current.seed, [record]);
       return { ...record, discarded: request.type === "discard-ocr-record" };
     }
+    const { contactAddress: _priorAddress, ...prior } = record;
     const { pages, ...correction } = request.payload;
     if (pages !== undefined && record.provenance === undefined) throw new OcrReviewRefusedError();
-    const corrected = { ...record, ...correction, ...(record.provenance === undefined ? {} : {
+    const corrected = { ...prior, ...correction, ...(record.provenance === undefined ? {} : {
       provenance: { ...record.provenance, pages: pages ?? record.provenance.pages } }) };
     if (retained === undefined) {
       try { validateOcrCorrection(current.seed, corrected); } catch (cause) { throw new OcrReviewRefusedError({ cause }); }

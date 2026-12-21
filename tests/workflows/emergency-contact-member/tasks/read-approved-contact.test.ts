@@ -14,7 +14,7 @@ describe("approved Emergency Contact mapping", () => {
     assert.equal(contact.emplId, record.assertedEid);
     assert.equal(contact.expectedName, "Example, Alex");
     assert.equal(contact.contact.primary, true);
-    assert.deepEqual(contact.contact.address, { kind: "explicit", fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: null } });
+    assert.deepEqual(contact.contact.address, { kind: "explicit", fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } });
     const employeeAddress = { state: "read" as const, path: "employee.address1", raw: "Employee street", value: "Employee street", confidence: 1 };
     assert.deepEqual(approvedEmergencyContact({ ...record, fields: { ...record.fields, answers: [...record.fields.answers, employeeAddress] } }), contact);
     const before = interpretContactPage(UcpathContactPageSnapshotSchema.parse(fixture.page), contact);
