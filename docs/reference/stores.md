@@ -196,7 +196,11 @@ _No tasks registered._
 | `i9/verify-remote-record` | Verify saved I-9 record | read | verify | `i9` (read) | — | `firstName`, `lastName`, `middleName`, `ssn`, `dob`, `email`, `departmentNumber`, `expectedName`, `profileId`, `startDate` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `i9/stage-remote-record` | Fill remote I-9 record | prepare | stage | `i9` (transaction) | — | `firstName`, `lastName`, `middleName`, `ssn`, `dob`, `email`, `departmentNumber`, `expectedName`, `profileId`, `startDate` | `stagedPageState`, `observedName` | — | bound |
 | `i9/create-remote-record` | Create remote I-9 record | commit | create | `i9` (transaction) | — | `firstName`, `lastName`, `middleName`, `ssn`, `dob`, `email`, `departmentNumber`, `expectedName`, `profileId`, `startDate` | `receipt` | — | bound |
-| `i9/read-section2-signer` | Read Section 2 signer | read | read | `i9` (read) | — | `lastName`, `firstName`, `ssn` | `i9Status="signed"` + `signerName`, `profileId`, `i9Id` / `i9Status="unsigned"` + `signerName`, `profileId`, `i9Id` / `i9Status="historical"` + `signerName`, `profileId`, `i9Id` / `i9Status="not-found"` + `signerName` / `i9Status="unable-to-access"` + `signerName` | 1h | bound |
+| `i9/read-section2-signer` | Read Section 2 signer | read | read | `i9` (read) | — | `lastName`, `firstName`, `ssn`, `signerReadVersion=2` | `i9Status="signed"` + `signerName`, `profileId`, `i9Id` / `i9Status="unsigned"` + `signerName`, `profileId`, `i9Id` / `i9Status="historical"` + `signerName`, `profileId`, `i9Id` / `i9Status="not-found"` + `signerName` / `i9Status="unable-to-access"` + `signerName` | 1h | bound |
+
+The signer task input revision binds checkpoint replay to the current audit checks. The lookup
+step supplies the revision internally. Checkpoints from earlier signer task identities remain
+stored and are ineligible for replay by new lookups.
 
 ### `new-kronos`
 

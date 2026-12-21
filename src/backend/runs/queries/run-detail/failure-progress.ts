@@ -101,7 +101,15 @@ function delegatedI9Observation({ canonical }: RunDetailQueryDeps, run: RunRecor
   return canonical.database.withAuthorityReadSnapshot(() => {
     const authority = canonical.database.authority;
     if (authority.runs.get(run.envelope.runId) === undefined) return undefined;
-    const lookup = authority.dependencies.groups(run.envelope.runId).find(({ group }) =>
+    let groups: ReturnType<AuthorityRepositories["dependencies"]["groups"]>;
+    try {
+      groups = authority.dependencies.groups(run.envelope.runId);
+    } catch (error) {
+      if (error instanceof Error && (error.message === "delegation-child-terminal-evidence-unavailable"
+        || error.message === "delegation-child-terminal-evidence-mismatch")) return unverifiedI9Observation;
+      throw error;
+    }
+    const lookup = groups.find(({ group }) =>
       group.invocation.nodeId === "i9-lookup-child" && group.invocation.edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID);
     if (lookup === undefined) return undefined;
     const child = lookup.group.children[0]?.terminal?.run;

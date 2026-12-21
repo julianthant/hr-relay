@@ -12,7 +12,7 @@ import { i9LookupWorkflow } from "../../../../../src/workflows/i9-lookup/workflo
 import { fakeI9Page, i9SearchRow } from "../../../../support/helpers/browser/fake-i9-page.js";
 
 const log = { debug: () => undefined, info: () => undefined, warn: () => undefined };
-const input = { lastName: "Example", firstName: "Person" };
+const input = I9ReadSection2Signer.input.parse({ lastName: "Example", firstName: "Person", signerReadVersion: 2 });
 const descriptor = compileWorkflow(i9LookupWorkflow).descriptor;
 
 describe("I-9 signer task", () => {

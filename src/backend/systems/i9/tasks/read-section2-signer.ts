@@ -6,11 +6,11 @@ import { i9Driver } from "../driver-declaration.js";
 export const readSection2SignerTask = defineTask(i9Driver, I9ReadSection2Signer, {
   screenshots: "task",
   sessions: [{ system: "i9", access: "read", session: "reuse-worker" }],
-  async run({ input, ctx }) {
+  async run({ input: { firstName, lastName, ssn }, ctx }) {
     ctx.signal.throwIfAborted();
     let output;
     try {
-      output = I9SignerOutputSchema.parse(await ctx.driver.readSection2Signer(input));
+      output = I9SignerOutputSchema.parse(await ctx.driver.readSection2Signer({ firstName, lastName, ...(ssn === undefined ? {} : { ssn }) }));
     } catch (error) {
       ctx.signal.throwIfAborted();
       const code = error instanceof I9LookupError ? error.code : "I9_LOOKUP_FAILED";
