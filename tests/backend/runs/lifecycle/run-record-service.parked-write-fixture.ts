@@ -20,7 +20,7 @@ import { COMMITTED_OUTCOME, CONFIG_SNAPSHOT, LATER, LATEST, LEDGER_PAYLOAD, NOW,
 import { QUEUED_RUN, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { oneTimeWriteDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
 
 const profiles = createProfileFixtureSet();
@@ -242,8 +242,10 @@ export function kernel(f:Awaited<ReturnType<typeof fixture>>,fault?:"audit"|"mis
     }};
   };
   const lifecycle=new RunRecordService({database:f.db,clock:capturedInstantClock(LATER),ids:sequentialIdFactory("b"),publishQueued:()=>{}});
+  const descriptor=oneTimeWriteDescriptor(undefined, {id:f.run.envelope.workflow,version:f.run.envelope.descriptorVersion,
+    contractFingerprint:f.run.envelope.contractFingerprint});
   const instance=createCommandKernel({authority:f.db,lifecycle,clock:capturedInstantClock(LATER),ids:sequentialIdFactory(),appVersion:"1.0.0",
-    descriptors:{resolve:id=>id === f.run.envelope.workflow ? {...separationsDescriptor,id:f.run.envelope.workflow} : undefined},
+    descriptors:{resolve:id=>id === descriptor.id ? descriptor : undefined},
     configIdentity:{configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},
     intakeParser:UNWIRED_INTAKE_PARSER,intakeProjections:NO_INTAKE_PROJECTIONS,
     workerRuntime:{pool:unusedWorkerPool(unused)},

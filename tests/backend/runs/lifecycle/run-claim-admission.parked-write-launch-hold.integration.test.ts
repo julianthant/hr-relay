@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
-import { RunRecordService, lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { RunRecordService, coldPreflightRecheckPort, lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { launchRefusal } from "../../../../src/backend/runs/start/launch-modes.js";
+import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
@@ -88,6 +89,50 @@ it.each(["recheck-write", "resolve-write-absent", "fail-read-back"] as const)("r
   const restoreId = lifecycleCommandId("held-write-recheck", { runId: WRITE_FIXTURE_RUN_ID, version: queued.version });
   assert.ok(lifecycleJournal.findAuditByCommand(restoreId));
   assert.deepEqual(timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID }), timeline);
+  assert.deepEqual(world.events, events);
+});
+
+it.each(["writeAttempts", "commands", "commandAudits"] as const)("propagates a failed %s read during held-check admission and cold restoration", async repository => {
+  const { harness: { database, kernel, world }, command, queued, service, claim } = await queueHeldRecheck();
+  const { runs, writeAttempts, commandAudits, lifecycleJournal, timelineEvents } = database.authority;
+  const requested = parkedIntent(database);
+  const attempts = writeAttempts.listByIntent(requested.writeIntentId);
+  const events = [...world.events];
+  const timeline = timelineEvents.page({ runId: queued.envelope.runId });
+  const audit = commandAudits.findByCommand(command.commandId);
+  const continuationId = lifecycleCommandId("write-recheck", command.commandId);
+  const continuation = lifecycleJournal.getCommand(continuationId);
+  assert.ok(audit && continuation);
+  const restoreId = lifecycleCommandId("held-write-recheck", { runId: queued.envelope.runId, version: queued.version });
+  const failure = new Error("synthetic repository read failure");
+  const read = vi.fn<() => undefined>(() => { throw failure; });
+  const transaction = database.withAuthorityTransaction.bind(database);
+  const fault = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(
+    <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
+      ...repositories,
+      [repository]: { ...repositories[repository], get: read },
+    })));
+  try {
+    assert.throws(() => claim(() => assert.fail("failed evidence must never reach claim preparation")), error => error === failure);
+    assert.throws(() => coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], queued.envelope.workflow), error => error === failure);
+    read.mockReturnValue(undefined);
+    assert.deepEqual(claim(() => assert.fail("missing evidence must never reach claim preparation")),
+      { state: "refused", refusal: { reason: "none-eligible" } });
+    coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], queued.envelope.workflow);
+  } finally {
+    fault.mockRestore();
+  }
+  assert.deepEqual(runs.get(queued.envelope.runId), queued);
+  assert.deepEqual(parkedIntent(database), requested);
+  assert.deepEqual(writeAttempts.listByIntent(requested.writeIntentId), attempts);
+  assert.deepEqual(commandAudits.findByCommand(command.commandId), audit);
+  assert.deepEqual(lifecycleJournal.getCommand(continuationId), continuation);
+  assert.equal(lifecycleJournal.getCommand(restoreId), undefined);
+  assert.equal(lifecycleJournal.findAuditByCommand(restoreId), undefined);
+  assert.deepEqual(timelineEvents.page({ runId: queued.envelope.runId }), timeline);
+  assert.equal(kernel.execute(command).state, "already-applied");
+  assert.deepEqual(runs.get(queued.envelope.runId), queued);
+  assert.deepEqual(parkedIntent(database), requested);
   assert.deepEqual(world.events, events);
 });
 

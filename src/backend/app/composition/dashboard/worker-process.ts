@@ -14,7 +14,7 @@ import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/dea
 import { createWorkerPool, WorkerPoolError, type WorkerMemberView, type WorkerPool, type WorkerPoolMember } from "../../../runtime/workers/worker-pool.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { claimFailure, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch, type ColdCapacityLifecycle } from "./worker-process-capacity.js";
+import { claimFailure, coldCapacityLifecycle, createWorkerDemand, openWorkerSlots, prepareWorkerLaunch } from "./worker-process-capacity.js";
 import { profileCleanup, type WorkerCliLaunchSpec, type WorkerProcessSpawner } from "./worker-spawner.js";
 
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
@@ -24,7 +24,7 @@ export interface WorkerPoolCompositionInput {
   readonly sessionGeneration: number;
   readonly profileRoot: string;
   readonly database: AuthorityDatabase;
-  readonly clock: Clock; readonly lifecycle: ColdCapacityLifecycle;
+  readonly clock: Clock; readonly lifecycle: Parameters<typeof coldCapacityLifecycle>[0];
   readonly scheduler: MonotonicDeadlineScheduler;
   readonly maxWorkers: number;
   readonly ids: IdFactory;
@@ -224,7 +224,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     ...memberCommands(input, state, pool, work),
     ...workerControls(input, state, opened, work.demand),
   };
-  const demand = createWorkerDemand({ database: input.database, lifecycle: input.lifecycle, clock: input.clock, maxWorkers: input.maxWorkers, pool, waiting,
+  const demand = createWorkerDemand({ database: input.database, lifecycle: coldCapacityLifecycle(input.lifecycle), clock: input.clock, maxWorkers: input.maxWorkers, pool, waiting,
     signal: starts.signal, preflight: () => prepareWorkerLaunch(input.preflight, starts.signal, true), ensure: member => seam.ensure(member) });
   function serviceWaiting(): void {
     if (!lifecycle.respawnOpen || openWorkerSlots(input.maxWorkers, pool.snapshot()) <= 0) return;

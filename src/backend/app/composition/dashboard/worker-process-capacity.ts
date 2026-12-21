@@ -12,10 +12,14 @@ import { isSignInHoldCode } from "../../../runtime/workers/worker-sign-in-hold.j
 import { cancelSignInHeldRuns, type SignInHoldCancellationInput } from "../../../runs/lifecycle/sign-in-hold-cancellation.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
-import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
+import { coldPreflightRecheckPort, type RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { WorkerPoolCompositionInput } from "./worker-process.js";
 
-export type ColdCapacityLifecycle = SignInHoldCancellationInput["lifecycle"] & Pick<RunRecordService, "restoreColdPreflightRechecks">;
+export type ColdCapacityLifecycle = SignInHoldCancellationInput["lifecycle"] & ReturnType<typeof coldPreflightRecheckPort>;
+
+export function coldCapacityLifecycle(service: RunRecordService): ColdCapacityLifecycle {
+  return Object.freeze({ transition: service.transition.bind(service), ...coldPreflightRecheckPort(service) });
+}
 
 interface DemandInput extends SignInHoldCancellationInput {
   readonly maxWorkers: number;
@@ -125,13 +129,31 @@ function pollingPossible(input: DemandInput, workflowId: string): boolean {
     && (view.state !== "exited" || view.exit?.settlement !== "settled"));
 }
 
-function restoreRechecks(input: DemandInput, candidates: readonly RunRecord[], workflowId: string, failures: unknown[]): void {
-  if (candidates.length === 0 || input.signal.aborted) return;
+function restoreRechecks(input: DemandInput, candidates: readonly RunRecord[], workflowId: string): readonly unknown[] {
+  if (candidates.length === 0 || input.signal.aborted) return [];
   try { input.lifecycle.restoreColdPreflightRechecks(candidates, workflowId); }
-  catch (restorationError) { failures.push(restorationError); }
+  catch (restorationError) { return [restorationError]; }
+  return [];
 }
 
-function rethrowLaunch(error: unknown, failures: unknown[]): never {
+function idleRestoreFailures(input: DemandInput, candidates: readonly RunRecord[], workflowId: string): readonly unknown[] {
+  return running(input, workflowId) ? [] : restoreRechecks(input, candidates, workflowId);
+}
+
+function publishLaunchTimeout(input: DemandInput, error: unknown, workflowId: string): readonly unknown[] {
+  if (!(error instanceof WorkerLaunchTimeoutRefusal) || running(input, workflowId)) return [];
+  try { recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error); }
+  catch (publicationError) { return [publicationError]; }
+  return [];
+}
+
+function coldRestoreFailures(input: DemandInput, error: unknown, candidates: readonly RunRecord[], workflowId: string): readonly unknown[] {
+  const restorable = candidates.length > 0 && !input.signal.aborted && !pollingPossible(input, workflowId)
+    && error instanceof WorkerControlRefusal && (error instanceof WorkerLaunchTimeoutRefusal || error.cause instanceof PreflightAdmissionRefusal);
+  return restorable ? restoreRechecks(input, candidates, workflowId) : [];
+}
+
+function rethrowLaunch(error: unknown, failures: readonly unknown[]): never {
   if (failures.length > 0) throw new AggregateError([error, ...failures], error instanceof Error ? error.message : String(error), { cause: error });
   throw error;
 }
@@ -140,16 +162,7 @@ async function prepareColdCapacity(input: DemandInput, workflowId: string): Prom
   const candidates = pollingPossible(input, workflowId) ? [] : runnableRuns(input, workflowId);
   try { await input.preflight(); }
   catch (error) {
-    const failures: unknown[] = [];
-    if (error instanceof WorkerLaunchTimeoutRefusal && !running(input, workflowId)) {
-      try { recordWorkerLaunchTimeout(input, runnableRuns(input, workflowId), error); }
-      catch (publicationError) { failures.push(publicationError); }
-    }
-    if (candidates.length > 0 && !input.signal.aborted && !pollingPossible(input, workflowId) &&
-      error instanceof WorkerControlRefusal && (error instanceof WorkerLaunchTimeoutRefusal || error.cause instanceof PreflightAdmissionRefusal)) {
-      restoreRechecks(input, candidates, workflowId, failures);
-    }
-    rethrowLaunch(error, failures);
+    rethrowLaunch(error, [...publishLaunchTimeout(input, error, workflowId), ...coldRestoreFailures(input, error, candidates, workflowId)]);
   }
 }
 
@@ -174,9 +187,7 @@ async function ensureRunning(input: DemandInput, workflowId: string): Promise<vo
     if (refusal !== undefined) throw new WorkerSetupRefusedError(refusal);
     throw new WorkerControlRefusal("worker-start-failed");
   } catch (error) {
-    const failures: unknown[] = [];
-    if (!running(input, workflowId)) restoreRechecks(input, candidates, workflowId, failures);
-    rethrowLaunch(error, failures);
+    rethrowLaunch(error, idleRestoreFailures(input, candidates, workflowId));
   }
 }
 

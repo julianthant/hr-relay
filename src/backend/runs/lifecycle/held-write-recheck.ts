@@ -6,6 +6,7 @@ import { isFailedReadBack } from "../../../rules/write-safety/write-authority-re
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { launchRefusal } from "../start/launch-modes.js";
@@ -19,7 +20,7 @@ type ResolveDescriptor = ((workflow: string) => AnyWorkflowDescriptor | undefine
 type JournalRecord = RunRecordOperationPort["recordJournal"];
 type TimelineEvent = ReturnType<AuthorityRepositories["timelineEvents"]["page"]>[number];
 
-type HeldRecheckJournal = Pick<RunRecordOperationPort, "inspectJournal"> & Readonly<{
+type HeldRecheckJournal = Pick<RunRecordOperationPort, "inspectJournal" | "transitionRun"> & Readonly<{
   recordJournal(repositories: Parameters<JournalRecord>[0], command: Parameters<JournalRecord>[1],
     result: Parameters<JournalRecord>[2], previousLifecycle: RunRecord["lifecycle"]): void;
 }>;
@@ -123,11 +124,9 @@ function originalPark(repositories: AuthorityRepositories, run: RunRecord, inten
 }
 
 function authenticatedRequest(repositories: AuthorityRepositories, intent: RequestedIntent) {
-  const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
-  const command = repositories.commands.get(intent.recheck.commandId);
-  const audit = repositories.commandAudits.get(intent.recheck.auditId);
+  const evidence = authenticateStoredParkedWriteRecheck.readEvidence(repositories, intent, intent.recheck);
   try {
-    return { state: "proved" as const, evidence: authenticateParkedWriteRecheck(intent, attempt, command, audit) };
+    return { state: "proved" as const, evidence: authenticateParkedWriteRecheck(intent, ...evidence) };
   } catch {
     return { state: "unproved" as const };
   }
@@ -160,7 +159,7 @@ function restoreProvedRecheck({ journal, repositories, now }: HeldRecheckRestore
     expectedVersion: intent.version, commandId: intent.recheck.commandId, code: intent.parkedCode, message: intent.message,
     authorityReason: intent.authorityReason, now });
   if (released.status !== "parked" || released.recheck !== undefined) throw new Error("held-write-recheck-park-required");
-  const restored = repositories.runs.transition({ runId, expectedVersion: run.version, lifecycle, now });
+  const restored = journal.transitionRun(repositories, { runId, expectedVersion: run.version, lifecycle, now });
   if (restored.state !== "applied") throw new Error("held-write-recheck-run-conflict");
   journal.recordJournal(repositories, entry.command, journalRun(restored.run), lifecycle);
   return true;

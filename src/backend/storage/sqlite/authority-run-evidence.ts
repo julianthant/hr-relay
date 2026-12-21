@@ -36,24 +36,27 @@ import type { AuthorityRepositories } from "./authority-repositories.js";
 type WriteEvidence = Pick<AuthorityRepositories, "writeAttempts" | "commands" | "commandAudits">;
 type ParkedWrite = Extract<WriteIntentRecord, { status: "parked" }>;
 type ConfirmedWrite = Extract<WriteIntentRecord, { status: "committed" }>;
-export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ConfirmedWrite,
+function readStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ParkedWrite | ConfirmedWrite,
+  recheck: NonNullable<ParkedWrite["recheck"] | ConfirmedWrite["resolution"]>) {
+  return [repositories.writeAttempts.get(intent.currentAttemptId), repositories.commands.get(recheck.commandId),
+    repositories.commandAudits.get(recheck.auditId)] as const;
+}
+function authenticateStoredRecheck(repositories: WriteEvidence, intent: ConfirmedWrite,
   recheck: NonNullable<ConfirmedWrite["resolution"]>): ReturnType<typeof authenticateParkedWriteResolution>;
-export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ParkedWrite,
+function authenticateStoredRecheck(repositories: WriteEvidence, intent: ParkedWrite,
   recheck: NonNullable<ParkedWrite["recheck"]>): ReturnType<typeof authenticateParkedWriteRecheck>;
-export function authenticateStoredParkedWriteRecheck(repositories: WriteEvidence, intent: ParkedWrite | ConfirmedWrite,
+function authenticateStoredRecheck(repositories: WriteEvidence, intent: ParkedWrite | ConfirmedWrite,
   recheck: NonNullable<ParkedWrite["recheck"] | ConfirmedWrite["resolution"]>) {
   const authenticate = intent.status === "parked" ? authenticateParkedWriteRecheck : authenticateParkedWriteResolution;
-  return authenticate(intent, repositories.writeAttempts.get(intent.currentAttemptId),
-    repositories.commands.get(recheck.commandId), repositories.commandAudits.get(recheck.auditId));
+  return authenticate(intent, ...readStoredParkedWriteRecheck(repositories, intent, recheck));
 }
-
+export const authenticateStoredParkedWriteRecheck = Object.freeze(Object.assign(authenticateStoredRecheck, { readEvidence: readStoredParkedWriteRecheck }));
 export const JsonRowSchema = z.strictObject({ payload_json: z.string() });
 export const INSPECTED_TIMELINE_KINDS = "kind NOT IN ('debug','note')";
 export type StoredReaders = Readonly<{ run: (raw: unknown) => PredecessorRunRecord; command: (raw: unknown) => ReturnType<typeof commandFromRow>;
   lifecycleRequest: (operation: string, request: unknown) => unknown }>;
 export const CURRENT_READERS: StoredReaders = { run: runRecordFromRow, command: raw => commandFromRow(raw), lifecycleRequest: (_operation, request) => request };
 export const PREDECESSOR_CUSTODY_READERS: StoredReaders = { run: predecessorCustodyRunFromRow, command: predecessorCommandFromRow, lifecycleRequest: predecessorLifecycleRequest };
-
 export function readTimelineRun(database: DatabaseSync, runId: string, read: StoredReaders = CURRENT_READERS): PredecessorRunRecord | undefined {
   const row = database.prepare("SELECT * FROM runs WHERE id = ?").get(runId);
   return row === undefined ? undefined : read.run(row);
@@ -80,7 +83,6 @@ export function authenticatedPublicationDeletion(database: DatabaseSync, runId: 
     || !settledRunDeletionIds(audit)?.includes(runId)) throw new Error("confirmed-publication-deletion-settlement-mismatch");
   return true;
 }
-
 export function readConfirmationPublication(database: DatabaseSync,id:string): ConfirmationPublication | undefined {
   const row = database.prepare("SELECT * FROM write_intents WHERE id=?").get(id);
   if (row === undefined) return undefined;
@@ -107,7 +109,6 @@ export function assertConfirmationPublication(database:DatabaseSync,id:string,re
     assertTimelineOwner(database,timeline,false,read);
   }
 }
-
 export function timelineEvidenceRepositories(database: DatabaseSync, read: StoredReaders = CURRENT_READERS) {
   return {
     workbooks: createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error("timeline-workbook-reader-is-read-only"); } }),
@@ -137,7 +138,6 @@ export function timelineEvidenceRepositories(database: DatabaseSync, read: Store
     }},
   };
 }
-
 export function assertTimelineOwner(database: DatabaseSync, record: TimelineAppend, appending = false, read: StoredReaders = CURRENT_READERS,
   readOwner = (runId: string) => readTimelineRun(database, runId, read)): void {
     const refuse = appending ? Error : authorityIntegrityError;

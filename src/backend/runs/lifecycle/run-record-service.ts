@@ -65,7 +65,6 @@ export function runContinuationPort(service: RunRecordService): RunContinuationP
   return Object.freeze({ transition: (input: z.input<typeof CanonicalWriteResolutionTransitionRequestSchema>) =>
     service.transition(CanonicalWriteResolutionTransitionRequestSchema.parse(input)) });
 }
-
 export { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 export { requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 export { hasStartupResume, resumeSystemPausedRuns } from "./system-paused-runs.js";
@@ -81,7 +80,6 @@ export type RunRecoveryOutcome = RunMutationOutcome | RunExistence | Readonly<{
   state: "recovery-required"; run: RunRecord; writeIntentId: string; intentGeneration: number;
   parked: boolean; message: string;
 }>;
-
 export interface RunQueuedPublication { readonly title: string; readonly subtitle?: string; readonly actorId: string; }
 
 export type RunRecordServiceDependencies = Readonly<{
@@ -93,7 +91,6 @@ export type RunRecordServiceDependencies = Readonly<{
   admitQueuedRun?: (run: RunRecord) => void;
   resolveDescriptor?: (workflowId: string) => AnyWorkflowDescriptor | undefined;
 }>;
-
 export interface RunRecordOperationPort {
   readonly ownerLostRefusal: typeof ownerLostRefusal;
   read(runId: string): RunExistence;
@@ -109,7 +106,6 @@ export interface RunRecordOperationPort {
     ReturnType<AuthorityDatabase["runLifecycle"]["terminalizeSuccess"]>;
   pause(request: z.input<typeof CanonicalPauseRequestSchema>): RunMutationOutcome | RunExistence;
 }
-
 type Context = {
   repositories: AuthorityRepositories;
   current: Extract<RunExistence, { state: "present" }>;
@@ -149,12 +145,10 @@ export class RunRecordService extends RunDelegation {
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
       const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
-      const { resolveDescriptor } = this.dependencies;
-      const restore = { repositories, resolveDescriptor, now: claim.now,
-        journal: { inspectJournal: this.inspectJournal.bind(this), recordJournal: this.recordJournal.bind(this) } };
+      const restore = this.#heldRecheckRestore(repositories, claim.now);
       const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit,
         restore: run => restoreHeldWriteRecheck(restore, run),
-        claim: prepare => repositories.runs.claimEligible(claim, prepare, run => claimCandidateEligible(repositories, run, workflow, resolveDescriptor)) });
+        claim: prepare => repositories.runs.claimEligible(claim, prepare, run => claimCandidateEligible(repositories, run, workflow, restore.resolveDescriptor)) });
       if (outcome.state === "refused") return outcome;
       if (outcome.state === "idle") return refused({ reason: "none-eligible" });
       if (outcome.state === "deferred") return refused({ reason: "none-eligible", notBefore: outcome.nextEligibleAt });
@@ -163,10 +157,16 @@ export class RunRecordService extends RunDelegation {
     });
   }
 
-  restoreColdPreflightRechecks(candidates: readonly RunRecord[], homeWorkflow: string): void {
-    const { database, clock, resolveDescriptor } = this.dependencies;
-    database.withAuthorityTransaction(repositories => restoreColdPreflightRechecks({ repositories, resolveDescriptor,
-      now: clock.now().toISOString(), journal: { inspectJournal: this.inspectJournal.bind(this), recordJournal: this.recordJournal.bind(this) } }, candidates, homeWorkflow));
+  #heldRecheckRestore(repositories: AuthorityRepositories, now: string) {
+    return { repositories, resolveDescriptor: this.dependencies.resolveDescriptor, now, journal: {
+      inspectJournal: this.inspectJournal.bind(this), recordJournal: this.recordJournal.bind(this),
+      transitionRun: (store: AuthorityRepositories, request: unknown) => store.runs.transition(request),
+    } };
+  }
+  static coldPreflightRecheckPort(service: RunRecordService) {
+    const { database, clock } = service.dependencies;
+    return Object.freeze({ restoreColdPreflightRechecks: (candidates: readonly RunRecord[], homeWorkflow: string) => database.withAuthorityTransaction(repositories =>
+      restoreColdPreflightRechecks(service.#heldRecheckRestore(repositories, clock.now().toISOString()), candidates, homeWorkflow)) });
   }
   #replayClaim(journal: Extract<LifecycleJournalInspection, { state: "replay" }>, workerId: string) {
     const replayed = this.replayRun(journal.result);
@@ -396,3 +396,4 @@ export class RunRecordService extends RunDelegation {
     });
   }
 }
+export const coldPreflightRecheckPort = RunRecordService.coldPreflightRecheckPort.bind(RunRecordService);

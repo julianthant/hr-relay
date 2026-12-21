@@ -16,7 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { afterEach, describe, it } from "vitest";
 import {
-  RunRecordService, RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort,
+  RunRecordService, RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, coldPreflightRecheckPort, runContinuationPort, workerRunLifecyclePort,
 } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
@@ -345,6 +345,7 @@ describe("worker lifecycle service capability", () => {
     assert.deepEqual(Object.keys(workerRunLifecyclePort(service)).sort(),
       ["acknowledgePause", "admitDelegation", "assertCurrentExecution", "delegationRetryExecution", "claimNext", "renewClaim", "requeue", "terminalize", "workerTransition"].sort());
     assert.deepEqual(Object.keys(runContinuationPort(service)), ["transition"]);
+    assert.deepEqual(Object.keys(coldPreflightRecheckPort(service)), ["restoreColdPreflightRechecks"]);
     assert.equal(lifecycleCommandId("worker", UUID_1), lifecycleCommandId("worker", UUID_1));
     assert.notEqual(lifecycleCommandId("worker", UUID_1), lifecycleCommandId("continuation", UUID_1));
     assert.notEqual(lifecycleCommandId("continuation", UUID_1), UUID_1);
