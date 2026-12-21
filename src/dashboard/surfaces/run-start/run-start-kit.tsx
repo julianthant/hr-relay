@@ -18,6 +18,7 @@ export type ReferenceWorksheet = SheetWorksheet;
 export interface RunReferenceSheet {
   readonly requiredFields: readonly string[]; readonly sheets: readonly ReferenceSheet[];
   readonly chosenLibraryId?: string | undefined; readonly chosenSheetIds: readonly string[]; readonly several: boolean;
+  readonly selectionStale?: boolean;
   readonly worksheets: readonly ReferenceWorksheet[];
   readonly onPick: (libraryId: string) => void; readonly onWorksheets: (sheetIds: readonly string[]) => void; readonly onRemove: () => void;
 }
@@ -61,7 +62,7 @@ function ChosenReferenceRow({ reference, name, reading, locked, inspectWorksheet
   const missingSheet = !chosenSheetIds.every(sheetId => worksheets.some(sheet => sheet.sheetId === sheetId));
   const missingNote = inspectWorksheets ? "A saved worksheet is unavailable." : "Previous worksheet unavailable; choose again";
   return <SpreadsheetRow name={name} note={missingSheet ? missingNote : undefined} busy={reading || locked} locked={locked} inspectWorksheets={inspectWorksheets}
-    sheets={{ worksheets, picked: chosenSheetIds, mode: several ? "many" : "one", max: several ? MAX_SELECTED_WORKBOOK_SOURCES : undefined, ready: !reading, onChange: reference.onWorksheets }}
+    sheets={{ worksheets, picked: reference.selectionStale ? [] : chosenSheetIds, mode: several ? "many" : "one", max: several ? MAX_SELECTED_WORKBOOK_SOURCES : undefined, ready: !reading, onChange: reference.onWorksheets }}
     onRemove={reference.onRemove} />;
 }
 

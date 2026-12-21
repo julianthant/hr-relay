@@ -61,6 +61,19 @@ function activeRosterVersion({ library }: Spreadsheets, libraryId: string): numb
   return localLibraries(library.catalog).find(entry => entry.libraryId === libraryId)?.version;
 }
 
+export function pickSavedRoster(spreadsheets: Spreadsheets, libraryId: string, sheetIds: readonly string[]): ReferenceSelection | undefined {
+  const version = activeRosterVersion(spreadsheets, libraryId);
+  if (version === undefined || spreadsheets.compatibilityMissing || sheetIds.length === 0) return undefined;
+  const eligibleIds = spreadsheets.worksheetSources.filter(source =>
+    source.libraryId === libraryId && source.version === version && sheetIds.includes(source.sheetId)).map(source => source.sheetId);
+  if (eligibleIds.length !== sheetIds.length) return undefined;
+  return { libraryId, sheetIds: eligibleIds, version };
+}
+
+export function currentSavedRoster(spreadsheets: Spreadsheets, selection: ReferenceSelection | undefined): boolean {
+  return selection?.version !== undefined && pickSavedRoster(spreadsheets, selection.libraryId, selection.sheetIds)?.version === selection.version;
+}
+
 function savedRosterReferences(picks: SourcePicks, selection: ReferenceSelection, spreadsheets: Spreadsheets) {
   if (picks.length === 0 || picks.length !== selection.sheetIds.length || new Set(selection.sheetIds).size !== picks.length) return null;
   const version = activeRosterVersion(spreadsheets, selection.libraryId);

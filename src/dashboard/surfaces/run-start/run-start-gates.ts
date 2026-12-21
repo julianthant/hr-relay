@@ -31,6 +31,7 @@ type GateFacts = Readonly<{
   plan: StartPlanResponse | null;
   snapshot: RerunValuesSnapshot | null;
   savedRosterUnavailable: boolean;
+  freshRosterUnavailable: boolean;
   supportsDryRun: boolean;
   dryRun: boolean;
   checks: { state: RunChecksState; readOnlyReason?: string | undefined };
@@ -102,8 +103,13 @@ function rerunGatesOf({ snapshot, supportsDryRun, readiness }: GateFacts, inputR
   return { dryRunGone, rerunInputBlocked: dryRunGone || !interrupted && refused, referencesUnavailable: !interrupted && readiness.referencesUnavailable };
 }
 
+function savedRosterBlocked({ freshRosterUnavailable, pdfSurface, pdfInput, readiness }: GateFacts): boolean {
+  return freshRosterUnavailable || pdfRosterMode(pdfSurface, pdfInput.picks) === "saved"
+    && (readiness.referencesUnavailable || readiness.spreadsheetGone);
+}
+
 export function runStartGates(facts: GateFacts) {
-  const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage, readiness, savedRosterUnavailable } = facts;
+  const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage, savedRosterUnavailable } = facts;
   const blockedReason = inputBlockedReason(facts);
   const pdfFields = pdfLaunchFields(facts);
   const inputRefused = rerunInputBlockedOf(facts, blockedReason);
@@ -113,11 +119,9 @@ export function runStartGates(facts: GateFacts) {
   const rerunInputGone = !savedRosterUnavailable && rerunInputGoneOf(facts, inputRefused);
   const { dryRunGone, ...rerunGates } = rerunGatesOf(facts, inputRefused || rerunInputGone);
   const next = adjacentRunStartStage(launchStages, currentStage, "next");
-  const savedRosterBlocked = pdfRosterMode(facts.pdfSurface, facts.pdfInput.picks) === "saved"
-    && (readiness.referencesUnavailable || readiness.spreadsheetGone);
   const rerunInputBlocked = savedRosterUnavailable ? next === null || dryRunGone : rerunGates.rerunInputBlocked;
   const gates: LaunchGates = {
-    next, inputBlocked: blockedReason !== null || spreadsheets.checkPending || savedRosterBlocked,
+    next, inputBlocked: blockedReason !== null || spreadsheets.checkPending || savedRosterBlocked(facts),
     stepsBlocked: stepsBlockedReason !== null, optionsBlocked: pdfFields.optionsBlockedReason !== null,
     ...rerunGates,
     rerunInputBlocked,

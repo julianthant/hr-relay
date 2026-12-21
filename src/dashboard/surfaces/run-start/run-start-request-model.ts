@@ -110,6 +110,7 @@ type PlanRequestFacts = {
   captureBrowserScreenshots: boolean;
   priority: StartPriority;
   rosterReferences: ReturnType<typeof rerunRosterReferences>;
+  freshRosterUnavailable: boolean;
 };
 type PlanValues = { submission: unknown; copiedFrom: readonly CopiedFrom[] } | null;
 type CopiedFrom = Readonly<{ nodeId: string; fieldPath: string; targetFieldPath: string; targetStepKey?: string }>;
@@ -148,7 +149,7 @@ function workbookReferencesOf(spreadsheets: Spreadsheets, { rowCapability, rowsT
 
 function planWorkbookReferences(facts: PlanRequestFacts, count: number) {
   const { rosterReferences, spreadsheets, savedRows, draft } = facts;
-  if (rosterReferences === null) throw new Error(ERROR_CATALOG.WORKBOOK_INVALID.text);
+  if (rosterReferences === null || facts.freshRosterUnavailable) throw new Error(ERROR_CATALOG.WORKBOOK_INVALID.text);
   if (rosterReferences !== undefined) return rosterReferences.length === 0 ? {} : { workbookReferences: rosterReferences };
   return workbookReferencesOf(spreadsheets, savedRows, draft.referenceSelections, count);
 }

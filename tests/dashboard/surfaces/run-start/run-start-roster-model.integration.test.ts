@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { act, createElement } from "react";
+import { act, createElement, createRef, Fragment, useImperativeHandle, type ReactElement, type Ref } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import { useWorkbookSession } from "../../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
 import { StandaloneOcrInput } from "../../../../src/models/workflows/standalone-ocr/input.js";
-import { completedOcrFixture, descriptor, ROSTER_READS } from "../../../support/fixtures/dashboard/standalone-ocr-roster.js";
+import { completedOcrFixture, descriptor, PLANNED_ROSTER_REFERENCES, ROSTER_READS } from "../../../support/fixtures/dashboard/standalone-ocr-roster.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 
 const h = createRunStartDialogHarness();
@@ -24,18 +25,36 @@ const UNREAD_LIBRARY: Partial<DashboardClient> = {
 };
 
 function served(plans: unknown[], reads: Partial<DashboardClient> = ROSTER_READS, commands: unknown[] = []) {
-  return h.stubClient({ ...reads, executeCommand: async request => { commands.push(request); return h.APPLIED; },
+  return h.stubClient({ ...reads, executeCommand: async request => {
+    commands.push(request);
+    return h.APPLIED;
+  },
     uploadOcrSource: async request => OcrSourceUploadSchema.parse({ fileName: request.fileName, uploadedBy: h.ACTOR_ID, uploadedAt: "2026-08-03T00:00:00.000Z",
       artifact: { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf", bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") } }),
-    submitStartPlan: async request => { plans.push(request); return { ...h.planResponse("5a000000-0000-4000-8000-000000000003"), workflowId: descriptor.id }; },
+    submitStartPlan: async request => {
+      plans.push(request);
+      const plan = h.planResponse("5a000000-0000-4000-8000-000000000003");
+      const references = (StartPlanRequestSchema.parse(request).workbookReferences ?? []).map(selection => {
+        const reference = PLANNED_ROSTER_REFERENCES.find(candidate => candidate.worksheets[0]?.sheetId === selection.sheetId);
+        assert.ok(reference);
+        return { ...reference, version: selection.expectedVersion };
+      });
+      return { ...plan, workflowId: descriptor.id, ...(references.length === 0 ? {} : {
+        planned: plan.planned.map(entry => ({ ...entry, workbookReferences: references })),
+      }) };
+    },
   });
 }
 
-async function openWithPdf(plans: unknown[], reads?: Partial<DashboardClient>, commands?: unknown[]) {
-  const dialog = await h.openDialog(served(plans, reads, commands), { workflows: [flow], panelWorkflowId: flow.workflowId });
-  const bytes = new TextEncoder().encode("%PDF form"), file = new File([bytes], "form.pdf", { type: "application/pdf" });
+async function openWithPdf(plans: unknown[], reads?: Partial<DashboardClient>, commands?: unknown[],
+  wrap?: (client: DashboardClient, dialog: ReactElement) => ReactElement) {
+  const client = served(plans, reads, commands);
+  const dialog = await h.openDialog(client, { workflows: [flow], panelWorkflowId: flow.workflowId }, undefined, child => wrap?.(client, child) ?? child);
+  const bytes = new TextEncoder().encode("%PDF form");
+  const file = new File([bytes], "form.pdf", { type: "application/pdf" });
   Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
-  const input = document.querySelector<HTMLInputElement>('input[type="file"]'); assert.ok(input);
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+  assert.ok(input);
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
   await h.settle();
@@ -44,8 +63,10 @@ async function openWithPdf(plans: unknown[], reads?: Partial<DashboardClient>, c
 
 const radios = (name: string) => [...document.querySelectorAll<HTMLInputElement>(`input[type="radio"][name^="${name}-"]`)];
 async function choose(name: string, value: string) {
-  const radio = radios(name).find(candidate => candidate.value === value); assert.ok(radio, `${name} offers ${value}`);
-  await act(async () => radio.click()); await h.settle();
+  const radio = radios(name).find(candidate => candidate.value === value);
+  assert.ok(radio, `${name} offers ${value}`);
+  await act(async () => radio.click());
+  await h.settle();
 }
 const spreadsheetPicker = () => h.buttons().some(button => ["Add spreadsheet", "Change spreadsheet"].includes(button.textContent?.trim() ?? ""));
 
@@ -143,6 +164,81 @@ it("names Saved roster on final confirmation before planning", async () => {
   expect(dialog.text()).toContain("Roster.xlsx");
   expect(dialog.disabled("Start run")).toBe(false);
   expect(plans).toEqual([]);
+});
+
+type RefreshRoster = ReturnType<typeof useWorkbookSession>["refreshCatalog"];
+
+function RosterCatalogRefresh({ client, refreshRef }: { client: DashboardClient; refreshRef: Ref<RefreshRoster> }) {
+  const adapter = useWorkbookSession(client);
+  useImperativeHandle(refreshRef, () => adapter.refreshCatalog, [adapter]);
+  return null;
+}
+
+function rosterVersionReads(version: () => number): Partial<DashboardClient> {
+  const { workbookCatalog, workbookCompatibility } = ROSTER_READS;
+  assert.ok(workbookCatalog && workbookCompatibility);
+  return { ...ROSTER_READS,
+    workbookCatalog: async () => {
+      const current = version();
+      return (await workbookCatalog()).map(entry => ({ ...entry, version: current }));
+    },
+    workbookCompatibility: async () => {
+      const current = version();
+      const compatibility = await workbookCompatibility();
+      return {
+        libraries: compatibility.libraries.map(library => ({ ...library, version: current })),
+        workflows: compatibility.workflows.map(workflow => ({ ...workflow,
+          sources: workflow.sources.map(source => ({ ...source, version: current })) })),
+      };
+    },
+  };
+}
+
+it("blocks fresh Start after a saved roster version change until the worksheet is selected again", async () => {
+  const plans: unknown[] = [];
+  const commands: unknown[] = [];
+  const original = PLANNED_ROSTER_REFERENCES[0]?.version;
+  assert.ok(original !== undefined);
+  let version = original;
+  const refreshRef = createRef<RefreshRoster>();
+  const dialog = await openWithPdf(plans, rosterVersionReads(() => version), commands,
+    (client, child) => createElement(Fragment, null, createElement(RosterCatalogRefresh, { client, refreshRef }), child));
+  const refresh = refreshRef.current;
+  assert.ok(refresh);
+  const refreshCatalog = () => act(async () => {
+    const result = await refresh();
+    assert.ok(result?.state === "ready", "the roster catalog and compatibility refresh settled successfully");
+    expect(result.catalog.map(entry => [entry.libraryId, entry.version])).toEqual([["roster", version]]);
+  });
+  await h.chooseReference("Roster.xlsx", "People");
+  expect(dialog.disabled("Roster.xlsx worksheets, People")).toBe(false);
+  await dialog.press("Next");
+  await choose("Form", "oath");
+  await refreshCatalog();
+  expect(dialog.disabled("Start run")).toBe(false);
+  expect(dialog.text()).not.toContain("Choose its worksheets again in Input.");
+  version += 1;
+  await refreshCatalog();
+  expect(dialog.disabled("Start run")).toBe(true);
+  expect(dialog.text()).toContain("Choose its worksheets again in Input.");
+  expect(dialog.disabled("Go to Input")).toBe(false);
+  await dialog.press("Start run");
+  expect([plans, commands]).toEqual([[], []]);
+  await dialog.press("1 Input");
+  expect(dialog.disabled("Next")).toBe(true);
+  expect(dialog.disabled("Roster.xlsx worksheets, none chosen")).toBe(false);
+  await h.chooseWorksheets(["People"]);
+  expect(dialog.disabled("Roster.xlsx worksheets, People")).toBe(false);
+  expect(dialog.text()).not.toContain("Choose its worksheets again in Input.");
+  await dialog.press("Next");
+  expect(dialog.disabled("Start run")).toBe(false);
+  expect([plans, commands]).toEqual([[], []]);
+  await dialog.press("Start run");
+  expect(plans).toHaveLength(1);
+  expect(StartPlanRequestSchema.parse(plans[0]).workbookReferences).toEqual([
+    { entry: 1, libraryId: "roster", sheetId: "people", expectedVersion: version },
+  ]);
+  expect(commands).toHaveLength(1);
 });
 
 it("keeps completed OCR Rerun attended across restored access, Settings and reopening", async () => {

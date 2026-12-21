@@ -6,6 +6,7 @@ import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { EnvironmentLabel } from "../../../src/dashboard/app/environment-label.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
+import { SETTINGS_READ_DEADLINE_MS } from "../../../src/dashboard/client/read-deadline.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { RerunValuesResponseSchema, type RerunValuesRefusalCode } from "../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../src/models/dashboard/rerun-warning.js";
@@ -62,10 +63,12 @@ function planFor(input: unknown, mode: Mode) {
 type Entry = "Queue" | "Logs";
 type Mode = "saved" | "none";
 type SourceRefusal = Extract<RerunValuesRefusalCode, "source-invalid" | "source-stale">;
-type OcrFixture = ReturnType<typeof completedOcrFixture> & Partial<Pick<ReturnType<typeof selectiveOcrRetryFixture>, "retryReads">>;
+type OcrFixture = ReturnType<typeof completedOcrFixture> & Partial<Pick<ReturnType<typeof selectiveOcrRetryFixture>, "retryReads">> & {
+  sourceRead?: (url: string, signal: AbortSignal | null | undefined) => Promise<Response> | undefined;
+};
 
 function fixtureClient(entry: Entry, mode: Mode, sample: boolean, fixture: OcrFixture & { refusal: SourceRefusal | undefined }) {
-  const { profile, row, source, snapshot, refusal, retryReads } = fixture;
+  const { profile, row, source, snapshot, refusal, retryReads, sourceRead } = fixture;
   const { app } = createFixtureBff({ profile });
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const { pathname, searchParams } = new URL(url);
@@ -77,8 +80,8 @@ function fixtureClient(entry: Entry, mode: Mode, sample: boolean, fixture: OcrFi
     }
     if (pathname !== `/api/v1/runs/${source.runId}/rerun-values`) return app.request(url, init);
     const code = searchParams.get("expectedVersion") === String(source.expectedVersion) ? refusal : "source-stale";
-    return code === undefined ? Response.json({ state: "available", snapshot })
-      : Response.json(RerunValuesResponseSchema.parse({ state: "refused", code }), { status: 409 });
+    return sourceRead?.(url, init?.signal) ?? (code === undefined ? Response.json({ state: "available", snapshot })
+      : Response.json(RerunValuesResponseSchema.parse({ state: "refused", code }), { status: 409 }));
   } });
   const reruns = vi.fn((input: unknown) => transport.rerunValues(input));
   const plans = vi.fn((input: unknown) => transport.submitStartPlan(input));
@@ -391,4 +394,60 @@ it.each(refusedSources)("%s gives a safe next step for served %s without offerin
   await pressDialogEnter();
   assert.deepEqual(reruns.mock.calls, [[source]]);
   assert.deepEqual([warnings.mock.calls, plans.mock.calls, sent.mock.calls, upload.mock.calls], [[], [], [], []]);
+});
+
+it.each(["Queue", "Logs"] as const)("%s can retry a stalled Rerun source read and ignore its late response", async entry => {
+  const stalled = Promise.withResolvers<Response>();
+  const resumed = Promise.withResolvers<Response>();
+  const sourceRead = vi.fn<NonNullable<OcrFixture["sourceRead"]>>()
+    .mockReturnValueOnce(stalled.promise).mockReturnValueOnce(resumed.promise);
+  const fixture = completedOcrFixture("none");
+  const { source, reruns, warnings, plans, sent, upload } = await mountOcrSurface(entry, "none", false, { ...fixture, sourceRead });
+  await act(async () => vi.dynamicImportSettled());
+  const url = `http://fixture.test/api/v1/runs/${source.runId}/rerun-values?expectedVersion=${source.expectedVersion}`;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await openRerun(entry, source.runId);
+    await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_READ_DEADLINE_MS - 1); });
+    assert.deepEqual(reruns.mock.calls, [[source]]);
+    assert.deepEqual(sourceRead.mock.calls.map(([path]) => path), [url]);
+    assert.equal(sourceRead.mock.calls[0]?.[1]?.aborted, false);
+    assert.equal(document.querySelector(".launch-dialog"), null);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    const dialog = currentDialog();
+    assert.doesNotMatch(dialog.textContent ?? "", /Loading source/u);
+    const alert = dialog.querySelector('[role="alert"]');
+    assert.match(alert?.textContent ?? "", /Couldn't read the earlier run\./u);
+    assert.equal(button(dialog, "Next").disabled, true);
+    assert.equal(sourceRead.mock.calls.length, 1);
+    assert.equal(sourceRead.mock.calls[0]?.[1]?.aborted, true);
+    assert.ok(alert);
+    const retry = button(alert, "Retry");
+    assert.equal(retry.disabled, false);
+
+    await click(retry);
+    assert.deepEqual(reruns.mock.calls, [[source], [source]]);
+    assert.deepEqual(sourceRead.mock.calls.map(([path]) => path), [url, url]);
+    assert.equal(sourceRead.mock.calls[1]?.[1]?.aborted, false);
+    assert.equal(currentDialog(), dialog);
+    assert.match(dialog.textContent ?? "", /Loading source/u);
+    assert.equal(button(dialog, "Next").disabled, true);
+
+    await act(async () => resumed.resolve(Response.json({ state: "available", snapshot: fixture.snapshot })));
+    assert.match(dialog.textContent ?? "", /No roster/u);
+    assert.equal(button(dialog, "Next").disabled, false);
+
+    const late = completedOcrFixture("saved", "exact").snapshot;
+    await act(async () => stalled.resolve(Response.json({ state: "available", snapshot: late })));
+    assert.equal(currentDialog(), dialog);
+    assert.deepEqual(reruns.mock.calls, [[source], [source]]);
+    assert.equal(sourceRead.mock.calls.length, 2);
+    assert.match(dialog.textContent ?? "", /No roster/u);
+    assert.doesNotMatch(dialog.textContent ?? "", /Roster\.xlsx|Couldn't read the earlier run/u);
+    assert.equal(button(dialog, "Next").disabled, false);
+    assert.deepEqual([warnings.mock.calls, plans.mock.calls, sent.mock.calls, upload.mock.calls], [[], [], [], []]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

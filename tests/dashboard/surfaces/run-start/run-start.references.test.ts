@@ -18,6 +18,11 @@ it('sends the exact content revision and selection identity for each parsed inpu
     { entry: 2, libraryId: 'roster', sheetId: 'people', expectedVersion: 3 },
   ]);
 });
+it('refuses a pinned worksheet revision when the same worksheet is eligible at a newer revision', () => {
+  const pinned = { 'roster-type': { ...selections['roster-type'], version: entry.version - 1 } };
+  expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: pinned, submissionCount: 1,
+    eligibleSources: sources })).toThrow(ERROR_CATALOG.WORKBOOK_INVALID.text);
+});
 it('sends no reference for a workflow whose only spreadsheet need is the optional check', () => {
   expect(launchWorkbookReferences({ requiredTypes: [], catalog: [entry], selections: {}, submissionCount: 2, eligibleSources: sources })).toEqual([]);
   expect(launchWorkbookReferences({ requiredTypes: [], catalog: [], selections: {}, submissionCount: 1, eligibleSources: [] })).toEqual([]);

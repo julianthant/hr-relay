@@ -15,7 +15,7 @@ import { TypedInput } from "./run-start-typed-input.js";
 import type { RunInputPreview } from "./run-start-input-preview.js";
 import { WorkflowPdfInput } from "./run-start-pdf-input.js";
 import type { usePdfRunInput } from "./run-start-pdfs.js";
-import { PDF_ROSTER_DESCRIPTIONS, PDF_ROSTER_FIELD, PDF_ROSTER_OPTIONS, hasPdfRosterChoice, pdfRosterMode } from "./run-start-roster-model.js";
+import { PDF_ROSTER_DESCRIPTIONS, PDF_ROSTER_FIELD, PDF_ROSTER_OPTIONS, currentSavedRoster, hasPdfRosterChoice, pdfRosterMode, pickSavedRoster } from "./run-start-roster-model.js";
 import { localLibraries, newestWorksheet, type useRunStartSpreadsheets, type useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import { WORKBOOK_ROW_UNAVAILABLE_TEXT, type WorkbookRowChoice } from "./run-workbook-rows-model.js";
@@ -88,17 +88,28 @@ function libraryProps({ view, locked }: InputScope) {
 }
 
 function ReferenceSpreadsheet({ scope, typeId, check }: { scope: InputScope; typeId: string; check: CheckControls | undefined }) {
-  const { view: { spreadsheets, draft: { referenceDrafts, referenceSelections } }, update, referencesOnly } = scope;
+  const { view: { pdfSurface, pdfInput, spreadsheets, draft: { referenceDrafts, referenceSelections } }, update, referencesOnly, locked } = scope;
   const { library, selectedWorkflow, checkSheets, worksheetSources } = spreadsheets;
   const requiredFields = selectedWorkflow?.requiredWorkbookFields.map(id => spreadsheetField(id).label) ?? [];
+  const chosenLibraryId = referenceDrafts[typeId]?.libraryId;
+  const selection = referenceSelections[typeId];
+  const savedRoster = !referencesOnly && pdfRosterMode(pdfSurface, pdfInput.picks) === "saved";
   return <RunSpreadsheets check={check !== undefined && checkSheets.length > 0 ? check : undefined} {...libraryProps(scope)} inspectWorksheets={referencesOnly}
     reference={{ requiredFields, sheets: referenceSheets(spreadsheets),
-      chosenLibraryId: referenceDrafts[typeId]?.libraryId, chosenSheetIds: referenceSelections[typeId]?.sheetIds ?? [], several: true,
+      chosenLibraryId, chosenSheetIds: selection?.sheetIds ?? [], several: true,
+      selectionStale: savedRoster && selection !== undefined && !currentSavedRoster(spreadsheets, selection),
       worksheets: worksheetSources.map(source => ({ sheetId: source.sheetId, sheetName: source.sheetName })),
       onPick: libraryId => {
         if (library.catalog.some(candidate => candidate.libraryId === libraryId)) update(current => launchOptions.pickReference(current, typeId, libraryId));
       },
       onWorksheets: sheetIds => {
+        if (savedRoster) {
+          if (locked || chosenLibraryId === undefined) return;
+          const picked = pickSavedRoster(spreadsheets, chosenLibraryId, sheetIds);
+          if (picked !== undefined) update(current => current.referenceDrafts[typeId]?.libraryId === picked.libraryId
+            ? launchOptions.pickWorksheet(current, typeId, picked) : current);
+          return;
+        }
         const sources = worksheetSources.filter(candidate => sheetIds.includes(candidate.sheetId));
         const [source] = sources;
         if (source !== undefined) update(current => launchOptions.pickWorksheet(current, typeId, { libraryId: source.libraryId, sheetIds: sources.map(picked => picked.sheetId) }));

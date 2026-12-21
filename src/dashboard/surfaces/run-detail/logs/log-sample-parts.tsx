@@ -42,8 +42,10 @@ export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: {
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 
-export function RunFeedback({ command, replay, state, snapshot, failedTitle }: { command: RunResource["command"]; replay: RunResource["replay"]; state: RunResource["state"]; snapshot: RunResource["snapshot"]; failedTitle: string }) {
-  if (command) return <><Badge tone="neutral">{command.state === "pending" ? "Pending" : command.feedback}</Badge>{replay && <Button size="sm" onClick={replay}>Replay exact decision</Button>}</>;
+export function RunFeedback({ command, replay, checkOutcome, state, snapshot, failedTitle }: Pick<RunResource, "command" | "replay" | "checkOutcome" | "state" | "snapshot"> & { failedTitle: string }) {
+  const recover = checkOutcome ?? replay;
+  if (command) return <><Badge tone="neutral">{command.state === "pending" ? "Pending" : command.feedback}</Badge>
+    {recover && <Button size="sm" onClick={recover}>{checkOutcome ? "Check outcome" : "Replay exact decision"}</Button>}</>;
   if (state === "failed" && snapshot !== undefined) return <FailureNotice sentence={`${failedTitle}: Relay could not refresh these logs.`} />;
   if (state === "loading" && snapshot) return <Badge tone="neutral">Refreshing</Badge>;
   return <>{snapshot?.unavailableEvidence.map(message => <Badge key={message} tone="neutral">{message}</Badge>)}</>;

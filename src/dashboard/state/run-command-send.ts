@@ -4,6 +4,7 @@ import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { verifyShellCommandEffect } from "../app/commands/command-dispatch.js";
 import type { CommandExecutionOptions, CommandOutcome } from "../app/commands/command-executor.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
+import { standaloneRetrySourceMatches } from "../app/commands/retry-source.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import type { createRunLaunchService } from "../surfaces/run-start/run-launch-model.js";
@@ -11,6 +12,7 @@ import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-mod
 import type { createRowWait } from "./row-wait.js";
 import { commandRowRevision, runCommandRefreshesDay, runCommandState, type CorrectionLaunches, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { commandBlocksDecision, isStandaloneRetry, matchesDecision, replayMatches, type RunDecisionFacts } from "./run-decision-match.js";
+import { newestDecision } from "./run-retained-command.js";
 
 export interface RunCommandSession {
   readonly client: DashboardClient;
@@ -74,8 +76,20 @@ function refreshAfter(session: RunCommandSession, binding: DashboardCommandBindi
   });
 }
 
+function publishRunCommand(session: RunCommandSession, binding: DashboardCommandBinding, envelope: DashboardCommandRequest) {
+  const { live, mounted, owner, setCommand } = session;
+  return (outcome: CommandOutcome) => {
+    if (!mounted.current) return;
+    const settled = settledAttempt(owner, envelope, outcome);
+    setCommand(current => current?.owner === owner ? settled : current);
+    if (!ownsLiveRun(session)) return;
+    live.current?.session.binding?.feedback(outcome);
+    refreshAfter(session, binding, envelope, outcome);
+  };
+}
+
 export async function sendRunCommand(session: RunCommandSession, envelope: DashboardCommandRequest, replay = false): Promise<void> {
-  const { client, corrections, launch, live, mounted, owner, row, setCommand } = session;
+  const { client, corrections, launch, live, owner, row, setCommand } = session;
   const binding = sendableBinding(session, envelope);
   if (binding === undefined || live.current === undefined) return;
   if (replay && !replayMatches(live.current.facts, envelope)) {
@@ -84,14 +98,7 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
   }
 
   setCommand(() => ({ owner, envelope, state: "pending" }));
-  const publish = (outcome: CommandOutcome) => {
-    if (!mounted.current) return;
-    const settled = settledAttempt(owner, envelope, outcome);
-    setCommand(current => current?.owner === owner ? settled : current);
-    if (!ownsLiveRun(session)) return;
-    live.current?.session.binding?.feedback(outcome);
-    refreshAfter(session, binding, envelope, outcome);
-  };
+  const publish = publishRunCommand(session, binding, envelope);
   const day = binding.authority.day;
   const readbackScope = isStandaloneRetry(live.current.facts, envelope) ? { day, standalone: row } : day;
   const options: CommandExecutionOptions = { scope: binding.scope, publish,
@@ -99,6 +106,57 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
   if (envelope.family === "start" && launch !== undefined) await launch.submit(envelope, binding, corrections?.get(row.runId)?.plan, publish);
   else if (replay) await binding.executor.replay(envelope.commandId, options);
   else await binding.executor.execute(envelope, options);
+}
+
+function currentRetrySource(current: LiveRun, envelope: DashboardCommandRequest): boolean {
+  const { facts, answerable, session } = current, { detail, row } = facts;
+  const revision = session.binding?.authority.dayState.queueRowRevision(row.runId);
+  return answerable && envelope.family === "run" && envelope.type === "retry" && isStandaloneRetry(facts, envelope)
+    && (revision ?? row.rowRevision) === row.rowRevision
+    && detail !== undefined && standaloneRetrySourceMatches(row, detail, envelope.target);
+}
+
+export function retainedRetryCheck(current: LiveRun, commandId: string) {
+  const { session, facts } = current;
+  const newest = newestDecision(session.binding, facts);
+  if (newest?.envelope.commandId !== commandId || newest.attempt.state !== "settled"
+    || !currentRetrySource(current, newest.envelope)) return undefined;
+  const { outcome } = newest.attempt;
+  const reply = outcome?.reply;
+  return outcome?.kind === "uncertain" && outcome.commandId === commandId && reply !== undefined && "state" in reply
+    && (reply.state === "applied" || reply.state === "already-applied") && reply.commandId === commandId
+    ? { envelope: newest.envelope, reply } : undefined;
+}
+
+export async function checkRunRetry(session: RunCommandSession, commandId: string): Promise<void> {
+  const { client, live, owner, row, setCommand } = session;
+  const current = live.current;
+  if (current === undefined) return;
+  const retained = retainedRetryCheck(current, commandId);
+  if (retained === undefined) return;
+  const { envelope, reply } = retained;
+  const binding = sendableBinding(session, envelope);
+  if (binding === undefined) return;
+  const publish = publishRunCommand(session, binding, envelope);
+  await binding.executor.check(commandId, {
+    scope: binding.scope,
+    observe: input => {
+      if (input !== envelope) return Promise.resolve(undefined);
+      setCommand(() => ({ owner, envelope, state: "pending" }));
+      return Promise.resolve(reply);
+    },
+    readback: async (input, result) => {
+      const verification = await verifyShellCommandEffect(client, { day: binding.authority.day, standalone: row }, input, result);
+      const latest = live.current;
+      if (latest === undefined || sendableBinding(session, envelope) !== binding || latest.session.binding?.executor !== binding.executor
+        || !currentRetrySource(latest, envelope)
+        || latest.facts.row.traceId !== row.traceId || latest.facts.row.attempt !== row.attempt) {
+        return { state: "mismatch", evidence: "retry-source-replaced" };
+      }
+      return verification;
+    },
+    publish: outcome => { if (outcome.kind !== "refused") publish(outcome); },
+  });
 }
 
 export function dispatchRunCommand(session: RunCommandSession, envelope: DashboardCommandRequest): void {

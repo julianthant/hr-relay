@@ -107,6 +107,11 @@ describe("workflow change", () => {
     assert.deepEqual([next.valueDrafts, next.copiedOmissions], [{ 0: { text: "t", copied: false } }, { 0: true }]);
     assert.equal(next.typed.workflowId, "other");
   });
+  it("clears the workbook draft with a version-bound worksheet when changing workflows", () => {
+    const current = pickWorksheet(used(freshLaunchDraft(plain)), "ref", { libraryId: "l", sheetIds: ["s"], version: 3 });
+    const next = changeWorkflow(current, other);
+    assert.deepEqual([next.referenceDrafts, next.referenceSelections], [{}, {}]);
+  });
 });
 
 describe("step selection", () => {
