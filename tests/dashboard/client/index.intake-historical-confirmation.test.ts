@@ -22,6 +22,14 @@ function selectStage(tab: HTMLElement) {
   return flush(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
 }
 
+function stagePanel(h: Workspace, tab: HTMLElement): HTMLElement {
+  const panelId = tab.getAttribute("aria-controls");
+  assert.ok(panelId);
+  const panel = document.getElementById(panelId);
+  assert.ok(panel && h.host.contains(panel) && !panel.hidden);
+  return panel;
+}
+
 function statusRegion(h: Workspace): HTMLElement {
   const status = h.host.querySelector<HTMLElement>('[data-intake-status] > [role="status"]');
   assert.ok(status);
@@ -197,6 +205,7 @@ it("selects and focuses Mapping when a later correction clears validation after 
   await flush(() => h.button("Re-validate").click());
   assert.equal(h.button("Re-validate").disabled, true);
   assert.equal(review.getAttribute("aria-selected"), "true");
+  assert.equal(stagePanel(h, review).querySelector('section[aria-label="Corrected cells"]'), null);
   current = corrected;
   const check = h.button(CHECK);
   check.focus();
@@ -204,9 +213,27 @@ it("selects and focuses Mapping when a later correction clears validation after 
   assert.equal(mapping.getAttribute("aria-selected"), "true");
   assert.equal(document.activeElement, mapping);
   assert.match(statusRegion(h).textContent ?? "", /Earlier update confirmed/u);
+  assert.equal(statusRegion(h).textContent?.includes(LATER_INTAKE_CORRECTION), false);
   assert.equal(h.button("Validate").disabled, false);
   assert.equal(h.button("Start runs").disabled, true);
+  const employeeId = corrected.targets.find(target => target.targetFieldId === "emplId");
+  assert.ok(employeeId);
+  const expectedRow = `row 2 · ${employeeId.label} → “${LATER_INTAKE_CORRECTION}”`;
+  assertCorrectionHistory(stagePanel(h, mapping), expectedRow);
+  await selectStage(review);
+  assert.equal(review.getAttribute("aria-selected"), "true");
+  const panel = stagePanel(h, review);
+  assert.match(panel.textContent ?? "", /Rows not checked yet/u);
+  assertCorrectionHistory(panel, expectedRow);
   assert.equal(h.calls.length, 2);
   assert.equal(h.enqueued, 0);
   assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 1);
 });
+
+function assertCorrectionHistory(panel: HTMLElement, expectedRow: string) {
+  const corrections = panel.querySelector('section[aria-label="Corrected cells"]');
+  assert.ok(corrections);
+  const rows = Array.from(corrections.querySelectorAll("span"), row => row.textContent)
+    .filter(text => text?.startsWith("row "));
+  assert.deepEqual(rows, [expectedRow]);
+}

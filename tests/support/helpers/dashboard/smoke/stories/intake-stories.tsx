@@ -225,6 +225,8 @@ const CLEARED_VALIDATION = scene("Earlier validation confirmed after a later cor
     await page.getByRole("button", { name: "Check what happened", exact: true }).and(page.locator(":enabled")).press("Enter");
     await page.locator("[data-intake-status]").getByRole("status").getByText("Earlier update confirmed", { exact: true }).waitFor();
     await page.getByRole("tab", { name: /^Mapping/u, selected: true }).and(page.locator(":focus-visible")).waitFor();
+    const corrections = page.getByRole("tabpanel", { name: /^Mapping/u }).getByRole("region", { name: "Corrected cells" });
+    await corrections.getByText(`row 2 · Employee ID (EID) → “${LATER_INTAKE_CORRECTION}”`, { exact: true }).waitFor();
     await page.getByRole("button", { name: "Validate", exact: true }).and(page.locator(":enabled")).waitFor();
     if (!await page.getByRole("button", { name: "Start runs", exact: true }).isDisabled()) throw new Error("Check enabled Start");
   },

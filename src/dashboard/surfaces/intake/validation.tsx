@@ -163,34 +163,25 @@ function RejectedRowsTable({ rejects, locked, pending, labelOf, onCorrect, onExc
   );
 }
 
-function ReviewHistory({ session, validation, labelOf }: Readonly<{ session: IntakeSessionWire; validation: Validated; labelOf: LabelOf }>) {
-  return <>
-    {session.corrections.length > 0 && (
-      <section aria-label="Corrected cells">
-        <Well className="flex flex-col gap-[var(--ds-space-tight)]">
-          <SectionLabel>{INTAKE_REVIEW_COPY.corrections}</SectionLabel>
-          {session.corrections.map((correction) => (
-            <span
-              key={`${String(correction.sourceRow)}:${correction.field}`}
-              className={cn(dsText.body, "flex flex-wrap items-baseline gap-[var(--ds-space-snug)] text-[color:var(--ds-fg-secondary)]")}
-            >
-              {`row ${String(correction.sourceRow)} · ${correctionText(correction, labelOf(correction.field))}`}
-            </span>
-          ))}
-        </Well>
-      </section>
-    )}
-    {validation.excluded.length > 0 && (
-      <Well aria-label="Excluded rows" className="flex flex-col gap-[var(--ds-space-tight)]">
-        <SectionLabel>{INTAKE_REVIEW_COPY.exclusions}</SectionLabel>
-        {session.exclusions.map((exclusion) => (
-          <span key={exclusion.sourceRow} className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
-            {`row ${String(exclusion.sourceRow)} — ${exclusion.reason}`}
+function targetLabel(session: IntakeSessionWire, field: string): string {
+  return session.targets.find((target) => target.targetFieldId === field)?.label ?? field;
+}
+
+export function CorrectionHistory({ session }: Readonly<{ session: IntakeSessionWire }>) {
+  if (session.corrections.length === 0) return null;
+  return (
+    <section aria-label="Corrected cells">
+      <Well className="flex flex-col gap-[var(--ds-space-tight)]">
+        <SectionLabel>{INTAKE_REVIEW_COPY.corrections}</SectionLabel>
+        {session.corrections.map((correction) => (
+          <span key={`${String(correction.sourceRow)}:${correction.field}`}
+            className={cn(dsText.body, "flex flex-wrap items-baseline gap-[var(--ds-space-snug)] text-[color:var(--ds-fg-secondary)]")}>
+            {`row ${String(correction.sourceRow)} · ${correctionText(correction, targetLabel(session, correction.field))}`}
           </span>
         ))}
       </Well>
-    )}
-  </>;
+    </section>
+  );
 }
 
 type ReviewProps = ReviewCommands & Readonly<{
@@ -200,8 +191,7 @@ type ReviewProps = ReviewCommands & Readonly<{
 function ValidatedReview({ session, validation, busy, pending, reviewed, onReviewed, onCorrect, onExclude }: ReviewProps & Readonly<{ validation: Validated }>) {
   const rejects = [...validation.rejected].sort((left, right) => left.sourceRow - right.sourceRow);
   const locked = busy || session.state === "enqueued" || session.state === "discarded";
-  const labelOf = (targetFieldId: string): string =>
-    session.targets.find((target) => target.targetFieldId === targetFieldId)?.label ?? targetFieldId;
+  const labelOf = (field: string) => targetLabel(session, field);
 
   if (rejects.length === 0 && validation.excluded.length === 0 && session.corrections.length === 0) {
     return (
@@ -218,7 +208,17 @@ function ValidatedReview({ session, validation, busy, pending, reviewed, onRevie
           description={INTAKE_REVIEW_COPY.reviewDescription} />
       </>
     )}
-    <ReviewHistory session={session} validation={validation} labelOf={labelOf} />
+    <CorrectionHistory session={session} />
+    {validation.excluded.length > 0 && (
+      <Well aria-label="Excluded rows" className="flex flex-col gap-[var(--ds-space-tight)]">
+        <SectionLabel>{INTAKE_REVIEW_COPY.exclusions}</SectionLabel>
+        {session.exclusions.map((exclusion) => (
+          <span key={exclusion.sourceRow} className={cn(dsText.body, "text-[color:var(--ds-fg-secondary)]")}>
+            {`row ${String(exclusion.sourceRow)} — ${exclusion.reason}`}
+          </span>
+        ))}
+      </Well>
+    )}
   </>;
 }
 
@@ -227,15 +227,13 @@ export function ValidationReview(props: ReviewProps) {
   const { validation } = session;
   if (validation.state === "none") {
     return (
-      <EmptyState
-        icon={<ListChecks aria-hidden className={dsIcon.lg} />}
-        title="Rows not checked yet"
-        description={
-          session.bindings.length === 0
+      <div className="space-y-[var(--ds-space-loose)]">
+        <EmptyState icon={<ListChecks aria-hidden className={dsIcon.lg} />} title="Rows not checked yet"
+          description={session.bindings.length === 0
             ? "Match at least one column on Mapping, then press Validate to see which rows can run."
-            : "A mapping change clears the last check. Press Validate to check every row against the current mapping."
-        }
-      />
+            : "A mapping change clears the last check. Press Validate to check every row against the current mapping."} />
+        <CorrectionHistory session={session} />
+      </div>
     );
   }
   return (
