@@ -117,6 +117,15 @@ it("binds the run's PDF, first source page and file pick, nulls a later equal co
   assert.ok(save >= 0 && filing > save);
 });
 
+it("declares its OCR approval refusal: complete contacts pass and an unresolved address refuses the whole selection", () => {
+  const refusal = descriptor.approvedOcrRecordsRefusal;
+  assert.ok(refusal !== undefined);
+  assert.equal(refusal([first, { ...first, recordId: recordIds[1] }]), undefined);
+  const { contactAddress: _address, ...unresolved } = first;
+  assert.equal(refusal([first, { ...unresolved, recordId: recordIds[1] }]), "CONTACT_APPROVED_FIELDS_INVALID");
+  assert.equal(refusal([]), undefined);
+});
+
 it("refuses a run input without an OnBase pick: the pick has no default", () => {
   const { sourceRunId: _sourceRunId, formType: _formType, approval: _approval, ...input } = OCR_INPUT_EXAMPLE;
   assert.equal(EmergencyContactInputSchema.safeParse(input).success, false);

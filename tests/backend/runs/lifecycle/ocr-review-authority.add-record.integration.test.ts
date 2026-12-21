@@ -129,10 +129,11 @@ it("durably creates, corrects and approves an operator-added record through nati
   assert.equal(f.canonical.kernel.execute(request).state, "already-applied");
   assert.equal(read().ocr?.revision.records.length, 3);
   assert.equal(f.canonical.kernel.execute({ ...request, payload: { pages: [{ pageKind: "emergency-contact", sourcePage: 1 }] } }).state, "rejected");
-  const correction = CommandRequestSchema.parse({ ...f.command("correct-ocr-record", 2), payload: correctedOcrRecord(created, manual.recordId, {
+  const correction = CommandRequestSchema.parse({ ...f.command("correct-ocr-record", 2), payload: { ...correctedOcrRecord(created, manual.recordId, {
     "employee.name": "Example, Manual", "employee.employeeId": "10800001", "contact.name": "Manual Contact",
     "contact.relationship": "Sibling", "contact.cellPhone": "2025550111", sourcePage: "1",
-  }) });
+  }), contactAddress: { kind: "explicit",
+    fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } } } });
   assert.equal(f.canonical.kernel.execute(correction).state, "applied");
   const changes = [request, correction];
   for (const [revision, type] of [[3, "restore-ocr-record"], [4, "discard-ocr-record"], [5, "restore-ocr-record"]] as const) {
