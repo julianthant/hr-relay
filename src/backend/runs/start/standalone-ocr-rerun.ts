@@ -69,13 +69,27 @@ function verifyPdf(repositories: AuthorityRepositories, { document }: CanonicalI
   verify(document);
 }
 
+function verifyPlannedPdfs(repositories: AuthorityRepositories, plan: StartPlanRecord, source: RunRecord | undefined,
+  verify: VerifyOcrRerunPdf | undefined) {
+  const original = plan.rerun === undefined ? undefined : StandaloneOcrCanonicalValue.parse(source?.input.parsed.value).document;
+  for (const { input } of plan.planned) {
+    const next = StandaloneOcrCanonicalValue.parse(input.value);
+    if (original !== undefined && !same(original, next.document)) return unavailable();
+    verifyPdf(repositories, next, verify);
+  }
+}
+
 export function standaloneOcrStartPdfRefusal(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor,
   plan: StartPlanRecord, { actor, verify }: { actor: string; verify: VerifyOcrRerunPdf | undefined }): string | undefined {
-  if (descriptor.canonicalInput !== StandaloneOcrCanonicalInput || plan.rerun !== undefined || plan.planned.length === 0) return;
-  const refusal = "The uploaded PDF could not be verified. Select an available PDF and open Start again.";
+  if (descriptor.canonicalInput !== StandaloneOcrCanonicalInput || plan.rerun?.continuation !== undefined || plan.planned.length === 0) return;
+  const source = plan.rerun === undefined ? undefined : repositories.runs.get(plan.rerun.source.runId);
+  if (source !== undefined && isCompletedStandaloneOcr(descriptor, source)) return;
+  const refusal = plan.rerun === undefined
+    ? "The uploaded PDF could not be verified. Select an available PDF and open Start again."
+    : "The original uploaded PDF could not be verified. Open Rerun again when the PDF is available.";
   if (actor !== LOCAL_OPERATOR_ACTOR_ID || actor !== plan.plannedBy) return refusal;
   try {
-    for (const { input } of plan.planned) verifyPdf(repositories, StandaloneOcrCanonicalValue.parse(input.value), verify);
+    verifyPlannedPdfs(repositories, plan, source, verify);
   } catch {
     return refusal;
   }

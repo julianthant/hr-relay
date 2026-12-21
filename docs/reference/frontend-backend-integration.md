@@ -201,7 +201,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
+| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/run-commands/:commandId/resume-result`, and `GET /api/v1/run-commands/:commandId/retry-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
@@ -244,6 +244,15 @@ and the runs its audit changed, with each run's version before and after, or `un
 readback confirms only when the reported runs equal those changes, the selected run's change starts
 at the expected version, a nested run's Resume changed that run alone, and each changed run reads
 back unpaused at or after its recorded version.
+
+Read-only `GET /api/v1/run-commands/:commandId/retry-result?runId=<id>&expectedVersion=<version>`
+uses the current actor and active profile session credential to check a retained Standalone OCR
+Retry attempt. The no-store response contains `state: "recorded"`, `commandId`, the source `target`
+and `successorRunId` when the journal, audit and exact source revision prove the successor. The
+source is the live top-level run at its terminal revision with any outcome Retry accepts, such as
+failed, cancelled or interrupted, and never done. Missing or mismatched evidence returns
+`{ state: "unavailable" }`, and a command ID that names a bulk parent does too. Corrupt stored
+records fail the request instead. The caller holds the attempt in memory for the current session.
 
 The BFF stamps `requestedAt` when it admits an operator command, so OCR review readback compares
 every other field of the recorded request with the one sent, both after the reply and on Check

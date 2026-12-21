@@ -82,6 +82,7 @@ export interface DashboardComposeInput {
     listener: DashboardHttpListener;
     accepts: (request: Request) => boolean;
     consumeAdmission(request: Request): void;
+    hasCurrentSessionCredential(request: Request): boolean;
   }>;
   readonly frontendPortOverride?: number;
   readonly frontendProbe?: typeof probeOwnedViteServer;

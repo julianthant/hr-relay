@@ -346,11 +346,14 @@ it("requires replanning when the source or active worksheet changes after planni
   const original = plan();
   assert.deepEqual(original.refused, []);
   const advanced = authority.runs.advanceRevision({ ...target, now: clock.now().toISOString() });
-  assert.equal(advanced.state, "applied");
+  assert.ok(advanced.state === "applied");
+  assert.equal(advanced.run.version, source.version + 1);
   const staleSource = confirm(original);
   assert.ok(staleSource.state === "rejected" && staleSource.code === "replan-required");
   assert.deepEqual(read(), { state: "refused", code: "source-stale" });
-  const rerunSource = { ...target, expectedVersion: source.version + 1, intent: "rerun" as const, selectedStepKeys: selection };
+  const rerunSource: NonNullable<StartPlanIngress["rerunSource"]> = {
+    ...target, expectedVersion: advanced.run.version, intent: "rerun", selectedStepKeys: selection,
+  };
   const reviewed = plan({ rerunSource });
   assert.deepEqual(reviewed.refused, []);
   const workbook = workbooks.read(workbookReferences[0].libraryId);
@@ -409,6 +412,41 @@ it("refuses corrupt and missing PDF bytes at review, planning and confirmation",
     assert.ok(refused.state === "rejected" && refused.code === "replan-required");
     assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
     assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [source]);
+  };
+  writeFileSync(file, "{}");
+  assertUnavailable();
+  unlinkSync(file);
+  assertUnavailable();
+});
+
+it.each(["failed", "cancelled"] as const)("requires the original readable PDF for a fresh Rerun of a %s reading", async outcome => {
+  const context = await standaloneSource("none", outcome);
+  const { admission, canonical, source, sources, upload } = context;
+  const { authority, descriptor, plan, confirm, confirmation, submission } = rerunFixture(context);
+  const other = await sources.upload({ actorId: LOCAL_OPERATOR_ACTOR_ID, fileName: "other.pdf",
+    mediaType: "application/pdf", bytes: new TextEncoder().encode(syntheticPdf + "\n") });
+  const generation = context.database.getMeta().authorityGeneration;
+  for (const document of [other.artifact, { ...submission.document, bytes: submission.document.bytes + 1 }]) {
+    assert.throws(() => plan({ submissions: [{ ...submission, document }] }), { code: "invalid-value" });
+  }
+  assert.equal(context.database.getMeta().authorityGeneration, generation);
+  const accepted = confirmation(plan({ submissions: [{ ...submission, readingId: randomUUID() }] }));
+  const acceptedId = singleAppliedRunId(canonical.kernel.execute(accepted));
+  const reviewed = plan();
+  assert.equal(reviewed.planned.length, 1);
+  assert.deepEqual(reviewed.refused, []);
+  const file = join(admission.artifactRoot, `${upload.artifact.sha256}.artifact`);
+  const assertUnavailable = () => {
+    assert.throws(plan, { code: "invalid-value" });
+    const refused = confirm(reviewed);
+    assert.ok(refused.state === "rejected" && refused.code === "replan-required");
+    assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
+    const replay = canonical.kernel.execute(structuredClone(accepted));
+    assert.equal(replay.state, "already-applied");
+    assert.equal(singleAppliedRunId(replay), acceptedId);
+    assert.deepEqual(authority.runs.listByWorkflow(descriptor.id).map(run => run.envelope.runId).sort(),
+      [source.envelope.runId, acceptedId].sort());
+    assert.deepEqual(authority.runs.get(source.envelope.runId), source);
   };
   writeFileSync(file, "{}");
   assertUnavailable();

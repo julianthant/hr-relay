@@ -2,6 +2,7 @@ import { IntakeCommandResultWireSchema } from "../../../../../src/models/dashboa
 import { OcrCommandResultWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { WorkerCommandResultWireSchema } from "../../../../../src/models/dashboard/worker-command-result.js";
 import { ResumeCommandResultWireSchema } from "../../../../../src/models/dashboard/resume-command-result.js";
+import { RetryCommandResultWireSchema } from "../../../../../src/models/dashboard/retry-command-result.js";
 import type { RedactionSurface, SurfaceLeafOrigin } from "./surface-contract.js";
 
 export const commandResultCatalog: {
@@ -16,6 +17,7 @@ export const commandResultCatalog: {
     { id: "wire/ocr-command-result", egress: "operator-loopback", module: "src/models/dashboard/run-detail.ts", schema: OcrCommandResultWireSchema },
     { id: "wire/worker-command-result", egress: "operator-loopback", module: "src/models/dashboard/worker-command-result.ts", schema: WorkerCommandResultWireSchema },
     { id: "wire/resume-command-result", egress: "operator-loopback", module: "src/models/dashboard/resume-command-result.ts", schema: ResumeCommandResultWireSchema },
+    { id: "wire/retry-command-result", egress: "operator-loopback", module: "src/models/dashboard/retry-command-result.ts", schema: RetryCommandResultWireSchema },
   ],
   origins: {
     ocr: [

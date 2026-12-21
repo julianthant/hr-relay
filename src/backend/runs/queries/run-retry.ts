@@ -1,4 +1,5 @@
 import type { RunRecord } from "../../../models/run/record.js";
+import { StandaloneOcrCanonicalInput } from "../../../models/workflows/standalone-ocr/input.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
@@ -9,6 +10,8 @@ import { authorizeFinishedEmergencyContactFilingRetry, finishedEmergencyContactF
 import { delegationRefreshEligible } from "../../storage/sqlite/delegation-refresh.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from "../../../workflow-kit/workflow.js";
+import { standaloneOcrRetryRefusal } from "../lifecycle/standalone-ocr-page-replay.js";
+import { activeRunsForItem } from "../lifecycle/run-fan-out.js";
 
 export function aggregateMemberRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
@@ -74,7 +77,7 @@ export function batchMemberRetryAvailable(repositories: AuthorityRepositories, r
   descriptor: AnyWorkflowDescriptor | undefined, capabilities?: Readonly<{ retryBatchMembers?: boolean }>): boolean {
   if (capabilities?.retryBatchMembers !== true || run.envelope.parent !== undefined || run.sessionId === undefined
     || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "failed" || descriptor === undefined
-    || !matchesBatchWorkflow(run, descriptor) || repositories.runs.admission().state !== "open") return false;
+    || !matchesRunDescriptor(run, descriptor) || repositories.runs.admission().state !== "open") return false;
   if (!currentConfiguration(repositories, run)) return false;
   if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
     .some(attempt => attempt.lifecycle.state !== "terminal")) return false;
@@ -83,7 +86,20 @@ export function batchMemberRetryAvailable(repositories: AuthorityRepositories, r
   return batch.groupInQueue;
 }
 
-function matchesBatchWorkflow(run: RunRecord, descriptor: AnyWorkflowDescriptor) {
+export function cancelledReadingRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
+  run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
+  const { envelope, lifecycle } = run;
+  if (envelope.parent !== undefined || lifecycle.state !== "terminal" || lifecycle.outcome !== "cancelled") return false;
+  const descriptor = resolve(envelope.workflow);
+  if (descriptor?.canonicalInput !== StandaloneOcrCanonicalInput || !matchesRunDescriptor(run, descriptor)
+    || repositories.runs.admission().state !== "open") return false;
+  const source = reader.read(envelope.runId);
+  return source.state === "present" && source.disposition === "live" && source.run.version === run.version
+    && (descriptor.enqueue !== "reject-active" || activeRunsForItem(repositories, envelope.workflow, envelope.itemId).length === 0)
+    && standaloneOcrRetryRefusal(repositories, source.run, resolve) === undefined;
+}
+
+function matchesRunDescriptor(run: RunRecord, descriptor: AnyWorkflowDescriptor) {
   return descriptor.id === run.envelope.workflow && descriptor.version === run.envelope.descriptorVersion
     && descriptor.contractFingerprint === run.envelope.contractFingerprint;
 }
