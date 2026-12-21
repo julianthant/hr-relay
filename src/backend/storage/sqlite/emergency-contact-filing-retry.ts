@@ -2,6 +2,7 @@ import { z } from "zod";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { ocrReviewDigest, ocrSnapshotDigest } from "../../../models/ocr/review.js";
+import { UcpathContactRefusedError } from "../../../models/systems/ucpath/emergency-contacts.js";
 import { EmergencyContactMemberInputSchema } from "../../../models/workflows/emergency-contact-member/input.js";
 import { OcrWorkflowResultSchema } from "../../../models/workflows/ocr/result.js";
 import { OnbaseWorkflowCanonicalInputSchema } from "../../../models/workflows/onbase/input.js";
@@ -19,14 +20,12 @@ import { authenticateRootRun } from "./delegation-root-authority.js";
 import { RunContinuationRefusedError } from "./run-continuation.js";
 import { proveRetainedContactSave, requireFilingUnwritten } from "./emergency-contact-filing-retry-writes.js";
 import { CancellationSourceSchema } from "./run-store-contracts.js";
-
 type Repositories = AuthorityRepositories;
 type Scope = z.infer<typeof FinishedEmergencyContactFilingScopeSchema>;
 type Selected = ReturnType<Repositories["dependencies"]["groups"]>[number];
 type Filing = { manifest: Selected["manifest"]; invocation: Selected["group"]["invocation"]; history: readonly string[];
   dependencyId: string; settledDependencyVersion: number };
 type Settlement = { run: RunRecord; result: RunResultRecord };
-
 const ROOT_V2 = "ef7a01b80f1b8042edbf4cd1ef52775daf6ed91fc4e5b991d86ee51ec99b260c";
 const MEMBER_V1 = "d114fc214b2dfa2717d164106f769fbafd3cfa1116b8c616ed05759e9962d7e8";
 const MEMBER_V2 = "fb2b871aa3cfc741977ba5152dd663ebdb4a112521c16288b8744fad99ae6d42";
@@ -37,7 +36,6 @@ function refuse(reason: string): never {
 }
 
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left ?? null) === canonicalJsonStringify(right ?? null);
-
 const live = (repositories: Repositories, run: RunRecord) =>
   repositories.deletedRuns.get(run.envelope.runId) === undefined && same(repositories.runs.get(run.envelope.runId), run);
 
@@ -135,7 +133,14 @@ function proveApprovalCommand(repositories: AuthorityRepositories, approval: z.i
       gate.commandId, gate.result.value], [approval.sourceRunId, LOCAL_OPERATOR_ACTOR_ID, "approve-records", "resolve-gate", "applied",
       command, approval.snapshotId, approval])) throw new RunContinuationRefusedError("finished-emergency-contact-filing-approval-command-mismatch");
 }
-
+function approvedFilingContact(record: z.output<typeof EmergencyContactMemberInputSchema>["record"]) {
+  try {
+    return approvedEmergencyContact(record);
+  } catch (cause) {
+    if (cause instanceof UcpathContactRefusedError) throw new RunContinuationRefusedError(cause.code, { cause });
+    throw cause;
+  }
+}
 function proveApprovedInput(repositories: Repositories, root: RunRecord, member: RunRecord, source: RunRecord) {
   const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value);
   const onbase = OnbaseWorkflowCanonicalInputSchema.parse(source.input.parsed.value);
@@ -144,7 +149,7 @@ function proveApprovedInput(repositories: Repositories, root: RunRecord, member:
   const { invocation, member: reading } = selection(repositories, root, ocr, "document-ocr");
   const snapshot = repositories.ocrReviews.snapshot(approval.snapshotId), revision = repositories.ocrReviews.latest(approval.sourceRunId);
   const result = OcrWorkflowResultSchema.parse(settlement(repositories, ocr).result.result.value);
-  const contact = approvedEmergencyContact(record);
+  const contact = approvedFilingContact(record);
   if (snapshot === undefined || revision === undefined || !same([invocation.nodeId, reading.child.envelope.runId, result.approvedSnapshot],
     ["read-document", approval.sourceRunId, approval]) || !same([snapshot.sourceRunId, snapshot.revision, revision.revision,
       snapshot.reviewDigest, ocrSnapshotDigest(snapshot)], [approval.sourceRunId, approval.revision, approval.revision, ocrReviewDigest(revision), approval.digest]))
@@ -156,7 +161,6 @@ function proveApprovedInput(repositories: Repositories, root: RunRecord, member:
     refuse("approved-input-mismatch");
   return { contact, recordId: record.recordId };
 }
-
 function failedFilingState(repositories: Repositories, { result, run }: Settlement, seenFailure: boolean) {
   const evidence = terminalEvidenceResult(result);
   const state = evidence?.kind === "failed-evidence" ? "failed" : evidence?.kind === "lifecycle-evidence" ? evidence.outcome : undefined;
@@ -194,7 +198,6 @@ function proveFailedHistory(repositories: Repositories, filing: Filing, ancestor
   if (first === undefined || source === undefined) refuse("filing-history-unproved");
   return { first, source };
 }
-
 function proveScope(repositories: Repositories, run: RunRecord, filing: Filing): Scope {
   const ancestors = finishedEmergencyContactFilingAncestors(repositories, run);
   if (ancestors === undefined) refuse("ancestry-unproved");
@@ -243,7 +246,6 @@ export function authorizeFinishedEmergencyContactFilingRetry(repositories: Repos
     throw new RunContinuationRefusedError("finished-emergency-contact-filing-proof-unavailable", { cause });
   }
 }
-
 function appliedFilingRetryScope(repositories: AuthorityRepositories, candidate: RunRecord, previous: RunRecord, dependencyId: string) {
   const id = lifecycleCommandId("delegation-retry", { dependencyId, previousRunId: previous.envelope.runId });
   const audit = nativeAudit(repositories, id, "delegation-retry", candidate.envelope.runId);
@@ -275,7 +277,6 @@ export function authenticateFinishedEmergencyContactFilingRetry(repositories: Re
 }
 
 const reportedClaimRefusals = new WeakMap<Repositories, Map<string, string>>();
-
 function logFilingClaimRefusal(repositories: Repositories, candidate: RunRecord, reason: string): void {
   const { runId, attempt, traceId, workflow } = candidate.envelope;
   const seen = reportedClaimRefusals.get(repositories) ?? new Map<string, string>();
@@ -288,7 +289,6 @@ function logFilingClaimRefusal(repositories: Repositories, candidate: RunRecord,
   if (seen.size > 256 && !oldest.done) seen.delete(oldest.value);
   reportedClaimRefusals.set(repositories, seen);
 }
-
 export function finishedEmergencyContactFilingClaim(repositories: Repositories, candidate: RunRecord): "proved" | "refused" | undefined {
   try {
     return authenticateFinishedEmergencyContactFilingRetry(repositories, candidate) === undefined ? undefined : "proved";
