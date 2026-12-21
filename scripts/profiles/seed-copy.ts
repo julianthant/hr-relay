@@ -8,6 +8,7 @@ import { canonicalInputSamples } from "../../src/models/workflow/canonical-input
 import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/start.js";
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
+import { StandaloneOcrCanonicalInput } from "../../src/models/workflows/standalone-ocr/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
@@ -152,6 +153,7 @@ const seedInputs = new Map<string, unknown>([
     document: OCR_INPUT_EXAMPLE.document, readingId: OCR_INPUT_EXAMPLE.readingId, reading: OCR_INPUT_EXAMPLE.reading,
     roster: null, onbaseFiling: "skip",
   }],
+  ["standalone-ocr", canonicalInputSamples(StandaloneOcrCanonicalInput)[0]],
   [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
 ]);
 

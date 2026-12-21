@@ -398,6 +398,8 @@ Their indexes generate production child modules and task stores; OCR delegates p
 OCR Page and form-specific identity lookups to Person Lookup or I-9 Lookup. Only declared parent edges admit these children;
 neither has a public start surface. Their retained proofs live at `ocr/steps/source-pages/step.ts`
 and `ocr-page/steps/read-page/step.ts` and enter `STEP_PROOF_MODULES` through their registrations.
+`src/workflow-kit/reference-check.ts` builds the shared roster-row choice gate and checkpoint
+used by Standalone OCR, the private OCR reader, and the approved-record builder.
 
 `src/workflows/ocr/steps/source-pages/source-pages-approved.ts` implements `buildApprovedOcrRecords`.
 The step re-exports the builder. It awaits one OCR child, retrieves the authenticated snapshot

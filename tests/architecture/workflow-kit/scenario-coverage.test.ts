@@ -210,14 +210,14 @@ describe("scenario coverage", () => {
 
 
   it("keeps the three corpus file patterns pairwise disjoint over a synthetic path table", () => {
-    const SYNTHETIC_PATHS: readonly string[] = [
-      `${SCENARIO_ROOT}/dashboard/separations/x.scenario.test.ts`, // dashboard
-      `${SCENARIO_ROOT}/dashboard/a/b.walk.test.ts`, // dashboard-shaped, walk-suffixed
-      `${SCENARIO_ROOT}/workflows/w/structural.scenario.test.ts`, // graph (workflow-folder arm)
-      `${SCENARIO_ROOT}/foo.walk.test.ts`, // walk
-      `${SCENARIO_ROOT}/foo.scenario.test.ts`, // graph (flat arm)
-    ];
-    for (const file of SYNTHETIC_PATHS) {
+    const SYNTHETIC_PATHS = [
+      [`${SCENARIO_ROOT}/dashboard/separations/x.scenario.test.ts`, "dashboard"],
+      [`${SCENARIO_ROOT}/dashboard/a/b.walk.test.ts`, undefined],
+      [`${SCENARIO_ROOT}/workflows/w/structural.scenario.test.ts`, "graph"],
+      [`${SCENARIO_ROOT}/foo.walk.test.ts`, "walk"],
+      [`${SCENARIO_ROOT}/foo.scenario.test.ts`, "graph"],
+    ] as const;
+    for (const [file, kind] of SYNTHETIC_PATHS) {
       assert.equal(
         GRAPH_SCENARIO_FILE_PATTERN.test(file) && DASHBOARD_SCENARIO_FILE_PATTERN.test(file),
         false,
@@ -232,6 +232,15 @@ describe("scenario coverage", () => {
         GRAPH_SCENARIO_FILE_PATTERN.test(file) && INTEGRATION_WALK_FILE_PATTERN.test(file),
         false,
         `${file} matches both GRAPH and WALK`,
+      );
+      assert.deepEqual(
+        {
+          dashboard: DASHBOARD_SCENARIO_FILE_PATTERN.test(file),
+          graph: GRAPH_SCENARIO_FILE_PATTERN.test(file),
+          walk: INTEGRATION_WALK_FILE_PATTERN.test(file),
+        },
+        { dashboard: kind === "dashboard", graph: kind === "graph", walk: kind === "walk" },
+        `${file} has unexpected corpus routing`,
       );
     }
   });

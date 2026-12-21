@@ -207,7 +207,7 @@ function reviewProvider({ clock, options }: OpenReview) {
         evidence: { summary: "Synthetic page reading failure", capturedAt: clock.now().toISOString() },
       });
     }
-    const answers = options.subscriptionAnswers;
+    const answers = options.recordPages === undefined || options.recordPages.includes(sourcePage) ? options.subscriptionAnswers : undefined;
     const value = { formType, sourcePage, sourceSha256: page.sha256, pageKind: answers === undefined ? "blank" : "emergency-contact",
       record: answers === undefined ? null : { answers },
       source: { kind: "provider", providerId: "chatgpt-subscription", modelId: "synthetic-test-model" }, readAt: clock.now().toISOString() };
