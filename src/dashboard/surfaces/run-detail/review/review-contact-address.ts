@@ -46,8 +46,8 @@ function contradictoryAddress(record: Pick<OcrReviewRecord, "contactAddress" | "
   });
 }
 
-export function assertContactAddressRepair(record: OcrReviewRecord, values: Values, correction: Pick<OcrReviewRecord, "contactAddress" | "fields">): void {
-  if (Object.keys(values).some(contactAddressPath) && contradictoryAddress(record) && contradictoryAddress(correction)) {
+export function assertContactAddressRepair(values: Values, correction: Pick<OcrReviewRecord, "contactAddress" | "fields">): void {
+  if (Object.keys(values).some(contactAddressPath) && contradictoryAddress(correction)) {
     throw new ContactAddressDraftIncomplete("RUN_REVIEW_CONTACT_ADDRESS_CONFLICT", "Resolve the conflicting contact address fields.");
   }
 }

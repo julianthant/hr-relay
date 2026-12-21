@@ -22,12 +22,14 @@ function addressMode(host: HTMLElement) {
   return trigger;
 }
 
-async function chooseSeparateAddress(host: HTMLElement) {
+async function chooseAddressMode(host: HTMLElement, kind: "explicit" | "same-as-employee") {
   await act(async () => addressMode(host).click());
-  const option = document.querySelector<HTMLElement>('[role="option"][data-value="explicit"]');
+  const option = document.querySelector<HTMLElement>(`[role="option"][data-value="${kind}"]`);
   assert.ok(option);
   await act(async () => option.click());
 }
+
+const chooseSeparateAddress = (host: HTMLElement) => chooseAddressMode(host, "explicit");
 
 it.each(["text first", "mode first"] as const)("keeps a conflicting address repair local with %s", async order => {
   const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
@@ -53,6 +55,34 @@ it.each(["text first", "mode first"] as const)("keeps a conflicting address repa
   assert.ok(request.family === "ocr-review" && request.type === "correct-ocr-record");
   assert.equal(request.payload.contactAddress?.kind, "explicit");
   assert.equal(request.payload.contactAddress.fields.address1, "2 Example Street");
+});
+
+it.each([
+  { startingMode: "no saved mode", savedMode: "", repairPath: "contact.address1", repairedAddress: "1 Example Street" },
+  { startingMode: "a saved separate address", savedMode: "explicit", repairPath: "employee.address1", repairedAddress: "2 Example Street" },
+])("holds a newly conflicting mode choice from $startingMode until repaired", async ({ savedMode, repairPath, repairedAddress }) => {
+  const world = editorWorld(), host = await mountEditor(world);
+  await act(async () => world.externalChange({ "employee.address1": "1 Example Street", "contact.address1": "2 Example Street",
+    ...(savedMode === "" ? {} : { "contactAddress.kind": savedMode }) }));
+  assert.equal(addressMode(host).dataset.value, savedMode);
+
+  await chooseAddressMode(host, "same-as-employee");
+  await saveEdits();
+  assert.equal(world.commands.length, 0);
+  assert.equal(addressMode(host).dataset.value, "same-as-employee");
+  assert.match(host.textContent ?? "", /Resolve the conflicting contact address fields/u);
+  assert.equal(button(host, "Approve records").disabled, true);
+  assert.equal(host.textContent?.includes("Discard local changes"), false);
+
+  await act(async () => changeInput(host, repairPath, repairedAddress));
+  await saveEdits();
+  assert.equal(world.commands.length, 1);
+  const request = world.commands[0];
+  assert.ok(request.family === "ocr-review" && request.type === "correct-ocr-record");
+  assert.equal(request.payload.contactAddress?.kind, "same-as-employee");
+  assert.equal(request.payload.contactAddress.fields.address1, repairedAddress);
+  assert.deepEqual(world.page().ocr?.revision.records[0].contactAddress, request.payload.contactAddress);
+  assert.equal(addressMode(host).dataset.value, "same-as-employee");
 });
 
 it("keeps a waiting address draft blocked when the saved review changes", async () => {

@@ -70,8 +70,7 @@ export function sendableDraft(client: DashboardClient, memory: ReviewMemory): Se
 
 function draftCorrection(page: ReviewPage, [recordId, values]: [string, Record<string, string>]) {
   const payload = correctedOcrRecord(page, recordId, values);
-  const record = page.ocr?.revision.records.find(candidate => candidate.recordId === recordId);
-  if (record !== undefined) assertContactAddressRepair(record, values, payload);
+  assertContactAddressRepair(values, payload);
   return { type: "correct-ocr-record", payload };
 }
 
