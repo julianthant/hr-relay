@@ -98,7 +98,7 @@ _29 registered stores · 121 bound tasks · 0 pending contracts._
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `ucpath/read-oath-profile` | Read Oath Signature dates | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `profile` | 0 (re-read every run) | bound |
+| `ucpath/read-oath-profile` | Read Oath Signature dates | read | read | `ucpath` (read) | — | `emplId`, `expectedName`, `signatureDate` | `profile` | 0 (re-read every run) | bound |
 | `ucpath/match-oath-signature` | Find exact Oath Signature date | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `signatureDate` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/stage-oath-signature` | Prepare Oath Signature date | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `signatureDate` | `profile`, `stagedPageState` | — | bound |
 | `ucpath/save-oath-signature` | Save Oath Signature date | commit | save | `ucpath` (transaction) | — | `emplId`, `expectedName`, `signatureDate` | `proof` | — | bound |

@@ -25,10 +25,8 @@ export const SIGNATURE_SAVE_STEP = Object.freeze({ ...defineWorkflowStep({ key: 
 const entries = defineStepEntries(SIGNATURE_SAVE_STEP);
 
 function buildSignatureSave(author: WorkflowAuthor<typeof OathSignatureInputSchema>, crm: ReturnType<typeof buildCrmWitness>, employment: ReturnType<typeof buildEmployment>) {
-  const profile = author.task(entries.task("signature-profile", UcpathReadOathProfile, { replay: "always-rerun" }), [employment.target], ({ outputs }) => {
-    const { emplId, expectedName } = outputs["employment-plan"];
-    return { emplId, expectedName };
-  });
+  const profile = author.task(entries.task("signature-profile", UcpathReadOathProfile, { replay: "always-rerun" }), [employment.target],
+    ({ outputs }) => outputs["employment-plan"]);
   const saved = author.transaction(entries.transaction("signature-save", { label: SIGNATURE_SAVE_STEP.label,
     prepare: UcpathStageOathSignature, commit: UcpathSaveOathSignature, dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 45_000 }), [employment.target, profile], {
     prepareBind: ({ outputs }) => outputs["employment-plan"], commitBind: ({ outputs }) => outputs["employment-plan"],

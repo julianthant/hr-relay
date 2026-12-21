@@ -25,6 +25,7 @@ import { requestOathRecheck } from "./oath-signature-recovery.js";
 export const oathCompiled = compileWorkflow(oathSignatureWorkflow);
 export type OathWorldOptions = {
   dates?: string[];
+  externalDate?: string;
   witness?: CrmOathWitness;
   failSave?: "before" | "after" | "wrong-date";
   wrongEmployee?: boolean;
@@ -58,6 +59,9 @@ function fakeOathDriver(events: string[], options: OathWorldOptions, now: () => 
     async readOathProfile() {
       events.push("profile-read");
       prepared = undefined;
+      if (options.externalDate !== undefined) {
+        profile = OathProfileSchema.parse({ ...profile, dates: [options.externalDate], explicitEmpty: false });
+      }
       return snapshot();
     },
     async stageOathSignature(input: OathTarget) {
