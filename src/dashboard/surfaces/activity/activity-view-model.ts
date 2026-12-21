@@ -85,23 +85,23 @@ export function activityFailureRate(failed: number, terminal: number): string {
   return terminal === 0 ? "No terminal runs" : `${failed} of ${terminal} terminal runs · ${Math.round(failed / terminal * 100)}%`;
 }
 
-export type CsvExport = Readonly<{ exporting: boolean; error?: string; exportCsv: () => Promise<void> }>;
+export type CsvExport = Readonly<{ disabled: boolean; exporting: boolean; error?: string; exportCsv: () => Promise<void> }>;
 
 export function useCsvExport(data: ActivityViewState, onExport: ((format: "csv" | "xlsx") => void | Promise<void>) | undefined): CsvExport {
   const [exporting, setExporting] = useState<object>();
   const [exportError, setExportError] = useState<{ report: ActivityViewState; reason: string }>();
-  const latest = useRef(data);
-  latest.current = data;
+  const latest = useRef({ data, onExport });
+  latest.current = { data, onExport };
   const requestRef = useRef<object | undefined>(undefined);
   const exportCsv = async () => {
-    if (!onExport || data.state !== 'loaded' || requestRef.current) return;
+    if (!onExport || data.state !== "loaded" || latest.current.onExport !== onExport || latest.current.data !== data || requestRef.current) return;
     const report = data;
     const request = {};
     requestRef.current = request;
     setExporting(request);
     setExportError(undefined);
     try { await onExport('csv'); }
-    catch { if (requestRef.current === request && latest.current === report) setExportError({ report, reason: 'CSV export unavailable. Try again from this report.' }); }
+    catch { if (requestRef.current === request && latest.current.data === report) setExportError({ report, reason: 'CSV export unavailable. Try again from this report.' }); }
     finally {
       if (requestRef.current === request) {
         requestRef.current = undefined;
@@ -109,5 +109,5 @@ export function useCsvExport(data: ActivityViewState, onExport: ((format: "csv" 
       }
     }
   };
-  return { exporting: !!exporting, error: exportError?.report === data ? exportError.reason : undefined, exportCsv };
+  return { disabled: !onExport || !!exporting, exporting: !!exporting, error: exportError?.report === data ? exportError.reason : undefined, exportCsv };
 }

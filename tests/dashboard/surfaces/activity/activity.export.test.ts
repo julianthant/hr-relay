@@ -39,26 +39,32 @@ it.each([
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this.download); });
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   const button = () => { const node = [...host.querySelectorAll("button")].find(node => node.textContent === "Export"); assert(node); return node; };
+  const render = (range: string) => act(async () => root.render(createElement(ActivityReport, { client, range, today: report.to, onRange() {} })));
   try {
-    await act(async () => root.render(createElement(ActivityReport, { client, range: `${report.from}..${report.to}`, today: report.to, onRange() {} })));
-    assert.equal(button().disabled, false);
+    await render(`${report.from}..${report.to}`);
+    assert.equal(button().hasAttribute("aria-disabled"), false);
     await act(async () => button().click());
-    assert.equal(button().disabled, true); assert.equal(button().getAttribute("aria-busy"), "true");
+    assert.equal(button().getAttribute("aria-disabled"), "true"); assert.equal(button().getAttribute("aria-busy"), "true");
     await act(async () => button().click()); assert.equal(exportCsv.mock.calls.length, 1); assert.equal(exportCsv.mock.calls[0]?.[0], selected);
     assert.equal(createUrl.mock.calls.length, 0);
     await act(async () => download.resolve({ filename: "canonical.csv", mediaType: "text/csv; charset=utf-8", bytes: new ArrayBuffer(2) }));
-    assert.equal(button().disabled, false); assert.deepEqual(downloads, ["canonical.csv"]); assert.equal(createUrl.mock.calls.length, 1);
+    assert.equal(button().hasAttribute("aria-disabled"), false); assert.deepEqual(downloads, ["canonical.csv"]); assert.equal(createUrl.mock.calls.length, 1);
     await act(async () => { vi.advanceTimersByTime(1000); }); assert.deepEqual(revokeUrl.mock.calls, [["blob:synthetic-csv"]]);
     download = Promise.withResolvers();
-    await act(async () => button().click()); assert.equal(button().disabled, true);
+    await act(async () => button().click()); assert.equal(button().getAttribute("aria-disabled"), "true");
     await act(async () => download.reject(refusal));
-    assert.equal(button().disabled, false); assert(host.textContent?.includes(expectedMessage)); assert.equal(click.mock.calls.length, 1);
+    assert.equal(button().hasAttribute("aria-disabled"), false); assert(host.textContent?.includes(expectedMessage)); assert.equal(click.mock.calls.length, 1);
     download = Promise.withResolvers();
     await act(async () => button().click());
     assert.equal(host.textContent?.includes(expectedMessage), false);
     await act(async () => download.resolve({ filename: "retry.csv", mediaType: "text/csv; charset=utf-8", bytes: new ArrayBuffer(2) }));
     assert.deepEqual(downloads, ["canonical.csv", "retry.csv"]);
     assert.equal(host.textContent?.includes(expectedMessage), false);
+    await render(`${report.to}..${report.from}`);
+    assert.equal(button().getAttribute("aria-disabled"), "true");
+    await act(async () => button().click());
+    assert.equal(exportCsv.mock.calls.length, 3);
+    assert.deepEqual(downloads, ["canonical.csv", "retry.csv"]);
   } finally {
     await act(async () => root.unmount()); host.remove(); click.mockRestore(); vi.unstubAllGlobals(); vi.clearAllTimers(); vi.useRealTimers();
     if (createDescriptor) Object.defineProperty(URL, "createObjectURL", createDescriptor); else Reflect.deleteProperty(URL, "createObjectURL");

@@ -31,6 +31,63 @@ function summaryRetry(host: HTMLElement, results: HTMLElement) {
   return retry;
 }
 
+it.each([
+  ["success", "focus stays"],
+  ["success", "focus moves"],
+  ["refusal", "focus stays"],
+  ["refusal", "focus moves"],
+] as const)("keeps Export focus and blocks stale activation through passive refresh %s when %s", async (outcome, mode) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const selected = selection([{ status: "failed" }]);
+  const refreshed = selection([{ status: "done" }]);
+  const client = clientOf(selected);
+  const refresh = Promise.withResolvers<typeof selected>();
+  const population = vi.mocked(client.activityPopulation).mockResolvedValueOnce(selected).mockReturnValueOnce(refresh.promise);
+  const exportCsv = vi.mocked(client.exportActivityPopulationCsv).mockRejectedValueOnce(refusal);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const exportButton = () => [...host.querySelectorAll("button")].find(button => button.textContent === "Export");
+  try {
+    await act(async () => root.render(createElement(ActivityReport, {
+      client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {},
+    })));
+    const action = exportButton();
+    const previous = host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]');
+    assert.ok(action && previous);
+    assert.equal(action.hasAttribute("aria-disabled"), false);
+    action.focus();
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.equal(population.mock.calls.length, 2);
+    assert.equal(exportButton() === action && document.activeElement === action, true);
+    assert.equal(action.getAttribute("aria-disabled"), "true");
+    assert.equal(action.disabled, false);
+    assert.equal(action.tabIndex, 0);
+    await act(async () => {
+      action.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+      action.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    });
+    assert.equal(exportCsv.mock.calls.length, 0);
+    if (mode === "focus moves") previous.focus();
+    if (outcome === "refusal") await act(async () => refresh.reject(refusal));
+    else await act(async () => refresh.resolve(refreshed));
+    assert.equal(exportButton() === action && document.activeElement === (mode === "focus moves" ? previous : action), true);
+    assert.equal(action.getAttribute("aria-disabled"), outcome === "refusal" ? "true" : null);
+    assert.equal(action.disabled, false);
+    assert.deepEqual(summaryAlerts(host).map(alert => alert.textContent), outcome === "refusal" ? [failureText] : []);
+    assert.equal(exportCsv.mock.calls.length, 0);
+    await act(async () => action.click());
+    assert.equal(exportCsv.mock.calls.length, outcome === "refusal" ? 0 : 1);
+    if (outcome === "success") assert.equal(exportCsv.mock.calls[0]?.[0] === refreshed, true);
+    assert.deepEqual(population.mock.calls.map(([from, to]) => [from, to]), Array.from({ length: 2 }, () => [selected.report.from, selected.report.to]));
+    assert.equal(vi.mocked(client.readActivityPopulation).mock.calls.length, 0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics summary after two reconnect refusals when %s", async mode => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -69,9 +126,9 @@ it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics
     assert.equal(population.mock.calls.length, 3);
     assert.equal(summaryRetry(host, results) === retry && summaryAlerts(host)[0] === alert, true);
     assert.equal(document.activeElement === details, true);
-    assert.equal(exportButton.disabled, true);
+    assert.equal(exportButton.getAttribute("aria-disabled"), "true");
     await act(async () => drilldown.click());
-    assert.equal(host.querySelector('[aria-label="Analytics runs"]'), null);
+    assert.equal(host.querySelector('[aria-label="Analytics runs"]') === null, true);
     await act(async () => { retry.focus(); retry.click(); });
     assert.equal(population.mock.calls.length, 4);
     assert.equal(document.activeElement === results, true);
@@ -90,7 +147,7 @@ it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics
     assert.equal(summaryAlerts(host).length, 0);
     assert.equal(details.isConnected && details.getAttribute("aria-expanded") === "true", true);
     assert.equal(drilldown.isConnected, false);
-    assert.equal(exportButton.disabled, false);
+    assert.equal(exportButton.hasAttribute("aria-disabled"), false);
     assert.equal(population.mock.calls.length, 5);
     assert.equal(vi.mocked(client.readActivityPopulation).mock.calls.length, 0);
     assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
@@ -146,19 +203,19 @@ it.each([
     assert.equal(retryActions()[0] === retry && summaryAlerts(host)[0] === alert, true);
     assert.equal(document.activeElement === retry, true);
     assert.equal(shownPeriod(), analyticsPeriodLabel(requested.report));
-    assert.equal(results.querySelector('[aria-label="Runs"]'), null);
+    assert.equal(results.querySelector('[aria-label="Runs"]') === null, true);
     if (focus === "focus moves") previousPeriod.focus();
     if (outcome === "503") {
       await act(async () => reconnect.reject(refusal));
       assert.equal(retryActions().length, 1);
       assert.equal(retryActions()[0] === retry && summaryAlerts(host)[0] === alert, true);
-      assert.equal(results.querySelector('[aria-label="Runs"]'), null);
+      assert.equal(results.querySelector('[aria-label="Runs"]') === null, true);
     } else {
       await act(async () => reconnect.resolve(requested));
       assert.equal(retry.isConnected || alert.isConnected, false);
       assert.equal(retryActions().length, 0);
       assert.ok(results.querySelector('[aria-label="Runs"]'));
-      assert.equal(results.querySelector('[aria-label="Open failed runs"]'), null);
+      assert.equal(results.querySelector('[aria-label="Open failed runs"]') === null, true);
     }
     assert.equal(document.activeElement === (focus === "focus moves" ? previousPeriod : outcome === "503" ? retry : results), true);
     assert.equal(shownPeriod(), analyticsPeriodLabel(requested.report));

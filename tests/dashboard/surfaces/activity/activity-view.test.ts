@@ -29,9 +29,9 @@ it('exports CSV exactly once while pending and retains refusal feedback', async 
   let reject!: () => void;
   const onExport = vi.fn(() => new Promise<void>((_, fail) => { reject = () => fail(new Error('refused')); }));
   await render(data, onExport); await act(async () => button().click());
-  assert(button().disabled); assert.equal(button().getAttribute('aria-busy'), 'true');
+  assert.equal(button().getAttribute('aria-disabled'), 'true'); assert.equal(button().getAttribute('aria-busy'), 'true');
   await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
-  await act(async () => reject()); assert.match(document.body.textContent, /CSV export unavailable/); assert(!button().disabled);
+  await act(async () => reject()); assert.match(document.body.textContent, /CSV export unavailable/); assert.equal(button().hasAttribute('aria-disabled'), false);
 });
 it('ignores a late refusal from a replaced report and disables missing authority', async () => {
   let reject!: () => void;
@@ -39,10 +39,10 @@ it('ignores a late refusal from a replaced report and disables missing authority
   await act(async () => button().click());
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
   await act(async () => reject()); assert.doesNotMatch(document.body.textContent, /CSV export unavailable/);
-  for (const report of [{ state: 'loading' }, { state: 'unavailable', reason: 'Unavailable' }, data] as const) { await render(report); assert(button().disabled); }
+  for (const report of [{ state: 'loading' }, { state: 'unavailable', reason: 'Unavailable' }, data] as const) { await render(report); assert.equal(button().getAttribute('aria-disabled'), 'true'); }
 });
 it('supports the existing synchronous export callback', async () => {
-  const onExport = vi.fn(); await render(data, onExport); await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]); assert(!button().disabled);
+  const onExport = vi.fn(); await render(data, onExport); await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]); assert.equal(button().hasAttribute('aria-disabled'), false);
 });
 
 it('the mock report refuses export visibly without starting a download', async () => {
@@ -137,7 +137,7 @@ it('says one plain sentence for an empty period and keeps the period control', a
   assert.match(document.body.textContent, /No runs in this period/);
   assert.doesNotMatch(document.body.textContent, /0 runs in this period|Open a row to see what went wrong/);
   assert([...document.querySelectorAll('fieldset legend')].some(item => item.textContent === 'Report period'));
-  assert(button().disabled);
+  assert.equal(button().getAttribute('aria-disabled'), 'true');
   assert.match(document.querySelector('[class*="min-h-[60vh]"]')?.textContent ?? '', /No runs in this period/);
 });
 
@@ -179,12 +179,11 @@ it('while the report loads, shows a busy region and no guessed sections', async 
 });
 
 const openRuns = () => [...document.querySelectorAll('button')].filter(link => link.textContent?.includes('Open runs'));
-
 it('while another range loads, keeps the last report under its own period with Export and Open runs locked', async () => {
   if (!root) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   const next = { from: '2026-01-01', to: '2026-01-07' };
   const opened: unknown[] = [];
-  const props = { data, onExport() {}, browsing: { selection: null, onSelection(browse: unknown) { opened.push(browse); } } };
+  const props = { data, onExport: vi.fn(), browsing: { selection: null, onSelection(browse: unknown) { opened.push(browse); } } };
   await act(async () => root?.render(createElement(ActivityView, { ...props, period: samplePeriod(ACTIVITY_SAMPLE_RANGE) })));
   const expand = document.querySelector<HTMLButtonElement>('table[aria-label="Workflows"] button[aria-expanded="false"]'); assert(expand);
   await act(async () => expand.click());
@@ -193,14 +192,15 @@ it('while another range loads, keeps the last report under its own period with E
   await act(async () => link.click());
   assert.equal(opened.length, 1);
   assert.equal(document.querySelector('[data-analytics-reading] > *') === null, true);
-  assert.equal(button().disabled, false);
+  assert.equal(button().hasAttribute('aria-disabled'), false);
   await act(async () => root?.render(createElement(ActivityView, { ...props, period: samplePeriod(next), blocked: true, reading: true })));
   assert(document.querySelector('table[aria-label="Workflows"] button[aria-expanded="true"]'));
   assert.deepEqual(openRuns().map(run => run === link), [true]);
   assert.equal(link.disabled, true);
   await act(async () => link.click());
   assert.equal(opened.length, 1);
-  assert.equal(button().disabled, true);
+  assert.equal(button().getAttribute('aria-disabled'), 'true');
+  await act(async () => button().click()); assert.equal(props.onExport.mock.calls.length, 0);
   const spinner = document.querySelector('[data-analytics-reading] > *'); assert(spinner);
   const slot = spinner.parentElement; const nextButton = document.querySelector('[aria-label="Next period"]'); assert(slot && nextButton);
   assert(nextButton.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING);

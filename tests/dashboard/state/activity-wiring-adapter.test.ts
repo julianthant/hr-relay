@@ -292,11 +292,11 @@ it.each(["browse refusal", "hidden run"] as const)("settles repeated Runs Retry 
         assert.equal(population.mock.calls.length, populationCount + 3);
         await act(async () => failedPopulation.reject(new Error("synthetic population refresh refusal")));
         assert.equal(read.mock.calls.length, browseCount + 2);
-        assert.equal(retry(), restored);
+        assert.equal(retry() === restored, true);
         await act(async () => lateBrowse.resolve({ selection: selected, browse: browseResult(selected, browse) }));
         assert.equal(read.mock.calls.length, browseCount + 2);
-        assert.equal(retry(), restored);
-        assert.equal(document.activeElement, restored);
+        assert.equal(retry() === restored, true);
+        assert.equal(document.activeElement === restored, true);
       }
     }
   } finally { await dispose(); }

@@ -420,7 +420,7 @@ it.each(["Runs", "Logs"] as const)("recovers an interrupted first %s read after 
     assert.equal(read.mock.calls.length, 1);
     assert.deepEqual(alerts(), [`Couldn't load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`]);
     assert.equal(loadedRetry(host) === retry && document.activeElement === retry, true);
-    assert.equal(host.querySelector(`table, ${logsSelector}`), null);
+    assert.equal(host.querySelector(`table, ${logsSelector}`) === null, true);
     assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
     await activateLoadedRetry(host, retry);
     assert.equal(population.mock.calls.length, 4);
@@ -499,8 +499,8 @@ it.each([
     assertSearch();
     await act(async () => nextBrowse.resolve({ selection: recovered, browse: browseResult(recovered, browse) }));
     assertSearch();
-    assert.equal(host.querySelector(loadingSelector), null);
-    assert.equal(host.querySelector('[role="alert"]'), null);
+    assert.equal(host.querySelector(loadingSelector) === null, true);
+    assert.equal(host.querySelector('[role="alert"]') === null, true);
     assert.equal([...host.querySelectorAll("button")].some(node => node.textContent === "Retry"), false);
     assert.equal(document.activeElement === (mode === "outside" ? outside : host.querySelector(focusTarget)), true);
     if (row) assert.equal(row.getAttribute("aria-disabled"), null);

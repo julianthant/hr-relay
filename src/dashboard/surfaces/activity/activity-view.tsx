@@ -54,15 +54,15 @@ function ReportBody({ focus, ...props }: ReportBodyProps & { focus: ReportFocus 
   </section>;
 }
 
-function ReportToolbar({ period: { range, today, onRange }, reading, loaded, held, workflow, onWorkflow, locked, csv, toolbarFocus }: Readonly<{
+function ReportToolbar({ period: { range, today, onRange }, reading, loaded, held, workflow, onWorkflow, csv, toolbarFocus }: Readonly<{
   period: ActivityPeriod; reading: boolean; loaded?: ActivitySummary;
-  held: boolean; workflow: string; onWorkflow: (workflow: string) => void; locked: boolean; csv: CsvExport; toolbarFocus?: ComponentProps<typeof AnalyticsToolbar>["toolbarFocus"];
+  held: boolean; workflow: string; onWorkflow: (workflow: string) => void; csv: CsvExport; toolbarFocus?: ComponentProps<typeof AnalyticsToolbar>["toolbarFocus"];
 }>) {
-  const disabled = !loaded || noRuns(loaded.analytics) || locked || csv.exporting;
   return <AnalyticsToolbar toolbarFocus={toolbarFocus} range={range} shown={held && loaded ? loaded.range : range} reading={reading} today={today} onRange={onRange}
     workflows={loaded ? loaded.analytics.workflows : []} workflow={workflow} onWorkflow={onWorkflow}
     exportButton={<span className="flex items-center gap-2">
-      <Button variant="secondary" aria-busy={csv.exporting || undefined} disabled={disabled}
+      <Button variant="secondary" aria-busy={csv.exporting || undefined} aria-disabled={csv.disabled || undefined}
+        className="aria-disabled:pointer-events-none aria-disabled:opacity-45"
         icon={csv.exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void csv.exportCsv()}>Export</Button>
     </span>} />;
 }
@@ -96,6 +96,11 @@ function reportNotices({ data, target, browse, notice, blocked, busy }: {
   return { notice };
 }
 
+function canExportReport(data: ActivityViewState, range: ActivityDateRange, busy: boolean, blocked: boolean) {
+  return !busy && !blocked && data.state === "loaded" && data.populationRefusal === undefined
+    && data.report.range.from === range.from && data.report.range.to === range.to && !noRuns(data.report.analytics);
+}
+
 export function ActivityView({ data, period, browsing, onExport, onRetry, notice, exportNotice, pending = false, reading = false, blocked = false }: {
   data: ActivityViewState; period: ActivityPeriod; browsing?: ActivityBrowsing; onRetry?: () => void;
   onExport?: (format: "csv" | "xlsx") => void | Promise<void>; notice?: string; exportNotice?: string;
@@ -104,10 +109,11 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
   const [chosen, setWorkflow] = useState("all");
   const { range } = period;
   const { loaded, workflow, held } = reportFacts(data, range, chosen, blocked);
-  const csv = useCsvExport(data, onExport);
+  const busy = reading || pending;
+  const exportAction = canExportReport(data, range, busy, blocked) ? onExport : undefined;
+  const csv = useCsvExport(data, exportAction);
   const target = browseTarget(loaded, browsing);
   const { browse, owner, selection } = browsing ?? {};
-  const busy = reading || pending;
   const messages = reportNotices({ data, target: !!target, browse, notice, blocked, busy });
   const { focus, toolbarFocus } = useActivityPopulationFocus(JSON.stringify([range, selection]), {
     loaded: loaded !== undefined, showRuns: target !== undefined, owner, reading, refusal: messages.reason, onRetry,
@@ -116,7 +122,7 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
     {target && <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browse} />}
     {!target && <ReportToolbar toolbarFocus={selection ? toolbarFocus : undefined}
       period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}
-      locked={pending || blocked || !onExport} csv={csv} />}
+      csv={csv} />}
     <ReportNotices error={csv.error} exportNotice={loaded ? exportNotice : undefined}
       notice={messages.notice} blocked={blocked} reading={busy} />
     <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
