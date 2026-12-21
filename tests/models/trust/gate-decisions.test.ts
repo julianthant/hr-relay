@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { GateDecisionArmSchema, GATE_DECISIONS, GateDecisionDeclarationSchema, gateDecisionFor } from "../../../src/models/trust/gate-decisions.js";
+import {
+  GateDecisionArmSchema, GATE_DECISIONS, GateDecisionDeclarationSchema, GateDecisionOutcomeSchema, gateDecisionFor,
+} from "../../../src/models/trust/gate-decisions.js";
 
 describe("gate resolution declarations", () => {
   it("declares the private workbook source and exact pending input binding for every roster proof", () => {
@@ -24,6 +26,12 @@ describe("gate resolution declarations", () => {
         { source: "workbook-reference", boundNodeId: "document-rows", boundOutputPath: "referenceDigest" });
     }
   });
+});
+
+it("re-exports the shared gate outcome enum", () => {
+  assert.equal(GateDecisionOutcomeSchema.parse("taken"), "taken");
+  assert.equal(GateDecisionOutcomeSchema.parse("approved"), "approved");
+  assert.equal(GateDecisionOutcomeSchema.safeParse("continue").success, false);
 });
 
 it("requires option labels and permits concise hints", () => {

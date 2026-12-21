@@ -1,10 +1,11 @@
 import { z } from "zod";
-import { referenceComparisonForGate } from "../processing/workbooks/reference-fields.js";
+import { referenceComparisonForGate } from "../processing/workbooks/reference-ids.js";
 import { gateDecisionEntries } from "./gate-decision-entries.js";
 import { GateIdSchema, WorkflowIdSchema, NodeIdSchema } from "../../rules/identity/ids.js";
 import { EvidenceLeafPathSchema } from "./evidence-field.js";
 import { OcrApprovalReferenceSchema } from "../workflows/ocr/result.js";
-import { OperatorGateResolutionSchema } from "../workflow/gates.js";
+import { GateDecisionOutcomeSchema } from "./gate-decision-outcome.js";
+export { GateDecisionOutcomeSchema, type GateDecisionOutcome } from "./gate-decision-outcome.js";
 
 export const SNAPSHOT_APPROVAL_DECISIONS = Object.freeze([
   Object.freeze({ workflowId: WorkflowIdSchema.parse("ocr"), gateId: GateIdSchema.parse("approve-records"), result: OcrApprovalReferenceSchema }),
@@ -13,11 +14,6 @@ export const SNAPSHOT_APPROVAL_DECISIONS = Object.freeze([
 export function findSnapshotApprovalDecision(workflowId: string, gateId: string) {
   return SNAPSHOT_APPROVAL_DECISIONS.find(declaration => declaration.workflowId === workflowId && declaration.gateId === gateId);
 }
-
-export const GateDecisionOutcomeSchema = z.enum([
-  "taken", "not-taken", "blocked", ...OperatorGateResolutionSchema.options,
-]);
-export type GateDecisionOutcome = z.infer<typeof GateDecisionOutcomeSchema>;
 
 export const GateDecisionArmSchema = z.strictObject({
   value: z.string().min(1),
