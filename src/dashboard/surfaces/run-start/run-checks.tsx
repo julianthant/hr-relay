@@ -7,8 +7,9 @@ import { failedCheckSentence, type RunCheckRow, type RunChecksState } from "./ru
 
 const STATUS = "flex items-center gap-2 text-body text-ui-secondary";
 
-function RowEnd({ item, onFix }: { item: RunCheckRow; onFix: (item: RunCheckRow) => void }) {
+function RowEnd({ item, onFix, onRecheck }: { item: RunCheckRow; onFix: (item: RunCheckRow) => void; onRecheck: (() => void) | null }) {
   if (item.verdict === "warning") return <span className={STATUS}><TriangleAlert aria-hidden className={`${dsIcon.md} text-ui-warning`} />Warning</span>;
+  if (item.unverified && onRecheck !== null) return <Button variant="secondary" size="sm" onClick={onRecheck} aria-label={`Check again: ${item.title}`}>Check again</Button>;
   if (item.fix === undefined) return <span className={STATUS}><CircleAlert aria-hidden className={`${dsIcon.md} text-ui-danger`} />Failed</span>;
   return <Button variant="danger" size="sm" data-run-check-fix={item.check} onClick={() => onFix(item)}>{item.fix.label}</Button>;
 }
@@ -35,7 +36,14 @@ export function RunChecksStage({ checks, onFix, onRecheck }: { checks: RunChecks
     {checks.state === "ready" && problems.length === 0 && <RunList label="Check results"><RunListRow title="Ready to start" lead={<Check aria-hidden className={`${dsIcon.lg} text-ui-positive`} />} /></RunList>}
     {checks.state === "ready" && problems.length > 0 && <RunList label="Check results">
       {problems.map(item =>
-        <RunListRow key={item.check} title={<span data-run-check={item.check} tabIndex={-1} className="outline-none">{item.title}</span>} description={item.description} wrapNote><RowEnd item={item} onFix={onFix} /></RunListRow>)}
+        <RunListRow
+          key={item.check}
+          title={<span data-run-check={item.check} tabIndex={-1} className="outline-none">{item.title}</span>}
+          description={item.description}
+          wrapNote
+        >
+          <RowEnd item={item} onFix={onFix} onRecheck={onRecheck} />
+        </RunListRow>)}
     </RunList>}
   </section>;
 }

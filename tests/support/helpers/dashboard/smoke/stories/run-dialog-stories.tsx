@@ -30,7 +30,7 @@ function DialogScene({ client, rerun, before, catalog = RUN_DIALOG_CATALOG, work
   before?.();
   return <StoryFrame><DashboardClientProvider client={client}><SceneBinding>
     <RunStartDialog open onOpenChange={noop} catalog={catalog} panelWorkflowId={workflowId} actorId={RUN_DIALOG_ACTOR}
-      onFixCheck={noop} {...(rerun === true ? { rerun: { source: RUN_DIALOG_RERUN_SOURCE } } : {})} />
+      settingsFix={{ open: noop, duoNotSetUp: true }} {...(rerun === true ? { rerun: { source: RUN_DIALOG_RERUN_SOURCE } } : {})} />
   </SceneBinding></DashboardClientProvider></StoryFrame>;
 }
 
@@ -64,7 +64,7 @@ const scene = (title: string, client: () => DashboardClient, stage: RunStartStag
 const reading = (...checks: ServedCheck[]) => () => runDialogClient({ readPreflight: async () => runDialogReadiness(checks) });
 const PASS: ServedCheck = { check: PreflightCheckIdSchema.parse("config.valid"), status: "pass" };
 const WARN: ServedCheck = { check: PreflightCheckIdSchema.parse("provider.census"), status: "warning", summary: "The address lookup is slow." };
-const FIXABLE: ServedCheck = { check: PreflightCheckIdSchema.parse("secrets.ucpath-sso"), status: "fail", summary: "The UCPath password is missing." };
+const FIXABLE: ServedCheck = { check: PreflightCheckIdSchema.parse("fiscal.current"), status: "fail", summary: "The fiscal dates are missing." };
 const UNFIXABLE: ServedCheck = { check: PreflightCheckIdSchema.parse("filesystem.health"), status: "fail", summary: "Relay is out of disk space." };
 const rerunClient = (served: Partial<DashboardClient> = {}, outcome: "failed" | "done" = "failed") => () => runDialogClient({ rerunValues: async () => runDialogRerunSnapshot(outcome), previewRerunWarnings: async () => runDialogRerunWarning(false), ...served });
 const writeRerunClient = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ rerunValues: async () => runDialogWriteRerunSnapshot(), previewRerunWarnings: async () => runDialogRerunWarning(false), ...served });

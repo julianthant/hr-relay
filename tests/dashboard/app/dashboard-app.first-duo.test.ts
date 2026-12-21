@@ -2,16 +2,13 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { it, vi } from "vitest";
-import { firstDuoCeremonyReplies, firstDuoIdle } from "../../support/fixtures/dashboard/first-duo-ceremony.js";
+import { firstDuoIdle, firstDuoReplies } from "../../support/fixtures/dashboard/first-duo-ceremony.js";
 import { settingsStoryServer, type SettingsCredentials } from "../../support/fixtures/dashboard/settings-story-fixtures.js";
 import { active, dashboardServer, start } from "./startup/startup-harness.js";
 
 const operationId = "00000000-0000-4000-8000-000000000003";
-const initial = { ...active, duoState: "not-set-up", account: {} };
-const ready = { state: "duo-reenrol", profileId: initial.profileId, operationId, step: "ready", browser: { state: "open", generation: 1 },
+const ready = { state: "duo-reenrol", profileId: active.profileId, operationId, step: "ready", browser: { state: "open", generation: 1 },
   methods: { key: { state: "complete", operatorConfirmed: true, ceremonyObserved: true, portalAccepted: false, exactCredentialRequestObserved: false } } } as const;
-const interrupted = { ...ready, cancelOnly: true, step: "duo",
-  methods: { key: { ...ready.methods.key, state: "unavailable", operatorConfirmed: false, ceremonyObserved: false } } };
 const button = (label: string) => {
   const control = [...document.querySelectorAll("button")].find(node => (node.getAttribute("aria-label") ?? node.textContent) === label);
   assert.ok(control, label);
@@ -19,64 +16,10 @@ const button = (label: string) => {
 };
 const click = (label: string) => act(async () => button(label).click());
 
-function beginResponse(outcome: string, closed: boolean, late: Promise<Response>) {
-  if (outcome === "late") return late;
-  if (outcome === "missing") return Response.json({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }, { status: 409 });
-  if (outcome.startsWith("interrupted")) {
-    if (!closed) return Response.json(interrupted);
-    return Response.json({ ...ready, operationId: "00000000-0000-4000-8000-000000000004", step: "duo",
-      methods: { key: { ...interrupted.methods.key, state: "idle" } } });
-  }
-  return Response.json(outcome === "foreign" ? { ...ready, profileId: operationId } : ready);
-}
-
-function finishRefusal(outcome: string): Response | undefined {
-  if (outcome === "interrupted-busy") return Response.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, { status: 409 });
-  if (outcome === "interrupted-closure") return Response.json({ state: "refused", code: "BROWSER_CLOSURE_UNPROVED" }, { status: 409 });
-  if (outcome === "changed") return Response.json({ state: "refused", code: "PROFILE_AUTHORITY_CHANGED" }, { status: 409 });
-  if (outcome === "lost" || outcome === "interrupted-lost") throw new TypeError("lost");
-  if (outcome === "interrupted-epoch") return Response.json({ ...initial, epoch: initial.epoch + 1 });
-  if (outcome === "epoch") return Response.json({ ...active, epoch: active.epoch + 1 });
-  return undefined;
-}
-
-function duoReplies(outcome: string) {
-  let committed = false;
-  let closed = false;
-  const calls: unknown[] = [];
-  const late = Promise.withResolvers<Response>();
-  const ceremony = outcome.startsWith("ceremony-") ? firstDuoCeremonyReplies(ready, late.promise) : undefined;
-  const state = () => {
-    if (closed && (outcome === "refused" || outcome === "interrupted-readback")) {
-      return Response.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, { status: 409 });
-    }
-    if (closed && outcome.endsWith("malformed-readback")) return Response.json({ state: "active" });
-    return Response.json(committed ? active : initial);
-  };
-  const keys = () => Response.json({ profileId: active.profileId, epoch: active.epoch,
-    snapshot: { revision: 2, keys: !committed && !(closed && outcome === "interrupted-key") ? []
-      : [{ id: "a".repeat(64), shortId: "aB12cd34", name: "Test key", addedAt: "2026-11-10T16:30:00.000Z" }] } });
-  const reenrol = (path: string, init: RequestInit | undefined) => {
-    const action = path.split("/").at(-1);
-    if (action === "read" && !ceremony) return Response.json(ready);
-    assert.ok(typeof init?.body === "string");
-    const body: unknown = JSON.parse(init.body);
-    if (action !== "read") calls.push([action, body]);
-    if (ceremony) return ceremony(action, body);
-    if (path.endsWith("/begin")) return beginResponse(outcome, closed, late.promise);
-    const refusal = finishRefusal(outcome);
-    if (refusal !== undefined) return refusal;
-    closed = true;
-    committed = path.endsWith("/commit");
-    return Response.json(committed ? active : initial);
-  };
-  return { calls, late, state, keys, reenrol, closed: () => closed };
-}
-
 async function mount(credentials: SettingsCredentials, outcome = "commit", at = "/?settings=account") {
   const story = settingsStoryServer({ credentials, save: outcome === "reject" ? "rejected" : "applied" });
   const fallback = dashboardServer();
-  const duo = duoReplies(outcome);
+  const duo = firstDuoReplies(outcome, active, ready);
   const reveal = Promise.withResolvers<void>();
   let reads = 0;
   const settings = async () => {
@@ -99,6 +42,26 @@ async function mount(credentials: SettingsCredentials, outcome = "commit", at = 
   }, at);
   return { ...app, calls: duo.calls, story, late: duo.late, reveal };
 }
+
+it.each(["cancel", "commit"])("keeps the launch workspace mounted during first Duo %s", async outcome => {
+  const app = await mount("saved", outcome, "/?start=1&settings=account&settingsFrom=run");
+  try {
+    await vi.waitFor(() => assert.equal(button("Set up Duo").disabled, false));
+    const workspace = app.host.querySelector(".dashboard-shell");
+    assert.ok(workspace);
+    await click("Set up Duo");
+    assert.ok(app.host.querySelector(".hub-duo-setup"));
+    assert.equal(workspace.isConnected, true);
+    await click(outcome === "cancel" ? "Cancel setup" : "Use this key");
+    await vi.waitFor(() => assert.ok(button(outcome === "cancel" ? "Set up Duo" : "Rename Test key")));
+    assert.ok(app.host.querySelector(".dashboard-shell") === workspace);
+    await click("Close settings");
+    await vi.waitFor(() => assert.ok(document.querySelector(".launch-dialog")));
+    assert.equal(app.calls.length, 2);
+  } finally {
+    await app.stop();
+  }
+});
 
 it.each(["open", "refused", "lost"])("opens the first Duo browser explicitly and settles Open Duo from its %s reply", async outcome => {
   const app = await mount("saved", `ceremony-${outcome}`);
@@ -228,6 +191,36 @@ it.each(["commit", "cancel", "move"])("restores Duo focus only after the inert w
   }
 });
 
+function linkedDuoLayout() {
+  const rect = new DOMRect(0, 0, 10, 10);
+  const getClientRects = Object.getOwnPropertyDescriptors(Element.prototype).getClientRects?.value;
+  assert.ok(getClientRects);
+  let visible = true;
+  const layout = vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
+    return visible && this.matches('[data-settings-path="security.duo"]')
+      ? Object.assign([rect], { item: (index: number) => index === 0 ? rect : null })
+      : getClientRects.call(this);
+  });
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(prefers-reduced-motion: reduce)", addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(performance.now()), 0));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+  const restore = () => {
+    layout.mockRestore();
+    vi.unstubAllGlobals();
+  };
+  return { setVisible: (next: boolean) => { visible = next; }, restore };
+}
+
+function assertDuoReturn(row: HTMLElement, workspace: Element, keptLaunch: boolean) {
+  if (keptLaunch) {
+    assert.ok(row.closest(".dashboard-shell") === workspace);
+    assert.ok(row.closest("[inert]") === null);
+  } else assert.ok(row.closest("[inert]"));
+  assert.ok(document.activeElement !== row);
+}
+
 it.each([
   ["commit", "", true],
   ["cancel", "", true],
@@ -237,19 +230,7 @@ it.each([
   ["cancel", "&start=1&settingsFrom=run", false],
 ] as const)("resolves linked Duo focus after delayed %s (workflow suffix %j, focus moved %s)", async (outcome, route, moved) => {
   let app: Awaited<ReturnType<typeof mount>> | undefined;
-  const rect = new DOMRect(0, 0, 10, 10);
-  const getClientRects = Object.getOwnPropertyDescriptors(Element.prototype).getClientRects?.value;
-  assert.ok(getClientRects);
-  const layout = vi.spyOn(Element.prototype, "getClientRects").mockImplementation(function (this: Element) {
-    return this.matches('[data-settings-path="security.duo"]')
-      ? Object.assign([rect], { item: (index: number) => index === 0 ? rect : null })
-      : getClientRects.call(this);
-  });
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(prefers-reduced-motion: reduce)", addEventListener: vi.fn(), removeEventListener: vi.fn(),
-  }));
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(performance.now()), 0));
-  vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
+  const layout = linkedDuoLayout();
   const input = document.createElement("input");
   try {
     const mounted = await mount("saved", "delayed-" + outcome, "/?settings=account&settingsTarget=security.duo" + route);
@@ -258,32 +239,41 @@ it.each([
     await vi.waitFor(() => {
       assert.equal(button("Set up Duo").disabled, false);
       assert.ok(duoRow());
-      assert.equal(document.activeElement === duoRow(), true);
+      assert.equal(document.activeElement === (route ? button("Set up Duo") : duoRow()), true);
     });
     if (route) assert.equal(new URLSearchParams(location.search).get("settingsFrom"), "run");
+    const workspace = mounted.host.querySelector(".dashboard-shell");
+    assert.ok(workspace);
     const original = duoRow();
     await click("Set up Duo");
     assert.equal(original?.isConnected, false);
+    layout.setVisible(false);
     await click(outcome === "commit" ? "Use this key" : "Cancel setup");
     const returned = duoRow();
-    assert.ok(returned?.closest("[inert]"));
-    assert.equal(document.activeElement !== returned, true);
+    assert.ok(returned);
+    assertDuoReturn(returned, workspace, route.length > 0);
     if (moved) {
       document.body.append(input);
       input.focus();
       input.value = "keep this draft";
       assert.equal(document.activeElement === input, true);
     }
-    await act(async () => mounted.reveal.resolve());
-    await vi.waitFor(() => assert.equal(mounted.host.querySelector("[data-startup-loading]") === null, true));
+    await act(async () => {
+      layout.setVisible(true);
+      returned.setAttribute("data-state", "visible");
+      mounted.reveal.resolve();
+    });
+    await vi.waitFor(() => {
+      assert.equal(mounted.host.querySelector("[data-startup-loading]") === null, true);
+      assert.ok(button("Edit UCSD username"));
+    });
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     assert.equal(document.activeElement === (moved ? input : returned), true);
     if (moved) assert.equal(input.value, "keep this draft");
   } finally {
     app?.reveal.resolve();
     input.remove();
-    layout.mockRestore();
-    vi.unstubAllGlobals();
+    layout.restore();
     await app?.stop();
   }
 });
