@@ -265,7 +265,9 @@ function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeo
     }
   }
   interrupt();
-  validateAuthorityFamilies(context, true, new Set([...ofKind("family")].map(family => z.enum(["workbook", "assistant-preference", "settings"]).parse(family))), { payloadDigests: closure.payloads, runVersions: { ids: closure.versions, digests: closure.removedPayloads } });
+  validateAuthorityFamilies(context, true,
+    new Set([...ofKind("family")].map(family => z.enum(["workbook", "assistant-preference", "settings"]).parse(family))),
+    { payloadDigests: closure.payloads, runVersions: { ids: closure.versions, digests: closure.removedPayloads } });
   const violations = invariantViolations(database, { run: runs, worker: ofKind("worker"), snapshot: ofKind("snapshot"), intent: ofKind("intent"), command: ofKind("command") });
   if (violations.length > 0) throw new Error("current composite authority is invalid");
   if (search === "none") return "scoped";

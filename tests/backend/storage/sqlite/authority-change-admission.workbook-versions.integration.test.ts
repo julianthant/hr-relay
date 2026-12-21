@@ -17,7 +17,12 @@ const versionId = (libraryId: string, version: string) => JSON.stringify([librar
 const DIGEST_FILTER = "json_extract(payload_json,'$.workbookDigest') IN (SELECT value FROM json_each(?))";
 
 function verdict(work: () => unknown): string | undefined {
-  try { work(); return undefined; } catch (error) { return error instanceof Error ? error.message : String(error); }
+  try {
+    work();
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
 }
 
 function storedDigest(raw: DatabaseSync, libraryId: string, value: string): string {
