@@ -137,7 +137,8 @@ type TimingProbes = {
   warning?: (message: string) => void;
 };
 
-export async function discoverTimings(workflows: { id: number; path: string }[], emptyHistory = false, failAt = "", probes: TimingProbes = {}) {
+export async function discoverTimings(workflows: { id: number; path: string }[], emptyHistory = false, failAt = "", options: TimingProbes | ((message: string) => void) = {}) {
+  const probes: TimingProbes = typeof options === "function" ? { warning: options } : options;
   const queried: number[] = [];
   const artifacts: number[] = [];
   const output: Record<string, string> = {};

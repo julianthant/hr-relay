@@ -220,7 +220,8 @@ describe("separate event and admitted proof workflows", () => {
     const portableLookup = githubScript("timings", staging);
     expect(portableLookup).not.toContain("listArtifactsForRepo");
     expect(githubScript("timings")).toContain("listArtifactsForRepo");
-    expect(githubScript("timings").endsWith(portableLookup)).toBe(true);
+    const developmentLookup = githubScript("timings");
+    expect(githubScript("timings", staging)).toBe(developmentLookup.slice(developmentLookup.indexOf("const { execFileSync } = require('node:child_process');")));
     for (const name of ["perf", "smoke"]) {
       expect(job(staging, name)).toContain(`run: npm run test:${name}`);
       expect(job(staging, name)).toContain(`if: \${{ fromJSON(needs.changes.outputs.plan).${name} }}`);
@@ -386,6 +387,9 @@ describe("shared timing discovery adapters", () => {
 
   it.each(["workflows", "runs", "artifacts"])("uses committed timings when the %s request fails", async failAt => {
     const warning = vi.fn();
+    expect((await discoverTimings([stagingWorkflow], false, failAt, warning)).output).toEqual({});
+    expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("using committed file timings."));
+    warning.mockClear();
     const listArtifactsForRepo = vi.fn().mockRejectedValue(new Error("Archive API failed"));
     expect((await discoverTimings([stagingWorkflow], false, failAt, { warning, listArtifactsForRepo })).output).toEqual({});
     expect(listArtifactsForRepo).toHaveBeenCalledExactlyOnceWith(archiveQuery);
