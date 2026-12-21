@@ -58,8 +58,8 @@ export function MappingGrid({
     return (
       <EmptyState
         icon={<Table2 aria-hidden className={dsIcon.lg} />}
-        title="No header row is settled yet"
-        description="Columns are read relative to the header row, so nothing can be mapped until one is chosen above."
+        title="Choose the header row first"
+        description="Pick the row above that holds the column names. Then match each column to a field here."
       />
     );
   }
@@ -72,9 +72,9 @@ export function MappingGrid({
       <Table label={`Column mapping for ${sourceLabel(session)}`}>
         <THead>
           <TR>
-            <TH>Target field</TH>
-            <TH>Bound column</TH>
-            <TH>Suggestion</TH>
+            <TH>Field</TH>
+            <TH>Column in your file</TH>
+            <TH>Suggested column</TH>
           </TR>
         </THead>
         <TBody>
@@ -153,14 +153,14 @@ function BoundColumnCell({
             onPick(next);
           }}
         >
-          <option value="">— unbound —</option>
+          <option value="">— not matched —</option>
           {columns.map((column) => (
             <option key={column.sourceColumnId} value={column.sourceColumnId}>
               {columnLabel(column)}
             </option>
           ))}
         </Select>
-      ) : <LockedValue value={bound === undefined ? "— unbound —" : columnLabel(bound)} reason={locked} />}
+      ) : <LockedValue value={bound === undefined ? "— not matched —" : columnLabel(bound)} reason={locked} />}
       {bound !== undefined && bound.samples.length > 0 && (
         <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-muted)]")}>
           {bound.samples.slice(0, 3).join(" · ")}
@@ -187,7 +187,7 @@ function SuggestionCell({
 }) {
   const [pressed, setPressed] = useState<string>();
   if (proposals.length === 0) {
-    return <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>no proposal</span>;
+    return <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>no suggestion</span>;
   }
   return (
     <span className="flex flex-col gap-[var(--ds-space-tight)]">

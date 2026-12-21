@@ -1,12 +1,73 @@
 import { Play } from "lucide-react";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
-import { Button, CountBadge, MetaLine, Switch } from "../../ds/ui.js";
-import { dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { Banner, Button, CountBadge, Disclosure, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
+import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, shortHash } from "../shared/status/format.js";
-import { layoutFingerprint, layoutMetaItems } from "./intake-model.js";
+import {
+  holdStatusFocus, INTAKE_STATUS_COPY, intakeProblemView, intakeStatusAnnouncement, layoutFingerprint, layoutMetaItems, type CommandProblem,
+} from "./intake-model.js";
 import { INTAKE_REVIEW_COPY, intakeReadinessBlockers, startRunsLabel, type RejectionReviewEligibility } from "./intake-review-model.js";
 import { IdentifierPopover } from "./manifest.js";
+
+type Recovery = Readonly<{ busy: boolean; waiting: boolean; onCheck: (() => void) | undefined; onReload: () => void }>;
+
+function ProblemBanner({ problem, recovery }: Readonly<{ problem: CommandProblem | null; recovery: Recovery }>) {
+  if (recovery.waiting) {
+    return <div><Button size="sm" variant="secondary" disabled>{INTAKE_STATUS_COPY.check}</Button></div>;
+  }
+  const awaitingResult = problem?.kind === "lost-reply" || problem?.kind === "unverified";
+  const shown: CommandProblem | null = recovery.onCheck !== undefined && !awaitingResult
+    ? { kind: "unverified", message: "" } : problem;
+  if (shown === null) return null;
+  const view = intakeProblemView(shown);
+  const label = view.action === "check" ? INTAKE_STATUS_COPY.check : INTAKE_STATUS_COPY.reload;
+  const run = view.action === "check" ? recovery.onCheck : recovery.onReload;
+  const action = view.action === undefined || run === undefined ? undefined
+    : <Button size="sm" variant="secondary" disabled={recovery.busy} onClick={run}>{label}</Button>;
+  return (
+    <div data-intake-problem="" className="flex flex-col gap-[var(--ds-space-tight)]">
+      <Banner tone="warning" title={view.title} action={action}>{view.body}</Banner>
+      {view.facts.length > 0 && (
+        <Disclosure summary={INTAKE_STATUS_COPY.details}>
+          <KeyValueList items={view.facts} />
+        </Disclosure>
+      )}
+    </div>
+  );
+}
+
+export function IntakeCommandStatus({ problem, pending, reloading, readFailed, checkPending, onCheck, onReload }: Readonly<{
+  problem: CommandProblem | null; pending: string | null; reloading: boolean; readFailed: boolean; checkPending: boolean;
+  onCheck: (() => void) | undefined; onReload: () => void;
+}>) {
+  const waiting = checkPending && (pending === null || (problem?.kind !== "lost-reply" && problem?.kind !== "unverified"));
+  const statusPending = pending ?? (checkPending ? "check" : null);
+  const announcement = intakeStatusAnnouncement(statusPending, readFailed, reloading);
+  return (
+    <div
+      data-intake-status=""
+      tabIndex={-1}
+      className={cn(
+        "flex flex-col gap-[var(--ds-space-tight)]",
+        dsFocus,
+        announcement === undefined && problem === null && onCheck === undefined && "sr-only",
+      )}
+    >
+      <span role="status" className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>
+        {announcement !== undefined && <span key={announcement} ref={holdStatusFocus}>{announcement}</span>}
+      </span>
+      {readFailed && (
+        <div>
+          <Button size="sm" variant="secondary" disabled={pending !== null} onClick={onReload}>
+            {INTAKE_STATUS_COPY.retry}
+          </Button>
+        </div>
+      )}
+      <ProblemBanner problem={problem} recovery={{ busy: statusPending !== null || reloading, waiting, onCheck, onReload }} />
+    </div>
+  );
+}
 
 type DryRunControl = Readonly<{ supported: boolean; checked: boolean; onChange: (next: boolean) => void }>;
 type Confirmation = Readonly<{ confirmed: boolean; onConfirm: (next: boolean) => void }>;
