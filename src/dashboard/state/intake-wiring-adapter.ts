@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import type { IntakeSessionWire } from "../../models/intake/wire.js";
 import { sameAuthority } from "../app/commands/command-attempt.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
@@ -11,9 +11,10 @@ export type IntakeResource =
   | { readonly state: "loading" }
   | { readonly state: "loaded"; readonly session: IntakeSessionWire; readonly stale: boolean }
   | { readonly state: "failed"; readonly message: string; readonly cause: unknown; readonly retained?: IntakeSessionWire };
-interface IntakeOwner { readonly client: DashboardClient; readonly sessionId: string; readonly commandView: object; readonly generation: number }
+type IntakeCommandView = ReturnType<typeof useIntakeCommands>["commandView"];
+interface IntakeOwner { readonly client: DashboardClient; readonly sessionId: string; readonly commandView: IntakeCommandView; readonly generation: number }
 
-type IntakeSnapshot = { owner?: IntakeOwner; resource: IntakeResource };
+type IntakeSnapshot = { owner?: IntakeOwner | undefined; resource: IntakeResource; checked?: IntakeSessionWire };
 const confirmedConflicts = new WeakSet<CommandOutcome>();
 
 function displayedSession(resource: IntakeResource): IntakeSessionWire | undefined {
@@ -30,17 +31,22 @@ function refreshing(snapshot: IntakeSnapshot, owner: IntakeOwner): IntakeResourc
 function failedRead(current: IntakeSnapshot, owner: IntakeOwner, cause: unknown): IntakeSnapshot {
   if (current.owner !== owner) return current;
   const retained = displayedSession(current.resource);
-  return { owner, resource: { state: "failed", message: intakeFailureMessage(), cause,
+  return { ...current, resource: { state: "failed", message: intakeFailureMessage(), cause,
     ...(retained === undefined ? {} : { retained }) } };
 }
 
-function adoptedSession(current: IntakeSnapshot, session: IntakeSessionWire): IntakeSnapshot {
-  const displayed = displayedSession(current.resource);
-  const next = displayed !== undefined && displayed.expectedVersion > session.expectedVersion ? displayed : session;
-  return { ...current, resource: { state: "loaded", session: next, stale: false } };
+function newestSession(session: IntakeSessionWire, other: IntakeSessionWire | undefined): IntakeSessionWire {
+  return other !== undefined && other.expectedVersion > session.expectedVersion ? other : session;
 }
 
-function unresolvedConflicts({ client, sessionId, scope, executor }: ReturnType<typeof useIntakeCommands>["commandView"]) {
+function adoptedSession(current: IntakeSnapshot, session: IntakeSessionWire, keepRead: boolean): IntakeSnapshot {
+  if (keepRead && (current.resource.state !== "loaded" || current.resource.stale)) return { ...current, checked: session };
+  const displayed = displayedSession(current.resource);
+  const next = keepRead && displayed !== undefined ? newestSession(displayed, session) : newestSession(session, displayed);
+  return { owner: current.owner, resource: { state: "loaded", session: next, stale: false } };
+}
+
+function unresolvedConflicts({ client, sessionId, scope, executor }: IntakeCommandView) {
   if (scope?.client !== client || executor === undefined) return [];
   return executor.retainedAttempts().flatMap(({ request, outcome, scope: originalScope }) => {
     if (!("family" in request) || request.family !== "intake" || request.target.intakeSessionId !== sessionId) return [];
@@ -59,13 +65,56 @@ function reloadMismatch(session: IntakeSessionWire, owner: IntakeOwner, conflict
   return undefined;
 }
 
+function settleRead(
+  owner: IntakeOwner,
+  session: IntakeSessionWire,
+  setSnapshot: (update: (current: IntakeSnapshot) => IntakeSnapshot) => void,
+  clearConflict: () => void,
+): boolean {
+  const conflicts = unresolvedConflicts(owner.commandView);
+  const mismatch = reloadMismatch(session, owner, conflicts);
+  if (mismatch !== undefined) {
+    setSnapshot(current => failedRead(current, owner, mismatch));
+    return false;
+  }
+  setSnapshot(current => current.owner !== owner ? current : {
+    owner, resource: { state: "loaded", session: newestSession(session, current.checked), stale: false },
+  });
+  if (conflicts.length > 0) {
+    for (const { outcome } of conflicts) confirmedConflicts.add(outcome);
+    clearConflict();
+  }
+  return true;
+}
+
+function observeIntakeRead(
+  owner: IntakeOwner,
+  acceptRead: (owner: IntakeOwner, session: IntakeSessionWire) => void,
+  setSnapshot: (update: (current: IntakeSnapshot) => IntakeSnapshot) => void,
+  publishAfterRead: RefObject<(() => void) | undefined>,
+): () => void {
+  setSnapshot(current => ({
+    owner, resource: refreshing(current, owner),
+    ...(current.owner?.commandView === owner.commandView && current.checked !== undefined ? { checked: current.checked } : {}),
+  }));
+  const stop = observeResource(() => owner.client.intakeSession(owner.sessionId),
+    session => acceptRead(owner, session),
+    cause => setSnapshot(current => failedRead(current, owner, cause)));
+  return () => {
+    publishAfterRead.current = undefined;
+    stop();
+  };
+}
+
 export function useIntakeWiringAdapter(client: DashboardClient, sessionId: string, onApplied: (command: IntakeRequest) => void) {
   const [snapshot, setSnapshot] = useState<IntakeSnapshot>({ resource: { state: "loading" } });
   const [generation, setGeneration] = useState(0);
   const stopRead = useRef<(() => void) | undefined>(undefined);
-  const adopt = useCallback((session: IntakeSessionWire, command?: IntakeRequest) => {
-    stopRead.current?.();
-    setSnapshot(current => adoptedSession(current, session));
+  const publishAfterRead = useRef<(() => void) | undefined>(undefined);
+  const adopt = useCallback((session: IntakeSessionWire, command?: IntakeRequest, keepRead = false) => {
+    if (!keepRead) stopRead.current?.();
+    setSnapshot(current => adoptedSession(current, session, keepRead));
+    if (keepRead) publishAfterRead.current?.();
     if (command !== undefined) onApplied(command);
   }, [onApplied]);
   const refresh = useCallback(() => {
@@ -83,25 +132,20 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
   const resource = snapshot.owner === owner ? snapshot.resource : refreshing(snapshot, owner);
   const acceptRead = useEffectEvent((request: IntakeOwner, session: IntakeSessionWire) => {
     if (request !== owner) return;
-    const conflicts = unresolvedConflicts(commandView);
-    const mismatch = reloadMismatch(session, request, conflicts);
-    if (mismatch !== undefined) return setSnapshot(current => failedRead(current, request, mismatch));
-    setSnapshot({ owner, resource: { state: "loaded", session, stale: false } });
-    if (conflicts.length > 0) {
-      for (const { outcome } of conflicts) confirmedConflicts.add(outcome);
+    const canPublish = problem?.kind !== "conflict" || unresolvedConflicts(commandView).length > 0;
+    const accepted = settleRead(owner, session, setSnapshot, () => {
       setProblem(current => current === problem && current?.kind === "conflict" ? null : current);
-    }
-    if (!commands.busy && (problem?.kind !== "conflict" || conflicts.length > 0)) publishConfirmation();
+    });
+    if (!accepted || !canPublish) return;
+    publishAfterRead.current = publishConfirmation;
+    publishConfirmation();
   });
 
   useEffect(() => {
-    setSnapshot(current => ({ owner, resource: refreshing(current, owner) }));
-    const stop = observeResource(() => client.intakeSession(sessionId),
-      session => acceptRead(owner, session),
-      cause => setSnapshot(current => failedRead(current, owner, cause)));
-    stopRead.current = stop;
-    return stop;
-  }, [client, sessionId, owner]);
+    const dispose = observeIntakeRead(owner, (request, session) => acceptRead(request, session), setSnapshot, publishAfterRead);
+    stopRead.current = dispose;
+    return dispose;
+  }, [owner]);
 
   const busy = commands.busy || problem?.kind === "conflict" || resource.state !== "loaded" || resource.stale || unresolvedConflicts(commandView).length > 0;
   const issue: typeof commands.issue = (session, command, pendingKey) => {
