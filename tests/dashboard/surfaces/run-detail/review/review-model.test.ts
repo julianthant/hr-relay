@@ -123,3 +123,15 @@ it("refuses old and contradictory address evidence until a new consistent explic
   Object.assign(record, correctedOcrRecord(page, record.recordId, { "contactAddress.kind": "explicit", "contactAddress.fields.address1": "2 Contact Street" }));
   assert.equal(approvalSummary(page.ocr, {}).selectedCount, 1);
 });
+
+it("keeps contact address review and corrections out of Oath records", () => {
+  const page = ocrReviewPageFixture(undefined, 1, "oath");
+  assert.ok(page.ocr);
+  const [record, other] = page.ocr.revision.records;
+  other.discarded = true;
+  Object.assign(record, correctedOcrRecord(page, record.recordId, { employeeId: "10800000" }));
+  const card = ocrReviewCards(page, () => "/source")[0];
+  assert.equal(card.record.fields.some(field => field.kind === "contact-address-mode"), false);
+  assert.equal(approvalSummary(page.ocr, {}).selectedCount, 1);
+  assert.throws(() => correctedOcrRecord(page, record.recordId, { "contactAddress.kind": "explicit" }), /RUN_REVIEW_FIELD_UNAVAILABLE/u);
+});

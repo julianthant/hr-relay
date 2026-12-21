@@ -34,7 +34,7 @@ it("requires an explicit keyboard-accessible mode and country before approval of
   assert.equal(addressMode(host).dataset.value, "");
   const trigger = addressMode(host);
   trigger.focus();
-  assert.equal(document.activeElement, trigger);
+  assert.equal(document.activeElement === trigger, true);
   await act(async () => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
   const option = document.querySelector<HTMLElement>('[role="option"][data-value="same-as-employee"]');
   assert.ok(option);

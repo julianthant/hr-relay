@@ -1,6 +1,6 @@
 import type { ReviewPage } from "../../../../models/dashboard/run-detail.js";
 import { CANONICAL_FIELDS } from "../../../../models/fields/registry.js";
-import { ocrForm, type OcrFieldSpec, type OcrFormSpec } from "../../../../models/ocr/form-registry.js";
+import { ocrForm, type OcrFieldSpec, type OcrFormSpec, type OcrFormType } from "../../../../models/ocr/form-registry.js";
 import { initialOcrReviewRecords, ocrRecordName, operatorOcrFields } from "../../../../models/ocr/review.js";
 import { OcrOperatorPagesSchema, ocrRecordSourcePages, type OcrReviewRecord } from "../../../../models/ocr/review-record.js";
 import { admitOcrExtraction, type SubmittedAnswer } from "../../../../models/ocr/extraction.js";
@@ -24,6 +24,10 @@ type Drafts = Readonly<Record<string, FieldValues>>;
 const sourceField = (pageKind: string) => pageKind === "i9-section1" ? "section1" : pageKind === "i9-section2" ? "section2" : "sourcePage";
 const eidPathOf = (form: OcrFormSpec): string => form.fields.find(spec => spec.canonicalFieldId === "eid")?.path ?? "assertedEid";
 const answerText = (answer: Answer): string => answer.state === "read" ? String(answer.value) : answer.state === "unreadable" ? answer.raw : answer.reason === "not-on-form" ? "Not on form" : "";
+
+export function supportsContactAddressReview(formType: OcrFormType): boolean {
+  return ocrForm(formType).fields.some(field => field.path === "contact.address1" && field.canonicalFieldId === "address1");
+}
 
 function operatorPages(record: OcrReviewRecord, values: FieldValues) {
   if (record.provenance === undefined) throw new Error("RUN_REVIEW_SOURCE_UNAVAILABLE");
@@ -57,7 +61,7 @@ function recordFields(form: OcrFormSpec, record: RevisionRecord, bindings: Retur
     section: "Employee", value: draft?.assertedEid ?? record.assertedEid ?? "" });
   if (bindings !== undefined && form.formType === "i9") for (const binding of bindings) fields.push({ key: sourceField(binding.pageKind),
     label: binding.pageKind === "i9-section1" ? "Section 1 page" : "Section 2 page", section: "I-9", value: String(binding.sourcePage) });
-  if (form.formType === "emergency-contact") fields.push(...contactAddressFields(record, draft));
+  if (supportsContactAddressReview(form.formType)) fields.push(...contactAddressFields(record, draft));
   return fields;
 }
 
@@ -77,7 +81,7 @@ function recordView(review: OcrReview, record: RevisionRecord, fields: readonly 
   const label = (path: string) => labels.get(path) ?? path;
   const hold = record.assertedEid === null ? review.identityHolds.find(item => item.recordId === record.recordId) : undefined;
   const unconfirmed = record.assertedEid === null ? hold === undefined ? "Not confirmed" : IDENTITY_HOLD_LABELS[hold.reason] : undefined;
-  const contactBlocker = review.revision.seed.review.formType === "emergency-contact" ? contactApprovalBlocker(record) : undefined;
+  const contactBlocker = supportsContactAddressReview(review.revision.seed.review.formType) ? contactApprovalBlocker(record) : undefined;
   return { id: record.recordId, page: sourcePages[0],
     ...(unconfirmed === undefined ? {} : { unconfirmed }), blockers: [...(unconfirmed === undefined ? [] : [unconfirmed]),
       ...record.fields.blockingPaths.map(path => `${label(path)} needs review`),
@@ -144,7 +148,8 @@ function correctionTarget(page: ReviewPage, recordId: string) {
 }
 
 function assertCorrectionPaths(form: OcrFormSpec, record: RevisionRecord, values: FieldValues): void {
-  if (Object.keys(values).some(path => path !== "assertedEid" && !(form.formType === "emergency-contact" && contactAddressPath(path)) && !form.fields.some(field => field.path === path)
+  const supportsContactAddress = supportsContactAddressReview(form.formType);
+  if (Object.keys(values).some(path => path !== "assertedEid" && !(supportsContactAddress && contactAddressPath(path)) && !form.fields.some(field => field.path === path)
     && !record.provenance?.pages.some(page => sourceField(page.pageKind) === path))) throw new Error("RUN_REVIEW_FIELD_UNAVAILABLE");
 }
 
@@ -180,7 +185,7 @@ export function correctedOcrRecord(page: ReviewPage, recordId: string, values: F
   assertCorrectionPaths(form, record, values);
   const assertedEid = correctedEid(record, eidPathOf(form), values);
   const answers = submittedAnswers(record, values);
-  const contactAddress = form.formType === "emergency-contact" ? correctedContactAddress(record, values) : undefined;
+  const contactAddress = supportsContactAddressReview(form.formType) ? correctedContactAddress(record, values) : undefined;
   const identity = { recordId, assertedEid, ...(contactAddress === undefined ? {} : { contactAddress }) };
   if (record.provenance === undefined) return extractionCorrection(outcome, answers, identity);
   const pages = operatorPages(record, values);

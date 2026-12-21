@@ -1,6 +1,7 @@
 import { contactApprovalBlocker } from "./review-contact-address.js";
 import type { ReviewPage } from "../../../../models/dashboard/run-detail.js";
 import type { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
+import { supportsContactAddressReview } from "./review-model.js";
 import type { RecordReviewActions, RecordReviewCard } from "./review-record-model.js";
 
 export type OcrEditor = ReturnType<typeof useOcrReviewEditor>;
@@ -8,8 +9,9 @@ type OcrReview = (ReviewPage extends { readonly ocr?: infer Review } ? Review : 
 
 export function approvalSummary(review: OcrReview, includes: Readonly<Record<string, boolean>>) {
   const selected = review?.revision.records.filter(record => includes[record.recordId] ?? !record.discarded);
+  const supportsContactAddress = review !== undefined && supportsContactAddressReview(review.revision.seed.review.formType);
   const ready = selected?.filter(record => record.assertedEid !== null && record.fields.blockingPaths.length === 0
-    && (review?.revision.seed.review.formType !== "emergency-contact" || contactApprovalBlocker(record) === undefined)).length ?? 0;
+    && (!supportsContactAddress || contactApprovalBlocker(record) === undefined)).length ?? 0;
   return { selectedCount: ready, error: ready !== selected?.length ? "Resolve the selected records before approval." : undefined };
 }
 

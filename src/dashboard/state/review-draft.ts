@@ -10,7 +10,7 @@ import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import { contactApprovalBlocker } from "../surfaces/run-detail/review/review-contact-address.js";
-import { correctedOcrRecord } from "../surfaces/run-detail/review/review-model.js";
+import { correctedOcrRecord, supportsContactAddressReview } from "../surfaces/run-detail/review/review-model.js";
 import { hasReviewDraft, type ReviewCapture, type ReviewDraft, type ReviewMemory } from "./ocr-review-command-state.js";
 
 interface SendableDraft {
@@ -81,7 +81,7 @@ export function approvalRequest(binding: DashboardCommandBinding, page: ReviewPa
   const review = page.ocr;
   if (review?.approval === undefined) return undefined;
   const selected = review.revision.records.filter(record => !record.discarded);
-  if (review.revision.seed.review.formType === "emergency-contact" && (selected.length === 0
+  if (supportsContactAddressReview(review.revision.seed.review.formType) && (selected.length === 0
     || selected.some(record => record.assertedEid === null || record.fields.blockingPaths.length > 0 || contactApprovalBlocker(record) !== undefined))) return undefined;
   const commandId = crypto.randomUUID(), requestedAt = binding.authority.now();
   const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: page.runId, revision: review.revision.revision,
