@@ -6,6 +6,7 @@ import { isFailedReadBack } from "../../../rules/write-safety/write-authority-re
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { launchRefusal } from "../start/launch-modes.js";
 import { journalRun } from "./run-lifecycle-outcome.js";
@@ -146,10 +147,7 @@ export function hasHeldWriteRecheckEvidence(repositories: AuthorityRepositories,
   return heldRecheck(repositories, run) !== undefined;
 }
 
-export function restoreHeldWriteRecheck({ journal, repositories, resolveDescriptor, now }: HeldRecheckRestore, run: RunRecord): boolean {
-  if (!launchHeld(run, resolveDescriptor)) return false;
-  const held = heldRecheck(repositories, run);
-  if (held === undefined) throw new Error("held-write-recheck-selection-unproved");
+function restoreProvedRecheck({ journal, repositories, now }: HeldRecheckRestore, run: RunRecord, held: NonNullable<ReturnType<typeof heldRecheck>>): boolean {
   const { intent, parkedAt } = held;
   const { runId } = run.envelope;
   const lifecycle: ParkedLifecycle = { state: "parked-write", writeIntentId: intent.writeIntentId,
@@ -166,4 +164,21 @@ export function restoreHeldWriteRecheck({ journal, repositories, resolveDescript
   if (restored.state !== "applied") throw new Error("held-write-recheck-run-conflict");
   journal.recordJournal(repositories, entry.command, journalRun(restored.run), lifecycle);
   return true;
+}
+
+export function restoreHeldWriteRecheck(input: HeldRecheckRestore, run: RunRecord): boolean {
+  if (!launchHeld(run, input.resolveDescriptor)) return false;
+  const held = heldRecheck(input.repositories, run);
+  if (held === undefined) throw new Error("held-write-recheck-selection-unproved");
+  return restoreProvedRecheck(input, run, held);
+}
+
+export function restoreColdPreflightRechecks(input: HeldRecheckRestore, candidates: readonly RunRecord[], homeWorkflow: string): void {
+  for (const candidate of candidates) {
+    const run = input.repositories.runs.get(candidate.envelope.runId);
+    if (run?.version !== candidate.version) continue;
+    const held = heldRecheck(input.repositories, run);
+    if (held !== undefined && authenticateDescendantHome(input.repositories, run, homeWorkflow)
+      && input.repositories.dependencies.readiness(run.envelope.runId, "join").state === "ready") restoreProvedRecheck(input, run, held);
+  }
 }

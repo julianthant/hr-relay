@@ -426,6 +426,8 @@ A queued recheck, absence check or read-back closure whose launch mode is unavai
 `parked-write` when selected at canonical claim admission. Restoration requires the exact queued
 revision from the audited continuation, the authenticated request and immutable attempt, and matching
 native park evidence. Later queued revisions and unproved checks stay queued and unclaimed.
+While the parked intent carries a queued request, the lifecycle service refuses Run next and
+run name changes before either can advance the audited revision. Queue actions omit both controls.
 Claim admission clears the request and journals the restore in one transaction. The original intent
 generation, attempt, code, message, park time and timeline evidence remain available for review.
 The restore issues no claim, retry or write. A later independent claim follows the usual queue order.
