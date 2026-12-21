@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../models/intake/wire.js";
-import { sameAuthority } from "../app/commands/command-attempt.js";
+import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
+import { sameAuthority, sameScope } from "../app/commands/command-attempt.js";
 import { commandAttemptView } from "../app/commands/command-outcome.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardClient } from "../client/index.js";
-import { intakeFailureMessage, useIntakeCommands, type IntakeRequest } from "../surfaces/intake/intake-command-model.js";
+import { intakeCheckScope, intakeFailureMessage, useIntakeCommands, type IntakeRequest } from "../surfaces/intake/intake-command-model.js";
 import { observeResource } from "./async-resource.js";
 
 export type IntakeResource =
@@ -38,6 +39,38 @@ function failedRead(current: IntakeSnapshot, owner: IntakeOwner, cause: unknown)
 
 function newestSession(session: IntakeSessionWire, other: IntakeSessionWire | undefined): IntakeSessionWire {
   return other !== undefined && other.expectedVersion > session.expectedVersion ? other : session;
+}
+
+function durableFacts(session: IntakeSessionWire): unknown {
+  const { workflow, artifact, sourceName = null, workbookSource = null, state, sheet, headerRowIndex, bindings, constants,
+    corrections, exclusions, validation, createdAt, updatedAt, reservedManifestId = null, comparisonManifestId = null,
+    intakeManifestId = null, manifest = null } = session;
+  return { workflow, artifact, sourceName, workbookSource, state, sheet, headerRowIndex, bindings, constants,
+    corrections, exclusions, validation: validation.state === "none" ? validation
+      : { state: validation.state, validatedAt: validation.validatedAt, readAt: validation.readAt },
+    createdAt, updatedAt, reservedManifestId, comparisonManifestId, intakeManifestId, manifest };
+}
+
+function reconcileRead(session: IntakeSessionWire, verified: IntakeSessionWire | undefined): IntakeResource {
+  if (verified?.expectedVersion === session.expectedVersion && verified.intakeSessionId === session.intakeSessionId
+    && canonicalJsonStringify(durableFacts(verified)) !== canonicalJsonStringify(durableFacts(session))) {
+    const message = "Intake reads disagree at the same session version. Retry reading the session before editing.";
+    return { state: "failed", message, cause: new Error(message), retained: verified };
+  }
+  return { state: "loaded", session: newestSession(session, verified), stale: false };
+}
+
+function retainedCheck({ client, sessionId, scope, executor }: IntakeCommandView): IntakeSessionWire | undefined {
+  if (scope?.client !== client || executor === undefined) return undefined;
+  let verified: IntakeSessionWire | undefined;
+  for (const { request, outcome } of executor.retainedAttempts()) {
+    if (request.family !== "intake" || request.target.intakeSessionId !== sessionId || outcome?.kind !== "confirmed"
+      || !sameScope(intakeCheckScope(executor, request.commandId), scope)) continue;
+    const { readback } = outcome;
+    if (typeof readback !== "object" || readback === null || !("session" in readback)) throw new Error("Intake Check lacks session evidence");
+    verified = newestSession(IntakeSessionWireSchema.parse(readback.session), verified);
+  }
+  return verified;
 }
 
 function retainedConflicts({ client, sessionId, scope, executor }: IntakeCommandView): IntakeConflict[] {
@@ -85,10 +118,12 @@ function settleRead(
   const conflicts = retainedConflicts(owner.commandView);
   const mismatch = reloadMismatch(session, owner, conflicts);
   if (mismatch !== undefined) return setSnapshot(current => failedRead(current, owner, mismatch));
+  const verified = retainedCheck(owner.commandView);
+  const read = reconcileRead(session, verified);
   setSnapshot(current => current.owner !== owner ? current : {
-    owner, resource: { state: "loaded", session: newestSession(session, current.checked), stale: false },
+    owner, resource: current.checked === undefined ? read : reconcileRead(session, newestSession(current.checked, verified)),
   });
-  if (conflicts.length > 0) {
+  if (read.state === "loaded" && conflicts.length > 0) {
     for (const { outcome } of conflicts) confirmedConflicts.add(outcome);
     clearConflict();
   }
@@ -100,12 +135,7 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
   const stopRead = useRef<(() => void) | undefined>(undefined);
   const adopt = useCallback((session: IntakeSessionWire, command?: IntakeRequest, keepRead = false) => {
     if (!keepRead) stopRead.current?.();
-    setSnapshot(current => {
-      if (keepRead && (current.resource.state !== "loaded" || current.resource.stale)) return { ...current, checked: session };
-      const displayed = displayedSession(current.resource);
-      const next = keepRead && displayed !== undefined ? newestSession(displayed, session) : newestSession(session, displayed);
-      return { owner: current.owner, resource: { state: "loaded", session: next, stale: false } };
-    });
+    setSnapshot(current => adoptRead(current, session, keepRead));
     if (command !== undefined) onApplied(command);
   }, [onApplied]);
   const refresh = useCallback(() => {
@@ -145,4 +175,14 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     if (!busy && resource.session === session) commands.issue(session, command, pendingKey);
   };
   return { ...commands, issue, resource, session: displayedSession(resource), reload, reloading: resource.state === "loaded" && resource.stale, busy };
+}
+
+function adoptRead(current: IntakeSnapshot, session: IntakeSessionWire, keepRead: boolean): IntakeSnapshot {
+  if (keepRead) {
+    const { resource } = current;
+    if (resource.state !== "loaded" || resource.stale) return { ...current, checked: session };
+    return { ...current, resource: reconcileRead(resource.session, session) };
+  }
+  return { owner: current.owner, resource: { state: "loaded",
+    session: newestSession(session, displayedSession(current.resource)), stale: false } };
 }
