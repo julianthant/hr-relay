@@ -8,6 +8,14 @@ export class RerunRefusedError extends Error {
   }
 }
 
+export function isSupersededFailureRetrySource(repositories: AuthorityRepositories, run: RunRecord): boolean {
+  const { envelope: { parent, workflow, itemId, attempt, runId }, lifecycle } = run;
+  if (parent !== undefined || lifecycle.state !== "terminal" || lifecycle.outcome !== "failed"
+    || lifecycle.failureId === undefined || repositories.runs.nextItemAttempt({ workflow, itemId }) <= attempt + 1) return false;
+  return repositories.failures.get(lifecycle.failureId)?.writeState === "not-attempted"
+    && repositories.writeIntents.listByRun(runId).length === 0;
+}
+
 export function validateRerunSourcePlan(repositories: AuthorityRepositories, run: RunRecord) {
   if (run.sessionId === undefined) return;
   const session = repositories.runSessions.get(run.sessionId);

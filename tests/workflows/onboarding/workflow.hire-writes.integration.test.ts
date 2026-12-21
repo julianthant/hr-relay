@@ -24,7 +24,7 @@ import { boundProfileAdmission } from "../../support/helpers/admission-fixture.j
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createI9Driver } from "../../../src/backend/systems/i9/driver/interpreter.js";
 import { fakeI9Page, i9SearchRow } from "../../support/helpers/browser/fake-i9-page.js";
-
+import { assertTrustEvidenceIdentity } from "../../../src/backend/runs/trust/run-reader.js";
 const world = createOnboardingRunWorld();
 afterAll(world.close);
 afterEach(world.cleanup);
@@ -33,26 +33,22 @@ function terminal(result: Awaited<ReturnType<Awaited<ReturnType<typeof world.exe
   assert.ok(result.run?.lifecycle.state === "terminal" && result.run.lifecycle.outcome === "done", JSON.stringify(result.run?.lifecycle));
   return result.run;
 }
-
 function assertNewProfilePreview(preview: ReturnType<typeof RunDryRunPreviewResultSchema.parse>) {
   assert.deepEqual(preview.steps.filter(step => step.state === "transaction-preview").map(step => step.nodeId),
     ["i9-profile-save", "hire-create"]);
   assert.deepEqual(preview.steps.find(step => step.nodeId === "i9-remote-create"),
     { nodeId: "i9-remote-create", state: "unavailable", reason: "requires-unsubmitted-output" });
 }
-
 async function logsFor(h: Awaited<ReturnType<typeof world.executionFixture>>, runId: string) {
   using logs = bindFixtureLogFiles(h.database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
   const panel = await readRunPanel(operatorRunDetail(h, { ...h.database.authority.timelineEvents, ...logs.reader }), runId, signal());
   return projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps;
 }
-
 function availableFailure(deps: ReturnType<typeof operatorRunDetail>, runId: string) {
   const section = buildRunSection(deps, runId, "failure");
   assert.ok(section.section === "failure" && section.payload.state === "available");
   return section.payload.value;
 }
-
 function assertCancelled(authority: Awaited<ReturnType<typeof world.executionFixture>>["database"]["authority"], runId: string) {
   const current = authority.runs.get(runId);
   assert.ok(current?.lifecycle.state === "terminal" && current.lifecycle.outcome === "cancelled");
@@ -64,7 +60,6 @@ function assertCancelled(authority: Awaited<ReturnType<typeof world.executionFix
   assert.deepEqual(authority.failures.listByRun(runId), []);
   return current;
 }
-
 describe("public onboarding write execution", () => {
   it.each([
     { nextAction: "Purge", code: "I9_AUDIT_INCONCLUSIVE", reason: "The I-9 audit did not establish whether Section 2 was signed." },
@@ -83,7 +78,6 @@ describe("public onboarding write execution", () => {
     assert.ok(child.lifecycle.failureId);
     assert.equal(authority.failures.get(child.lifecycle.failureId)?.code, code);
     assert.deepEqual(authority.runCheckpoints.listByItem("i9-lookup", child.envelope.itemId), []);
-
     const settled = await h.rawExecution.execute(root, signal());
     assert.ok(settled.run?.lifecycle.state === "terminal" && settled.run.lifecycle.outcome === "failed");
     const deps = operatorRunDetail(h);
@@ -107,8 +101,7 @@ describe("public onboarding write execution", () => {
     assert.equal(reads, 2);
     assert.deepEqual(h.database.custody.readProfileResourceCustody().writeIntents, []);
   });
-
-  it("refuses a mismatched failure identity for an authenticated signer child", async () => {
+  async function signerChildFailure() {
     const h = await world.executionFixture(false, { selectedRow: true, readSigner: input =>
       createI9Driver(() => undefined, fakeI9Page({ rows: [i9SearchRow({ ...input, nextAction: "Purge" })] }).page).readSection2Signer(input) });
     const root = h.start(), { database } = h, { authority } = database, parentId = root.envelope.runId;
@@ -122,15 +115,30 @@ describe("public onboarding write execution", () => {
     assert.equal(failure.runId, child.envelope.runId);
     const deps = operatorRunDetail(h), { canonical } = deps;
     assert.ok(canonical);
-    assert.equal(availableFailure(deps, parentId).display?.observation,
+    const parent = availableFailure(deps, parentId);
+    assert.equal(parent.display?.observation,
       "The I-9 audit did not establish whether Section 2 was signed. No profile was created.");
-    const failures = { ...authority.failures, get: (id: string) =>
-      id === failure.failureId ? { ...failure, runId: parentId } : authority.failures.get(id) };
-    assert.throws(() => availableFailure({ ...deps, canonical: { ...canonical, database: {
-      authority: { ...authority, failures }, withAuthorityReadSnapshot: database.withAuthorityReadSnapshot.bind(database),
-    } } }, parentId), { message: `TRUST_EVIDENCE_IDENTITY_MISMATCH: delegated I-9 lookup failure does not belong to run ${child.envelope.runId}` });
+    return { child, failure, parentId, database, authority, deps, canonical, parent };
+  }
+  it("refuses a mismatched failure identity for an authenticated signer child", async () => {
+    const { child, failure, parentId } = await signerChildFailure();
+    assert.throws(() => assertTrustEvidenceIdentity(child, { ...failure, runId: parentId }, "delegated I-9 lookup failure"),
+      { message: `TRUST_EVIDENCE_IDENTITY_MISMATCH: delegated I-9 lookup failure does not belong to run ${child.envelope.runId}` });
   });
-
+  it.each(["absent", "mismatched"] as const)("serves the parent failure when the signer child observation is %s", async state => {
+    const { failure, parentId, database, authority, deps, canonical, parent } = await signerChildFailure();
+    const observed = state === "absent" ? undefined : { ...failure, runId: parentId };
+    const failures = { ...authority.failures, get: (id: string) =>
+      id === failure.failureId ? observed : authority.failures.get(id) };
+    const served = availableFailure({ ...deps, canonical: { ...canonical, database: {
+      authority: { ...authority, failures }, withAuthorityReadSnapshot: database.withAuthorityReadSnapshot.bind(database),
+    } } }, parentId);
+    const summary = "The I-9 lookup did not establish a result for this hire. No profile was created.";
+    assert.deepEqual(served, { ...parent, summary, display: {
+      ...parent.display, observation: `${summary} The delegated I-9 lookup reason could not be verified.`,
+    } });
+    assert.deepEqual(authority.failures.get(failure.failureId), failure);
+  });
   it("settles a cancelled parent and signer child without retaining a late audit result", async () => {
     const waiting = Promise.withResolvers<void>(), late = Promise.withResolvers<void>();
     const finished = Promise.withResolvers<void>();
@@ -183,7 +191,6 @@ describe("public onboarding write execution", () => {
     assert.equal(h.calls.filter(call => call.system === "i9").length, 1);
     assert.deepEqual(h.database.custody.readProfileResourceCustody().writeIntents, []);
   });
-
   it("refuses a manually entered CRM record for a different person before capturing the roster", async () => {
     const h = await world.executionFixture(false, { selectedRow: true });
     const { fields, department, recruitmentNumber, recordUrl } = CrmReadHireData.example;
@@ -197,7 +204,6 @@ describe("public onboarding write execution", () => {
       && error.message === "onboarding start step crm-data omission facts are invalid at: email");
     assert.equal(h.snapshots(), 0);
   });
-
   it("skips the delegated lookup and every dependent write when there is no observed I-9 result", async () => {
     const h = await world.executionFixture(false, { selectedRow: true });
     const { fields, department, recruitmentNumber, recordUrl, personalEmail } = CrmReadHireData.example;
@@ -224,7 +230,6 @@ describe("public onboarding write execution", () => {
       checkpoints: h.database.authority.runCheckpoints.listByItem(h.descriptor.id, run.envelope.itemId) });
     const omittedMaster = deriveEvidenceEntryId(receipt.receiptId, "output", "rosterAccess.step");
     assert.partialDeepStrictEqual(receipt.output.find(entry => entry.id === omittedMaster), { value: { value: "master-results" } });
-
     using logs = bindFixtureLogFiles(h.database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
     const rerun = composeDataQueries(operatorRunDetail(h, { ...h.database.authority.timelineEvents, ...logs.reader }))
       .rerunValues({ runId: run.envelope.runId, expectedVersion: run.version });
@@ -239,7 +244,6 @@ describe("public onboarding write execution", () => {
     assert.equal(sourceBadge(crm, rerun.snapshot), "skipped");
     assert.equal(preselectionBadge(crm, rerun.snapshot), "skipped");
   });
-
   it("records a hire done outside Relay without staging it, opening a write intent, or filling unverified master results", async () => {
     const person = { emplId: EidSchema.parse("10800000"), name: "Hire, Fixture" };
     const h = await world.executionFixture(false, { mode: "rehire", selectedRow: true, ssn: "123-45-6789",
@@ -253,11 +257,9 @@ describe("public onboarding write execution", () => {
     assert.deepEqual(h.database.authority.writeIntents.listByRun(root.envelope.runId), []);
     assert.ok(h.hire.events.every(event => !event.startsWith("prepare:hire:") && event !== "commit:hire"));
     assert.deepEqual(h.repository.runOperations(root.envelope.runId), []);
-
     const logs = await logsFor(h, root.envelope.runId);
     assert.match(logPlainText(logs.filter(step => step.title === "File and verify the UCPath hire")), /Done outside Relay/u);
   });
-
   it("validates the typed entry sheet against the saved roster and sends the typed values to the next read", async () => {
     const h = await world.executionFixture(false, { selectedRow: true, crmReadFails: true, dryRun: true });
     const { fields, department, recruitmentNumber, recordUrl, personalEmail } = CrmReadHireData.example;
@@ -278,7 +280,6 @@ describe("public onboarding write execution", () => {
     assert.match(logs, /SSN \(if listed\): Not shown/u);
     assert.doesNotMatch(logs, /123-45-6789|123456789/u);
   });
-
   it("starts from the selected saved row, parks before all writes, then files three fenced receipts and patches only the captured live master", async () => {
     const h = await world.executionFixture(false, { match: "unique", selectedRow: true }), root = h.start();
     assert.deepEqual(RunWorkbookReferenceSchema.parse(root.input.workbookReferences?.[0].value).request.selectedRow, { sheetId: "people", rowId: "people-person" });
