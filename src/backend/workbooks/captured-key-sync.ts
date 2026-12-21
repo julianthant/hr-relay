@@ -79,7 +79,7 @@ function bindExactHeader(current: Sheet, bindings: Binding[] | undefined, index:
   if (current.columnBindings !== undefined && !same(current.columnBindings, bindings)) return false;
   current.headerRow = index + 1;
   current.sourceHeaderRow = current.rows[index].sourceRow ?? index + 1;
-  if (bindings !== undefined) current.columnBindings = structuredClone(bindings);
+  if (bindings !== undefined) current.columnBindings = bindings.map((binding, sourceColumn) => ({ ...binding, sourceColumn }));
   return true;
 }
 

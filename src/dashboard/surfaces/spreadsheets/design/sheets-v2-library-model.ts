@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName, reloadSavedMapping, useShownTags } from './sheets-v2-writes.js';
+import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName, useShownTags } from './sheets-v2-writes.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
@@ -154,8 +154,6 @@ function mappingUnavailable({ catalogReadFailed, catalogLoading, catalogRefreshi
 export function useOpenSheetActions(adapter: Adapter, openId: string | null, { setOpenId, access: { canEdit } }: SheetNavigation, toasts: SheetToasts) {
   const { added, failed } = toasts;
   const { back, resetBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
-  const selected = useRef(openId);
-  selected.current = openId;
   const onMap = (worksheet: string, patch: Record<string, string | null> | null) => {
     if (!canEdit() || !openId) return;
     if (patch !== null && mappingUnavailable(adapter.snapshot())) return;
@@ -173,20 +171,7 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
       else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed("Couldn't copy the columns", result.message);
     });
   };
-  const reloadMapping = () => {
-    if (!openId || !canEdit()) return;
-    const current = () => selected.current === openId && canEdit();
-    const receipt = `sheets-save-${openId}`;
-    resetBack();
-    void reloadSavedMapping(adapter, openId, current).then(result => {
-      if (!result || !current()) return;
-      if (result.state === 'uncertain') failed('Column save unconfirmed', result.reason, receipt);
-      else if (result.state === 'draft-retained') failed('Earlier column save confirmed', 'Your later column changes are still unsaved.', receipt);
-      else if (result.state === 'confirmed') added('Column save confirmed', undefined, receipt);
-      else added(`Opened library version ${result.version}`, 'The earlier save remains unconfirmed.', receipt);
-    });
-  };
-  return { back, mapping: { onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null), reloadMapping };
+  return { back, resetBack, mapping: { onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null) };
 }
 
 export function mappingSetup(wiring: Wiring, onRepair: (worksheet: string) => void) {

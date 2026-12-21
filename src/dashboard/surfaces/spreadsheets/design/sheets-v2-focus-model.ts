@@ -135,6 +135,12 @@ function createSheetFocus() {
       enterDetail(state, element);
     },
     hold: () => holdDetail(state),
+    columnSave: () => {
+      if (!state.detail?.isConnected || document.activeElement !== document.body) return;
+      const action = state.detail.querySelector<HTMLElement>('[data-column-save] button');
+      if (action) place(state, action);
+      else holdDetail(state);
+    },
     failure: (element: HTMLElement | null) => focusFailure(state, element),
   };
 }

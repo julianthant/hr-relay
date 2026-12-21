@@ -11,7 +11,7 @@ import { setSpreadsheetColumnField } from '../../../src/dashboard/surfaces/sprea
 import type { WorkbookLibraryQueries } from '../../../src/dashboard/client/queries/workbook-library-queries.js';
 import { encodeSavedWorkbook } from '../../../src/models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../../src/rules/spreadsheets/workbook-io.js';
-import { book, saved, setup } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
+import { book, saved, savedFromPayload, setup } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
 
 describe('spreadsheet page writes', () => {
   const importReceipt = (document: EditableWorkbook) => ({ workbook: encodeSavedWorkbook(saved(1, { ...document, libraryId: 'generated' })) });
@@ -94,8 +94,8 @@ describe('spreadsheet page writes', () => {
     const original = book(), sheet = { ...original.sheets[0], columnBindings: undefined };
     let store = saved(3, { ...original, sheets: [sheet] });
     client.workbookOpen.mockImplementation(async () => store);
-    client.workbookSave.mockImplementationOnce(async (_id: string, version: number, document: unknown) => {
-      store = saved(version + 1, document as ReturnType<typeof book>);
+    client.workbookSave.mockImplementationOnce(async (_id, version, document) => {
+      store = savedFromPayload(version + 1, document);
       throw new Error('lost reply');
     });
     await adapter.open('saved');
@@ -155,7 +155,7 @@ describe('spreadsheet page writes', () => {
     await adapter.open('saved');
     assert.equal(adapter.draft('saved')?.opened?.version, 5);
     assert.equal(adapter.draft('saved')?.document.sheets[0].columnBindings, undefined);
-    client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => (store = saved(version + 1, workbook as ReturnType<typeof book>)));
+    client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => (store = savedFromPayload(version + 1, workbook)));
     assert.equal((await editMapping(adapter, 'saved', setupColumns)).result?.state, 'confirmed');
     assert.deepEqual(client.workbookSave.mock.calls.map(([id, version]) => [id, version]), [['saved', 3], ['saved', 5]]);
   });
@@ -211,7 +211,7 @@ describe('spreadsheet page writes', () => {
 
     assert.equal((await reloadSavedMapping(adapter, 'saved', () => true))?.state, 'uncertain');
     assert.equal(adapter.draft('saved'), held);
-    const newer = saved(5, current.workbook);
+    const newer = saved(5, { ...current.workbook, libraryId: current.libraryId });
     client.workbookOpen.mockResolvedValueOnce(newer);
     assert.deepEqual(await reloadSavedMapping(adapter, 'saved', () => true), { state: 'reloaded', version: 5 });
     assert.equal(adapter.draft('saved')?.phase, 'saved');
@@ -259,7 +259,7 @@ describe('spreadsheet page writes', () => {
     assert.deepEqual(adapter.draft('saved')?.document, matching.workbook);
     assert.equal(adapter.draft('saved')?.phase, 'saved');
     client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => {
-      const next = saved(version + 1, workbook as ReturnType<typeof book>);
+      const next = savedFromPayload(version + 1, workbook);
       client.workbookOpen.mockResolvedValueOnce(next);
       return next;
     });
@@ -299,8 +299,8 @@ describe('spreadsheet page writes', () => {
     const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
     const sheet = adapter.draft('saved')!.document.sheets[0], headers = datasetOf(sheet).headers;
     let store = saved(3), release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
-    client.workbookSave.mockImplementationOnce(async (_id: string, version: number, workbook: unknown) => { await gate; return (store = saved(version + 1, workbook as ReturnType<typeof book>)); });
-    client.workbookSave.mockImplementation(async (_id: string, version: number, workbook: unknown) => (store = saved(version + 1, workbook as ReturnType<typeof book>)));
+    client.workbookSave.mockImplementationOnce(async (_id, version, workbook) => { await gate; return (store = savedFromPayload(version + 1, workbook)); });
+    client.workbookSave.mockImplementation(async (_id, version, workbook) => (store = savedFromPayload(version + 1, workbook)));
     client.workbookOpen.mockImplementation(async () => store);
     const a = editMapping(adapter, 'saved', { worksheet: sheet.id, patch: { eid: headers[0] }, canEdit: () => true });
     await vi.waitFor(() => assert.equal(client.workbookSave.mock.calls.length, 1));
@@ -314,7 +314,7 @@ describe('spreadsheet page writes', () => {
     const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');
     const sheet = adapter.draft('saved')!.document.sheets[0], headers = datasetOf(sheet).headers;
     let store = saved(3), failNext = true;
-    client.workbookSave.mockImplementation(async (_id: string, version: number, workbook: unknown) => (store = saved(version + 1, workbook as ReturnType<typeof book>)));
+    client.workbookSave.mockImplementation(async (_id, version, workbook) => (store = savedFromPayload(version + 1, workbook)));
     client.workbookOpen.mockImplementation(async () => { if (failNext) { failNext = false; throw new Error('lost'); } return store; });
     const a = editMapping(adapter, 'saved', { worksheet: sheet.id, patch: { eid: headers[0] }, canEdit: () => true });
     const b = editMapping(adapter, 'saved', { worksheet: sheet.id, patch: { fullName: headers[1] }, canEdit: () => true });

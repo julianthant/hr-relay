@@ -1,4 +1,4 @@
-import { FailureNotice, PageHeading, SearchInput } from '../../../ds/ui.js';
+import { ConfirmDialog, FailureNotice, PageHeading, SearchInput } from '../../../ds/ui.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
 import { mappingSetup, useOpenSheetActions, useSheetCatalog, useSheetImport, useSheetToasts } from './sheets-v2-library-model.js';
@@ -10,16 +10,28 @@ import { SheetCatalogStatus, SheetTable, type RowActions } from './sheets-v2-lis
 import { Grey } from './sheets-v2-ui.js';
 import { useSheetView } from './sheets-v2-focus-model.js';
 import { useSheetFilter } from './sheets-v2-filter-model.js';
+import { useMappingReload, type Sheet } from './sheets-v2-model.js';
 import '../spreadsheet-library.css';
 
-function columnSavePresentation(phase: SpreadsheetDraft['phase'] | undefined, readOnly: boolean, onReload: () => void) {
+type Discard = ReturnType<typeof useMappingReload>['discard'];
+
+function columnSavePresentation(phase: SpreadsheetDraft['phase'] | undefined, readOnly: boolean, onReload: () => void, discard: Discard) {
   if (phase !== 'unconfirmed') return { readOnly, notice: phase === 'edited' ? <FailureNotice className="mb-3" sentence="There are unsaved column changes." /> : null };
   return {
     readOnly: true,
-    notice: <div data-column-save><FailureNotice className="mb-3" sentence="The column save is unconfirmed. Back keeps it pending. Reload checks the saved version and keeps later edits." action={readOnly ? undefined : {
-      label: 'Reload saved columns', onClick: onReload,
-    }} /></div>,
+    notice: <div data-column-save><FailureNotice className="mb-3" sentence={discard
+      ? 'A newer saved version is available and your later edits are still unsaved.'
+      : 'The column save is unconfirmed. Back keeps it pending. Reload checks the saved version and keeps later edits.'}
+      action={readOnly ? undefined : discard ? { label: 'Discard edits and open saved version', onClick: () => discard.setOpen(true) }
+        : { label: 'Reload saved columns', onClick: onReload }} /></div>,
   };
+}
+
+function renderDiscardConfirmation(open: Sheet | undefined, discard: Discard, restoreFocus: () => void) {
+  return open && discard?.open && <ConfirmDialog open onOpenChange={discard.setOpen} title="Discard unsaved column edits?"
+    description="Your unsaved column edits will be lost when you open the newer saved version."
+    confirmLabel="Discard edits and open saved version" destructive onConfirm={discard.confirm}
+    onCloseAutoFocus={event => { event.preventDefault(); restoreFocus(); }} />;
 }
 
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
@@ -28,7 +40,9 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
   const { importDraft, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
-  const { back, mapping, repair, reloadMapping } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
+  const { back, resetBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
+  const recovery = useMappingReload(adapter, openId, access.canEdit, toasts);
+  const { discard } = recovery;
   const { menu, tags, dialog } = useLibraryActions(adapter, sheets, { setOpenId, access }, toasts);
   const { tables, search, tagFilter } = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
@@ -36,8 +50,9 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const readOnly = access.notice !== undefined;
   const columnSave = columnSavePresentation(draft?.phase, readOnly, () => {
     focus.hold();
-    reloadMapping();
-  });
+    resetBack();
+    recovery.reload();
+  }, discard);
   const rows: RowActions = {
     open: id => {
       focus.open(id);
@@ -56,6 +71,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     </div>}
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
       focus.leave();
+      recovery.leave();
       back();
     }} onMenu={readOnly ? undefined : action => menu(open.id, action)} focusRef={focus.detail} mappingReadOnly={columnSave.readOnly}>
       {columnSave.notice}
@@ -82,6 +98,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
         </div>}</div>
     </div>}
     {dialog && <SheetDialog {...dialog} />}
+    {renderDiscardConfirmation(open, discard, focus.columnSave)}
     {sharePoint && <SharePointImport {...sharePoint} />}
   </section>;
 }

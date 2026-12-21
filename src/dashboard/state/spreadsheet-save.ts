@@ -17,7 +17,7 @@ type WriteOutcome = { kind: 'written'; opened: SavedWorkbook } | { kind: 'failed
 
 const changedIntent = 'The pending save changed before it could be verified.';
 const changedAuthority = 'Save not confirmed. The dashboard authority changed.';
-
+const writtenLibraryId = (written: WriteOutcome | undefined) => written?.kind === 'written' ? written.opened.libraryId : undefined;
 const saveReceipt = (opened: SavedWorkbook): SaveReceipt => ({ state: 'confirmed', version: opened.version, readback: opened.workbook });
 const confirmsSave = (intent: SaveIntent, libraryId: string, opened: SavedWorkbook) =>
   opened.libraryId === libraryId && opened.version === intent.expectedVersion + 1
@@ -54,9 +54,7 @@ function savingDraft(library: SpreadsheetLibrary, key: string, intent: SaveInten
   return current?.phase === 'saving' && current.intent === intent ? current : undefined;
 }
 
-function canRefreshCatalog(library: SpreadsheetLibrary): boolean {
-  return library.catalogRead !== undefined || !library.snapshot.catalogLoading;
-}
+const canRefreshCatalog = (library: SpreadsheetLibrary) => library.catalogRead !== undefined || !library.snapshot.catalogLoading;
 
 async function readBackSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, { libraryId, authority }: { libraryId: string; authority: object }): Promise<SpreadsheetSaveResult> {
   let opened: SavedWorkbook | undefined, error: unknown;
@@ -84,7 +82,10 @@ async function readBackSave(library: SpreadsheetLibrary, key: string, intent: Sa
   return confirmed.phase === 'edited' ? { state: 'uncertain', reason: 'The original save was confirmed. The current draft still has unsaved changes.' } : saveReceipt(opened);
 }
 
-export type ReconcileSaveResult = { state: 'confirmed' | 'reloaded' | 'draft-retained'; version: number } | { state: 'uncertain'; reason: string };
+export type ReconcileSaveResult =
+  | { state: 'confirmed' | 'reloaded' | 'draft-retained'; version: number }
+  | { state: 'discard-available'; current: () => boolean; discard: () => boolean }
+  | { state: 'uncertain'; reason: string };
 
 async function readSaveReload(library: SpreadsheetLibrary, previous: SavedWorkbook, intent: SaveIntent, authority: object) {
   const { libraryId } = previous;
@@ -107,23 +108,28 @@ export async function reconcileSave(library: SpreadsheetLibrary, id: string, can
   let read: Awaited<ReturnType<typeof readSaveReload>>;
   try { read = await readSaveReload(library, draft.opened, draft.intent, authority); }
   catch (error) { return { state: 'uncertain', reason: unconfirmedMessage('Could not reload the saved columns.', error) }; }
-  if (!canEdit() || authority !== library.readAuthority || library.drafts.get(key) !== draft) {
+  const current = () => canEdit() && authority === library.readAuthority && library.drafts.get(key) === draft;
+  if (!current()) {
     return { state: 'uncertain', reason: 'Could not verify the current library version. Reload the saved columns again.' };
   }
   const { opened, safe } = read;
   if (!safe) return { state: 'uncertain', reason: 'The earlier column save is still unconfirmed. Reload the saved columns again to check it.' };
   const state = confirmsSave(draft.intent, libraryId, opened) ? 'confirmed' : 'reloaded';
   if (state === 'reloaded' && hasLaterEdits(draft)) {
+    if (opened.version > draft.intent.expectedVersion + 1) {
+      return { state: 'discard-available', current, discard: () => {
+        if (!current()) return false;
+        showDraft(library, key, stepDraft(library, key, { type: 'reconciled', opened, discardLaterEdits: true }));
+        if (canRefreshCatalog(library)) void refreshCatalog(library);
+        return true;
+      } };
+    }
     return { state: 'uncertain', reason: 'The library version does not match the earlier save. Your later column changes are still pending.' };
   }
   const reconciled = stepDraft(library, key, { type: 'reconciled', opened });
   showDraft(library, key, reconciled);
   if (canRefreshCatalog(library)) await refreshCatalog(library);
   return { state: reconciled.dirty ? 'draft-retained' : state, version: opened.version };
-}
-
-function saveLibraryId(intent: SaveIntent, written: WriteOutcome | undefined): string | undefined {
-  return intent.libraryId ?? (written?.kind === 'written' ? written.opened.libraryId : undefined);
 }
 
 async function executeSave(library: SpreadsheetLibrary, key: string, intent: SaveIntent, recovering: boolean): Promise<SpreadsheetSaveResult> {
@@ -142,7 +148,7 @@ async function executeSave(library: SpreadsheetLibrary, key: string, intent: Sav
       return refusal;
     }
   }
-  const libraryId = saveLibraryId(intent, written);
+  const libraryId = intent.libraryId ?? writtenLibraryId(written);
   if (!libraryId) {
     await listFiles(library);
     if (!savingDraft(library, key, intent)) return { state: 'uncertain', reason: changedIntent };
@@ -158,7 +164,6 @@ async function settleSave(library: SpreadsheetLibrary, key: string, saving: Prom
     const current = library.drafts.get(key);
     return current?.phase === 'settling' && current.saving === saving;
   };
-
   try {
     const result = await saving;
     if (settling()) await refreshCatalog(library);

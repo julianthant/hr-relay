@@ -1,10 +1,13 @@
-import { useSyncExternalStore, type ChangeEvent, type SetStateAction } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type SetStateAction } from 'react';
 import { useDashboardCommandBinding } from '../../../state/client-context-model.js';
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibrarySyncStatus } from '../../../../models/dashboard/workbook-library.js';
 import { ERROR_CATALOG } from '../../../../models/failures/error-catalog.js';
 import { spreadsheetField } from '../../../../models/fields/workbook-fields.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { formatDayTime } from '../../../lib/date-format.js';
+import type { ReconcileSaveResult } from '../../../state/spreadsheet-save.js';
+import type { Adapter, SheetToasts } from './sheets-v2-library-model.js';
+import { reloadSavedMapping } from './sheets-v2-writes.js';
 
 export interface Field { readonly key: string; readonly label: string }
 export interface Sheet {
@@ -73,3 +76,35 @@ export function addTag(tags: readonly string[], text: string): readonly string[]
 
 export const fieldsOf = (ids: readonly WorkbookCompatibility['workflows'][number]['requiredWorkbookFields'][number][]): readonly Field[] =>
   [...new Set(ids)].map(key => ({ key, label: spreadsheetField(key).label }));
+
+type DiscardOffer = Extract<ReconcileSaveResult, { state: 'discard-available' }>;
+
+export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, { added, failed }: SheetToasts) {
+  const selection = useMemo(() => ({ adapter, openId }), [adapter, openId]);
+  const selected = useRef(selection);
+  selected.current = selection;
+  const [offer, setOffer] = useState<{ result: DiscardOffer; confirming: boolean }>();
+  const active = offer?.result.current() ? offer : undefined;
+  const receipt = `sheets-save-${openId}`;
+  const reload = () => {
+    const current = () => selected.current === selection && canEdit();
+    if (!openId || !current()) return;
+    void reloadSavedMapping(adapter, openId, current).then(result => {
+      if (!result || !current()) return;
+      if (result.state === 'discard-available') setOffer({ result, confirming: false });
+      else if (result.state === 'uncertain') failed('Column save unconfirmed', result.reason, receipt);
+      else if (result.state === 'draft-retained') failed('Earlier column save confirmed', 'Your later column changes are still unsaved.', receipt);
+      else if (result.state === 'confirmed') added('Column save confirmed', undefined, receipt);
+      else added(`Opened library version ${result.version}`, 'The earlier save remains unconfirmed.', receipt);
+    });
+  };
+  const discard = active && {
+    open: active.confirming,
+    setOpen: (confirming: boolean) => setOffer(held => held === active ? { ...held, confirming } : held),
+    confirm: () => {
+      setOffer(undefined);
+      if (active.result.discard()) added('Opened saved columns', 'The earlier save remains unconfirmed.', receipt);
+    },
+  };
+  return { reload, discard, leave: () => setOffer(undefined) };
+}

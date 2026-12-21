@@ -184,7 +184,21 @@ it.each(['General', 'keyed'] as const)('keeps the original typed header and owne
   expect(sync('return-text-output', afterOmission.version, textHeader))
     .toMatchObject({ state: 'resolve-required', reason: 'sync-ambiguous', version: afterOmission.version, changes: [] });
   expect(f.service.read(f.id)).toEqual(afterOmission);
-  expect(sync('return-typed-output', afterOmission.version, full)).toMatchObject({ state: 'applied', version: saved.version + 2 });
+  const appended = structuredClone(full);
+  appended.sheets[0].rows.forEach((row, index) => {
+    row.id = `return-${index}`;
+    row.sourceRow = index + 1;
+    row.cells = [row.cells[0], row.cells[2], row.cells[1]];
+  });
+  appended.sheets[0].rows[1].cells[1].value = 'remote-note';
+  expect(sync('return-appended-output', afterOmission.version, appended)).toMatchObject({ state: 'applied', version: saved.version + 2 });
+  const afterAppended = f.service.read(f.id), exact = afterAppended.workbook.sheets[0];
+  expect(exact.columnBindings).toEqual(sheet.columnBindings?.map((binding, sourceColumn) => ({ ...binding, sourceColumn })));
+  expect(exact).toMatchObject({ headerRow: 1, sourceHeaderRow: 1, width: 3 });
+  expect(exact.rows[0].cells[2]).toEqual(header);
+  expect(exact.rows[1]).toMatchObject({ id: 'return-1', sourceRow: 2,
+    cells: [{ value: 'alice@example.test' }, { value: 'remote-note' }, { value: 'complete' }] });
+  expect(sync('restore-original-order', afterAppended.version, full)).toMatchObject({ state: 'applied', version: saved.version + 3 });
   const returned = f.service.read(f.id).workbook.sheets[0];
   expect(returned.columnBindings).toEqual(initial.columnBindings);
   expect(returned.rows[0].cells[1]).toEqual(header);

@@ -17,7 +17,7 @@ export type DraftEvent =
   | { readonly type: 'changed'; readonly document: EditableWorkbook; readonly dirty: boolean }
   | { readonly type: 'save-started'; readonly document: EditableWorkbook; readonly worksheetId?: string; readonly saving: Saving; readonly readReady: boolean; readonly libraryPending: boolean }
   | { readonly type: 'rejected' | 'unknown' | 'readback-mismatch' | 'released' | 'closed' | 'library-settled' }
-  | { readonly type: 'reconciled'; readonly opened: SavedWorkbook }
+  | { readonly type: 'reconciled'; readonly opened: SavedWorkbook; readonly discardLaterEdits?: true }
   | { readonly type: 'confirmed'; readonly opened: SavedWorkbook; readonly refreshes: boolean };
 export type DraftRefusal = { readonly refusal: 'read-not-ready' | 'library-pending' | 'save-held' | 'out-of-phase' };
 
@@ -84,7 +84,7 @@ export function draftTransition(draft: SpreadsheetDraft | undefined, event: Draf
     case 'closed': return draftHoldsSave(draft) ? refuse('save-held') : undefined;
     case 'reconciled': {
       if (draft.phase !== 'unconfirmed') return refuse('out-of-phase');
-      const retain = hasLaterEdits(draft) && !matchesOpened(draft.document, event.opened);
+      const retain = !event.discardLaterEdits && hasLaterEdits(draft) && !matchesOpened(draft.document, event.opened);
       return settled(retain ? draft.document : event.opened.workbook, event.opened, retain);
     }
     case 'library-settled': return draft.phase === 'saved' ? undefined : draft;

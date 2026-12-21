@@ -8,7 +8,7 @@ import { DashboardClientError } from '../../../src/dashboard/client/errors.js';
 import { createDashboardClient } from '../../../src/dashboard/client/index.js';
 import { SETTINGS_READ_DEADLINE_MS } from '../../../src/dashboard/client/read-deadline.js';
 import { type SavedWorkbook, type WorkbookSummary } from '../../../src/models/dashboard/workbooks.js';
-import { book, saved, setup, summaryOf } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
+import { book, saved, savedFromPayload, setup, summaryOf } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
 
 describe('served workbook authority', () => {
   it('lists actual records, opens by identity, and creates local drafts without a POST', async () => {
@@ -67,7 +67,7 @@ it('attaches a late generated ID to newer edits without replacing their values',
   const save = adapter.save(id, original); const newer = { ...original, name: 'Newer.xlsx' }; adapter.change(id, newer, true);
   client.workbookOpen.mockResolvedValueOnce(saved(1, { ...original, libraryId: 'generated' })); settle(saved(1, { ...original, libraryId: 'generated' }));
   assert.equal((await save).state, 'uncertain'); assert.equal(adapter.draft(id)?.document.name, 'Newer.xlsx'); assert.equal(adapter.draft(id)?.document.libraryId, 'generated'); assert(adapter.draft(id)?.dirty);
-  const next = adapter.draft(id)!.document; client.workbookOpen.mockResolvedValueOnce(saved(2, next as ReturnType<typeof book>)); await adapter.save(id, next); assert.equal(client.workbookSave.mock.calls[0][0], 'generated'); assert.equal(client.workbookSave.mock.calls[0][1], 1);
+  const next = adapter.draft(id)!.document; client.workbookOpen.mockResolvedValueOnce(savedFromPayload(2, next)); await adapter.save(id, next); assert.equal(client.workbookSave.mock.calls[0][0], 'generated'); assert.equal(client.workbookSave.mock.calls[0][1], 1);
 });
 it('keys late open failures to their selection and keeps successful drafts separate', async () => {
   const { client, adapter } = setup(); let reject!: (error: Error) => void;
