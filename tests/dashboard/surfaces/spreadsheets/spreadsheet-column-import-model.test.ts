@@ -81,6 +81,18 @@ afterEach_m1(_afterEachFixture0);
       changedHeader.columnBindings.map(binding => binding.id),
       selected.sheets[0].columnBindings!.map(binding => binding.id),
     );
+    const remapped = setSpreadsheetColumnField_m1(changedHeader, 1, 'roster.notes');
+    const reselected = selectSpreadsheetColumns_m1({ ...selected, sheets: [{ ...remapped, hidden: [0] }] }).sheets[0];
+    assert_m1.equal(reselected.headerRow, 1);
+    assert_m1.equal(reselected.sourceHeaderRow, 4);
+    assert_m1.deepEqual(reselected.columnBindings!.map(({ sourceColumn, sourceHeader }) => [sourceColumn, sourceHeader]), [
+      [1, '10000001'],
+      [2, 'jordan@example.com'],
+    ]);
+    assert_m1.equal(reselected.columnBindings![0].fieldId, 'roster.notes');
+    assert_m1.deepEqual(reselected.rows.map(row => row.id), ['row-3']);
+    assert_m1.equal(reselected.rows[0].cells[0], source.sheets[0].rows[3].cells[1]);
+    assert_m1.equal(reselected.rows[0].cells[1], source.sheets[0].rows[3].cells[2]);
     assert_m1(!JSON.stringify(selected).includes('discarded'));
     const manual = setSpreadsheetColumnField_m1(sheet, 3, 'roster.notes');
     assert_m1.equal(setSpreadsheetHeaderRow_m1(manual, 2).columnBindings[3].fieldId, null);
