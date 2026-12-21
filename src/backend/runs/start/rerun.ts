@@ -23,7 +23,6 @@ import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelega
 import { assertCompletedStandaloneOcrPlan, isCompletedStandaloneOcr, type VerifyOcrRerunPdf } from "./standalone-ocr-rerun.js";
 
 export { RerunRefusedError } from "./rerun-source.js";
-export { isCompletedStandaloneOcr, StandaloneOcrRerunRefusedError } from "./standalone-ocr-rerun.js";
 
 function field(value: unknown, path: string): JsonValue {
   let current: unknown = value;
@@ -36,23 +35,25 @@ function field(value: unknown, path: string): JsonValue {
   return JsonValueSchema.parse(current);
 }
 
+type CompletedOcrOptions = { dryRun: boolean; verify: VerifyOcrRerunPdf | undefined };
+
 type WarningRequest = {
   repositories: AuthorityRepositories; descriptor: AnyWorkflowDescriptor; source: RerunSource;
   entry?: PlannedRun; acknowledgment?: string; stepOmissions?: StepOmissions; plannedLength?: number; schemaReader?: EvidenceSchemaReader;
-  ocr?: { dryRun: boolean; verify: VerifyOcrRerunPdf | undefined } | undefined;
+  ocr?: CompletedOcrOptions | undefined;
 };
 type WarningSource = WarningRequest & { run: RunRecord; older: boolean };
 
 export function buildRerunPlan(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, source: RerunSource,
   { planned, acknowledgment, stepOmissions, schemaReader, ocr }: { planned: readonly PlannedRun[],
     acknowledgment?: string, stepOmissions?: StepOmissions, schemaReader?: EvidenceSchemaReader,
-    ocr?: WarningRequest["ocr"] }): RerunPlan {
+    ocr?: CompletedOcrOptions }): RerunPlan {
   return buildWarnings({ repositories, descriptor, source, entry: planned[0], acknowledgment, stepOmissions, ocr,
     plannedLength: planned.length, schemaReader: rerunEvidenceReader(schemaReader) });
 }
 
 function validateCompletedOcr({ run, repositories, descriptor, entry, ocr, source, stepOmissions }: WarningSource) {
-  if (entry === undefined || !isCompletedStandaloneOcr(run)) return;
+  if (entry === undefined || !isCompletedStandaloneOcr(descriptor, run)) return;
   if (ocr === undefined || source.failureCorrection !== undefined || source.gateCorrection !== undefined
     || (source.copiedFrom?.length ?? 0) > 0 || stepOmissions !== undefined)
     throw new RerunRefusedError("invalid-value", "Completed Standalone OCR requires one new review attempt.");

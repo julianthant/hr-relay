@@ -14,6 +14,8 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView } from "./run-detail-types.js";
 import { runDataObservationsForRun } from "./run-logs.js";
 import { TargetNotFoundError } from "../commands/refusals.js";
+import { requireTrustRun } from "../trust/run-reader.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import type { z } from "zod";
 
 type ContextDataPayload = z.infer<typeof ContextDataSectionSchema>;
@@ -215,6 +217,18 @@ function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): Conte
     runId, state: archived ? "archived" : "available", entries, observations,
   });
 }
+
+export function serveDataSection(
+  deps: RunDetailQueryDeps,
+  runId: string,
+  section: "context-data" | "context-attempts",
+): ServedRunProjection<RunDetailSectionResponse> {
+  const projection = buildDataSection(deps, runId, section);
+  const run = projection.section === "context-data" && projection.payload.state === "deleted"
+    ? undefined : requireTrustRun(deps.canonical?.reader ?? deps.runReader, runId);
+  return serveRunProjection(RunDetailSectionResponseSchema, projection, run, id => deps.authority.getRun(id));
+}
+
 export function buildDataSection(
   deps: RunDetailQueryDeps,
   runId: string,

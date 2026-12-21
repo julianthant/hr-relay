@@ -1,5 +1,6 @@
 import type { ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { bindRunWorkbookReference, parseCurrentRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
+import type { StartPlanIngress } from "../../../models/dashboard/start-plan.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { PlannedRun, StartPlanRecord } from "../../../models/run/start-plan.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -7,9 +8,10 @@ import { retainedRunProtectedBindings } from "../../../models/write-safety/prote
 import { OCR_ROSTER_TYPE_ID } from "../../../models/workflows/ocr/roster.js";
 import { StandaloneOcrCanonicalInput, StandaloneOcrCanonicalValue } from "../../../models/workflows/standalone-ocr/input.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import { deriveItemId } from "../../../rules/identity/logical-item.js";
 import { bindOcrRoster } from "../../../rules/spreadsheets/ocr-roster.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
 import { createWorkbookReferenceCapture } from "../../workbooks/workbook-library-service.js";
@@ -19,16 +21,33 @@ export type VerifyOcrRerunPdf = (ref: ArtifactRef) => void;
 type CanonicalInput = ReturnType<typeof StandaloneOcrCanonicalValue.parse>;
 
 export class StandaloneOcrRerunRefusedError extends RerunRefusedError {
-  constructor() {
-    super("invalid-value", "Completed Standalone OCR requires the original PDF, form, mode and active roster references.");
+  constructor(message = "Completed Standalone OCR requires the original PDF, form, mode and active roster references.") {
+    super("invalid-value", message);
   }
 }
 
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
 const unavailable = (): never => { throw new StandaloneOcrRerunRefusedError(); };
 
-export function isCompletedStandaloneOcr(run: RunRecord): boolean {
-  return run.envelope.workflow === "standalone-ocr" && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done";
+export function isCompletedStandaloneOcr(descriptor: AnyWorkflowDescriptor, run: RunRecord): boolean {
+  return descriptor.canonicalInput === StandaloneOcrCanonicalInput && run.envelope.workflow === descriptor.id
+    && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done";
+}
+
+export function assertCompletedStandaloneOcrSelection(descriptor: AnyWorkflowDescriptor, run: RunRecord,
+  ingress: StartPlanIngress, source: NonNullable<StartPlanIngress["rerunSource"]>) {
+  if (!isCompletedStandaloneOcr(descriptor, run)) return;
+  if (run.version !== source.expectedVersion) throw new RerunRefusedError("source-stale", "Rerun source revision changed; replan");
+  if (ingress.submissions.length !== 1 || ingress.dryRun !== run.envelope.dryRun || ingress.stepOmissions !== undefined
+    || source.failureCorrection !== undefined || source.gateCorrection !== undefined
+    || (source.copiedFrom !== undefined && source.copiedFrom.length > 0))
+    throw new RerunRefusedError("invalid-value", "Completed Standalone OCR requires one new review attempt in its original mode.");
+}
+
+function sameWorkbookReferences(planned: PlannedRun["workbookReferences"], retained: RunRecord["input"]["workbookReferences"]) {
+  if (planned === undefined) return retained === undefined || retained.length === 0;
+  if (retained === undefined) return planned.length === 0;
+  return same(planned, retained);
 }
 
 function sourceEntry(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor) {
@@ -40,7 +59,7 @@ function sourceEntry(repositories: AuthorityRepositories, run: RunRecord, descri
   const entry = plan.planned.find(({ itemId }) => itemId === run.envelope.itemId);
   if (command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || plan.testSubject !== undefined || plan.dryRun !== run.envelope.dryRun
     || entry === undefined || !same(entry.input, run.input.parsed)
-    || !same(entry.workbookReferences ?? [], run.input.workbookReferences ?? [])) return unavailable();
+    || !sameWorkbookReferences(entry.workbookReferences, run.input.workbookReferences)) return unavailable();
   return StandaloneOcrCanonicalValue.parse(run.input.parsed.value);
 }
 
@@ -51,12 +70,12 @@ function verifyPdf(repositories: AuthorityRepositories, { document }: CanonicalI
 }
 
 function rosterMetadata(repositories: AuthorityRepositories, run: RunRecord, input: CanonicalInput) {
-  const references = run.input.workbookReferences ?? [];
+  const references = run.input.workbookReferences;
   if (input.rosterMode === "none") {
-    if (references.length !== 0 || input.roster !== null || input.rosterChoice !== "not-required") return unavailable();
+    if ((references !== undefined && references.length > 0) || input.roster !== null || input.rosterChoice !== "not-required") return unavailable();
     return [];
   }
-  if (input.roster === null || references.length === 0) return unavailable();
+  if (input.roster === null || references === undefined || references.length === 0) return unavailable();
   const capture = createWorkbookReferenceCapture(repositories.workbooks);
   const metadata = references.map(bound => {
     const retained = parseCurrentRunWorkbookReference(bound);
@@ -86,11 +105,38 @@ function originalInput({ readingId: _readingId, roster, ...input }: CanonicalInp
   return { ...input, roster: roster === null ? null : { ...roster, readAt: null } };
 }
 
+function readingUsed(repositories: AuthorityRepositories, workflows: readonly string[], matchKey: string) {
+  const items = workflows.map(workflow => ({ workflow, itemId: deriveItemId(workflow, matchKey) }));
+  return items.some(item => repositories.runs.listByItem(item).length > 0)
+    || repositories.deletedRuns.list().some(deleted => items.some(item =>
+      item.workflow === deleted.workflow && item.itemId === deleted.itemId));
+}
+
+const USED_READING = "This reading ID was already used for this PDF and form.";
+
+export function standaloneOcrStartReadingRefusal(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor,
+  plan: StartPlanRecord): string | undefined {
+  if (descriptor.canonicalInput !== StandaloneOcrCanonicalInput || plan.rerun?.continuation !== undefined || plan.planned.length === 0) return;
+  const reader = descriptorRuntimeNodes(descriptor).find(node => node.kind === "child-run" && node.edgeId === "document-ocr");
+  if (reader?.kind !== "child-run") throw new Error("Standalone OCR admission requires its document reader.");
+  const source = plan.rerun === undefined ? undefined : repositories.runs.get(plan.rerun.source.runId);
+  const planning = workflowPlanning(descriptor);
+  const completedKey = source !== undefined && isCompletedStandaloneOcr(descriptor, source)
+    ? planning.matchKey(StandaloneOcrCanonicalValue.parse(source.input.parsed.value)) : undefined;
+  if (plan.planned.some(({ input }) => {
+    const matchKey = planning.matchKey(input.value);
+    return matchKey === completedKey || readingUsed(repositories, [descriptor.id, reader.target.id], matchKey);
+  })) {
+    return `${USED_READING} Reopen ${plan.rerun === undefined ? "Start" : "Rerun"} to start a fresh reading.`;
+  }
+}
+
 export function assertCompletedStandaloneOcrPlan(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor,
   { entry, dryRun, verify }: { entry: PlannedRun; dryRun: StartPlanRecord["dryRun"]; verify?: VerifyOcrRerunPdf | undefined }) {
   const { input } = completedStandaloneOcrEvidence(repositories, run, descriptor, verify);
   const next = StandaloneOcrCanonicalValue.safeParse(entry.input.value);
-  if (!next.success || dryRun !== run.envelope.dryRun || (entry.input.protectedBindings?.length ?? 0) > 0
+  const { protectedBindings } = entry.input;
+  if (!next.success || dryRun !== run.envelope.dryRun || (protectedBindings !== undefined && protectedBindings.length > 0)
     || !same(originalInput(next.data), originalInput(input))
-    || !same(entry.workbookReferences ?? [], run.input.workbookReferences ?? [])) unavailable();
+    || !sameWorkbookReferences(entry.workbookReferences, run.input.workbookReferences)) return unavailable();
 }

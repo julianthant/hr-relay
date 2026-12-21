@@ -745,6 +745,12 @@ Interrupted Rerun submits the source run ID, revision and step selection with no
 workbook picks. Planning and Start authenticate the retained input, manual values and workbook
 references against that run. These plans describe one subject.
 
+Standalone OCR planning and confirmation require a fresh reading ID for the PDF and form on
+Start and Rerun, including Rerun from failed or cancelled sources. Retained runs and deletion
+records for both Standalone OCR and its private reader count as prior use. An authenticated
+interrupted continuation keeps its reading identity. Exact replay returns the accepted command's
+result. Native Retry keeps the original reading identity.
+
 Completed Standalone OCR Rerun binds one fresh review attempt to the source run ID and revision.
 The values response serves the original PDF reference, form and roster mode in `sourceInput`, with
 roster values cleared. Each saved roster worksheet appears in source order in `spreadsheets` with

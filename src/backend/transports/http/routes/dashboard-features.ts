@@ -18,10 +18,11 @@ import type { DashboardApp, DashboardAppDeps } from "./api-types.js";
 import { registerDataRoutes } from "./data.js";
 import { registerTrustRoutes } from "./trust.js";
 import { composeDataQueries } from "../../../app/composition/dashboard/data.js";
+import { composeRerunValuesQuery } from "../../../app/composition/dashboard/rerun-values-query.js";
 import type { DebugEventEmitter } from "../../../logs/debug-events.js";
 
 export function registerDashboardFeatures(app: DashboardApp, deps: DashboardAppDeps, debugEvents: DebugEventEmitter): void {
-  registerDataRoutes(app, () => deps.data ?? composeDataQueries(deps.runDetail));
+  registerDataRoutes(app, () => deps.data ?? composeDataQueries(deps.runDetail, composeRerunValuesQuery(deps.runDetail)));
   registerRunDetailRoutes(app, deps);
   registerTrustRoutes(app, deps);
   registerShellRoutes(app, { ...deps, debugEvents });

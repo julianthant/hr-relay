@@ -23,7 +23,7 @@ import { applyStartStepSelection } from "../start/step-selection.js";
 import { TargetNotFoundError } from "./refusals.js";
 import { assertOcrStartReady, requiresOcrForStart } from "../start/ocr-readiness.js";
 import { startSelection, assertRetainedCanaryInputs } from "./start-plan-selection.js";
-import type { VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
+import { standaloneOcrStartReadingRefusal, type VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 
 export type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 
@@ -164,6 +164,8 @@ function bind(deps: StartPlanServiceDeps, repositories: AuthorityRepositories, {
   } else if (ingress.warningAcknowledgment !== undefined) {
     throw new Error("warning acknowledgment requires a Rerun source");
   }
+  const readingRefusal = standaloneOcrStartReadingRefusal(repositories, descriptor, record);
+  if (readingRefusal !== undefined) throw new RerunRefusedError("invalid-value", readingRefusal);
   return record;
 }
 

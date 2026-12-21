@@ -3,7 +3,7 @@ import { isStartPlanExpired, type StartPlanRecord } from "../../../models/run/st
 import { SourceBoundRunSchema } from "../../../models/run/rerun.js";
 import { startSupersedeTargets } from "../../../models/run/start-supersede.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import { type CommandRequest, CommandResultSchema } from "../../../rules/commands/commands.js";
+import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { runtimeBuildIsCurrent } from "../../runtime/build-id.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -13,7 +13,8 @@ import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuati
 import { reviewedRunSettingsCurrent } from "../settings/run-settings.js";
 import { workflowPreflightScope } from "../start/preflight-scope.js";
 import { requiresOcrForStart, assertOcrStartReady } from "../start/ocr-readiness.js";
-import { buildRerunPlan, isCompletedStandaloneOcr, RerunRefusedError, StandaloneOcrRerunRefusedError } from "../start/rerun.js";
+import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
+import { isCompletedStandaloneOcr, standaloneOcrStartReadingRefusal, StandaloneOcrRerunRefusedError } from "../start/standalone-ocr-rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
@@ -117,8 +118,8 @@ function reviewRerun(dependencies: CommandKernelDependencies, repositories: Auth
     }
     if (canonicalJsonStringify(current) !== canonicalJsonStringify(plan.rerun)
       || (current.warnings.length > 0 && current.acknowledgment !== current.warningDigest)) {
-      throw new CommandRefusal(CommandResultSchema.parse({ state: "confirmation-required", commandId: request.commandId,
-        warningDigest: current.warningDigest, message: "Confirm the current repeat warning before final submission" }));
+      throw new CommandRefusal({ state: "confirmation-required", commandId: request.commandId,
+        warningDigest: current.warningDigest, message: "Confirm the current repeat warning before final submission" });
     }
   }
 }
@@ -135,6 +136,8 @@ function readStartPlan(
     reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
   }
   reviewRerun(dependencies, repositories, request, { descriptor, plan });
+  const readingRefusal = standaloneOcrStartReadingRefusal(repositories, descriptor, plan);
+  if (readingRefusal !== undefined) reject(request, "replan-required", readingRefusal);
   if (descriptor.enqueue === "supersede-active" || plan.rerun?.source.gateCorrection !== undefined) {
     for (const entry of plan.planned) {
       const current = startSupersedeTargets(repositories.runs.listByItem({ workflow: plan.workflowId, itemId: entry.itemId }));
@@ -145,8 +148,8 @@ function readStartPlan(
   }
   if (plan.rerun?.continuation !== undefined) return { descriptor, plan, selectedSources: undefined };
   const selectedSources = selectedWorkbooks(repositories, request, descriptor, plan);
-  const source = plan.workflowId === "standalone-ocr" && plan.rerun !== undefined ? repositories.runs.get(plan.rerun.source.runId) : undefined;
-  return { descriptor, plan, selectedSources: source !== undefined && isCompletedStandaloneOcr(source) ? undefined : selectedSources };
+  const source = plan.rerun === undefined ? undefined : repositories.runs.get(plan.rerun.source.runId);
+  return { descriptor, plan, selectedSources: source !== undefined && isCompletedStandaloneOcr(descriptor, source) ? undefined : selectedSources };
 }
 
 function startOptions(dependencies: CommandKernelDependencies, request: StartRequest, plan: StartPlanRecord) {

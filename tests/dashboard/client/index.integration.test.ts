@@ -5,6 +5,7 @@ import { createHash as createHash_m1 } from "node:crypto";
 import { afterEach as afterEach_m3,describe as describe_m0,describe as describe_m1,describe as describe_m2,describe as describe_m3,describe as describe_m5,it as it_m0,it as it_m1,it as it_m2,it as it_m3,it as it_m5 } from "vitest";
 import { z as z_m5 } from "zod";
 import { composeDataQueries as composeDataQueries_m3 } from "../../../src/backend/app/composition/dashboard/data.js";
+import { composeRerunValuesQuery } from "../../../src/backend/app/composition/dashboard/rerun-values-query.js";
 import { readRerunValues as readRerunValues_m3 } from "../../../src/backend/runs/start/rerun-values.js";
 import type { DashboardApp as DashboardApp_m3 } from "../../../src/backend/transports/http/routes/api-types.js";
 import { registerDataRoutes as registerDataRoutes_m3 } from "../../../src/backend/transports/http/routes/data.js";
@@ -282,8 +283,9 @@ async function consumer(transaction = false) {
   const w = await makeWorld_m3(); disposers.push(h.dispose, async () => await w.dispose());
   const app: DashboardApp_m3 = new Hono_m3();
   app.onError((error, c) => { const failure = failureStatus_m3(error); return c.json(failure.body, failure.status); });
-  const data = composeDataQueries_m3({ stateRoot: w.stateRoot, projection: w.projection, authority: w.authority,
-    descriptors: { resolve: () => h.descriptor }, runReader: h.lifecycle, timeline: h.database.authority.timelineEvents, canonical: { ...rerunValuesDeps_m3(h), reader: h.lifecycle } });
+  const deps = { stateRoot: w.stateRoot, projection: w.projection, authority: w.authority,
+    descriptors: { resolve: () => h.descriptor }, runReader: h.lifecycle, timeline: h.database.authority.timelineEvents, canonical: { ...rerunValuesDeps_m3(h), reader: h.lifecycle } };
+  const data = composeDataQueries_m3(deps, composeRerunValuesQuery(deps));
   registerDataRoutes_m3(app, () => data);
   registerQueueRoutes_m3(app, { queue: { day: () => { throw new Error("unrequested queue read"); } }, startPlans: h.planner });
   app.post("/api/v1/commands", async (c) => c.json(h.kernel.execute(await c.req.json())));

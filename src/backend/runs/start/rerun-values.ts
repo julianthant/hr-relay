@@ -79,7 +79,7 @@ function timelineSteps({ descriptor, older }: ValueSource, facts: ReadonlyMap<st
 
 function sourceSpreadsheets(source: ProtectedSource, sourceInput: RerunValuesSnapshot["sourceInput"]) {
   const { run, repositories, descriptor, deps } = source;
-  if (isCompletedStandaloneOcr(run)) {
+  if (isCompletedStandaloneOcr(descriptor, run)) {
     if (sourceInput.state !== "available") refuse("source-invalid");
     return completedStandaloneOcrEvidence(repositories, run, descriptor, deps.verifyOcrRerunPdf).spreadsheets;
   }
