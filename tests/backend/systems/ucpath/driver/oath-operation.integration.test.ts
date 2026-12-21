@@ -221,6 +221,38 @@ describe("UCPath Oath Signature source-backed page operations", () => {
     } finally { await f.browser.close(); }
   });
   it.each([
+    ...["missing", "disabled", "wrong owner", "unchecked"].map(drift => ({ drift, name: "emplId", code: "OATH_IDENTITY_MISMATCH" })),
+    ...["missing", "disabled", "wrong owner", "unchecked"].map(drift => ({ drift, name: "date", code: "OATH_PROFILE_UNREADABLE" })),
+  ])("refuses a $drift submitted $name while the approved profile is displayed", async ({ drift, name, code }) => {
+    const f = await browserFixture();
+    try {
+      const prepared = await f.driver.stageOathSignature(OATH_TARGET);
+      const frame = f.page.frameLocator("#ptifrmtgtframe");
+      await frame.locator(`input[name="${name}"]`).evaluate((input, drift) => {
+        if (!(input instanceof HTMLInputElement) || !input.form) throw new Error("missing fixture Save field");
+        input.form.addEventListener("submit", () => {
+          if (drift === "missing") input.remove();
+          if (drift === "disabled") input.disabled = true;
+          if (drift === "wrong owner") {
+            const other = input.ownerDocument.createElement("form");
+            other.id = "other-form";
+            input.ownerDocument.body.append(other);
+            input.setAttribute("form", other.id);
+          }
+          if (drift === "unchecked") input.type = "checkbox";
+        }, { once: true });
+      }, drift);
+      await expect(f.driver.saveOathSignature(OATH_TARGET, capability())).rejects.toMatchObject({ name: "OathRefusalError", code });
+      expect(f.state.postedSaves).toEqual([]);
+      expect(f.state.saves).toBe(0);
+      expect(await frame.locator('[id="JPM_PROFILE_EMPLID$1$"]').textContent()).toBe(OATH_TARGET.emplId);
+      expect(await frame.locator("#PERSON_NAME_NAME_DISPLAY").textContent()).toBe(prepared.displayedName);
+      expect(await frame.locator('span[id="EFFDT$0"]').textContent()).toBe("11/01/2026");
+      await expect(f.driver.saveOathSignature(OATH_TARGET, capability())).rejects.toMatchObject({ code: "OATH_DATE_CONFLICT" });
+      expect(f.state.saves).toBe(0);
+    } finally { await f.browser.close(); }
+  });
+  it.each([
     { label: "a mismatched", dates: ["11/02/2026"], code: "OATH_DATE_CONFLICT" },
     { label: "an empty", dates: [""], code: "OATH_PROFILE_UNREADABLE" },
     { label: "a duplicate", dates: ["11/01/2026", "11/01/2026"], code: "OATH_PROFILE_UNREADABLE" },
