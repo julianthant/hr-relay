@@ -46,8 +46,15 @@ function useEnterToSubmit(drawn: boolean, onLastStage: boolean, submitRef: Submi
   }, [drawn, submitRef]);
 }
 
-function useOneClickStart(allowed: boolean, oneClickReady: boolean, submitRef: SubmitRef, { send, view }: Lifecycle) {
+function useOneClickStart({ allowed, oneClickReady, modeKey }: { allowed: boolean; oneClickReady: boolean; modeKey: string }, submitRef: SubmitRef, { send, view }: Lifecycle) {
   const continuing = useRef(false);
+  const explicit = useRef(false);
+  const previousMode = useRef(modeKey);
+  if (previousMode.current !== modeKey) {
+    previousMode.current = modeKey;
+    continuing.current = false;
+    explicit.current = false;
+  }
   const waiting = view.unattended === "waiting";
   useEffect(() => {
     if (!allowed) continuing.current = false;
@@ -55,7 +62,7 @@ function useOneClickStart(allowed: boolean, oneClickReady: boolean, submitRef: S
     if (allowed) submitRef.current?.();
     send({ type: "attend" });
   }, [allowed, waiting, oneClickReady, send, submitRef]);
-  return continuing;
+  return { continuing, explicit };
 }
 
 function useFixedCheckFocus(checks: Checks, hidden: boolean, onFixCheck: ((section: string, target?: string) => void) | undefined) {
@@ -116,6 +123,12 @@ function refusedStart(refusable: boolean, { dialogView, primaryInput }: ReturnTy
   };
 }
 
+function launchPermission({ open, hidden }: ReturnType<typeof lifecycleOptionsOf>, checks: Checks, lifecycle: Lifecycle, derived: ReturnType<typeof runStartDerived>) {
+  const allowed = open && !hidden && checks.eligible;
+  const oneClickAllowed = allowed && (lifecycle.snapshot === null || lifecycle.launchModes.state === "live" && !derived.gates.gates.modeBlocked);
+  return { allowed, oneClickAllowed };
+}
+
 export function useRunStartDialog(props: RunStartDialogProps) {
   const { onFixCheck, rerun } = props;
   const options = lifecycleOptionsOf(props);
@@ -137,17 +150,11 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const openRows: readonly OpenStepRow[] = useMemo(() => openRowDrafts.map(({ row, form, draft }) => rowOpenFold(row, form, draft, { submissions })),
     [openRowDrafts, submissions]);
   const derived = runStartDerived({ lifecycle, checks, preview, openRows, typedOcr, typedInputRef });
-  const allowed = open && !hidden && checks.eligible;
-  const oneClickAllowed = allowed && (lifecycle.snapshot === null || rawLifecycle.launchModes.state === "live" && !derived.gates.gates.modeBlocked);
+  const { allowed, oneClickAllowed } = launchPermission(options, checks, rawLifecycle, derived);
   const oneClickReady = !derived.spreadsheetsReading && oneClickReadyOf(lifecycle, checks);
   useKeepFocusInDialog(lifecycle.drawn);
-  const continuing = useOneClickStart(oneClickAllowed, oneClickReady, submitRef, lifecycle);
-  const explicit = useRef(false);
   const modeKey = JSON.stringify([rawLifecycle.launchModes, lifecycle.launchModes]);
-  useEffect(() => {
-    continuing.current = false;
-    explicit.current = false;
-  }, [modeKey, continuing]);
+  const { continuing, explicit } = useOneClickStart({ allowed: oneClickAllowed, oneClickReady, modeKey }, submitRef, lifecycle);
   const submit = !derived.dialogView.primary.enabled ? null : () => {
     try {
       const event = derived.dialogView.primary.event(derived.primaryInput);

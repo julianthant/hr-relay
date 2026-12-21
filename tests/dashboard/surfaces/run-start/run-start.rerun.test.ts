@@ -136,7 +136,8 @@ describe("what a rerun keeps of its source", () => {
 
   it("never runs live when the workflow has no dry run any more", async () => {
     assert.ok(descriptor?.surfaces.inputRun);
-    const { dialog, plans } = await openOneClick({}, { source: dry, workflow: { ...typed, inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: false } } } });
+    const { dialog, plans } = await openOneClick({}, { source: dry, workflow: { ...typed, launchModes: { state: "live", supportsDryRun: false },
+      inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: false } } } });
     await settleLong();
     assert.match(dialog.text(), /No dry run here; use Start run\./u);
     assert.equal(dialog.disabled("Start run"), true);

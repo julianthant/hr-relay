@@ -58,13 +58,9 @@ function stepLabelOf(steps: RunDialogView["steps"]) {
   };
 }
 
-function SourceNotices({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, stepsView: { snapshot }, sourceError, recoveryError, readback, error, workflows, input: { busy, recovery } } = view;
-  const { retrySource, replay } = actions;
+function RecoveryNotice({ view, replay }: { view: RunDialogView; replay: SectionActions["replay"] }) {
+  const { readback, workflows, input: { busy, recovery } } = view;
   return <>
-    {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
-    {sourceError !== null && <RetryNotice sentence={sourceError} onRetry={retrySource ?? undefined} />}
-    {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
     {recovery !== null && !readback && !busy && (
       <Banner tone="warning" title="A previous submission needs readback">
         <MetaLine items={[workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"]} />
@@ -72,6 +68,17 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
         <Button disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>
       </Banner>
     )}
+  </>;
+}
+
+function SourceNotices({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
+  const { isRerun, stepsView: { snapshot }, sourceError, recoveryError, error } = view;
+  const { retrySource } = actions;
+  return <>
+    {isRerun && snapshot === null && sourceError === null && <p role="status">Loading source…</p>}
+    {sourceError !== null && <RetryNotice sentence={sourceError} onRetry={retrySource ?? undefined} />}
+    {recoveryError !== null && <FailureNotice sentence={recoveryError} />}
+    <RecoveryNotice view={view} replay={actions.replay} />
     {error !== null && <FailureNotice sentence={error} />}
   </>;
 }

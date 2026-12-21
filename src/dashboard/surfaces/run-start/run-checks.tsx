@@ -17,6 +17,14 @@ function UnavailableChecks({ message, onRecheck }: { message: string; onRecheck:
   return <FailureNotice sentence={message} action={onRecheck === null ? undefined : { label: "Check again", onClick: onRecheck }} />;
 }
 
+function CheckStatus({ checks, problems, passed }: { checks: RunChecksState; problems: number; passed: string }) {
+  return <span role="status" className={checks.state === "checking" ? STATUS : checks.state === "sample-read-only" ? "basis-full text-body text-ui-secondary" : "sr-only"}>
+    {checks.state === "checking" && <><span aria-hidden><Spinner label="Checking" className={dsIcon.md} /></span><span className="sr-only">Checking</span></>}
+    {checks.state === "sample-read-only" && checks.message}
+    {checks.state === "ready" && (failedCheckSentence(checks) ?? (problems === 0 ? passed : `${problems} ${problems === 1 ? "warning" : "warnings"}`))}
+  </span>;
+}
+
 export function RunChecksStage({ checks, preflightOnly = false, onFix, onRecheck }: {
   checks: RunChecksState;
   preflightOnly?: boolean;
@@ -30,11 +38,7 @@ export function RunChecksStage({ checks, preflightOnly = false, onFix, onRecheck
     <div className="launch-section-head">
       <div className="flex-wrap">
         <h3>Checks</h3>
-        <span role="status" className={checks.state === "checking" ? STATUS : checks.state === "sample-read-only" ? "basis-full text-body text-ui-secondary" : "sr-only"}>
-          {checks.state === "checking" && <><span aria-hidden><Spinner label="Checking" className={dsIcon.md} /></span><span className="sr-only">Checking</span></>}
-          {checks.state === "sample-read-only" && checks.message}
-          {checks.state === "ready" && (failedCheckSentence(checks) ?? (problems.length === 0 ? passed : `${problems.length} ${problems.length === 1 ? "warning" : "warnings"}`))}
-        </span>
+        <CheckStatus checks={checks} problems={problems.length} passed={passed} />
       </div>
     </div>
     {checks.state === "unavailable" && <UnavailableChecks message={checks.message} onRecheck={onRecheck} />}

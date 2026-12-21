@@ -30,6 +30,7 @@ import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { createRunLaunchService } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import type { RunStartWorkflow } from "../../../src/dashboard/surfaces/run-start/run-start.js";
 import { projectStartSteps, startStepWireControl } from "../../../src/backend/runs/start/step-selection.js";
+import { launchModes } from "../../../src/backend/runs/start/launch-modes.js";
 import { readRerunValues } from "../../../src/backend/runs/start/rerun-values.js";
 import { registerQueueRoutes } from "../../../src/backend/transports/http/routes/queue.js";
 import { operatorMutationIngressGuard } from "../../../src/backend/transports/http/routes/operator-mutation-ingress.js";
@@ -103,7 +104,7 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
   function currentWorkflow(): RunStartWorkflow {
     const descriptor = h.descriptor;
     if (descriptor.surfaces.inputRun === undefined) throw new Error("launch fixture requires typed input");
-    return { workflowId: descriptor.id, label: descriptor.label, categoryId: descriptor.category,
+    return { workflowId: descriptor.id, label: descriptor.label, categoryId: descriptor.category, launchModes: launchModes(descriptor),
     role: { kind: "standalone" }, icon: descriptor.icon, enqueue: descriptor.enqueue, version: descriptor.version, spreadsheetIntake: false, requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
     inputRun: { state: "present", surface: descriptor.surfaces.inputRun },
     steps: projectStartSteps(descriptor).map((step) => ({ ...step, control: startStepWireControl(step.control) })) };

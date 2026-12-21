@@ -102,6 +102,10 @@ function rerunGatesOf({ snapshot, supportsDryRun, readiness }: GateFacts, inputR
   return { dryRunGone, rerunInputBlocked: dryRunGone || !interrupted && refused, referencesUnavailable: !interrupted && readiness.referencesUnavailable };
 }
 
+function launchModeBlocked({ launchModes, dryRun, supportsDryRun }: GateFacts): boolean {
+  return launchModes.state === "unverified" || launchModes.state === "preview-only" && !dryRun || dryRun && !supportsDryRun;
+}
+
 export function runStartGates(facts: GateFacts) {
   const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage } = facts;
   const blockedReason = inputBlockedReason(facts);
@@ -112,8 +116,7 @@ export function runStartGates(facts: GateFacts) {
   const { omissionMismatch, ...omitted } = omittedStepsOf(facts);
   const rerunInputGone = rerunInputGoneOf(facts, inputRefused);
   const { dryRunGone, ...rerunGates } = rerunGatesOf(facts, inputRefused || rerunInputGone);
-  const modeBlocked = facts.launchModes.state === "unverified" || facts.launchModes.state === "preview-only" && !dryRun
-    || dryRun && !supportsDryRun;
+  const modeBlocked = launchModeBlocked(facts);
   const gates: LaunchGates = {
     modeBlocked,
     next: adjacentRunStartStage(launchStages, currentStage, "next"), inputBlocked: blockedReason !== null || spreadsheets.checkPending,
@@ -121,7 +124,7 @@ export function runStartGates(facts: GateFacts) {
     ...rerunGates,
     checksBlocked: checks.readOnlyReason === undefined ? runChecksBlocked(checks.state) : adjacentRunStartStage(launchStages, currentStage, "next") === null,
     path: launchStages.map(stage => stage.label),
-    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(facts.launchModes.state !== "unverified" && (supportsDryRun || dryRun) ? { dryRun: facts.launchModes.state === "preview-only" || dryRun } : {}),
+    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(facts.launchModes.state !== "unverified" && supportsDryRun ? { dryRun: facts.launchModes.state === "preview-only" || dryRun } : {}),
   };
   return { gates, blockedReason, ...pdfFields, multiSubject: facts.preview.entries.length > 1, stepsFailure, stepsBlockedReason,
     ...omitted, rerunInputGone, dryRunGone };

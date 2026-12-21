@@ -196,5 +196,5 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     form.launchService, form.routed, form.setCustomizeSteps, form.pdfInput.reset, form.update, send, form.setPickerQuery]);
   const closeAndReset = useCloseAndReset(form, options, send, refs);
   useDraftKeptNotice(open, refs);
-  return { ...form, ...machine, authority, drawn, replayAllowed: canReplay(form.workflows, machine.recovery, options.actorId), draftKept: refs.draftKept, closeAndReset, pickWorkflow };
+  return { ...form, ...machine, authority, drawn, replayAllowed: canReplay(form.workflows, machine.recovery, options.actorId) === true, draftKept: refs.draftKept, closeAndReset, pickWorkflow };
 }

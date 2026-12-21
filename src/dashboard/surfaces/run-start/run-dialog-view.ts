@@ -104,6 +104,15 @@ function modeBlocker({ launchModes, input, isRerun }: Pick<RunDialogViewInput, "
   }
 }
 
+function launchReadiness(display: Pick<RunDialogViewInput, "launchModes" | "input" | "isRerun" | "readOnlyReason" | "authorityReplaced">, modeBlocked: boolean | undefined, onLastStage: boolean) {
+  const modeReason = modeBlocker(display, modeBlocked);
+  const accessReason = display.readOnlyReason;
+  const launchBlocker = onLastStage ? [
+    modeReason, accessReason === undefined ? undefined : `${accessReason} Open an available installed dashboard to start a run.`,
+  ].filter(Boolean).join(" ") : "";
+  return { modeReason, launchBlocker, preflightOnly: Boolean(modeBlocked || accessReason !== undefined || display.authorityReplaced) };
+}
+
 export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
   blockedReason, stepsBlockedReason, optionsBlockedReason, ...display
 }: RunDialogViewInput) {
@@ -116,17 +125,11 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason, planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null];
   const hint = stageHint(currentStage, onLastStage, reasons, input.spreadsheets.compatibilityMissing || nothingEntered(input));
   const { primary } = runDialogControls(view, gates, fingerprint);
-  const modeReason = modeBlocker(display, gates.modeBlocked);
-  const accessReason = display.readOnlyReason;
-  const launchBlocker = onLastStage ? [
-    modeReason, accessReason === undefined ? undefined : `${accessReason} Open an available installed dashboard to start a run.`,
-  ].filter(Boolean).join(" ") : "";
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
     warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
     omissionMismatch: gates.omissionMismatch, primary,
-    modeReason, launchBlocker,
-    preflightOnly: Boolean(gates.modeBlocked || accessReason !== undefined || display.authorityReplaced),
+    ...launchReadiness(display, gates.modeBlocked, onLastStage),
     footer: footerView(hint, onLastStage || stages.showChecks, checks, primary.loading),
   };
 }

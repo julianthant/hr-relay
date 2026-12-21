@@ -11,6 +11,7 @@ import { DashboardAccessContext } from "../../../../src/dashboard/state/client-c
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
+import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { typed, snapshot, settleAll, planFor } from "./run-start.dialog-plan.js";
@@ -55,7 +56,7 @@ it.each(["installed", "sample", "unavailable"] as const)("requires an explicit p
   await dialog.enter({ on: toggle });
   assert.equal(planned.mock.calls.length, 0);
   await act(async () => toggle.click());
-  assert.equal(document.activeElement, toggle);
+  assert.equal(document.activeElement === toggle, true);
   assert.equal(dialog.disabled("Start dry run"), access !== "installed");
   if (access !== "installed") {
     const reason = access === "sample" ? /Sample dashboard is read-only/u : /Dashboard environment is unavailable/u;
@@ -99,7 +100,11 @@ it.each([
   const executed = vi.fn(async () => h.APPLIED);
   const read = vi.fn(async () => ({ state: "available" as const, snapshot: RerunValuesSnapshotSchema.parse({ ...snapshot,
     source: { ...snapshot.source, outcome: "done" } }) }));
-  const dialog = await h.openDialog(h.stubClient({ rerunValues: read, submitStartPlan: planned, executeCommand: executed }),
+  const warnings = vi.fn(async (request: unknown) => {
+    const { source, workflowId } = RerunWarningRequestSchema.parse(request);
+    return RerunWarningWireSchema.parse({ workflowId, rerun: { source, warnings: [], warningDigest: h.HASH } });
+  });
+  const dialog = await h.openDialog(h.stubClient({ rerunValues: read, previewRerunWarnings: warnings, submitStartPlan: planned, executeCommand: executed }),
     { workflows: [flow], panelWorkflowId: typed.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick: true });
   await settleAll();
   assert.equal(read.mock.calls.length, 1);
@@ -109,16 +114,17 @@ it.each([
   assert.equal(dialog.disabled(label), true);
   assert.equal(h.buttons().some(button => h.buttonName(button) === "Start live run"), false);
   assert.equal(await dialog.enter({ on: document.body }), false);
-  assert.deepEqual([planned.mock.calls, executed.mock.calls], [[], []]);
+  assert.deepEqual([warnings.mock.calls, planned.mock.calls, executed.mock.calls], [[], [], []]);
   if (flow === previewOnly) {
     assert.equal(dialog.text().match(/Dry run stops before Save/gu)?.length, 1);
     const toggle = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
     assert.ok(toggle);
     assert.equal(toggle.checked, false);
     await act(async () => toggle.click());
-    assert.deepEqual([planned.mock.calls, executed.mock.calls], [[], []]);
+    assert.deepEqual([warnings.mock.calls, planned.mock.calls, executed.mock.calls], [[], [], []]);
     assert.equal(dialog.disabled(label), false);
     await dialog.press(label);
+    assert.equal(warnings.mock.calls.length, 1);
     assert.equal(planned.mock.calls.length, 1);
     assert.equal(StartPlanRequestSchema.parse(planned.mock.calls[0][0]).dryRun, true);
   }

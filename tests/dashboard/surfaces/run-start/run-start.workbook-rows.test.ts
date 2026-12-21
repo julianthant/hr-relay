@@ -7,6 +7,7 @@ import { afterEach, it } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
 import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesRequestSchema, RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
@@ -33,7 +34,7 @@ const descriptor = DESCRIPTORS.find(flow => flow.id === "onboarding"); assert.ok
 const descriptorId = descriptor.id;
 const rerunDescriptor = descriptor;
 const workflow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
-  requiredWorkbookFields: [...descriptor.requiredWorkbookFields], workbookReference: descriptor.workbookReference,
+  launchModes: launchModes(descriptor), requiredWorkbookFields: [...descriptor.requiredWorkbookFields], workbookReference: descriptor.workbookReference,
   steps: projectStartSteps(descriptor), inputRun: { state: "present", surface: descriptor.surfaces.inputRun } };
 const entry = WorkbookLibraryEntrySchema.parse({ libraryId: "roster", name: "Roster", version: 1, updatedAt: "2026-11-01T00:00:00Z", rowCount: 2,
   worksheets: [{ id: "first", name: "First" }, { id: "second", name: "Second" }], metadata: { typeId: "onboarding-roster", sharePoint: null },
@@ -57,13 +58,23 @@ const savedRows = () => [...document.querySelectorAll<HTMLTableRowElement>('tabl
 async function mode(value: string) { const radio = document.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`); assert.ok(radio); await act(async () => radio.click()); }
 async function chooseCurrent() { await h.chooseReference('Roster', 'First'); }
 function proposal(request: StartPlanRequest, partial = false) {
-  return StartPlanWireSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId: descriptorId, priority: request.priority,
+  return StartPlanWireSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), workflowId: descriptorId, priority: request.priority, dryRun: request.dryRun,
     ...(request.rerunSource ? { rerun: { source: request.rerunSource, warnings: [], warningDigest: h.HASH, acknowledgment: request.warningAcknowledgment } } : {}),
     planned: request.submissions.flatMap((_, index) => partial && index === 1 ? [] : [{ logicalKey: `entry-${index}`, title: `Row ${index + 1}`, matchKey: `row-${index}`,
       workbookReferences: (request.workbookReferences ?? []).filter(reference => reference.entry === index + 1).map(reference => ({ libraryId: reference.libraryId, version: reference.expectedVersion, worksheets: entry.worksheets.filter(sheet => sheet.id === reference.sheetId).map(sheet => ({ sheetId: sheet.id, name: sheet.name })), type: entry.type,
         ...(reference.selectedRow ? { selectedRow: reference.selectedRow } : {}) })),
     }]), refused: partial ? [{ entry: 2, code: "active-run-exists", message: "Duplicate email refused" }] : [],
   });
+}
+
+async function selectPreview() {
+  const start = h.buttons().find(button => h.buttonName(button) === "Start dry run");
+  assert.ok(start);
+  assert.equal(start.disabled || start.getAttribute("data-disabled") !== null, true);
+  const toggle = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
+  assert.ok(toggle);
+  assert.equal(toggle.checked, false);
+  await act(async () => toggle.click());
 }
 
 it.each(["late catalog", "sidebar workflow", "restored route"])("shows and previews the same default Onboarding steps after %s opens the mounted launcher", async path => {
@@ -102,8 +113,11 @@ it.each(["late catalog", "sidebar workflow", "restored route"])("shows and previ
     await act(async () => button.click());
   };
   await press("Next"); for (let wait = 0; wait < 6; wait += 1) await h.settle();
-  await press(h.buttons().some(button => h.buttonName(button) === "Start live run") ? "Start live run" : "Start run");
+  await selectPreview();
+  assert.deepEqual([planned], [undefined]);
+  await press("Start dry run");
   assert.ok(planned, document.body.textContent ?? "Planner was not called");
+  assert.equal(planned.dryRun, true);
   assert.deepEqual(planned.selectedStepKeys, workflow.steps.filter(step => step.includedByDefault).map(step => step.key));
   assert.equal(planned.selectedStepKeys.length, 8, "Onboarding defaults include all eight steps, with the reference check");
 });
@@ -145,7 +159,13 @@ it("retains the original issued envelope after an unknown result and later mode 
   const dialog = await h.openDialog(h.stubClient({ ...libraryReads, submitStartPlan: async input => proposal(StartPlanRequestSchema.parse(input)),
     executeCommand: async input => { commands.push(input); throw new Error("Reply lost after dispatch"); },
   }), { workflows: [workflow], panelWorkflowId: descriptor.id });
-  await h.settle(); await chooseCurrent(); await mode("new-hire"); await dialog.press("Next"); await dialog.press("Start live run");
+  await h.settle();
+  await chooseCurrent();
+  await mode("new-hire");
+  await dialog.press("Next");
+  await selectPreview();
+  assert.equal(commands.length, 0);
+  await dialog.press("Start dry run");
   const retained = window.sessionStorage.getItem(window.sessionStorage.key(0) ?? ""); assert.ok(retained);
   await dialog.press("1 Input"); await mode("rehire");
   assert.equal(window.sessionStorage.getItem(window.sessionStorage.key(0) ?? ""), retained);
@@ -160,6 +180,7 @@ it("runs every row of both selected sheets and pins each row to its own sheet", 
   await h.settle(); await chooseCurrent();
   await h.chooseWorksheets(["First", "Second"]);
   assert.equal(savedRows().length, 4);
+  await mode("rehire");
   await dialog.press("Next"); await dialog.press("Start live run");
   assert.deepEqual(planned?.workbookReferences?.map(({ sheetId, selectedRow }) => [sheetId, selectedRow]), [
     ["first", { sheetId: "first", rowId: "same-row" }], ["second", undefined], ["first", { sheetId: "first", rowId: "next-row" }], ["second", undefined],
@@ -226,6 +247,7 @@ it("lists a row without a lookup key as skipped and runs the rest", async () => 
   } }), { workflows: [workflow], panelWorkflowId: descriptor.id });
   await h.settle(); await chooseCurrent();
   assert.match(dialog.text(), /1 person from First, 1 skipped/u); assert.match(dialog.text(), /Skipped: The lookup key is blank\./u);
+  await mode("rehire");
   await dialog.press("Next"); await dialog.press("Start live run");
   assert.equal(planned?.submissions.length, 1);
   assert.deepEqual(planned?.workbookReferences?.map(reference => reference.selectedRow), [{ sheetId: "first", rowId: "same-row" }]);

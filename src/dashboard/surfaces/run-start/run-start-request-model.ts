@@ -128,15 +128,20 @@ function planValues({ snapshot, pdfSurface, preview }: Pick<PlanRequestFacts, "s
   return { submission: preview.submissions[0], copiedFrom: [] };
 }
 
+function hasInputMode(value: unknown, mode: string | undefined): boolean {
+  return typeof value === "object" && value !== null && "mode" in value && value.mode === mode;
+}
+
 export function effectiveLaunchModes(modes: LaunchModes, facts: Pick<PlanRequestFacts, "draft" | "snapshot" | "preview" | "pdfSurface">): LaunchModes {
   if (modes.state !== "preview-only" || modes.liveInputMode === undefined) return modes;
   const { snapshot, preview, draft } = facts;
-  if (preview.problem !== null || (!draft.interruptedRerun && (preview.submissions.length === 0 || snapshot !== null && preview.submissions.length !== 1))) return modes;
+  const missingInputs = snapshot === null ? preview.submissions.length === 0 : preview.submissions.length !== 1;
+  if (preview.problem !== null || !draft.interruptedRerun && missingInputs) return modes;
   try {
     const values = draft.interruptedRerun
       ? snapshot?.sourceInput.state === "available" ? [snapshot.sourceInput.value] : []
       : snapshot === null ? preview.submissions : [planValues(facts, draft.valueDrafts)?.submission];
-    if (values.length > 0 && values.every(value => typeof value === "object" && value !== null && "mode" in value && value.mode === modes.liveInputMode)) {
+    if (values.length > 0 && values.every(value => hasInputMode(value, modes.liveInputMode))) {
       return { state: "live", supportsDryRun: modes.supportsDryRun };
     }
   } catch { return modes; }
@@ -151,12 +156,12 @@ export function retainedModeAllowed(workflows: readonly RunStartWorkflow[], work
   if (parsed.data.state === "preview-only") return dryRun === true;
   return parsed.data.supportsDryRun || dryRun === false;
 }
-export function canReplay(workflows: readonly RunStartWorkflow[], recovery: LaunchFinalCommand | null, actorId: string): boolean {
+export function canReplay(workflows: readonly RunStartWorkflow[], recovery: LaunchFinalCommand | null, actorId: string): boolean | "unreadable" {
   if (recovery === null) return false;
   try {
     const plan = readLaunchVerificationPlan(window.sessionStorage, actorId);
     return retainedModeAllowed(workflows, recovery.target.workflowId, plan?.dryRun);
-  } catch { return false; }
+  } catch { return "unreadable"; }
 }
 
 function copiedOmissionSources(copiedOmissions: launchDraft.LaunchDraft["copiedOmissions"], snapshot: RerunValuesSnapshot | null, openStepKeys: ReadonlySet<string>): CopiedFrom[] {
