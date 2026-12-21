@@ -88,10 +88,10 @@ export function assertCommandIdentity(connection: IdentityConnection, record: St
   assertStoredRequestMatches(connection, record);
 }
 
-function listRunResumes(connection: CommandConnection, runId: string, expectedVersion: number) {
+function listRunVersionCommands(connection: CommandConnection, type: "resume" | "rename", runId: string, expectedVersion: number) {
   return connection.prepare(`SELECT * FROM commands WHERE family='run'
-          AND json_extract(request_json,'$.type')='resume' AND json_extract(request_json,'$.target.runId')=?
-          AND json_extract(request_json,'$.target.expectedVersion')=? ORDER BY id`).all(RunIdSchema.parse(runId), expectedVersion)
+          AND json_extract(request_json,'$.type')=? AND json_extract(request_json,'$.target.runId')=?
+          AND json_extract(request_json,'$.target.expectedVersion')=? ORDER BY id`).all(type, RunIdSchema.parse(runId), expectedVersion)
     .map(row => parseCommand(commandFromRow(row)));
 }
 
@@ -228,7 +228,8 @@ function parkedWriteSelections(connection: CommandConnection, runId: string, wri
 export function createCommandJournalRepositories(connection: CommandConnection): CommandJournalRepositories {
   return {
     commands: Object.freeze({
-      listRunResumes: (runId: string, expectedVersion: number) => listRunResumes(connection, runId, expectedVersion),
+      listRunResumes: (runId: string, expectedVersion: number) => listRunVersionCommands(connection, "resume", runId, expectedVersion),
+      listRunRenames: (runId: string, expectedVersion: number) => listRunVersionCommands(connection, "rename", runId, expectedVersion),
       listRunBumpCommands: (runId: string) => listRunCommands(connection, "bump", runId),
       listRunPauses: (runId: string) => listRunCommands(connection, "pause", runId),
       assertIdentity: (input: unknown, parentCommandId?: string) => { assertCommandIdentity(connection, AuthorityCommandRecordSchema.parse(input), parentCommandId); },

@@ -17,7 +17,26 @@ import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/ba
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 afterEach(cleanup);
 
-async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" | "fail-read-back" = "recheck-write", repark = false) {
+function renameParkedRun({ database, clock, kernel }: Awaited<ReturnType<typeof roundTrip>>, count: number) {
+  const renameIds: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const current = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(current?.lifecycle.state === "parked-write");
+    const intent = parkedIntent(database);
+    const displayName = `Synthetic rename ${index + 1}`;
+    clock.advanceWall(100);
+    const result = queueEdit(kernel, current, "rename", displayName);
+    assert.ok(result.state === "applied");
+    renameIds.push(result.commandId);
+    assert.deepEqual(database.authority.runs.get(WRITE_FIXTURE_RUN_ID), {
+      ...current, displayName, version: current.version + 1, updatedAt: clock.now().toISOString(),
+    });
+    assert.deepEqual(parkedIntent(database), intent);
+  }
+  return renameIds;
+}
+
+async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" | "fail-read-back" = "recheck-write", repark = false, renames = 0) {
   const readBack = type === "fail-read-back";
   const descriptor = readBack ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
   const harness = await roundTrip(descriptor, undefined, descriptor);
@@ -46,6 +65,7 @@ async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" |
     assert.notDeepEqual(latest.lifecycle, firstPark.lifecycle);
     assert.equal(latest.lifecycle.parkedAt, clock.now().toISOString());
   }
+  const renameIds = renameParkedRun(harness, renames);
   const parked = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   const intent = parkedIntent(database);
   assert.ok(parked?.lifecycle.state === "parked-write" && intent.status === "parked");
@@ -70,7 +90,7 @@ async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" |
   const { workerId } = testWorkerLifetime(database, held.id, 1);
   const claim = (admit?: (run: RunRecord) => void) => service.claimNext({ commandId: randomUUID(), workflow: held.id, workerId,
     runtimeConfig: selectRunRuntime(database.authority) }, admit);
-  return { harness, command, intent, parked, queued, service, claim };
+  return { harness, command, intent, parked, queued, service, claim, renameIds };
 }
 
 it.each(["recheck-write", "resolve-write-absent", "fail-read-back"] as const)("restores the original park when launch holds a queued %s", async type => {
@@ -223,11 +243,11 @@ it("skips an older queued write check while claiming an independent preview", as
   assert.deepEqual(parkedIntent(database), requested);
 });
 
-function queueEdit(kernel: Awaited<ReturnType<typeof queueHeldRecheck>>["harness"]["kernel"], run: RunRecord, type: "bump" | "rename") {
+function queueEdit(kernel: Awaited<ReturnType<typeof roundTrip>>["kernel"], run: RunRecord, type: "bump" | "rename", displayName = "Synthetic preview") {
   return kernel.execute({
     family: "run", type, commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator", source: "dashboard",
     target: { runId: run.envelope.runId, expectedVersion: run.version },
-    ...(type === "rename" ? { payload: { displayName: "Synthetic preview" } } : {}),
+    ...(type === "rename" ? { payload: { displayName } } : {}),
   });
 }
 
@@ -278,8 +298,8 @@ it("refuses Run next and Rename on a queued parked-write continuation and keeps 
   assert.deepEqual(runs.get(queued.envelope.runId), queued);
 });
 
-it("restores the most recent UNKNOWN park after a second audited read-only check is held cold", async () => {
-  const { harness: { database, kernel, clock, world }, command, intent, parked, queued, service } = await queueHeldRecheck("recheck-write", true);
+it.each([0, 1, 2])("restores the most recent UNKNOWN park after %i renames and a second read-only check held cold", async renames => {
+  const { harness: { database, kernel, clock, world }, command, intent, parked, queued, service } = await queueHeldRecheck("recheck-write", true, renames);
   const { runs, writeAttempts, commandAudits, lifecycleJournal, timelineEvents } = database.authority;
   const attempts = writeAttempts.listByIntent(intent.writeIntentId);
   const timeline = timelineEvents.page({ runId: queued.envelope.runId });
@@ -295,6 +315,7 @@ it("restores the most recent UNKNOWN park after a second audited read-only check
   const restored = runs.get(queued.envelope.runId);
   assert.ok(restored?.lifecycle.state === "parked-write");
   assert.deepEqual(restored.lifecycle, parked.lifecycle);
+  assert.equal(restored.displayName, parked.displayName);
   assert.equal(restored.version, queued.version + 1);
   assert.equal(restored.claimGeneration, queued.claimGeneration);
   assert.deepEqual(restored.envelope, queued.envelope);
@@ -331,6 +352,34 @@ it("refuses to restore a repeated park with an unauthenticated latest native eve
   assert.deepEqual(runs.get(queued.envelope.runId), queued);
   assert.deepEqual(parkedIntent(database), requested);
   assert.deepEqual(timelineEvents.page({ runId: queued.envelope.runId }), timeline);
+});
+
+it.each(["operator", "lifecycle"] as const)("keeps the recheck queued when an earlier rename lacks its %s audit", async missing => {
+  const { harness: { database, world }, queued, service, claim, renameIds } = await queueHeldRecheck("recheck-write", true, 2);
+  const [renameId] = renameIds;
+  assert.ok(renameId);
+  const lifecycleId = lifecycleCommandId("operator-rename", renameId);
+  const requested = parkedIntent(database);
+  const events = [...world.events];
+  const transaction = database.withAuthorityTransaction.bind(database);
+  const fault = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(
+    <Result>(work: (repositories: AuthorityRepositories) => Result) => transaction(repositories => work({
+      ...repositories,
+      commandAudits: { ...repositories.commandAudits, findByCommand: id => missing === "operator" && id === renameId
+        ? undefined : repositories.commandAudits.findByCommand(id) },
+      lifecycleJournal: { ...repositories.lifecycleJournal, findAuditByCommand: id => missing === "lifecycle" && id === lifecycleId
+        ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
+    })));
+  try {
+    coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], queued.envelope.workflow);
+    assert.deepEqual(claim(() => assert.fail("unproved rename must never reach claim preparation")),
+      { state: "refused", refusal: { reason: "none-eligible" } });
+  } finally {
+    fault.mockRestore();
+  }
+  assert.deepEqual(database.authority.runs.get(queued.envelope.runId), queued);
+  assert.deepEqual(parkedIntent(database), requested);
+  assert.deepEqual(world.events, events);
 });
 
 it("refuses Pause and Resume on an unclaimed parked-write check without stranding the cold hold", async () => {

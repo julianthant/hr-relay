@@ -1,5 +1,6 @@
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
 import { isFailedReadBack } from "../../../rules/write-safety/write-authority-reason.js";
@@ -130,21 +131,47 @@ function authenticatedWorkerPark(repositories: AuthorityRepositories, run: RunRe
   return false;
 }
 
-function authenticatedPriorRestore(repositories: AuthorityRepositories, runId: string, lifecycle: ParkedLifecycle, version: number): boolean {
-  const expectedVersion = version - 1;
-  const commandId = lifecycleCommandId("held-write-recheck", { runId, version: expectedVersion });
+function authenticatedVersionTransition(repositories: AuthorityRepositories, request: { commandId: string; runId: string; expectedVersion: number }): boolean {
+  const { commandId, runId, expectedVersion } = request;
   const entry = appliedLifecycleCommand(repositories, commandId);
   return entry !== undefined && entry.command.operation === "transition" && entry.command.fence.kind === "version"
     && entry.command.fence.expectedVersion === expectedVersion && entry.applied.runId === runId
-    && entry.applied.appliedVersion === version && entry.applied.terminal === undefined
-    && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify({ commandId, runId, expectedVersion, lifecycle });
+    && entry.applied.appliedVersion === expectedVersion + 1 && entry.applied.terminal === undefined
+    && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify(request);
+}
+
+function authenticatedPriorRestore(repositories: AuthorityRepositories, runId: string, lifecycle: ParkedLifecycle, version: number): boolean {
+  const expectedVersion = version - 1;
+  const commandId = lifecycleCommandId("held-write-recheck", { runId, version: expectedVersion });
+  const request = { commandId, runId, expectedVersion, lifecycle };
+  return authenticatedVersionTransition(repositories, request);
+}
+
+function authenticatedRename(repositories: AuthorityRepositories, runId: string, version: number): boolean {
+  const expectedVersion = version - 1;
+  const target = { family: "run", runId };
+  return repositories.commands.listRunRenames(runId, expectedVersion).filter(source => {
+    if (source.family !== "run" || source.type !== "rename" || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || source.target.runId !== runId
+      || source.target.expectedVersion !== expectedVersion) return false;
+    const audit = repositories.commandAudits.findByCommand(source.commandId);
+    if (audit?.result.state !== "applied" || audit.result.commandId !== source.commandId
+      || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)
+      || canonicalJsonStringify(audit.result.affectedTargets) !== canonicalJsonStringify([target])
+      || canonicalJsonStringify(audit.versionChanges) !== canonicalJsonStringify([{ target, before: expectedVersion, after: version }])) return false;
+    const commandId = lifecycleCommandId("operator-rename", source.commandId);
+    const request = { commandId, runId, expectedVersion, displayName: source.payload.displayName.trim() || null };
+    return authenticatedVersionTransition(repositories, request);
+  }).length === 1;
 }
 
 function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, event: TimelineEvent): boolean {
   const lifecycle = parkedLifecycle(intent, event.occurredAt);
-  for (let version = intent.recheck.expectedRunVersion; version > 1; version -= 2) {
+  const { runId } = run.envelope;
+  for (let version = intent.recheck.expectedRunVersion; version > 1;) {
     if (authenticatedWorkerPark(repositories, run, { event, lifecycle }, version)) return true;
-    if (!authenticatedPriorRestore(repositories, run.envelope.runId, lifecycle, version)) return false;
+    if (authenticatedPriorRestore(repositories, runId, lifecycle, version)) version -= 2;
+    else if (authenticatedRename(repositories, runId, version)) version -= 1;
+    else return false;
   }
   return false;
 }

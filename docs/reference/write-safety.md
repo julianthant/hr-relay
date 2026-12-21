@@ -435,7 +435,9 @@ native `write-parked` timeline evidence for that generation, with times between 
 the request. Failed read-back retains its existing repeated-park proof. For other repeated parks,
 the latest event must match the applied worker transition, claim generation, and exact held
 lifecycle. Earlier cold restorations can retain that park through their authenticated lifecycle
-journal entries.
+journal entries. A rename while parked can retain the same park across one revision when the
+applied operator audit and its matching version-fenced lifecycle audit prove that exact rename.
+Each intervening rename requires its own proof.
 
 | Site | Snapshot | Restores when | Leaves the check queued |
 | --- | --- | --- | --- |
