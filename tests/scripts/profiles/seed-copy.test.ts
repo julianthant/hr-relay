@@ -40,6 +40,19 @@ it.each(["2026-11-24T08:05:00.000Z", "2026-11-24T20:00:00.000Z", "2026-03-08T08:
     .toEqual(["done", "cancelled"]);
 });
 
+it("seeds historical and live standalone OCR runs with explicit no-roster input", () => {
+  const plan = planCopySeed({ now: new Date("2026-11-24T20:00:00.000Z"), existing: [], modules: WORKFLOW_MODULES,
+    capabilities: workflowQueueCapabilities, profileId: "11111111-1111-4111-8111-111111111111", buildId: COPY_HISTORY_SEED_BUILD });
+  const standalone = plan.runs.filter(row => row.workflow.id === "standalone-ocr");
+
+  expect(new Set(standalone.map(row => "live" in row))).toEqual(new Set([false, true]));
+  for (const { run } of standalone) {
+    expect(run.input.raw).toMatchObject({ fileName: "sample.pdf", formType: "oath", reading: { kind: "subscription" },
+      rosterMode: "none", rosterChoice: "not-required", roster: null });
+    expect(run.input.parsed.value).toEqual(run.input.raw);
+  }
+});
+
 it("exits silently when invoked directly", () => {
   const entry = fileURLToPath(new URL("../../../scripts/profiles/seed-copy.ts", import.meta.url));
   const result = spawnSync(process.execPath, ["--import", "tsx", entry, "production"], {

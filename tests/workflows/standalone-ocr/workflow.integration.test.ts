@@ -1,27 +1,37 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
-import { childWorkflowModuleOf, workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
+import { childWorkflowModuleOf, descriptorSetHash, workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
+import { createOperatorProjection } from "../../../src/backend/app/composition/dashboard/queue.js";
+import { createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/run-detail.js";
 import { hostedOcrRun } from "../../../src/backend/runs/queries/ocr-record-members.js";
+import { buildOcrReviewSection } from "../../../src/backend/runs/queries/ocr-review.js";
+import { buildReceiptFailureSection } from "../../../src/backend/runs/queries/run-detail/receipts-failures.js";
 import { previewPdfRun } from "../../../src/dashboard/surfaces/run-start/run-start-pdfs.js";
+import { correctedOcrRecord } from "../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { ocrChildRetryAvailable, readOcrReviewAuthority } from "../../../src/backend/runs/lifecycle/ocr-review-authority.js";
 import { authenticateRootRun } from "../../../src/backend/storage/sqlite/delegation-root-authority.js";
+import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
+import { ocrReviewDigest } from "../../../src/models/ocr/review.js";
+import type { RunRecord } from "../../../src/models/run/record.js";
+import { OcrPageReadingSchema } from "../../../src/models/workflows/ocr/page-accounting.js";
 import { OcrCanonicalInputSchema } from "../../../src/models/workflows/ocr/input.js";
-import { StandaloneOcrCanonicalValue } from "../../../src/models/workflows/standalone-ocr/input.js";
+import { StandaloneOcrCanonicalValue, StandaloneOcrInput } from "../../../src/models/workflows/standalone-ocr/input.js";
+import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { reviewCommands } from "../../support/helpers/backend/ocr-review-input.js";
 import { prepareReview } from "../../support/helpers/backend/ocr-review-runtime.js";
 import { createRunExecutorTestWorld } from "../../support/helpers/backend/run-executor-world.js";
 import { sourceFixture, submittedPage } from "../../support/fixtures/ocr/source-pages.js";
-
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
-
-async function fixture(record: boolean, partial = false, savedRoster = false) {
+async function fixture(record: boolean | readonly number[], partial = false, savedRoster = false) {
   const parent = workflowModuleOf("standalone-ocr");
   const sample = submittedPage(sourceFixture(1).inputs[0], "Example, Alex").record;
   assert.ok(sample);
   const context = await prepareReview(world, {
     parent, ocrProviderAvailable: () => true, ...(partial ? { failSubscriptionPageOnce: 2 } : {}),
     ...(savedRoster ? { rosterSheets: "agreeing" } : {}),
+    ...(typeof record === "boolean" ? {} : { recordPages: record }),
     ...(record ? { subscriptionAnswers: savedRoster ? sample.answers
       : { ...sample.answers, "employee.name": { state: "absent", reason: "blank" } } } : {}),
   });
@@ -39,8 +49,115 @@ async function fixture(record: boolean, partial = false, savedRoster = false) {
   return { ...context, input: { ...submission, rosterMode: "none" }, submission, image, parent };
 }
 
+type Standalone = Awaited<ReturnType<typeof fixture>>;
+
+function operatorDetail({ database, harness, clock, canonical, resolve, parent }: Standalone) {
+  const reader = canonical.lifecycle, { stateRoot } = harness.authority;
+  const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
+    descriptorSetHash: descriptorSetHash([parent.descriptor.contractFingerprint]), ledger: createTransactionHistory(database.authority),
+    descriptors: { resolve } });
+  const { failures } = database.authority;
+  return createOperatorRunDetail({ database, stateRoot, projection, runReader: reader,
+    trust: { getFailure: failures.get, countFailuresByFingerprint: failures.countByFingerprint,
+      ensureReceipt: () => { throw new Error("Unexpected receipt read"); } },
+    canonical: { reader, database, descriptors: { resolve } } });
+}
+
+function publicRecords(context: Standalone, run: RunRecord) {
+  const deps = operatorDetail(context);
+  return () => {
+    const section = buildOcrReviewSection(deps, run.envelope.runId);
+    assert.ok(section.section === "review" && section.payload.ocr);
+    return { ...section.payload, ocr: section.payload.ocr };
+  };
+}
+
+function servedRetry(deps: ReturnType<typeof operatorDetail>, run: RunRecord) {
+  const section = buildReceiptFailureSection(deps, run.envelope.runId, "failure");
+  assert.ok(section.section === "failure" && section.payload.state === "available");
+  const { retry, decision } = section.payload.value;
+  assert.deepEqual(decision?.options.find(option => option.id === "retry")?.send,
+    retry === undefined ? undefined : { via: "action", actionKey: retry.key });
+  return retry;
+}
+
+function correctionDraft(page: ReturnType<ReturnType<typeof publicRecords>>, clock: Standalone["clock"], runId = page.runId) {
+  const [record] = page.ocr.revision.records;
+  assert.ok(record);
+  return CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: clock.now().toISOString(),
+    requestedBy: "local-operator", source: "dashboard", family: "ocr-review", type: "correct-ocr-record",
+    target: { runId, expectedRevision: page.ocr.revision.revision },
+    payload: correctedOcrRecord(page, record.recordId, { "employee.name": "Example, Alex", "employee.employeeId": "10800000" }) });
+}
+
+function correctWithoutApproval(context: Standalone, run: RunRecord) {
+  const { database: { authority }, canonical, clock } = context;
+  const child = hostedOcrRun(authority, run);
+  const publicRun = authority.runs.get(run.envelope.runId);
+  assert.ok(child && publicRun?.lifecycle.state === "terminal" && publicRun.lifecycle.outcome === "done");
+  const childId = child.envelope.runId;
+  const read = publicRecords(context, run);
+  const initial = read();
+  assert.equal(initial.runId, childId);
+  assert.equal(initial.ocr.revision.revision, authority.ocrReviews.latest(childId)?.revision);
+  assert.ok(initial.ocr.editing?.state === "available");
+  assert.equal(initial.ocr.approval, undefined);
+  assert.deepEqual(initial.ocr.approvedSnapshots, []);
+  const children = () => [run.envelope.runId, childId].map(owner => authority.runs.listChildren(owner).map(entry => entry.envelope.runId));
+  const before = children();
+  const [record] = initial.ocr.revision.records;
+  assert.ok(record);
+  const { revision } = initial.ocr.revision;
+  const correction = (runId: string) => correctionDraft(initial, clock, runId);
+  const misdirected = canonical.kernel.execute(correction(run.envelope.runId));
+  assert.ok(misdirected.state === "rejected" && misdirected.code === "OCR_REVIEW_REFUSED");
+  assert.equal(canonical.kernel.execute(correction(initial.runId)).state, "applied");
+  assert.equal(canonical.kernel.execute(correction(initial.runId)).state, "conflict");
+  const corrected = read();
+  assert.equal(corrected.ocr.revision.revision, revision + 1);
+  const name = corrected.ocr.revision.records[0]?.fields.answers.find(answer => answer.path === "employee.name");
+  assert.ok(name?.state === "read" && name.raw === "Example, Alex");
+  assert.deepEqual(corrected.ocr.revision.seed, initial.ocr.revision.seed);
+  const correctedChild = authority.runs.get(childId);
+  assert.ok(correctedChild && corrected.ocr.editing?.state === "available");
+  assert.equal(corrected.ocr.editing.runVersion, correctedChild.version);
+  assert.ok(corrected.ocr.editing.runVersion > initial.ocr.editing.runVersion);
+  assert.equal(corrected.ocr.approval, undefined);
+  const ready = authority.ocrReviews.latest(childId)?.records.find(entry => entry.recordId === record.recordId);
+  assert.ok(ready && !ready.discarded && ready.assertedEid === "10800000");
+  assert.deepEqual(ready.fields.blockingPaths, []);
+  refuseApproval(context, publicRun, correctedChild, ready.recordId);
+  assert.deepEqual(read(), corrected);
+  assert.deepEqual(children(), before);
+}
+
+function refuseApproval(context: Standalone, publicRun: RunRecord, child: RunRecord, recordId: string) {
+  const { database: { authority }, canonical } = context;
+  const review = authority.ocrReviews.latest(child.envelope.runId);
+  assert.ok(review);
+  const approval = reviewCommands(context, child, []).approval([recordId]);
+  assert.deepEqual(approval.payload.ocrApproval,
+    { expectedRevision: review.revision, reviewDigest: ocrReviewDigest(review), selectedRecordIds: [recordId] });
+  const retarget = (runId: string, expectedVersion: number) => CommandRequestSchema.parse({ ...approval, commandId: randomUUID(),
+    target: { ...approval.target, runId, expectedVersion } });
+  const attempts = [[CommandRequestSchema.parse(approval), "rejected"], [retarget(child.envelope.runId, child.version - 1), "conflict"],
+    [retarget(publicRun.envelope.runId, publicRun.version), "rejected"], [retarget(publicRun.envelope.runId, publicRun.version - 1), "conflict"]] as const;
+  for (const [attempt, state] of attempts) {
+    const refused = canonical.kernel.execute(attempt);
+    assert.equal(refused.state, state);
+    if (refused.state === "rejected") assert.equal(refused.code, "invalid-state");
+  }
+  for (const run of [publicRun, child]) {
+    assert.deepEqual(authority.runs.get(run.envelope.runId), run);
+    assert.deepEqual(authority.gateResults.listByRun(run.envelope.runId), []);
+    assert.deepEqual(authority.ocrReviews.snapshots(run.envelope.runId), []);
+    assert.deepEqual(authority.writeIntents.listByRun(run.envelope.runId), []);
+  }
+}
+
 it("standalone-ocr/no-roster-review — starts through the dashboard plan and binds a private review-only OCR child to the actual parent", async () => {
-  const { canonical, database, input, image, parent } = await fixture(true);
+  const context = await fixture(true);
+  const { canonical, database, input, image, parent } = context;
   const { authority } = database;
   const run = canonical.start(parent.descriptor, input, { dryRun: false });
   const { rosterMode, roster, rosterChoice } = StandaloneOcrCanonicalValue.parse(run.input.parsed.value);
@@ -62,7 +179,7 @@ it("standalone-ocr/no-roster-review — starts through the dashboard plan and bi
   const childInput = OcrCanonicalInputSchema.parse(child.input.parsed.value);
   assert.equal(childInput.approval, "review-only");
   assert.equal(childInput.roster, null);
-  assert.deepEqual(childInput.document, input.document);
+  assert.deepEqual(childInput.document, StandaloneOcrInput.parse(input).document);
   const review = readOcrReviewAuthority(authority, canonical.lifecycle, child.envelope.runId);
   assert.ok(review);
   assert.equal(review.revision.sourceRunId, child.envelope.runId);
@@ -73,6 +190,7 @@ it("standalone-ocr/no-roster-review — starts through the dashboard plan and bi
   assert.deepEqual(authority.gateResults.listByRun(child.envelope.runId), []);
   assert.deepEqual(authority.ocrReviews.snapshots(child.envelope.runId), []);
   assert.deepEqual(authority.writeIntents.listByRun(run.envelope.runId), []);
+  correctWithoutApproval(context, run);
 });
 
 it("standalone-ocr/saved-roster-match — captures the selected roster and enriches the review from its matched row", async () => {
@@ -141,8 +259,83 @@ it("standalone-ocr/blank-document — fails a blank document while retaining the
   assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "failed");
 });
 
+async function executeCompletedRetry({ canonical, database: { authority }, ocrCalls }: Standalone, retry: RunRecord, signal: AbortSignal) {
+  const { run: finished, outcomes } = await canonical.execute(retry, signal);
+  const failureCode = (id: string | undefined) => id === undefined ? undefined : authority.failures.get(id)?.code;
+  const describe = ({ envelope, lifecycle }: RunRecord) => ({ workflow: envelope.workflow, state: lifecycle.state,
+    ...(lifecycle.state === "terminal" ? { outcome: lifecycle.outcome, code: failureCode(lifecycle.failureId) } : {}) });
+  assert.ok(finished?.lifecycle.state === "terminal" && finished.lifecycle.outcome === "done", JSON.stringify({
+    run: finished === undefined ? null : describe(finished), ocrCalls: ocrCalls(),
+    children: authority.runs.listChildren(retry.envelope.runId).map(reader => ({
+      ...describe(reader), children: authority.runs.listChildren(reader.envelope.runId).map(describe),
+    })),
+    outcomes: outcomes.map(outcome => ({ state: outcome.state,
+      ...(outcome.state === "failed" ? { code: failureCode(outcome.failureId) } : {}),
+      ...(outcome.state === "parked-write" ? { code: outcome.code } : {}) })),
+  }));
+  return finished;
+}
+
+it("retries the public Standalone OCR run when the successful page was blank and the failed page contains a record", async () => {
+  const context = await fixture([2], true);
+  const { canonical, database: { authority }, input, parent, clock, resolve, ocrCalls } = context;
+  const run = canonical.start(parent.descriptor, input, { dryRun: false });
+  const signal = new AbortController().signal;
+  const pageOutcome = (await canonical.execute(run, signal)).outcomes.at(-1);
+  const ocrOutcome = (await canonical.execute(run, signal)).outcomes.at(-1);
+  const settled = await canonical.execute(run, signal);
+  const failed = settled.run;
+  assert.ok(failed?.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed",
+    JSON.stringify({ lifecycle: failed?.lifecycle, outcomes: [pageOutcome, ocrOutcome, ...settled.outcomes] }));
+  const child = hostedOcrRun(authority, failed);
+  assert.ok(child?.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+  const pages = authority.runs.listChildren(child.envelope.runId);
+  assert.equal(pages.length, 2);
+  const blank = pages.find(page => page.lifecycle.state === "terminal" && page.lifecycle.outcome === "done");
+  const failedPage = pages.find(page => page.lifecycle.state === "terminal" && page.lifecycle.outcome === "failed");
+  assert.ok(blank && failedPage);
+  assert.ok(pageOutcome?.state === "failed" && pageOutcome.runId === failedPage.envelope.runId);
+  assert.ok(ocrOutcome?.state === "failed" && ocrOutcome.runId === child.envelope.runId);
+  assert.equal(authority.ocrReviews.latest(child.envelope.runId), undefined);
+  const original = authority.runResults.get(blank.envelope.runId);
+  assert.ok(original);
+  const { extraction } = OcrPageReadingSchema.parse(original.result.value);
+  assert.equal(extraction.pageKind, "blank");
+  assert.equal(extraction.record, null);
+  assert.equal(ocrCalls(), 2);
+  assert.equal(ocrChildRetryAvailable(authority, canonical.lifecycle, failedPage, resolve), false);
+  const detail = operatorDetail(context);
+  assert.equal(servedRetry(detail, failedPage), undefined);
+  assert.equal(servedRetry(detail, child), undefined);
+  const action = servedRetry(detail, failed);
+  assert.ok(action);
+  assert.equal(action.expectedVersion, failed.version);
+  const command = canonical.kernel.execute({ commandId: randomUUID(), family: "run", type: action.command, requestedBy: "local-operator", source: "run-detail",
+    requestedAt: clock.now().toISOString(), target: { runId: failed.envelope.runId, expectedVersion: action.expectedVersion } });
+  assert.equal(command.state, "applied", JSON.stringify(command));
+  const retry = authority.runs.listByWorkflow(parent.descriptor.id).find(attempt => attempt.envelope.retryOf === failed.envelope.runId);
+  assert.ok(retry);
+  assert.deepEqual(retry.input, failed.input);
+  const finished = await executeCompletedRetry(context, retry, signal);
+  const recovered = hostedOcrRun(authority, finished);
+  assert.ok(recovered && recovered.envelope.runId !== child.envelope.runId);
+  const review = readOcrReviewAuthority(authority, canonical.lifecycle, recovered.envelope.runId);
+  assert.ok(review);
+  const { pages: recoveredPages, accounting: { outcomes: [replayedBlank] } } = review.revision.seed.review;
+  assert.deepEqual(recoveredPages.map(page => page.disposition), ["blank", "record"]);
+  assert.ok(replayedBlank?.state === "done");
+  assert.ok(authority.timelineEvents.page({ runId: replayedBlank.runId, after: 0, limit: 1000 }).some(({ payload }) =>
+    payload.kind === "checkpoint-replayed" && payload.checkpoint.nodeId === "read-page-reading" && payload.checkpoint.runId === blank.envelope.runId));
+  assert.equal(review.revision.records.length, 1);
+  assert.deepEqual(authority.runResults.get(blank.envelope.runId), original);
+  assert.deepEqual(authority.ocrReviews.snapshots(recovered.envelope.runId), []);
+  correctWithoutApproval(context, finished);
+  assert.equal(ocrCalls(), 3, "Retry must read the failed page once and retain the successful blank reading");
+});
+
 it("standalone-ocr/page-recovery — retains successful pages and refreshes Records only from the current failed page replacement", async () => {
-  const { canonical, database, input, parent, resolve, clock, ocrCalls } = await fixture(true, true);
+  const context = await fixture(true, true);
+  const { canonical, database, input, parent, resolve, clock, ocrCalls } = context;
   const { authority } = database;
   const run = canonical.start(parent.descriptor, input, { dryRun: false });
   const signal = new AbortController().signal;
@@ -154,11 +347,19 @@ it("standalone-ocr/page-recovery — retains successful pages and refreshes Reco
   const original = authority.ocrReviews.latest(child.envelope.runId);
   assert.ok(original);
   assert.deepEqual(original.seed.review.pages.map(page => page.disposition), ["record", "failed"]);
+  const read = publicRecords(context, run);
+  const beforeRecovery = read();
+  assert.equal(beforeRecovery.runId, child.envelope.runId);
+  assert.equal(beforeRecovery.ocr.revision.revision, original.revision);
+  const draft = correctionDraft(beforeRecovery, clock);
   const failed = authority.runs.listChildren(child.envelope.runId).find(page => page.lifecycle.state === "terminal" && page.lifecycle.outcome === "failed");
   assert.ok(failed);
   assert.equal(ocrChildRetryAvailable(authority, canonical.lifecycle, failed, resolve), true);
-  const retry = { commandId: randomUUID(), family: "run", type: "retry", requestedBy: "local-operator", source: "run-detail",
-    requestedAt: clock.now().toISOString(), target: { runId: failed.envelope.runId, expectedVersion: failed.version } };
+  const action = servedRetry(operatorDetail(context), failed);
+  assert.ok(action);
+  assert.equal(action.expectedVersion, failed.version);
+  const retry = { commandId: randomUUID(), family: "run", type: action.command, requestedBy: "local-operator", source: "run-detail",
+    requestedAt: clock.now().toISOString(), target: { runId: failed.envelope.runId, expectedVersion: action.expectedVersion } };
   assert.equal(canonical.kernel.execute(retry).state, "applied");
   const replacement = authority.runs.listChildren(child.envelope.runId).find(page => page.envelope.retryOf === failed.envelope.runId);
   assert.ok(replacement);
@@ -171,6 +372,18 @@ it("standalone-ocr/page-recovery — retains successful pages and refreshes Reco
   assert.deepEqual(current.seed.review.pages.map(page => page.disposition), ["record", "record"]);
   assert.equal(ocrCalls(), 3);
   assert.deepEqual(authority.ocrReviews.snapshots(child.envelope.runId), []);
+  const refreshed = authority.runs.get(child.envelope.runId);
+  assert.ok(refreshed?.lifecycle.state === "terminal" && refreshed.lifecycle.outcome === "done");
+  const finished = authority.runs.get(run.envelope.runId);
+  assert.ok(finished?.lifecycle.state === "terminal" && finished.lifecycle.outcome === "done");
+  assert.deepEqual(finished.completion, settled.run.completion);
+  const records = read();
+  assert.equal(records.runId, child.envelope.runId);
+  assert.equal(records.ocr.revision.revision, current.revision);
+  assert.deepEqual(records.ocr.editing, { state: "available", runVersion: refreshed.version });
+  assert.equal(canonical.kernel.execute(draft).state, "conflict");
+  assert.deepEqual(read(), records);
+  correctWithoutApproval(context, run);
 });
 
 it("standalone-ocr/cancel — cascades a dashboard cancellation to the private OCR child", async () => {

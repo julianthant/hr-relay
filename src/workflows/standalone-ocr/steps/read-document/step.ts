@@ -7,8 +7,8 @@ import { ReadStandaloneOcrReview } from "../../../../models/workflows/standalone
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { chooseOcrRoster } from "../../../../rules/spreadsheets/ocr-roster.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
+import { buildRosterChoice } from "../../../../workflow-kit/reference-check.js";
 import { defineStep, inheritStepProof, type WorkflowAuthor, type WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
-import { buildRosterChoice } from "../../../ocr/steps/source-pages/step.js";
 
 const step = {
   key: "read-document", label: "Read PDF for review", system: "local",
