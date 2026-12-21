@@ -7,6 +7,7 @@ import { verifyIntakeCommand, type IntakeCommand, type IntakeRequest, type useIn
 import { IntakeCommandResultWireSchema, type IntakeCommandResultWire } from "../../../../src/models/dashboard/workbooks.js";
 import type { IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import { CommandResultSchema, IntakeCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { CommandIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createIntakeAuthority } from "../../../support/fixtures/dashboard/fixture-intake-authority.js";
 import { capturedExecutor, FIXTURE_ZONE, mount, unmountRoot } from "../../../support/helpers/dashboard/intake-command-harness.js";
 import { id } from "./command-executor.harness.js";
@@ -132,7 +133,7 @@ it("keeps an applied correction through inconclusive Checks and a contradictory 
     assert.equal((await h.check()).kind, "uncertain");
     assert.equal(h.substitutedReads(), 4);
     assert.equal(h.executor.retainedAttempts()[0].outcome?.reply, applied.reply);
-    const blocked = await h.executeAgain({ ...command, commandId: id(100) });
+    const blocked = await h.executeAgain({ ...command, commandId: CommandIdSchema.parse(id(100)) });
     assert.equal(blocked.kind === "refused" && blocked.reason, "locked");
     h.serve();
     assert.equal((await h.check()).kind, "confirmed");
