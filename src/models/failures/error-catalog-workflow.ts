@@ -99,7 +99,7 @@ export const WORKFLOW_ERRORS = Object.freeze({
   ONBOARDING_NAME_UNRESOLVED: catalogEntry("The name cannot be split into first, middle and last. Write it as Last, First Middle, or add the middle name in CRM.", EmptyParametersSchema),
   ONBOARDING_MATCH_INVALID: catalogEntry("UCPath’s duplicate search returned conflicting people.", EmptyParametersSchema),
   ONBOARDING_EXISTING_PERSON_REQUIRED: catalogEntry("A concurrent hire needs an existing UCPath person. Check the hire mode.", EmptyParametersSchema),
-  ONBOARDING_I9_LOOKUP_UNRESOLVED: catalogEntry("The I-9 lookup found nothing for this hire. No profile was created.", EmptyParametersSchema),
+  ONBOARDING_I9_LOOKUP_UNRESOLVED: catalogEntry("The I-9 lookup did not establish a result for this hire. No profile was created.", EmptyParametersSchema),
   DELEGATION_OUTCOME_POLICY_UNSATISFIED: catalogEntry("A step this run needs did not finish. Open it for why.", EmptyParametersSchema),
   RESUME_VALIDATION_FAILED: catalogEntry("Saved results could not be reused. Start again from the step named.", EmptyParametersSchema),
   APPLICATION_ADMISSION_REFUSED: catalogEntry("Relay could not safely pause for an update or shutdown. Restart Relay.", EmptyParametersSchema),

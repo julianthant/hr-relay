@@ -10,6 +10,11 @@ import { z } from "zod";
 import { projectFailureForOperator, type FailureRecord } from "../../../../models/trust/failure.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
+import { assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
+import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { ONBOARDING_I9_LOOKUP_EDGE_ID } from "../../../../models/workflows/i9-lookup/input.js";
+import { I9ReadSection2Signer } from "../../../../models/systems/i9/read-section2-signer.js";
+import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
 
 function failureSpan(record: TimelineEventRecord, failure: FailureRecord) {
   if (Date.parse(record.occurredAt) > Date.parse(failure.occurredAt)) return undefined;
@@ -58,7 +63,8 @@ export function failureDisplayFacts(deps: RunDetailQueryDeps, run: RunRecord, fa
   const title = failure.nodeId === undefined ? undefined : labels.get(failure.nodeId);
   const protectedInput = retainedRunProtectedBindings(run).length > 0;
   const projected = projectFailureForOperator(failure, protectedInput);
-  const display = { ...projectFailureDisplay(projected), ...(title === undefined ? {} : { title }), observation: projected.summary };
+  const observation = delegatedI9Observation(deps, run, failure) ?? projected.summary;
+  const display = { ...projectFailureDisplay(projected), ...(title === undefined ? {} : { title }), observation };
   const progress: { lastCompleted?: string; field?: Display["field"] } = {};
   for (const record of records) {
     const event = failureSpan(record, failure);
@@ -72,4 +78,31 @@ export function failureDisplayFacts(deps: RunDetailQueryDeps, run: RunRecord, fa
     }
   }
   return { ...display, ...(title === undefined ? {} : { attemptedAction: title }), ...progress };
+}
+
+function delegatedI9Observation({ canonical }: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord) {
+  if (canonical === undefined || failure.workflowId !== "onboarding" || failure.nodeId !== "i9-lookup"
+    || failure.code !== "ONBOARDING_I9_LOOKUP_UNRESOLVED") return undefined;
+  return canonical.database.withAuthorityReadSnapshot(() => {
+    const authority = canonical.database.authority;
+    if (authority.runs.get(run.envelope.runId) === undefined) return undefined;
+    const lookup = authority.dependencies.groups(run.envelope.runId).find(({ group }) =>
+      group.invocation.nodeId === "i9-lookup-child" && group.invocation.edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID);
+    const child = lookup?.group.children[0]?.terminal?.run;
+    if (lookup?.group.children.length !== 1 || child?.envelope.workflow !== "i9-lookup"
+      || child.lifecycle.state !== "terminal" || child.lifecycle.outcome !== "failed") return undefined;
+    return i9FailureObservation(child, child.lifecycle.failureId, authority.failures, failure);
+  });
+}
+
+function i9FailureObservation(child: RunRecord, failureId: string | undefined,
+  failures: AuthorityRepositories["failures"], parentFailure: FailureRecord) {
+  if (failureId === undefined) throw new Error("I-9 lookup child failure ID is missing");
+  const failed = failures.get(failureId);
+  if (failed === undefined || failed.failureId !== failureId) throw new Error("I-9 lookup child failure authority is unavailable");
+  assertTrustEvidenceIdentity(child, failed, "delegated I-9 lookup failure");
+  if (Date.parse(failed.occurredAt) > Date.parse(parentFailure.occurredAt) || failed.taskId !== I9ReadSection2Signer.id) return undefined;
+  const { code } = failed;
+  return code === "I9_AUDIT_INCONCLUSIVE" || code === "I9_SEARCH_INCOMPLETE_RECORD"
+    ? `${operatorFailureSentence(code)} No profile was created.` : undefined;
 }

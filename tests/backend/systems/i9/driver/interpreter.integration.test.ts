@@ -10,8 +10,6 @@ import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation
 
 type Scenario = "empty" | "rows" | "restricted";
 
-// Search dialog structure recorded by the read-only live probe (onboarding-served-switch-04, update 3006);
-// the closed change-password inputs present on every I-9 page by onboarding-served-switch-05, updates 3477 and 3561.
 const RESULTS: Record<Scenario, string> = {
   empty: "<h2>No results found. Search again or click Create New Profile to create a new employee.</h2>",
   restricted: "<h2>No results found. Search again or click Create New Profile to create a new employee.</h2>",
@@ -128,7 +126,7 @@ describe("I-9 saved record reads", () => {
     await withI9App("rows", async page => {
       const driver = createI9Driver(() => undefined, page);
       await assert.rejects(driver.readRecordSummary(record), error => error instanceof I9LookupError
-        && error.code === "I9_LOOKUP_FAILED" && error.cause instanceof Error
+        && error.code === "I9_AUDIT_INCONCLUSIVE" && error.cause instanceof Error
         && error.cause.message === "i9-audit-completion-unverified");
     }, { [summaryRoute]: recordSummary(row) });
   });
@@ -139,7 +137,8 @@ describe("I-9 saved record reads", () => {
     await withI9App("rows", async page => {
       const driver = createI9Driver(() => undefined, page);
       await assert.rejects(driver.readRecordSummary(record),
-        error => error instanceof I9LookupError && error.code === "I9_LOOKUP_AMBIGUOUS");
+        error => error instanceof I9LookupError && error.code === "I9_AUDIT_INCONCLUSIVE"
+          && error.cause instanceof Error && error.cause.message === "i9-audit-conflicting-rows");
     }, { [summaryRoute]: recordSummary(rows) });
   });
 
@@ -147,8 +146,17 @@ describe("I-9 saved record reads", () => {
     await withI9App("rows", async page => {
       const driver = createI9Driver(() => undefined, page);
       await assert.rejects(driver.readRecordSummary(record), error => error instanceof I9LookupError
-        && error.cause instanceof Error && error.cause.message === "i9-audit-completion-unverified");
+        && error.code === "I9_AUDIT_INCONCLUSIVE" && error.cause instanceof Error && error.cause.message === "i9-audit-completion-unverified");
     }, { [summaryRoute]: recordSummary("") });
+  });
+
+  it("refuses previous record audit content still visible at the requested record URL", async () => {
+    const oldAudit = '<tr data-record="900004"><td>2</td><td>01/01/2030</td><td>Signed Section 2</td><td>Previous Signer</td></tr>';
+    await withI9App("rows", async page => {
+      await assert.rejects(createI9Driver(() => undefined, page).readRecordSummary(record), { code: "I9_AUDIT_INCONCLUSIVE" });
+      assert.equal(new URL(page.url()).pathname, summaryRoute);
+      assert.equal(await page.locator('tr[data-record="900004"]').count(), 1);
+    }, { [summaryRoute]: recordSummary(oldAudit) });
   });
 
   for (const scenario of ["rows", "empty"] as const) {

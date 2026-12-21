@@ -421,6 +421,18 @@ the I-9 system store, then retains its typed result through `tasks/read-result.t
 store. Its one `lookup` timeline checkpoint groups both tasks. The registered harness at
 `steps/lookup/step.ts` reuses that exact group. Results contain `signerName`, `i9Status`, and record
 IDs when a summary was read.
+Current records fail with `I9_AUDIT_INCONCLUSIVE` when a visible audit lacks completion
+proof, including audits with conflicting rows. The requested URL, a visible header and the row
+count do not establish that the audit finished for that record. A transaction-free live read with
+an admitted subject is still needed to establish that signal. Confirming a signer or an unsigned
+current record remains on hold until then.
+
+A search that finds only records awaiting Section 1 or Section 2 reports
+`I9_SEARCH_INCOMPLETE_RECORD`. Historical records, restricted access and empty searches retain
+their existing outcomes. Onboarding serves the reason from the authenticated failed lookup and
+offers retry on the parent. OCR serves the failed child on its record row and offers retry on that
+child while eligible.
+
 Its `index.ts` declares the store and the retained proof. `src/workflows/registry.ts` lists it in
 `CHILD_ONLY_WORKFLOWS`, separately from `PUBLIC_WORKFLOWS`. A caller must
 declare its delegation edge to resolve a child.

@@ -38,13 +38,15 @@ export function manualI9Signer({ i9Status, signerName, profileId, i9Id }: JsonOb
     ...(profileId === null ? {} : { profileId }), ...(i9Id === null ? {} : { i9Id }) };
 }
 
+const lookupErrorCodes = ["I9_LOOKUP_FAILED", "I9_LOOKUP_AMBIGUOUS", "I9_AUDIT_INCONCLUSIVE", "I9_SEARCH_INCOMPLETE_RECORD"] as const;
+
 export const I9ReadSection2Signer = defineTaskContract({
   id: taskId("i9/read-section2-signer"),
   title: "Read Section 2 signer",
   effect: "read",
   input: I9LookupInputSchema,
   output: I9SignerOutputSchema,
-  errorCodes: ["I9_LOOKUP_FAILED", "I9_LOOKUP_AMBIGUOUS"],
+  errorCodes: lookupErrorCodes,
   subject: { kind: "none", reason: "Name discovery binds one exact displayed name and profile before reading its I-9 summary; I-9 employee IDs are not UCPath EIDs." },
   freshness: { defaultMaxAgeMs: 60 * 60 * 1000, defaultOverride: "forbidden" },
   provenance: { default: "live" },
@@ -53,7 +55,7 @@ export const I9ReadSection2Signer = defineTaskContract({
 });
 
 export class I9LookupError extends Error {
-  constructor(readonly code: "I9_LOOKUP_FAILED" | "I9_LOOKUP_AMBIGUOUS" = "I9_LOOKUP_FAILED", options?: ErrorOptions) {
+  constructor(readonly code: typeof lookupErrorCodes[number] = "I9_LOOKUP_FAILED", options?: ErrorOptions) {
     super(ERROR_CATALOG[code].text, options);
     this.name = "I9LookupError";
   }

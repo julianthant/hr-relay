@@ -2,11 +2,12 @@ import { RunWorkbookReferenceSchema } from "../../../src/models/dashboard/workbo
 import { I9SignerOutputSchema } from "../../../src/models/systems/i9/read-section2-signer.js";
 import { EidSchema, FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
 import { StartStepOmissionRefusedError, projectStartRows, projectStartSteps, startRowWire } from "../../../src/backend/runs/start/step-selection.js";
 import { OnboardingResultSchema } from "../../../src/models/workflows/onboarding/result.js";
-import { RunDryRunPreviewResultSchema } from "../../../src/models/run/result.js";
+import { RunDryRunPreviewResultSchema, terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { DRY_RUN_I9_PROFILE_ID, containsDryRunSample } from "../../../src/models/workflow/dry-run.js";
 import { ONBOARDING_WRITE_REVIEW_GATE } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { RerunSourceSchema } from "../../../src/models/run/rerun.js";
@@ -15,7 +16,7 @@ import { createOperatorProjection, createOperatorRunDetail } from "../../../src/
 import { composeDataQueries } from "../../../src/backend/app/composition/dashboard/data.js";
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
 import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
-import { readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
+import { buildRunSection, readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
@@ -24,6 +25,9 @@ import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js
 import { CrmReadHireData } from "../../../src/models/systems/crm/read-hire-data.js";
 import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
+import { createI9Driver } from "../../../src/backend/systems/i9/driver/interpreter.js";
+import { fakeI9Page, i9SearchRow } from "../../support/helpers/browser/fake-i9-page.js";
+import { childWorkflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 
 const world = createOnboardingRunWorld();
 afterAll(world.close);
@@ -43,12 +47,16 @@ function assertNewProfilePreview(preview: ReturnType<typeof RunDryRunPreviewResu
 
 function operatorRunDetail(h: Awaited<ReturnType<typeof world.executionFixture>>, timeline: typeof h.database.authority.timelineEvents) {
   const reader = testRunService(h.database, h.clock);
-  const descriptors = { resolve: (id: string) => id === h.descriptor.id ? h.descriptor : undefined };
+  const descriptors = { resolve: (id: string) => id === h.descriptor.id ? h.descriptor
+    : id === "i9-lookup" ? childWorkflowModuleOf("onboarding", id).descriptor : undefined };
   const projection = createOperatorProjection({ database: h.database, timeline, stateRoot: h.stateRoot, clock: h.clock, reader,
     appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(h.database.authority), descriptors });
   projection.ingestFromTimeline();
   return createOperatorRunDetail({ database: h.database, timeline, stateRoot: h.stateRoot, projection, runReader: reader,
-    canonical: { database: h.database, reader, descriptors } });
+    canonical: { database: h.database, reader, descriptors }, trust: {
+      getFailure: id => h.database.authority.failures.get(id), countFailuresByFingerprint: () => 1,
+      ensureReceipt: () => assert.fail("failure projection requires no receipt"),
+    } });
 }
 
 async function logsFor(h: Awaited<ReturnType<typeof world.executionFixture>>, runId: string) {
@@ -57,7 +65,118 @@ async function logsFor(h: Awaited<ReturnType<typeof world.executionFixture>>, ru
   return projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps;
 }
 
+function availableFailure(deps: ReturnType<typeof operatorRunDetail>, runId: string) {
+  const section = buildRunSection(deps, runId, "failure");
+  assert.ok(section.section === "failure" && section.payload.state === "available");
+  return section.payload.value;
+}
+
+function assertCancelled(authority: Awaited<ReturnType<typeof world.executionFixture>>["database"]["authority"], runId: string) {
+  const current = authority.runs.get(runId);
+  assert.ok(current?.lifecycle.state === "terminal" && current.lifecycle.outcome === "cancelled");
+  const result = authority.runResults.get(runId);
+  assert.ok(result);
+  const evidence = terminalEvidenceResult(result);
+  assert.ok(evidence?.kind === "lifecycle-evidence" && evidence.outcome === "cancelled");
+  assert.deepEqual(result.dependencies, []);
+  assert.deepEqual(authority.failures.listByRun(runId), []);
+  return current;
+}
+
 describe("public onboarding write execution", () => {
+  it.each([
+    { nextAction: "Purge", code: "I9_AUDIT_INCONCLUSIVE", reason: "The I-9 audit did not establish whether Section 2 was signed." },
+    { nextAction: "Complete Section 2", code: "I9_SEARCH_INCOMPLETE_RECORD", reason: "I-9 search found only records awaiting completion of Section 1 or Section 2." },
+  ])("serves $code and retries from the parent before approval", async ({ nextAction, code, reason }) => {
+    let reads = 0;
+    const h = await world.executionFixture(false, { selectedRow: true, readSigner: input => {
+      const rows = ++reads === 1 ? [i9SearchRow({ ...input, nextAction })] : [];
+      return createI9Driver(() => undefined, fakeI9Page({ rows }).page).readSection2Signer(input);
+    } });
+    const root = h.start(), authority = h.database.authority;
+    const initial = await h.rawExecution.execute(root, signal());
+    assert.equal(initial.outcomes.at(-1)?.state, "failed");
+    const [child] = authority.runs.listChildren(root.envelope.runId);
+    assert.ok(child?.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+    assert.ok(child.lifecycle.failureId);
+    assert.equal(authority.failures.get(child.lifecycle.failureId)?.code, code);
+    assert.deepEqual(authority.runCheckpoints.listByItem("i9-lookup", child.envelope.itemId), []);
+
+    const settled = await h.rawExecution.execute(root, signal());
+    assert.ok(settled.run?.lifecycle.state === "terminal" && settled.run.lifecycle.outcome === "failed");
+    const deps = operatorRunDetail(h, authority.timelineEvents);
+    const failed = availableFailure(deps, root.envelope.runId);
+    assert.equal(failed.display?.observation, `${reason} No profile was created.`);
+    const retry = failed.retry;
+    assert.ok(retry?.kind === "command" && retry.command === "retry");
+    assert.equal(availableFailure(deps, child.envelope.runId).retry, undefined);
+    assert.equal(h.rawExecution.kernel.execute({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(),
+      requestedBy: "local-operator", source: "run-detail", family: "run", type: retry.command,
+      target: { runId: root.envelope.runId, expectedVersion: retry.expectedVersion } }).state, "applied");
+    const replacement = authority.runs.listByWorkflow("onboarding").find(run => run.envelope.retryOf === root.envelope.runId);
+    assert.ok(replacement);
+    const approval = await h.rawExecution.execute(replacement, signal());
+    assert.ok(approval.run?.lifecycle.state === "parked-gate" && approval.run.lifecycle.gateId === ONBOARDING_WRITE_REVIEW_GATE);
+    const [freshChild] = authority.runs.listChildren(replacement.envelope.runId);
+    assert.ok(freshChild?.lifecycle.state === "terminal" && freshChild.lifecycle.outcome === "done");
+    assert.notEqual(freshChild.envelope.runId, child.envelope.runId);
+    assert.equal(reads, 2);
+    assert.deepEqual(h.database.custody.readProfileResourceCustody().writeIntents, []);
+  });
+
+  it("settles a cancelled parent and signer child without retaining a late audit result", async () => {
+    const waiting = Promise.withResolvers<void>(), late = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    const captures: string[] = [];
+    const h = await world.executionFixture(false, {
+      selectedRow: true, readSigner: input => {
+        const { page } = fakeI9Page({ rows: [i9SearchRow(input)], onAuditWait: () => { waiting.resolve(); return late.promise; } });
+        return createI9Driver(() => undefined, page).readSection2Signer(input).finally(() => finished.resolve());
+      },
+      screenshotCapture: { capture: async ({ trigger, screenshot }) => {
+        assert.equal(screenshot.state, "available");
+        if (trigger.kind === "task-point") captures.push(trigger.nodeId);
+      } },
+    });
+    const root = h.start(), authority = h.database.authority;
+    const abort = new AbortController();
+    const yielded = await h.rawExecution.step(root, abort.signal);
+    assert.equal(yielded.outcome.state, "yielded-delegation");
+    const reading = h.rawExecution.step(root, abort.signal);
+    try {
+      assert.equal(await Promise.race([waiting.promise.then(() => "waiting"), reading.then(() => "settled")]), "waiting");
+      const parent = authority.runs.get(root.envelope.runId); assert.ok(parent);
+      assert.equal(h.rawExecution.kernel.execute({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(),
+        requestedBy: "local-operator", source: "run-detail", family: "run", type: "cancel",
+        target: { runId: root.envelope.runId, expectedVersion: parent.version } }).state, "applied");
+      abort.abort();
+    } finally {
+      late.resolve();
+      await reading;
+    }
+    await finished.promise;
+    assert.equal(captures.includes("lookup-source"), false);
+    const { run: claimed, claim: { workerId }, outcome } = await reading;
+    const children = authority.runs.listChildren(root.envelope.runId);
+    assert.deepEqual(children.map(child => child.envelope.runId), [claimed.envelope.runId]);
+    assert.equal(claimed.envelope.workflow, "i9-lookup");
+    assert.deepEqual(outcome, { state: "abandoned", runId: claimed.envelope.runId, reason: "cancelled" });
+    const child = assertCancelled(authority, claimed.envelope.runId);
+    assert.deepEqual(authority.runCheckpoints.listByItem("i9-lookup", child.envelope.itemId), []);
+    const active = authority.runtimeConfig.get();
+    assert.ok(active);
+    const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
+    const request = { commandId: randomUUID(), workflow: root.envelope.workflow, workerId,
+      runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } };
+    assert.deepEqual(h.rawExecution.lifecycle.claimNext(request),
+      { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+    const parent = assertCancelled(authority, root.envelope.runId);
+    assert.equal(parent.claimGeneration, yielded.claim.claimGeneration);
+    assert.deepEqual(h.rawExecution.lifecycle.claimNext(request), { state: "refused", refusal: { reason: "none-eligible" } });
+    assert.equal(h.calls.filter(call => call.system === "i9").length, 1);
+    assert.deepEqual(h.database.custody.readProfileResourceCustody().writeIntents, []);
+  });
+
   it("refuses a manually entered CRM record for a different person before capturing the roster", async () => {
     const h = await world.executionFixture(false, { selectedRow: true });
     const { fields, department, recruitmentNumber, recordUrl } = CrmReadHireData.example;
@@ -322,7 +441,6 @@ describe("public onboarding write execution", () => {
     assert.deepEqual(master.workbook.sheets[0].rows[1].cells.slice(3).map(cell => cell.value), [person.emplId, "T009000001"]);
   });
 
-  // 10800002 carries the hire's own name; 10800001 is under another name.
   const droppedHits = ["10800002", "10800001"].map(emplId => ({ emplId: EidSchema.parse(emplId), name: emplId === "10800002" ? "Hire, Fixture" : "Other, Person" }));
   const allDropped = { hits: droppedHits, confirmed: [], dropped: droppedHits.map(hit => ({ ...hit, reason: "Last name does not match" })) };
 

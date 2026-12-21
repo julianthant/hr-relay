@@ -185,7 +185,7 @@ describe("served failure card facts", () => {
     const h = await fixture("i9");
     const failure = h.read();
     assert.equal(failure.display?.title, "Retain delegated I-9 lookup");
-    assert.equal(failure.display?.observation, "The I-9 lookup found nothing for this hire. No profile was created.");
+    assert.equal(failure.display?.observation, "The I-9 lookup did not establish a result for this hire. No profile was created.");
     assert.equal(failure.display?.attemptedAction, "Retain delegated I-9 lookup");
     assert.equal(failure.display?.lastCompleted, "Check UCPath duplicate identity");
     assert.equal(failure.display?.field, undefined, "the preceding tasks declare no operator field for the retained gesture value");

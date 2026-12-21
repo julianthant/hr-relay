@@ -9,6 +9,8 @@ import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import type { I9LookupInput } from "../../../../src/models/systems/i9/read-section2-signer.js";
+import type { I9Driver } from "../../../../src/models/ui/i9.js";
+import type { RunBrowserScreenshotCapture } from "../../../../src/workflow-kit/diagnostics.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -47,6 +49,8 @@ type ExecutionOptions = {
   hire?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">;
   newHireReceiptEid?: Eid;
   i9?: Partial<Omit<Parameters<typeof createDeterministicI9Driver>[0], "now">>;
+  readSigner?: I9Driver["readSection2Signer"];
+  screenshotCapture?: RunBrowserScreenshotCapture;
 };
 function onboardingSessions(f: Fixture, options: ExecutionOptions) {
   const i9 = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, ...options.i9, now: f.clock.now().toISOString() });
@@ -78,7 +82,8 @@ function onboardingSessions(f: Fixture, options: ExecutionOptions) {
         } };
     },
     i9: () => ({ ...i9, readSection2Signer: async (input: I9LookupInput) => {
-      calls.push({ system: "i9", input }); return i9.readSection2Signer(input);
+      calls.push({ system: "i9", input });
+      return options.readSigner === undefined ? i9.readSection2Signer(input) : options.readSigner(input);
     } }),
   });
   return { i9, hire, calls, sessions };
@@ -87,7 +92,8 @@ function onboardingSessions(f: Fixture, options: ExecutionOptions) {
 async function executionFor(f: Fixture, { descriptor, managers }: World, options: ExecutionOptions, corruptAssertedSubject: boolean) {
   const drivers = onboardingSessions(f, options);
   const { sessions } = drivers;
-  const manager = await sessionManagerFor(sessions, f.clock, undefined, { duoCeremony: duoCeremonyGatesOver(f.database, f.clock) });
+  const manager = await sessionManagerFor(sessions, f.clock, undefined,
+    { duoCeremony: duoCeremonyGatesOver(f.database, f.clock), screenshotCapture: options.screenshotCapture });
   managers.push(manager);
   const lifecycle = testRunLifecycle(f.database, f.clock), emitter = recordingTimelineEmitter(f.database, f.clock).emitter;
   const scheduler = new ManualScheduler(f.clock), ids = { uuid: randomUUID }, log = recordingLogger().log;

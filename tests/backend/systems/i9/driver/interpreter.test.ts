@@ -6,7 +6,7 @@ import { fakeI9Page, i9SearchRow } from "../../../../support/helpers/browser/fak
 
 const input = { lastName: "Example", firstName: "Person" };
 const record = { profileId: "900001", i9Id: "900002" };
-const auditUnverified = (error: unknown) => error instanceof I9LookupError && error.code === "I9_LOOKUP_FAILED"
+const auditUnverified = (error: unknown) => error instanceof I9LookupError && error.code === "I9_AUDIT_INCONCLUSIVE"
   && error.cause instanceof Error && error.cause.message === "i9-audit-completion-unverified";
 const driverFor = (options: Parameters<typeof fakeI9Page>[0] = {}) => {
   const fixture = fakeI9Page(options);
@@ -34,7 +34,7 @@ describe("I-9 employee search and summary", () => {
   it("refuses an unproved empty audit and distinguishes incomplete records and historical imports", async () => {
     await assert.rejects(driverFor({ signedRows: 0 }).driver.readSection2Signer(input), auditUnverified);
     const incomplete = driverFor({ rows: [i9SearchRow({ nextAction: " Complete   Section 2 ", i9Id: "" })] });
-    assert.deepEqual(await incomplete.driver.readSection2Signer(input), { i9Status: "unsigned", signerName: "" });
+    await assert.rejects(incomplete.driver.readSection2Signer(input), { code: "I9_SEARCH_INCOMPLETE_RECORD" });
     assert.equal(incomplete.actions.some(action => action.includes("/summary/")), false);
     const historical = driverFor({ summaryRoute: "https://wwwe.i9complete.com/form-I9-historical/900001/900002/0", missingAudit: true });
     assert.deepEqual(await historical.driver.readSection2Signer(input), { i9Status: "historical", signerName: "", ...record });
@@ -74,6 +74,24 @@ describe("I-9 employee search and summary", () => {
     assert.equal(fields.get("Profile ID"), record.profileId);
     assert.equal(fields.get("Employee ID"), "I9-EMP-1");
     await assert.rejects(driver.searchEmployees({ firstName: "Person" }));
+  });
+
+  it.each([0, 1])("rejects an audit with %i rows before an additional row arrives", async initialRows => {
+    const waiting = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<void>();
+    let rows = initialRows;
+    const { driver } = driverFor({ signedRows: () => rows, onAuditWait: () => {
+      waiting.resolve();
+      return late.promise;
+    } });
+    const read = driver.readSection2Signer(input);
+    const settled = () => "settled";
+    assert.equal(await Promise.race([waiting.promise.then(() => "waiting"), read.then(settled, settled)]), "waiting");
+    rows++;
+    late.resolve();
+    const cause = initialRows === 0 ? "i9-audit-completion-unverified" : "i9-audit-conflicting-rows";
+    await assert.rejects(read, error => error instanceof I9LookupError && error.code === "I9_AUDIT_INCONCLUSIVE"
+      && error.cause instanceof Error && error.cause.message === cause);
   });
 
   it("makes no further page reads when navigation revokes session authority", async () => {

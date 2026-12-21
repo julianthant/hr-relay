@@ -47,9 +47,10 @@ describe("I-9 signer task", () => {
   it("emits named failures instead of unsigned or not-found on broken and ambiguous reads", async () => {
     for (const [options, code] of [
       [{ missingAudit: true }, "I9_LOOKUP_FAILED"],
-      [{ signedRows: 0 }, "I9_LOOKUP_FAILED"],
-      [{ signedRows: 1 }, "I9_LOOKUP_FAILED"],
-      [{ signedRows: 2 }, "I9_LOOKUP_AMBIGUOUS"],
+      [{ signedRows: 0 }, "I9_AUDIT_INCONCLUSIVE"],
+      [{ signedRows: 1 }, "I9_AUDIT_INCONCLUSIVE"],
+      [{ signedRows: 2 }, "I9_AUDIT_INCONCLUSIVE"],
+      [{ rows: [i9SearchRow({ nextAction: "Complete Section 2" })] }, "I9_SEARCH_INCOMPLETE_RECORD"],
       [{ rows: [i9SearchRow(), i9SearchRow({ profileId: "900003" })] }, "I9_LOOKUP_AMBIGUOUS"],
     ] as const) {
       const { page } = fakeI9Page(options);
@@ -60,5 +61,49 @@ describe("I-9 signer task", () => {
       } }), new RegExp(code));
       assert.deepEqual(points, []);
     }
+  });
+
+  it.each(["lease revoked", "task cancelled"] as const)("discards late audit evidence when %s", async reason => {
+    const waiting = Promise.withResolvers<void>();
+    const late = Promise.withResolvers<void>();
+    const stop = new Error(reason);
+    const abort = new AbortController();
+    let active = true;
+    const { page, actions } = fakeI9Page({ onAuditWait: () => { waiting.resolve(); return late.promise; } });
+    const driver = createI9Driver(() => { if (!active) throw stop; }, page);
+    const effects: string[] = [];
+    const read = readSection2SignerTask.impl.run({ input, ctx: { driver, signal: abort.signal, log,
+      fail: (code, _message, options) => {
+        effects.push(code);
+        const cause = options?.cause;
+        if (cause instanceof Error) throw cause;
+        throw new Error(code);
+      },
+      recordData: () => { effects.push("record"); }, captureScreenshot: async () => { effects.push("capture"); },
+    } });
+    const settled = () => "settled";
+    assert.equal(await Promise.race([waiting.promise.then(() => "waiting"), read.then(settled, settled)]), "waiting");
+    if (reason === "task cancelled") abort.abort(stop);
+    active = false;
+    late.resolve();
+    await assert.rejects(read, stop);
+    assert.equal(actions.includes("count:signed"), false);
+    assert.deepEqual(effects, reason === "task cancelled" ? [] : ["I9_LOOKUP_FAILED"]);
+  });
+
+  it("rejects a driver result that returns successfully after task cancellation", async () => {
+    const abort = new AbortController();
+    const late = Promise.withResolvers<I9SignerOutput>();
+    const base = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: "2026-11-01T12:00:00.000Z" });
+    const read = readSection2SignerTask.impl.run({ input, ctx: {
+      driver: { ...base, readSection2Signer: () => late.promise }, signal: abort.signal, log,
+      fail: code => { throw new Error(code); },
+      recordData: () => assert.fail("recorded a late result"), captureScreenshot: async () => assert.fail("captured a late result"),
+    } });
+    const stop = new Error("task cancelled");
+    const rejected = assert.rejects(read, stop);
+    abort.abort(stop);
+    late.resolve({ i9Status: "historical", signerName: "", profileId: "900001", i9Id: "900002" });
+    await rejected;
   });
 });

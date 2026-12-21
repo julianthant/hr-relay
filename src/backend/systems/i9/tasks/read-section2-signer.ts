@@ -7,16 +7,19 @@ export const readSection2SignerTask = defineTask(i9Driver, I9ReadSection2Signer,
   screenshots: "task",
   sessions: [{ system: "i9", access: "read", session: "reuse-worker" }],
   async run({ input, ctx }) {
+    ctx.signal.throwIfAborted();
     let output;
     try {
       output = I9SignerOutputSchema.parse(await ctx.driver.readSection2Signer(input));
     } catch (error) {
-      if (ctx.signal.aborted) throw error;
+      ctx.signal.throwIfAborted();
       const code = error instanceof I9LookupError ? error.code : "I9_LOOKUP_FAILED";
       return ctx.fail(code, ERROR_CATALOG[code].text, { cause: error });
     }
+    ctx.signal.throwIfAborted();
     ctx.recordData(Object.entries(output).map(([field, value]) => ({ direction: "read" as const, field, value })));
     await ctx.captureScreenshot();
+    ctx.signal.throwIfAborted();
     return output;
   },
 });

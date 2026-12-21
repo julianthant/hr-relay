@@ -6,6 +6,7 @@ import { createOperatorRunDetail } from "../../../../src/backend/app/composition
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildOcrReviewSection } from "../../../../src/backend/runs/queries/ocr-review.js";
+import { readOcrQueueMembers } from "../../../../src/backend/runs/queries/ocr-record-members.js";
 import { initialOcrReviewRecords, ocrReviewDigest } from "../../../../src/models/ocr/review.js";
 import { randomUUID } from "node:crypto";
 import { correctOcrField } from "../../../support/fixtures/ocr/source-pages.js";
@@ -104,6 +105,49 @@ it("preserves unchanged record choices and serves invalidated corrections for on
   assert.deepEqual(f.database.withAuthorityReadSnapshot(() => buildRunDetail(deps, f.run.envelope.runId)).ocrReviewChanges, warning);
   const section = buildOcrReviewSection(deps, f.run.envelope.runId); assert.ok(section.section === "review");
   assert.deepEqual(section.payload.ocr?.invalidatedCorrections, warning);
+});
+
+it("serves an inconclusive signer lookup as failed and offers Retry only on its eligible child", async () => {
+  const f = await world.fixture({ record: true, release: true, pauseAtLookup: true,
+    signerLookup: { firstNames: ["Avery"], failOnce: "Avery", failureCode: "I9_AUDIT_INCONCLUSIVE" } });
+  const { deps, projection } = detailPorts(f);
+  const authority = f.database.authority, parentId = f.run.envelope.runId;
+  const child = authority.runs.listChildren(parentId).find(run => run.envelope.workflow === "i9-lookup"); assert.ok(child);
+  const childId = child.envelope.runId;
+  const row = () => f.database.withAuthorityReadSnapshot(() =>
+    readOcrQueueMembers(authority, f.canonical.lifecycle, parentId, f.resolve)?.members.find(member => member.kind === "record"));
+  const detail = (id: string) => {
+    projection.ingestFromTimeline();
+    return f.database.withAuthorityReadSnapshot(() => buildRunDetail(deps, id));
+  };
+  assert.equal(row()?.statusLabel, "Looking up");
+  assert.equal(row()?.target.runId, childId);
+  assert.equal(detail(childId).childRetry, undefined);
+
+  const signal = new AbortController().signal;
+  const failed = await f.canonical.execute(f.run, signal);
+  const failure = failed.outcomes.at(-1);
+  assert.ok(failure?.state === "failed");
+  assert.equal(authority.failures.get(failure.failureId)?.code, "I9_AUDIT_INCONCLUSIVE");
+  assert.equal((await f.canonical.execute(f.run, signal)).run?.lifecycle.state, "parked-gate");
+  assert.equal(row()?.statusLabel, "Failed");
+  assert.equal(row()?.target.runId, childId);
+  assert.equal(row()?.target.section, "logs");
+  assert.equal(detail(parentId).childRetry, undefined);
+  const childDetail = detail(childId), retry = childDetail.childRetry;
+  assert.ok(retry?.kind === "command");
+  const command = composeCommandRequest(retry, { runId: childId, expectedVersion: childDetail.rowRevision }, {
+    actorId: "local-operator", source: "run-detail", childRetry: retry, requestedAt: f.clock.now().toISOString(),
+  });
+  assert.ok(command.state === "ready");
+  assert.equal(f.canonical.kernel.execute(CommandRequestSchema.parse(command.request)).state, "applied");
+  assert.equal(detail(childId).childRetry, undefined);
+  const replacement = authority.runs.listChildren(parentId).find(run => run.envelope.retryOf === childId);
+  assert.ok(replacement);
+  assert.equal((await f.canonical.execute(f.run, signal)).run?.lifecycle.state, "parked-gate");
+  assert.deepEqual(f.signerReads, ["Avery", "Avery"]);
+  assert.equal(detail(childId).childRetry, undefined);
+  assert.deepEqual(f.database.custody.readProfileResourceCustody().writeIntents, []);
 });
 
 it("clears an invalidated correction warning after an explicit edit of the rebuilt record", async () => {
