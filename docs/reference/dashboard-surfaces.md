@@ -728,6 +728,10 @@ commands retain their distinct state and draft. **Check what happened** reads th
 command's receipt without resubmitting it. A receipt at the served revision still requires the
 requested effect in readback. A qualifying earlier receipt can settle against a newer session
 while preserving later edits. Incompatible evidence keeps editing and submission locked.
+A current read clears the conflict lock. The highest version evidenced by recorded conflicts and
+superseded saves remains the minimum for later reads of that session under the same dashboard command
+authority, including after closing and reopening. Reads below that version keep editing and all command
+dispatch locked.
 See the [Intake receipt contract](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out).
 A missing session reports its service error.
 Successful enqueue closes the takeover to the dashboard; navigation alone is not enqueue evidence.

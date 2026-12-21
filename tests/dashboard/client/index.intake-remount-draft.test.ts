@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { formatTime } from "../../../src/dashboard/lib/date-format.js";
 import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
-import { FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
+import { FIXTURE_INTAKE_MANIFEST, FIXTURE_INTAKE_VALIDATED } from "../../support/fixtures/dashboard/fixture-intake.js";
 import { flush, mountIntakeWorkspace, unmountIntakeWorkspace } from "../../support/helpers/dashboard/intake-workspace.js";
 
 afterEach(unmountIntakeWorkspace);
@@ -89,4 +89,83 @@ it("keeps confirmed validation and a new draft when the reopened workspace read 
   assert.deepEqual({ inFlight, refused, recovering, recovered: draftState() }, {
     inFlight: expected, refused: expected, recovering: expected, recovered: expected,
   });
+});
+
+async function openComparison(host: HTMLElement): Promise<HTMLInputElement> {
+  const tab = [...host.querySelectorAll('[role="tab"]')].find(node => node.textContent === "Rerun diff");
+  assert.ok(tab instanceof HTMLButtonElement);
+  await flush(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
+  assert.equal(tab.getAttribute("aria-selected"), "true");
+  const label = [...host.querySelectorAll("label")].find(node => node.textContent === "Earlier import manifest");
+  const input = label?.control;
+  assert.ok(input instanceof HTMLInputElement);
+  return input;
+}
+
+function setComparisonDraft(input: HTMLInputElement, manifestId: string): void {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, manifestId);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+it("keeps editing and preparation locked below a recovered conflict version after reopening Intake", async () => {
+  const current = FIXTURE_INTAKE_VALIDATED;
+  const before = { ...current, expectedVersion: 2 };
+  const comparisonManifestId = FIXTURE_INTAKE_MANIFEST.intakeManifestId;
+  assert.ok(comparisonManifestId);
+  const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
+  let served = before;
+  let request: ReturnType<typeof IntakeCommandRequestSchema.parse> | undefined;
+  const h = await mountIntakeWorkspace(before, {
+    post: async body => {
+      request = IntakeCommandRequestSchema.parse(body);
+      throw new Error("Synthetic lost comparison reply");
+    },
+    read: async (_count, url) => {
+      if (url === sessionUrl) return Response.json(served);
+      assert.ok(request);
+      assert.equal(url, `${sessionUrl}/commands/${request.commandId}`);
+      return Response.json({ state: "recorded", request, appliedVersion: null,
+        result: { state: "conflict", commandId: request.commandId, currentVersion: 3, message: "Synthetic comparison conflict." } });
+    },
+  });
+  const draft = await openComparison(h.host);
+  await flush(() => setComparisonDraft(draft, comparisonManifestId));
+  await flush(() => h.button("Compare import").click());
+  const sent = IntakeCommandRequestSchema.parse(h.calls[0]);
+  assert.ok(sent.type === "inspect-intake");
+  assert.deepEqual(sent.target, { intakeSessionId: before.intakeSessionId, expectedVersion: 2 });
+  assert.deepEqual(sent.payload, { comparisonManifestId });
+  await flush(() => h.button("Check what happened").click());
+  assert.equal(draft.disabled, true);
+  served = current;
+  await flush(() => h.button("Reload the session").click());
+  assert.equal(draft.disabled, false);
+  assert.equal(h.button("Compare import").disabled, false);
+
+  served = before;
+  await h.render(false);
+  await h.render();
+  assert.equal(draft.isConnected, false);
+  assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
+  assert.equal(h.host.querySelector('[role="tablist"]'), null);
+  assert.ok(!h.host.textContent?.includes("Check what happened"));
+
+  served = current;
+  await flush(() => h.button("Retry reading the session").click());
+  assert.equal(h.button("Fix cell").disabled, false);
+  const reopenedDraft = await openComparison(h.host);
+  assert.equal(reopenedDraft.value, "");
+  await flush(() => setComparisonDraft(reopenedDraft, comparisonManifestId));
+  assert.equal(h.button("Compare import").disabled, false);
+
+  served = before;
+  await h.render(true, 1);
+  assert.equal(reopenedDraft.disabled, true);
+  for (const label of ["Compare import", "Re-validate"]) {
+    const button = h.button(label);
+    assert.equal(button.disabled, true);
+    await flush(() => button.click());
+  }
+  assert.deepEqual(h.readUrls, [sessionUrl, `${sessionUrl}/commands/${sent.commandId}`, ...Array<string>(4).fill(sessionUrl)]);
+  assert.equal(h.calls.length, 1);
 });

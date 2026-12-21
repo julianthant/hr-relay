@@ -171,7 +171,7 @@ it("retains the superseded save's version floor after reload and reopen", async 
 
 it("holds a recovered comparison conflict across a displaced reload and stale reads of the original session", async () => {
   const before = FIXTURE_INTAKE_MAPPING;
-  const other = { ...FIXTURE_INTAKE_VALIDATED, expectedVersion: before.expectedVersion + 5 };
+  const other = { ...FIXTURE_INTAKE_VALIDATED, expectedVersion: 1 };
   const minimum = before.expectedVersion + 1;
   const posts: ReturnType<typeof IntakeCommandRequestSchema.parse>[] = [];
   const reads: string[] = [];
@@ -219,7 +219,7 @@ it("holds a recovered comparison conflict across a displaced reload and stale re
   assert.equal(model.reloading, true);
   await mount(client, undefined);
   await mount(client, other.intakeSessionId);
-  assert.equal(session().intakeSessionId, other.intakeSessionId);
+  assert.deepEqual([session(), model.recovery, model.problem, model.draftOnly], [other, null, null, false]);
   assert.equal(model.busy, false);
   await act(async () => finishReload(json({ ...before, expectedVersion: minimum })));
   assert.equal(session().intakeSessionId, other.intakeSessionId);

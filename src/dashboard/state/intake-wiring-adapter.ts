@@ -18,7 +18,7 @@ type IntakeSnapshot = { owner?: IntakeOwner | undefined; resource: IntakeResourc
 type ReadDisagreement = { view: IntakeCommandView; session: IntakeSessionWire };
 type IntakeConflict = { outcome: Extract<CommandOutcome, { kind: "conflict" }>; version: number | undefined };
 const disagreements = new WeakMap<object, Map<string, ReadDisagreement>>();
-const confirmedConflicts = new WeakSet<CommandOutcome>();
+const reloadedConflicts = new WeakSet<CommandOutcome>();
 function displayedSession(resource: IntakeResource): IntakeSessionWire | undefined {
   if (resource.state === "failed") return resource.retained;
   return resource.state === "loaded" ? resource.session : undefined;
@@ -90,7 +90,7 @@ function retainedConflicts({ client, sessionId, scope, executor }: IntakeCommand
     if (outcome?.kind !== "conflict" || !sameAuthority(scope, originalScope)) return [];
     const view = commandAttemptView(outcome);
     if (view.view === "superseded") return [{ outcome, version: undefined }];
-    return view.view === "conflict" && view.currentVersion !== undefined && !confirmedConflicts.has(outcome)
+    return view.view === "conflict" && view.currentVersion !== undefined
       ? [{ outcome, version: view.currentVersion }] : [];
   });
 }
@@ -122,8 +122,8 @@ function settleRead(current: IntakeSnapshot, owner: IntakeOwner, session: Intake
   if (mismatch !== undefined) return { ...current, resource: failedResource(mismatch, displayedSession(current.resource)) };
   const verified = retainedCheck(owner.commandView);
   const resource = reconcileRead(owner.commandView, session, current.checked === undefined ? verified : newestSession(current.checked, verified), true);
-  if (resource.state === "loaded" && conflicts.length > 0) {
-    for (const { outcome } of conflicts) confirmedConflicts.add(outcome);
+  if (resource.state === "loaded" && conflicts.some(({ outcome }) => !reloadedConflicts.has(outcome))) {
+    for (const { outcome } of conflicts) reloadedConflicts.add(outcome);
     clearConflict();
   }
   return { owner, resource };
@@ -179,7 +179,7 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     return stop;
   }, [client, sessionId, owner, setSnapshot]);
 
-  const commandLocked = commands.busy || problem?.kind === "conflict" || retainedConflicts(commandView).some(({ outcome }) => !confirmedConflicts.has(outcome));
+  const commandLocked = commands.busy || problem?.kind === "conflict" || retainedConflicts(commandView).some(({ outcome }) => !reloadedConflicts.has(outcome));
   const busy = commandLocked || resource.state !== "loaded" || resource.stale;
   const issue: typeof commands.issue = (session, command, pendingKey) => {
     if (!busy && resource.session === session) commands.issue(session, command, pendingKey);
