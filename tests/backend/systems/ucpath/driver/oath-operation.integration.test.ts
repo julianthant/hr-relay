@@ -112,7 +112,10 @@ describe("UCPath Oath Signature source-backed page operations", () => {
       expect(f.state.saves).toBe(0);
     } finally { await f.browser.close(); }
   });
-  it.each(["pointerdown", "pointerup", "mouseup", "click"])("refuses Save when the staged employee changes on %s", async eventType => {
+  it.each([
+    ...["pointerdown", "pointerup", "mouseup", "click"].map(eventType => ({ eventType, field: "employee" })),
+    { eventType: "click", field: "date" },
+  ])("refuses Save when the staged $field changes on $eventType", async ({ eventType, field }) => {
     const f = await browserFixture();
     try {
       const prepared = await f.driver.stageOathSignature(OATH_TARGET);
@@ -120,18 +123,24 @@ describe("UCPath Oath Signature source-backed page operations", () => {
 
       const frame = f.page.frameLocator("#ptifrmtgtframe");
       const save = frame.getByRole("button", { name: "Save", exact: true });
-      await save.evaluate((button, { emplId, eventType }) => {
+      await save.evaluate((button, { emplId, eventType, field }) => {
         const doc = button.ownerDocument;
         const displayedId = doc.getElementById("JPM_PROFILE_EMPLID$1$");
         const displayedName = doc.getElementById("PERSON_NAME_NAME_DISPLAY");
         const formSubject = doc.querySelector<HTMLInputElement>('input[name="emplId"]');
         if (!displayedId || !displayedName || !formSubject) throw new Error("missing fixture employee fields");
         button.addEventListener(eventType, () => {
+          if (field === "date") {
+            const date = doc.querySelector('span[id="EFFDT$0"]');
+            if (!date) throw new Error("missing fixture date");
+            date.textContent = "11/02/2026";
+            return;
+          }
           displayedId.textContent = emplId;
           displayedName.textContent = "Example, Blair";
           formSubject.value = emplId;
         }, { once: true });
-      }, { emplId: foreignEmplId, eventType });
+      }, { emplId: foreignEmplId, eventType, field });
 
       const [result] = await Promise.allSettled([f.driver.saveOathSignature(OATH_TARGET, capability())]);
       expect(f.state.saves).toBe(0);
@@ -139,12 +148,18 @@ describe("UCPath Oath Signature source-backed page operations", () => {
         status: "rejected",
         reason: {
           name: "OathRefusalError",
-          code: "OATH_IDENTITY_MISMATCH",
-          message: "The displayed employee does not match the Oath Signature signer.",
+          code: field === "date" ? "OATH_DATE_CONFLICT" : "OATH_IDENTITY_MISMATCH",
+          message: field === "date" ? "The Oath Signature dates conflict. Review the existing and requested dates before saving."
+            : "The displayed employee does not match the Oath Signature signer.",
         },
       });
-      expect(await frame.locator('[id="JPM_PROFILE_EMPLID$1$"]').textContent()).toBe(foreignEmplId);
-      expect(await frame.locator('input[name="emplId"]').inputValue()).toBe(foreignEmplId);
+      const expectedEmplId = field === "date" ? OATH_TARGET.emplId : foreignEmplId;
+      expect(await frame.locator('[id="JPM_PROFILE_EMPLID$1$"]').textContent()).toBe(expectedEmplId);
+      expect(await frame.locator('input[name="emplId"]').inputValue()).toBe(expectedEmplId);
+      if (field === "date") {
+        expect(await frame.locator("#PERSON_NAME_NAME_DISPLAY").textContent()).toBe(prepared.displayedName);
+        expect(await frame.locator('span[id="EFFDT$0"]').textContent()).toBe("11/02/2026");
+      }
       await expect(f.driver.saveOathSignature(OATH_TARGET, capability())).rejects.toMatchObject({ code: "OATH_DATE_CONFLICT" });
       expect(f.state.saves).toBe(0);
     } finally { await f.browser.close(); }
