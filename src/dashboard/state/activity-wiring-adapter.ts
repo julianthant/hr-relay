@@ -194,6 +194,6 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
   const exportCsv = useActivityExport(activityRange, state.blocked);
   const displayed = history?.selection ?? activityRange.selection ?? activityRange.held;
   const projected = useMemo(() => displayed === undefined ? undefined : projectActivityPopulation(displayed), [displayed]);
-  return { data: activityData(activityRange, projected), browse: browseData(view, state, history), pending: state.pending,
+  return { data: activityData(activityRange, projected), browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending,
     reading: enabled && client !== undefined && activityRange.base.state === "loading", exportReady: !state.blocked, notice: activityNotice(activityRange, view, state, history), exportCsv, owner: activityRange.resource };
 }

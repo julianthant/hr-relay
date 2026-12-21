@@ -6,6 +6,7 @@ import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { ViewNavigationContext, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
+import { httpError } from "../../../../src/dashboard/client/errors.js";
 import type { ActivityClient } from "../../../../src/dashboard/state/activity-wiring-adapter.js";
 import { dropKeptResults } from "../../../../src/dashboard/state/async-resource.js";
 import { ActivityReport } from "../../../../src/dashboard/surfaces/activity/activity.js";
@@ -348,6 +349,59 @@ async function activateLoadedRetry(host: HTMLElement, retry: HTMLButtonElement) 
   assert.equal(retry.isConnected, false);
   assert.ok(host.querySelector(loadingSelector));
 }
+
+it.each(["Runs", "Logs"] as const)("recovers an interrupted first %s read after both reconnect population reads fail", async surface => {
+  const selected = selection([{ status: "done" }, { status: "failed" }]);
+  const refreshed = { ...selected, snapshot: { ...selected.snapshot, token: "ap1.recovered.signature" } };
+  const { client, focusTarget } = loadedDrilldown(selected, surface);
+  const browse = surface === "Runs" ? { metric: "failed", page: 0 } as const : { ...runs, run: selected.population[0].runId };
+  const original = Promise.withResolvers<BrowseReply>();
+  const reconnect = Promise.withResolvers<Population>();
+  const replacement = Promise.withResolvers<BrowseReply>();
+  const population = vi.mocked(client.activityPopulation);
+  const read = vi.mocked(client.readActivityPopulation);
+  const refused = httpError(503, { state: "error", code: "DASHBOARD_READ_FAILED", message: "Population unavailable", retryable: true });
+  population.mockResolvedValueOnce(selected).mockRejectedValueOnce(refused).mockReturnValueOnce(reconnect.promise).mockResolvedValueOnce(refreshed);
+  read.mockReturnValueOnce(original.promise).mockReturnValueOnce(replacement.promise);
+  const { host, render, dispose } = mountReport(client, selected, surface === "Runs" ? null : browse);
+  const alerts = () => [...host.querySelectorAll('[role="alert"]')].map(node => node.textContent);
+  try {
+    await render();
+    if (surface === "Runs") {
+      const openFailed = host.querySelector<HTMLButtonElement>('button[aria-label="Open failed runs"]');
+      assert.ok(openFailed);
+      await act(async () => openFailed.click());
+    }
+    assert.deepEqual(read.mock.calls[0]?.slice(0, 2), [selected, browse]);
+    assert.ok(host.querySelector(loadingSelector));
+    await act(async () => dropKeptResults(client));
+    assert.equal(population.mock.calls.length, 2);
+    assert.deepEqual(alerts(), [`Couldn't load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`]);
+    const retry = loadedRetry(host);
+    retry.focus();
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.equal(population.mock.calls.length, 3);
+    assert.equal(document.activeElement === retry, true);
+    await act(async () => reconnect.reject(refused));
+    await act(async () => original.resolve({ selection: selected, browse: browseResult(selected, browse) }));
+    assert.equal(read.mock.calls.length, 1);
+    assert.deepEqual(alerts(), [`Couldn't load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`]);
+    assert.equal(loadedRetry(host) === retry && document.activeElement === retry, true);
+    assert.equal(host.querySelector(`table, ${logsSelector}`), null);
+    assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
+    await activateLoadedRetry(host, retry);
+    assert.equal(population.mock.calls.length, 4);
+    assert.deepEqual(read.mock.calls[1]?.slice(0, 2), [refreshed, browse]);
+    assert.deepEqual(alerts(), []);
+    await act(async () => replacement.resolve({ selection: refreshed, browse: browseResult(refreshed, browse) }));
+    assert.deepEqual(alerts(), []);
+    assert.equal(retry.isConnected, false);
+    const result = host.querySelector(focusTarget);
+    assert.ok(result);
+    assert.equal(document.activeElement === result, true);
+    assert.match(host.querySelector(surface === "Runs" ? "table" : logsSelector)?.textContent ?? "", surface === "Runs" ? /Person 2/ : /Person 1/);
+  } finally { await dispose(); }
+});
 
 it.each([
   ["Runs", "population", "explicit"], ["Logs", "population", "repeat refusal"],

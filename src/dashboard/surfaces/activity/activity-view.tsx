@@ -13,7 +13,7 @@ import { useActivityPopulationFocus, useCsvExport, type ActivitySummary, type Ac
 const noRuns = (analytics: AnalyticsData) => analytics.running === 0 && analytics.workflows.every(row => finished(row) === 0);
 
 type ActivityPeriod = Readonly<{ range: ActivityDateRange; today: string; onRange: (range: ActivityDateRange) => void }>;
-type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData; owner?: object }>;
+type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData | null; owner?: object }>;
 
 type ReportBodyProps = Readonly<{
   data: ActivityViewState; range: ActivityDateRange; workflow: string; held: boolean; pending: boolean; blocked: boolean;
@@ -76,10 +76,10 @@ function browseTarget(loaded: ActivitySummary | undefined, browsing: ActivityBro
 }
 
 function reportNotices({ loaded, target, browse, notice, blocked, busy }: {
-  loaded?: ActivitySummary; target: boolean; browse?: ActivityDrilldownData; notice?: string; blocked: boolean; busy: boolean;
+  loaded?: ActivitySummary; target: boolean; browse?: ActivityDrilldownData | null; notice?: string; blocked: boolean; busy: boolean;
 }) {
   if (!loaded || (target && browse?.state === "unavailable")) return {};
-  if (target && blocked && !busy && activityDrilldownReadState(browse).ready) return { reason: notice };
+  if (target && blocked && !busy && (browse === null || activityDrilldownReadState(browse).ready)) return { reason: notice };
   return { notice };
 }
 

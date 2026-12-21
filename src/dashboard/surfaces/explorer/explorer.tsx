@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useViewState } from "../../app/navigation/view-route-model.js";
 import type { DashboardClient } from "../../client/index.js";
-import { Button, EmptyState, Notice } from "../../ds/ui.js";
+import { Button, EmptyState, FailureNotice } from "../../ds/ui.js";
 import { useExplorerWiring } from "../../state/explorer-wiring-adapter.js";
 import { formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
@@ -19,20 +19,21 @@ type ExplorerRead = ReturnType<typeof useExplorerWiring>;
 
 function ExplorerDefinition({ id, read, onWorkflow }: { id: string; read: ExplorerRead; onWorkflow: (id: string) => void }) {
   const { state, retry, resource, reading } = read;
-  const settled = state.state === "ready" || state.state === "unavailable";
+  const settled = !reading && (state.state === "ready" || state.state === "unavailable");
   const focus = useReportRetryFocus(id, settled, retry, { owner: resource, reading });
   const spec = state.state === "ready" ? state.spec : state.state === "refused" ? state.previous : undefined;
   const refused = state.state === "refused";
-  return <>{refused && spec !== undefined && !reading && <Notice tone="danger" title="Workflow definition unavailable" description={formatErrorCatalogFailure(state.failure).text} />}
-    <section ref={focus.region} tabIndex={-1} aria-label="Workflow definition" aria-busy={reading && spec !== undefined || undefined} className={`flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] ${dsFocus}`} onBlur={focus.cancel}>
-      {spec !== undefined ? <ExplorerSpecView key={id} spec={spec} onWorkflow={onWorkflow} blocked={reading || refused} />
-        : state.state === "unavailable" ? <EmptyState title="Workflow unavailable" description={state.reason} />
-        : refused && !focus.joining ? <EmptyState title={<span role="alert">Couldn’t read the workflow definition.</span>}
-          description={formatErrorCatalogFailure(state.failure).text}
-          action={<Button ref={focus.action} onClick={focus.run}>Retry</Button>} />
-        : <LoadingRegion label="Loading workflow definition">{null}</LoadingRegion>}
-    </section>
-  </>;
+  return <section ref={focus.region} tabIndex={-1} aria-label="Workflow definition" aria-busy={reading && spec !== undefined || undefined} className={`flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] ${dsFocus}`} onBlur={focus.cancel}>
+    {refused && spec !== undefined && !focus.joining && <FailureNotice
+      sentence={`Workflow definition unavailable. ${formatErrorCatalogFailure(state.failure).text}`}
+      action={{ label: "Retry", ref: focus.action, onClick: focus.run }} />}
+    {spec !== undefined ? <ExplorerSpecView key={id} spec={spec} onWorkflow={onWorkflow} blocked={reading || refused} />
+      : state.state === "unavailable" ? <EmptyState title="Workflow unavailable" description={state.reason} />
+      : refused && !focus.joining ? <EmptyState title={<span role="alert">Couldn’t read the workflow definition.</span>}
+        description={formatErrorCatalogFailure(state.failure).text}
+        action={<Button ref={focus.action} onClick={focus.run}>Retry</Button>} />
+      : <LoadingRegion label="Loading workflow definition">{null}</LoadingRegion>}
+  </section>;
 }
 
 export function WorkflowExplorer({ catalog, client, startingWorkflow }: { catalog: readonly WorkflowCatalogEntry[]; client?: DashboardClient; startingWorkflow?: string }) {

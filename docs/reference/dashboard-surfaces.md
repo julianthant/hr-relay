@@ -761,6 +761,10 @@ remains mounted. If breadcrumbs replace the toolbar while focus is on one of its
 workflow menu, focus moves to Analytics results. Tab can reach Search runs once the browse settles.
 A cold link to a Runs selection reveals the Analytics failure and Retry when its population read
 fails. The dependent browse waits for a population snapshot and the selection remains in the route.
+If a reset interrupts the first selected Runs or Logs read and the population refresh fails,
+Analytics keeps the selection and shows the population failure with one Retry in the Runs region.
+Retry reads the population again before resuming the selected read. Rows and Logs for that
+selection appear only after its authoritative read settles.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
@@ -797,9 +801,9 @@ In Explorer and Logs, Tab enters a pick table at the selected radio or the first
 
 The served review spec renders options, steps, field disclosures and source details. Loading and
 unavailable definitions have their own states. A same-authority reset keeps the mounted definition
-and its local choices while revalidating it. A failed refresh leaves an unavailable notice beside
-the retained definition. Cross-workflow links from that definition require a current read. An
-authority change clears the retained definition. The Explorer route is read-only.
+and its local choices while revalidating it. A failed refresh leaves an unavailable notice with
+Retry beside the retained definition. Cross-workflow links from that definition require a current
+read. An authority change clears the retained definition. The Explorer route is read-only.
 A refused initial read announces the definition failure. Keyboard Retry moves focus to the named
 Workflow definition section while reading. The section accepts scripted focus and stays outside
 the Tab order. On repeat refusal, Retry takes focus if the same definition is still active and the

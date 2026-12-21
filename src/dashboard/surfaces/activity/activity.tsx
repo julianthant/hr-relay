@@ -12,6 +12,7 @@ import type { ActivityViewState } from './activity-view-model.js';
 export interface ActivityReportWiring {
   readonly data: ActivityViewState; readonly browse?: ActivityDrilldownData; readonly pending: boolean; readonly reading?: boolean; readonly exportReady: boolean; readonly notice: string;
   readonly owner?: object;
+  readonly authoritativeBrowse?: boolean;
   readonly exportCsv: (signal?: AbortSignal) => ReturnType<ActivityClient["exportActivityPopulationCsv"]>;
 }
 export type ActivityReportHook = (...inputs: Parameters<typeof useActivityWiring>) => ActivityReportWiring;
@@ -44,7 +45,8 @@ export function ActivityReport({ range, onRange, client, today = "", useReport =
   if (resolved.refusal && parseActivityRange("", today).refusal) return <section aria-label="Analytics report" className="settings-reference-page settings-data-section"><PageHeading title="Analytics" description="Report unavailable" /><p role="alert" className="text-body text-ui-danger">That date range is not valid.</p></section>;
   const period = { range: resolved, today, onRange: (next: ActivityDateRange) => { setNotice(undefined); setSelection(null); onRange(activityRangeValue(next)); } };
   return <ActivityView data={resolved.refusal ? badRange : wire.data} onRetry={resolved.refusal ? undefined : () => setAttempt(count => count + 1)} period={period}
-    browsing={{ selection, onSelection, browse: wire.browse, owner: scope }} pending={wire.pending} reading={wire.reading} blocked={!wire.exportReady}
+    browsing={{ selection, onSelection, browse: wire.browse ?? (wire.authoritativeBrowse ? null : undefined), owner: scope }}
+    pending={wire.pending} reading={wire.reading} blocked={!wire.exportReady}
     onExport={wire.exportReady ? onExport : undefined}
     notice={wire.notice} exportNotice={notice?.scope === scope ? notice.text : undefined}
   />;

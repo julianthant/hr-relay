@@ -49,10 +49,10 @@ function useRunsRecoveryFocus({ scope, owner, ready, showLogs, onRetry }: {
 }
 
 export type ActivityRefresh = Readonly<{ owner?: object; reading?: boolean; reason?: string }>;
-type RunsRetry = { scope: string; owner?: object; result: ActivityDrilldownData; waiting: boolean };
+type RunsRetry = { scope: string; owner?: object; result: ActivityDrilldownData | null; waiting: boolean };
 type RefreshRefusal = { scope: string; owner?: object; reason: string };
 
-export function activityDrilldownReadState(result: ActivityDrilldownData | undefined) {
+export function activityDrilldownReadState(result: ActivityDrilldownData | null | undefined) {
   if (!result || result.state === 'unavailable') return { ready: false, showLogs: false };
   const run = result.run;
   const showLogs = run?.steps !== undefined && run.timeline !== undefined;
@@ -77,18 +77,20 @@ function useRunsRetryLoading({ scope, owner, result, waiting }: RunsRetry) {
 }
 
 export function useActivityRunsRetry({ report, selection, browse, pending, refresh, onRetry }: {
-  report?: ActivitySummary; selection: ActivityBrowse; browse?: ActivityDrilldownData; pending: boolean; refresh?: ActivityRefresh; onRetry?: () => void;
+  report?: ActivitySummary; selection: ActivityBrowse; browse?: ActivityDrilldownData | null; pending: boolean; refresh?: ActivityRefresh; onRetry?: () => void;
 }) {
   const { range, runs } = report ?? {};
-  const result = useMemo(() => browse ?? (runs ? activityDrilldown(runs, selection) : { state: 'unavailable' as const, reason: 'Run details are unavailable for this report.' }), [browse, runs, selection]);
+  const result = useMemo(() => browse === undefined
+    ? (runs ? activityDrilldown(runs, selection) : { state: 'unavailable' as const, reason: 'Run details are unavailable for this report.' })
+    : browse, [browse, runs, selection]);
   const scope = JSON.stringify([range, selection]);
   const { owner, reading } = refresh ?? {};
   const waiting = pending || reading === true;
   const refusal = useRefreshRefusal(scope, refresh, waiting);
   const { retrying, start } = useRunsRetryLoading({ scope, owner, result, waiting });
-  const loading = retrying || pending && browse === undefined;
   const { ready, showLogs } = activityDrilldownReadState(result);
-  const refreshReason = ready ? refusal : undefined;
+  const refreshReason = ready || result === null ? refusal : undefined;
+  const loading = retrying || (result === null ? !refreshReason : pending && browse === undefined);
   const { heading, logs, attachRetry, retry, cancel, settleFocus: settleRecoveryFocus } = useRunsRecoveryFocus({
     scope, owner, ready: ready && !loading && !refreshReason, showLogs, onRetry: () => {
       start();
@@ -97,7 +99,7 @@ export function useActivityRunsRetry({ report, selection, browse, pending, refre
   });
   const visibleLogs = showLogs && !loading;
   const filterKey = JSON.stringify([selection.sort, selection.query]);
-  const focusContext = `${selection.metric}:${selection.workflow ?? ''}:${selection.run ?? ''}`;
+  const focusContext = JSON.stringify([selection.metric, selection.workflow, selection.run]);
   const previousFocus = useRef<{ filterKey: string; focusContext: string; page: number }>(undefined);
   const settleFocus = () => {
     settleRecoveryFocus();
