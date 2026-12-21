@@ -11,7 +11,7 @@ import type { CommandExecutor, CommandOutcome, RetainedCommandAttempt } from "..
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useDashboardCommandBinding } from "../../state/client-context-model.js";
 import { verifyIntakeCommand } from "./intake-command-effects.js";
-import { observeIntakeReceipt, observeIntakeSettlement, type IntakeReceipt } from "./intake-command-receipt.js";
+import { observeIntakeReceipt, observeIntakeSettlement, type IntakeReceipt } from "./intake-receipt.js";
 import { intakeCommandProblem, type CommandProblem } from "./intake-model.js";
 
 export { verifyIntakeCommand };

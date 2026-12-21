@@ -349,8 +349,11 @@ layout. A mapping must name a column in that layout. A correction or exclusion m
 within the layout's row count, and a correction must show the requested value for a declared,
 bound field. A save was evaluated at `appliedVersion - 1`. A recorded no-op was evaluated at
 `noOpVersion`. When that evaluation revision equals the submitted revision, the submitted view
-must support the recorded change or no-op. If an eligible preparation receipt proves an effect
-at an earlier revision, Check can adopt the latest session with later edits intact. If the served
+must support admission and the recorded change or no-op. Check uses the retained layout, target,
+binding, and row facts for that revision as applicable to the command. If the audit identifies a
+different evaluation revision, Check uses the exact receipt and the applicable served readback.
+If an eligible preparation receipt proves an effect at an earlier revision, Check can adopt the
+latest session with later edits intact. If the served
 revision is unchanged, a no-op requires both the typed readback and unchanged durable records,
 including timestamps such as `correctedAt`. A matching successful receipt with no audited version
 changes can settle only in that unchanged-revision case. Once the served revision advances past
