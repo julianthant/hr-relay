@@ -185,8 +185,7 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
   }, [view]);
   const retained = scope?.client === client ? retainedIntake(view) : undefined;
   const busy = pending !== null || retained !== undefined || (view.openedAttempt !== undefined && observed !== view);
-  const issue = useCallback((session: IntakeSessionWire, command: IntakeCommand, pendingKey: string) =>
-    issueIntake(ctx, session, command, pendingKey), [ctx]);
+  const issue = useCallback((session: IntakeSessionWire, command: IntakeCommand, pendingKey: string) => issueIntake(ctx, session, command, pendingKey), [ctx]);
   const recovery = retained === undefined ? null : { waiting: retained.state === "pending", retry: () => retryIntake(ctx, retained.request.commandId) };
   const clearConfirmation = useCallback(() => setPublication(undefined), []);
   useEffect(() => { if (problem !== null) clearConfirmation(); }, [problem, clearConfirmation]);
@@ -195,5 +194,6 @@ export function useIntakeCommands(client: DashboardClient, sessionId: string, ad
     const next = takeIntakeConfirmation(view);
     if (next !== null) setPublication({ view, confirmation: next });
   }, [view]);
-  return { issue, pending, problem, setProblem, confirmation: problem === null && publication?.view === view ? publication.confirmation : null, publishConfirmation, clearConfirmation, recovery, busy, commandView: view };
+  const confirmation = problem === null && publication?.view === view ? publication.confirmation : null;
+  return { issue, pending, problem, setProblem, confirmation, publishConfirmation, clearConfirmation, recovery, busy, commandView: view };
 }
