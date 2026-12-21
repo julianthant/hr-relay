@@ -286,7 +286,6 @@ const pragmaInteger = (db: DatabaseSync, name: "application_id" | "user_version"
   z.object({ [name]: z.number().int() }).parse(db.prepare(`PRAGMA ${name}`).get())[name];
 const journalMode = (db: DatabaseSync, set = false) => z.strictObject({ journal_mode: z.string() })
   .parse(db.prepare(set ? "PRAGMA journal_mode=WAL" : "PRAGMA journal_mode").get()).journal_mode;
-
 const commonColumns = `
   cursor INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, workflow TEXT, run_id TEXT, worker_id TEXT,
   occurred_at TEXT NOT NULL, recorded_at TEXT NOT NULL, retention_date TEXT NOT NULL,
@@ -361,6 +360,8 @@ export const timeline = {
     CREATE TABLE expired_run_evidence (id TEXT PRIMARY KEY, run_id TEXT) STRICT;
     CREATE INDEX expired_run_evidence_run_idx ON expired_run_evidence(run_id);
   `],
+  expiredRuns: (db: DatabaseSync) => db.prepare(`SELECT run_id FROM timeline_events WHERE cursor > ?2
+    AND retention_class = 'ordinary' AND retention_date < ?1 AND kind <> 'gate.resolved' AND run_id IS NOT NULL ORDER BY cursor`),
   bind: (record: TimelineEventRecord) => timelineEventColumns(record),
 };
 export const dashboard = {
@@ -373,6 +374,8 @@ export const dashboard = {
     ${logPosition}
     INSERT INTO log_position SELECT 1,coalesce(max(cursor),0),'' FROM debug_events;
   `],
+  expiredRuns: (db: DatabaseSync) => db.prepare(`SELECT DISTINCT run_id FROM debug_events
+    WHERE pinned = 0 AND retention_date < ? AND run_id IS NOT NULL`),
   bind: (record: TimelineEventRecord) => {
     if (record.payload.kind !== "debug") throw new Error("log-dashboard-kind-mismatch");
     return { cursor: record.cursor, id: record.eventId, workflow: record.workflow ?? null,
@@ -381,7 +384,6 @@ export const dashboard = {
       pinned: record.payload.event.pinned ? 1 : 0, payload_json: canonicalJsonStringify(record) };
   },
 };
-
 export function validateFile(path: string, required: boolean): boolean {
   const stat = fileStatus(path, true);
   if (stat === undefined && !required) return false;
@@ -390,7 +392,6 @@ export function validateFile(path: string, required: boolean): boolean {
   }
   return true;
 }
-
 function assertLogOwner(db: DatabaseSync, binding: z.infer<typeof bindingSchema>): void {
   const [owner, ...duplicates] = db.prepare("SELECT installation_id, profile_id FROM log_owner").all();
   const actual = bindingSchema.parse(owner);
@@ -596,7 +597,7 @@ export function openSidecar(root: string, spec: LogSpec, binding: z.infer<typeof
       insert ??= db.prepare(`INSERT INTO ${table}(${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`);
       insert.run(...Object.values(values));
     };
-    return { db, table, append, removeRun, read: spec.read,
+    return { db, table, append, removeRun, read: spec.read, expiredRuns: spec.expiredRuns,
       byId: db.prepare(`SELECT * FROM ${table} WHERE id=?`),
       clear: db.prepare(`DELETE FROM ${table}`),
       position: db.prepare("SELECT cursor,history FROM log_position WHERE id=1"),
@@ -612,7 +613,6 @@ const DataVersionSchema = z.object({ data_version: z.number().int() });
 const DebugBytesRowSchema = z.object({ bytes: z.number().int(), data_version: z.number().int() }).optional();
 const DebugBytesSchema = z.strictObject({ bytes: z.number().int().nonnegative() });
 const DEBUG_BYTE_BUDGET = 250 * 1024 * 1024;
-
 export type Sidecar = ReturnType<typeof openSidecar>;
 
 function unpinnedDebugBytes(db: DatabaseSync): number {

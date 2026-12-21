@@ -188,7 +188,18 @@ it("keeps a caller's actual SQLite writer lock held across live binding observat
   const f = await createBoundProfileFixture(), db = new DatabaseSync(f.path);
   try {
     db.exec("BEGIN IMMEDIATE");
-    assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+    const observer = vi.spyOn(childProcesses, "spawnSync");
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    syncBuiltinESMExports();
+    try {
+      assertLiveProfileDatabaseBinding(f.path, f.admission.profileBinding);
+      assert.equal(observer.mock.calls.length, 1);
+      const args: unknown = observer.mock.calls[0]?.[1];
+      assert.ok(Array.isArray(args));
+      assert.equal(args[0], "--input-type=commonjs");
+      assert.equal(args.at(-1), "live");
+      assert.equal(prepare.mock.calls.length, 0);
+    } finally { prepare.mockRestore(); observer.mockRestore(); syncBuiltinESMExports(); }
     const peer = spawnSync(process.execPath, ["--input-type=commonjs", "-e", `
       const { DatabaseSync } = require("node:sqlite");
       const db = new DatabaseSync(process.argv[1], { timeout: 250 });

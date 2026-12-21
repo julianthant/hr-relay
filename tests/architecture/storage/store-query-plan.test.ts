@@ -73,6 +73,14 @@ describe("the plan audit", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=?"])).scans.map(scan => scan.plan)).toEqual(["SCAN runs"]);
   });
 
+  it("audits qualified table scans and indexed lookups", () => {
+    const scans = ["SELECT * FROM main.runs WHERE batch_id=?", "SELECT r.* FROM main.runs AS r WHERE r.batch_id=?"];
+    const lookup = "SELECT id FROM main.runs WHERE id=?";
+    const audit = auditPlans(database, probe([...scans, lookup]));
+    expect(audit.planned.map(statement => statement.sql)).toEqual([...scans, lookup].sort((a, b) => a.localeCompare(b)));
+    expect(audit.scans.map(scan => scan.sql)).toEqual(scans.sort((a, b) => a.localeCompare(b)));
+  });
+
   it("fails when a sort runs before the limit", () => {
     expect(auditPlans(database, probe(["SELECT * FROM runs WHERE batch_id=? ORDER BY created_at LIMIT 1"])).scans).toHaveLength(1);
   });
@@ -150,6 +158,8 @@ const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT r\.\* FROM canonical_run_page p CROSS JOIN runs r ON r\.id=p\.run_id WHERE p\.position>\? AND p\.position<=\? ORDER BY p\.position$/u,
     /^SEARCH p USING INTEGER PRIMARY KEY \(rowid>\? AND rowid<\?\)\nSEARCH r USING INDEX sqlite_autoindex_runs_1 \(id=\?\)$/u],
   [/^SELECT \* FROM gate_results WHERE run_id = \? ORDER BY created_at, id$/u, /SEARCH gate_results USING INDEX gates_run_idx \(run_id=\?\)/u],
+  [/^SELECT id FROM main\.runs WHERE id=\? AND state='terminal' AND json_extract\(lifecycle_json,'\$\.lifecycle\.state'\) IS 'terminal'$/u,
+    /SEARCH runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
   [/^SELECT \* FROM runs WHERE owner_worker_id = \? ORDER BY created_at, id$/u, /SEARCH runs USING INDEX runs_owned_idx \(owner_worker_id=\?\)/u],
   [/^SELECT \* FROM notifications WHERE actor_id = \? ORDER BY created_at, id$/u, /SEARCH notifications USING INDEX notifications_actor_idx \(actor_id=\?\)/u],
   [/^SELECT \* FROM run_batches WHERE workflow = \? ORDER BY started_at, id$/u, /SEARCH run_batches USING INDEX run_batches_workflow_idx \(workflow=\?\)/u],

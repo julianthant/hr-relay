@@ -12,7 +12,7 @@ import { fileStatus } from "../file-identity.js";
 export const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 export const LogStateSchema = z.strictObject({ cursor: z.number().int().nonnegative(), history: z.string() });
 const HistoryThroughSchema = z.strictObject({ history_through: z.number().int().nonnegative() });
-const RunMembershipSchema = z.strictObject({ id: z.string() });
+const RunMembershipSchema = z.strictObject({ run_id: z.string() });
 export const rowKeySchema = z.strictObject({ cursor: z.number().int().positive(), id: z.uuid(), payload_json: z.string() });
 
 export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T): T {
@@ -106,11 +106,18 @@ export function purgeLogRuns(sidecar: Sidecar, runIds: readonly string[]): void 
   }
 }
 
-const refreshTerminalMembership = (state: DatabaseSync, db: DatabaseSync) => {
+const refreshTerminalMembership = (state: DatabaseSync, sidecar: Sidecar, before: string, through?: number) => {
+  const { db } = sidecar;
   db.exec("DELETE FROM temp.live_runs");
   const insert = db.prepare("INSERT INTO temp.live_runs(id) VALUES(?)");
-  for (const raw of state.prepare(`SELECT id FROM main.runs
-    WHERE state='terminal' AND json_extract(lifecycle_json,'$.lifecycle.state') IS 'terminal'`).iterate()) insert.run(RunMembershipSchema.parse(raw).id);
+  const terminal = state.prepare(`SELECT id FROM main.runs
+    WHERE id=? AND state='terminal' AND json_extract(lifecycle_json,'$.lifecycle.state') IS 'terminal'`);
+  const candidates = sidecar.expiredRuns(db);
+  const ids = new Set<string>();
+  for (const raw of through === undefined ? candidates.iterate(before) : candidates.iterate(before, through)) {
+    ids.add(RunMembershipSchema.parse(raw).run_id);
+  }
+  for (const id of ids) if (terminal.get(id) !== undefined) insert.run(id);
 };
 function prepareTimelinePrune(timelineLog: Sidecar) {
   const remove = timelineLog.db.prepare(`WITH span_peers AS MATERIALIZED (
@@ -137,8 +144,9 @@ function prepareTimelinePrune(timelineLog: Sidecar) {
       AND kind <> 'gate.resolved'
       AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.live_runs))
       AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)`);
-  return (before: string) => {
+  return (state: DatabaseSync, before: string) => {
     const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
+    refreshTerminalMembership(state, timelineLog, before, through);
     timelineLog.db.exec(`CREATE TEMP TRIGGER remember_expired_run_evidence AFTER DELETE ON main.timeline_events
       WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
       BEGIN INSERT INTO expired_run_evidence VALUES(OLD.id,OLD.run_id); END`);
@@ -158,7 +166,10 @@ function prepareDebugPrune(dashboardLog: Sidecar) {
     DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
       AND COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
       AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.live_runs))`);
-  return (before: string) => { remove.run(before); };
+  return (state: DatabaseSync, before: string) => {
+    refreshTerminalMembership(state, dashboardLog, before);
+    remove.run(before);
+  };
 }
 
 function prepareLogPrune(sidecar: Sidecar, mutations: readonly LogMutation[]) {
@@ -211,7 +222,6 @@ export function applyPrunableLogBatch(
     return;
   }
   withPruneAuthority(authority, state => writeBatch(sidecar.db, () => {
-    refreshTerminalMembership(state, sidecar.db);
-    write(prune);
+    write(before => prune(state, before));
   }));
 }

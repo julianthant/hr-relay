@@ -145,14 +145,14 @@ export interface PlanAudit {
 }
 
 const PlanRowSchema = z.object({ detail: z.string() });
-const NAMES_LISTED_TABLE = new RegExp(`\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(?:${PLAN_TABLES.join("|")})\\b`, "iu");
+const NAMES_LISTED_TABLE = new RegExp(`\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(?:\\w+\\.)?(?:${PLAN_TABLES.join("|")})\\b`, "iu");
 
 export function scannedTable(plan: string, sql: string): string | undefined {
   const scanned = /^SCAN (\w+)/u.exec(plan)?.[1];
   if (scanned === undefined || plan.includes("VIRTUAL TABLE")) return undefined;
-  const aliased = new RegExp(`\\b(?:FROM|JOIN)\\s+(\\w+)\\s+(?:AS\\s+)?${scanned}\\b`, "iu").exec(sql)?.[1];
+  const aliased = new RegExp(`\\b(?:FROM|JOIN)\\s+(?:\\w+\\.)?(\\w+)\\s+(?:AS\\s+)?${scanned}\\b`, "iu").exec(sql)?.[1];
   if (aliased !== undefined) return aliased;
-  return new RegExp(`(?:\\b(?:FROM|JOIN|UPDATE)\\s+|,\\s*)${scanned}\\b`, "iu").test(sql) ? scanned : undefined;
+  return new RegExp(`(?:\\b(?:FROM|JOIN|UPDATE)\\s+|,\\s*)(?:\\w+\\.)?${scanned}\\b`, "iu").test(sql) ? scanned : undefined;
 }
 
 export function limitBoundsScan(sql: string, plan: readonly string[]): boolean {
