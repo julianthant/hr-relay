@@ -162,7 +162,7 @@ export async function createIntakeAuthority(profileFixture: () => Promise<BoundP
     },
     async post(request: unknown) { return app.request("http://127.0.0.1/api/v1/commands", { method: "POST", headers: { host: "127.0.0.1", origin: "http://127.0.0.1", "content-type": "application/json" }, body: JSON.stringify(request) }); },
     async upload(csv = INTAKE_CSV) {
-      const result = await runtime.intake.upload({ workflow: state.descriptor.id, fileName: "synthetic.csv", mediaType: "text/csv", bytes: new TextEncoder().encode(csv) });
+      const result = await runtime.intake.upload({ workflow: state.descriptor.id, fileName: "synthetic.csv", mediaType: "text/csv", bytes: Uint8Array.from(new TextEncoder().encode(csv)) });
       if (result.state === "refused") throw new Error(result.message);
       return result;
     },

@@ -72,10 +72,11 @@ with it. The key's private half
 never leaves the run, and the release trust key is untouched.
 
 The fast plan runs lint, typecheck, [source guards](../reference/guards-and-tests.md#ci-scheduling),
-Fast Duo tests, the backend build and privacy in one `checks` job. Only after it passes can
-the test shards, smoke lanes, red-on-base, Windows and macOS package proofs start.
-A coder push selects two unit shards, one architecture shard and at most one affected integration
-shard. The integration shard keeps all mandatory tests even above the five-minute packing target.
+Fast Duo tests, the backend build and privacy in one `checks` job. The Ubuntu test shards start
+after planning and run alongside it. Only after it passes can the smoke lanes, red-on-base,
+Windows and macOS package proofs start.
+A coder push selects five unit shards, three architecture shards and up to two affected integration
+shards. The integration shards keep all mandatory tests even above the five-minute packing target.
 Other affected tests run only if they fit within that target. The job deadline stays at 20 minutes.
 I get a landing run when the pushed commit is a merge whose second parent is on
 `development`, even if that branch has since advanced. The merge CI makes in its checkout
@@ -150,8 +151,10 @@ GitHub admits at most 100 pending calls and cancels extra arrivals on overflow.
 `scripts/test/ci-plan.ts` owns selection, proof, publication and timing-history policy. Timing
 discovery enumerates registered IDs for `staging.yml` and `production.yml`,
 orders successful histories newest first and excludes the current run. Unregistered workflows
-are not queried. A valid absence of retained reports selects the committed seed; unexpected API
-failures and failed downloads fail CI. All shards use the same immutable `ci-balancing` input.
+are not queried. A valid absence of retained reports selects the committed seed. Development can
+skip discovery when its repository artifact search confirms an empty `ci-timings` archive. It
+uses the same committed seed fallback as Staging and Production when a discovery API request
+fails. Failed downloads fail CI. All shards use the same immutable `ci-balancing` input.
 Portable and release plans publish timings; fast plans reuse those timings without a publication job.
 After proofs pass, each final proof job merges the selected duration reports into inherited
 timings and publishes `ci-timings`. Failed or cancelled proofs and empty plans never publish.

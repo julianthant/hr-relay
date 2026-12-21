@@ -1,7 +1,8 @@
-import { useState, type FocusEvent } from 'react';
+import { useRef, useState, type FocusEvent } from 'react';
 import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import { useSheetAccess } from './sheets-v2-access-model.js';
+import type { Mapping } from './sheets-v2-dataset-model.js';
 
 const ROW = 'li[data-sheet]';
 const SEARCH = 'input[aria-label="Search spreadsheets"]';
@@ -36,7 +37,7 @@ function backButton(detail: HTMLElement | null) {
 }
 
 function retryButton(detail: HTMLElement | null) {
-  return detail?.querySelector<HTMLElement>('[role="alert"] button') ?? undefined;
+  return detail?.querySelector<HTMLElement>('[data-open-failure] [role="alert"] button') ?? undefined;
 }
 
 function place(state: SheetFocusState, target: HTMLElement) {
@@ -134,6 +135,12 @@ function createSheetFocus() {
       enterDetail(state, element);
     },
     hold: () => holdDetail(state),
+    columnSave: () => {
+      if (!state.detail?.isConnected || document.activeElement !== document.body) return;
+      const action = state.detail.querySelector<HTMLElement>('[data-column-save] button');
+      if (action) place(state, action);
+      else holdDetail(state);
+    },
     failure: (element: HTMLElement | null) => focusFailure(state, element),
   };
 }
@@ -147,4 +154,39 @@ export function useSheetView() {
     return !catalogLoading && !catalogRefreshing && !catalogError;
   });
   return { openId, setOpenId, wiring, focus, access };
+}
+
+type ClearedPicker = { key: string; trigger: HTMLButtonElement; popup: HTMLElement | null; heading: HTMLElement };
+
+export function mappingPickerFinalFocus(trigger: HTMLButtonElement | null, popup: HTMLElement | null, interaction: string) {
+  if (!trigger?.isConnected) return false;
+  const { activeElement, body, documentElement } = trigger.ownerDocument;
+  const keyboard = interaction ? interaction === 'keyboard' : documentElement.dataset.hubInput !== 'pointer';
+  if (!keyboard) return false;
+  return activeElement === body || activeElement === trigger || popup?.contains(activeElement) ? trigger : false;
+}
+
+function restoreClearedPicker(pending: { current: ClearedPicker | null }, picker: ClearedPicker, mapping: Mapping) {
+  if (pending.current !== picker || picker.trigger.isConnected) return;
+  pending.current = null;
+  if (Object.hasOwn(mapping, picker.key) || !picker.heading.isConnected) return;
+  const active = document.activeElement;
+  if (active === document.body || picker.popup?.contains(active)) picker.heading.focus({ preventScroll: true });
+}
+
+export function useClearedMappingFocus(mapping: Mapping) {
+  const pending = useRef<ClearedPicker | null>(null);
+  const mappingRef = useRef(mapping);
+  mappingRef.current = mapping;
+  const picker = pending.current;
+  if (picker !== null && !Object.hasOwn(mapping, picker.key)) {
+    queueMicrotask(() => restoreClearedPicker(pending, picker, mappingRef.current));
+  }
+  return (key: string, trigger: HTMLButtonElement | null, popup: HTMLElement | null) => {
+    const heading = trigger?.closest('aside')?.querySelector('h3');
+    const active = document.activeElement;
+    if (trigger && heading instanceof HTMLElement && (active === document.body || active === trigger || popup?.contains(active))) {
+      pending.current = { key, trigger, popup, heading };
+    }
+  };
 }

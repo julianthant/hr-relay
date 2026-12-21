@@ -4,10 +4,10 @@ import type { WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
 import { useDashboardClient, useDashboardCommandBinding } from './client-context-model.js';
 import { loadCatalog, readCatalog, refreshCatalog } from './spreadsheet-catalog.js';
-import { addLibrary, changeLibrary, copyMapping, saveType, settleLibrary } from './spreadsheet-changes.js';
+import { addLibrary, changeLibrary, saveType, settleLibrary } from './spreadsheet-changes.js';
 import { closeFile, discardFiles, listFiles, markFileRegistered, openFile, readFileVersion } from './spreadsheet-files.js';
 import { createSpreadsheetLibrary, draftKey, resetLibraryReads, showDraft, stepDraft, type OriginStatus, type SpreadsheetLibrary, type WorkbookLibraryQueries } from './spreadsheet-library.js';
-import { saveFile } from './spreadsheet-save.js';
+import { copyMapping, reconcileSave, saveFile } from './spreadsheet-save.js';
 
 export type { LibraryChangeResult } from './spreadsheet-changes.js';
 
@@ -64,6 +64,7 @@ function libraryFiles(library: SpreadsheetLibrary) {
       showDraft(library, key, stepDraft(library, key, { type: 'changed', document, dirty }));
     },
     save: (id: string, document: EditableWorkbook) => saveFile(library, id, document),
+    reconcileSave: (id: string, canEdit: () => boolean) => reconcileSave(library, id, canEdit),
   };
 }
 

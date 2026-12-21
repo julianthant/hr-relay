@@ -38,6 +38,18 @@ it('reads only strict compatibility wire from the dedicated GET route', async ()
   await assert.rejects(harness({ ...empty, extra: true }).client.workbookCompatibility(), schemaFailure);
 });
 
+it('requires strict, workbook-scoped save state from the read route', async () => {
+  const proof = { libraryId: 'library /one', version: 1, createdAt: NOW, hasQueuedOperation: false };
+  const read = harness(proof);
+  assert.deepEqual(await read.client.workbookSaveState(proof.libraryId), proof);
+  assert.equal(read.calls[0].url, 'http://workbooks.test/api/v1/workbooks/library%20%2Fone?saveState=1');
+  assert.equal(read.calls[0].init?.method ?? 'GET', 'GET');
+  for (const body of [{ ...proof, extra: true }, { ...proof, hasQueuedOperation: undefined },
+    { ...proof, hasQueuedOperation: 'false' }, { ...proof, version: 0 }, { ...proof, libraryId: 'foreign' }]) {
+    await assert.rejects(harness(body).client.workbookSaveState(proof.libraryId), schemaFailure);
+  }
+});
+
 it('binds catalogue changes and result lookups to the exact library and action', async () => {
   const record = saved();
   const entry = WorkbookLibraryEntrySchema.parse({ libraryId: record.libraryId, version: 1, name: record.workbook.name, updatedAt: NOW,

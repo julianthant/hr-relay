@@ -166,21 +166,28 @@ export function useEditableSettings(input: EditorInput) {
   const [isLive, accept, refresh] = ports;
   const document = editor.state === "loaded" ? editor.document : undefined;
   const editable = installed && verified && readProblem === undefined;
+  const [discardPending, setDiscardPending] = useState(false);
+  const discardPendingRef = useRef(false);
+  const setDiscardChecking = useCallback((checking: boolean) => {
+    discardPendingRef.current = checking;
+    setDiscardPending(checking);
+  }, []);
+  const discard = useMemo(() => ({ pending: discardPending, ref: discardPendingRef }), [discardPending]);
   const drafts = useSettingsDrafts(editable, document);
   const [{ draft, errors, dirtyCount }, saveAtOnce] = drafts;
   const [savingPaths, busy, save] = useOrdinarySave(binding, input, ports, drafts);
   const protectedEditor = useProtectedSettings({ ...input, readReady: installed && readReady && reportedProblem === undefined, editable: installed && verified && reportedProblem === undefined,
     document, refresh, readCurrent: signal => refresh(false, signal),
-    acceptReadback: readback => { if (isLive()) accept(readback); } });
+    acceptReadback: readback => { if (isLive()) accept(readback); } }, discard);
   const ready = installed && readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
-  const submit = (): void => { if (ready && !busy.current && document !== undefined) save(document); };
+  const submit = (): void => { if (!discardPendingRef.current && ready && !busy.current && document !== undefined) save(document); };
   const autosave = useEffectEvent(submit);
   useEffect(() => {
-    if (!ready || savingPaths.length > 0) return;
+    if (discardPending || !ready || savingPaths.length > 0) return;
     if (saveAtOnce.current) { autosave(); return; }
     const timer = window.setTimeout(() => autosave(), 700);
     return () => window.clearTimeout(timer);
-  }, [ready, draft, editor, saveAtOnce, savingPaths]);
+  }, [discardPending, ready, draft, editor, saveAtOnce, savingPaths]);
   const onFieldBlur = (event: SettingsBlurEvent): void => {
     const path = blurredSettingsPath(event);
     if (path === undefined) return;
@@ -188,6 +195,6 @@ export function useEditableSettings(input: EditorInput) {
       if (protectedEditor.save.state === "idle" && !protectedEditor.explicitSave) protectedEditor.submit();
     } else if (Object.keys(draft).some(key => path === key || path.startsWith(`${key}.`))) submit();
   };
-  return Object.freeze({ ...drafts[0], editor, savingPaths, refreshing, save: IDLE_SAVE, protectedEditor, readProblem, locked: !editable, submit, onFieldBlur,
+  return Object.freeze({ ...drafts[0], editor, savingPaths, refreshing, save: IDLE_SAVE, protectedEditor, readProblem, locked: !editable, submit, onFieldBlur, setDiscardChecking,
     reload: (): void => { void refresh().catch(() => undefined); }, readCurrent: () => refresh() });
 }

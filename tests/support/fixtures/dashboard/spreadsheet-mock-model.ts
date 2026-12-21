@@ -4,7 +4,7 @@ import { MOCK_ROSTER_ROWS, ROSTER_FIELDS, ROSTER_SHEETS } from "./spreadsheet-mo
 import { fieldForSpreadsheetHeader, spreadsheetHeaderKey } from '../../../../src/models/fields/workbook-fields.js';
 import { spreadsheetEditorField } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-fields-model.js';
 import { NOT_MAPPED, type RegisteredSpreadsheet, type SpreadsheetSheet } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-fields-model.js';
-import { setSpreadsheetHeaderRow } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
+import { setSpreadsheetHeaderRow } from '../../../../src/rules/spreadsheets/column-mapping.js';
 import { WorkbookTypeSchema, type WorkbookType } from '../../../../src/models/dashboard/workbooks.js';
 
 export interface SpreadsheetType { readonly id: string; readonly name: string; readonly fields: readonly string[]; readonly definition?: WorkbookType }

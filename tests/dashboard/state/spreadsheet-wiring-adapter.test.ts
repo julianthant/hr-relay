@@ -4,11 +4,12 @@ import assert from 'node:assert/strict';
 import { describe, it, vi } from 'vitest';
 import { createSpreadsheetWiringAdapter } from '../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { newEditableWorkbook } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
+import { setSpreadsheetColumnField } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
 import { DashboardClientError } from '../../../src/dashboard/client/errors.js';
 import { createDashboardClient } from '../../../src/dashboard/client/index.js';
 import { SETTINGS_READ_DEADLINE_MS } from '../../../src/dashboard/client/read-deadline.js';
 import { type SavedWorkbook, type WorkbookSummary } from '../../../src/models/dashboard/workbooks.js';
-import { book, saved, setup, summaryOf } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
+import { book, saved, savedFromPayload, setup, summaryOf } from '../../support/helpers/dashboard/spreadsheet-wiring-harness.js';
 
 describe('served workbook authority', () => {
   it('lists actual records, opens by identity, and creates local drafts without a POST', async () => {
@@ -61,13 +62,50 @@ it('discards ordinary edits, rereads the current version, and keeps UNKNOWN rese
   client.workbookSave.mockRejectedValue(new Error('lost')); await adapter.save('saved', book()); adapter.close('saved'); assert(adapter.draft('saved')?.intent);
   await adapter.open('saved'); await adapter.save('saved', book()); assert.equal(client.workbookSave.mock.calls.length, 1);
 });
+it('requires a fresh matching read to discard later mappings at the divergent immediate successor', async () => {
+  const { client, adapter } = setup();
+  await adapter.open('saved');
+  const original = book();
+  const first = { ...original, sheets: [setSpreadsheetColumnField(original.sheets[0], 0, null)] };
+  const later = { ...first, sheets: [setSpreadsheetColumnField(first.sheets[0], 1, null)] };
+  const successor = saved(4, original);
+  const post = Promise.withResolvers<SavedWorkbook>();
+  client.workbookSave.mockReturnValueOnce(post.promise);
+  adapter.change('saved', first, true);
+  const saving = adapter.save('saved', first);
+  adapter.change('saved', later, true);
+  client.workbookOpen.mockResolvedValueOnce(successor);
+  post.reject(new Error('Synthetic save reply lost'));
+  assert.equal((await saving).state, 'uncertain');
+  const held = adapter.draft('saved');
+  assert.ok(held?.phase === 'unconfirmed');
+  assert.equal(held.document, later);
+  client.workbookOpen.mockResolvedValueOnce(successor);
+  const offer = await adapter.reconcileSave('saved', () => true);
+  assert.ok(offer.state === 'discard-available');
+  assert.equal(adapter.draft('saved'), held);
+  assert.equal(await offer.discard(() => false), false);
+  assert.equal(client.workbookOpen.mock.calls.length, 3);
+  assert.equal(adapter.draft('saved'), held);
+  client.workbookOpen.mockResolvedValueOnce(successor);
+  assert.equal(await offer.discard(() => true), true);
+  assert.equal(client.workbookOpen.mock.calls.length, 4);
+  assert.equal(adapter.draft('saved')?.phase, 'saved');
+  assert.deepEqual(adapter.draft('saved')?.opened, successor);
+  assert.deepEqual(adapter.draft('saved')?.document, original);
+  assert.deepEqual(client.workbookSave.mock.calls, [['saved', 3, first]]);
+});
 it('attaches a late generated ID to newer edits without replacing their values', async () => {
   const { client, adapter } = setup(); const original = newEditableWorkbook(), id = adapter.create(original);
   let settle!: (record: SavedWorkbook) => void; client.workbookCreate.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
   const save = adapter.save(id, original); const newer = { ...original, name: 'Newer.xlsx' }; adapter.change(id, newer, true);
   client.workbookOpen.mockResolvedValueOnce(saved(1, { ...original, libraryId: 'generated' })); settle(saved(1, { ...original, libraryId: 'generated' }));
   assert.equal((await save).state, 'uncertain'); assert.equal(adapter.draft(id)?.document.name, 'Newer.xlsx'); assert.equal(adapter.draft(id)?.document.libraryId, 'generated'); assert(adapter.draft(id)?.dirty);
-  const next = adapter.draft(id)!.document; client.workbookOpen.mockResolvedValueOnce(saved(2, next as ReturnType<typeof book>)); await adapter.save(id, next); assert.equal(client.workbookSave.mock.calls[0][0], 'generated'); assert.equal(client.workbookSave.mock.calls[0][1], 1);
+  const next = adapter.draft(id)!.document;
+  client.workbookOpen.mockResolvedValueOnce(savedFromPayload(2, next));
+  await adapter.save(id, next);
+  assert.equal(client.workbookSave.mock.calls[0][0], 'generated');
+  assert.equal(client.workbookSave.mock.calls[0][1], 1);
 });
 it('keys late open failures to their selection and keeps successful drafts separate', async () => {
   const { client, adapter } = setup(); let reject!: (error: Error) => void;
@@ -114,6 +152,25 @@ it('clears a typed refusal as a known result while preserving the local draft an
   assert.equal(adapter.draft('saved')?.intent, undefined);
   assert.equal(adapter.draft('saved')?.document, draft);
   assert.equal(adapter.draft('saved')?.opened?.version, 3);
+});
+
+it('shows catalog recovery for a protected mapping refusal and retains the unsaved draft', async () => {
+  const { client, adapter } = setup();
+  const code = 'WORKBOOK_MAPPING_SAVE_REFUSED';
+  const transport = createDashboardClient({ baseUrl: 'http://relay.test', fetchImpl: async () =>
+    Response.json({ state: 'error', code, message: 'Synthetic private server detail', retryable: false }, { status: 400 }) });
+  client.workbookSave.mockImplementation((...args) => transport.workbookSave(...args));
+  await adapter.open('saved');
+  const draft = { ...book(), name: 'Unsaved.xlsx' };
+  adapter.change('saved', draft, true);
+  const result = await adapter.save('saved', draft);
+  assert(result.state === 'refused');
+  assert.deepEqual(result, { state: 'refused', reason: ERROR_CATALOG[code].text });
+  assert.match(result.reason, /Reload saved columns.*original columns.*import a verified source/u);
+  assert.equal(adapter.draft('saved')?.intent, undefined);
+  assert.equal(adapter.draft('saved')?.document, draft);
+  assert.equal(adapter.draft('saved')?.opened?.version, 3);
+  assert.equal(client.workbookOpen.mock.calls.length, 1);
 });
 
 it('discards every ordinary draft and prevents late list and open responses from restoring discarded state', async () => {
