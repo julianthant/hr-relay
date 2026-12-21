@@ -27,7 +27,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Sessions | `surfaces/sessions/session-panel.tsx`, `surfaces/sessions/sessions-view.tsx` | The served day through `createSessionPreviewPort`; the harness supplies `sessionsSampleHarness` |
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
-| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library and revision-bound mapping saves through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
+| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
@@ -663,11 +663,52 @@ Origin-wide browser preferences are never read or adopted.
 ## Spreadsheets
 
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
+available with write access. Field pickers return after readback confirms the saved setup.
+If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
+library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
+pending workbook in the same dashboard session restores its draft and read-only mapping preview.
+With write access, Reload saved columns checks whether Relay can confirm the earlier save or
+safely reopen the saved version. After a lost reply, the original revision keeps the draft held
+even when the operation queue is empty. A newer revision can release a draft with no later edits.
+When a read confirms the earlier write, later edits stay visible with an unsaved notice.
+When the same workbook has advanced beyond the revision used by the earlier save and the read
+does not confirm that save, Relay keeps the later edits visible and offers **Discard edits and open
+saved version**. Confirming reads the workbook again and opens it only if the offered revision and
+content still match. If the revision changed or the latest read is inconclusive, Relay retains the
+draft and offers Reload again. Canceling keeps the draft and its save held.
+If the read fails or the proof is incomplete, Relay keeps the draft held and leaves Reload available.
+Use for all worksheets stays unavailable while the write is held. Reload only reads the library.
+When a save becomes unconfirmed or access becomes read-only, a keyboard-focused field picker
+that disappears hands focus to Reload saved columns if enabled, or to the worksheet cells.
+The handoff preserves scroll and leaves focus alone after the operator moves to another control
+or selects cells with the pointer.
+
+Selection follows the worksheet preview that Reload accepts. Keeping a selection does not
+confirm the save, and clearing it does not prevent later edits to the accepted version.
+Pointer selection stays in place through failed reads, same-revision refreshes and confirmed
+mapping saves when the selected cells retain their positions in the filtered preview. A reload
+clears selection and Copy when it moves, removes or replaces a selected cell, or when Relay
+cannot establish continuity with the new revision. The worksheet viewport stays mounted.
+
+The preview preserves source header text. An unmapped column with a competing field match is
+marked in the grid and in each field picker that offers the column. Ordinary unmapped columns show
+their headers without a warning. A blank header row shows an invalid-header message above the grid.
+These diagnostics also appear in read-only previews, where the Columns panel shows available field
+labels and mappings as text.
 
 The sample dashboard and an unavailable environment allow library search, tag filtering, workbook reads
 and worksheet selection. Import, library changes, mapping edits and opening SharePoint links require
 an installed environment. Queued changes check access again before sending. On an installed environment,
-Import and mapping edits stay available while the library list loads, refreshes or fails to load.
+Import stays available while the library list loads, refreshes or fails to load. Field pickers on imports
+and opened workbooks use a current compatibility read to offer the fields served workflows require.
+When compatibility refreshes, fails or disagrees with the list, an opened workbook retains the last
+verified field labels and shows their worksheet mappings. Existing field triggers stay focusable with
+their choices disabled until compatibility is current. An initial load has no fields to show. Eligible
+Set up column mapping and Use for all worksheets actions stay available during compatibility refresh.
+If the library list read fails, the grid preview and worksheet picker stay available, and the Columns
+panel shows a reload notice and holds mapping changes until a new list read starts.
+
 Library changes, including pins, tags, renames, links, Sync, clones and removals, wait for a current list.
 If a catalog refresh fails, the last loaded entries, search and list actions stay visible beside Retry.
 A retained entry cannot authorize a change until a current list is served. A rename completion
@@ -678,6 +719,10 @@ A failed open announces the problem and offers Retry.
 Back and the breadcrumb restore the list's search, filters, ordering, scroll position and focused row.
 When the row is gone, focus goes to a nearby visible row or the search field. A late reply leaves
 focus where the operator moved it.
+
+Opening a field picker scrolls to its mapped column when it has one. Choosing a column scrolls to
+that column. Compatibility refresh settling preserves the grid scroll position, selected cells and
+current focus.
 
 A tag change shows at once and saves in order. If it is refused or stays unconfirmed, the served
 tags return and a toast says why. The page checks an unconfirmed library change by reading its
@@ -717,11 +762,26 @@ Editing a cell clears its old rich text and hyperlink metadata. Formulas import 
 and retain a presence flag. Master edits, keyed writes and Sync refuse formula-bearing workbooks
 or metadata the editable model cannot preserve, including table structures and non-cell styles.
 Saving replaces the spreadsheet content at its current revision.
-`spreadsheet-fields-model.ts` reuses canonical intake field IDs and namespaces roster-only IDs.
+`spreadsheet-fields-model.ts` reuses canonical intake field IDs and namespaces roster-only IDs. Header and field
+suggestions are shared by both import paths through `rules/spreadsheets/column-mapping.ts`.
 Canonical value checks use the intake field coercers and schemas without rewriting stored values.
 Roster-only fields remain tracker text; workflow-specific transaction rules belong to execution admission.
 
-Import previews a local file before adding it to the library. The served workbook actions include cloning, download and SharePoint Sync. Action receipts and exact readback drive settlement. Column-save failures keep the draft available for retry or explicit discard.
+Import previews a local file before adding it to the library. The served workbook actions include
+cloning, download and SharePoint Sync. Action receipts and exact readback drive settlement.
+A refused column save keeps the draft available for explicit discard. An unconfirmed column save
+keeps its pending intent and blocks conflicting changes to that workbook while the operator
+browses the library. A reply from a superseded authority leaves the save
+unconfirmed. When editing is available again, **Reload saved columns** reads the same workbook
+without resending the save or settling or canceling queued operations. Reload confirms the save
+only if the expected next version matches the pending content exactly. A newer version prevents
+the earlier save from applying at its original version, even if the new content cannot confirm it.
+At the original version, Relay releases the draft only after an explicit storage failure response
+from the same authority and a matching read snapshot that shows an empty operation queue. After a
+lost or unreadable reply, an empty queue at that version cannot rule out admission still in flight.
+When Relay reopens the saved workbook, later mapping edits use the accepted version.
+A full dashboard reload ends custody of the in-memory draft. Queued workbook operations can
+outlast the dashboard session.
 
 ## Intake workspace
 

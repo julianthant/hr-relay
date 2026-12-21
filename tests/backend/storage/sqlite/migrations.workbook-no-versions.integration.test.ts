@@ -3,7 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { AssistantAppliedEditRowSchema } from "../../../../src/backend/storage/sqlite/assistant-applied-edits.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
-import { initializeWorkbookPredecessor, originalAt, predecessorWorkbookEdits, seedSpreadsheet, upgrade, workbook } from "../../../support/fixtures/storage/workbook-no-versions.js";
+import { encodeSavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
+import { initializeWorkbookPredecessor, originalAt, predecessorWorkbookEdits, seedSettledOmission, seedSpreadsheet, upgrade, workbook } from "../../../support/fixtures/storage/workbook-no-versions.js";
 
 it("promotes each spreadsheet's selected content and removes the named snapshot and history tables", () => {
   using database = new DatabaseSync(":memory:");
@@ -53,6 +54,26 @@ it("retains pending workbook admission and refuses the upgrade while its receipt
   assert.throws(() => upgrade(database), /workbook-no-versions-unsettled-operation/u);
   assert.equal(database.prepare("SELECT receipt_json FROM workbook_operations").get()?.receipt_json, null);
   assert.equal(database.prepare("SELECT count(*) AS count FROM workbook_library_snapshots").get()?.count, 3);
+});
+
+it("upgrades schema 58 with a settled General Sync that appended an omitted owned column", () => {
+  using database = new DatabaseSync(":memory:");
+  initializeWorkbookPredecessor(database);
+  const id = "Settled omission";
+  const { record, journal, ownership, witness } = seedSettledOmission(database, id);
+
+  upgrade(database);
+
+  const repository = createWorkbookLibraryRepository({ database, read: work => work(), mutate: () => { throw new Error("read-only proof"); } });
+  const current = repository.read(id);
+  assert.ok(current);
+  assert.deepEqual(encodeSavedWorkbook(current), record);
+  assert.deepEqual(repository.journal(id), journal);
+  const replay = database.prepare("SELECT ownership_json, sync_context_json FROM workbook_library WHERE id=?").get(id);
+  assert.ok(typeof replay?.ownership_json === "string" && typeof replay.sync_context_json === "string");
+  assert.deepEqual(JSON.parse(replay.ownership_json), ownership);
+  assert.deepEqual(JSON.parse(replay.sync_context_json), { captured: true, witnesses: [witness] });
+  assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
 });
 
 it("marks version-era undo entries unproved and preserves entries with prior content", () => {

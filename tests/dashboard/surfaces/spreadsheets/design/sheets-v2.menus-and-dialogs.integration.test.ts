@@ -9,6 +9,7 @@ import type { DashboardClient } from '../../../../../src/dashboard/client/index.
 import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
+import { exerciseDroppedSave, exerciseSetupReply } from './sheets-v2.setup-reply-exercise.js';
 
 const wiring = vi.hoisted(() => ({ actual: false, adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], pending: [] as string[] }));
 const LINK = 'https://relay-audit-fixture-six-1.sharepoint.com/sites/hr/roster.xlsx';
@@ -302,7 +303,7 @@ it.each(STALE_CATALOG)('refuses a tag change visibly without showing or sending 
 
 it('restores the list scroll and the opened row focus when Back is chosen while the spreadsheet is still opening', async () => {
   wiring.adapter.draft = vi.fn(() => undefined);
-  wiring.adapter.close = vi.fn();
+  wiring.adapter.close = vi.fn(() => true);
   Object.defineProperty(host, 'scrollTop', { configurable: true, writable: true, value: 240 });
   await render();
   await click(host.querySelector('li[aria-label="Keys.xlsx"]'));
@@ -392,6 +393,23 @@ it('keeps focus on the library background when the catalog renders again', async
   }
 });
 
+const setupReplyView = () => {
+  wiring.actual = true;
+  return { host, render, click, button: (name: string) => byText('button', name) };
+};
+
+it.each([true, false])('reconciles a lost setup reply after a failed readback and repeated Back (committed: %s)', async committed => {
+  await exerciseSetupReply(setupReplyView(), { kind: 'lost', committed });
+});
+
+it('reopens setup at the same revision after a definitive non-admission response and an empty queue read', async () => {
+  await exerciseSetupReply(setupReplyView(), { kind: 'not-admitted' });
+});
+
+it('keeps a dropped mapping POST pending across library navigation and unchanged Reload', async () => {
+  await exerciseDroppedSave(setupReplyView());
+});
+
 it('keeps a small grid selection and background focus after a pending mapping save confirms', async () => {
   wiring.actual = true;
   const { client } = sheetsStoryServer({ seed: 'few' });
@@ -412,19 +430,20 @@ it('keeps a small grid selection and background focus after a pending mapping sa
   await click(byText('[role="menuitemradio"]', 'None'));
   await vi.waitFor(() => assert.equal(save.mock.calls.length, 1));
   const cell = host.querySelector('section[aria-label="Preview"] tbody td:nth-child(2)');
-  assert.ok(cell);
-  assert.equal(host.querySelector('[aria-label="Worksheet cells"]') === null, true);
+  const viewport = host.querySelector<HTMLElement>('[role="region"][aria-label="Worksheet cells"]');
+  assert.ok(cell && viewport);
+  assert.equal(viewport.tabIndex, 0);
   const section = librarySection();
   await act(async () => {
     cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    section.focus();
     window.dispatchEvent(new MouseEvent('mouseup'));
   });
+  assert.equal(document.activeElement === viewport, true, 'Worksheet cells region has focus after selecting a cell');
+  await act(async () => { section.focus(); });
+  assert.equal(document.activeElement === section, true, 'Spreadsheets section has focus before the save confirms');
   assert.equal(cell.getAttribute('data-selected'), 'true');
   const reads = catalog.mock.calls.length;
-  await act(async () => {
-    pending.resolve();
-  });
+  await act(async () => { pending.resolve(); });
   await vi.waitFor(() => assert.ok(catalog.mock.calls.length > reads));
   assert.equal(document.activeElement === section, true);
   assert.equal(cell.getAttribute('data-selected'), 'true');

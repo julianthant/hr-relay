@@ -327,7 +327,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps): Workboo
       const { ownership, context, payloadDigest } = currentWriteContext(database, id);
       const applied = applyMasterChange({ workbook: encodeSavedWorkbook(before).workbook, ownership, version: before.version,
         type: operation.source.kind === 'run-reference' ? undefined : readWorkbookType(database, meta.typeId),
-        operation, libraryId: id, sequence: row.sequence, context });
+        operation, libraryId: id, sequence: row.sequence, context, preserveUnmappedPositions: true });
       let result = applied.receipt;
       const nextMeta = operation.change.kind === 'metadata' ? operation.change.metadata : meta;
       if (Date.parse(operation.at) < Date.parse(before.savedAt) || operation.change.kind === 'metadata' && !readWorkbookType(database, nextMeta.typeId))
@@ -583,7 +583,7 @@ function promotePredecessorWorkbook(database: DatabaseSync, before: SavedWorkboo
   if (canonicalJsonStringify(master) === canonicalJsonStringify(workbook)) {
     database.prepare('UPDATE workbook_library SET sync_context_json=? WHERE id=?').run(canonicalJsonStringify(context), id);
   } else {
-    const replaced = replaceWorkbookContent(master, workbook, ownership, context.witnesses);
+    const replaced = replaceWorkbookContent(master, workbook, ownership, { priorWitnesses: context.witnesses });
     context.witnesses = replaced.witnesses;
     const at = Date.parse(now) > Date.parse(before.savedAt) ? now : before.savedAt;
     writeCurrentWorkbook(database, { before, at, workbook: replaced.workbook, ownership, context, metadata, previousType: typeId });

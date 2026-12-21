@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Context, HonoRequest } from "hono";
 import { etag } from "hono/etag";
-import { WorkbookIdSchema, WorkbookSummarySchema, encodeSavedWorkbook } from "../../../../models/dashboard/workbooks.js";
+import { WorkbookIdSchema, WorkbookSaveStateSchema, WorkbookSummarySchema, encodeSavedWorkbook } from "../../../../models/dashboard/workbooks.js";
 import { cellText } from "../../../../rules/spreadsheets/workbook-io.js";
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createPositionedReadResponse } from "../read-reuse.js";
@@ -64,6 +64,16 @@ export function registerWorkbookReadRoutes(app: DashboardApp, deps: WorkbooksRou
   app.get("/api/v1/workbooks/types", etag(), workbookRead(service, () => service().library.types()));
   app.get("/api/v1/workbooks/:libraryId", c => {
     const { libraryId } = workbookPath(LibraryPathSchema, c.req);
-    return c.json(encodeSavedWorkbook(service().library.read(libraryId)));
+    const { library, withReadPosition } = service();
+    const saveState = c.req.queries("saveState");
+    const headers = { "Cache-Control": "private, no-store" };
+    if (saveState === undefined) return c.json(encodeSavedWorkbook(library.read(libraryId)), 200, headers);
+    if (saveState.length !== 1 || saveState[0] !== "1") throw new WorkbookLibraryError("WORKBOOK_INVALID");
+    if (withReadPosition === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_FAILED");
+    return withReadPosition(() => {
+      const { version, createdAt } = library.read(libraryId);
+      return c.json(WorkbookSaveStateSchema.parse({ libraryId, version, createdAt,
+        hasQueuedOperation: library.hasQueuedOperation(libraryId) }), 200, headers);
+    });
   });
 }
