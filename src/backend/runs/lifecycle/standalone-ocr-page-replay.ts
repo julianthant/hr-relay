@@ -163,6 +163,10 @@ export function standaloneOcrRetryRefusal(repositories: AuthorityRepositories, r
   resolveDescriptor: ((workflowId: string) => AnyWorkflowDescriptor | undefined) | undefined): RunRecordRefusal | undefined {
   const { envelope, lifecycle } = run;
   if (envelope.workflow !== "standalone-ocr" || envelope.parent !== undefined) return;
+  if (lifecycle.state === "terminal" && lifecycle.outcome === "done") {
+    return { reason: "illegal-transition", from: "terminal", to: "queued",
+      message: "Use Rerun to review and confirm a new reading for completed Standalone OCR." };
+  }
   if (!retryRuntimeCurrent(repositories, envelope)) return { reason: "runtime-stale" };
   if (lifecycle.state === "terminal" && lifecycle.outcome === "failed"
     && (lifecycle.failureId === undefined || repositories.failures.get(lifecycle.failureId)?.writeState !== "not-attempted")) {

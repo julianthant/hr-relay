@@ -199,13 +199,19 @@ it("standalone-ocr/no-roster-review — starts through the dashboard plan and bi
   correctWithoutApproval(context, run);
 });
 
-it("standalone-ocr/saved-roster-match — captures the selected roster and enriches the review from its matched row", async () => {
-  const { canonical, database, roster, workbooks, submission, image, parent } = await fixture(true, false, true);
+function startWithSavedRoster({ canonical, roster, workbooks, submission, parent }: Standalone) {
   assert.ok(roster);
   const expectedVersion = workbooks.read(roster.libraryId).version;
   const run = canonical.start(parent.descriptor, submission, { dryRun: false, workbookReferences: [
     { entry: 1, libraryId: roster.libraryId, sheetId: "people", expectedVersion },
   ] });
+  return { run, roster, expectedVersion };
+}
+
+it("standalone-ocr/saved-roster-match — captures the selected roster and enriches the review from its matched row", async () => {
+  const context = await fixture(true, false, true);
+  const { canonical, database, image } = context;
+  const { run, roster, expectedVersion } = startWithSavedRoster(context);
   const result = await canonical.execute(run, new AbortController().signal);
   assert.ok(result.run?.lifecycle.state === "terminal" && result.run.lifecycle.outcome === "done");
   const { authority } = database;
@@ -321,6 +327,37 @@ function retryCommand({ clock }: Standalone, run: RunRecord, expectedVersion = r
 function retryWork({ database: { authority }, ocrCalls }: Standalone) {
   return { runs: ["standalone-ocr", "ocr", "ocr-page"].map(workflow => authority.runs.listByWorkflow(workflow)), calls: ocrCalls() };
 }
+
+it.each(["current", "superseded"] as const)("requires Rerun for completed Standalone OCR with a %s roster revision", async revision => {
+  const context = await fixture(true, false, true);
+  const { canonical, workbooks, database: { authority } } = context;
+  const { run, roster, expectedVersion } = startWithSavedRoster(context);
+  const { run: completed } = await canonical.execute(run, new AbortController().signal);
+  assert.ok(completed?.lifecycle.state === "terminal" && completed.lifecycle.outcome === "done");
+  const runtime = authority.runtimeConfig.get();
+  assert.ok(runtime);
+  assert.equal(runtime.configFingerprint, completed.envelope.configFingerprint);
+  if (revision === "superseded") {
+    const original = workbooks.read(roster.libraryId);
+    assert.equal(original.version, expectedVersion);
+    const edited = structuredClone(original.workbook);
+    edited.sheets[0].rows[1].cells[1].value = "Example, Robin";
+    const updated = workbooks.save(roster.libraryId, original.version, edited);
+    assert.equal(updated.version, expectedVersion + 1);
+  }
+  assert.deepEqual(authority.runtimeConfig.get(), runtime);
+  const before = retryWork(context);
+  const refused = canonical.kernel.execute(retryCommand(context, completed));
+  assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
+  assert.match(refused.message, /Rerun/u);
+  assert.deepEqual(retryWork(context), before);
+
+  const { projection } = operatorDetail(context);
+  const row = projection.queueSurface(completed.envelope.runId);
+  assert.ok(row);
+  assert.ok(row.actions.some(action => action.kind === "navigation" && action.navigate.kind === "rerun"));
+  assert.ok(row.actions.every(action => action.kind !== "command" || action.command !== "retry"));
+});
 
 function activateDifferentSettings({ database, clock }: Standalone, failed: RunRecord) {
   const { runtimeConfig } = database.authority;

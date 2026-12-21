@@ -133,15 +133,16 @@ function rerunFixture(context: Awaited<ReturnType<typeof completedSource>>) {
   const read = (expectedVersion = target.expectedVersion) => RerunValuesResponseSchema.parse(readRerunValues(
     { reader: canonical.lifecycle, database, descriptors, verifyOcrRerunPdf }, { ...target, expectedVersion }));
   const selection = descriptor.timeline.map(step => step.key);
-  const confirm = (plan: StartPlanWire) => canonical.kernel.execute({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
+  const confirmation = (plan: StartPlanWire) => ({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
     requestedBy: LOCAL_OPERATOR_ACTOR_ID, requestedAt: clock.now().toISOString(),
     target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
+  const confirm = (plan: StartPlanWire) => canonical.kernel.execute(confirmation(plan));
   const { roster: _roster, rosterChoice: _choice, ...input } = StandaloneOcrCanonicalValue.parse(source.input.parsed.value);
   const submission = StandaloneOcrInput.parse({ ...input, readingId: randomUUID() });
   const plan = (patch: Partial<StartPlanIngress> = {}) => service.plan({ workflowId: descriptor.id, dryRun: false,
     submissions: [submission], workbookReferences: context.workbookReferences, selectedStepKeys: selection,
     rerunSource: { ...target, intent: "rerun", selectedStepKeys: selection }, ...patch });
-  return { authority, descriptor, target, read, selection, confirm, plan, submission };
+  return { authority, descriptor, target, read, selection, confirm, confirmation, plan, submission };
 }
 
 it.each(["saved", "none"] as const)("reruns completed Standalone OCR with the exact %s roster mode and no release authority", async (mode) => {
@@ -202,6 +203,57 @@ it.each(["saved", "none"] as const)("reruns completed Standalone OCR with the ex
     assert.deepEqual(authority.ocrReviews.snapshots(owner.envelope.runId), []);
   }
   assert.deepEqual(authority.runs.get(target.runId), source);
+});
+
+it("refuses the original reading identity without persisting a Rerun plan", async () => {
+  const context = await completedSource("none");
+  const { authority, descriptor, plan, submission } = rerunFixture(context);
+  const generation = context.database.getMeta().authorityGeneration;
+  assert.throws(() => plan({ submissions: [{ ...submission, readingId: READING_ID }] }),
+    { code: "invalid-value", message: /reading ID was already used/u });
+  assert.equal(context.database.getMeta().authorityGeneration, generation);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), [context.source]);
+});
+
+it("refuses a reading identity used by another Rerun at planning and confirmation and replays the accepted command", async () => {
+  const context = await completedSource("saved");
+  const { canonical, source, ocrCalls } = context;
+  const { authority, descriptor, plan, confirmation, confirm } = rerunFixture(context);
+  const [originalChild] = authority.runs.listChildren(source.envelope.runId);
+  assert.ok(originalChild);
+  const originalReview = readOcrReviewAuthority(authority, canonical.lifecycle, originalChild.envelope.runId);
+  assert.ok(originalReview);
+  const originalPages = authority.ocrExtractions.findBySource(context.image.sha256);
+  assert.equal(originalPages.length, 1);
+  const initialCalls = ocrCalls();
+
+  const first = plan();
+  const competing = plan();
+  const request = confirmation(first);
+  const accepted = canonical.kernel.execute(request);
+  const run = authority.runs.get(singleAppliedRunId(accepted));
+  assert.ok(run);
+  const result = await canonical.execute(run, new AbortController().signal);
+  assert.ok(result.run?.lifecycle.state === "terminal" && result.run.lifecycle.outcome === "done");
+  assert.equal(ocrCalls(), initialCalls + 1);
+
+  const refused = confirm(competing);
+  assert.ok(refused.state === "rejected" && refused.code === "replan-required");
+  assert.match(refused.message, /reading ID was already used/u);
+  assert.equal(authority.startPlans.get(competing.startPlanId)?.consumedBy, undefined);
+  const generation = context.database.getMeta().authorityGeneration;
+  assert.throws(plan, { code: "invalid-value", message: /reading ID was already used/u });
+  assert.equal(context.database.getMeta().authorityGeneration, generation);
+
+  const replay = canonical.kernel.execute(structuredClone(request));
+  assert.equal(replay.state, "already-applied");
+  assert.equal(singleAppliedRunId(replay), run.envelope.runId);
+  assert.equal(authority.runs.listByWorkflow(descriptor.id).length, 2);
+  assert.deepEqual(authority.runs.get(source.envelope.runId), source);
+  assert.deepEqual(readOcrReviewAuthority(authority, canonical.lifecycle, originalChild.envelope.runId)?.revision, originalReview.revision);
+  assert.equal(authority.ocrExtractions.findBySource(context.image.sha256).length, 2);
+  assert.deepEqual(authority.ocrExtractions.get(originalPages[0].extractionId), originalPages[0]);
+  assert.equal(ocrCalls(), initialCalls + 1);
 });
 
 it("refuses a different PDF, form, roster mode or ordered worksheet set and incomplete retained evidence", async () => {

@@ -7,9 +7,10 @@ import { retainedRunProtectedBindings } from "../../../models/write-safety/prote
 import { OCR_ROSTER_TYPE_ID } from "../../../models/workflows/ocr/roster.js";
 import { StandaloneOcrCanonicalInput, StandaloneOcrCanonicalValue } from "../../../models/workflows/standalone-ocr/input.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import { deriveItemId } from "../../../rules/identity/logical-item.js";
 import { bindOcrRoster } from "../../../rules/spreadsheets/ocr-roster.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
 import { createWorkbookReferenceCapture } from "../../workbooks/workbook-library-service.js";
@@ -19,8 +20,8 @@ export type VerifyOcrRerunPdf = (ref: ArtifactRef) => void;
 type CanonicalInput = ReturnType<typeof StandaloneOcrCanonicalValue.parse>;
 
 export class StandaloneOcrRerunRefusedError extends RerunRefusedError {
-  constructor() {
-    super("invalid-value", "Completed Standalone OCR requires the original PDF, form, mode and active roster references.");
+  constructor(message = "Completed Standalone OCR requires the original PDF, form, mode and active roster references.") {
+    super("invalid-value", message);
   }
 }
 
@@ -86,11 +87,22 @@ function originalInput({ readingId: _readingId, roster, ...input }: CanonicalInp
   return { ...input, roster: roster === null ? null : { ...roster, readAt: null } };
 }
 
+function readingUsed(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, input: CanonicalInput) {
+  const matchKey = workflowPlanning(descriptor).matchKey(input);
+  const items = [descriptor.id, "ocr"].map(workflow => ({ workflow, itemId: deriveItemId(workflow, matchKey) }));
+  return items.some(item => repositories.runs.listByItem(item).length > 0)
+    || repositories.deletedRuns.list().some(deleted => items.some(item =>
+      item.workflow === deleted.workflow && item.itemId === deleted.itemId));
+}
+
 export function assertCompletedStandaloneOcrPlan(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor,
   { entry, dryRun, verify }: { entry: PlannedRun; dryRun: StartPlanRecord["dryRun"]; verify?: VerifyOcrRerunPdf | undefined }) {
   const { input } = completedStandaloneOcrEvidence(repositories, run, descriptor, verify);
   const next = StandaloneOcrCanonicalValue.safeParse(entry.input.value);
   if (!next.success || dryRun !== run.envelope.dryRun || (entry.input.protectedBindings?.length ?? 0) > 0
     || !same(originalInput(next.data), originalInput(input))
-    || !same(entry.workbookReferences ?? [], run.input.workbookReferences ?? [])) unavailable();
+    || !same(entry.workbookReferences ?? [], run.input.workbookReferences ?? [])) return unavailable();
+  if (next.data.readingId === input.readingId || readingUsed(repositories, descriptor, next.data)) {
+    throw new StandaloneOcrRerunRefusedError("This reading ID was already used for this PDF and form. Reopen Rerun to start a fresh reading.");
+  }
 }
