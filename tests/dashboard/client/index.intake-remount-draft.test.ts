@@ -237,15 +237,16 @@ it.each(["actor", "epoch"] as const)("drops the exact session when the %s change
   assert.equal(h.calls.length, 0);
 });
 
-async function reopenAfterLostValidation(latest: IntakeSessionWire, appliedVersion: number) {
+async function reopenAfterLostValidation(latest: IntakeSessionWire, appliedVersion: number, checkSnapshot = latest) {
   const before = FIXTURE_INTAKE_VALIDATED;
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
   const receipt = Promise.withResolvers<Response>();
   const h = await mountIntakeWorkspace(before, {
     post: async () => { throw new Error("Synthetic lost validation reply"); },
     read: async (count, url) => {
-      if (url === sessionUrl) return Response.json(count === 1 ? before : latest);
-      return receipt.promise;
+      if (url !== sessionUrl) return receipt.promise;
+      if (count === 1) return Response.json(before);
+      return Response.json(count === 2 ? latest : checkSnapshot);
     },
   });
   await flush(() => h.button("Re-validate").click());
@@ -310,5 +311,62 @@ it("opens Review when an advanced validation receipt settles at the displayed re
   assert.ok(h.host.textContent?.includes(`validated ${formatTime(validatedAt)}`));
   assert.doesNotMatch(h.host.textContent ?? "", /Check what happened/u);
   assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
+  assert.equal(h.calls.length, 1);
+});
+
+it("returns focus to Mapping when Check reads an older validation snapshot after a correction", async () => {
+  const before = FIXTURE_INTAKE_VALIDATED;
+  assert.ok(before.validation.state === "validated");
+  const validatedAt = "2026-08-03T17:10:00.000Z";
+  const saved = IntakeSessionWireSchema.parse({ ...before, expectedVersion: before.expectedVersion + 1,
+    updatedAt: validatedAt, validation: { ...before.validation, validatedAt, readAt: validatedAt } });
+  const correctedAt = "2026-08-03T17:11:00.000Z";
+  const latest = IntakeSessionWireSchema.parse({ ...saved, state: "mapping", validation: { state: "none" },
+    expectedVersion: saved.expectedVersion + 1, updatedAt: correctedAt,
+    corrections: [{ sourceRow: 3, field: "emplId", correctedValue: "10456712", correctedAt }] });
+  const h = await reopenAfterLostValidation(latest, saved.expectedVersion, saved);
+  const mapping = h.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+  assert.ok(mapping);
+  assert.match(mapping.textContent ?? "", /^Mapping/u);
+  const sourceState = () => h.host.querySelector('section[aria-label="Source file"] [data-slot="badge"]')?.textContent;
+  assert.equal(sourceState(), "mapping");
+  assert.equal(h.button("Validate").disabled, true);
+
+  const check = h.button("Check what happened");
+  assert.equal(check.disabled, false);
+  await flush(() => check.focus());
+  assert.ok(document.activeElement === check);
+  await flush(() => check.click());
+  assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl]);
+  await h.finishCheck();
+
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.readUrls, [h.sessionUrl, h.sessionUrl, h.receiptUrl, h.sessionUrl]);
+  assert.equal(sourceState(), "mapping");
+  assert.equal(h.button("Validate").disabled, false);
+  assert.doesNotMatch(h.host.textContent ?? "", /Check what happened|Re-validate/u);
+  assert.equal(mapping.getAttribute("aria-selected"), "true");
+  assert.ok(h.host.querySelector('[role="tab"][aria-selected="true"]') === mapping);
+  assert.ok(document.activeElement === mapping);
+
+  const source = h.host.querySelector('section[aria-label="Source file"]');
+  assert.ok(source);
+  const header = [...source.querySelectorAll("label")].find(label => label.textContent === "Header row")?.control;
+  assert.ok(header instanceof HTMLButtonElement);
+  assert.equal(header.getAttribute("role"), "combobox");
+  assert.equal(header.getAttribute("data-value"), String(latest.headerRowIndex));
+  assert.equal(header.disabled, false);
+  await flush(() => {
+    header.focus();
+    header.click();
+  });
+  assert.equal(header.getAttribute("aria-expanded"), "true");
+  const alternative = document.querySelector<HTMLElement>('[role="option"][data-value="0"]');
+  assert.ok(alternative);
+  assert.match(alternative.textContent ?? "", /^row 1 — Onboarding roster/u);
+  await flush(() => alternative.click());
+  assert.match(source.textContent ?? "", /Changing the layout discards the decisions made under the old one/u);
+  assert.match(source.textContent ?? "", /1 correction and 0 exclusions/u);
+  assert.equal(header.getAttribute("data-value"), String(latest.headerRowIndex));
   assert.equal(h.calls.length, 1);
 });

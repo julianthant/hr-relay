@@ -22,6 +22,7 @@ function displayedSession(resource: IntakeResource): IntakeSessionWire | undefin
   if (resource.state === "failed") return resource.retained;
   return resource.state === "loaded" ? resource.session : undefined;
 }
+const adoptedVersion = ({ resource, checked }: IntakeSnapshot) => (displayedSession(resource) ?? checked)?.expectedVersion;
 function refreshing(snapshot: IntakeSnapshot, owner: IntakeOwner): IntakeResource {
   const previous = snapshot.owner?.commandView;
   const view = owner.commandView;
@@ -141,9 +142,9 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
   }, []);
   const [generation, setGeneration] = useState(0);
   const stopRead = useRef<(() => void) | undefined>(undefined);
-  const adopt = useCallback((session: IntakeSessionWire, command?: IntakeRequest) => {
+  const adopt = useCallback((session: IntakeSessionWire, command?: IntakeRequest, settledVersion: number = session.expectedVersion) => {
     setSnapshot(adoptRead(latest.current, session));
-    if (command !== undefined) onApplied(command);
+    if (command !== undefined && adoptedVersion(latest.current) === settledVersion) onApplied(command);
   }, [onApplied, setSnapshot]);
   const refresh = useCallback(() => {
     stopRead.current?.();

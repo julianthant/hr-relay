@@ -25,7 +25,7 @@ export const intakeFailureMessage = () => formatErrorCatalogFailure(createErrorC
 
 type CommandView = Readonly<{ client: DashboardClient; sessionId: string; scope: DashboardCommandBinding["scope"] | undefined;
   executor: CommandExecutor | undefined; openedCheckScope?: DashboardCommandBinding["scope"] | undefined }>;
-type AdoptSession = (session: IntakeSessionWire, command?: IntakeRequest) => void;
+type AdoptSession = (session: IntakeSessionWire, command?: IntakeRequest, settledVersion?: number) => void;
 type CommandContext = Readonly<{
   live: () => boolean;
   inFlight: RefObject<object | undefined>;
@@ -45,8 +45,7 @@ function publishOutcome(
     const { readback } = outcome;
     if (typeof readback !== "object" || readback === null || !("session" in readback)) throw new Error("Intake confirmation lacks session evidence");
     const session = IntakeSessionWireSchema.parse(readback.session);
-    const settledVersion = receipt?.appliedVersion ?? receipt?.noOpVersion;
-    adopt(session, settledVersion !== undefined && settledVersion < session.expectedVersion ? undefined : request);
+    adopt(session, request, receipt?.appliedVersion ?? receipt?.noOpVersion);
     setProblem(null);
     return;
   }
