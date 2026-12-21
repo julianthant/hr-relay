@@ -335,18 +335,22 @@ The same waiting status appears when reopening the workspace or refreshing its d
 or receipt check is in flight. Editing, submission and **Check what happened**
 stay disabled until the attempt settles. After a day request change, the workspace rereads the
 session and shows any refusal from the same authority.
-A failed read or a missing receipt leaves an unknown result unresolved. If a reply was lost and
-the session has since advanced, Check confirms the step only when the exact recorded receipt
-shows it applied at the next version, or applied as a no-op, and then loads the latest session
-with the later edits kept. A newer version alone never confirms the step. Any other receipt
-leaves the result unknown and keeps submission disabled. After settlement,
-**Check what happened** can read the original receipt when no session read is in progress.
+A failed read or a missing receipt leaves an unknown result unresolved. An exact receipt for a
+version conflict with no effects offers **Reload the session** and keeps edits disabled until the
+session read succeeds. Check confirms an earlier update with an exact receipt at the next
+version. A successful no-op requires an audited evaluation version, which can be newer than the
+view that submitted the correction. For either confirmation, Check adopts the latest session
+with later edits intact. Missing or incompatible evidence keeps the attempt locked.
 If the active operator or dashboard authority has changed, Check explains that the result is
 still unknown and asks the operator to verify it through the original session or get help.
 
 Mapping changes clear validation. Content-identical mapping, correction, and exclusion actions can be no-ops. Preparation commands use current authority rather than applying a general expected-version CAS. Selecting a comparison explicitly checks its observed version. Enqueue always checks `expectedVersion`.
 
-The exact Intake command result query exposes `appliedVersion` from its matching command audit's Intake version change. A recorded result with no version change carries `null`. The query never derives this revision from the current session.
+The exact Intake command result query exposes `appliedVersion` from the matching audit's
+Intake version advance. When a command accepts a no-op, its audit records the same Intake version
+before and after evaluation. The receipt exposes this revision as `noOpVersion` and carries
+`appliedVersion: null`. An audit without that entry provides no no-op proof. The query reads both
+versions from the audit inside the authority snapshot.
 
 Enqueue requires `validated` state, source filename, reserved manifest id, current descriptor/projection, required target assignments, explicit `dryRun`, supported dry-run behavior, ready dispositions, and exact `reviewBinding`. `intakeReviewBinding` in `review.ts` hashes session, normalized proposed manifest, and prior comparison. Missing or stale review binding refuses before fan-out.
 
