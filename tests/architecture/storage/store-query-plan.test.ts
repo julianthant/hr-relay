@@ -40,6 +40,11 @@ describe("store query plans", () => {
     expect(audit.unexplained.map(entry => `${entry.sources.join(", ")}: ${entry.error}`)).toEqual([]);
   });
 
+  it("plans the archived timeline replay", () => {
+    expect(audit.planned.map(statement => statement.sql)).toContain(
+      "SELECT * FROM history.timeline_events WHERE kind NOT IN ('operation-confirmed','debug') ORDER BY cursor");
+  });
+
   it("reads no listed table by a scan that no index or limit bounds", () => {
     expect(audit.scans.map(scan => `${scan.table}: ${scan.plan} <- ${scan.sql.slice(0, 160)} (${scan.sources.join(", ")})`)).toEqual([]);
   });
@@ -79,6 +84,23 @@ describe("the plan audit", () => {
     const audit = auditPlans(database, probe([...scans, lookup]));
     expect(audit.planned.map(statement => statement.sql)).toEqual([...scans, lookup].sort((a, b) => a.localeCompare(b)));
     expect(audit.scans.map(scan => scan.sql)).toEqual(scans.sort((a, b) => a.localeCompare(b)));
+  });
+
+  it("audits attached and main tables sharing the same name", () => {
+    const scans = ["SELECT * FROM history.runs WHERE batch_id=?", "SELECT r.* FROM history.runs AS r WHERE r.batch_id=?",
+      "SELECT * FROM main.runs WHERE batch_id=?"];
+    const lookups = ["SELECT id FROM history.runs WHERE id=?", "SELECT id FROM main.runs WHERE id=?"];
+    expect(auditPlans(database, probe([scans[0]])).unexplained.map(entry => entry.sql)).toEqual([scans[0]]);
+    database.exec(`ATTACH ':memory:' AS history;
+      CREATE TABLE history.runs(id, batch_id, created_at);
+      CREATE INDEX history.runs_lookup ON runs(id)`);
+    try {
+      const audit = auditPlans(database, probe([...scans, ...lookups]));
+      expect(audit.unexplained).toEqual([]);
+      expect(audit.planned.map(statement => statement.sql)).toEqual([...scans, ...lookups].sort((a, b) => a.localeCompare(b)));
+      expect(audit.scans.map(scan => scan.sql)).toEqual(scans.sort((a, b) => a.localeCompare(b)));
+      expect(audit.scans.map(scan => scan.table)).toEqual(["runs", "runs", "runs"]);
+    } finally { database.exec("DETACH history"); }
   });
 
   it("fails when a sort runs before the limit", () => {
@@ -159,7 +181,7 @@ const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
     /^SEARCH p USING INTEGER PRIMARY KEY \(rowid>\? AND rowid<\?\)\nSEARCH r USING INDEX sqlite_autoindex_runs_1 \(id=\?\)$/u],
   [/^SELECT \* FROM gate_results WHERE run_id = \? ORDER BY created_at, id$/u, /SEARCH gate_results USING INDEX gates_run_idx \(run_id=\?\)/u],
   [/^SELECT id FROM main\.runs WHERE id=\? AND state='terminal' AND json_extract\(lifecycle_json,'\$\.lifecycle\.state'\) IS 'terminal'$/u,
-    /SEARCH runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
+    /^SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)$/u],
   [/^SELECT \* FROM runs WHERE owner_worker_id = \? ORDER BY created_at, id$/u, /SEARCH runs USING INDEX runs_owned_idx \(owner_worker_id=\?\)/u],
   [/^SELECT \* FROM notifications WHERE actor_id = \? ORDER BY created_at, id$/u, /SEARCH notifications USING INDEX notifications_actor_idx \(actor_id=\?\)/u],
   [/^SELECT \* FROM run_batches WHERE workflow = \? ORDER BY started_at, id$/u, /SEARCH run_batches USING INDEX run_batches_workflow_idx \(workflow=\?\)/u],

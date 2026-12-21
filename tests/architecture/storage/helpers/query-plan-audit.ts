@@ -6,9 +6,11 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { z } from "zod";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { writeHistoryArchive } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 import { seedStorageReadFixture } from "../../../perf/storage-read-fixture.js";
 import { commitOf, STORAGE_READS } from "../../../perf/storage-read-benchmark.js";
@@ -48,6 +50,10 @@ export const WHOLE_TABLE_READS: Readonly<Record<string, string>> = Object.freeze
   "SELECT * FROM runs": "run deletion proves no retained run references the deleted cascade",
   "SELECT id FROM runs": "a history archive built from a verified backup keeps the log rows of every archived run",
   "SELECT count(*) AS count FROM timeline_events": "a history archive build counts the log rows it copied from a verified backup",
+  "SELECT * FROM history.timeline_events WHERE kind NOT IN ('operation-confirmed','debug') ORDER BY cursor":
+    "a changed archive identity requires replaying every eligible timeline event in order",
+  "SELECT evidence.* FROM main.run_evidence evidence WHERE evidence.kind <> 'operation-confirmed' AND NOT EXISTS(SELECT 1 FROM main.deleted_runs WHERE run_id=evidence.run_id) ORDER BY evidence.cursor":
+    "recovery replays retained non-confirmation run evidence for non-deleted runs, checking expired evidence individually, to restore the lost producer queue without reviving expired or deleted evidence",
   "WITH span_peers AS MATERIALIZED ( SELECT cursor, CASE WHEN kind = 'span.ended' THEN lag(kind = 'span.ended' OR expires, 1, 1) OVER span ELSE lead(kind = 'span.ended' AND expires, 1, 0) OVER span END AS peer_expires FROM ( SELECT cursor, kind, run_id, worker_id, workflow, payload_json, retention_class = 'ordinary' AND retention_date < ?1 AS expires FROM timeline_events WHERE kind IN ('span.started', 'span.ended', 'run.claimed') ) WINDOW span AS (PARTITION BY run_id, worker_id, workflow, CASE WHEN kind = 'run.claimed' THEN 'run' ELSE json_extract(payload_json,'$.payload.event.kind') END, json_extract(payload_json,'$.payload.event.pid'), json_extract(payload_json,'$.payload.event.attempt'), json_extract(payload_json,'$.payload.event.traceId'), json_extract(payload_json,'$.payload.event.spanPath'), json_extract(payload_json,'$.payload.event.workerId'), json_extract(payload_json,'$.payload.event.claimGeneration') ORDER BY cursor) ) DELETE FROM timeline_events WHERE retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2 AND kind <> 'gate.resolved' AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.live_runs)) AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)":
     "the log writer's daily retention pairs every expiring span boundary in timeline.db before deleting either side",
   "SELECT r.* FROM runs r WHERE r.state IN ('parked-gate','parked-write') OR (r.state='terminal' AND r.outcome='done' AND r.dry_run=0) OR EXISTS (SELECT 1 FROM run_failures f WHERE f.run_id=r.id) OR EXISTS (SELECT 1 FROM run_receipts x WHERE x.run_id=r.id) ORDER BY CASE r.priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(r.enqueued_at),r.id LIMIT ? OFFSET ?":
@@ -148,7 +154,7 @@ const PlanRowSchema = z.object({ detail: z.string() });
 const NAMES_LISTED_TABLE = new RegExp(`\\b(?:FROM|JOIN|UPDATE|INTO)\\s+(?:\\w+\\.)?(?:${PLAN_TABLES.join("|")})\\b`, "iu");
 
 export function scannedTable(plan: string, sql: string): string | undefined {
-  const scanned = /^SCAN (\w+)/u.exec(plan)?.[1];
+  const scanned = /^SCAN (?:\w+\.)?(\w+)/u.exec(plan)?.[1];
   if (scanned === undefined || plan.includes("VIRTUAL TABLE")) return undefined;
   const aliased = new RegExp(`\\b(?:FROM|JOIN)\\s+(?:\\w+\\.)?(\\w+)\\s+(?:AS\\s+)?${scanned}\\b`, "iu").exec(sql)?.[1];
   if (aliased !== undefined) return aliased;
@@ -205,9 +211,12 @@ export async function auditStoreQueryPlans(): Promise<PlanAudit> {
     openLogDatabases(profile.path, profile.stateRoot).close();
     const database = new DatabaseSync(profile.path);
     try {
+      const history = join(profile.workspace, "query-plan-history.db");
+      writeHistoryArchive(database, history, profile.admission.profileBinding, { at: IsoInstantSchema.parse("2026-08-12T09:00:00.000Z") });
       for (const [file, schema] of [["timeline.db", "timeline"], ["dashboard.db", "dashboard"]] as const) {
         database.prepare("ATTACH ? AS " + schema).run(join(profile.stateRoot, file));
       }
+      database.prepare("ATTACH ? AS history").run(history);
       for (const statement of tempDdl) database.exec(statement);
       return auditPlans(database, collected);
     } finally {
