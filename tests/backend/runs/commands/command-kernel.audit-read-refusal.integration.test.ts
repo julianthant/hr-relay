@@ -37,7 +37,6 @@ function changeStoredAudit(database: AuthorityDatabase, path: string, commandId:
   assert.ok(audit);
   const changed = CommandAuditRecordSchema.parse(change(audit));
   assert.notDeepEqual(changed, audit);
-  // The normal writer forbids inconsistent evidence. Corrupt only the disposable fixture.
   const raw = new DatabaseSync(path);
   try {
     const restoreTrigger = raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'command_audits_immutable'").get()?.sql;
@@ -74,7 +73,7 @@ it.each(["intake", "worker-browser"] as const)("refuses the %s receipt whose aud
     const intake = createIntakeCommandResultQuery(f.db);
     const worker = createWorkerCommandResultQuery(f.db, { resolve: id => id === "person-lookup" ? true : undefined });
     const read = () => family === "intake" ? intake(intakeSessionId, commandId) : worker(commandId);
-    assert.deepEqual(read(), { state: "recorded", request, result });
+    assert.deepEqual(read(), family === "intake" ? { state: "recorded", request, result, appliedVersion: null } : { state: "recorded", request, result });
 
     changeStoredAudit(f.db, f.path, commandId, audit => ({ ...audit, request: { ...audit.request, requestedBy: "other-actor" } }));
     const owner = family === "intake" ? "intake" : "worker";
@@ -175,7 +174,6 @@ it.each(["matching", "mismatched"] as const)("checks %s approval audit results b
   };
   const first = await resolveGate("first-approval");
   await resolveGate("last-approval");
-  // The last approval authenticates the resume cursor. The first is still a prerequisite of delegation.
   if (audit === "mismatched") changeStoredAudit(database, path, first, foreignResult);
 
   const { outcome } = await execution.step(run, executor.SIGNAL);
