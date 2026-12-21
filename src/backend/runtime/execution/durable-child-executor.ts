@@ -11,7 +11,7 @@ import { assertDelegationReplayMatches, type DelegationPlan } from "../../../mod
 import { DelegationManifestRefSchema, type AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { OcrPageOutcomeSchema } from "../../../models/workflows/ocr/page-accounting.js";
 import { I9SignerOutputSchema } from "../../../models/systems/i9/read-section2-signer.js";
-import { isOnboardingI9LookupDelegation } from "../../../models/workflows/i9-lookup/input.js";
+import { I9_LOOKUP_WORKFLOW_ID, isOnboardingI9LookupDelegation } from "../../../models/workflows/i9-lookup/input.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { CommandIdSchema, DelegationManifestIdSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -42,18 +42,24 @@ export interface DelegationAuthority {
   withAuthorityReadSnapshot<Result>(read: () => Result): Result;
 }
 
+function isSignerLookupEdge(parentWorkflow: string, edgeId: string): boolean {
+  return (parentWorkflow === "ocr" && edgeId === "ocr-signers")
+    || isOnboardingI9LookupDelegation(parentWorkflow, edgeId, I9_LOOKUP_WORKFLOW_ID);
+}
+
 export function assertCurrentSignerEvidence(parentWorkflow: string, evidence: DelegationTerminalEvidence,
   executor: Pick<ChildRunExecutor, "resolveTarget"> | undefined) {
+  if (!isSignerLookupEdge(parentWorkflow, evidence.edgeId)) return;
   for (const { run, result } of evidence.children) {
     const { envelope, lifecycle } = run;
-    if (!isOnboardingI9LookupDelegation(parentWorkflow, evidence.edgeId, envelope.workflow)
+    if (envelope.workflow !== I9_LOOKUP_WORKFLOW_ID
       || lifecycle.state !== "terminal" || lifecycle.outcome !== "done") continue;
     const signer = I9SignerOutputSchema.safeParse(result.result.value);
     if (!signer.success || (signer.data.i9Status !== "signed" && signer.data.i9Status !== "unsigned")) continue;
     const target = executor?.resolveTarget?.(envelope.workflow);
     if (target?.id !== envelope.workflow || target.version !== envelope.descriptorVersion
       || target.contractFingerprint !== envelope.contractFingerprint) {
-      throw new RunContinuationRefusedError("onboarding-i9-lookup-signer-revision-changed");
+      throw new RunContinuationRefusedError(`${parentWorkflow}-i9-lookup-signer-revision-changed`);
     }
   }
 }

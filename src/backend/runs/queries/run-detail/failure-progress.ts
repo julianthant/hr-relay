@@ -120,7 +120,8 @@ function delegatedI9Observation({ canonical }: RunDetailQueryDeps, run: RunRecor
 }
 
 function isDelegatedTerminalProofRefusal(error: unknown): boolean {
-  return error instanceof Error && (error.message === "delegation-child-terminal-evidence-unavailable"
+  return error instanceof Error && (error.message === "delegation-group-incomplete"
+    || error.message === "delegation-child-terminal-evidence-unavailable"
     || error.message === "delegation-child-terminal-evidence-mismatch"
     || (error.message === "terminal-failure-result-mismatch" && isAuthorityInspectionIntegrityFailure(error)));
 }

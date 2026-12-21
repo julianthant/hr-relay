@@ -42,10 +42,31 @@ async function settledSignerFailure() {
 
 function assertUnverifiedSignerObservation(served: ReturnType<typeof availableFailure>, parent: ReturnType<typeof availableFailure>) {
   const summary = "The I-9 lookup did not establish a result for this hire. No profile was created.";
-  assert.deepEqual(served, { ...parent, summary, display: {
+  assert.equal(parent.summary, summary);
+  assert.deepEqual(served, { ...parent, display: {
     ...parent.display, observation: `${summary} The delegated I-9 lookup reason could not be verified.`,
   } });
 }
+
+it.each(["manifest", "dependency"] as const)("keeps the Onboarding parent failure when native membership lacks its %s", async missing => {
+  const { h, database, authority, parentId, deps, parent } = await settledSignerFailure();
+  const [manifest] = authority.delegationManifests.listByParentRun(parentId);
+  const member = manifest?.children[0];
+  assert.ok(manifest && member);
+  const invocations = authority.lifecycleJournal.listCheckedDelegationInvocations(parentId);
+  assert.equal(invocations.length, 1);
+
+  using raw = new DatabaseSync(h.profilePath, { enableForeignKeyConstraints: false });
+  const deleted = missing === "manifest"
+    ? raw.prepare("DELETE FROM run_delegations WHERE id=?").run(manifest.manifestId)
+    : raw.prepare("DELETE FROM delegation_dependencies WHERE id=?").run(member.dependencyId);
+  assert.equal(deleted.changes, 1);
+  assert.deepEqual(authority.lifecycleJournal.listCheckedDelegationInvocations(parentId), invocations);
+  assert.throws(() => database.withAuthorityReadSnapshot(() => authority.dependencies.groups(parentId)),
+    { message: "delegation-group-incomplete" });
+
+  assertUnverifiedSignerObservation(availableFailure(deps, parentId), parent);
+});
 
 it("keeps the Onboarding parent failure when the delegated signer lookup group is missing", async () => {
   const { database, authority, parentId, deps, canonical, parent } = await settledSignerFailure();
