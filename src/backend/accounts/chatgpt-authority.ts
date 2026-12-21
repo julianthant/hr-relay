@@ -82,14 +82,16 @@ export function readAccount(ctx: AccountContext): ChatGptAccountState {
   }
 }
 
-async function prepareRevocation(ctx: AccountContext, refreshToken: string, clientId: string): Promise<Parameters<typeof request>[1] | undefined> {
+type RevocationPreparation = { kind: "prepared"; request: Parameters<typeof request>[1] } | { kind: "unavailable" };
+
+async function prepareRevocation(ctx: AccountContext, refreshToken: string, clientId: string): Promise<RevocationPreparation> {
   try {
     const discovered = await discovery(ctx);
-    return { url: discovered.revocation, init: { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ token: refreshToken, token_type_hint: "refresh_token", client_id: clientId }) } };
+    return { kind: "prepared", request: { url: discovered.revocation, init: { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: refreshToken, token_type_hint: "refresh_token", client_id: clientId }) } } };
   } catch (error) {
     ctx.retainCredentialClosure(error);
-    return undefined;
+    return { kind: "unavailable" };
   }
 }
 
@@ -135,8 +137,8 @@ export async function disconnect(ctx: AccountContext, prepareBoundary?: () => Pr
         ctx.rejectedSessionToken = undefined; ctx.planFailureToken = undefined;
       }
       let remoteRevocation: ChatGptSignedOut["remoteRevocation"] = renewable ? "unconfirmed" : "not-needed";
-      if (prepared !== undefined) {
-        remoteRevocation = await revoke(ctx, prepared, assertCurrent);
+      if (prepared?.kind === "prepared") {
+        remoteRevocation = await revoke(ctx, prepared.request, assertCurrent);
         assertCurrent(); assertResourceClosure(ctx);
       }
       if (replacement !== undefined) transaction.replace(replacement.record, replacement.revision);
