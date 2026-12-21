@@ -163,12 +163,13 @@ function useActivityExport(range: ActivityRange, blocked: boolean) {
     return download;
   }, [client, request, resource, selection]);
 }
-function activityData(range: ActivityRange, projected: ReturnType<typeof projectActivityPopulation> | undefined): ActivityViewState {
+function activityData(range: ActivityRange, projected: ReturnType<typeof projectActivityPopulation> | undefined, summary: boolean): ActivityViewState {
   const { base, request: { client, enabled } } = range;
   if (!enabled || client === undefined) return { state: "unavailable", reason: ERROR_CATALOG.DASHBOARD_READ_FAILED.text };
   const refusal = base.state === "failed" ? base : base.state === "loading" ? base.refusal : undefined;
   if (projected === undefined && refusal !== undefined) return { state: "unavailable", reason: activityFailureText(refusal.error) };
-  return projected === undefined ? { state: "loading" } : { state: "loaded", report: projected };
+  return projected === undefined ? { state: "loading" } : {
+    state: "loaded", report: projected, ...(summary && refusal !== undefined ? { populationRefusal: activityFailureText(refusal.error) } : {}) };
 }
 function browseData(view: ActivityBrowseState, state: ReturnType<typeof useBrowseView>, history: Completed | undefined): ActivityDrilldownData | undefined {
   if (history !== undefined) return history.browse;
@@ -194,6 +195,6 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
   const exportCsv = useActivityExport(activityRange, state.blocked);
   const displayed = history?.selection ?? activityRange.selection ?? activityRange.held;
   const projected = useMemo(() => displayed === undefined ? undefined : projectActivityPopulation(displayed), [displayed]);
-  return { data: activityData(activityRange, projected), browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending,
+  return { data: activityData(activityRange, projected, browse === null), browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending,
     reading: enabled && client !== undefined && activityRange.base.state === "loading", exportReady: !state.blocked, notice: activityNotice(activityRange, view, state, history), exportCsv, owner: activityRange.resource };
 }

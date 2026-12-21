@@ -291,6 +291,7 @@ const assertPassiveRefusal = async (probe: RetryFocusProbe) => {
   await act(async () => probe.refresh.reject(new Error("synthetic passive failure")));
   assert.equal(document.activeElement === probe.region, true);
   assert.match(analyticsAlert(probe.host), /Couldn't load Analytics/);
+  assert.equal(retryButton(probe.host).tabIndex, 0);
 };
 const assertRecoveredRetryFocus = async (probe: RetryFocusProbe) => {
   assert.ok(probe.host.querySelector('[aria-label="Runs"]'));
@@ -310,7 +311,6 @@ const settleRetryFocus = (probe: RetryFocusProbe) => {
   if (keepsRecoveredFocus(probe.mode)) return assertRecoveredRetryFocus(probe);
   assertDisplacedRetryFocus(probe.mode, probe.host, probe.period, probe.outside);
 };
-
 it.each([
   "recover", "passive refusal", "move focus before failure", "move focus", "leave view",
 ] as const)("keeps Analytics retry focus scoped to the active read: %s", async mode => {

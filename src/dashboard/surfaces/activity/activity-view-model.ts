@@ -45,14 +45,15 @@ export interface ActivitySummary {
 }
 
 export type ActivityViewState =
-  | { readonly state: "loaded"; readonly report: ActivitySummary }
+  | { readonly state: "loaded"; readonly report: ActivitySummary; readonly populationRefusal?: string }
   | { readonly state: "loading" }
   | { readonly state: "unavailable"; readonly reason: string };
 
-export function useActivityPopulationFocus(scope: string, { loaded, showRuns, owner, reading, onRetry }: {
-  loaded: boolean; showRuns: boolean; owner?: object; reading: boolean; onRetry?: () => void;
+export function useActivityPopulationFocus(scope: string, { loaded, showRuns, owner, reading, refusal, onRetry }: {
+  loaded: boolean; showRuns: boolean; owner?: object; reading: boolean; refusal?: string; onRetry?: () => void;
 }) {
-  const focus = useReportRetryFocus(scope, loaded, onRetry, { owner, reading });
+  const settledWithoutRetry = loaded && (showRuns || (!reading && refusal === undefined));
+  const focus = useReportRetryFocus(scope, settledWithoutRetry, onRetry, { owner, reading });
   const { identity, region } = focus;
   const removed = useRef<{ identity: typeof identity; toolbar: HTMLDivElement; active: Element }>(undefined);
   const menu = useRef<HTMLDivElement>(null);
