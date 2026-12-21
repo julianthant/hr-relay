@@ -4,6 +4,7 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { DateOnlySchema } from "../../../../rules/identity/ids.js";
 import { OathProfileSchema, type OathSubject } from "../../../../models/systems/ucpath/oath-signature.js";
 import { OathRefusalError } from "../../../../models/workflows/oath-signature/refusal.js";
+import { matchesExactPersonName } from "../../../../rules/matching/name-match.js";
 import { assertOathSubject } from "../../../../rules/ucpath/oath-signature.js";
 import { UCPATH_OATH_RECIPES as recipes } from "./oath-ui-registry.js";
 
@@ -42,6 +43,8 @@ export async function readOathSnapshot(access: OathPageAccess, subject: OathSubj
   if (await eid.count() !== 1 || await name.count() !== 1 || !await eid.isVisible() || !await name.isVisible()) throw new OathRefusalError("OATH_PROFILE_UNREADABLE");
   const displayedEid = (await eid.innerText()).trim();
   const displayedName = (await name.innerText()).trim();
+  const identity = OathProfileSchema.pick({ emplId: true, displayedName: true }).parse({ emplId: displayedEid, displayedName });
+  if (identity.emplId !== subject.emplId || !matchesExactPersonName(identity.displayedName, subject.expectedName)) throw new OathRefusalError("OATH_IDENTITY_MISMATCH");
   const dates = await readDisplayedDates(frame);
   const empty = frame.getByText(recipes.empty, { exact: false });
   const emptyCount = await empty.count();

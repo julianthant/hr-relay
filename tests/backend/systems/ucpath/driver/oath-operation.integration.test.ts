@@ -19,7 +19,7 @@ async function browserFixture(options: {
 } = {}) {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
-  const state = { profile: false, dates: options.dates ?? [], saves: 0, searches: [] as string[] };
+  const state = { profile: false, dates: options.dates ?? [], saves: 0, searches: [] as string[], postedSaves: [] as { emplId: string | null; date: string | null }[] };
   await page.route("**/*", async route => {
     const request = route.request();
     if (new URL(request.url()).pathname !== "/fixture-frame") {
@@ -34,6 +34,7 @@ async function browserFixture(options: {
     if (body.get("action") === "back") state.profile = false;
     if (body.get("action") === "save") {
       state.saves += 1;
+      state.postedSaves.push({ emplId: body.get("emplId"), date: body.get("date") });
       if (options.ignoreSave !== true) state.dates = [body.get("date") ?? ""];
     }
     await route.fulfill({ contentType: "text/html", body: html.replace("__FIXTURE__", JSON.stringify({
@@ -161,6 +162,61 @@ describe("UCPath Oath Signature source-backed page operations", () => {
         expect(await frame.locator('span[id="EFFDT$0"]').textContent()).toBe("11/02/2026");
       }
       await expect(f.driver.saveOathSignature(OATH_TARGET, capability())).rejects.toMatchObject({ code: "OATH_DATE_CONFLICT" });
+      expect(f.state.saves).toBe(0);
+    } finally { await f.browser.close(); }
+  });
+  it.each([
+    { eventType: "submit", field: "employee", code: "OATH_IDENTITY_MISMATCH" },
+    { eventType: "submit", field: "date", code: "OATH_DATE_CONFLICT" },
+    { eventType: "click", field: "missing date", code: "OATH_PROFILE_UNREADABLE" },
+    { eventType: "preflight", field: "employee and unreadable date", code: "OATH_IDENTITY_MISMATCH" },
+  ])("refuses $field drift at $eventType with $code", async ({ eventType, field, code }) => {
+    const f = await browserFixture();
+    try {
+      const prepared = await f.driver.stageOathSignature(OATH_TARGET);
+      expect(prepared).toMatchObject({ observation: "staged", dates: [OATH_TARGET.signatureDate], emplId: OATH_TARGET.emplId });
+      const frame = f.page.frameLocator("#ptifrmtgtframe");
+      const save = frame.getByRole("button", { name: "Save", exact: true });
+      await save.evaluate((button, { emplId, eventType, field }) => {
+        const doc = button.ownerDocument;
+        const form = button.closest("form");
+        const displayedId = doc.getElementById("JPM_PROFILE_EMPLID$1$");
+        const displayedName = doc.getElementById("PERSON_NAME_NAME_DISPLAY");
+        const formSubject = doc.querySelector<HTMLInputElement>('input[name="emplId"]');
+        const formDate = doc.querySelector<HTMLInputElement>('input[name="date"]');
+        const date = doc.querySelector('span[id="EFFDT$0"]');
+        if (!form || !displayedId || !displayedName || !formSubject || !formDate || !date) throw new Error("missing fixture Save fields");
+        const drift = () => {
+          if (field.startsWith("employee")) {
+            displayedId.textContent = emplId;
+            displayedName.textContent = "Example, Blair";
+            formSubject.value = emplId;
+          }
+          if (field === "employee and unreadable date") date.textContent = "unreadable";
+          if (field === "missing date") date.remove();
+          if (field === "date") {
+            date.textContent = "11/02/2026";
+            formDate.value = "11/02/2026";
+          }
+        };
+        if (eventType === "preflight") drift();
+        else (eventType === "submit" ? form : button).addEventListener(eventType, drift, { once: true });
+      }, { emplId: foreignEmplId, eventType, field });
+
+      const [result] = await Promise.allSettled([f.driver.saveOathSignature(OATH_TARGET, capability())]);
+      expect(f.state.postedSaves).toEqual([]);
+      expect(f.state.saves).toBe(0);
+      expect(result).toMatchObject({ status: "rejected", reason: { name: "OathRefusalError", code } });
+      const changedEmployee = field.startsWith("employee");
+      expect(await frame.locator('[id="JPM_PROFILE_EMPLID$1$"]').textContent()).toBe(changedEmployee ? foreignEmplId : OATH_TARGET.emplId);
+      expect(await frame.locator('input[name="emplId"]').inputValue()).toBe(changedEmployee ? foreignEmplId : OATH_TARGET.emplId);
+      expect(await frame.locator("#PERSON_NAME_NAME_DISPLAY").textContent()).toBe(changedEmployee ? "Example, Blair" : prepared.displayedName);
+      const date = frame.locator('span[id="EFFDT$0"]');
+      if (field === "missing date") expect(await date.count()).toBe(0);
+      else expect(await date.textContent()).toBe(field === "date" ? "11/02/2026" : field === "employee" ? "11/01/2026" : "unreadable");
+      expect(await frame.locator('input[name="date"]').inputValue()).toBe(field === "date" ? "11/02/2026" : "11/01/2026");
+      await expect(f.driver.saveOathSignature(OATH_TARGET, capability())).rejects.toMatchObject({ code: "OATH_DATE_CONFLICT" });
+      expect(f.state.postedSaves).toEqual([]);
       expect(f.state.saves).toBe(0);
     } finally { await f.browser.close(); }
   });

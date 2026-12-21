@@ -11,7 +11,11 @@ import { openOathProfile, readOathSnapshot, parseOathDisplayDate, type OathPageA
 import { UCPATH_OATH_RECIPES as recipes } from "./oath-ui-registry.js";
 
 type OathSaveDispatch = "pending" | "accepted" | "refused";
-type OathSaveVerdict = { dispatch: OathSaveDispatch; observedDate: string | undefined };
+type OathSaveVerdict = {
+  dispatch: OathSaveDispatch;
+  refusal?: ConstructorParameters<typeof OathRefusalError>[0];
+  observedDate?: string;
+};
 type OathSaveExpected = {
   emplId: string;
   displayedName: string;
@@ -25,52 +29,52 @@ type OathSaveExpected = {
 function guardOathSave(button: Element, expected: OathSaveExpected) {
   const doc = button.ownerDocument, view = doc.defaultView, listen = new AbortController();
   if (!view) throw new Error("commit control has no active window");
-  const snapshot = () => {
+  const control = button instanceof HTMLButtonElement || button instanceof HTMLInputElement ? button : undefined;
+  const form = control?.form, nativeSubmit = form != null && control?.type === "submit";
+  const snapshot = (): OathSaveVerdict => {
     const value = (selector: string) => {
       const [node, ...duplicates] = Array.from(doc.querySelectorAll(selector));
       if (duplicates.length !== 0 || !(node instanceof HTMLElement) || node.hidden) return;
       const style = view.getComputedStyle(node);
-      if (style.display === "none" || style.display === "contents" || style.visibility === "hidden"
-        || node.getClientRects().length === 0) return;
-      return node.innerText.trim() || undefined;
+      return style.display === "none" || style.display === "contents" || style.visibility === "hidden"
+        || node.getClientRects().length === 0 ? undefined : node.innerText.trim() || undefined;
     };
+    const eid = value(expected.eidSelector), name = value(expected.nameSelector);
     const forms = [...doc.querySelectorAll('input[name="emplId"]')];
-    if (value(expected.eidSelector) !== expected.emplId || value(expected.nameSelector) !== expected.displayedName
-      || doc.querySelectorAll(expected.datesSelector).length !== 1
-      || !(forms.length === 0 || (forms.length === 1 && forms[0] instanceof HTMLInputElement && forms[0].value === expected.emplId))) return;
-    const rawDate = value(expected.dateSelector);
-    const match = rawDate?.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u);
-    return match ? `${match[3]}-${match[1]?.padStart(2, "0")}-${match[2]?.padStart(2, "0")}` : rawDate;
+    if ((eid && eid !== expected.emplId) || (name && name !== expected.displayedName)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
+    if (!eid || !name || doc.querySelectorAll(expected.datesSelector).length !== 1) return { dispatch: "refused", refusal: "OATH_PROFILE_UNREADABLE" };
+    if (forms.length > 1 || !forms.every(input => input instanceof HTMLInputElement && input.value === expected.emplId)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
+    const rawDate = value(expected.dateSelector), match = rawDate?.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u);
+    const observedDate = match ? `${match[3]}-${match[1]?.padStart(2, "0")}-${match[2]?.padStart(2, "0")}` : rawDate;
+    return observedDate === expected.signatureDate ? { dispatch: "pending" } : { dispatch: "refused", observedDate, refusal: "OATH_PROFILE_UNREADABLE" };
   };
-  let observedDate = snapshot();
-  let dispatch: OathSaveDispatch = observedDate === expected.signatureDate ? "pending" : "refused";
+  let state = snapshot(), clickReady = false;
   const verdict = Promise.withResolvers<OathSaveVerdict>();
-  if (dispatch === "refused") verdict.resolve({ dispatch, observedDate });
+  const eligible = (event: Event) => event instanceof SubmitEvent
+    ? clickReady && !event.defaultPrevented && event.target === form && event.submitter === button && control?.form === form : !clickReady;
+  const completesSave = (event: Event) => event.eventPhase === Event.BUBBLING_PHASE
+    && (event.type === "submit" || (clickReady && !nativeSubmit));
   const inspect = (event: Event) => {
-    if (!event.composedPath().includes(button)) return;
+    if (event.type !== "submit" && !event.composedPath().includes(button)) return;
     let accept = false;
     try {
-      if (dispatch === "pending" && event.isTrusted) {
-        observedDate = snapshot();
-        accept = observedDate === expected.signatureDate;
-      }
+      if (state.dispatch !== "pending" || !event.isTrusted || !eligible(event)) return;
+      state = snapshot();
+      accept = state.dispatch === "pending";
+      if (accept && event.type === "click" && event.eventPhase === Event.BUBBLING_PHASE) clickReady = true;
+      if (accept && completesSave(event)) state = { dispatch: "accepted" };
     } finally {
       if (!accept) {
-        dispatch = "refused";
+        if (state.dispatch === "pending") state = { dispatch: "refused", refusal: "OATH_PROFILE_UNREADABLE" };
         event.preventDefault();
         event.stopImmediatePropagation();
-      } else if (event.type === "click" && event.eventPhase === Event.BUBBLING_PHASE) dispatch = "accepted";
-      if (dispatch !== "pending") verdict.resolve({ dispatch, observedDate });
+      }
+      if (state.dispatch !== "pending") verdict.resolve(state);
     }
   };
-  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) view.addEventListener(type, inspect, { capture: true, signal: listen.signal });
-  view.addEventListener("click", inspect, { signal: listen.signal });
-  view.addEventListener("submit", event => {
-    if (event.submitter !== button || dispatch === "accepted") return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true, signal: listen.signal });
-  return { verdict: verdict.promise, stop() { listen.abort(); verdict.resolve({ dispatch, observedDate }); } };
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "submit"]) view.addEventListener(type, inspect, { capture: true, signal: listen.signal });
+  for (const type of ["click", "submit"]) view.addEventListener(type, inspect, { signal: listen.signal });
+  return { verdict: verdict.promise, stop() { listen.abort(); verdict.resolve(state); } };
 }
 
 type OathSaveGuard = ReturnType<typeof guardOathSave>;
@@ -124,7 +128,7 @@ async function guardedOathClick(access: OathPageAccess, capability: OathCapabili
   const [click] = attempt.value;
   if (read.status === "fulfilled" && read.value.dispatch === "refused") {
     const date = DateOnlySchema.safeParse(read.value.observedDate);
-    throw new OathRefusalError(date.success && date.data !== expected.signatureDate ? "OATH_DATE_CONFLICT" : "OATH_IDENTITY_MISMATCH");
+    throw new OathRefusalError(date.success && date.data !== expected.signatureDate ? "OATH_DATE_CONFLICT" : read.value.refusal ?? "OATH_PROFILE_UNREADABLE");
   }
   if (click.status === "rejected") throw click.reason;
   if (read.status === "rejected") throw read.reason;
