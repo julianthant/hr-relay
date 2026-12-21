@@ -903,6 +903,16 @@
     {
       "folder": "src/backend/runs/lifecycle",
       "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": ["src/backend/runs/lifecycle/held-write-recheck.ts"],
+      "privateImporters": [
+        "src/backend/runs/lifecycle/run-claim-admission.ts",
+        "src/backend/runs/lifecycle/run-record-service.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
       "private": ["src/backend/runs/lifecycle/run-admission.ts"],
       "privateImporters": ["src/backend/runs/lifecycle/run-delegation.ts"],
       "frozenImports": []

@@ -578,6 +578,9 @@ execution evaluate the same condition; a skipped gate creates no operator decisi
 `parked-gate`, `parked-write`, and `terminal`. Terminal outcomes are `done`, `failed`, `cancelled`,
 `discarded`, `interrupted`, and `superseded`. `runTransitionViolation` checks legal edges.
 A terminal `interrupted` run may return to `queued`. An ordinary retry creates another run.
+Claim admission can restore a `queued` write check to its original `parked-write` when the retained
+launch mode is unavailable and the queued revision and original park are proved. The generic
+lifecycle transition rejects this edge.
 An authenticated read-only delegation refresh can also return an unapproved completed parent to
 `queued` on its existing row. A factory-proved aggregate with a read-only own graph can refresh
 its authenticated done or failed settlement after a failed writing member is replaced. It reuses

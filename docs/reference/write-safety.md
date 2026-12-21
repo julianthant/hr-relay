@@ -322,8 +322,9 @@ including delegated successors. Existing command replay returns its recorded out
 Same-attempt requeue retains the original mode and lifecycle recovery checks; it has no new
 launch check of its own. The runtime Preflight `runScope` checks the resolved run descriptor and
 envelope mode for top-level queued-run admission, worker claim and run session construction.
-Canonical worker claim selection skips queued runs whose resolved descriptor refuses their retained
-launch mode, including runs created before a hold. They stay visible in Queue and can be cancelled.
+Canonical worker claim selection skips ordinary queued runs whose resolved descriptor refuses their
+retained launch mode, including runs created before a hold. They stay visible in Queue and can be
+cancelled. Queued parked-write checks follow the restoration rules below.
 Eligible runs keep their claim order and still pass final Preflight before claiming.
 A hold grants no authority to change an interrupted attempt's mode or resolve an uncertain write.
 
@@ -420,6 +421,14 @@ A recheck optionally accepts `transactionId` only when the completion verifier i
 `requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence` in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck settlement also requires the current running worker claim. The original parked browser attempt remains immutable. The recheck request audit and settled intent authenticate confirmation history and canonical receipts through the recovery-probe proof source.
 
 A lost or crashed recheck claim returns claimed, validating, or running execution to `parked-write`; the intent remains parked and its request is cleared. A fresh operator command is required to check again.
+
+A queued recheck, absence check or read-back closure whose launch mode is unavailable returns to
+`parked-write` when selected at canonical claim admission. Restoration requires the exact queued
+revision from the audited continuation, the authenticated request and immutable attempt, and matching
+native park evidence. Later queued revisions and unproved checks stay queued and unclaimed.
+Claim admission clears the request and journals the restore in one transaction. The original intent
+generation, attempt, code, message, park time and timeline evidence remain available for review.
+The restore issues no claim, retry or write. A later independent claim follows the usual queue order.
 
 `requireWriteResolutionBinding` checks the consumed semantic surface. Exact contract-closure identity is sufficient. When the closure changes, the module checks workflow identity, descriptor version, transaction node, canonical-input schema, re-derived permanent key, and retained binding identity. Missing evidence, schema failure, and key drift remain distinct refusal categories. There is no force or waiver arm. Settling an intent does not re-plan its run onto a changed descriptor.
 
