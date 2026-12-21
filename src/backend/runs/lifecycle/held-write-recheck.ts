@@ -126,7 +126,8 @@ function authenticatedWorkerPark(repositories: AuthorityRepositories, run: RunRe
     const { workerId, claimGeneration } = entry.command.fence;
     const request = { commandId, runId, claim: { workerId, claimGeneration }, lifecycle,
       ...(operation === "sequencer-transition" ? { expectedVersion: version - 1 } : {}) };
-    return claimGeneration === run.claimGeneration && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify(request);
+    const runClaimGeneration: number = run.claimGeneration;
+    return claimGeneration === runClaimGeneration && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify(request);
   }
   return false;
 }
@@ -167,7 +168,7 @@ function authenticatedRename(repositories: AuthorityRepositories, runId: string,
 function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRecord, intent: RequestedIntent, event: TimelineEvent): boolean {
   const lifecycle = parkedLifecycle(intent, event.occurredAt);
   const { runId } = run.envelope;
-  for (let version = intent.recheck.expectedRunVersion; version > 1;) {
+  for (let version: number = intent.recheck.expectedRunVersion; version > 1;) {
     if (authenticatedWorkerPark(repositories, run, { event, lifecycle }, version)) return true;
     if (authenticatedPriorRestore(repositories, runId, lifecycle, version)) version -= 2;
     else if (authenticatedRename(repositories, runId, version)) version -= 1;
