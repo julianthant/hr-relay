@@ -30,9 +30,15 @@ function failureSpan(record: TimelineEventRecord, failure: FailureRecord) {
 
 type Observation = Extract<NonNullable<ReturnType<typeof failureSpan>>, { t: "data.observed" }>;
 type Display = z.infer<typeof FailureDisplaySchema>;
+type ProgressContext = {
+  descriptor: ReturnType<RunDetailQueryDeps["descriptors"]["resolve"]>;
+  historical: boolean;
+  protectedInput: boolean;
+};
+const unverifiedI9Observation = { state: "unverified" } as const;
 
 function observedProgress(event: Observation, failure: FailureRecord,
-  { descriptor, historical, protectedInput }: { descriptor: ReturnType<RunDetailQueryDeps["descriptors"]["resolve"]>; historical: boolean; protectedInput: boolean },
+  { descriptor, historical, protectedInput }: ProgressContext,
   progress: { lastCompleted?: string; field?: Display["field"] }) {
   if (Date.parse(event.observedAt) > Date.parse(failure.occurredAt)) return;
   if (event.nodeId !== nodeIdOfTaskSpanPath(event.spanPath)) throw new LogIdentityRefusedError("RUN_LOG_FAILURE_NATIVE_IDENTITY_MISMATCH");
@@ -63,8 +69,17 @@ export function failureDisplayFacts(deps: RunDetailQueryDeps, run: RunRecord, fa
   const title = failure.nodeId === undefined ? undefined : labels.get(failure.nodeId);
   const protectedInput = retainedRunProtectedBindings(run).length > 0;
   const projected = projectFailureForOperator(failure, protectedInput);
-  const observation = delegatedI9Observation(deps, run, failure) ?? projected.summary;
+  const delegated = delegatedI9Observation(deps, run, failure);
+  const observation = delegated?.state === "unverified"
+    ? `${projected.summary} The delegated I-9 lookup reason could not be verified.`
+    : delegated?.text ?? projected.summary;
   const display = { ...projectFailureDisplay(projected), ...(title === undefined ? {} : { title }), observation };
+  const progress = timelineProgress(records, failure, labels, { descriptor, historical, protectedInput });
+  return { ...display, ...(title === undefined ? {} : { attemptedAction: title }), ...progress };
+}
+
+function timelineProgress(records: readonly TimelineEventRecord[], failure: FailureRecord,
+  labels: ReadonlyMap<string, string>, context: ProgressContext) {
   const progress: { lastCompleted?: string; field?: Display["field"] } = {};
   for (const record of records) {
     const event = failureSpan(record, failure);
@@ -74,10 +89,10 @@ export function failureDisplayFacts(deps: RunDetailQueryDeps, run: RunRecord, fa
       const label = nodeId === undefined ? undefined : labels.get(nodeId);
       if (label !== undefined) progress.lastCompleted = label;
     } else if (event.t === "data.observed") {
-      observedProgress(event, failure, { descriptor, historical, protectedInput }, progress);
+      observedProgress(event, failure, context, progress);
     }
   }
-  return { ...display, ...(title === undefined ? {} : { attemptedAction: title }), ...progress };
+  return progress;
 }
 
 function delegatedI9Observation({ canonical }: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord) {
@@ -88,21 +103,30 @@ function delegatedI9Observation({ canonical }: RunDetailQueryDeps, run: RunRecor
     if (authority.runs.get(run.envelope.runId) === undefined) return undefined;
     const lookup = authority.dependencies.groups(run.envelope.runId).find(({ group }) =>
       group.invocation.nodeId === "i9-lookup-child" && group.invocation.edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID);
-    const child = lookup?.group.children[0]?.terminal?.run;
-    if (lookup?.group.children.length !== 1 || child?.envelope.workflow !== "i9-lookup"
-      || child.lifecycle.state !== "terminal" || child.lifecycle.outcome !== "failed") return undefined;
+    if (lookup === undefined) return undefined;
+    const child = lookup.group.children[0]?.terminal?.run;
+    if (lookup.group.children.length !== 1 || child?.envelope.workflow !== "i9-lookup"
+      || child.lifecycle.state !== "terminal" || child.lifecycle.outcome !== "failed") return unverifiedI9Observation;
     return i9FailureObservation(child, child.lifecycle.failureId, authority.failures, failure);
   });
 }
 
 function i9FailureObservation(child: RunRecord, failureId: string | undefined,
   failures: AuthorityRepositories["failures"], parentFailure: FailureRecord) {
-  if (failureId === undefined) throw new Error("I-9 lookup child failure ID is missing");
+  if (failureId === undefined) return unverifiedI9Observation;
   const failed = failures.get(failureId);
-  if (failed === undefined || failed.failureId !== failureId) throw new Error("I-9 lookup child failure authority is unavailable");
-  assertTrustEvidenceIdentity(child, failed, "delegated I-9 lookup failure");
-  if (Date.parse(failed.occurredAt) > Date.parse(parentFailure.occurredAt) || failed.taskId !== I9ReadSection2Signer.id) return undefined;
+  if (failed === undefined || failed.failureId !== failureId) return unverifiedI9Observation;
+  try {
+    assertTrustEvidenceIdentity(child, failed, "delegated I-9 lookup failure");
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.startsWith("TRUST_EVIDENCE_IDENTITY_MISMATCH: ")) throw error;
+    return unverifiedI9Observation;
+  }
+  if (Date.parse(failed.occurredAt) > Date.parse(parentFailure.occurredAt) || failed.taskId !== I9ReadSection2Signer.id) {
+    return unverifiedI9Observation;
+  }
   const { code } = failed;
   return code === "I9_AUDIT_INCONCLUSIVE" || code === "I9_SEARCH_INCOMPLETE_RECORD"
-    ? `${operatorFailureSentence(code)} No profile was created.` : undefined;
+    ? { state: "verified", text: `${operatorFailureSentence(code)} No profile was created.` } as const
+    : unverifiedI9Observation;
 }

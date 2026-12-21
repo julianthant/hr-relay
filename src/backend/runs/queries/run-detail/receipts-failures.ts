@@ -1,6 +1,6 @@
 import { failureCodeFromTaskCode } from "../../../../models/failures/error-catalog.js";
 import { StartPlanRequestSchema, type StartPlanRequest } from "../../../../models/dashboard/start-plan.js";
-import { RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
+import { isSupersededFailureRetrySource, RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
 import { sourceBrowserMode } from "../../start/rerun-values.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { readStoredFailureEvidence, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
@@ -26,6 +26,7 @@ import { requireTrustRun, assertTrustEvidenceIdentity } from "../../trust/run-re
 import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
+import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
 import { failureDetailWire } from "./failure-evidence.js";
 import { failureDisplayFacts } from "./failure-progress.js";
 
@@ -155,14 +156,20 @@ function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: Failure
       || source.state !== "present" || source.disposition !== "live"
       || run.input.parsed?.value === undefined || repositories.runs.admission().state !== "open"
       || repositories.writeIntents.listByRun(run.envelope.runId).length > 0) return undefined;
+    if (isSupersededFailureRetrySource(repositories, source.run)) return undefined;
     if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
       .some(attempt => attempt.envelope.runId !== run.envelope.runId && attempt.lifecycle.state !== "terminal")) return undefined;
-    if (run.envelope.parent !== undefined && !ocrChildRetryAvailable(repositories, canonical.reader, run,
-      workflowId => canonical.descriptors.resolve(workflowId)) && !aggregateMemberRetryAvailable(repositories, canonical.reader, run,
-      workflowId => canonical.descriptors.resolve(workflowId))) return undefined;
+    if (!failureRetryAllowedByParent(repositories, canonical, run)) return undefined;
     return FailureRetryWireSchema.parse({ key: "retry-failed-step", label: "Retry step", kind: "command", command: "retry",
       expectedVersion: run.version, intent: "neutral", icon: "retry", placement: ["banner"] });
   });
+}
+
+function failureRetryAllowedByParent(repositories: AuthorityRepositories, canonical: NonNullable<RunDetailQueryDeps["canonical"]>, run: RunRecord) {
+  if (run.envelope.parent === undefined) return true;
+  const resolve = (workflowId: string) => canonical.descriptors.resolve(workflowId);
+  return ocrChildRetryAvailable(repositories, canonical.reader, run, resolve)
+    || aggregateMemberRetryAvailable(repositories, canonical.reader, run, resolve);
 }
 
 export function failureRecovery(deps: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord): object {

@@ -18,10 +18,10 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { projectStartSteps } from "./step-selection.js";
 import { isInterruptedRerunSource, planInterruptedRerun } from "./recovery-plan.js";
 import { RunContinuationSchema } from "../../../models/run/continuation.js";
-import { RerunRefusedError } from "./rerun-source.js";
+import { isSupersededFailureRetrySource, RerunRefusedError } from "./rerun-source.js";
 import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelegationOutput, matchesKey, validateRerunWriteProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
 
-export { RerunRefusedError } from "./rerun-source.js";
+export { isSupersededFailureRetrySource, RerunRefusedError } from "./rerun-source.js";
 
 function field(value: unknown, path: string): JsonValue {
   let current: unknown = value;
@@ -59,6 +59,9 @@ function warningSource(request: WarningRequest): WarningSource {
   if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
   if (run.version !== source.expectedVersion) throw new RerunRefusedError("source-stale", "Rerun source revision changed; replan");
   if (run.envelope.workflow !== descriptor.id) throw new RerunRefusedError("schema-mismatch", "Rerun source workflow changed");
+  if (isSupersededFailureRetrySource(repositories, run)) {
+    throw new RerunRefusedError("source-stale", "A newer attempt replaced this failure. Open the latest attempt before rerunning.");
+  }
   const older = run.envelope.contractFingerprint !== descriptor.contractFingerprint || run.envelope.descriptorVersion !== descriptor.version;
   const context = { ...request, run, older };
   validateEligibility(context);
