@@ -14,6 +14,7 @@ import { assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import { ONBOARDING_I9_LOOKUP_EDGE_ID } from "../../../../models/workflows/i9-lookup/input.js";
 import { I9ReadSection2Signer } from "../../../../models/systems/i9/read-section2-signer.js";
+import { isAuthorityInspectionIntegrityFailure } from "../../../storage/sqlite/authority-errors.js";
 import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
 
 function failureSpan(record: TimelineEventRecord, failure: FailureRecord) {
@@ -105,9 +106,8 @@ function delegatedI9Observation({ canonical }: RunDetailQueryDeps, run: RunRecor
     try {
       groups = authority.dependencies.groups(run.envelope.runId);
     } catch (error) {
-      if (error instanceof Error && (error.message === "delegation-child-terminal-evidence-unavailable"
-        || error.message === "delegation-child-terminal-evidence-mismatch")) return unverifiedI9Observation;
-      throw error;
+      if (!isDelegatedTerminalProofRefusal(error)) throw error;
+      return unverifiedI9Observation;
     }
     const lookup = groups.find(({ group }) =>
       group.invocation.nodeId === "i9-lookup-child" && group.invocation.edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID);
@@ -117,6 +117,12 @@ function delegatedI9Observation({ canonical }: RunDetailQueryDeps, run: RunRecor
       || child.lifecycle.state !== "terminal" || child.lifecycle.outcome !== "failed") return unverifiedI9Observation;
     return i9FailureObservation(child, child.lifecycle.failureId, authority.failures, failure);
   });
+}
+
+function isDelegatedTerminalProofRefusal(error: unknown): boolean {
+  return error instanceof Error && (error.message === "delegation-child-terminal-evidence-unavailable"
+    || error.message === "delegation-child-terminal-evidence-mismatch"
+    || (error.message === "terminal-failure-result-mismatch" && isAuthorityInspectionIntegrityFailure(error)));
 }
 
 function i9FailureObservation(child: RunRecord, failureId: string | undefined,
