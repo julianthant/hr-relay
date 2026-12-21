@@ -2,6 +2,7 @@ import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { SettingsQueries } from "../../client/queries/settings-queries.js";
 import { readWithDeadline } from "../../client/read-deadline.js";
 import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";
+import type { DuoKeysPort } from "../settings/account/duo-key-change-model.js";
 import type { RunCheckRow, RunChecksState } from "./run-checks-model.js";
 
 const SSO = "secrets.ucpath-sso";
@@ -40,6 +41,16 @@ export async function resolveRunAccess(
   const field = ucpathUserId.present ? "password" : "username";
   return { state: "ready", rows: state.rows.map(row =>
     row.verdict === "fail" && row.check === SSO ? setupRow(row, field) : row) };
+}
+
+export async function resolveDuoAccess(state: RunChecksState, duoKeys: Pick<DuoKeysPort, "read"> | undefined, signal: AbortSignal): Promise<RunChecksState> {
+  if (duoKeys === undefined || state.state !== "ready" || !state.rows.some(row => row.check === DUO && row.verdict === "fail")) return state;
+  try {
+    const snapshot = await readWithDeadline(abort => duoKeys.read(abort), "DUO_CREDENTIAL_UNAVAILABLE", undefined, signal);
+    return withDuoSetup(state, !signal.aborted, snapshot.keys.length === 0);
+  } catch {
+    return state;
+  }
 }
 
 export function withDuoSetup(state: RunChecksState, eligible: boolean, duoNotSetUp: boolean | undefined): RunChecksState {

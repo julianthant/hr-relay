@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, it, vi } from "vitest";
+import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { createSettingsQueries } from "../../../../src/dashboard/client/queries/settings-queries.js";
 import { createDashboardTransport } from "../../../../src/dashboard/client/transport.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
@@ -231,4 +232,58 @@ it("does not offer to fix Duo when its setup status is unknown", async () => {
   assert.equal(open.mock.calls.length, 1);
   assert.equal(dialog.disabled("Start run"), true);
   assert.deepEqual(h.closed, []);
+});
+
+
+it.each([false, true].flatMap(rerun => ["empty", "foreign", "stale", "unavailable", "nonempty"].map(inventoryState => ({ rerun, inventoryState }))))(
+  "checks current Duo inventory ($inventoryState), rerun = $rerun", async ({ rerun, inventoryState }) => {
+  const target = { profileId: "00000000-0000-4000-8000-000000000001", epoch: 7 };
+  const inventory = vi.fn(async () => {
+    if (inventoryState === "unavailable") return Response.json({ state: "error", code: "DUO_CREDENTIAL_UNAVAILABLE" }, { status: 503 });
+    return Response.json({ ...target,
+      ...(inventoryState === "foreign" ? { profileId: "00000000-0000-4000-8000-000000000002" } : {}),
+      ...(inventoryState === "stale" ? { epoch: 6 } : {}),
+      snapshot: { revision: 2, keys: inventoryState === "nonempty" ? [{ id: "a".repeat(64), shortId: "fixture", addedAt: "2026-01-01T00:00:00Z" }] : [] },
+    });
+  });
+  const client = createDashboardClient({ baseUrl: "http://relay.test", fetchImpl: async url => {
+    if (new URL(url).pathname === "/api/v1/profile/state") return Response.json({ state: "active", ...target, duoState: "ready" }, { headers: { "x-relay-session": "fixture-session" } });
+    assert.equal(new URL(url).pathname, "/api/v1/profile/account/duo-keys");
+    return inventory();
+  } });
+  const active = await client.readProfileSession();
+  assert.equal(active.state, "active");
+  assert.equal(active.duoState, "ready");
+  const open = vi.fn(), planned = vi.fn(async () => { throw new Error("Unexpected plan"); }), executed = vi.fn(async () => { throw new Error("Unexpected command"); });
+  let report = h.readiness([duo]);
+  const dialog = await h.openDialog(h.stubClient({
+    readPreflight: async () => report, submitStartPlan: planned, executeCommand: executed,
+    rerunValues: async () => ({ state: "available", snapshot }),
+  }), { workflows: [typed], panelWorkflowId: typed.workflowId,
+    ...(rerun ? { rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick: true } : {}) });
+  const props = { settingsFix: { duoNotSetUp: false, duoKeys: { read: (signal?: AbortSignal) => client.readProfileDuoKeys(target, signal) }, open } };
+  await dialog.rerender(props);
+  if (!rerun) await dialog.type(h.TYPED);
+  if (dialog.stage() !== "Start") await dialog.press("Next");
+  await settleAll();
+  assert.deepEqual(open.mock.calls, inventoryState === "empty" ? [["account", "security.duo"]] : []);
+  assert.equal(inventory.mock.calls.length, 1);
+  assert.equal(dialog.disabled("Start live run"), true);
+  if (inventoryState !== "empty") {
+    assert.match(dialog.text(), /couldn’t verify the Duo security key/u);
+    assert.equal(document.querySelector("[data-run-check-fix]"), null);
+    assert.deepEqual([planned.mock.calls, executed.mock.calls, h.closed], [[], [], []]);
+    return;
+  }
+  await dialog.rerender({ ...props, hidden: true });
+  report = h.READY;
+  await dialog.rerender(props);
+  await settleAll();
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(dialog.disabled("Start live run"), false);
+  assert.deepEqual([planned.mock.calls, executed.mock.calls, h.closed], [[], [], []]);
+  if (!rerun) {
+    await dialog.press("1 Input");
+    assert.equal(dialog.typedInput().value, h.TYPED);
+  }
 });

@@ -1,3 +1,4 @@
+import type { DuoKeysPort } from "../settings/account/duo-key-change-model.js";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { firstRunSetup } from "./run-access-model.js";
@@ -106,7 +107,7 @@ export type RunStartDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   hidden?: boolean;
-  settingsFix?: Readonly<{ duoNotSetUp?: boolean | undefined; open: (section: string, target?: string) => void }>;
+  settingsFix?: Readonly<{ duoNotSetUp?: boolean | undefined; duoKeys?: Pick<DuoKeysPort, "read"> | undefined; open: (section: string, target?: string) => void }>;
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
   actorId: string;
@@ -150,7 +151,8 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const { isRerun, currentStage, workflow, openRowDrafts, send } = lifecycle;
   const typedOcr = openRowDrafts.some(offersOcrReadings);
   const checksStage = currentStage === "Start" || (!isRerun && currentStage === "Steps");
-  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp: props.settingsFix?.duoNotSetUp,
+  const { duoNotSetUp, duoKeys } = props.settingsFix ?? {};
+  const checks = useRunChecks(lifecycle.client, { workflowId: workflow?.workflowId, active: open && !hidden, duoNotSetUp, duoKeys,
     prepare: checksStage, open, requiresOcr: requiresOcrOf(lifecycle, typedOcr) });
   const fixCheck = useRunCheckNavigation(checks, props, lifecycle);
   const typedInputRef = useRef<HTMLTextAreaElement>(null);

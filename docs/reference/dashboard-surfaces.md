@@ -331,7 +331,8 @@ The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
 When every check passes it announces All checks passed, and the visible row says Ready to start.
 When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
-once at review for confirmed missing setup. The first missing username, password or Duo control
+once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
+inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control
 receives focus. Closing Settings keeps the draft in the mounted workspace and reads readiness
 again. Even a one-click rerun now waits for an explicit launch. If setup is still missing, use
 the failed check’s button to return to Account. Failed or unverified sign-in and key checks without

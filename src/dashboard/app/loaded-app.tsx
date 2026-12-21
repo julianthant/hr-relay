@@ -44,7 +44,7 @@ function WorkspaceFrame({ workspace, input }: { workspace: Workspace; input: Wor
         <WorkspaceAssistant workspace={workspace} />
         {Host && <Host />}
       </>}
-      <WorkspaceDialogs workspace={workspace} duoNotSetUp={input.profile.accountPage?.duoNotSetUp} />
+      <WorkspaceDialogs workspace={workspace} duoNotSetUp={input.profile.accountPage?.duoNotSetUp} duoKeys={input.profile.accountPage?.duoKeys} />
     </div>
   );
 }

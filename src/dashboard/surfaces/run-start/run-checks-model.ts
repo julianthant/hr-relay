@@ -10,9 +10,9 @@ import type { ChatGptAccountQueries } from "../../client/queries/chatgpt-account
 import { useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { CHECK_COPY } from "../settings/preflight/preflight-check-copy.js";
-import { resolveRunAccess, UNIVERSITY_CHECK_DESCRIPTIONS, withDuoSetup } from "./run-access-model.js";
+import { resolveDuoAccess, resolveRunAccess, UNIVERSITY_CHECK_DESCRIPTIONS, withDuoSetup } from "./run-access-model.js";
+import type { DuoKeysPort } from "../settings/account/duo-key-change-model.js";
 import { runCheckFix } from "../settings/preflight/preflight-remedy-model.js";
-
 export type RunCheckVerdict = "pass" | "warning" | "fail";
 export interface RunCheckRow {
   readonly check: string;
@@ -23,13 +23,11 @@ export interface RunCheckRow {
   readonly unverified?: true;
   readonly fix?: Readonly<{ section: string; label: string; target?: string }>;
 }
-
 export type RunChecksState =
   | Readonly<{ state: "checking" }>
   | Readonly<{ state: "ready"; rows: readonly RunCheckRow[] }>
   | Readonly<{ state: "unavailable"; message: string }>
   | Readonly<{ state: "sample-read-only"; message: string }>;
-
 const RANK: Readonly<Record<RunCheckVerdict, number>> = { fail: 0, warning: 1, pass: 2 };
 export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true): RunChecksState {
   if (wire.state !== "present") return { state: wire.code === "PREFLIGHT_SAMPLE_READ_ONLY" ? "sample-read-only" : "unavailable", message: wire.reason };
@@ -46,7 +44,6 @@ export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true):
   if (!ocrAvailable) rows.unshift({ check: "ocr.extract", title: "OCR page reading", description: ERROR_CATALOG.PROVIDER_UNAVAILABLE.text, verdict: "fail" });
   return { state: "ready", rows: rows.map((row, index) => ({ row, index })).sort((a, b) => RANK[a.row.verdict] - RANK[b.row.verdict] || a.index - b.index).map(({ row }) => row) };
 }
-
 export const runChecksBlocked = (state: RunChecksState): boolean =>
   state.state !== "ready" || state.rows.some(row => row.verdict === "fail");
 
@@ -55,6 +52,7 @@ type Selection = Parameters<PreflightQueries["readPreflight"]>[0];
 
 interface RunChecksScope {
   readonly duoNotSetUp?: boolean | undefined;
+  readonly duoKeys?: Pick<DuoKeysPort, "read"> | undefined;
   readonly workflowId: string | undefined;
   readonly active: boolean;
   readonly prepare: boolean;
@@ -68,6 +66,7 @@ interface ReadInput {
   readonly actorId: string | undefined;
   readonly requiresOcr: boolean;
   readonly posting: boolean;
+  readonly duoKeys: RunChecksScope["duoKeys"];
   readonly asked: Set<string>;
   readonly prepareNow: { readonly current: boolean };
   readonly writable: { readonly current: boolean };
@@ -126,7 +125,8 @@ async function readRunChecks(input: ReadInput, signal: AbortSignal): Promise<Run
     if (readiness === undefined) return;
     const [wire, ready] = await Promise.all([readiness, readOcrAvailability(input, signal)]);
     if (wire === undefined || signal.aborted) return;
-    return await resolveRunAccess(runCheckRows(wire, ready), input.client, signal);
+    const access = await resolveRunAccess(runCheckRows(wire, ready), input.client, signal);
+    return await resolveDuoAccess(access, input.duoKeys, signal);
   } catch (error: unknown) {
     return { state: "unavailable", message: runCheckFailure(error, failure.message) };
   }
@@ -145,7 +145,7 @@ function beginRead(input: ReadInput, setState: (state: RunChecksState) => void):
 const mayPrepare = (active: boolean, binding: ReturnType<typeof useDashboardCommandBinding>, readOnlyReason: ReturnType<typeof useDashboardReadOnlyReason>): boolean =>
   active && binding !== undefined && binding.scope.readOnlyReason === undefined && readOnlyReason === undefined;
 
-export function useRunChecks(client: RunChecksClient, { workflowId, active, prepare, open, requiresOcr, duoNotSetUp }: RunChecksScope) {
+export function useRunChecks(client: RunChecksClient, { workflowId, active, prepare, open, requiresOcr, duoNotSetUp, duoKeys }: RunChecksScope) {
   const binding = useDashboardCommandBinding();
   const readOnlyReason = useDashboardReadOnlyReason() ?? binding?.scope.readOnlyReason;
   const eligible = mayPrepare(active, binding, readOnlyReason);
@@ -153,11 +153,11 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
   writable.current = eligible;
   const actorId = binding?.scope.actorId;
   const authority = binding?.authority.epoch;
-  const scope = useMemo(() => ({ client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason }),
-    [client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason]);
+  const scope = useMemo(() => ({ client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoKeys }),
+    [client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoKeys]);
   const [read, setRead] = useState<Readonly<{ scope: typeof scope; state: RunChecksState }>>();
   const result: RunChecksState = read?.scope === scope ? read.state : { state: "checking" };
-  const state = withDuoSetup(result, eligible, duoNotSetUp);
+  const state = withDuoSetup(result, eligible && duoKeys === undefined, duoNotSetUp);
   const [rerun, setRerun] = useState<Readonly<{ workflowId: string; n: number }>>();
   const handled = useRef(0);
   const [held, setHeld] = useState<string>();
@@ -182,7 +182,7 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
     if (!active || workflowId === undefined) return;
     const posting = writable.current && rerun !== undefined && rerun.workflowId === workflowId && rerun.n > handled.current;
     if (rerun !== undefined) handled.current = Math.max(handled.current, rerun.n);
-    return beginRead({ client, workflowId, actorId, requiresOcr, posting, asked: asked.current, prepareNow, writable, hold: setHeld },
+    return beginRead({ client, workflowId, actorId, requiresOcr, posting, duoKeys: scope.duoKeys, asked: asked.current, prepareNow, writable, hold: setHeld },
       next => setRead({ scope, state: next }));
   }, [scope, rerun]);
   const recheck = useCallback(() => {
