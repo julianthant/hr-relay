@@ -53,7 +53,7 @@ const LIBRARY_NAME_RETENTION = 'Operator-approved spreadsheet management retains
 const COMPATIBILITY_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
   ...['workflows[].requiredWorkbookFields[]',
     'workflows[].workbookReference.id', 'workflows[].workbookReference.keyFieldId',
-    'workflows[].workbookReference.writableFields[]', 'workflows[].lastUsed.sources[].libraryId',
+    'workflows[].workbookReference.writableFields[]', 'workflows[].workbookReference.optionalFields[]', 'workflows[].lastUsed.sources[].libraryId',
     'workflows[].staleSources[].libraryId', 'workflows[].sources[].libraryId',
     'libraries[].libraryId',
     'libraries[].sheets[].workflows[].missingFields[]',

@@ -22,7 +22,7 @@ const STARTABLE = SERVED.filter(flow => flow.inputRun.state === "present" && flo
 
 describe("Run dialog footer and priority wording", () => {
   it("names every operator-startable workflow in the footer", async () => {
-    assert.deepEqual(STARTABLE.map(flow => flow.label).sort(), ["CRM Document Download", "Onboarding", "Person Lookup", "Separations", "Work-Study"]);
+    assert.deepEqual(STARTABLE.map(flow => flow.label).sort(), ["CRM Document Download", "Onboarding", "Person Lookup", "Process EID", "Separations", "Work-Study"]);
     for (const workflow of STARTABLE) {
       const dialog = await h.openDialog(h.stubClient({}), { workflows: SERVED, panelWorkflowId: workflow.workflowId });
       assert.match(dialog.text(), new RegExp(`${workflow.label} · \\d+ of \\d+ steps`), workflow.workflowId);

@@ -128,7 +128,7 @@ src/
 │          storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
-│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,
+│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onboarding,person-lookup,process-eid,process-eid-row,process-eid-results,
 │              separations,ucpath-check,work-study}/
 └── cli.ts
 ```
@@ -698,3 +698,14 @@ Task contract modules follow each task ID suffix: Emergency Contact uses `models
 The authority database binds `createAssistantM1HistoryRepository` for structured payloads, accepted-turn accounting, and reply correlation. Dashboard composition binds the service that reads and settles that history.
 
 `src/backend/runs/queries/run-retry.ts` owns read-only Lookup batch-root Retry eligibility. The Queue composition supplies it through the projection authority port. Native commands retain mutation authority.
+
+Process EID keeps captured-roster binding and its two-token rule in `src/rules/process-eid/`.
+It delegates Unicode name normalization and one-to-one name comparison to `src/rules/matching/name-match.ts`.
+`src/workflows/process-eid/` delegates approved rows and publishes a separate result workbook;
+`src/workflows/process-eid-row/` rejects duplicate transactions, reads UCPath and compares names.
+`src/workflows/process-eid-results/` binds one result table to one immutable publication child,
+allowing member recovery to preserve earlier workbooks. Its `tasks/publish-results.ts` reuses the shared
+workbook-result task contract without defining another implementation.
+Their contracts live under the matching `src/models/workflows/` folders.
+`src/backend/systems/ucpath/driver/transaction-employee-operation.ts` owns the exact transaction
+read; `transaction-employee-recipes.ts` retains source provenance pending live verification.

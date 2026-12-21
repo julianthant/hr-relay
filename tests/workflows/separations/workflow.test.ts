@@ -249,7 +249,7 @@ describe("workflow definition public equivalence characterization", () => {
           { kind: "headless", namespace: "workflow:separations" },
         ],
       },
-      registryIndex: 1,
+      registryIndex: 2,
     });
   });
 

@@ -209,7 +209,9 @@
     "src/workflows/separations/steps/identity-check/identity-check-input.ts",
     "src/workflows/separations/steps/kronos-timecard/kronos-timecard-input.ts",
     "src/workflows/separations/steps/kuali-extraction/kuali-extraction-display.ts",
-    "src/workflows/separations/steps/kuali-finalization/kuali-finalization-input.ts"
+    "src/workflows/separations/steps/kuali-finalization/kuali-finalization-input.ts",
+    "src/models/systems/ucpath/read-transaction-employee.ts",
+    "src/models/workflows/process-eid-row/match-employee.ts"
   ],
   "eid": [
     "01839dc846761db26d645d18cd524ca4e789f0e3ed1f7c55279b60fc6fa73215",
@@ -1157,7 +1159,8 @@
         "tests/support/fixtures/sign-in-refusal-probes.ts",
         "tests/support/helpers/browser/fake-ucpath-hire-page.ts",
         "tests/support/helpers/browser/fake-ucpath-paypath-page.ts",
-        "tests/support/helpers/browser/session-factory-fixtures.ts"
+        "tests/support/helpers/browser/session-factory-fixtures.ts",
+        "src/backend/systems/ucpath/driver/transaction-employee-operation.ts"
       ]
     },
     {
@@ -1758,6 +1761,36 @@
       "sha256": "08e50f3292e79795426a4d868cba748095ef3ded030826a2ccc3b45f45f6618c",
       "paths": [
         "tests/rules/spreadsheets/reference-rows.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "8a8429ddb677089a7d9ec3a6edf954363d62cf583d1de054b43055b447feec1f",
+      "paths": [
+        "tests/backend/workbooks/reference-capture.optional.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "073606ede0a83efff1385e2f385e70e42af78aa6e21d7f7372e5d0a6c872e62c",
+      "paths": [
+        "tests/rules/process-eid/name-match.test.ts",
+        "tests/workflows/process-eid/workflow.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "040f1b51af85b7727bead7a9e8b2e7218d190f0d14db7870ff236f29592dd8e3",
+      "paths": [
+        "tests/rules/process-eid/name-match.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "6b6a0c1069bc734a134ce8e6080413c03d28bab317cac5f0898d3bb677c01fa1",
+      "paths": [
+        "tests/rules/process-eid/roster.test.ts",
+        "tests/support/fixtures/process-eid.ts"
       ]
     }
   ]
