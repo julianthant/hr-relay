@@ -6,7 +6,6 @@ import { DashboardClientError } from "../../client/errors.js";
 import type { CommandExecutionReply,CommandOutcome,RetainedCommandAttempt,RetainedCommandRequest } from "./command-executor.js";
 
 type RefusedOutcome = Extract<CommandOutcome, { kind: "refused" }>;
-
 export type CommandAttemptView =
   | { readonly view: "pending" }
   | { readonly view: "landed"; readonly replayed: boolean; readonly children?: readonly CommandAttemptView[] }
@@ -26,12 +25,10 @@ export class CommandOutcomeInvalidError extends Error {
     this.name = "CommandOutcomeInvalidError";
   }
 }
-
 const UNKNOWN_OUTCOME_TEXT = "Not confirmed yet.";
 function feedback(code: "COMMAND_OUTCOME_UNCERTAIN" | "COMMAND_RESULT_IDENTITY_MISMATCH"): ErrorCatalogMessage {
   return { ...formatErrorCatalogFailure(createErrorCatalogFailure(code, {})), text: UNKNOWN_OUTCOME_TEXT };
 }
-
 export function uncertainOutcome(commandId: string, cause: unknown, reply?: CommandExecutionReply): CommandOutcome {
   const code = cause instanceof DashboardClientError && cause.code === "COMMAND_RESULT_IDENTITY_MISMATCH"
     ? "COMMAND_RESULT_IDENTITY_MISMATCH" : "COMMAND_OUTCOME_UNCERTAIN";
@@ -149,7 +146,10 @@ export type AttemptEvent =
   | { readonly type: "create" }
   | { readonly type: "dispatch"; readonly origin: "execute" | "replay" }
   | { readonly type: "check"; readonly retained: CommandAttemptView }
-  | { readonly type: "reply"; readonly via: "dispatch" | "check"; readonly family?: RetainedCommandRequest["family"]; readonly outcome: CommandOutcome; readonly scopeCurrent: boolean; readonly retainedReply?: AppliedReply | undefined }
+  | {
+      readonly type: "reply"; readonly via: "dispatch" | "check"; readonly family?: RetainedCommandRequest["family"];
+      readonly outcome: CommandOutcome; readonly scopeCurrent: boolean; readonly retainedReply?: AppliedReply | undefined;
+    }
   | { readonly type: "resolve"; readonly retained: CommandAttemptView; readonly outcome: CommandOutcome };
 export type AttemptSettlement = { readonly phase: "settled"; readonly outcome: CommandOutcome; readonly release: "all" | "settled-children" | "none" };
 export type AttemptMove = { readonly phase: "absent" | "pending"; readonly release: "none" } | AttemptSettlement;

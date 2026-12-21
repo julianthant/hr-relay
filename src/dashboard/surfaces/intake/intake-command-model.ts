@@ -23,7 +23,8 @@ export const intakeCheckScope = (executor: CommandExecutor | undefined, id: stri
   executor === undefined || id === undefined ? undefined : intakeEvidence.get(executor)?.get(id)?.checkScope;
 export const intakeFailureMessage = () => formatErrorCatalogFailure(createErrorCatalogFailure("TASK_UNHANDLED_FAILURE", {})).text;
 
-type CommandView = Readonly<{ client: DashboardClient; sessionId: string; scope: DashboardCommandBinding["scope"] | undefined; executor: CommandExecutor | undefined; openedCheckScope?: DashboardCommandBinding["scope"] | undefined }>;
+type CommandView = Readonly<{ client: DashboardClient; sessionId: string; scope: DashboardCommandBinding["scope"] | undefined;
+  executor: CommandExecutor | undefined; openedCheckScope?: DashboardCommandBinding["scope"] | undefined }>;
 type AdoptSession = (session: IntakeSessionWire, command?: IntakeRequest, keepRead?: boolean) => void;
 type CommandContext = Readonly<{
   live: () => boolean;

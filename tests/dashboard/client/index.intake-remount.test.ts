@@ -116,7 +116,10 @@ it.each(["newer read after command", "failed read after command", "failed read b
     },
     read: async count => {
       if (count === 2) return new Promise(resolve => { finishReadback = resolve; });
-      if (count === 3) return new Promise((resolve, reject) => { finishOpenRead = resolve; failOpenRead = reject; });
+      if (count === 3) return new Promise((resolve, reject) => {
+        finishOpenRead = resolve;
+        failOpenRead = reject;
+      });
       return Response.json(count === 1 ? before : reopened);
     },
   });
@@ -306,7 +309,7 @@ async function reopenDuringCorrectionCheck() {
   const before = FIXTURE_INTAKE_VALIDATED;
   const check = Promise.withResolvers<Response>();
   const reopen = Promise.withResolvers<Response>();
-  let reload: IntakeSessionWire | undefined;
+  let reload: IntakeSessionWire | Error | undefined;
   const h = await mountIntakeWorkspace(before, {
     post: async () => { throw new Error("Synthetic delivery loss"); },
     read: async (count, url) => {
@@ -320,6 +323,7 @@ async function reopenDuringCorrectionCheck() {
       if (count === 3) return check.promise;
       if (count === 4) return reopen.promise;
       assert.ok(reload);
+      if (reload instanceof Error) throw reload;
       return Response.json(reload);
     },
   });
@@ -344,10 +348,10 @@ async function reopenDuringCorrectionCheck() {
   assert.equal(h.button("Check what happened").disabled, true);
   const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
   assert.deepEqual(h.readUrls, [sessionUrl, `${sessionUrl}/commands/${request.commandId}`, sessionUrl, sessionUrl]);
-  return { h, checked, check, reopen, sessionUrl, serveReload: (session: IntakeSessionWire) => { reload = session; } };
+  return { h, checked, check, reopen, sessionUrl, serveReload: (response: IntakeSessionWire | Error) => { reload = response; } };
 }
 
-it.each([true, false])("blocks conflicting same-version correction reads (Check first: %s)", async checkFirst => {
+it.each([[true, false], [false, false], [true, true], [false, true]] as const)("blocks conflicting correction reads across stale retries (Check first: %s, higher recovery: %s)", async (checkFirst, higher) => {
   const { h, checked, check, reopen, sessionUrl, serveReload } = await reopenDuringCorrectionCheck();
   const contradictory = IntakeSessionWireSchema.parse({ ...checked, corrections: [], rowCount: checked.rowCount + 1 });
   const finishCheck = () => flush(() => check.resolve(Response.json(checked)));
@@ -361,20 +365,27 @@ it.each([true, false])("blocks conflicting same-version correction reads (Check 
   assert.equal(status(), "Could not read the latest session.");
   assert.match(h.host.textContent ?? "", new RegExp(`\\b${checked.rowCount} rows read\\b`, "u"));
   assert.equal(h.button("Validate").disabled, true);
-  serveReload(contradictory);
-  await flush(() => h.button("Retry reading the session").click());
-  assert.equal(h.button("Validate").disabled, true);
-  assert.equal(status(), "Could not read the latest session.");
+  const stale = FIXTURE_INTAKE_VALIDATED;
+  for (const response of [stale, contradictory, new Error("Synthetic Retry failure"), stale]) {
+    serveReload(response);
+    await flush(() => h.button("Retry reading the session").click());
+    assert.equal(h.button("Validate").disabled, true);
+    assert.equal(status(), "Could not read the latest session.");
+    assert.match(h.host.textContent ?? "", new RegExp(`\\b${checked.rowCount} rows read\\b`, "u"));
+  }
+  serveReload(stale);
   await h.render(false);
   await h.render();
   assert.equal(h.button("Validate").disabled, true);
   assert.equal(status(), "Could not read the latest session.");
-  serveReload(checked);
+  const fresh = { ...(higher ? contradictory : checked), expectedVersion: checked.expectedVersion + Number(higher), rowCount: checked.rowCount + 2 };
+  serveReload(fresh);
   await flush(() => h.button("Retry reading the session").click());
   assert.equal(h.button("Validate").disabled, false);
   assert.equal(status(), "");
+  assert.match(h.host.textContent ?? "", new RegExp(`\\b${fresh.rowCount} rows read\\b`, "u"));
   assert.equal(h.calls.length, 1);
-  assert.deepEqual(h.readUrls.slice(4), [sessionUrl, sessionUrl, sessionUrl]);
+  assert.deepEqual(h.readUrls.slice(4), Array<string>(6).fill(sessionUrl));
 });
 
 it("accepts same-version correction reads with different fetched overlays", async () => {
