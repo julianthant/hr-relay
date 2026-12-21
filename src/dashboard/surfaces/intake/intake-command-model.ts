@@ -55,7 +55,7 @@ function publishOutcome(
     if (typeof readback !== "object" || readback === null || !("session" in readback)) throw new Error("Intake confirmation lacks session evidence");
     const session = IntakeSessionWireSchema.parse(readback.session);
     const version = settlement.receipt?.appliedVersion ?? settlement.receipt?.noOpVersion ?? session.expectedVersion;
-    adopt(session, settlement.confirmation ? undefined : request, { keepRead: settlement.keepRead, version });
+    adopt(session, request, { keepRead: settlement.keepRead, version });
     if (!settlement.keepRead) setConfirmation(settlement.confirmation ?? null);
     setProblem(null);
     return;

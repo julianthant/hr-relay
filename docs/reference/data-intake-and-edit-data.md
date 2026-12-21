@@ -371,8 +371,9 @@ revision equals the submitted revision.
 
 When an eligible preparation receipt proves an earlier save or accepted no-op, Check shows
 **Earlier update confirmed** or **Earlier step accepted without a change** and keeps the latest
-session, including later edits and current validation. The operator's stage selection stays in place.
-With no explicit selection, the stage follows the current session. If Check settles while the
+session, including later edits and current validation. A receipt at the displayed revision follows
+the command's normal stage behavior. For an older receipt, the operator's stage selection stays in
+place. With no explicit selection, the stage follows the current session. If Check settles while the
 workspace is closed, reopening the same session under the same dashboard scope shows the
 confirmation once the current session loads, provided the command is still the latest attempt for
 that session.

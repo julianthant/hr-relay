@@ -100,7 +100,7 @@ it.each(["failed", "stale"] as const)("keeps verified newer edits visible with a
   assert.equal(fixture.posts(), 1);
 });
 
-it.each(["reload", "refusal"] as const)("preserves stage and dismisses an earlier confirmation on %s", async action => {
+it.each(["reload", "refusal"] as const)("applies the command at the displayed revision and dismisses its confirmation on %s", async action => {
   const fixture = await prepare();
   await act(async () => model.recovery?.retry());
   assert.equal(model.recovery, null);
@@ -108,7 +108,7 @@ it.each(["reload", "refusal"] as const)("preserves stage and dismisses an earlie
   assert.deepEqual(model.session, fixture.latest);
   if (action === "reload") await act(async () => model.reload());
   else await act(async () => model.setProblem({ kind: "not-sent", message: "Synthetic pre-send refusal" }));
-  assert.deepEqual({ confirmation: model.confirmation, applied }, { confirmation: null, applied: [] });
+  assert.deepEqual({ confirmation: model.confirmation, applied }, { confirmation: null, applied: ["validate-intake"] });
   assert.equal(fixture.posts(), 1);
 });
 
