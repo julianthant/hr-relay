@@ -49,6 +49,16 @@ async function fixture(options: Parameters<typeof peopleEditor>[2] & {
   return { page, driver, saves, stop, visits: () => visits };
 }
 
+async function assertVisibleEmployeeSaved(concealment: string) {
+  const f = await fixture({ fullPage: true });
+  await f.driver.stagePayRule(target);
+  await f.page.locator(".empName").evaluate((node, attribute) => {
+    node.insertAdjacentHTML("afterend", `<div class="empName" title="Other 10000002" ${attribute}>Other 10000002</div>`);
+  }, concealment);
+  await f.driver.savePayRule(target, capability());
+  assert.equal(await f.saves(), 1);
+}
+
 describe("People editor through the New Kronos driver", () => {
   it.each([false, true])("stages, saves once and reloads the exact dated entry, full page = %s", async fullPage => {
     const f = await fixture({ fullPage, addRow: fullPage });
@@ -260,14 +270,12 @@ describe("People editor through the New Kronos driver", () => {
     assert.equal(await f.saves(), 0);
   });
 
-  it.each(["hidden", 'style="visibility:hidden"'])("saves the visible employee with a concealed header %#", async concealment => {
-    const f = await fixture({ fullPage: true });
-    await f.driver.stagePayRule(target);
-    await f.page.locator(".empName").evaluate((node, attribute) => {
-      node.insertAdjacentHTML("afterend", `<div class="empName" title="Other 10000002" ${attribute}>Other 10000002</div>`);
-    }, concealment);
-    await f.driver.savePayRule(target, capability());
-    assert.equal(await f.saves(), 1);
+  it("saves the visible employee when a hidden header names another", () => {
+    return assertVisibleEmployeeSaved("hidden");
+  });
+
+  it("saves the visible employee when a visibility:hidden header names another", () => {
+    return assertVisibleEmployeeSaved('style="visibility:hidden"');
   });
 
   it("continues to settlement when Save reloads People", async () => {
