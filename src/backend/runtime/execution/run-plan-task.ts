@@ -1,4 +1,4 @@
-import { readAttemptOrContinuationCheckpoint, readRunCheckpoint, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { originalCheckpoint, readAttemptOrContinuationCheckpoint, readRunCheckpoint, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { ReadWorkbookReference } from "../../../models/processing/workbooks/read-reference.js";
 import { CompareReferenceFields } from "../../../models/processing/workbooks/reference-fields.js";
@@ -196,6 +196,20 @@ function refuseRestart(p: Planning, node: TaskRuntimeNode, stored: ReturnType<ty
     return true;
   }
   return false;
+}
+
+export function replaySettledSaveRead(p: Planning, node: RuntimeFlowNode) {
+  const { deps, initial, nodes } = p.context;
+  const settled = p.settledSave;
+  if (node.kind !== "task" || settled === undefined || !settled.node.dependsOn.includes(node.id)
+    || nodes.some(other => other !== settled.node && other.dependsOn.includes(node.id))) return false;
+  const record = originalCheckpoint(deps.authority.authority, initial, String(node.id), settled.record.claimGeneration);
+  if (record === undefined || !loadCheckpoint(record, p.checkpointExpectation(node), node.uses.output).found) {
+    p.problems.push(`Committed write "${settled.node.id}" has no matching "${node.id}" checkpoint for its claim; refusing a fresh read after Save`);
+    return true;
+  }
+  planCheckpoint(p, node, record, { explicit: false, retainedAccounting: false, recheckAncestor: false });
+  return true;
 }
 
 export function prepareTask(p: Planning, node: TaskRuntimeNode, flags: ReplayFlags) {

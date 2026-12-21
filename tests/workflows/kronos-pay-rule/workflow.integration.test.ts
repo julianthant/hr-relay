@@ -9,6 +9,7 @@ import { testRunService, testRunContinuation } from "../../support/fixtures/run-
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../support/fixtures/intake-kernel-seams.js";
 import { unusedWorkerPool } from "../../support/helpers/backend/unused-worker-pool.js";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { afterEach, it } from "vitest";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
@@ -34,12 +35,16 @@ const saved = { code: "SX-8-OT-30", effectiveDate: "2026-07-01" };
 
 type Outcome = "change" | "already-set" | "wrong-person" | "conflict" | "lost" | "absent" | "unverified";
 
-type Recovery = { visible: boolean; rows?: typeof before[]; onSave?: () => Promise<void>; wrongProbe?: boolean; probeRows?: typeof before[] };
+type Recovery = { visible: boolean; history?: typeof before[]; rows?: typeof before[]; onSave?: () => Promise<void>; wrongProbe?: boolean; probeRows?: typeof before[]; unavailable?: boolean };
+
+function requirePeople(recovery: Recovery) {
+  if (recovery.unavailable === true) throw new Error("People page unavailable");
+}
 
 function people(outcome: Outcome, events: string[], recovery: Recovery, reverse: boolean) {
   const current = reverse ? { ...before, code: saved.code } : before;
   const proposed = reverse ? { ...saved, code: before.code } : saved;
-  const history = [older, current];
+  const readHistory = () => recovery.history ?? [older, current];
   return NewKronosTimecardDriverSchema.parse({
     system: "new-kronos",
     searchEmployee: async () => assert.fail("unexpected timecard search"),
@@ -52,16 +57,18 @@ function people(outcome: Outcome, events: string[], recovery: Recovery, reverse:
     readPayRules: async (target: PayRuleTarget) => {
       const bound = "historyDigest" in target;
       events.push(bound ? "probe" : "history");
+      requirePeople(recovery);
       const reads = events.filter(event => event === "probe").length;
       assert.equal(target.emplId, input.emplId);
       const confirmed = outcome === "already-set" || (events.includes("save") && outcome !== "absent" && recovery.visible && !(outcome === "unverified" && reads >= 3));
+      const history = readHistory();
       const rows = outcome === "conflict" ? [{ ...saved, code: "SX-8-CT-30" }] : confirmed ? recovery.rows ?? [...history, proposed] : history;
       return PayRuleReadSchema.parse({ emplId: bound && recovery.wrongProbe ? "10000002" : input.emplId, observedAt: "2026-08-01T12:00:00.000Z",
         rows: bound ? recovery.probeRows ?? rows : rows });
     },
     stagePayRule: async (target: PayRuleTarget) => {
       assert.deepEqual(target, { ...input, currentPayRule: current.code, newPayRule: proposed.code,
-        effectiveDate: saved.effectiveDate, historyDigest: payRuleHistoryDigest(target, history) });
+        effectiveDate: saved.effectiveDate, historyDigest: payRuleHistoryDigest(target, readHistory()) });
       events.push("prepare");
       return target;
     },
@@ -353,7 +360,8 @@ it.each([
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type TransactionContext = Parameters<Fixture["writeSequencer"]["executeTransaction"]>[0];
 
-async function stopAfterSettlement(f: Fixture, lostClaim: boolean) {
+async function stopAfterSettlement(f: Fixture, lostClaim: boolean,
+  run: () => Promise<Pick<Awaited<ReturnType<Fixture["run"]>>, "runId" | "started">> = () => f.run()) {
   const execute = f.writeSequencer.executeTransaction.bind(f.writeSequencer);
   let stopped: TransactionContext | undefined;
   f.writeSequencer.executeTransaction = async context => {
@@ -362,7 +370,7 @@ async function stopAfterSettlement(f: Fixture, lostClaim: boolean) {
     if (lostClaim) throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
     throw new Error("Result unavailable after settlement");
   };
-  const first = await f.run();
+  const first = await run();
   f.writeSequencer.executeTransaction = execute;
   assert.ok(stopped);
   const { writeIntents, runCheckpoints } = f.database.authority;
@@ -379,37 +387,117 @@ async function stopAfterSettlement(f: Fixture, lostClaim: boolean) {
     assert.equal(f.events.filter(event => event === "save").length, 1);
   };
   unchanged();
-  return { first, claim: stopped.claim, intent, publication, unchanged, events: [...f.events] };
+  return { first, claim: stopped.claim, history: stopped.scope.outputs["rule-history"], intent, publication, unchanged, events: [...f.events] };
 }
 
-it("replays the committed pay rule on a new claim before the same run publishes its result", async () => {
-  const f = await fixture();
-  const { first, claim, unchanged, events } = await stopAfterSettlement(f, true);
-  assert.equal(first.result, undefined);
+async function reclaimAfterSettlement(f: Fixture, stopped: Awaited<ReturnType<typeof stopAfterSettlement>>) {
+  const { first, claim, history, intent, unchanged, events } = stopped;
+  assert.equal(f.database.authority.runResults.get(first.runId), undefined);
   const current = f.current(first.started);
   assert.equal(f.lifecycle.requeue({ commandId: randomUUID(), runId: first.runId, expectedVersion: current.version,
     claim, cause: "recovery" }).state, "applied");
+  f.clock.advanceWall(1_000);
+  f.recovery.unavailable = true;
+  const execute = f.writeSequencer.executeTransaction.bind(f.writeSequencer);
+  let replayed: TransactionContext | undefined;
+  f.writeSequencer.executeTransaction = context => {
+    replayed = context;
+    return execute(context);
+  };
   const resumed = await f.resume(f.current(first.started));
+  assert.ok(replayed);
+  assert.ok(history);
+  assert.deepEqual(replayed.scope.outputs["rule-history"], history);
   assert.ok(resumed.claimGeneration > claim.claimGeneration);
-  assert.equal(PayRuleResultSchema.parse(f.database.authority.runResults.get(first.runId)?.result.value).state, "updated");
-  assert.deepEqual(f.events, [...events, "history"]);
+  assert.ok(resumed.lifecycle.state === "terminal" && resumed.lifecycle.outcome === "done");
+  const value = PayRuleResultSchema.parse(f.database.authority.runResults.get(first.runId)?.result.value);
+  assert.equal(value.state, "updated");
+  assert.deepEqual(value.receipt, intent.completionProof.value);
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(first.runId), [intent]);
+  assert.deepEqual(f.events, events);
   unchanged();
+}
+
+it("replays the committed pay rule on a new claim before the same run publishes its result while People is unavailable", async () => {
+  const f = await fixture();
+  await reclaimAfterSettlement(f, await stopAfterSettlement(f, true));
 });
 
-async function successor(f: Fixture, mode: "recover" | "retry") {
-  const { first, intent, publication, unchanged, events } = await stopAfterSettlement(f, false);
-  const source = f.current(first.started);
+it.each(["fresh", "retained"] as const)("replays a recovered run's own committed pay rule bound to %s history while People is unavailable", async source => {
+  const f = await fixture();
+  const execute = f.writeSequencer.executeTransaction.bind(f.writeSequencer);
+  f.writeSequencer.executeTransaction = () => Promise.reject(new Error("Stop before Save"));
+  const failed = await f.run();
+  f.writeSequencer.executeTransaction = execute;
+  assert.deepEqual(f.events, ["history"]);
+  const { next } = successorOf(f, f.current(failed.started), "recover");
+  const { authority } = f.database;
+  assert.ok(next.envelope.continuation);
+  assert.equal(readAttemptOrContinuationCheckpoint(authority, next.envelope, "save-rule"), undefined);
+  const earlier = readAttemptOrContinuationCheckpoint(authority, next.envelope, "rule-history");
+  assert.ok(earlier && earlier.runId === failed.runId);
+  if (source === "fresh") {
+    f.recovery.history = [{ ...older, effectiveDate: "2023-07-01" }, older, before];
+    f.clock.advanceWall(1_000);
+  }
+  const stopped = await stopAfterSettlement(f, true, async () => {
+    await f.resume(next);
+    return { runId: next.envelope.runId, started: next };
+  });
+  assert.deepEqual(f.events, ["history", ...(source === "fresh" ? ["history"] : []), "probe", "prepare", "identity", "save", "probe", "probe"]);
+  assert.equal(isDeepStrictEqual(stopped.history, earlier.output.value), source === "retained");
+  await reclaimAfterSettlement(f, stopped);
+});
+
+it.each(["another run", "an unsettled claim"] as const)("never claims a pay rule from %s while People is unavailable", async source => {
+  const f = await fixture();
+  const execute = f.writeSequencer.executeTransaction.bind(f.writeSequencer);
+  let claim: TransactionContext["claim"] | undefined;
+  if (source === "an unsettled claim") f.writeSequencer.executeTransaction = async context => {
+    claim = context.claim;
+    throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
+  };
+  const first = await f.run();
+  f.writeSequencer.executeTransaction = execute;
+  assert.equal(claim === undefined, source === "another run");
+  const retained = f.database.authority.writeIntents.findByPermanentKey("new-kronos", "new-kronos:pay-rule|10000001|2026-07-01");
+  const events = [...f.events];
+  f.recovery.unavailable = true;
+  let runId = first.runId;
+  if (claim === undefined) runId = (await f.run()).runId;
+  else {
+    assert.equal(f.lifecycle.requeue({ commandId: randomUUID(), runId, expectedVersion: f.current(first.started).version,
+      claim, cause: "recovery" }).state, "applied");
+    await f.resume(f.current(first.started));
+  }
+  const settled = f.database.authority.runs.get(runId);
+  assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "failed");
+  assert.equal(PayRuleResultSchema.safeParse(f.database.authority.runResults.get(runId)?.result.value).success, false);
+  assert.deepEqual(f.database.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+  assert.deepEqual(f.database.authority.writeIntents.findByPermanentKey("new-kronos", "new-kronos:pay-rule|10000001|2026-07-01"), retained);
+  assert.equal(f.events.filter(event => event === "save").length, source === "another run" ? 1 : 0);
+  assert.deepEqual(f.events, [...events, "history"]);
+});
+
+function successorOf(f: Fixture, source: ReturnType<Fixture["current"]>, mode: "recover" | "retry") {
+  const { runId } = source.envelope;
   assert.ok(source.lifecycle.state === "terminal" && source.lifecycle.outcome === "failed");
   const result = mode === "retry" ? f.retry(source) : recordHistoricalRecover(f, descriptor, {
     commandId: randomUUID(), family: "run", type: "recover-run", source: "dashboard", requestedBy: LOCAL_OPERATOR_ACTOR_ID,
-    requestedAt: f.clock.now().toISOString(), target: { runId: first.runId, expectedVersion: source.version },
+    requestedAt: f.clock.now().toISOString(), target: { runId, expectedVersion: source.version },
   });
   assert.ok(result.state === "applied");
-  const [id] = result.affectedTargets.flatMap(target => target.family === "run" && target.runId !== first.runId ? [target.runId] : []);
+  const [id] = result.affectedTargets.flatMap(target => target.family === "run" && target.runId !== runId ? [target.runId] : []);
   assert.ok(id);
+  const next = f.database.authority.runs.get(id);
+  assert.ok(next && next.envelope.retryOf === runId);
+  return { next, id };
+}
+
+async function successor(f: Fixture, mode: "recover" | "retry") {
+  const { first, intent, publication, unchanged, events } = await stopAfterSettlement(f, false);
+  const { next, id } = successorOf(f, f.current(first.started), mode);
   const authority = f.database.authority;
-  const next = authority.runs.get(id);
-  assert.ok(next && next.envelope.retryOf === first.runId);
   if (mode === "recover") {
     assert.deepEqual(readAttemptOrContinuationCheckpoint(authority, next.envelope, "save-rule"), publication.checkpoint);
   } else assert.equal(next.envelope.continuation, undefined);

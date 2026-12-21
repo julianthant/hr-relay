@@ -610,6 +610,8 @@ The executor validates and replays checkpoint ancestors. Ordinary execution runs
 ancestors again; an authenticated Pause/Resume or failed-run continuation reuses their completed
 checkpoints after the same schema, fingerprint, provenance and freshness checks. A completed `always-rerun` checkpoint
 that fails the freshness check toward a transaction the continuation does not retain is run again.
+A requeued run that holds its own [committed Save with unprovable absence](task-contract.md#29-new-kronos-timecards-and-pay-rules)
+replays the read bound to that Save's claim.
 A continuation compares a completed node's input with the rows it was bound from: its run's newest row
 up to the node's claim, else the row the run was created with. A retained delegation is compared with
 the rows its admission recorded. Replay restores values, never browser

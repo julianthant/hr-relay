@@ -344,6 +344,11 @@ fresh probe. Save verification and recovery compare the new row with the pre-Sav
 `new-kronos/save-pay-rule` checks the staged values and employee again, then uses the write
 sequencer's capability for one Save. Both the receipt and the independent verifier require the
 exact new row on a fresh visit. A dry run stops after preparation and identity verification.
+When a requeued run already holds its own committed Save checkpoint, it replays the history
+digest bound to that Save's claim instead of reading People again. This also applies to a recovered
+run that saved after its predecessor failed. The rule follows the commit contract: `repeat` is
+`forbidden` and `recoveryAbsence` is `unprovable`. A requeued run without its own committed Save
+reads a stale history live and fails if People is unavailable.
 
 ### 2.10 Kuali task families
 
