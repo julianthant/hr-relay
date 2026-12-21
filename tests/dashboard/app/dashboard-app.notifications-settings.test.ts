@@ -5,19 +5,20 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { DashboardCommandRequestSchema, NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { notificationTargetRow } from "../../support/fixtures/dashboard/notification-target-row.js";
 import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { notificationMounts } from "../../support/helpers/dashboard/notification-mounts.js";
 
 let root: Root | undefined;
-const { requested, mountInbox } = notificationMounts(() => {
+function createHost() {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   return { host, root };
-});
+}
+const { requested, mountInbox } = notificationMounts(createHost);
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 Reflect.set(globalThis, "requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
@@ -28,16 +29,28 @@ afterEach(async () => {
   root = undefined;
   document.body.replaceChildren();
   localStorage.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
 
 it("retries a notification after browser Back replaces its dirty Settings confirmation and Keep editing", async () => {
+  const inbox = notificationMounts(createHost, () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
   const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
-  requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
+  inbox.requested.target = { kind: "run", runId, day: FIXTURE_DAY_WIRE.day };
+  const held = Promise.withResolvers<void>();
+  const commands: string[] = [];
+  let reads = 0;
   let writes = 0;
-  const { targetButton, draft } = await mountInbox(false, false, "settings", (path, respond) => {
-    if (path === "/api/v1/commands") writes++;
+  const { targetButton, draft } = await inbox.mountInbox(false, false, "settings", async (path, respond, init) => {
+    if (path === "/api/v1/commands") {
+      writes++;
+      assert(typeof init?.body === "string");
+      commands.push(DashboardCommandRequestSchema.parse(JSON.parse(init.body)).type);
+    }
+    if (path === `/api/v1/runs/${runId}` && ++reads === 3) await held.promise;
     return respond();
   });
   const panel = document.querySelector('[role="dialog"][aria-label="Notifications"]');
@@ -64,6 +77,7 @@ it("retries a notification after browser Back replaces its dirty Settings confir
   assert.equal(button === initialKeep, true);
   assert(button);
   await act(async () => button.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   await vi.waitFor(() => assert.equal(document.activeElement === targetButton, true));
   assert.equal(keep() === undefined, true);
   assert.equal(location.search, settingsRoute);
@@ -73,12 +87,23 @@ it("retries a notification after browser Back replaces its dirty Settings confir
   assert.equal(writes, 0);
   await act(async () => targetButton.click());
   assert(keep());
+  assert.equal(reads, 2);
   const discard = [...document.querySelectorAll("button")].find(candidate => candidate.textContent === "Discard changes");
   assert(discard);
   await act(async () => discard.click());
+  assert.equal(reads, 3);
+  assert.equal(location.search, settingsRoute);
+  assert.equal(draft.input.value, draft.value);
+  assert.deepEqual(commands, []);
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  const commandsWhilePending = [...commands];
+  assert.equal(location.search, settingsRoute);
+  await act(async () => held.resolve());
+  assert.deepEqual(commandsWhilePending, []);
   assert.equal(new URLSearchParams(location.search).get("run"), runId);
   assert.equal(document.querySelector('[role="dialog"][aria-label="Notifications"]') === null, true);
   assert.equal(writes, 1);
+  assert.deepEqual(commands, ["notification-read"]);
   assert.deepEqual(go.mock.calls, [[1]]);
 });
 
