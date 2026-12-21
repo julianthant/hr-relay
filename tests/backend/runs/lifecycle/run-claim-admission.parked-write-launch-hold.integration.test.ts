@@ -9,7 +9,7 @@ import { createTransactionHistory } from "../../../../src/backend/storage/sqlite
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { testRunService, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WriteFixtureCommit, WriteFixtureSaveCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { oneTimeWriteDescriptor, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
@@ -34,12 +34,14 @@ async function queueHeldRecheck(type: "recheck-write" | "resolve-write-absent" |
   const queued = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(queued?.lifecycle.state === "queued");
   const reason = "The fixture cannot verify a live save.";
-  const { __sealed: _sealed, ...commit } = readBack ? WriteFixtureSaveCommit : WriteFixtureCommit;
-  const held = oneTimeWriteDescriptor(defineTaskContract({ ...commit,
-    launch: { state: "preview-only", reason, stopPoint: "Stops before Save." } }));
+  const launch = { state: "preview-only" as const, reason, stopPoint: "Stops before Save." };
+  const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
+  const held = oneTimeWriteDescriptor(defineTaskContract({
+    id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example, launch,
+  }));
   assert.equal(launchRefusal(held, queued.envelope.dryRun, false, [queued.input.parsed.value]), reason);
   const service = new RunRecordService({ database, clock, ids: { uuid: randomUUID },
-    resolveDescriptor: id => id === held.id ? held : undefined,
+    resolveDescriptor: workflowId => workflowId === held.id ? held : undefined,
     publishQueued: () => assert.fail("claim admission must not publish a successor"),
   });
   const { workerId } = testWorkerLifetime(database, held.id, 1);

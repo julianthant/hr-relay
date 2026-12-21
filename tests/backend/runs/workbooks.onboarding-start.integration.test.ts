@@ -15,7 +15,7 @@ import { OnboardingCanonicalValueSchema } from "../../../src/models/workflows/on
 import { ONBOARDING_ROSTER_FIELDS } from "../../../src/models/workflows/onboarding/roster.js";
 import { StartCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
+import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.js";
@@ -94,7 +94,9 @@ function assertSuccessorAuditRequired(database: Awaited<ReturnType<typeof fixtur
     { target: { family: "run", runId: successor.runId }, before: 0, after: 1 },
   ]);
   const missingRevision = audit.versionChanges.filter(change => !isSuccessor(change));
-  const wrongRevision = audit.versionChanges.map(change => isSuccessor(change) ? { ...change, after: 2 } : change);
+  const wrongAfter = PositiveIntSchema.parse(2);
+  const wrongRevision = audit.versionChanges.map(change => isSuccessor(change)
+    ? { target: change.target, before: change.before, after: wrongAfter } : change);
   const position = database.changes.capturedChangeKey();
   try {
     for (const replacement of [{ ...audit, versionChanges: missingRevision }, { ...audit, versionChanges: wrongRevision }, undefined]) {

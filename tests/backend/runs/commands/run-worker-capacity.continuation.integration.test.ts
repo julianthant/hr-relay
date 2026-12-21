@@ -18,6 +18,7 @@ import { INTAKE_FIXTURE_WORKFLOW_ID, intakeFixtureDescriptor, intakeFixtureProje
 import { reviewedIntakeFixture } from "../../../support/fixtures/intake-kernel-seams.js";
 import { PreflightAdmissionRefusal, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { PreflightCheckIdSchema } from "../../../../src/models/preflight/preflight-contract.js";
 import { PreflightRunnerTimeoutError, preflightRunnerTimeout } from "../../../../src/models/preflight/preflight.js";
 import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
@@ -405,7 +406,7 @@ it.each([["recheck-write", "blocked"], ["resolve-write-absent", "blocked"], ["fa
   assert.equal(runs.enqueue(independent).state, "inserted");
   const scope = PreflightAdmissionScopeSchema.parse({ configSnapshotId: parked.envelope.configSnapshotId,
     configFingerprint: parked.envelope.configFingerprint, descriptorFingerprint: descriptor.contractFingerprint, requestedCapabilities: ["executor.run"] });
-  const timeout = new PreflightRunnerTimeoutError("authority.health", 1_000);
+  const timeout = new PreflightRunnerTimeoutError(PreflightCheckIdSchema.parse("authority.health"), 1_000);
   const refusal = new PreflightAdmissionRefusal("blocked", "Fixture cold Preflight refused.", mode === "timeout" ? { cause: timeout } : undefined);
   const request = writes.resolutionCommand(type, { runId: parked.envelope.runId, expectedVersion: parked.version,
     writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});

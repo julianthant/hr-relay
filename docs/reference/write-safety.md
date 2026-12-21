@@ -8,6 +8,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | --- | --- |
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Workflow launch availability | `src/backend/runs/start/launch-modes.ts` |
+| Original-hold restoration of queued write checks | `src/backend/runs/lifecycle/held-write-recheck.ts`, `src/backend/app/composition/dashboard/worker-process-capacity.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
@@ -324,7 +325,7 @@ launch check of its own. The runtime Preflight `runScope` checks the resolved ru
 envelope mode for top-level queued-run admission, worker claim and run session construction.
 Canonical worker claim selection skips ordinary queued runs whose resolved descriptor refuses their
 retained launch mode, including runs created before a hold. They stay visible in Queue and can be
-cancelled. Queued parked-write checks follow the restoration rules below.
+cancelled. Queued parked-write checks follow [original-hold restoration](#original-hold-restoration).
 Eligible runs keep their claim order and still pass final Preflight before claiming.
 A hold grants no authority to change an interrupted attempt's mode or resolve an uncertain write.
 
@@ -422,15 +423,42 @@ A recheck optionally accepts `transactionId` only when the completion verifier i
 
 A lost or crashed recheck claim returns claimed, validating, or running execution to `parked-write`; the intent remains parked and its request is cleared. A fresh operator command is required to check again.
 
-A queued recheck, absence check or read-back closure whose launch mode is unavailable returns to
-`parked-write` when selected at canonical claim admission. Restoration requires the exact queued
-revision from the audited continuation, the authenticated request and immutable attempt, and matching
-native park evidence. Later queued revisions and unproved checks stay queued and unclaimed.
+### Original-hold restoration
+
+`restoreHeldWriteRecheck` and `restoreColdPreflightRechecks` in `held-write-recheck.ts` return a
+queued `recheck-write`, `resolve-write-absent`, or `fail-read-back` to its original `parked-write`.
+Both require the same proved held-check evidence: a plain queued lifecycle with no pause or cancel
+request; exactly one parked intent for the run whose recheck binds that run, attempt, workflow, item
+and start node; no attempting intent for the item; the audited `write-recheck` continuation at the
+queued revision; the authenticated operator command, audit and immutable attempt; and the original
+native `write-parked` timeline event for that generation, whose time falls between the attempt and
+the request. Failed read-back may repeat that park event; any other check may not.
+
+| Site | Snapshot | Restores when | Leaves the check queued |
+| --- | --- | --- | --- |
+| Canonical claim | The selected queued row | `restoreHeldWriteRecheck`: the resolved descriptor refuses the retained launch mode and the held evidence is proved | A later queued revision, an unproved check, or a launch-available check, which is claimed instead |
+| Cold Preflight | Runnable queued runs for the home workflow taken before Preflight | `restoreColdPreflightRechecks` after `WorkerControlRefusal` whose cause is `PreflightAdmissionRefusal`, or after the launch timeout refusal on the second detector timeout, with starts still open and no member still polling | Aborted starts, a member that is not fully settled-exited, or a candidate whose current version no longer matches the snapshot |
+| Startup after Preflight | Runnable queued runs taken after Preflight succeeds, before spawn | The same restore after spawn rejects, or after every ensure settles with no starting or running member (`worker-start-failed`, setup-refused, or a sign-in hold in that catch) | A starting or running member, aborted starts, or a candidate whose current version no longer matches the snapshot |
+
+Claim restoration requires a launch hold. A launch-held queued check whose evidence is unproved
+raises `held-write-recheck-selection-unproved`. Ordinary launch-held queued runs without this
+evidence stay visible and cancellable. Cold Preflight and startup restoration do not require a
+launch hold. They skip a snapshot candidate that no longer proves as a held check, that fails
+descendant-home authentication, or whose join is not ready. They do not throw for those skips.
+Cold capacity retries Preflight once after a detector timeout; a second timeout names the check on
+the waiting run's Logs. [Capacity for a submitted start](execution-and-sessions.md#113-capacity-for-a-submitted-start)
+owns that retry. When every exited slot is a sign-in hold, Preflight is skipped and the startup
+catch restores the current runnable set.
+
 While the parked intent carries a queued request, the lifecycle service refuses Run next and
 run name changes before either can advance the audited revision. Queue actions omit both controls.
-Claim admission clears the request and journals the restore in one transaction. The original intent
-generation, attempt, code, message, park time and timeline evidence remain available for review.
-The restore issues no claim, retry or write. A later independent claim follows the usual queue order.
+A direct queued-to-`parked-write` transition is illegal. Restoration journals `held-write-recheck`
+and `parkRecheck` in one transaction. The original intent generation, attempt, code, message, park
+time and timeline evidence remain available for review. Restoration issues no claim, retry, write,
+fence, write attempt or receipt. It does not rewrite the original command audit, continuation
+journal, write-parked timeline events or attempt rows. Replaying the original resolution command is
+`already-applied` and starts no worker. A later independent operator command is required to check
+again. A later independent claim follows the usual queue order.
 
 `requireWriteResolutionBinding` checks the consumed semantic surface. Exact contract-closure identity is sufficient. When the closure changes, the module checks workflow identity, descriptor version, transaction node, canonical-input schema, re-derived permanent key, and retained binding identity. Missing evidence, schema failure, and key drift remain distinct refusal categories. There is no force or waiver arm. Settling an intent does not re-plan its run onto a changed descriptor.
 

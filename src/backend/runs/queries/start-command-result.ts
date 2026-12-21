@@ -4,7 +4,7 @@ import { deriveCanonicalInputDigest, type StartPlanRecord } from "../../../model
 import type { RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import type { CommandAuditRecord, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
-import { CommandIdSchema, type ActorId } from "../../../rules/identity/ids.js";
+import { CommandIdSchema, PositiveIntSchema, type ActorId } from "../../../rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
@@ -135,10 +135,15 @@ function matchesSession(authority: Authority, plan: StartPlanRecord, roots: read
       && (rootIds.has(run.envelope.runId) || matchesSuccessor(authority, members, run)));
 }
 
+function matchesPositiveBefore(before: RunChange["before"], expected: SupersedeTarget["version"]): boolean {
+  const recorded = PositiveIntSchema.safeParse(before);
+  return recorded.success && recorded.data === expected;
+}
+
 function matchesSupersessionRevision(change: RunChange, target: SupersedeTarget): boolean {
   const { runId, version } = target;
   const nextVersion = version + 1;
-  return same(change.target, { family: "run", runId }) && change.before === version && change.after === nextVersion;
+  return same(change.target, { family: "run", runId }) && matchesPositiveBefore(change.before, version) && change.after === nextVersion;
 }
 
 function matchesSupersession(authority: Authority, plan: StartPlanRecord, itemId: PlannedEntry["itemId"],
@@ -201,7 +206,7 @@ function startReceipt(authority: Authority, request: StartRequest, audit: Comman
   if (!receipt.success || !same(versionChanges.map(change => change.target), result.affectedTargets)) return { state: "unavailable" };
   const [consumption, ...runChanges] = versionChanges;
   if (consumption === undefined || canonicalJsonStringify(consumption.target) !== canonicalJsonStringify({ family: "start", ...request.target })
-    || consumption.before !== request.target.expectedVersion || consumption.after !== plan.version
+    || !matchesPositiveBefore(consumption.before, request.target.expectedVersion) || consumption.after !== plan.version
     || !matchesRunChanges(authority, plan, request.commandId, runChanges)) return { state: "unavailable" };
   return receipt.data;
 }
