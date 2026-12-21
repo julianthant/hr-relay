@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { IntakeSessionWire } from "../../models/intake/wire.js";
 import { sameAuthority, sameScope } from "../app/commands/command-attempt.js";
 import type { DashboardClient } from "../client/index.js";
@@ -113,15 +113,11 @@ function acceptSettledRead(owner: IntakeOwner, session: IntakeSessionWire, { set
   return true;
 }
 function observeIntakeRead(owner: IntakeOwner, acceptRead: (owner: IntakeOwner, session: IntakeSessionWire) => void,
-  setSnapshot: SetSnapshot, publishAfterRead: RefObject<(() => void) | undefined>): () => void {
+  setSnapshot: SetSnapshot): () => void {
   setSnapshot(current => ({ owner, resource: refreshing(current, owner),
     ...(current.owner?.commandView === owner.commandView && current.checked !== undefined ? { checked: current.checked } : {}) }));
-  const stop = observeResource(() => owner.client.intakeSession(owner.sessionId),
+  return observeResource(() => owner.client.intakeSession(owner.sessionId),
     session => acceptRead(owner, session), cause => setSnapshot(current => failedRead(current, owner, cause)));
-  return () => {
-    publishAfterRead.current = undefined;
-    stop();
-  };
 }
 function correctionDraft(snapshot: IntakeSnapshot, view: IntakeCommandView, resource: IntakeResource, commandLocked: boolean) {
   const served = displayedSession(resource);
@@ -141,6 +137,7 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
   }, [onApplied, setSnapshot]);
   const refresh = useCallback(() => {
     stopRead.current?.();
+    publishAfterRead.current = undefined;
     setGeneration(value => value + 1);
   }, []);
   const commands = useIntakeCommands(client, sessionId, adopt, refresh);
@@ -159,9 +156,12 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     publishConfirmation();
   });
   useEffect(() => {
-    const dispose = observeIntakeRead(owner, (request, session) => acceptRead(request, session), setSnapshot, publishAfterRead);
-    stopRead.current = dispose;
-    return dispose;
+    const stop = observeIntakeRead(owner, (request, session) => acceptRead(request, session), setSnapshot);
+    stopRead.current = stop;
+    return () => {
+      publishAfterRead.current = undefined;
+      stop();
+    };
   }, [owner, setSnapshot]);
   const commandLocked = commands.busy || problem?.kind === "conflict" || hasUnconfirmedConflict(commandView);
   const busy = commandLocked || resource.state !== "loaded" || resource.stale;
@@ -169,13 +169,9 @@ export function useIntakeWiringAdapter(client: DashboardClient, sessionId: strin
     if (!busy && resource.session === session) commands.issue(session, command, pendingKey);
   };
   return {
-    ...intake,
-    ...correctionDraft(snapshot, commandView, resource, commandLocked),
-    issue,
-    resource,
-    reload,
+    ...intake, ...correctionDraft(snapshot, commandView, resource, commandLocked),
+    issue, resource, reload, busy,
     reloading: resource.state === "loaded" && resource.stale,
-    busy,
   };
 }
 function useIntakeSnapshot() {

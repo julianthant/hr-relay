@@ -258,8 +258,13 @@ it.each([
   assert.deepEqual(h.readUrls.filter(url => url.includes("/commands/")), [receiptUrl]);
 });
 
-it("selects and focuses Mapping when a later correction clears validation after an automatic Review", async () => {
+it.each([
+  { stageLabel: "Mapping", validationCleared: true },
+  { stageLabel: "Review", validationCleared: false },
+] as const)("announces Check and focuses $stageLabel after an automatic Review and a later correction", async ({ stageLabel, validationCleared }) => {
   const { initial, validated, corrected } = historicalValidationSessions();
+  const latest = validationCleared ? corrected : historicalIntakeSessions(false).latest;
+  const receipt = Promise.withResolvers<Response>();
   let current = initial;
   let lost: ReturnType<typeof IntakeCommandRequestSchema.parse> | undefined;
   const h = await mountIntakeWorkspace(initial, {
@@ -279,7 +284,7 @@ it("selects and focuses Mapping when a later correction clears validation after 
       if (!url.includes("/commands/")) return Response.json(current);
       assert.ok(lost);
       assert.ok(url.endsWith(`/commands/${lost.commandId}`));
-      return Response.json(historicalIntakeReceipt(lost, false));
+      return receipt.promise;
     },
   });
   const mapping = stage(h, "Mapping");
@@ -291,28 +296,49 @@ it("selects and focuses Mapping when a later correction clears validation after 
   assert.equal(h.button("Re-validate").disabled, true);
   assert.equal(review.getAttribute("aria-selected"), "true");
   assert.equal(stagePanel(h, review).querySelector('section[aria-label="Corrected cells"]'), null);
-  current = corrected;
+  current = latest;
+  const liveRegion = statusRegion(h);
   const check = h.button(CHECK);
-  check.focus();
-  await flush(() => check.click());
-  assert.equal(mapping.getAttribute("aria-selected"), "true");
-  assert.equal(document.activeElement, mapping);
-  assert.match(statusRegion(h).textContent ?? "", /Earlier update confirmed/u);
-  assert.equal(statusRegion(h).textContent?.includes(LATER_INTAKE_CORRECTION), false);
-  assert.equal(h.button("Validate").disabled, false);
-  assert.equal(h.button("Start runs").disabled, true);
-  const employeeId = corrected.targets.find(target => target.targetFieldId === "emplId");
+  await flush(() => {
+    check.focus();
+    check.click();
+  });
+  assert.equal(statusRegion(h), liveRegion);
+  assert.equal(liveRegion.textContent, "Waiting for Relay to answer…");
+  assert.equal(document.activeElement, liveRegion.parentElement);
+  assert.ok(lost);
+  const request = lost;
+  await flush(() => receipt.resolve(Response.json(historicalIntakeReceipt(request, false))));
+
+  const selected = stageLabel === "Mapping" ? mapping : review;
+  assert.equal(selected.getAttribute("aria-selected"), "true");
+  assert.equal(document.activeElement, selected);
+  assert.equal(statusRegion(h), liveRegion);
+  assert.match(liveRegion.textContent ?? "", /Earlier update confirmed/u);
+  assert.equal(liveRegion.textContent?.includes(LATER_INTAKE_CORRECTION), false);
+  assert.equal(h.host.textContent?.includes(CHECK), false);
+  assert.equal(h.button(validationCleared ? "Validate" : "Re-validate").disabled, false);
+  const start = validationCleared ? h.button("Start runs") : [...h.host.querySelectorAll("button")]
+    .find(button => /^Start \d+ runs?$/u.test(button.textContent?.trim() ?? ""));
+  assert.equal(start?.disabled, true);
+  const employeeId = latest.targets.find(target => target.targetFieldId === "emplId");
   assert.ok(employeeId);
   const expectedRow = `row 2 · ${employeeId.label} → “${LATER_INTAKE_CORRECTION}”`;
-  assertCorrectionHistory(stagePanel(h, mapping), expectedRow);
-  await selectStage(review);
+  if (validationCleared) {
+    assertCorrectionHistory(stagePanel(h, selected), expectedRow);
+    await selectStage(review);
+  }
   assert.equal(review.getAttribute("aria-selected"), "true");
   const panel = stagePanel(h, review);
-  assert.match(panel.textContent ?? "", /Rows not checked yet/u);
+  if (validationCleared) assert.match(panel.textContent ?? "", /Rows not checked yet/u);
+  else assert.doesNotMatch(panel.textContent ?? "", /Rows not checked yet/u);
   assertCorrectionHistory(panel, expectedRow);
+  assert.equal(statusRegion(h), liveRegion);
+  assert.match(liveRegion.textContent ?? "", /Earlier update confirmed/u);
   assert.equal(h.calls.length, 2);
   assert.equal(h.enqueued, 0);
-  assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 1);
+  const sessionUrl = `http://intake.test/api/v1/intake/${initial.intakeSessionId}`;
+  assert.deepEqual(h.readUrls, [sessionUrl, sessionUrl, `${sessionUrl}/commands/${request.commandId}`, sessionUrl]);
 });
 
 function assertCorrectionHistory(panel: HTMLElement, expectedRow: string) {
