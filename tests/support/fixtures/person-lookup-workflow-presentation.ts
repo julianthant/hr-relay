@@ -50,6 +50,10 @@ export const personLookupWorkflowPresentation = {
       "label": "Read employment status",
       "nodes": [
         {
+          "id": "verify-crm-recovery",
+          "label": "Verify CRM recovery eligibility"
+        },
+        {
           "id": "crm-only-recovery",
           "label": "Searching"
         },
@@ -259,6 +263,7 @@ export const personLookupWorkflowPresentation = {
         "active-status"
       ],
       "skips": [
+        "verify-crm-recovery",
         "crm-only-recovery"
       ]
     },

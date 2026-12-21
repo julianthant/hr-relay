@@ -201,7 +201,7 @@ export const PRODUCTION_PLANS: Readonly<Record<string, Readonly<{ asserted: read
   "separations::kuali-finalization": { asserted: [], omitted: ["filing-presence", "finalize-kuali"] },
   "person-lookup::searching": { asserted: ["matching", "search-identity", "searching"], omitted: [] },
   "person-lookup::cross-verify": { asserted: ["crm-identity"], omitted: ["cross-verify"] },
-  "person-lookup::active-status": { asserted: ["active-status"], omitted: ["crm-only-recovery"] },
+  "person-lookup::active-status": { asserted: ["active-status"], omitted: ["crm-only-recovery", "verify-crm-recovery"] },
   "person-lookup::crm-dates": { asserted: ["crm-dates"], omitted: [] },
   "onboarding::crm-data": { asserted: ["crm-source"], omitted: [] },
   "onboarding::ucpath-search": { asserted: [], omitted: ["hire-subject", "ucpath-source"] },
@@ -236,7 +236,7 @@ export const PRODUCTION_WHOLE_DESCRIPTOR_PLANS: Readonly<Record<string, Readonly
   },
   [PERSON_LOOKUP_ID]: {
     asserted: ["active-status", "crm-dates", "crm-identity", "matching", "search-identity", "searching"],
-    omitted: ["crm-only-recovery", "cross-verify"],
+    omitted: ["crm-only-recovery", "cross-verify", "verify-crm-recovery"],
   },
   [ONBOARDING_ID]: {
     asserted: ["crm-source"],

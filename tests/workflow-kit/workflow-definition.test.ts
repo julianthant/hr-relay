@@ -155,14 +155,18 @@ describe("workflow definition compiler", () => {
         "Read employment status",
         [
           {
+            id: "verify-crm-recovery",
+            nodeIds: ["verify-crm-recovery"],
+            dependsOn: ["crm-identity", "crm-selected-record", "crm-results"]
+          },
+          {
             id: "crm-only-recovery",
             nodeIds: [
               "crm-only-recovery"
             ],
             dependsOn: [
               "crm-identity",
-              "crm-selected-record",
-              "crm-results"
+              "verify-crm-recovery"
             ]
           },
           {
@@ -208,7 +212,8 @@ describe("workflow definition compiler", () => {
       ...crm,
       {id: "crm-selected-record", dependsOn: ["crm-identity"]},
       {id: "crm-results", dependsOn: ["search-identity", "crm-identity", "searching", "matching"]},
-      {id: "crm-only-recovery", dependsOn: ["crm-identity", "crm-selected-record", "crm-results"]},
+      {id: "verify-crm-recovery", dependsOn: ["crm-identity", "crm-selected-record", "crm-results"]},
+      {id: "crm-only-recovery", dependsOn: ["crm-identity", "verify-crm-recovery"]},
       {id: "active-status", dependsOn: ["search-identity", "crm-identity", "crm-only-recovery", "crm-selected-record", "crm-results"]},
       ...active,
       {id: "crm-dates", dependsOn: ["active-status"]},

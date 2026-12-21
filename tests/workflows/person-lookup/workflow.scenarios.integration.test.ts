@@ -6,6 +6,8 @@ import { WorkerSessionManager } from "../../../src/backend/runtime/workers/worke
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
+import { projectResultOutcome, projectResultSubtitle } from "../../../src/backend/runs/projections/run-queue-projection/projection-row-evidence.js";
+import { projectReceiptForOperator } from "../../../src/models/trust/evidence.js";
 import { executeClaimedRun } from "../../../src/backend/runtime/execution/run-executor.js";
 import { planStart } from "../../../src/backend/runs/start/plan.js";
 import { queuedRunFixture } from "../../support/fixtures/backend/queued-run.js";
@@ -27,7 +29,13 @@ import { PersonLookupInput } from "../../../src/models/workflows/person-lookup/i
 import { previewRunInput } from "../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
 import { SearchPersonOrgOutputSchema, UcpathCandidateSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { SearchPersonMatchOutputSchema } from "../../../src/models/systems/ucpath/search-person-match.js";
-import { CrmDiscoveredRecordSchema } from "../../../src/models/systems/crm/search-onboarding-records.js";
+import { CrmDiscoveredRecordSchema, CrmDiscoveryOutputSchema } from "../../../src/models/systems/crm/search-onboarding-records.js";
+import { initialOcrReviewRecords, ocrIdentityHolds } from "../../../src/models/ocr/review.js";
+import { bindOcrLookupOutcomes, ocrPersonLookupRequests } from "../../../src/models/workflows/ocr/lookup.js";
+import { accountOcrPages } from "../../../src/models/workflows/ocr/page-accounting.js";
+import { OcrResultSchema } from "../../../src/models/workflows/ocr/result.js";
+import { buildOcrReviewSeed } from "../../../src/models/workflows/ocr/review-seed.js";
+import { donePage, READING_ID, sourceFixture } from "../../support/fixtures/ocr/source-pages.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
 import { createRunExecutorTestWorld } from "../../support/helpers/backend/run-executor-world.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
@@ -53,6 +61,7 @@ function searchResult(candidates: readonly z.output<typeof UcpathCandidateSchema
 interface Case {
   id: string; input?: unknown; candidates?: readonly z.output<typeof UcpathCandidateSchema>[];
   records?: readonly z.output<typeof CrmDiscoveredRecordSchema>[]; recovered?: boolean;
+  repeatedRecords?: readonly z.output<typeof CrmDiscoveredRecordSchema>[];
   matches?: z.output<typeof SearchPersonMatchOutputSchema>; state: string; code?: string; crm?: string;
   dates?: boolean; ucpathFailure?: boolean; crmFailure?: boolean; reopenFailure?: boolean; onCrmSearch?: () => void;
 }
@@ -98,11 +107,17 @@ function personDetail(person: z.output<typeof UcpathCandidateSchema>): PersonOrg
 async function makeCase(testCase: Case) {
   const input = PersonLookupInput.parse(testCase.input ?? { emplId: candidate.emplId });
   const records = testCase.records ?? [record];
+  const eidQueries: string[] = [];
+  const dateQueries: string[] = [];
+  const crmReads: number[] = [];
+  const crmDriver = createDeterministicCrmOnboardingDriver({ discovery: records, record: { state: "found", record: { recordId: record.recordId, emplId: record.emplId, fullName: record.name, rawStage: "Completed" } },
+    dates: ReadOnboardingDatesOutputSchema.parse({ emplId: candidate.emplId, state: "read", employmentDate: "2026-07-01", oathDate: "2026-06-25", reason: "" }) });
   const sessions = sessionFactoryHarness({
     ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(searchResult(testCase.candidates ?? [candidate])),
       async searchPersonOrg(request: z.output<typeof import("../../../src/models/systems/ucpath/search-person-org.js").SearchPersonOrgInputSchema>) {
         return searchPersonOrgWithPagePort(() => undefined, {
           async search(query) {
+            if (query.kind === "by-eid") eidQueries.push(query.eid);
             recordBrowserAction("opened", "ucpath.person-org.summary");
             recordBrowserAction("typed", "ucpath.person-org.criteria", query.kind === "by-eid" ? query.eid : `${query.lastName}, ${query.givenName}`);
             recordBrowserAction("clicked", "ucpath.person-org.search-button");
@@ -141,8 +156,11 @@ async function makeCase(testCase: Case) {
         }, criteria);
       },
     }),
-    crm: () => ({ ...createDeterministicCrmOnboardingDriver({ discovery: records, record: { state: "found", record: { recordId: record.recordId, emplId: record.emplId, fullName: record.name, rawStage: "Completed" } },
-      dates: ReadOnboardingDatesOutputSchema.parse({ emplId: candidate.emplId, state: "read", employmentDate: "2026-07-01", oathDate: "2026-06-25", reason: "" }) }),
+    crm: () => ({ ...crmDriver,
+      async readOnboardingDates(request: Parameters<typeof crmDriver.readOnboardingDates>[0]) {
+        dateQueries.push(request.eid);
+        return crmDriver.readOnboardingDates(request);
+      },
       async verifyOnboardingRecord(request: z.output<typeof CrmDiscoveredRecordSchema>) {
         recordBrowserAction("opened", "crm.onboarding.record");
         if (testCase.reopenFailure) throw new Error("reopen unavailable");
@@ -155,8 +173,10 @@ async function makeCase(testCase: Case) {
         recordBrowserAction("clicked", "crm.onboarding.search");
         testCase.onCrmSearch?.();
         if (testCase.crmFailure) throw new Error("unavailable");
-        recordBrowserAction("read", "crm.onboarding.record-count", String(records.length));
-        return [...records];
+        const current = crmReads.length === 0 ? records : testCase.repeatedRecords ?? records;
+        crmReads.push(current.length);
+        recordBrowserAction("read", "crm.onboarding.record-count", String(current.length));
+        return [...current];
       },
     }),
   });
@@ -171,7 +191,7 @@ async function makeCase(testCase: Case) {
   const queued = queuedRunFixture({ descriptor: personLookupDescriptor, runId: "22222222-2222-4222-8222-222222222222", itemId: entry.itemId, traceId: "pl-090000-2222",
     rawInput: entry.rawInput, canonicalInput: entry.input, ingressSchemaHash: plan.ingressSchemaHash, configFingerprint: plan.configFingerprint, configSnapshotId: plan.configSnapshotId,
     resolvedInstance: plan.resolvedInstance, shape: plan.shape, priority: plan.priority, dryRun: false, attempt: 1, runNumber: 1, appVersion: "0.1.0", now: clock.now().toISOString() });
-  return { harness, queued, input, plan };
+  return { harness, queued, input, plan, eidQueries, dateQueries, crmReads };
 }
 function stepStatuses(harness: Awaited<ReturnType<typeof world.executorHarness>>) {
   const tasks = harness.emitter.events().filter((event) => event.t === "span.ended" && event.kind === "task");
@@ -180,6 +200,25 @@ function stepStatuses(harness: Awaited<ReturnType<typeof world.executorHarness>>
     return outcomes.includes("failed") ? "failed" : outcomes.includes("done") ? "completed" : outcomes.length > 0 && outcomes.every((outcome) => outcome === "skipped") ? "skipped" : "not-started";
   });
 }
+
+async function executeNameRecoveryCase(testCase: Case) {
+  const { harness, queued, eidQueries, dateQueries, crmReads } = await makeCase(testCase);
+  const { database, clock } = harness.authority;
+  const { runId, itemId } = queued.envelope;
+  const claimed = world.enqueueAndClaim(database, queued, clock.now().toISOString());
+  assert.equal((await executeClaimedRun(harness.deps, { ...claimed, signal: world.SIGNAL })).state, "done");
+  const terminal = database.authority.runResults.get(runId);
+  assert.ok(terminal);
+  const checkpoints = database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, itemId);
+  return { harness, terminal, checkpoints, eidQueries, dateQueries, crmReads, itemId, runId };
+}
+
+function assertSelectedRecordCheckFailed(checkpoints: Awaited<ReturnType<typeof executeNameRecoveryCase>>["checkpoints"]) {
+  const verification = CrmDiscoveryOutputSchema.parse(checkpoints.find(row => row.nodeId === "crm-selected-record")?.output.value);
+  assert.ok(verification.state === "check-failed");
+  assert.equal(verification.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
+}
+
 describe("approved Person Lookup scenarios", () => {
   for (const testCase of cases) it(testCase.id, async () => {
     const { harness, queued, input } = await makeCase(testCase);
@@ -332,6 +371,85 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(output.activeStatus.details.name, null); assert.equal(output.activeStatus.details.startDate, null);
     assert.ok(output.crmDates.state === "included"); assert.equal(output.crmDates.dates.state, "no-confident-record");
     assert.equal(terminal.dependencies.find(row => row.nodeId === "crm-selected-record")?.state, "not-run");
+  });
+  it("stops name recovery and requested dates when the selected CRM record cannot reopen", async () => {
+    const { harness, terminal, checkpoints, eidQueries, dateQueries, runId } = await executeNameRecoveryCase({
+      id: "selected-reopen-failed", state: "not-found", input: { name: candidate.name, includeCrmDates: true },
+      candidates: [], recovered: true, reopenFailure: true,
+    });
+    assertSelectedRecordCheckFailed(checkpoints);
+    assert.deepEqual(checkpoints.find(row => row.nodeId === "verify-crm-recovery")?.output.value, { verified: null });
+    const output = PersonLookupResultSchema.parse(terminal.result.value);
+    assert.equal(output.activeStatus.details.crm, "Check failed");
+    assert.deepEqual(eidQueries, [], "the failed reopen must prevent the UCPath EID query");
+    assert.deepEqual(dateQueries, [], "the failed reopen must prevent the CRM dates read");
+    assert.equal(stepStatuses(harness).at(-1), "skipped");
+    assert.equal(output.activeStatus.state, "not-found");
+    assert.equal(output.activeStatus.ucpathSelection, "not-found");
+    assert.equal(output.activeStatus.details.ucpath, "Not found");
+    assert.equal(output.activeStatus.details.eid, null);
+    assert.equal(output.activeStatus.details.startDate, null);
+    assert.equal(output.activeStatus.datesEid, null);
+    assert.deepEqual(output.crmDates, { state: "not-requested" });
+    const run = harness.authority.database.authority.runs.get(runId);
+    assert.ok(run);
+    const descriptor = personLookupDescriptor;
+    const receipt = projectReceiptForOperator(deriveRunEvidenceReceipt({ descriptor, run, result: terminal, checkpoints }).receipt);
+    assert.equal(projectResultOutcome(run, receipt, descriptor.outcomeProjection)?.label, "Not found");
+    assert.equal(projectResultSubtitle(run, descriptor, receipt, "activeStatus.details.eid").state, "absent");
+  });
+  it("keeps the OCR record on hold when the selected CRM record cannot reopen", async () => {
+    const { manifest, inputs } = sourceFixture(1);
+    const page = inputs[0]; assert.ok(page);
+    const review = buildOcrReviewSeed({ accounting: accountOcrPages(manifest, READING_ID, [donePage(page, candidate.name)]), roster: null });
+    const requests = ocrPersonLookupRequests(review);
+    assert.equal(requests.length, 1);
+    const request = requests[0]; assert.ok(request);
+    assert.equal(request.input.mode, "search");
+    assert.equal("emplId" in request.input, false);
+    assert.equal(request.input.includeCrmDates, false);
+    const { terminal, checkpoints, eidQueries, itemId, runId } = await executeNameRecoveryCase({
+      id: "ocr-selected-reopen-failed", state: "not-found", input: request.input, candidates: [], recovered: true, reopenFailure: true,
+    });
+    assertSelectedRecordCheckFailed(checkpoints);
+    const seed = OcrResultSchema.parse({ review, identities: bindOcrLookupOutcomes(review, [{ state: "done", runId, itemId, output: terminal.result.value }]) });
+    const records = initialOcrReviewRecords(seed);
+    assert.deepEqual(records.map(record => record.assertedEid), [null]);
+    assert.deepEqual(ocrIdentityHolds({ seed, records }).map(hold => hold.reason), ["no-match"]);
+    assert.deepEqual(eidQueries, []);
+  });
+  it("recovers the UCPath identity after a verified repeat read of same-EID CRM forms", async () => {
+    const records = [record, { ...record, recordId: "ONB-2",
+      recordUrl: record.recordUrl.replace("id=ONB-1", "id=ONB-2"), firstDayOfService: "07/02/2026" }];
+    const { terminal, checkpoints, eidQueries, crmReads } = await executeNameRecoveryCase({
+      id: "verified-many-form-recovery", state: "active", input: { name: candidate.name },
+      candidates: [], records, recovered: true,
+    });
+    assert.deepEqual(checkpoints.find(row => row.nodeId === "crm-results")?.output.value, { records });
+    assert.deepEqual(checkpoints.find(row => row.nodeId === "verify-crm-recovery")?.output.value, { verified: true });
+    assert.deepEqual(crmReads, [2, 2]);
+    assert.equal(terminal.dependencies.find(row => row.nodeId === "crm-selected-record")?.state, "not-run");
+    assert.deepEqual(eidQueries, [candidate.emplId]);
+    const { activeStatus } = PersonLookupResultSchema.parse(terminal.result.value);
+    assert.equal(activeStatus.state, "active");
+    assert.equal(activeStatus.ucpathSelection, "resolved");
+    assert.equal(activeStatus.details.crm, "Found");
+    assert.equal(activeStatus.details.eid, candidate.emplId);
+    assert.equal(activeStatus.details.startDate, null);
+  });
+  it("stops after a repeat CRM read changes the discovered form set", async () => {
+    const second = { ...record, recordId: "ONB-2", recordUrl: record.recordUrl.replace("ONB-1", "ONB-2") };
+    const { harness, queued, eidQueries, dateQueries, crmReads } = await makeCase({
+      id: "changed-repeat", state: "failed", input: { name: candidate.name, includeCrmDates: true },
+      candidates: [], records: [record, second], repeatedRecords: [record, { ...second, firstDayOfService: "" }], recovered: true,
+    });
+    const { database, clock } = harness.authority;
+    const claimed = world.enqueueAndClaim(database, queued, clock.now().toISOString());
+    assert.equal((await executeClaimedRun(harness.deps, { ...claimed, signal: world.SIGNAL })).state, "failed");
+    assert.equal(database.authority.failures.listByRun(queued.envelope.runId)[0]?.code, "PERSON_LOOKUP_CRM_RESULTS_CHANGED");
+    assert.deepEqual(crmReads, [2, 2]);
+    assert.deepEqual(eidQueries, []);
+    assert.deepEqual(dateQueries, []);
   });
   for (const failed of [false, true]) it(`persists actual ${failed ? "failure" : "success"} lease screenshot artifacts`, async () => {
     const { harness, queued } = await makeCase({ id: "capture", state: failed ? "failed" : "active", ucpathFailure: failed });

@@ -19,7 +19,6 @@ const SEARCH = { emplId: REFERENCE_PERSON.emplId };
 const STEPS = ["searching", "cross-verify", "active-status", "crm-dates", "reference-check"] as const;
 const except = (...off: readonly string[]) => STEPS.filter(step => !off.includes(step));
 
-/** Runs one Search through the real start plan with the named steps switched off and the given typed values. */
 async function typedRun(f: Fixture, off: readonly string[], stepOmissions?: StepOmissions) {
   const settled = await f.run(SEARCH, [], except(...off), stepOmissions);
   const run = settled.run;
@@ -35,13 +34,11 @@ async function typedRun(f: Fixture, off: readonly string[], stepOmissions?: Step
   return { settled, run, stored, result: PersonLookupResultSchema.parse(stored.result.value), checkpoint };
 }
 
-/** The checkpoint leaves the operator typed: each carries `source: "operator"` under the step's assertion. */
 function typedLeaves(row: ReturnType<Awaited<ReturnType<typeof typedRun>>["checkpoint"]>) {
   assert.ok(row);
   return { step: row.assertion?.step, operator: row.provenance.filter(point => point.source === "operator").map(point => String(point.path)) };
 }
 
-/** The served run detail and Run data of one run, as the dashboard reads them. */
 function served(f: Fixture, runId: string) {
   using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile);
   const timeline = { ...f.database.authority.timelineEvents, ...logs.reader };
@@ -101,7 +98,6 @@ describe("Person Lookup Read employment status typed by hand", () => {
     assert.equal(activeStatus.reason, "");
     assert.deepEqual([activeStatus.details.hrStatus, activeStatus.details.startDate, activeStatus.details.endDate, activeStatus.details.terminationReason,
       activeStatus.details.ucpath, activeStatus.details.foundInUcpath], ["Terminated", "06/15/2026", "04/25/2031", "Appointment ended", "Found", true]);
-    // The run's own identity reads still name the person, and the CRM dates read is keyed by it.
     assert.deepEqual([activeStatus.details.eid, activeStatus.details.name, activeStatus.datesEid], [REFERENCE_PERSON.emplId, REFERENCE_PERSON.name, REFERENCE_PERSON.emplId]);
     assert.equal(typed.result.crmDates.state, "included");
     const leaves = typedLeaves(typed.checkpoint("active-status"));
@@ -110,9 +106,12 @@ describe("Person Lookup Read employment status typed by hand", () => {
       assert.ok(leaves.operator.includes(path), path);
     }
     assert.equal(typed.checkpoint("active-status")?.provenance.every(point => point.source === "operator"), true);
+    assert.equal(typed.checkpoint("verify-crm-recovery"), undefined);
     assert.equal(typed.checkpoint("crm-only-recovery"), undefined);
     assert.deepEqual(typed.stored.dependencies.filter(entry => entry.state === "asserted").map(entry => entry.nodeId), ["active-status"]);
-    assert.deepEqual(served(f, typed.run.envelope.runId).members("active-status"), [["crm-only-recovery", "skipped", "step-omitted"], ["active-status", "skipped", "operator-asserted"]]);
+    assert.deepEqual(served(f, typed.run.envelope.runId).members("active-status"), [
+      ["verify-crm-recovery", "skipped", "step-omitted"], ["crm-only-recovery", "skipped", "step-omitted"], ["active-status", "skipped", "operator-asserted"],
+    ]);
   });
 
   it("stores a blank optional detail as null", async () => {
@@ -150,6 +149,9 @@ describe("Person Lookup Cross-check identity typed by hand", () => {
     assert.ok(stored);
     const { activeStatus } = PersonLookupResultSchema.parse(stored.result.value);
     assert.deepEqual([activeStatus.state, activeStatus.details.eid, activeStatus.details.name, activeStatus.details.crm], ["crm-only", "10000002", CRM.name, "Found"]);
+    const { envelope } = settled.run;
+    const recovery = f.database.authority.runCheckpoints.latest(envelope.workflow, envelope.itemId, "crm-only-recovery");
+    assert.ok(recovery);
   });
 
   it("skips the CRM check, as today, when switched off with nothing typed", async () => {
@@ -173,7 +175,6 @@ describe("Person Lookup Search for person typed by hand", () => {
     assert.deepEqual([activeStatus.state, activeStatus.reason, activeStatus.hdh], ["inactive", "UCPath reports Leave of Absence", false]);
     assert.deepEqual([activeStatus.details.eid, activeStatus.details.name, activeStatus.details.department, activeStatus.details.hrStatus, activeStatus.details.ucpath],
       [PERSON.emplId, PERSON.name, PERSON.department, PERSON.hrStatus, "Found"]);
-    // The CRM search still ran under the typed Employee ID and found its record.
     assert.equal(activeStatus.details.crm, "Found");
     const identity = typed.checkpoint("search-identity");
     // oxlint-disable-next-line no-unsafe-optional-chaining -- A missing checkpoint must fail this assertion.
@@ -183,7 +184,6 @@ describe("Person Lookup Search for person typed by hand", () => {
     assert.equal(leaves.step, "searching");
     for (const path of SELECTED) assert.ok(leaves.operator.includes(path), path);
     assert.equal(typedLeaves(typed.checkpoint("searching")).step, "searching");
-    // The CRM check resolved over the typed person: no UCPath read span is credited for the typed leaves.
     const crmIdentity = typed.checkpoint("crm-identity");
     const selectedOrigins = crmIdentity?.observationOrigins?.filter(entry => entry.path[0] === "selected") ?? [];
     assert.equal(selectedOrigins.length, SELECTED.length + 4);
@@ -202,7 +202,6 @@ describe("Person Lookup Search for person typed by hand", () => {
     assert.ok(stored);
     const { activeStatus } = PersonLookupResultSchema.parse(stored.result.value);
     assert.deepEqual([activeStatus.state, activeStatus.details.eid, activeStatus.details.name, activeStatus.details.crm], ["inactive", PERSON.emplId, REFERENCE_PERSON.name, "Found"]);
-    // CRM is searched by the typed name, not the searched text.
     assert.deepEqual(f.crmQueries, [{ name: REFERENCE_PERSON.name }]);
   });
 
