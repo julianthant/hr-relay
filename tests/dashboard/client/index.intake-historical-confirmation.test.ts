@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
+import { IntakeSessionWireSchema } from "../../../src/models/intake/wire.js";
 import { IntakeCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import {
   historicalIntakeReceipt, historicalIntakeSessions, historicalValidationSessions, LATER_INTAKE_CORRECTION, UNCHANGED_INTAKE_CORRECTION,
@@ -161,7 +162,8 @@ it.each([
   const panel = document.getElementById(panelId);
   assert.ok(panel && h.host.contains(panel) && !panel.hidden);
   const corrections = panel.querySelector('section[aria-label="Corrected cells"]');
-  assert.ok(corrections?.textContent?.includes(LATER_INTAKE_CORRECTION));
+  assert.ok(corrections);
+  assert.ok(corrections.textContent?.includes(LATER_INTAKE_CORRECTION));
   const employeeId = latest.targets.find(target => target.targetFieldId === "emplId");
   assert.ok(employeeId);
   const correctionRows = Array.from(corrections.querySelectorAll("span"), row => row.textContent);
@@ -204,8 +206,8 @@ it.each([
 ] as const)("announces Check once when Intake reopens $timing settlement on day request $dayRequest", async ({ timing, dayRequest }) => {
   const { h, latest, serve, settle, receiptUrl } = await startHistoricalCheck(dayRequest);
   const newestValue = "10-5678";
-  const newest = { ...latest, expectedVersion: latest.expectedVersion + 1,
-    corrections: latest.corrections.map(row => ({ ...row, correctedValue: newestValue })) };
+  const newest = IntakeSessionWireSchema.parse({ ...latest, expectedVersion: latest.expectedVersion + 1,
+    corrections: latest.corrections.map(row => ({ ...row, correctedValue: newestValue })) });
   await h.render(false, dayRequest);
   if (timing === "before") {
     await h.render(true, dayRequest);
@@ -216,8 +218,8 @@ it.each([
   await settle();
   if (timing === "after") {
     assert.equal(h.host.textContent, "");
-    let finishRead!: (session: typeof newest) => void;
-    serve(new Promise(resolve => { finishRead = resolve; }));
+    let finishRead!: (session: typeof latest) => void;
+    serve(new Promise<typeof latest>(resolve => { finishRead = resolve; }));
     await h.render(true, dayRequest);
     assert.doesNotMatch(h.host.textContent ?? "", /Earlier update confirmed/u);
     await h.render(false, dayRequest);
