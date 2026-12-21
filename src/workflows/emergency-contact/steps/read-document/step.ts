@@ -1,13 +1,14 @@
+import { ZodError } from "zod";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { ocrRecordSourcePages } from "../../../../models/ocr/review-record.js";
 import type { OcrApprovedSnapshot } from "../../../../models/ocr/review.js";
-import { contactEffectIdentity } from "../../../../models/systems/ucpath/emergency-contacts.js";
+import { contactEffectIdentity, UcpathContactRefusedError } from "../../../../models/systems/ucpath/emergency-contacts.js";
 import { EmergencyContactMemberInputSchema } from "../../../../models/workflows/emergency-contact-member/input.js";
 import { EmergencyContactInputSchema, emergencyContactOcrInput } from "../../../../models/workflows/emergency-contact/input.js";
 import { ReadEmergencyContactResult } from "../../../../models/workflows/emergency-contact/read-result.js";
 import { EmergencyContactMemberResultSchema } from "../../../../models/workflows/emergency-contact/result.js";
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
-import { approvedEmergencyContact,contactEffect } from "../../../../rules/ucpath/emergency-contact.js";
+import { approvedEmergencyContact, contactEffect, InvalidApprovedContactFieldError } from "../../../../rules/ucpath/emergency-contact.js";
 import { chooseOcrRoster } from "../../../../rules/spreadsheets/ocr-roster.js";
 import { WORKSHEET_ROW_CHOICE_GATE } from "../../../../models/processing/workbooks/reference-choice.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
@@ -26,7 +27,13 @@ export const READ_DOCUMENT_STEP = Object.freeze({ key: "read-document", label: "
 });
 export function emergencyContactApprovalRefusal(records: readonly OcrApprovedSnapshot["records"][number][]): "CONTACT_APPROVED_FIELDS_INVALID" | undefined {
   try { for (const record of records) contactEffect(approvedEmergencyContact(record)); }
-  catch { return "CONTACT_APPROVED_FIELDS_INVALID"; }
+  catch (cause) {
+    if (cause instanceof ZodError || cause instanceof InvalidApprovedContactFieldError
+      || cause instanceof UcpathContactRefusedError && (cause.code === "address-choice-unresolved" || cause.code === "relationship-unmapped")) {
+      return "CONTACT_APPROVED_FIELDS_INVALID";
+    }
+    throw cause;
+  }
   return undefined;
 }
 export function buildEmergencyContactRecords(author: WorkflowAuthor<typeof EmergencyContactInputSchema>) {

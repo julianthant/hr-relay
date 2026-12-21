@@ -24,6 +24,7 @@ export interface SheetsStoryServerOptions {
   readonly sync?: "fail";
   readonly save?: SheetsSave;
   readonly add?: "refused";
+  readonly beforeRequest?: (url: URL, init?: RequestInit) => void;
 }
 
 export interface SheetsStoryServer {
@@ -130,7 +131,9 @@ export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): Sheet
   const state = sheetsState(options);
   const { actions } = state;
   const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
-    const { pathname } = new URL(url);
+    const request = new URL(url);
+    options.beforeRequest?.(request, init);
+    const { pathname } = request;
     const method = init?.method ?? "GET";
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     const catalog = catalogResponse(state, pathname);

@@ -14,19 +14,19 @@ import { requireCurrentOcrSnapshot } from "../../../../src/backend/runs/lifecycl
 import { createDeterministicContactPersistence } from "../../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema, StableRecordIdSchema } from "../../../../src/rules/identity/ids.js";
-import { EmergencyContactMemberInputSchema } from "../../../../src/models/workflows/emergency-contact-member/input.js";
+import { EMERGENCY_CONTACT_MEMBER_EXAMPLE, EmergencyContactMemberInputSchema } from "../../../../src/models/workflows/emergency-contact-member/input.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
 import { PersonLookupInput } from "../../../../src/models/workflows/person-lookup/input.js";
 import { SearchPersonOrgOutputSchema, UcpathCandidateSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { composeWorkflowModule, compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
-import { buildEmergencyContactRecords } from "../../../../src/workflows/emergency-contact/steps/read-document/step.js";
+import { buildEmergencyContactRecords, emergencyContactApprovalRefusal } from "../../../../src/workflows/emergency-contact/steps/read-document/step.js";
 import { buildEmergencyContactMembers } from "../../../../src/workflows/emergency-contact/steps/members/step.js";
 import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
 import { ocrWorkflow } from "../../../../src/workflows/ocr/workflow.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { emergencyContactMemberWorkflow } from "../../../../src/workflows/emergency-contact-member/workflow.js";
-import { createRetainedApprovedRecordReader, retainedSnapshotContract, retainedSnapshotStore } from "../../../support/fixtures/ocr/retained-approved-records.js";
+import { createRetainedApprovedRecordReader, originalSnapshotOutput, retainedSnapshotContract, retainedSnapshotStore } from "../../../support/fixtures/ocr/retained-approved-records.js";
 import { ReadApprovedOcrSnapshot } from "../../../../src/models/processing/ocr/read-approved-snapshot.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { ReadOcrReviewSeed } from "../../../../src/models/workflows/ocr/read-review-seed.js";
@@ -66,6 +66,17 @@ bindWorkflowDelegationTargets([historicalParent.descriptor, historicalOcr.descri
   childWorkflowModuleOf("emergency-contact-member", "onbase").descriptor,
   ...["ocr-page", "person-lookup", "i9-lookup"].map(id => childWorkflowModuleOf("ocr", id).descriptor)]);
 
+it("retains the original strict snapshot schema and refuses contact approval without an address choice", () => {
+  const example = { ...ReadApprovedOcrSnapshot.example.snapshot, records: [EMERGENCY_CONTACT_MEMBER_EXAMPLE.record] };
+  assert.equal(emergencyContactApprovalRefusal(example.records), undefined);
+  assert.equal(deriveSchemaHash(originalSnapshotOutput, "output"), "3f30e5be6d79b02b1627bc914aa9bd76021abf4d82e069058a98c1cbcb3704b1");
+  assert.equal(originalSnapshotOutput.safeParse({ snapshot: example }).success, false);
+  const records = example.records.map(({ contactAddress: _address, provenance: _provenance, ...record }) => record);
+  const historical = originalSnapshotOutput.parse({ snapshot: { ...example, records } });
+  assert.equal(emergencyContactApprovalRefusal(historical.snapshot.records), "CONTACT_APPROVED_FIELDS_INVALID");
+  assert.equal(retainedSnapshotContract.output.safeParse(historical).success, false);
+});
+
 it("opens Records during a retained lookup bound to the pre-manual compact checkpoint", async () => {
   const { __sealed: _seal, ...reviewSpec } = ReadOcrReviewSeed;
   const contract = defineTaskContract({ ...reviewSpec, output: PreManualOcrReviewCheckpointSchema,
@@ -102,7 +113,7 @@ it("opens Records during a retained lookup bound to the pre-manual compact check
 });
 
 for (const dryRun of [false, true]) {
-  it(`reads the full day and restarts a retained approved ${dryRun ? "preview" : "ordinary"} tree with its original record schema and omitted member associations`, async () => {
+  it(`reads the full day and restarts a retained approved ${dryRun ? "preview" : "ordinary"} tree with a synthetic address-approved snapshot and omitted member associations`, async () => {
     const employee = UcpathCandidateSchema.parse({ emplId: "10800000", name: "Example, Avery", department: "Housing Dining Hospitality",
       jobTitle: "Fixture employee", employeeStatus: "active", hdh: true, hrStatus: "Active",
       startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" });
@@ -136,7 +147,7 @@ for (const dryRun of [false, true]) {
     assert.deepEqual(native.group.invocation.children.map(child => child.sourceRecordIds), [undefined]);
     const originalCheckpoint = f.database.authority.runCheckpoints.listByAttempt(settledParent.envelope.workflow,
       settledParent.envelope.itemId, "approved-records", settledParent.envelope.attempt).at(-1); assert.ok(originalCheckpoint);
-    assert.equal(originalCheckpoint.output.schemaHash, "3f30e5be6d79b02b1627bc914aa9bd76021abf4d82e069058a98c1cbcb3704b1");
+    assert.equal(originalCheckpoint.output.schemaHash, "376b6f861c645f4d50961a4bc3fb53c7407cf87aed2ae88aa7889c0c04c847ca");
     assert.equal(originalCheckpoint.output.schemaHash, deriveSchemaHash(retainedSnapshotContract.output, "output"));
     assert.notEqual(originalCheckpoint.output.schemaHash, deriveSchemaHash(ReadApprovedOcrSnapshot.output, "output"));
     const member = native.group.children[0]; assert.ok(member);
@@ -145,6 +156,7 @@ for (const dryRun of [false, true]) {
     assert.equal(input.record.assertedEid, employee.emplId);
     const filings = f.database.authority.runs.listChildren(member.child.envelope.runId);
     assert.deepEqual(filings.map(run => [run.envelope.workflow, run.envelope.dryRun, run.lifecycle.state === "terminal" && run.lifecycle.outcome]), [["onbase", dryRun, "done"]]);
+    assert.equal(persistence.submissions.length, dryRun ? 0 : 1);
     assert.equal(filing.imports(), dryRun ? 0 : 1, "the live filing clicks Import once; a dry run never does");
     for (const run of [f.parentRun, f.run, member.child]) {
       assert.notEqual(run.envelope.contractFingerprint, currentResolve(run.envelope.workflow)?.contractFingerprint);
@@ -202,6 +214,7 @@ for (const dryRun of [false, true]) {
     } }), /OCR_REVIEW_REFUSED/u);
     for (const altered of [
       { ...originalCheckpoint, output: { ...originalCheckpoint.output, schemaHash: deriveSchemaHash(ReadApprovedOcrSnapshot.output, "output") } },
+      { ...originalCheckpoint, output: { ...originalCheckpoint.output, schemaHash: deriveSchemaHash(originalSnapshotOutput, "output") } },
       { ...originalCheckpoint, output: { ...originalCheckpoint.output, schemaHash: FingerprintSchema.parse("e".repeat(64)) } },
       { ...originalCheckpoint, runId: unrelated.envelope.runId },
       { ...originalCheckpoint, contractFingerprint: FingerprintSchema.parse("e".repeat(64)) },
@@ -258,6 +271,8 @@ for (const dryRun of [false, true]) {
     assert.deepEqual(reopened.authority.dependencies.groups(f.parentRun.envelope.runId), authorityBefore.groups);
     assert.deepEqual(reopened.authority.runResults.get(member.child.envelope.runId), authorityBefore.result);
     assert.equal(reopened.getMeta().authorityGeneration, generation);
+    assert.equal(persistence.submissions.length, dryRun ? 0 : 1);
+    assert.equal(filing.imports(), dryRun ? 0 : 1);
     assert.throws(() => reopened.withAuthorityReadSnapshot(() => requireCurrentOcrSnapshot(reopened.authority,
       currentReader, input.approval, currentRegistry)), /OCR_REVIEW_REFUSED/u);
   });

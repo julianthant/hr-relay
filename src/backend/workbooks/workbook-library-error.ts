@@ -19,13 +19,13 @@ const workbookConflicts = new Set([
 
 function workbookDisposition(code: string) {
   if (code === "WORKBOOK_NOT_FOUND" || code === "WORKBOOK_REVISION_UNAVAILABLE") return "not-found";
-  if (code === "WORKBOOK_INVALID") return "invalid";
+  if (code === "WORKBOOK_INVALID" || code === "WORKBOOK_MAPPING_SAVE_REFUSED") return "invalid";
   return workbookConflicts.has(code) ? "refused" : "failed";
 }
 
 export class WorkbookLibraryError extends CatalogedError<Extract<ErrorCatalogCode, `WORKBOOK_${string}`>> {
-  constructor(code: Extract<ErrorCatalogCode, `WORKBOOK_${string}`>, options?: ErrorOptions) {
-    super(code, { disposition: workbookDisposition(code), retryable: false, wireText: "message" }, undefined, options);
+  constructor(code: Extract<ErrorCatalogCode, `WORKBOOK_${string}`>, options?: ErrorOptions & { message?: string }) {
+    super(code, { disposition: workbookDisposition(code), retryable: false, wireText: "message" }, options?.message, options);
     this.name = "WorkbookLibraryError";
   }
 }

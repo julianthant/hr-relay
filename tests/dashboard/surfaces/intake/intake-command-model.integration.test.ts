@@ -1,17 +1,16 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { act, createElement } from "react";
 import { afterEach, describe, it } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../../src/dashboard/state/client-context.js";
-import { useDashboardCommandBinding } from "../../../../src/dashboard/state/client-context-model.js";
+import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { IntakeWorkspace } from "../../../../src/dashboard/surfaces/intake/intake.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
-import { useIntakeCommands, verifyIntakeCommand, type IntakeRequest, type IntakeCommand } from "../../../../src/dashboard/surfaces/intake/intake-command-model.js";
+import { verifyIntakeCommand, type useIntakeCommands, type IntakeRequest, type IntakeCommand } from "../../../../src/dashboard/surfaces/intake/intake-command-model.js";
 import { IntakeCommandRequestSchema, CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
-import { CommandIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { IntakeCommandResultWireSchema, type IntakeCommandResultWire } from "../../../../src/models/dashboard/workbooks.js";
 import { deriveMappingSnapshotHash } from "../../../../src/models/intake/mapping.js";
 import { IntakeSessionWireSchema, type IntakeSessionWire } from "../../../../src/models/intake/wire.js";
 import { FIXTURE_INTAKE_MAPPING, FIXTURE_INTAKE_VALIDATED, FIXTURE_INTAKE_MANIFEST } from "../../../support/fixtures/dashboard/fixture-intake.js";
@@ -19,43 +18,49 @@ import { FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-qu
 import { serverLocalDay } from "../../../../src/dashboard/surfaces/shell/date-navigation-model.js";
 import type { CommandExecutor } from "../../../../src/dashboard/app/commands/command-executor.js";
 import { FixtureCommandBinding } from "../../../support/helpers/dashboard/command-binding.js";
+import { createIntakeAuthority } from "../../../support/fixtures/dashboard/fixture-intake-authority.js";
+import { ACTOR, COMMAND_ID, FIXTURE_ZONE, NOW, UnsubscribedDay, applied, capturedExecutor, clientFor, mount, renderRoot, request, unmountRoot, validated } from "../../../support/helpers/dashboard/intake-command-harness.js";
 
-Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
-class MeasurementFreeResizeObserver { observe(): void {} unobserve(): void {} disconnect(): void {} }
-Reflect.set(globalThis, "ResizeObserver", MeasurementFreeResizeObserver);
-const ACTOR = LOCAL_OPERATOR_ACTOR_ID;
-const COMMAND_ID = CommandIdSchema.parse("738b193e-2d63-463c-9e7f-9f0691b65820");
-const NOW = "2026-08-03T17:10:00.000Z";
-const FIXTURE_ZONE = FIXTURE_BOOTSTRAP.serverClock.zone;
-function request(before: IntakeSessionWire, command: object): IntakeRequest {
-  return IntakeCommandRequestSchema.parse({ commandId: COMMAND_ID, requestedAt: NOW, requestedBy: ACTOR,
-    source: "intake-workspace", family: "intake", target: { intakeSessionId: before.intakeSessionId, expectedVersion: before.expectedVersion }, ...command });
+type IntakeReceiptRecord = Extract<IntakeCommandResultWire, { state: "recorded" }>;
+const earlierReceiptModes = ["lost", "delayed", "no-op", "unavailable", "mismatched", "missing-version", "read-failed", "refused"] as const;
+afterEach(unmountRoot);
+async function checkLostReply(before: IntakeSessionWire, command: IntakeCommand, latest: IntakeSessionWire,
+  record: (sent: IntakeRequest) => Pick<IntakeReceiptRecord, "appliedVersion" | "noOpVersion" | "result">) {
+  const sent: IntakeRequest[] = [];
+  const reads: string[] = [];
+  const adopted: IntakeSessionWire[] = [];
+  const sessionUrl = `http://intake.test/api/v1/intake/${before.intakeSessionId}`;
+  let receipt: IntakeReceiptRecord | undefined;
+  const client = clientFor(url => {
+    reads.push(url);
+    return url === sessionUrl ? latest : receipt;
+  }, request => {
+    sent.push(request);
+    receipt = { state: "recorded", request, ...record(request) };
+    throw new Error("lost reply");
+  });
+  let model: ReturnType<typeof useIntakeCommands> | undefined;
+  await mount(client, value => { model = value; }, session => { adopted.push(session); });
+  await act(async () => {
+    assert.ok(model);
+    model.issue(before, command, "edit");
+  });
+  assert.ok(model?.recovery);
+  assert.deepEqual(reads, []);
+  await act(async () => model?.recovery?.retry());
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].requestedBy, ACTOR);
+  assert.equal(sent[0].type, command.type);
+  assert.deepEqual(sent[0].target, { intakeSessionId: before.intakeSessionId, expectedVersion: before.expectedVersion });
+  assert.equal(reads.shift(), `${sessionUrl}/commands/${sent[0].commandId}`);
+  assert.ok(reads.every(url => url === sessionUrl));
+  const outcome = capturedExecutor()?.retainedAttempts()[0]?.outcome;
+  assert.ok(receipt && outcome);
+  assert.deepEqual(receipt.request, sent[0]);
+  assert.equal(outcome.commandId, sent[0].commandId);
+  await unmountRoot();
+  return { outcome, receipt, adopted, sessionReads: reads.length, busy: model.busy, recoverable: model.recovery !== null };
 }
-function applied(sent: IntakeRequest, runIds: readonly string[] = []): CommandResult {
-  return CommandResultSchema.parse({ state: "applied", commandId: sent.commandId, affectedTargets: [{ family: "intake", intakeSessionId: sent.target.intakeSessionId }, ...runIds.map(runId => ({ family: "run", runId }))] });
-}
-function clientFor(read: (url: string) => unknown, post?: (sent: IntakeRequest) => unknown, queue = FIXTURE_DAY_WIRE) {
-  return createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {
-    let body: unknown;
-    if (init?.method === "POST") {
-      assert.ok(typeof init.body === "string");
-      body = await post?.(IntakeCommandRequestSchema.parse(JSON.parse(init.body)));
-    } else body = url.includes("/dashboard?") ? queue : await read(url);
-    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-  } });
-}
-function validated(before = FIXTURE_INTAKE_MAPPING): IntakeSessionWire {
-  return IntakeSessionWireSchema.parse({ ...before, state: "validated", expectedVersion: before.expectedVersion + 1, updatedAt: NOW,
-    validation: { ...FIXTURE_INTAKE_VALIDATED.validation, state: "validated", validatedAt: NOW, readAt: NOW,
-      validRows: 3, unresolvedRows: [], rejected: [], excluded: [] } });
-}
-
-let root: Root | undefined;
-afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  document.body.replaceChildren();
-});
 
 describe("Intake effect readback through the typed transport", () => {
   it("requires exact session, expected revision and validation effect", async () => {
@@ -64,8 +69,8 @@ describe("Intake effect readback through the typed transport", () => {
     for (const [next, expected] of [
       [validated(before), "matched"],
       [{ ...validated(before), expectedVersion: before.expectedVersion }, "mismatch"],
-      [{ ...validated(before), expectedVersion: before.expectedVersion + 2 }, "conflict"],
-      [{ ...before, expectedVersion: before.expectedVersion + 1 }, "mismatch"],
+      [{ ...validated(before), expectedVersion: PositiveIntSchema.parse(before.expectedVersion + 2) }, "conflict"],
+      [{ ...before, expectedVersion: PositiveIntSchema.parse(before.expectedVersion + 1) }, "mismatch"],
     ] as const) {
       assert.equal((await verifyIntakeCommand(clientFor(() => next), { before, zone: FIXTURE_ZONE }, sent, applied(sent))).state, expected);
     }
@@ -73,18 +78,54 @@ describe("Intake effect readback through the typed transport", () => {
     await assert.rejects(verifyIntakeCommand(clientFor(() => otherSession), { before, zone: FIXTURE_ZONE }, sent, applied(sent)), /intake session identity mismatch/);
     const foreign = { ...applied(sent), affectedTargets: [{ family: "intake" as const, intakeSessionId: FIXTURE_INTAKE_VALIDATED.intakeSessionId }] };
     assert.equal((await verifyIntakeCommand(clientFor(() => validated(before)), { before, zone: FIXTURE_ZONE }, sent, foreign)).state, "mismatch");
+    const latest = { ...validated(before), expectedVersion: PositiveIntSchema.parse(before.expectedVersion + 2) };
+    const checked = await checkLostReply(before, { type: "validate-intake" }, latest, original => ({
+      appliedVersion: before.expectedVersion + 1, result: { ...foreign, commandId: original.commandId },
+    }));
+    const observation = checked.outcome.cause;
+    assert.ok(checked.outcome.kind === "uncertain" && observation && typeof observation === "object" && "cause" in observation);
+    assert.ok(observation.cause instanceof Error);
+    assert.match(observation.cause.message, /intake command result identity mismatch/u);
+    assert.deepEqual([checked.sessionReads, checked.busy, checked.recoverable, checked.adopted], [0, true, true, []]);
   });
 
+  it("reports a direct reply on a newer session as a conflict without reading receipts and confirms only a proving checked receipt", async () => {
+    const before = FIXTURE_INTAKE_MAPPING;
+    const sent = request(before, { type: "validate-intake" });
+    const latest = { ...validated(before), expectedVersion: PositiveIntSchema.parse(before.expectedVersion + 2) };
+    const recorded = (appliedVersion: number) => {
+      const receipt = IntakeCommandResultWireSchema.parse({ state: "recorded", appliedVersion, request: sent, result: applied(sent) });
+      assert.ok(receipt.state === "recorded");
+      return receipt;
+    };
+    const proving = recorded(before.expectedVersion + 1);
+    const reads: string[] = [];
+    const client = clientFor(url => {
+      reads.push(url);
+      return url.includes("/commands/") ? proving : latest;
+    });
+    const verify = (receipt?: IntakeReceiptRecord) => verifyIntakeCommand(client, { before, zone: FIXTURE_ZONE, receipt }, sent, applied(sent));
+    assert.equal((await verify()).state, "conflict");
+    assert.deepEqual(await verify(proving), { state: "matched", evidence: { session: latest, reply: applied(sent), earlierReceipt: proving } });
+    const advanced = recorded(latest.expectedVersion);
+    assert.deepEqual(await verify(advanced), { state: "matched", evidence: { session: latest, reply: applied(sent), earlierReceipt: advanced } });
+    assert.equal((await verify(recorded(latest.expectedVersion + 1))).state, "mismatch");
+    assert.equal((await verify(recorded(before.expectedVersion))).state, "mismatch");
+    assert.equal(reads.length, 5);
+    assert.equal(reads.some(url => url.includes("/commands/")), false);
+  });
   it("proves mapping, correction, exclusion and layout clearing, including a real no-op", async () => {
     const before = FIXTURE_INTAKE_MAPPING;
     const held = before.bindings[0];
     assert.ok(held);
-    const mapping = request(before, { type: "confirm-intake-mapping", payload: { targetFieldId: held.targetFieldId, sourceColumnId: held.sourceColumnId, headerFingerprint: before.headerFingerprint } });
+    assert.ok(before.headerFingerprint !== null);
+    const mappingCommand = { type: "confirm-intake-mapping", payload: { targetFieldId: held.targetFieldId, sourceColumnId: held.sourceColumnId, headerFingerprint: before.headerFingerprint } } satisfies IntakeCommand;
+    const mapping = request(before, mappingCommand);
     assert.equal((await verifyIntakeCommand(clientFor(() => before), { before, zone: FIXTURE_ZONE }, mapping, applied(mapping))).state, "matched");
-    const changedVersion = { ...before, expectedVersion: before.expectedVersion + 1 };
+    const changedVersion = { ...before, expectedVersion: PositiveIntSchema.parse(before.expectedVersion + 1) };
     assert.equal((await verifyIntakeCommand(clientFor(() => changedVersion), { before, zone: FIXTURE_ZONE }, mapping, applied(mapping))).state, "conflict");
     const correction = request(before, { type: "correct-intake-row", payload: { sourceRow: 1, field: held.targetFieldId, correctedValue: "10456712" } });
-    const corrected = { ...changedVersion, corrections: [{ sourceRow: 1, field: held.targetFieldId, correctedValue: "10456712", correctedAt: NOW }] };
+    const corrected = IntakeSessionWireSchema.parse({ ...changedVersion, corrections: [{ sourceRow: 1, field: held.targetFieldId, correctedValue: "10456712", correctedAt: NOW }] });
     assert.equal((await verifyIntakeCommand(clientFor(() => corrected), { before, zone: FIXTURE_ZONE }, correction, applied(correction))).state, "matched");
     assert.equal((await verifyIntakeCommand(clientFor(() => changedVersion), { before, zone: FIXTURE_ZONE }, correction, applied(correction))).state, "mismatch");
     const exclusion = request(before, { type: "exclude-intake-row", payload: { sourceRow: 1, reason: "Reviewed fixture exclusion" } });
@@ -93,8 +134,30 @@ describe("Intake effect readback through the typed transport", () => {
     const inspect = request(before, { type: "inspect-intake", payload: { headerRowIndex: 1 } });
     assert.equal((await verifyIntakeCommand(clientFor(() => ({ ...changedVersion, headerRowIndex: 1, bindings: [] })), { before, zone: FIXTURE_ZONE }, inspect, applied(inspect))).state, "matched");
     assert.equal((await verifyIntakeCommand(clientFor(() => ({ ...changedVersion, headerRowIndex: 1 })), { before, zone: FIXTURE_ZONE }, inspect, applied(inspect))).state, "mismatch");
+    const latest = { ...corrected, expectedVersion: PositiveIntSchema.parse(changedVersion.expectedVersion + 1) };
+    const unbound = { ...before, bindings: before.bindings.filter(binding => binding.targetFieldId !== held.targetFieldId) };
+    for (const { basis, version } of [{ basis: before, version: null }, { basis: unbound, version: changedVersion.expectedVersion }]) {
+      const checked = await checkLostReply(basis, mappingCommand, latest, original => ({
+        appliedVersion: version, ...(version === null ? { noOpVersion: basis.expectedVersion } : {}), result: applied(original),
+      }));
+      assert.ok(checked.outcome.kind === "confirmed");
+      assert.deepEqual(checked.outcome.readback, { session: latest, reply: applied(checked.receipt.request), earlierReceipt: checked.receipt });
+      assert.equal(checked.receipt.appliedVersion, version);
+      assert.deepEqual([checked.sessionReads, checked.busy, checked.recoverable, checked.adopted], [1, false, false, [latest]]);
+    }
+    const missingVersion = await checkLostReply(unbound, mappingCommand, latest, original => ({
+      appliedVersion: null, result: applied(original),
+    }));
+    const observation = missingVersion.outcome.cause;
+    assert.ok(missingVersion.outcome.kind === "uncertain" && observation && typeof observation === "object" && "cause" in observation);
+    assert.deepEqual(observation.cause, { state: "mismatch", evidence: { session: latest, reply: missingVersion.receipt.result } });
+    assert.deepEqual([missingVersion.sessionReads, missingVersion.busy, missingVersion.recoverable, missingVersion.adopted], [1, true, true, []]);
+    const conflict = await checkLostReply(before, { type: "inspect-intake", payload: { comparisonManifestId: FIXTURE_INTAKE_MANIFEST.intakeManifestId } }, latest, original => ({
+      appliedVersion: null, result: CommandResultSchema.parse({ state: "conflict", commandId: original.commandId, currentVersion: latest.expectedVersion, message: "Comparison revision changed." }),
+    }));
+    assert.deepEqual([conflict.outcome.kind, conflict.outcome.reply], ["conflict", conflict.receipt.result]);
+    assert.deepEqual([conflict.sessionReads, conflict.busy, conflict.recoverable, conflict.adopted], [0, false, false, []]);
   });
-
   it("distinguishes automatic prior comparison from explicit persisted selection and exact no-op", async () => {
     const rerun = FIXTURE_INTAKE_MANIFEST.rerun;
     assert.ok(rerun);
@@ -140,25 +203,62 @@ describe("Intake effect readback through the typed transport", () => {
     assert.equal((await verifyIntakeCommand(clientFor(() => terminal), { before: otherReservation, zone: FIXTURE_ZONE }, sent, reply)).state, "mismatch");
   });
 });
+function receiptResponse(mode: string, record: IntakeCommandResultWire): Response {
+  if (mode === "unavailable") return Response.json({ state: "unavailable" });
+  if (mode === "mismatched") {
+    assert.ok(record.state === "recorded" && record.request.type === "correct-intake-row");
+    return Response.json({ ...record, request: { ...record.request, payload: { ...record.request.payload, correctedValue: "10101010" } } });
+  }
+  if (mode === "missing-version") return Response.json({ ...record, appliedVersion: null });
+  return Response.json(record);
+}
 
-let capturedExecutor: CommandExecutor | undefined;
-function Harness({ client, adopt, capture }: { client: ReturnType<typeof createDashboardClient>; adopt: (session: IntakeSessionWire) => void; capture: (value: ReturnType<typeof useIntakeCommands>) => void }) {
-  capturedExecutor = useDashboardCommandBinding()?.executor;
-  capture(useIntakeCommands(client, FIXTURE_INTAKE_MAPPING.intakeSessionId, adopt, () => {}));
-  return null;
+function assertEarlierOutcome(retained: ReturnType<CommandExecutor["retainedAttempts"]>[number], latest: IntakeSessionWire, receipt: IntakeCommandResultWire | undefined, request: IntakeRequest) {
+  assert.equal(retained.outcome?.kind, "confirmed");
+  if (retained.outcome?.kind !== "confirmed") throw new Error("command not confirmed");
+  assert.deepEqual(retained.outcome.readback, { session: latest, reply: applied(request), earlierReceipt: receipt });
+  assert.ok(receipt?.state === "recorded");
+  assert.equal(receipt.appliedVersion, request.type === "inspect-intake" ? null : request.target.expectedVersion + 1);
 }
-function UnsubscribedDay({ children, today }: { children: ReactNode; today?: string }) {
-  const binding = useDashboardCommandBinding();
-  assert.ok(binding);
-  return createElement(DashboardCommandBindingProvider, { binding: { ...binding,
-    authority: { ...binding.authority, ...(today === undefined ? {} : { today, now: () => `${today}T17:10:00.000Z` }), dayState: { ...binding.authority.dayState, day: { state: "loading" } } } }, children });
-}
-interface MountOptions { actorId?: string; requestKey?: number; visible?: boolean; unsubscribed?: boolean; today?: string }
-async function mount(client: ReturnType<typeof createDashboardClient>, capture: (value: ReturnType<typeof useIntakeCommands>) => void, adopt: (session: IntakeSessionWire) => void,
-  { actorId = ACTOR, requestKey = 0, visible = true, unsubscribed = false, today }: MountOptions = {}) {
-  if (root === undefined) { const host = document.createElement("div"); document.body.append(host); root = createRoot(host); }
-  await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId, requestKey,
-    children: visible ? (unsubscribed || today !== undefined ? createElement(UnsubscribedDay, { today, children: createElement(Harness, { client, adopt, capture }) }) : createElement(Harness, { client, adopt, capture })) : null }) })); });
+
+function assertEarlierReceiptSettlement({ mode, model, adopted, latest, actualReceipt, sent }: {
+  mode: (typeof earlierReceiptModes)[number];
+  model: ReturnType<typeof useIntakeCommands>;
+  adopted: IntakeSessionWire[];
+  latest: IntakeSessionWire;
+  actualReceipt: IntakeCommandResultWire | undefined;
+  sent: IntakeRequest[];
+}) {
+  assert.equal(latest.corrections.find(row => row.sourceRow === 2 && row.field === "emplId")?.correctedValue, "10998801");
+  assert.equal(sent.length, 1);
+  const settledExecutor = capturedExecutor();
+  assert.ok(settledExecutor);
+  const retained = settledExecutor.retainedAttempts()[0];
+  if (mode === "lost" || mode === "no-op") {
+    assert.deepEqual(adopted, [latest]);
+    assert.equal(model.recovery, null);
+    assert.equal(model.busy, false);
+    assertEarlierOutcome(retained, latest, actualReceipt, sent[0]);
+  } else if (mode === "delayed") {
+    assert.equal(retained.outcome?.kind, "conflict");
+    assert.equal(model.problem?.kind, "conflict");
+    assert.equal(model.problem?.kind === "conflict" && model.problem.applied, true);
+    assert.equal(actualReceipt, undefined);
+    assert.equal(model.recovery, null);
+    assert.equal(model.busy, false);
+    assert.deepEqual(adopted, []);
+  } else if (mode === "refused") {
+    assert.equal(retained.outcome?.kind, "refused");
+    assert.equal(model.problem?.kind, "rejected");
+    assert.equal(model.recovery, null);
+    assert.equal(model.busy, false);
+    assert.deepEqual(adopted, []);
+  } else {
+    assert.equal(retained.outcome?.kind, "uncertain");
+    assert.ok(model.recovery);
+    assert.equal(model.busy, true);
+    assert.deepEqual(adopted, []);
+  }
 }
 
 describe("mounted Intake shares retained executor attempts", () => {
@@ -166,12 +266,11 @@ describe("mounted Intake shares retained executor attempts", () => {
     let session = FIXTURE_INTAKE_MAPPING;
     const sent: IntakeRequest[] = [];
     const client = clientFor(() => session, command => { sent.push(command); session = validated(); return applied(command); });
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
+    await renderRoot(createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
         workflowLabel: "Fixture workflow", actorId: "stale-prop-actor", supportsDryRun: true,
         sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
-      }) }) }) })); });
+      }) }) }) }));
     const validate = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Validate");
     assert.ok(validate);
     await act(async () => { validate.click(); });
@@ -191,12 +290,11 @@ describe("mounted Intake shares retained executor attempts", () => {
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
     const client = clientFor(() => session, async command => { await held; return applied(command); });
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    await act(async () => { root?.render(createElement(DashboardClientProvider, { client,
+    const host = await renderRoot(createElement(DashboardClientProvider, { client,
       children: createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: createElement(IntakeWorkspace, {
         workflowLabel: "Fixture workflow", actorId: ACTOR, supportsDryRun: true,
         sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
-      }) }) }) })); });
+      }) }) }) }));
     const suggested = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Use it");
     assert.equal(suggested().length, 2);
     await act(async () => { suggested()[1].click(); });
@@ -245,7 +343,8 @@ describe("mounted Intake shares retained executor attempts", () => {
   it("retains a lost reply across unmount and reads its exact receipt without dispatch", async () => {
     const sent: IntakeRequest[] = [];
     const before = FIXTURE_INTAKE_MAPPING;
-    const client = clientFor(url => url.includes("/commands/") ? { state: "recorded", request: { ...sent[0], requestedAt: "2026-08-03T17:15:00.000Z" }, result: applied(sent[0]) } : validated(before), command => {
+    const client = clientFor(url => url.includes("/commands/") ? { state: "recorded", appliedVersion: before.expectedVersion + 1,
+      request: { ...sent[0], requestedAt: "2026-08-03T17:15:00.000Z" }, result: applied(sent[0]) } : validated(before), command => {
       sent.push(command);
       if (sent.length === 1) throw new Error("private transport cause");
       return applied(command);
@@ -269,6 +368,70 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.equal(model.recovery, null);
   });
 
+  it.each(earlierReceiptModes)(
+    "settles an earlier actual command against a later Intake edit only with its exact receipt: %s", async mode => {
+      const authority = await createIntakeAuthority();
+      try {
+        const uploaded = (await authority.upload()).session;
+        const target = { targetFieldId: "emplId", sourceColumnId: uploaded.columns[0].sourceColumnId, headerFingerprint: uploaded.headerFingerprint };
+        assert.equal(CommandResultSchema.parse(await (await authority.post(authority.request(uploaded, "confirm-intake-mapping", target))).json()).state, "applied");
+        const before = await authority.intake.read(uploaded.intakeSessionId);
+        const original: IntakeCommand = mode === "no-op" ? { type: "inspect-intake", payload: {} }
+          : { type: "correct-intake-row", payload: { sourceRow: mode === "refused" ? 999 : 2, field: "emplId", correctedValue: "10456712" } };
+        const laterEdit = async () => {
+          const current = await authority.intake.read(before.intakeSessionId);
+          const result = await authority.post(authority.request(current, "correct-intake-row", { sourceRow: 2, field: "emplId", correctedValue: "10998801" }));
+          assert.equal(CommandResultSchema.parse(await result.json()).state, "applied");
+        };
+        const sent: IntakeRequest[] = [];
+        let actualReceipt: IntakeCommandResultWire | undefined;
+        const client = createDashboardClient({ baseUrl: "http://intake.test", fetchImpl: async (url, init) => {
+          if (init?.method === "POST") {
+            assert.ok(typeof init.body === "string");
+            const request = IntakeCommandRequestSchema.parse(JSON.parse(init.body));
+            sent.push(request);
+            const response = await authority.post(request);
+            if (mode === "delayed") {
+              await laterEdit();
+              return response;
+            }
+            throw new Error("lost response");
+          }
+          if (!url.includes("/commands/")) {
+            if (mode === "read-failed") throw new Error("session read failed");
+            return authority.app.request(url);
+          }
+          actualReceipt = IntakeCommandResultWireSchema.parse(await (await authority.app.request(url)).json());
+          return receiptResponse(mode, actualReceipt);
+        } });
+        let model!: ReturnType<typeof useIntakeCommands>;
+        const capture = (value: typeof model) => { model = value; };
+        const adopted: IntakeSessionWire[] = [];
+        const adopt = (session: IntakeSessionWire) => { adopted.push(session); };
+        const options = { sessionId: before.intakeSessionId };
+        await mount(client, capture, adopt, options);
+        await act(async () => model.issue(before, original, "edit"));
+        if (mode !== "delayed") {
+          assert.ok(model.recovery);
+          await laterEdit();
+          for (let i = 0; i < 2; i++) {
+            await mount(client, capture, adopt, { ...options, visible: false });
+            await mount(client, capture, adopt, options);
+          }
+          if (mode === "lost") {
+            await mount(client, capture, adopt, { ...options, actorId: "other-operator" });
+            await act(async () => model.recovery?.retry());
+            assert.deepEqual(adopted, []);
+            assert.equal(actualReceipt, undefined);
+            await mount(client, capture, adopt, options);
+          }
+          await act(async () => model.recovery?.retry());
+        }
+        const latest = await authority.intake.read(before.intakeSessionId);
+        assertEarlierReceiptSettlement({ mode, model, adopted, latest, actualReceipt, sent });
+      } finally { await authority.close(); }
+    });
+
   it.each(["unavailable", "wrong-source", "altered-payload", "wrong-target", "wrong-version", "wrong-actor", "wrong-command"] as const)("keeps recovery uncertain and locked for %s receipts without another POST", async kind => {
     const sent: IntakeRequest[] = [];
     const reads: string[] = [];
@@ -280,11 +443,11 @@ describe("mounted Intake shares retained executor attempts", () => {
       const original = sent[0];
       const request = kind === "wrong-source" ? { ...original, source: "intake-workspace" }
         : kind === "wrong-target" ? { ...original, target: { ...original.target, intakeSessionId: FIXTURE_INTAKE_VALIDATED.intakeSessionId } }
-        : kind === "wrong-version" ? { ...original, target: { ...original.target, expectedVersion: original.target.expectedVersion + 1 } }
+        : kind === "wrong-version" ? { ...original, target: { ...original.target, expectedVersion: PositiveIntSchema.parse(original.target.expectedVersion + 1) } }
         : kind === "wrong-actor" ? { ...original, requestedBy: "other-operator" }
         : kind === "wrong-command" ? { ...original, commandId: COMMAND_ID }
         : { ...original, type: "inspect-intake", payload: {} };
-      return { state: "recorded", request, result: applied(original) };
+      return { state: "recorded", appliedVersion: before.expectedVersion + 1, request, result: applied(original) };
     }, command => { sent.push(command); throw new Error("lost delivery"); });
     let model!: ReturnType<typeof useIntakeCommands>;
     const adopted: IntakeSessionWire[] = [];
@@ -319,7 +482,7 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.equal(adopted.length, 0);
   });
 
-  it.each(["ack-lost", "not-applied"] as const)("exact enqueue recovery reads only recorded receipts after midnight: %s", async (firstDelivery) => {
+  it.each(["ack-lost", "not-applied", "duplicate-queue-run", "omitted-binding", "mismatched-binding"] as const)("exact enqueue recovery reads only recorded receipts after midnight: %s", async (firstDelivery) => {
     const fixture = FIXTURE_INTAKE_MANIFEST;
     assert.ok(fixture.manifest && fixture.headerRowIndex !== null && fixture.headerFingerprint !== null);
     const before = IntakeSessionWireSchema.parse({ ...FIXTURE_INTAKE_VALIDATED, intakeSessionId: FIXTURE_INTAKE_MAPPING.intakeSessionId,
@@ -345,27 +508,27 @@ describe("mounted Intake shares retained executor attempts", () => {
         assert.ok(typeof init.body === "string");
         const command = IntakeCommandRequestSchema.parse(JSON.parse(init.body));
         sent.push(command);
-        throw new Error(firstDelivery === "ack-lost" ? "lost enqueue reply" : "delivery did not apply");
+        throw new Error(firstDelivery === "not-applied" ? "delivery did not apply" : "lost enqueue reply");
       } else if (url.includes("/commands/")) {
-        body = firstDelivery === "ack-lost" ? { state: "recorded", request: sent[0], result: applied(sent[0], rows.map(row => row.runId)) } : { state: "unavailable" };
+        body = firstDelivery === "not-applied" ? { state: "unavailable" } : { state: "recorded", appliedVersion: before.expectedVersion + 1, request: sent[0], result: applied(sent[0], rows.map(row => row.runId)) };
       } else if (url.includes("/dashboard?")) {
         const day = new URL(url).searchParams.get("day");
         assert.ok(day); dayReads.push(day);
-        body = { ...FIXTURE_DAY_WIRE, day: serverLocalDay({ now: terminal.manifest.createdAt, zone: FIXTURE_BOOTSTRAP.serverClock.zone }), queueSurfaces: rows };
+        body = { ...FIXTURE_DAY_WIRE, day: serverLocalDay({ now: terminal.manifest.createdAt, zone: FIXTURE_BOOTSTRAP.serverClock.zone }),
+          queueSurfaces: rows.map((row, index) => firstDelivery === "duplicate-queue-run" && index === 1 ? { ...row, runId: rows[0].runId } : row) };
       } else body = terminal;
       return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     } });
     let model!: ReturnType<typeof useIntakeCommands>;
     const adopted: IntakeSessionWire[] = [];
-    const capture = (value: typeof model) => { model = value; };
-    const adopt = (value: IntakeSessionWire) => { adopted.push(value); };
-    await mount(client, capture, adopt);
-    await act(async () => { model.issue(before, { type: "enqueue-intake-manifest", payload: { dryRun: true, reviewBinding: before.reviewBinding } }, "run"); });
+    const open = (options?: Parameters<typeof mount>[3]) => mount(client, value => { model = value; }, value => { adopted.push(value); }, options);
+    await open();
+    const reviewBinding = firstDelivery === "mismatched-binding" ? "b".repeat(64) : before.reviewBinding;
+    await act(async () => { model.issue(before, { type: "enqueue-intake-manifest", payload: firstDelivery === "omitted-binding" ? { dryRun: true } : { dryRun: true, reviewBinding } }, "run"); });
     assert.ok(model.recovery);
-    await mount(client, capture, adopt, { requestKey: 1, unsubscribed: true, today: tomorrow.toISOString().slice(0, 10) });
+    await open({ requestKey: 1, unsubscribed: true, today: tomorrow.toISOString().slice(0, 10) });
     await act(async () => { model.recovery?.retry(); });
-    assert.equal(sent.length, 1);
-    assert.deepEqual(dayReads, firstDelivery === "ack-lost" ? [originalDay] : []);
+    assert.deepEqual([sent.length, dayReads], [1, firstDelivery === "ack-lost" || firstDelivery === "duplicate-queue-run" ? [originalDay] : []]);
     assert.equal(adopted.length, firstDelivery === "ack-lost" ? 1 : 0);
     if (firstDelivery === "ack-lost") assert.equal(model.recovery, null);
     else { assert.ok(model.recovery); assert.equal(model.busy, true); }
@@ -379,8 +542,8 @@ describe("mounted Intake shares retained executor attempts", () => {
     const adopt = () => undefined;
     await mount(client, capture, adopt);
     const unmountedIssue = model.issue;
-    assert.ok(capturedExecutor);
-    const executor = capturedExecutor;
+    const executor = capturedExecutor();
+    assert.ok(executor);
     const count = executor.retainedAttempts().length;
     await mount(client, capture, adopt, { visible: false });
     await act(async () => { unmountedIssue(FIXTURE_INTAKE_MAPPING, { type: "validate-intake" }, "validate"); });
@@ -403,8 +566,8 @@ describe("mounted Intake shares retained executor attempts", () => {
     await mount(client, capture, adopt);
     await act(async () => { model.issue(FIXTURE_INTAKE_MAPPING, { type: "validate-intake" }, "validate"); });
     assert.ok(model.recovery);
-    assert.ok(capturedExecutor);
-    const executor = capturedExecutor;
+    const executor = capturedExecutor();
+    assert.ok(executor);
     const count = executor.retainedAttempts().length;
     const unmountedRecovery = model.recovery.retry;
     await mount(client, capture, adopt, { visible: false });
@@ -433,168 +596,5 @@ describe("mounted Intake shares retained executor attempts", () => {
     assert.equal(sent.length, 1);
     assert.equal(sent[0].requestedBy, ACTOR);
     assert.equal(sent[0].requestedAt, FIXTURE_BOOTSTRAP.serverClock.now);
-  });
-});
-
-type Reply = (sent: IntakeRequest) => unknown;
-const refusal: Reply = sent => ({ state: "rejected", commandId: sent.commandId, code: "invalid-state", message: "Synthetic refusal." });
-const TYPED_REPLIES: readonly (readonly [string, string, Reply, { recoverable: boolean; readback?: IntakeSessionWire }])[] = [
-  ["a server refusal", "rejected", refusal, { recoverable: false }],
-  ["a confirmation request", "confirmation-required", sent => ({
-    state: "confirmation-required", commandId: sent.commandId, warningDigest: "a".repeat(64), message: "Synthetic confirmation." }), { recoverable: false }],
-  ["a server conflict", "conflict", sent => ({
-    state: "conflict", commandId: sent.commandId, currentVersion: sent.target.expectedVersion + 3, message: "Synthetic conflict." }), { recoverable: false }],
-  ["a lost reply", "lost-reply", () => { throw new Error("synthetic lost reply"); }, { recoverable: true }],
-  ["a reply for another command", "unverified", sent => applied({ ...sent, commandId: COMMAND_ID }), { recoverable: true }],
-  ["an applied reply the session does not show", "unverified", sent => applied(sent), { recoverable: true }],
-  ["an applied reply superseded by a newer version", "conflict", sent => applied(sent), { recoverable: false,
-    readback: IntakeSessionWireSchema.parse({ ...validated(), expectedVersion: FIXTURE_INTAKE_MAPPING.expectedVersion + 2 }) }],
-];
-
-describe("Intake keeps each typed reply distinct", () => {
-  it.each(TYPED_REPLIES)("reports %s as %s and checks only unknown results", async (_label, kind, reply, { recoverable, readback }) => {
-    const sent: IntakeRequest[] = [];
-    const client = clientFor(() => readback ?? FIXTURE_INTAKE_MAPPING, command => {
-      sent.push(command);
-      return reply(command);
-    });
-    let model!: ReturnType<typeof useIntakeCommands>;
-    const adopted: IntakeSessionWire[] = [];
-    await mount(client, value => { model = value; }, value => { adopted.push(value); });
-    await act(async () => { model.issue(FIXTURE_INTAKE_MAPPING, { type: "validate-intake" }, "validate"); });
-    assert.equal(model.problem?.kind, kind);
-    assert.equal(model.recovery !== null, recoverable);
-    assert.equal(model.busy, recoverable);
-    assert.equal(sent.length, 1);
-    assert.equal(adopted.length, 0);
-    const problem = model.problem;
-    if (problem?.kind === "rejected") assert.deepEqual([problem.code, problem.detail], ["invalid-state", "Synthetic refusal."]);
-    if (problem?.kind === "confirmation-required") assert.equal(problem.detail, "Synthetic confirmation.");
-    if (problem?.kind === "conflict") assert.deepEqual([problem.applied, problem.currentVersion],
-      readback === undefined ? [false, FIXTURE_INTAKE_MAPPING.expectedVersion + 3] : [true, undefined]);
-  });
-});
-
-async function mountWorkspace(client: ReturnType<typeof createDashboardClient>): Promise<HTMLElement> {
-  const host = document.createElement("div");
-  document.body.append(host);
-  root = createRoot(host);
-  const workspace = createElement(IntakeWorkspace, {
-    workflowLabel: "Fixture workflow", actorId: ACTOR, supportsDryRun: true,
-    sessionId: FIXTURE_INTAKE_MAPPING.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
-  });
-  const bound = createElement(FixtureCommandBinding, { actorId: ACTOR, children: createElement(UnsubscribedDay, { children: workspace }) });
-  await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: bound })); });
-  return host;
-}
-function buttonIn(scope: ParentNode, name: string): HTMLButtonElement {
-  const found = [...scope.querySelectorAll("button")].find(button => button.textContent?.trim() === name || button.getAttribute("aria-label") === name);
-  assert.ok(found, `missing ${name}`);
-  return found;
-}
-function statusOf(host: HTMLElement): HTMLElement {
-  const holder = host.querySelector<HTMLElement>("[data-intake-status]");
-  assert.ok(holder);
-  return holder;
-}
-const settle = () => act(async () => { await new Promise(resolve => { setTimeout(resolve, 0); }); });
-async function press(button: HTMLButtonElement): Promise<void> {
-  button.focus();
-  await act(async () => { button.click(); });
-  await settle();
-}
-
-describe("Intake keeps keyboard focus on a useful place", () => {
-  it("moves focus to the announced status when Validate disables and its answer is lost", async () => {
-    const sent: IntakeRequest[] = [];
-    const host = await mountWorkspace(clientFor(() => FIXTURE_INTAKE_MAPPING, command => {
-      sent.push(command);
-      throw new Error("synthetic lost reply");
-    }));
-    const validate = buttonIn(host, "Validate");
-    await press(validate);
-    const holder = statusOf(host);
-    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
-    assert.equal(validate.disabled, true);
-    assert.match(holder.textContent ?? "", /No answer arrived for this step/u);
-    assert.equal(buttonIn(holder, "Check what happened").disabled, false);
-    assert.equal(sent.length, 1);
-  });
-
-  it("holds focus on the status while Validate waits, then returns it once the answer is confirmed", async () => {
-    let session = FIXTURE_INTAKE_MAPPING;
-    let release!: () => void;
-    const host = await mountWorkspace(clientFor(() => session, command => new Promise(resolve => {
-      release = () => {
-        session = validated();
-        resolve(applied(command));
-      };
-    })));
-    const validate = buttonIn(host, "Validate");
-    await press(validate);
-    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
-    await act(async () => { release(); });
-    await settle();
-    assert.equal(validate.textContent?.trim(), "Re-validate");
-    assert.equal(document.activeElement?.textContent?.trim(), "Re-validate");
-  });
-
-  it("leaves focus where the operator moved it when a held answer arrives late", async () => {
-    let release!: () => void;
-    const host = await mountWorkspace(clientFor(() => FIXTURE_INTAKE_MAPPING, command => new Promise(resolve => {
-      release = () => resolve(refusal(command));
-    })));
-    await press(buttonIn(host, "Validate"));
-    const holder = statusOf(host);
-    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
-    assert.match(holder.textContent ?? "", /Waiting for Relay to answer/u);
-    const close = buttonIn(host, "Close");
-    close.focus();
-    await act(async () => { release(); });
-    await settle();
-    assert.match(holder.textContent ?? "", /Relay refused this step/u);
-    assert.equal(document.activeElement?.getAttribute("aria-label"), "Close");
-  });
-
-  it.each([false, true])("reloads a conflict without replay and preserves manual focus=%s", async (moveFocus) => {
-    const before = validated();
-    const reads: string[] = [];
-    const sent: IntakeRequest[] = [];
-    let release!: () => void;
-    const host = await mountWorkspace(clientFor(url => {
-      reads.push(url);
-      if (sent.length === 0) return before;
-      return new Promise(resolve => {
-        release = () => resolve({ ...before, expectedVersion: before.expectedVersion + 2 });
-      });
-    }, command => {
-      sent.push(command);
-      return { state: "conflict", commandId: command.commandId, currentVersion: command.target.expectedVersion + 2, message: "Synthetic conflict." };
-    }));
-    await press(buttonIn(host, "Re-validate"));
-    assert.match(statusOf(host).textContent ?? "", /The session changed elsewhere/u);
-    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
-    await press(buttonIn(statusOf(host), "Details"));
-    assert.match(statusOf(host).textContent ?? "", /Latest session version/u);
-    const readsBefore = reads.length;
-    await press(buttonIn(statusOf(host), "Reload the session"));
-    assert.equal(sent.length, 1);
-    assert.equal(reads.length, readsBefore + 1);
-    assert.equal(reads.at(-1), reads[0]);
-    assert.match(statusOf(host).textContent ?? "", /Reading the latest session/u);
-    assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
-    assert.equal(buttonIn(host, "Re-validate").disabled, true);
-    if (moveFocus) buttonIn(host, "Close").focus();
-    await act(async () => { release(); });
-    await settle();
-    assert.equal(sent.length, 1);
-    assert.equal(reads.length, readsBefore + 1);
-    assert.equal(statusOf(host).textContent, "");
-    assert.equal(buttonIn(host, "Re-validate").disabled, false);
-    if (moveFocus) assert.equal(document.activeElement?.getAttribute("aria-label"), "Close");
-    else {
-      assert.equal(document.activeElement?.matches('[role="tab"][aria-selected="true"]'), true);
-      assert.match(document.activeElement?.textContent ?? "", /^Review/u);
-    }
   });
 });

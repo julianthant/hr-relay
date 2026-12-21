@@ -1,7 +1,7 @@
 import { useDashboardReadOnlyReason } from "../state/client-context-model.js";
 import { useState } from "react";
 import type { FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
-import { useInboxWiring, type InboxWiring } from "../state/inbox-wiring-adapter.js";
+import { inboxMessage, useInboxWiring, type InboxWiring } from "../state/inbox-wiring-adapter.js";
 import { withCommandNotices, type NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
 import { bulkResultNotice } from "../surfaces/queue/queue-toolbar-model.js";
 import { commandResultDetail, commandResultTitle, type CommandResultFeedEntry } from "../surfaces/shared/actions/actions-model.js";
@@ -43,7 +43,11 @@ function useLocalNotices(inbox: InboxWiring, recovery: readonly CommandRecoveryE
   const mark = (id: string, isRead: boolean): void => setRead(previous => isRead ? withId(previous, id) : new Set([...previous].filter(entry => entry !== id)));
   return { ...inbox,
     state: withCommandNotices(inbox.state, notices.map(notice => read.has(notice.id) ? { ...notice, read: true } : notice)),
-    open: (item, navigate, opened, refused) => ids.has(item.id) ? navigate(item.destination, opened, refused) : inbox.open(item, navigate, opened, refused),
+    open: (item, navigation) => {
+      if (!ids.has(item.id)) inbox.open(item, navigation);
+      else if (item.destination.kind === "none") navigation.refused(inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
+      else navigation.navigate(item.destination, navigation.opened, navigation.refused, navigation);
+    },
     canAct: id => ids.has(id) || inbox.canAct(id),
     canClear: id => writable && (ids.has(id) || inbox.canClear(id)),
     control: async (id, action) => {

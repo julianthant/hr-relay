@@ -2,7 +2,8 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 import type { NativeRouteHistory, PopstateRouteHandler, RouteHistoryTarget } from "./route-history-model.js";
 import type { AppRouteState } from "./url-state.js";
 
-export type SettingsExitGuard = (proceed: () => void) => void;
+export type PrepareSettingsExit = (stillPending: () => boolean) => Promise<(() => boolean) | undefined>;
+export type SettingsExitGuard = (proceed: () => void, cancel?: () => void, current?: () => boolean, prepare?: PrepareSettingsExit) => void;
 
 export function useDashboardNavigation({ route, onPopstateRef, nativeHistory }: {
   route: AppRouteState;
@@ -10,26 +11,27 @@ export function useDashboardNavigation({ route, onPopstateRef, nativeHistory }: 
   nativeHistory: NativeRouteHistory;
 }) {
   const settingsExitGuard = useRef<SettingsExitGuard | undefined>(undefined);
+  const popstateRevision = useRef(0);
   const onSettingsExitGuardChange = useCallback((guard: SettingsExitGuard | undefined): void => {
     settingsExitGuard.current = guard;
   }, []);
-  const leaveSettings = useCallback((proceed: () => void): void => {
+  const leaveSettings = useCallback<SettingsExitGuard>((proceed, cancel, current, prepare) => {
     if (route.settings === undefined) {
       proceed();
       return;
     }
     const guard = settingsExitGuard.current;
     if (guard === undefined) throw new Error("Settings exit was requested before its draft guard mounted");
-    guard(proceed);
+    guard(proceed, cancel, current, prepare);
   }, [route.settings]);
 
   useLayoutEffect(() => {
     const handlePopstate = (target: RouteHistoryTarget): void => {
+      popstateRevision.current++;
       if (route.settings === undefined || target.route.settings !== undefined) {
         nativeHistory.accept(target);
         return;
       }
-      // Popstate changes the address first; restore Settings before its exit guard.
       nativeHistory.restore(target, () => leaveSettings(() => nativeHistory.replay(target)));
     };
     onPopstateRef.current = handlePopstate;
@@ -38,5 +40,5 @@ export function useDashboardNavigation({ route, onPopstateRef, nativeHistory }: 
     };
   }, [leaveSettings, nativeHistory, onPopstateRef, route.settings]);
 
-  return { leaveSettings, onSettingsExitGuardChange };
+  return { leaveSettings, onSettingsExitGuardChange, popstateRevision };
 }

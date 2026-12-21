@@ -3,10 +3,16 @@ import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendi
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import { fieldsOf, sheetOf, useImportDraft } from './sheets-v2-model.js';
+import { fieldsOf, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
-import { prepareSpreadsheetColumns } from '../spreadsheet-column-import-model.js';
+import { prepareSpreadsheetColumns } from '../../../../rules/spreadsheets/column-mapping.js';
 import { importSpreadsheetInWorker } from '../spreadsheet-import-client.js';
+import { SPREADSHEET_FIELDS } from '../../../../models/fields/workbook-fields.js';
+
+export function additionalMappedFields(fields: readonly Field[], mappedKeys: readonly string[]): readonly Field[] {
+  const active = new Set(fields.map(field => field.key));
+  return mappedKeys.filter(key => !active.has(key)).map(key => ({ key, label: SPREADSHEET_FIELDS.find(field => field.id === key)?.label ?? key }));
+}
 
 function unusableRowsNote(count: number) {
   return count > 0 ? `${count} ${count === 1 ? 'row has' : 'rows have'} no usable employee ID and will be read as missing.` : undefined;
@@ -24,12 +30,13 @@ export function useSheetToasts() {
 
 type SetOpenId = Dispatch<SetStateAction<string | null>>;
 
-export function useSheetCatalog({ adapter, catalog, compatibility, catalogLoading, catalogError }: Wiring) {
+export function useSheetCatalog({ adapter, catalog, compatibility, mappingFieldIds, catalogLoading, catalogError }: Wiring) {
   const shownTags = useShownTags(adapter);
   const sheets = useMemo(() => catalog.filter(entry => entry.state.origin.kind !== 'unavailable' && !entry.state.removed)
     .map(sheetOf).map(sheet => ({ ...sheet, tags: shownTags.get(sheet.id) ?? sheet.tags })), [catalog, shownTags]);
-  const fields = useMemo(() => compatibility ? fieldsOf(compatibility) : [], [compatibility]);
-  return { sheets, fields, catalogSettled: !catalogLoading && !catalogError };
+  const fields = useMemo(() => fieldsOf(compatibility?.workflows.flatMap(workflow => workflow.requiredWorkbookFields) ?? []), [compatibility]);
+  const retainedFields = useMemo(() => fieldsOf(mappingFieldIds ?? []), [mappingFieldIds]);
+  return { sheets, fields, workbookFields: compatibility ? fields : retainedFields, catalogSettled: !catalogLoading && !catalogError };
 }
 
 function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: SetOpenId, { dismiss, failed }: SheetToasts) {
@@ -45,9 +52,14 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
     const attempt = { id, warning: backAttempt.current?.id === id ? backAttempt.current.warning : undefined };
     backAttempt.current = attempt;
     const current = () => backAttempt.current === attempt;
-    void closeDraft(adapter, id, attempt.warning !== undefined, current).then(closed => {
+    void closeDraft(adapter, id, attempt.warning !== undefined, { current, retainUnconfirmed: true }).then(closed => {
       if (!current()) return;
-      if (!closed) attempt.warning = failed("Column changes aren't saved", 'Edit a column to retry, or choose Back again to discard.');
+      if (!closed) {
+        if (attempt.warning) dismiss(attempt.warning);
+        attempt.warning = adapter.draft(id)?.intent
+          ? failed('Column save unconfirmed', 'Reload saved columns to resolve the pending save.')
+          : failed("Column changes aren't saved", 'Edit a column to retry, or choose Back again to discard.');
+      }
       else {
         resetBack();
         setOpenId(selected => selected === id ? null : selected);
@@ -133,25 +145,38 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { notice, 
 
 export interface SheetNavigation { readonly setOpenId: SetOpenId; readonly access: SheetAccess }
 
+function mappingUnavailable({ catalogReadFailed, catalogLoading, catalogRefreshing, catalogError }: Pick<Wiring, 'catalogReadFailed' | 'catalogLoading' | 'catalogRefreshing' | 'catalogError'>) {
+  if ((catalogLoading || catalogRefreshing) && !catalogReadFailed) return { reason: 'Refreshing column mapping options.' };
+  if (catalogReadFailed || catalogError) return { reason: 'Reload Spreadsheets to restore access to column mapping.', catalogReadFailed };
+  return undefined;
+}
+
 export function useOpenSheetActions(adapter: Adapter, openId: string | null, { setOpenId, access: { canEdit } }: SheetNavigation, toasts: SheetToasts) {
   const { added, failed } = toasts;
   const { back, resetBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
-  const [copying, setCopying] = useState(false);
-  const onMap = (worksheet: string, patch: Record<string, string | null>) => {
+  const onMap = (worksheet: string, patch: Record<string, string | null> | null) => {
     if (!canEdit() || !openId) return;
+    if (patch !== null && mappingUnavailable(adapter.snapshot())) return;
     resetBack();
     void editMapping(adapter, openId, { worksheet, patch, canEdit }).then(({ result, latest }) => {
-      if (result && result.state !== 'confirmed' && latest) failed("Couldn't save the columns", result.reason);
+      if (result && result.state !== 'confirmed' && latest && adapter.draft(openId)?.phase !== 'unconfirmed') {
+        failed("Couldn't save the columns", result.reason);
+      }
     });
   };
   const onCopy = (worksheet: string) => {
     if (!canEdit() || !openId) return;
-    setCopying(true);
     void copyMapping(adapter, openId, worksheet, canEdit).then(result => {
-      setCopying(false);
       if (result.state === 'confirmed') added('Columns copied');
-      else failed("Couldn't copy the columns", result.message);
+      else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed("Couldn't copy the columns", result.message);
     });
   };
-  return { back, mapping: { copying, onMap, onCopy } };
+  return { back, resetBack, mapping: { onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null) };
+}
+
+export function mappingSetup(wiring: Wiring, onRepair: (worksheet: string) => void) {
+  return {
+    repair: { onRepair, missing: new Set(wiring.draft?.opened?.workbook.sheets.filter(sheet => !sheet.columnBindings).map(sheet => sheet.id)) },
+    mappingUnavailable: mappingUnavailable(wiring),
+  };
 }

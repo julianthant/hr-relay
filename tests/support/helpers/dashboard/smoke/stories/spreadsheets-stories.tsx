@@ -117,27 +117,9 @@ const IMPORT = {
 
 const AUDIT_FIXES = "#532";
 const KNOWN_BREAKS = {
-   "catalog/loaded": ["named-and-focusable"],
-   "catalog/tag-filter": ["named-and-focusable"],
-   "detail/back": ["named-and-focusable"],
-   "detail/mapping-menu": ["named-and-focusable"],
-   "import/added": ["named-and-focusable"],
-   "import/menu": ["named-and-focusable"],
-   "import/sharepoint": ["named-and-focusable"],
-    "outcome/cloned": ["named-and-focusable"],
-   "outcome/deleted": ["named-and-focusable"],
-   "outcome/linked": ["named-and-focusable"],
-   "outcome/pending": ["named-and-focusable"],
-   "outcome/refused": ["named-and-focusable"],
-   "outcome/renamed": ["named-and-focusable"],
-   "outcome/sync-failed": ["named-and-focusable"],
-   "outcome/tagged": ["named-and-focusable"],
-    "row/pin": ["named-and-focusable"],
-     "row/sync": ["named-and-focusable"],
-     "row/tags": ["named-and-focusable"],
-    "table/Pinned": ["named-and-focusable"],
-   "table/Spreadsheets": ["named-and-focusable"],
- } as const;
+  "detail/mapping-menu": ["named-and-focusable"],
+  "import/menu": ["named-and-focusable"],
+} as const;
 
 export const SPREADSHEETS_STORIES = withKnownBreaks(
   defineSurface("spreadsheets", { catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT }),
