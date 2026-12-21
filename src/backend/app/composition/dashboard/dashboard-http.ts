@@ -61,7 +61,9 @@ function commandResultQueries({ database, descriptors }: Http) {
 }
 
 export function dashboardApp(ctx: Http) {
-  const { shell, projection, runDetailDeps, dataQueries, trustReads, commands, composedAssistant, database, samples, protectedSettingsAuthority, assertCurrent, startPlans, applicationLifecycle, intake, ocrSources, workbookLibrary, workbookReadPosition, settingsBoundary, context, admission, repoRoot, stateRoot, backupDirectory, clock, backupServiceState, runHistory, confirmedHistoryCommand, explorerBoundary, activity, activityPopulation } = ctx;
+  const { shell, projection, runDetailDeps, dataQueries, trustReads, commands, composedAssistant, database, samples, protectedSettingsAuthority, assertCurrent, startPlans, applicationLifecycle,
+    intake, ocrSources, workbookLibrary, workbookReadPosition, settingsBoundary, context, admission, repoRoot, stateRoot, backupDirectory, clock, backupServiceState, runHistory,
+    confirmedHistoryCommand, explorerBoundary, activity, activityPopulation } = ctx;
   const app = createDashboardApp({
     ...accountRoutes(ctx),
     ...shell,

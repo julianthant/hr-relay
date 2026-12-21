@@ -258,9 +258,11 @@ describe("automatic Run capacity", () => {
 
 function spawnFailCapacity(f: Awaited<ReturnType<typeof writes.roundTrip>>, onPrepare: () => void) {
   const { database, clock, profile, kernel } = f;
-  const lock = profile.admission.lifetime; assert.ok(lock instanceof RuntimeLifetimeLock);
+  const lock = profile.admission.lifetime;
+  assert.ok(lock instanceof RuntimeLifetimeLock);
   const spawnFailed = new Error("spawn-failed"), detached: Error[] = [];
-  const active = database.authority.runtimeConfig.get(); assert.ok(active);
+  const active = database.authority.runtimeConfig.get();
+  assert.ok(active);
   const lifecycle = testRunService(database, clock);
   const workers = composeWorkerPool({
     admission: profile.admission, sessionGeneration: profile.machine.readProfileRegistry().sessionGeneration,
