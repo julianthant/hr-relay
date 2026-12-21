@@ -129,6 +129,24 @@ it("declares its OCR approval refusal: complete contacts pass and an unresolved 
   assert.equal(refusal([]), undefined);
 });
 
+it("refuses conflicting selected effects before approval and permits correction or deselection", () => {
+  const refusal = descriptor.approvedOcrRecordsRefusal;
+  assert.ok(refusal !== undefined);
+  const contactAddress = first.contactAddress;
+  assert.ok(contactAddress);
+  const duplicate = { ...first, recordId: recordIds[1] };
+  const different = { ...duplicate, fields: { ...first.fields, answers: first.fields.answers.map(answer =>
+    answer.path === "contact.name" && answer.state === "read"
+      ? { ...answer, raw: "Different Contact", value: "Different Contact" } : answer) } };
+  const otherMode = { ...duplicate, contactAddress: { ...contactAddress, kind: "same-as-employee" as const } };
+  for (const conflict of [different, otherMode]) {
+    assert.equal(refusal([first, conflict]), "CONTACT_APPROVED_PLAN_CONFLICT");
+    assert.equal(refusal([conflict, first]), "CONTACT_APPROVED_PLAN_CONFLICT");
+    assert.equal(refusal([conflict]), undefined);
+    assert.equal(refusal([first, duplicate]), undefined);
+  }
+});
+
 it("propagates an unexpected mapper fault from the OCR approval hook", () => {
   const refusal = descriptor.approvedOcrRecordsRefusal;
   assert.ok(refusal !== undefined);

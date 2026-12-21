@@ -1,14 +1,13 @@
-import { ZodError } from "zod";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { ocrRecordSourcePages } from "../../../../models/ocr/review-record.js";
 import type { OcrApprovedSnapshot } from "../../../../models/ocr/review.js";
-import { contactEffectIdentity, UcpathContactRefusedError } from "../../../../models/systems/ucpath/emergency-contacts.js";
 import { EmergencyContactMemberInputSchema } from "../../../../models/workflows/emergency-contact-member/input.js";
 import { EmergencyContactInputSchema, emergencyContactOcrInput } from "../../../../models/workflows/emergency-contact/input.js";
 import { ReadEmergencyContactResult } from "../../../../models/workflows/emergency-contact/read-result.js";
 import { EmergencyContactMemberResultSchema } from "../../../../models/workflows/emergency-contact/result.js";
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
-import { approvedEmergencyContact, contactEffect, InvalidApprovedContactFieldError } from "../../../../rules/ucpath/emergency-contact.js";
+import { approvedEmergencyContact } from "../../../../rules/ucpath/emergency-contact.js";
+import { emergencyContactSelectionIssues } from "../../../../rules/ucpath/emergency-contact-selection.js";
 import { chooseOcrRoster } from "../../../../rules/spreadsheets/ocr-roster.js";
 import { WORKSHEET_ROW_CHOICE_GATE } from "../../../../models/processing/workbooks/reference-choice.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
@@ -25,16 +24,8 @@ export const READ_DOCUMENT_STEP = Object.freeze({ key: "read-document", label: "
       source: { origin: "PDF upload", detail: "The PDF attached when this run starts.", chain: [] } }],
   }], branchLabels: [], starts: [{ nodeId: "read-document", each: "This PDF" }] } as const,
 });
-export function emergencyContactApprovalRefusal(records: readonly OcrApprovedSnapshot["records"][number][]): "CONTACT_APPROVED_FIELDS_INVALID" | undefined {
-  try { for (const record of records) contactEffect(approvedEmergencyContact(record)); }
-  catch (cause) {
-    if (cause instanceof ZodError || cause instanceof InvalidApprovedContactFieldError
-      || cause instanceof UcpathContactRefusedError && (cause.code === "address-choice-unresolved" || cause.code === "relationship-unmapped")) {
-      return "CONTACT_APPROVED_FIELDS_INVALID";
-    }
-    throw cause;
-  }
-  return undefined;
+export function emergencyContactApprovalRefusal(records: readonly OcrApprovedSnapshot["records"][number][]) {
+  return emergencyContactSelectionIssues(records)[0]?.code;
 }
 export function buildEmergencyContactRecords(author: WorkflowAuthor<typeof EmergencyContactInputSchema>) {
   const graph = buildApprovedOcrRecords(author, { ocrInput: (input, choice) => ({
@@ -42,18 +33,8 @@ export function buildEmergencyContactRecords(author: WorkflowAuthor<typeof Emerg
       target: { id: WorkflowIdSchema.parse("emergency-contact-member"), input: EmergencyContactMemberInputSchema, result: EmergencyContactMemberResultSchema },
       memberSystem: "ucpath", memberLabel: "Save approved emergency contacts in UCPath", filter: approvedRecordHasEid,
       validate: records => {
-        const employees = new Map<string, string>();
-        for (const record of records) {
-          let desired: string;
-          try { desired = contactEffectIdentity(contactEffect(approvedEmergencyContact(record))); }
-          catch { throw new TaskError(ReadEmergencyContactResult.id, "CONTACT_APPROVED_FIELDS_INVALID", ERROR_CATALOG.CONTACT_APPROVED_FIELDS_INVALID.text); }
-          const employee = record.assertedEid;
-          if (employee === null) throw new TaskError(ReadEmergencyContactResult.id, "CONTACT_APPROVED_FIELDS_INVALID", ERROR_CATALOG.CONTACT_APPROVED_FIELDS_INVALID.text);
-          const previous = employees.get(employee);
-          if (previous !== undefined && previous !== desired) throw new TaskError(ReadEmergencyContactResult.id,
-            "CONTACT_APPROVED_PLAN_CONFLICT", ERROR_CATALOG.CONTACT_APPROVED_PLAN_CONFLICT.text);
-          employees.set(employee, desired);
-        }
+        const refusal = emergencyContactApprovalRefusal(records);
+        if (refusal !== undefined) throw new TaskError(ReadEmergencyContactResult.id, refusal, ERROR_CATALOG[refusal].text);
       },
       memberInput: (input, approved, ocr, records) => {
         const filing = (record: typeof approved.record) => ({ emplId: approvedEmergencyContact(record).emplId, page: ocrRecordSourcePages(ocr.review.records, record)[0] });
