@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { createProfileVerifiers } from "../../../src/backend/storage/configuration/verifier-store.js";
 import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
 
@@ -56,5 +57,47 @@ it("refuses an installation with nobody or with several ready people", async () 
       assert.ok(opened.state === "refused" && opened.code === "PROFILE_MULTIPLE_PEOPLE");
       assert.match(opened.message, new RegExp(`^${String(index + 1)} people `, "u"));
     }
+  } finally { await world.close(); }
+});
+
+it("opens one unnamed dashboard workspace without university credentials across restarts", async () => {
+  const world = await createProfileSessionWorld();
+  try {
+    const first = world.open().openInstallationPerson({ at, createWorkspace: true });
+    assert.ok(first.state === "active");
+    const reopened = world.open().openInstallationPerson({ at, createWorkspace: true });
+    assert.ok(reopened.state === "active");
+    assert.equal(reopened.profileId, first.profileId);
+    const { profiles } = world.machine.readProfileRegistry();
+    assert.equal(profiles.length, 1);
+    assert.equal(profiles[0]?.firstName, undefined);
+    assert.equal(profiles[0]?.duoState, "not-set-up");
+  } finally { await world.close(); }
+});
+
+it("recovers the recorded workspace instead of allocating another after interruption", async () => {
+  const world = await createProfileSessionWorld();
+  try {
+    const pending = world.machine.machine.beginProfileSignUp({
+      workspace: true, emailKey: null, createdAt: IsoInstantSchema.parse(at), commandFingerprint: "a".repeat(64),
+    });
+    const opened = world.open().openInstallationPerson({ at, createWorkspace: true });
+    assert.ok(opened.state === "active" && opened.profileId === pending.profileId);
+    assert.deepEqual(world.machine.machine.readProfileOperations(), []);
+    assert.equal(world.machine.readProfileRegistry().profiles.length, 1);
+  } finally { await world.close(); }
+});
+
+it("holds an unfinished named draft without assigning a workspace owner", async () => {
+  const world = await createProfileSessionWorld();
+  try {
+    const pending = world.machine.machine.beginProfileSignUp({
+      emailKey: null, firstName: alex.firstName, lastName: alex.lastName, createdAt: IsoInstantSchema.parse(at), commandFingerprint: "a".repeat(64),
+    });
+    const before = world.machine.readProfileRegistry();
+    const held = world.open().openInstallationPerson({ at, createWorkspace: true });
+    assert.ok(held.state === "refused" && held.code === "PROFILE_TRANSITION_BLOCKED");
+    assert.deepEqual(world.machine.readProfileRegistry(), before);
+    assert.deepEqual(world.machine.machine.readProfileOperations(), [pending]);
   } finally { await world.close(); }
 });

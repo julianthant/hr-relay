@@ -85,6 +85,15 @@ export function assertAccountDeletionRetainedBackups(control: string, location: 
   }
 }
 
+function assertDeletionVerifier(document: AccountDeletion["priorDocument"], verifiers: AccountDeletion["priorVerifiers"], profileId: string) {
+  const rows = document.profiles.filter(row => row.profileId === profileId), row = rows[0];
+  if (rows.length !== 1 || row?.lifecycle !== "ready") throw new Error("account-deletion-session-changed");
+  const count = verifiers.profiles.filter(entry => entry.profileId === profileId).length;
+  if (row.registration.workspace || row.registration.onboardingCompletion?.loginFree) {
+    if (row.relayEmail !== undefined || row.migratedFromLegacy || count !== 0) throw new Error("account-deletion-verifier-conflict");
+  } else if (count !== 1) throw new Error("account-deletion-verifier-missing");
+}
+
 export function captureAccountDeletion(location: Location, document: z.infer<typeof ProfileRegistryDocumentSchema>, profileId: string, epoch: number): AccountDeletion {
   const row = document.profiles.find(row => row.profileId === profileId), files = paths(location, profileId);
   if (document.activeProfileId !== null || document.sessionGeneration !== epoch || row?.lifecycle !== "ready") throw new Error("account-deletion-session-changed");
@@ -92,7 +101,7 @@ export function captureAccountDeletion(location: Location, document: z.infer<typ
   const priorVerifiers = ProfileVerifierDocumentSchema.parse(json(files.verifiers));
   const priorBrowsers = BrowserRootsSchema.parse(json(files.browsers));
   if (priorBrowsers.installationId !== location.installationId || priorBrowsers.roots.some(root => root.profileId === profileId && (root.launch.state !== "closed" || root.native !== undefined))) throw new Error("account-deletion-browser-closure-unproved");
-  if (priorVerifiers.profiles.filter(row => row.profileId === profileId).length !== 1) throw new Error("account-deletion-verifier-missing");
+  assertDeletionVerifier(document, priorVerifiers, profileId);
   const head = CanonicalCredentialHeadSchema.parse(json(files.head));
   if (credentialHeadStateOf(head, "unread") !== "active" || head.installationId !== location.installationId || head.profileId !== profileId || head.key.installationId !== location.installationId || head.key.profileId !== profileId) throw new Error("account-deletion-credentials-changed");
   credentialKeyCustody.read(head.key);
@@ -208,6 +217,7 @@ export function resumeAccountDeletion(location: Location, journal: string, asser
 }
 
 function validateDeletionPlan(location: Location, plan: DeletionPlan) {
+  assertDeletionVerifier(plan.priorDocument, plan.priorVerifiers, plan.profileId);
   if (plan.installationId !== location.installationId || plan.priorDocument.installationId !== location.installationId || plan.priorDocument.activeProfileId !== null
     || plan.head.installationId !== location.installationId || plan.head.profileId !== plan.profileId
     || plan.head.key.installationId !== location.installationId || plan.head.key.profileId !== plan.profileId || credentialHeadStateOf(plan.head, "unread") !== "active"

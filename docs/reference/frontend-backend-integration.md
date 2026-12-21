@@ -610,8 +610,16 @@ an origin-wide lock through resume and storage of the successor proof. A tab sta
 exchange waits for the proof before reading state or posting its own resume. Signing in to the mounted profile retains
 its generation, and a failed sign-in leaves the selection intact.
 
-The first state read without a valid proof opens the installation's one ready person and answers
-`active`. It advances the session generation by the same rule as resume and ignores the password
+A same-origin state read without a session credential or valid resume proof opens the installation's
+one ready workspace and answers `active`. A genuinely empty installation creates a workspace with
+its own bound database and empty canonical encrypted credential records under the profile lock.
+The fresh response has `duoState: "not-set-up"` and its account contains only `lastSignedInAt`.
+The bootstrap actor identifies the local operator role. The account has no personal display name.
+Settings → Account stores UCSD credentials through the protected Settings command. Missing
+credentials, Duo and timekeeper details still block workflows that require them. The existing Duo
+re-enrolment contract requires a ready Duo registration.
+
+Opening advances the session generation by the same rule as resume and ignores the password
 lockout. Concurrent reads join that opening. A proof from before it stays valid for the rest of the
 process. Relay opens once per process and keeps the outcome, so a held person or a failed start
 answers with the same refusal on every read. After a log out the process stays signed out until the
@@ -631,6 +639,8 @@ password continues its pending ordinary logout. The server checks the tab creden
 lockout, profile, generation and original logout operation or completion receipt. The form returns
 to signed-out after closure. Account deletion requires its explicit confirmation, profile and epoch.
 Successful sign-out clears the tab's continuation credential and the origin's resume proof.
+After confirmed erase, the next uncredentialed state read creates and opens a new workspace.
+Pending erase retains its existing recovery state.
 
 Relay password sign-in checks the Relay email and password against the profile's verifier. The
 profile's UCPath login is saved separately in protected Settings.
@@ -667,22 +677,30 @@ the new values. Separations signs its Kuali and date-change comments with the st
 initials, admitted with the name from one identity read. A run already planned or started keeps the
 timekeeper name and initials it captured.
 
-### Profile onboarding boundary
+### Legacy profile onboarding boundary
+
+Dashboard startup uses the workspace state read. The existing sign-up and draft endpoints retain
+their wire contract and exact-operation recovery.
 
 Details returns canonical `onboarding` state and a draft credential in `x-relay-session`. The
 dashboard keeps it in the tab's session storage for draft state reads and onboarding requests.
 `readProfileSession` carries current server method states. The onboarding Duo start, confirm and
 exact-attempt cancel routes operate only on the issued operation and attempt; closing a setup popup
 preserves the draft. Whole-draft cancellation returns signed-out only after canonical custody and
-erasure proof. Neither Details, Duo completion nor entering Ready publishes a saved account.
+erasure proof. Confirmed cancellation clears the cached startup refusal, permitting the next
+uncredentialed state read to open a workspace. Failed or uncertain cancellation retains the refusal.
+Neither Details, Duo completion nor entering Ready publishes a saved account.
 
 The Ready Finish callback invokes `completeProfileOnboarding({operationId})`. Backend receipts for
 the security key, proved provider closure and explicit Finish precede
-registry/verifier/active-session publication. The active `x-relay-session` credential returned by
+publication of the registry row and active session. The active `x-relay-session` credential returned by
 Finish authorizes bootstrap, Queue, Run and HR data requests. Failed or unknown publication remains
 a defined HOLD; public error codes never expose private causes or credential values.
 
-Sign-up creates a fresh private profile; there is no existing-data claim route or form state.
+`POST /api/v1/profile/sign-up` takes `firstName`, `lastName`, `ucpathUsername` and `ucpathPassword`.
+Omitting both `email` and `password` creates a private draft without a Relay login. Supplying both
+still creates a login. Either request returns `PROFILE_ALREADY_SET_UP` if a ready person or a
+sign-up draft already exists. There is no existing-data claim route or form state.
 Before composing profile runtime, dashboard startup migrates a pre-profile flat store into an empty
 profile installation. The backup and deletion contract lives in `clock-config-secrets.md`.
 

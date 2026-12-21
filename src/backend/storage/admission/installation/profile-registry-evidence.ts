@@ -22,11 +22,13 @@ const ProfileAuthorityFilesSchema = z.array(z.strictObject({ suffix: z.enum(["",
   file: CanonicalCredentialPublicationSourceSchema.shape.head.optional() }));
 const DraftMembershipSchema = z.array(z.strictObject({ path: z.string(), directory: z.boolean(), ...FileIdentitySchema.shape, size: z.number(),
   mode: z.number(), modified: z.number(), changed: z.number() }));
-export const ProfilePublicationSchema = z.lazy(() => z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("onboarding-finish"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
-    operation: SignUpOperationSchema, priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema,
-    priorVerifiers: ProfileVerifierDocumentSchema, verifiers: ProfileVerifierDocumentSchema,
-    credentials: CanonicalCredentialPublicationSourceSchema, pepper: CanonicalCredentialPublicationSourceSchema.shape.head, databases: ProfileAuthorityFilesSchema }),
+const FinishSchema = z.strictObject({ kind: z.literal("onboarding-finish"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
+  operation: SignUpOperationSchema, priorDocument: ProfileRegistryDocumentSchema, document: ProfileRegistryDocumentSchema,
+  credentials: CanonicalCredentialPublicationSourceSchema, databases: ProfileAuthorityFilesSchema });
+export const ProfilePublicationSchema = z.lazy(() => z.union([
+  FinishSchema.refine(intent => intent.operation.emailKey === null),
+  FinishSchema.extend({ priorVerifiers: ProfileVerifierDocumentSchema, verifiers: ProfileVerifierDocumentSchema,
+    pepper: CanonicalCredentialPublicationSourceSchema.shape.head }).refine(intent => intent.operation.emailKey !== null),
   z.strictObject({ kind: z.literal("incomplete-profile-draft"), schemaVersion: z.literal(1), installationId: z.uuid(), prior: ProfileContinuitySchema,
     capture: z.strictObject({ operation: SignUpOperationSchema, credentials: CanonicalCredentialPublicationSourceSchema,
       membership: DraftMembershipSchema, databases: ProfileAuthorityFilesSchema }),

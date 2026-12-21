@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { LocalOperatorActorSchema } from "../../../../rules/identity/ids.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { BackfillGapObservationSchema } from "../../../runs/notifications/backfill-gap.js";
 import { createActivityPopulationService } from "../../../runs/queries/activity-population.js";
@@ -64,7 +65,7 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
   const { projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports,
     clock, stateRoot: store.lane.start.stateRoot, appVersion, setHash, binding, timeline: presentationTimeline });
   rebuildSeededProjection(projection);
-  const actorLabel = () => account.name;
+  const actorLabel = () => LocalOperatorActorSchema.shape.label.parse(account.name);
   const runDetail = createOperatorRunDetail({ stateRoot, projection, database: history, workerMembers, operatorName: () => account.timekeeper,
     timeline: presentationTimeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedSeededTrust(authority) });
   bindSeededRunRead(runDetail, store);

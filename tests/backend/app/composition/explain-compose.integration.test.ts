@@ -1,6 +1,7 @@
+import { seedHistoricalProfile } from "../../../support/helpers/backend/historical-profile.js";
 import * as profileCredentials from "../../../../src/backend/storage/configuration/credential-store.js";
-import { createSyntheticProfileSession, finishProfileOnboarding, installationAdmission, profileFixtureStorageAdmission,
-  releaseAdmissionFixture, type BoundProfileStorageFixture, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
+import { createSyntheticProfileSession, installationAdmission, profileFixtureStorageAdmission,
+  releaseAdmissionFixture, type BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
 import { TargetNotFoundError } from "../../../../src/backend/runs/commands/refusals.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, READABLE_WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { canonicalInputSamples } from "../../../../src/models/workflow/canonical-input.js";
@@ -57,9 +58,9 @@ async function addSecondProfile(profile: BoundProfileStorageFixture): Promise<st
   const session = createSyntheticProfileSession({ admission: profile.machine, machineRoot: profile.machine.stateRoot, activity: { hasUnquiescedWork: () => false } });
   try {
     registry.advanceSession(null);
-    const draft = session.signUp(withFixtureUcpath({ firstName: "Second", lastName: "Example", email: "second@ucsd.edu", password: "disposable-fixture-password", createdAt: "2026-10-02T12:00:00.000Z" }));
+    const draft = await seedHistoricalProfile(profile.machine, { firstName: "Second", lastName: "Example", email: "second@ucsd.edu", password: "disposable-fixture-password", createdAt: "2026-10-02T12:00:00.000Z" }, "ready");
     assert.equal(draft.state, "onboarding");
-    const active = await finishProfileOnboarding(session, draft);
+    const active = session.resumeSignedInProfile({ at: "2026-10-02T12:00:00.000Z" });
     assert.equal(active.state, "active");
     assert.notEqual(registry.read().activeProfileId, first);
     return first;

@@ -121,21 +121,26 @@ export const SignUpOperationSchema = z.strictObject({
   profileId: z.uuid(),
   commandId: z.uuid(),
   writeId: z.uuid(),
-  emailKey: z.string().regex(/^[0-9a-f]{64}$/u),
+  emailKey: z.string().regex(/^[0-9a-f]{64}$/u).nullable(),
   relay: z.strictObject({
     email: ProfileRegistryRowSchema.shape.relayEmail.unwrap(),
     salt: z.string().regex(/^[0-9a-f]{32}$/u),
     passwordVerifier: z.string().regex(/^[0-9a-f]{64}$/u),
   }).optional(),
-  firstName: z.string().min(1),
-  lastName: z.string().min(1),
+  workspace: z.literal(true).optional(),
+  firstName: z.string().min(1).optional(),
+  lastName: z.string().min(1).optional(),
   createdAt: IsoInstantSchema,
   commandFingerprint: z.string().regex(/^[0-9a-f]{64}$/u),
   expectedRevision: z.number().int().safe().positive().optional(),
   credentials: CanonicalCredentialCreationSchema,
   onboarding: SignUpOnboardingSchema.optional(),
   phase: z.enum(["applying", "publishing"]),
-});
+}).refine(operation => operation.workspace
+  ? operation.emailKey === null && operation.firstName === undefined && operation.lastName === undefined
+    && operation.expectedRevision === undefined && operation.onboarding === undefined
+  : operation.firstName !== undefined && operation.lastName !== undefined, "profile-registration-invalid")
+  .refine(operation => operation.emailKey !== null || operation.relay === undefined, "profile-setup-login-conflict");
 
 const LogoutFingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/u);
 export const LogoutSettlementSchema = z.strictObject({
