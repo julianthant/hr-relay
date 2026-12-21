@@ -1,5 +1,5 @@
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
-import { Fragment, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import {
   BodySection, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
   DropdownMenuTrigger, DelayedSpinner, IconButton, PageHeading, SegmentedChoice, StatusDot, type DsStatus,
@@ -27,15 +27,19 @@ function ReadingSpinner({ reading }: { reading: boolean }) {
   return <span aria-hidden data-analytics-reading={reading ? "" : undefined} className="inline-flex size-4 items-center justify-center">{reading && <DelayedSpinner />}</span>;
 }
 
-export function AnalyticsToolbar({ range, shown = range, reading = false, today, onRange, workflows, workflow, onWorkflow, exportButton }: {
+export function AnalyticsToolbar({ range, shown = range, reading = false, today, onRange, workflows, workflow, onWorkflow, exportButton, toolbarFocus }: {
   range: ActivityDateRange; today: string;
   shown?: ActivityDateRange; reading?: boolean; onRange: (range: ActivityDateRange) => void;
-  workflows: readonly AnalyticsWorkflow[]; workflow: string; onWorkflow: (id: string) => void; exportButton: ReactNode;
+  workflows: readonly AnalyticsWorkflow[];
+  workflow: string;
+  onWorkflow: (id: string) => void;
+  exportButton: ReactNode;
+  toolbarFocus?: { row: Ref<HTMLDivElement>; menu: Ref<HTMLDivElement> };
 }) {
   const quick = QUICK.find(option => { const candidate = quickRange(option.value, today); return candidate.from === range.from && candidate.to === range.to; })?.value;
   return <>
     <PageHeading title="Analytics" description="Run results and typical run time over a period." />
-    <div className="ds-toolbar-row mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div ref={toolbarFocus?.row} className="ds-toolbar-row mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
       <SegmentedChoice hideLabel label="Report period" value={(quick ?? "") as Quick} options={QUICK} onChange={value => onRange(quickRange(value, today))} />
       {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to && <span className="flex items-center gap-2"><span className="flex items-center gap-1">
         <IconButton size="xs" label="Previous period" icon={<ChevronLeft aria-hidden className={dsIcon.md} />} onClick={() => onRange(shiftRange(range, -1))} />
@@ -44,7 +48,7 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
       </span><ReadingSpinner reading={reading} /></span>}
       <span className="ml-auto flex items-center gap-2"><DropdownMenu>
         <DropdownMenuTrigger asChild><Button variant="outline" className="ds-filter-trigger" iconAfter={<ChevronDown aria-hidden className="size-3.5 text-ui-muted" />}>{workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label}</Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-[220px]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
+        <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="w-[220px]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
           <DropdownMenuRadioItem value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
           {workflows.map(row => <DropdownMenuRadioItem key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup></DropdownMenuContent>
@@ -53,18 +57,27 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
   </>;
 }
 
-function Figure({ label, status, value, note, onOpen }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void }) {
+const unavailableActionClass = "aria-disabled:pointer-events-none aria-disabled:opacity-45";
+
+function preventRunActivation(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.key === "Enter" || event.key === " ") event.preventDefault();
+}
+
+function Figure({ label, status, value, note, onOpen, locked = false }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void; locked?: boolean }) {
   const number = <span className={`${dsText.display} tabular-nums text-ui-primary`}>{value}</span>;
   return <div className="min-w-0">
     <dt className="flex items-center gap-2 truncate text-body text-ui-secondary">{status && <span aria-hidden className="pointer-events-none flex"><StatusDot status={status} /></span>}{label}</dt>
     <dd className="m-0 flex items-baseline gap-2">
-      {onOpen ? <button type="button" aria-label={`Open ${label.toLowerCase()} runs`} className="cursor-pointer rounded-sm border-0 bg-transparent p-0 underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ds-accent)]" onClick={onOpen}>{number}</button> : number}
+      {onOpen ? <button type="button" aria-label={`Open ${label.toLowerCase()} runs`} aria-disabled={locked || undefined}
+        className={`cursor-pointer rounded-sm border-0 bg-transparent p-0 underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ds-accent)] ${unavailableActionClass}`}
+        onKeyDown={locked ? preventRunActivation : undefined} onClick={locked ? undefined : onOpen}>{number}</button> : number}
       {note && <span className="truncate text-body tabular-nums text-ui-muted">{note}</span>}
     </dd>
   </div>;
 }
 
 type OpenRuns = (metric: "completed" | "failed" | "outstanding", workflowId?: string) => void;
+type OpenRunsState = "current" | "unavailable" | "held-period";
 type WorkflowDetail = Readonly<{ label: string; values: readonly (readonly [string, string])[] }>;
 
 function workflowDetails(row: AnalyticsWorkflow): readonly WorkflowDetail[] {
@@ -75,9 +88,10 @@ function workflowDetails(row: AnalyticsWorkflow): readonly WorkflowDetail[] {
   ];
 }
 
-function WorkflowDetails({ row, onOpenRuns, openRunsLocked }: Readonly<{ row: AnalyticsWorkflow; onOpenRuns?: OpenRuns; openRunsLocked: boolean }>) {
+function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: AnalyticsWorkflow; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState }>) {
   const details = workflowDetails(row);
   const cols = Math.max(...details.map(detail => detail.values.length));
+  const unavailable = openRunsState === "unavailable";
   return <tr data-open><td /><td colSpan={6} className="!h-auto !pl-0 !pt-1 !pb-4">
     <dl style={{ "--usage-cols": cols + 1 } as CSSProperties}>
       {details.map(detail => <Fragment key={detail.label}>
@@ -86,13 +100,15 @@ function WorkflowDetails({ row, onOpenRuns, openRunsLocked }: Readonly<{ row: An
         {Array.from({ length: cols - detail.values.length }, (_, index) => <dd key={index} aria-hidden />)}
       </Fragment>)}
     </dl>
-    {onOpenRuns && <Button variant="ghost" size="sm" className="mt-3" disabled={openRunsLocked} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />}
-      onClick={() => onOpenRuns(row.failed ? "failed" : "completed", row.id)}>Open runs</Button>}
+    {onOpenRuns && <Button variant="ghost" size="sm" className={`mt-3 ${unavailableActionClass}`} disabled={openRunsState === "held-period"}
+      aria-disabled={unavailable || undefined} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />}
+      onKeyDown={unavailable ? preventRunActivation : undefined}
+      onClick={openRunsState === "current" ? () => onOpenRuns(row.failed ? "failed" : "completed", row.id) : undefined}>Open runs</Button>}
   </td></tr>;
 }
 
-function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsLocked }: Readonly<{
-  row: AnalyticsWorkflow; isOpen: boolean; onToggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsLocked: boolean;
+function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Readonly<{
+  row: AnalyticsWorkflow; isOpen: boolean; onToggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
 }>) {
   const runs = finished(row);
   return <>
@@ -110,12 +126,12 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsLocked }: Read
       </span></td>
       <td className={NUMBER}>{share(row.done, runs)}</td><td className={`${NUMBER} ${row.failed ? "text-ui-danger" : "text-ui-muted"}`}>{row.failed}</td><td className={NUMBER}>{analyticsClock(rowTypicalSeconds(row))}</td>
     </tr>
-    {isOpen && <WorkflowDetails row={row} onOpenRuns={onOpenRuns} openRunsLocked={openRunsLocked} />}
+    {isOpen && <WorkflowDetails row={row} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />}
   </>;
 }
 
-function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsLocked }: Readonly<{
-  rows: readonly AnalyticsWorkflow[]; open: ReadonlySet<string>; toggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsLocked: boolean;
+function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsState }: Readonly<{
+  rows: readonly AnalyticsWorkflow[]; open: ReadonlySet<string>; toggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
 }>) {
   return <div className="ds-table-list-frame ds-usage-table"><table aria-label="Workflows" className="table-fixed">
     <colgroup><col className="w-10" /><col /><col className="w-[72px]" /><col className="w-[168px]" /><col className="w-[72px]" /><col className="w-[72px]" /><col className="w-[120px]" /></colgroup>
@@ -128,7 +144,7 @@ function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsLocked }: Reado
       <th scope="col" className={NUMBER}>Failed</th>
       <th scope="col" className={NUMBER}>Typical time</th>
     </tr></thead>
-    <tbody>{rows.map(row => <WorkflowRow key={row.id} row={row} isOpen={open.has(row.id)} onToggle={toggle} onOpenRuns={onOpenRuns} openRunsLocked={openRunsLocked} />)}</tbody>
+    <tbody>{rows.map(row => <WorkflowRow key={row.id} row={row} isOpen={open.has(row.id)} onToggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />)}</tbody>
   </table></div>;
 }
 
@@ -145,10 +161,10 @@ function AssistantCharts({ data, buckets, days }: Readonly<{ data: AnalyticsData
   </div>;
 }
 
-export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsLocked = false }: {
+export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsState }: {
   data: AnalyticsData; range: ActivityDateRange; workflow: string;
   onOpenRuns?: OpenRuns;
-  openRunsLocked?: boolean;
+  openRunsState: OpenRunsState;
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) => setOpen(current => {
@@ -164,7 +180,8 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsL
   const days = buckets.map(bucket => ({ label: bucket.label, date: bucket.date }));
   const series = OUTCOMES.map(outcome => ({ id: outcome.key, label: outcome.label, status: outcome.status, color: outcome.color, values: buckets.map(bucket => bucket[outcome.key]) }));
   const typical = workflow === "all" ? (total === 0 ? null : data.typicalSeconds) : shown[0] ? rowTypicalSeconds(shown[0]) : null;
-  const opens = (metric: "completed" | "failed" | "outstanding", id?: string) => onOpenRuns && !openRunsLocked ? () => onOpenRuns(metric, id) : undefined;
+  const opens = (metric: "failed" | "outstanding", id?: string) => onOpenRuns && openRunsState !== "held-period" ? () => onOpenRuns(metric, id) : undefined;
+  const locked = openRunsState === "unavailable";
   const scope = workflow === "all" ? undefined : workflow;
   return <div className="ds-body-stack mt-4">
     <section aria-label="Runs">
@@ -172,14 +189,16 @@ export function AnalyticsSections({ data, range, workflow, onOpenRuns, openRunsL
         header={<dl className="m-0 mb-6 grid grid-cols-5 gap-4">
           <Figure label="Runs" value={String(total)} />
           <Figure label="Done" status="verifiedDone" value={String(totals.done)} note={share(totals.done, total)} />
-          <Figure label="Failed" status="failed" value={String(totals.failed)} note={share(totals.failed, total)} onOpen={totals.failed ? opens("failed", scope) : undefined} />
-          <Figure label="Needs attention" status="parked" value={String(totals.attention)} note={share(totals.attention, total)} onOpen={totals.attention ? opens("outstanding", scope) : undefined} />
+          <Figure label="Failed" status="failed" value={String(totals.failed)} note={share(totals.failed, total)}
+            onOpen={totals.failed ? opens("failed", scope) : undefined} locked={locked} />
+          <Figure label="Needs attention" status="parked" value={String(totals.attention)} note={share(totals.attention, total)}
+            onOpen={totals.attention ? opens("outstanding", scope) : undefined} locked={locked} />
           <Figure label="Typical time" value={analyticsClock(typical)} />
         </dl>} />
     </section>
     <BodySection title="Workflows">
       {active.length === 0 ? <p className="m-0 text-body text-ui-secondary">No finished runs in this period</p> :
-      <WorkflowTable rows={active} open={open} toggle={toggle} onOpenRuns={onOpenRuns} openRunsLocked={openRunsLocked} />}
+      <WorkflowTable rows={active} open={open} toggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />}
     </BodySection>
     <BodySection title="Assistant">
       <AssistantCharts data={data} buckets={buckets} days={days} />

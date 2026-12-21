@@ -269,6 +269,7 @@ it("refuses an in-flight export after same-client authority replacement loads an
   const a = selection([{ status: "done", durationMs: 1000 }]);
   const b = selection([{ status: "done", durationMs: 4300 }, { status: "failed" }]);
   const client = clientOf(a);
+  const replacement = Promise.withResolvers<ActivityPopulationSelection>();
   const held = Promise.withResolvers<Awaited<ReturnType<ActivityClient["exportActivityPopulationCsv"]>>>();
   client.exportActivityPopulationCsv = vi.fn(() => held.promise);
   const root = createRoot(document.createElement("div"));
@@ -283,8 +284,11 @@ it("refuses an in-flight export after same-client authority replacement loads an
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(a) });
     const exportingA = state!.exportCsv();
     const outcome = exportingA.then(() => undefined, (error: unknown) => error);
-    vi.mocked(client.activityPopulation).mockResolvedValueOnce(b);
+    vi.mocked(client.activityPopulation).mockReturnValueOnce(replacement.promise);
     await act(async () => root.render(render("2026-08-07T12:01:00.000Z")));
+    assert.equal(state!.data.state, "loading");
+    assert.equal(state!.exportReady, false);
+    await act(async () => replacement.resolve(b));
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(b) });
     assert.equal(vi.mocked(client.activityPopulation).mock.calls.length, 2);
     await act(async () => held.resolve({ bytes: new ArrayBuffer(0), filename: "old-a.csv", mediaType: "text/csv" }));

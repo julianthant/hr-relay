@@ -12,7 +12,7 @@ import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import {
   correctionEditorLabel, correctionText, exclusionEditorLabel, INTAKE_REVIEW_CONTROL_NAMES, INTAKE_REVIEW_COPY,
-  REJECT_KIND_LABEL, rejectionReviewLabel, rejectRawText,
+  REJECT_KIND_LABEL, REJECT_KIND_NEXT_STEP, rejectionReviewLabel, rejectRawText,
 } from "./intake-review-model.js";
 
 type RowReject = z.infer<typeof RowRejectSchema>;
@@ -61,7 +61,8 @@ function RejectRow({ reject, locked, labelOf, opener, onEdit }: Readonly<{
       <TD><RejectSource reject={reject} labelOf={labelOf} /></TD>
       <TD className="max-w-[420px]">
         <span className="block">{reject.reason}</span>
-        <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{`code ${reject.code}`}</span>
+        <span className={cn(dsText.meta, "block text-[color:var(--ds-fg-secondary)]")}>{REJECT_KIND_NEXT_STEP[reject.kind]}</span>
+        <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{`reason code ${reject.code}`}</span>
       </TD>
       <TD align="right">
         <span className="flex justify-end gap-[var(--ds-space-tight)]">
@@ -226,11 +227,11 @@ export function ValidationReview(props: ReviewProps) {
     return (
       <EmptyState
         icon={<ListChecks aria-hidden className={dsIcon.lg} />}
-        title="This mapping has not been validated"
+        title="Rows not checked yet"
         description={
           session.bindings.length === 0
-            ? "Bind at least one column, then validate to see which rows this file can actually run."
-            : "Every mapping change clears the previous result, so the review below always describes the current mapping. Validate to rebuild it."
+            ? "Match at least one column on Mapping, then press Validate to see which rows can run."
+            : "A mapping change clears the last check. Press Validate to check every row against the current mapping."
         }
       />
     );

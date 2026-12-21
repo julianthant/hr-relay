@@ -34,10 +34,10 @@ export async function openFile(library: SpreadsheetLibrary, id: string | null): 
   const request = ++library.opening;
   const key = id === null ? undefined : draftKey(library, id);
   if (id === null || key === undefined || library.drafts.has(key)) {
-    publishLibrary(library, { opening: undefined, openError: '' });
+    publishLibrary(library, { opening: undefined, openError: '', openFailure: undefined });
     return;
   }
-  publishLibrary(library, { opening: id, openError: '' });
+  publishLibrary(library, { opening: id, openError: '', openFailure: undefined });
   try {
     const opened = await library.client.workbookOpen(id);
     if (request !== library.opening) return;
@@ -45,8 +45,8 @@ export async function openFile(library: SpreadsheetLibrary, id: string | null): 
     if (library.drafts.has(key)) return;
     moveDraft(library, key, { type: 'opened', opened });
     publishLibrary(library, { openError: '', opening: undefined });
-  } catch {
-    if (request === library.opening) publishLibrary(library, { openError: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, opening: undefined });
+  } catch (cause) {
+    if (request === library.opening) publishLibrary(library, { openFailure: { id, cause }, openError: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, opening: undefined });
   }
 }
 
@@ -64,6 +64,10 @@ export function markFileRegistered(library: SpreadsheetLibrary, id: string, vers
 }
 
 export function closeFile(library: SpreadsheetLibrary, id: string): void {
+  if (library.snapshot.opening === id) {
+    library.opening++;
+    publishLibrary(library, { opening: undefined });
+  }
   const key = draftKey(library, id), draft = library.drafts.get(key);
   if (!draft || isDraftRefusal(moveDraft(library, key, { type: 'closed' }))) return;
   const { opened } = draft, { files } = library.snapshot;

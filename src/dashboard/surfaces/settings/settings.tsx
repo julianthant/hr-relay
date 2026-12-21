@@ -5,6 +5,7 @@ import { Banner, DelayedSpinner, DsBodyScope, Notice, TakeoverFrame } from "../.
 import { dsSurface } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
+import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import type { SettingsSaveListener, SettingsSaveProblemListener } from "./editor/settings-attempt-model.js";
 import { useEditableSettings } from "./editor/settings-editor-model.js";
 import "./settings-data.css";
@@ -25,7 +26,7 @@ export type SettingsNavigation = Readonly<{
   backToRun?: boolean;
   onSection: (next: string, target?: string) => void;
   onClose: () => void;
-  onExitGuardChange?: (guard: ((proceed: () => void) => void) | undefined) => void;
+  onExitGuardChange?: (guard: SettingsExitGuard | undefined) => void;
 }>;
 
 type SettingsProfile = Readonly<{
@@ -107,7 +108,7 @@ export function SettingsPage(page: SettingsPageProps) {
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>
       <DiscardDialog open={exit.pendingExit !== undefined} totalDirty={exit.totalDirty} focusTarget={exit.exitFocusTarget}
-        onKeep={() => exit.setPendingExit(undefined)} onDiscard={exit.discardAndExit} />
+        onKeep={exit.keepEditing} onDiscard={exit.discardAndExit} />
     </TakeoverFrame>
   );
 }

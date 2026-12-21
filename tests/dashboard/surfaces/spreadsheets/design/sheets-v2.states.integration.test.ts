@@ -7,6 +7,9 @@ import { WorkbookLibraryEntrySchema, WorkbookLocalImportRequestSchema } from '..
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { createDashboardClient, type DashboardClient } from '../../../../../src/dashboard/client/index.js';
+import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
+import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
+import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { disposeHttpRouteHarness, harness } from '../../../../support/helpers/backend/http-route-harness.js';
 
@@ -42,8 +45,9 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });
 afterEach(disposeHttpRouteHarness);
-const render = (client?: DashboardClient) => act(async () => {
-  const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
+const render = (client?: DashboardClient, access: 'installed' | 'sample' | 'unavailable' = 'installed') => act(async () => {
+  const view = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(SheetsV2)));
+  const page = createElement(DashboardAccessContext.Provider, { value: access }, view);
   root?.render(client ? createElement(DashboardClientProvider, { client, children: page }) : page);
 });
 const click = (element: Element | null | undefined) => { assert.ok(element); return act(async () => { (element as HTMLElement).click(); }); };
@@ -337,4 +341,258 @@ it('offers Import inside an empty library', async () => {
 it('hides the search box in an empty library', async () => {
   wiring.catalog = []; await render();
   assert.equal(host.querySelector('input[aria-label="Search spreadsheets"]') === null, true);
+});
+
+const storyRow = () => host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]');
+
+async function readyLibrary() {
+  await vi.waitFor(() => assert.ok(storyRow()));
+}
+
+async function enterRow() {
+  await readyLibrary();
+  const row = storyRow();
+  assert.ok(row);
+  row.focus();
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => { row.dispatchEvent(event); });
+  assert.equal(event.defaultPrevented, true);
+}
+
+async function readyPreview() {
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+}
+
+it('consumes workbook-row Enter while leaving a nested button Enter alone', async () => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  await render(client);
+  await readyLibrary();
+  const pin = storyRow()?.querySelector<HTMLButtonElement>('button[aria-label^="Pin "], button[aria-label^="Unpin "]');
+  assert.ok(pin);
+  pin.focus();
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => { pin.dispatchEvent(event); });
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(document.activeElement === pin, true);
+  await enterRow();
+  await readyPreview();
+  assert.equal(document.activeElement === button('Back'), true);
+});
+
+it('announces a safe open error, focuses Retry and returns to the row after recovery', async () => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  const cause = new DashboardClientError({ kind: 'http', status: 503, message: '/private/synthetic-workbook read failed' });
+  const served = { ...client };
+  const workbookOpen = vi.spyOn(served, 'workbookOpen').mockRejectedValueOnce(cause);
+  await render(served);
+  await enterRow();
+  await vi.waitFor(() => assert.match(host.querySelector('[role="alert"]')?.textContent ?? '', /This spreadsheet couldn't be opened\./u));
+  assert.doesNotMatch(host.textContent ?? '', /private|synthetic-workbook/u);
+  assert.equal(document.activeElement === button('Retry'), true);
+  assert.equal(document.activeElement === button('Back'), false);
+  await click(button('Retry'));
+  await readyPreview();
+  assert.equal(workbookOpen.mock.calls.length, 2);
+  const back = button('Back');
+  back?.focus();
+  await click(back);
+  assert.equal(document.activeElement === storyRow(), true);
+  await enterRow();
+  const breadcrumb = host.querySelector<HTMLElement>('nav[aria-label="Breadcrumb"] button');
+  breadcrumb?.focus();
+  await click(breadcrumb);
+  assert.equal(document.activeElement === storyRow(), true);
+});
+
+it('keeps worksheet selection and reads across access changes without dispatching sample edits', async () => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  const served = { ...client };
+  const workbookOpen = vi.spyOn(served, 'workbookOpen');
+  const workbookLibraryAction = vi.spyOn(served, 'workbookLibraryAction');
+  const workbookImport = vi.spyOn(served, 'workbookImport');
+  const workbookCopyMapping = vi.spyOn(served, 'workbookCopyMapping');
+  const workbookSave = vi.spyOn(served, 'workbookSave');
+  const workbookClone = vi.spyOn(served, 'workbookClone');
+  await render(served);
+  await enterRow();
+  await readyPreview();
+  assert.ok(host.querySelector('button[aria-label^="Actions for "]'));
+  await click(host.querySelector('button[aria-label="Worksheet"]'));
+  const alternate = host.querySelectorAll('ul[aria-label="Worksheets"] button')[1];
+  assert.ok(alternate);
+  const alternateName = alternate.querySelector('span')?.textContent;
+  assert.ok(alternateName);
+  assert.notEqual(host.querySelector('button[aria-label="Worksheet"]')?.textContent, alternateName);
+  await click(alternate);
+
+  const chosen = host.querySelector('button[aria-label="Worksheet"]')?.textContent;
+  assert.equal(chosen, alternateName);
+  await render(served, 'unavailable');
+  assert.match(host.textContent ?? '', /Dashboard environment is unavailable/u);
+  assert.equal(host.querySelector('button[aria-label^="Actions for "]') === null, true);
+  await render(served, 'sample');
+  assert.equal(host.querySelector('button[aria-label="Worksheet"]')?.textContent, chosen);
+  assert.ok(host.querySelector('section[aria-label="Preview"]'));
+  assert.equal(host.querySelector('button[aria-label*=" column,"]') === null, true);
+  assert.equal(button('Use for all 3 worksheets') === undefined, true);
+  const preview = host.querySelector('section[aria-label="Preview"]');
+  const cell = preview?.querySelector('tbody td:nth-child(2)');
+  assert.ok(preview && cell);
+  await act(async () => {
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    window.dispatchEvent(new MouseEvent('mouseup'));
+  });
+  assert.equal(button('Copy') === undefined, true);
+  const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+  await act(async () => { preview.dispatchEvent(copy); });
+  assert.equal(copy.defaultPrevented, false);
+  await click(button('Back'));
+  assert.equal(host.querySelector('input[type="file"], button[aria-label^="Pin "], button[aria-label^="Unpin "], button[aria-label^="Add a tag"], a[href]') === null, true);
+  assert.ok(host.querySelector('input[aria-label="Search spreadsheets"]'));
+  assert.ok(host.querySelector('button[aria-label="Filter by tag"]'));
+  assert.equal(workbookOpen.mock.calls.length, 1);
+  assert.deepEqual([workbookLibraryAction, workbookImport, workbookCopyMapping, workbookSave, workbookClone].map(call => call.mock.calls.length), [0, 0, 0, 0, 0]);
+});
+
+it('preserves focus the operator moves outside while a workbook failure arrives', async () => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();
+  await render({ ...client, workbookOpen: () => pending.promise });
+  await enterRow();
+  const outside = document.createElement('button');
+  document.body.append(outside);
+  outside.focus();
+  await act(async () => { pending.reject(new Error('synthetic failure')); });
+  await vi.waitFor(() => assert.ok(host.querySelector('[role="alert"]')));
+  assert.equal(document.activeElement === outside, true);
+});
+
+it.each([false, true])('focuses Retry on a failed sample pointer open unless Back was chosen manually (%s)', async manualBack => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookOpen>>>();
+  await render({ ...client, workbookOpen: () => pending.promise }, 'sample');
+  await readyLibrary();
+  await click(storyRow());
+  const back = button('Back');
+  assert.ok(back);
+  assert.equal(document.activeElement === back, true);
+  if (manualBack) {
+    const breadcrumb = host.querySelector<HTMLElement>('nav[aria-label="Breadcrumb"] button');
+    assert.ok(breadcrumb);
+    breadcrumb.focus();
+    back.focus();
+  }
+  await act(async () => { pending.reject(new Error('synthetic failure')); });
+  await vi.waitFor(() => assert.ok(host.querySelector('[role="alert"]')));
+  assert.equal(document.activeElement === (manualBack ? back : button('Retry')), true);
+});
+
+it('keeps a sample library readable from the start without sending writes', async () => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  const served = { ...client };
+  const workbookOpen = vi.spyOn(served, 'workbookOpen');
+  const workbookLibraryAction = vi.spyOn(served, 'workbookLibraryAction');
+  const workbookImport = vi.spyOn(served, 'workbookImport');
+  const workbookCopyMapping = vi.spyOn(served, 'workbookCopyMapping');
+  const workbookSave = vi.spyOn(served, 'workbookSave');
+  const workbookClone = vi.spyOn(served, 'workbookClone');
+  await render(served, 'sample');
+  await readyLibrary();
+  assert.match(host.textContent ?? '', /Sample dashboard is read-only/u);
+  assert.equal(host.querySelector('input[type="file"], button[aria-label^="Pin "], button[aria-label^="Unpin "], button[aria-label^="Add a tag"], a[href]') === null, true);
+  assert.equal(button('Import') === undefined, true);
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]');
+  assert.ok(search);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Onboarding');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  assert.ok(storyRow());
+  await enterRow();
+  await readyPreview();
+  assert.equal(document.activeElement === button('Back'), true);
+  await click(host.querySelector('button[aria-label="Worksheet"]'));
+  const alternate = host.querySelectorAll('ul[aria-label="Worksheets"] button')[1];
+  assert.ok(alternate);
+  await click(alternate);
+  assert.equal(host.querySelector('button[aria-label*=" column,"]') === null, true);
+  const preview = host.querySelector('section[aria-label="Preview"]');
+  const cell = preview?.querySelector('tbody td:nth-child(2)');
+  assert.ok(preview && cell);
+  await act(async () => {
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    window.dispatchEvent(new MouseEvent('mouseup'));
+  });
+  assert.equal(button('Copy') === undefined, true);
+  const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+  await act(async () => { preview.dispatchEvent(copy); });
+  assert.equal(copy.defaultPrevented, false);
+  await click(button('Back'));
+  assert.equal(document.activeElement === storyRow(), true);
+  assert.equal(host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]')?.value, 'Onboarding');
+  assert.equal(workbookOpen.mock.calls.length, 1);
+  assert.deepEqual([workbookLibraryAction, workbookImport, workbookCopyMapping, workbookSave, workbookClone].map(call => call.mock.calls.length), [0, 0, 0, 0, 0]);
+});
+
+it('returns to a nearby row when the opened spreadsheet leaves the library', async () => {
+  wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true }), make('keys', 'Keys.xlsx')];
+  await render();
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  assert.equal(document.activeElement === button('Back'), true);
+  wiring.catalog = [make('keys', 'Keys.xlsx')];
+  await render();
+  assert.equal(host.querySelector('li[aria-label="Roster.xlsx"]') === null, true);
+  assert.equal(document.activeElement === host.querySelector('li[aria-label="Keys.xlsx"]'), true);
+});
+
+it('keeps the tag filter after opening a matching row and returning', async () => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  await render(client);
+  await readyLibrary();
+  await click(host.querySelector('button[aria-label="Filter by tag"]'));
+  await click([...document.body.querySelectorAll('[role="menuitemcheckbox"]')].find(node => node.textContent?.trim() === 'Onboarding'));
+  await click(host.querySelector('button[aria-label="Filter by tag"]'));
+  await vi.waitFor(() => assert.ok(storyRow()));
+  assert.equal(host.querySelector('button[aria-label="Filter by tag"]')?.textContent, 'Onboarding');
+  await enterRow();
+  await readyPreview();
+  await click(button('Back'));
+  assert.equal(document.activeElement === storyRow(), true);
+  assert.ok(host.querySelector('button[aria-label="Filter by tag"]'));
+  assert.equal(host.querySelector('li[aria-label="Imported contacts.xlsx"]') === null, true);
+});
+
+it.each([
+  ['fails', () => Promise.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' }))],
+  ['is still pending', () => new Promise<never>(() => {})],
+] as const)('requests one file picker from installed Import while the catalog read %s', async (state, workbookCatalog) => {
+  wiring.live = true;
+  const { client } = sheetsStoryServer();
+  const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
+  try {
+    await render({ ...client, workbookCatalog });
+    if (state === 'fails') await vi.waitFor(() => assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./u));
+    await click(button('Import'));
+    await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.startsWith('From this computer')));
+    assert.equal(picker.mock.calls.length, 1);
+  } finally { picker.mockRestore(); }
+});
+
+it.each([{ catalogRefreshing: true }, { catalogError: 'down' }])('copies an installed mapping while the catalog reports %o', async state => {
+  wiring.adapter.snapshot = vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: [], ...state }));
+  wiring.adapter.copyMapping = vi.fn(async () => ({ state: 'confirmed' }));
+  const sheet = (id: string) => ({ id, name: id, width: 1, hidden: [], headerRow: 1, rows: [{ id: `${id}-h`, cells: [{ value: 'Email' }] }],
+    columnBindings: [{ id: `${id}-email`, sourceColumn: 0, sourceHeader: 'Email', fieldId: 'email', basis: 'manual' as const }] });
+  wiring.draft = { document: { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [sheet('a'), sheet('b')] } };
+  await render();
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  await click(button('Use for all 2 worksheets'));
+  await vi.waitFor(() => assert.deepEqual(wiring.adapter.copyMapping.mock.calls, [['roster', 'a']]));
 });

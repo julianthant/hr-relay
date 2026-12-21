@@ -57,7 +57,7 @@ it("reopening Explorer under the same descriptor hash displays the loaded workfl
     assert.equal(requests, 1);
     await act(async () => dropKeptResults(client));
     assert.equal(container.textContent, "ready");
-    assert.equal(requests, 1);
+    assert.equal(requests, 2, "reset revalidates the still-mounted definition");
   } finally { await act(async () => root.unmount()); }
 });
 

@@ -26,7 +26,7 @@ async function draw(state: NotificationsState, show: "all" | "unread" = "all", c
   function MountedInbox({ state, canAct }: { state: NotificationsState; canAct: (id: string) => boolean }) {
     const [tab, setTab] = useState(show);
     const rail = useNotificationRailModel({
-      open: true, setOpen() {}, onRefused() {}, onOpenNotification() {},
+      open: true, setOpen() {}, onOpenNotification() {},
       served: {
         state, notice: "", canAct, canClear: canAct,
         onPublication: () => () => undefined,

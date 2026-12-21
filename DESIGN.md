@@ -524,6 +524,7 @@ Built in `surfaces/explorer/`.
 Explorer is a generated review spec of what a workflow does. It never shows simulated runs or action buttons.
 
 - Run options sit above the step list as a "Run options" section: a label above each select, in one row.
+- A same-authority refresh keeps the mounted definition, choices and focus. A passive recovery moves focus to the definition when it removes the focused Retry.
 - Step 1 is "Open browser sessions", with a chip for each system the run signs in to. Logs never show this step.
 - A step reads: title and system, one description line, check lines (outside page cards), page cards, clicks as plain lines ("Clicks Search").
 - A decision point is a select under the evidence it reads, including terminal reads such as employment status (Active, Inactive, Not found). It lists only the outcomes the workflow declares there, with what happens next beside it; there is no "Anything else" entry. Changing it changes the steps below.
@@ -576,10 +577,13 @@ The history icon opens History, with two tabs: Chats (the chat list) and Activit
 Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notifications/`.
 
 - Spreadsheets: in the dark theme a workbook cell fill is drawn as an 18% tint with the normal text colour; the light theme draws it in full.
-- Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added, and Discard drops it.
+- Spreadsheets access: sample and unavailable environments show a read-only notice on the library and the open workbook. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
+- Spreadsheets navigation: focus moves to Back on open. Back is the first control, before the breadcrumb. Held Enter cannot activate Back, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. Back and the breadcrumb restore the focused row and list position.
+- Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added, and Discard drops it. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
 - Spreadsheets tags and pins: + on the draft page and on every list row opens one tag menu: search the library's tags, check to add, type to create. A list row shows a pin where Download was, filled when pinned; Download lives in ⋯.
 - Spreadsheets mapping: a Columns side panel sits beside the grid. Its top control lists the worksheets with "matched of total" and a search; a fully matched worksheet shows no note. Below it every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
 - Analytics: Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
+- Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
 - The bell opens Notifications in its own popover and leaves the workflow rail in place. Storage
   notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
   and the latest time. Every item names its workflow and run and shows a relative time.
@@ -690,7 +694,12 @@ Accessibility:
 - Keep icon/text items together when wrapping; a warning icon on a line by itself loses its referent.
 - Preserve complete accessible names, copy, search, and selection when clipping paint or deferring offscreen layout.
 - Do not duplicate a visible reason in a tooltip that makes assistive technology announce it twice.
-- Use live regions for changes, not every standing fact rendered on mount.
+- Use live regions for changes, not every standing fact rendered on mount. Announce a failed notification
+  open inside the modal panel and update the same live region on every refusal, including a repeated
+  message. Leave focus on the row for retry. Choosing Keep editing in Settings
+  returns focus to the same notification and lets the operator try again immediately, even if browser Back
+  replaces the confirmation while it is open. If an inbox refresh removes the focused row, focus moves
+  to the panel header. An obsolete Settings discard restores focus to the panel if its row disappeared.
 
 Compare against [MOCKS.md](src/dashboard/MOCKS.md) before judging a visual difference, and read
 [the wiring contract](docs/reference/frontend-backend-integration.md) before replacing a producer.
