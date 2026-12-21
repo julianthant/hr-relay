@@ -157,7 +157,7 @@ have their own outcomes.
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `onbase/read-documents` | Look up Emergency Contact documents | read | read | `onbase` (read) | — | `emplId`, `pageSha256` | `state`, `matches`, `reason` | 0 (re-read every run) | bound |
+| `onbase/read-documents` | Look up Emergency Contact documents | read | read | `onbase` (read) | — | `emplId`, `pageSha256` | `state`, `comparisonMode`, `matches`, `reason` | 0 (re-read every run) | bound |
 | `onbase/read-source-page` | Read this person's PDF page | read | read | `onbase` (read) | `content-addressed` | `ucpathId`, `document`, `sourcePage`, `fallback` | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | 0 (re-read every run) | bound |
 | `onbase/stage-import` | Prepare Emergency Contact import | prepare | stage | `onbase` (transaction) | — | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | `stagedPageState`, `observedEid`, `pageSha256`, `keywords` | — | bound |
 | `onbase/upload-import` | Import Emergency Contact once | commit | upload | `onbase` (transaction) | — | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | `savedDocument` | — | bound |

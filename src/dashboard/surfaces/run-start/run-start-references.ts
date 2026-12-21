@@ -30,11 +30,13 @@ function eligible(sources: readonly ReferenceSource[], libraryId: string, versio
   return sources.some(source => source.libraryId === libraryId && source.version === version && source.sheetId === sheetId);
 }
 
-function checkEntries({ catalog, eligibleSources, checks }: WorkbookReferenceOptions, index: number) {
+function checkEntries({ catalog, eligibleSources, checks, selectedRows }: WorkbookReferenceOptions, index: number) {
+  const row = selectedRows?.typeId === checks?.typeId ? selectedRows?.rows[index] : undefined;
+  if (row !== undefined && checks?.picks.filter(pick => pick.sheetId === row.sheetId).length !== 1) throw invalidWorkbook();
   return (checks?.picks ?? []).map(pick => {
     const entry = localEntry(catalog, pick.libraryId);
     if (!entry || entry.version !== pick.version || !eligible(eligibleSources, pick.libraryId, entry.version, pick.sheetId)) throw invalidWorkbook();
-    return WorkbookActiveSelectionSchema.parse({ typeId: checks?.typeId, entry: index + 1, libraryId: entry.libraryId, sheetId: pick.sheetId, expectedVersion: entry.version });
+    return WorkbookActiveSelectionSchema.parse({ typeId: checks?.typeId, entry: index + 1, libraryId: entry.libraryId, sheetId: pick.sheetId, expectedVersion: entry.version, ...(row?.sheetId === pick.sheetId ? { selectedRow: { sheetId: row.sheetId, rowId: row.rowId } } : {}) });
   });
 }
 
@@ -53,6 +55,6 @@ function requiredEntries(options: WorkbookReferenceOptions, typeId: string, inde
 export function launchWorkbookReferences(options: WorkbookReferenceOptions) {
   const { requiredTypes, selections, submissionCount, selectedRows } = options;
   if (requiredTypes.some(typeId => selections[typeId] === undefined)) throw new Error(MISSING_REFERENCE_TEXT);
-  if (requiredTypes.length > 1 || selectedRows !== undefined && (selectedRows.rows.length !== submissionCount || !requiredTypes.includes(selectedRows.typeId))) throw invalidWorkbook();
+  if (requiredTypes.length > 1 || selectedRows !== undefined && (selectedRows.rows.length !== submissionCount || !requiredTypes.includes(selectedRows.typeId) && selectedRows.typeId !== options.checks?.typeId)) throw invalidWorkbook();
   return Array.from({ length: submissionCount }, (_, index) => [...requiredTypes.flatMap(typeId => requiredEntries(options, typeId, index)), ...checkEntries(options, index)]).flat();
 }

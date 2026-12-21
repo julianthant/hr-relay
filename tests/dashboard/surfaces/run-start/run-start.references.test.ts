@@ -53,6 +53,18 @@ it('sends one OnBase lookup with the selected roster worksheet and its exact ver
   expect(request.workbookReferences).toEqual([{ typeId: 'reference-check', entry: 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3 }]);
 });
 
+it('attaches an optional check row to its own lookup submission', () => {
+  const { descriptor } = workflowModuleOf('onbase-lookup');
+  const capability = descriptor.surfaces.inputRun?.workbookRows;
+  expect(capability).toEqual({ typeId: 'reference-check', inputField: 'emplId' });
+  const selectedRow = { sheetId: 'people', rowId: 'first' };
+  expect(launchWorkbookReferences({ requiredTypes: [], catalog: [entry], selections: {}, submissionCount: 1,
+    eligibleSources: sources, selectedRows: { typeId: 'reference-check', rows: [selectedRow] },
+    checks: { typeId: 'reference-check', picks: sources } })).toEqual([
+    { typeId: 'reference-check', entry: 1, libraryId: 'roster', sheetId: 'people', expectedVersion: 3, selectedRow },
+  ]);
+});
+
 it('names the missing required reference when only a check spreadsheet is picked', () => {
   const check = { typeId: 'reference-check', picks: [{ libraryId: 'roster', version: 3, sheetId: 'people' }] };
   expect(() => launchWorkbookReferences({ requiredTypes: ['roster-type'], catalog: [entry], selections: {}, submissionCount: 1,

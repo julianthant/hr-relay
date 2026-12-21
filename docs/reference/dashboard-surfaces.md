@@ -85,9 +85,11 @@ rows rather than a second browser status authority.
 The public catalog includes only registered workflows marked `served`. Explicit fixtures retain
 their mock definitions.
 I-9 Check launches through its served PDF input. Its graph has no transaction dry-run support. Ordinary execution publishes local results and a tracker.
-OnBase Document Lookup accepts an employee ID in Run. Select a mapped roster worksheet under
-reference checks to compare the employee ID against that worksheet. The lookup step reports the
-document state, match count when available, and any reason proof is unavailable.
+OnBase Document Lookup accepts one or more employee IDs in Run. With the input empty, pick one
+mapped roster spreadsheet and its worksheets to start one lookup per unique nonblank text employee
+ID. Rows with duplicate IDs are skipped. Entered IDs can also be checked against selected worksheets.
+The lookup step reports the comparison mode, document or exact-page outcome, match count when
+available, and any reason proof is unavailable.
 A catalog label is presentation; backend admission still requires registered capability.
 
 ## Search, dates, and navigation

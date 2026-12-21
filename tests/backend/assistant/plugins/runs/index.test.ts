@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { runsPlugin } from "../../../../../src/backend/assistant/plugins/runs/index.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
+import type { OnbaseLookupResultValue } from "../../../../../src/models/systems/onbase/read-documents.js";
 import type { AssistantPluginDeps } from "../../../../../src/backend/assistant/plugins/registry.js";
 import { createAssistantReferenceTable } from "../../../../../src/backend/assistant/references.js";
 import { RunDetailWireSchema, type RunDetailWire } from "../../../../../src/models/dashboard/run-detail.js";
@@ -167,9 +168,9 @@ it("reads only the bounded OnBase lookup proof for the selected run revision", a
   const fixture = failedRun();
   const detail = RunDetailWireSchema.parse({ ...fixture, header: { ...fixture.header, workflowId: "onbase-lookup",
     status: "done" }, outcome: { state: "terminal", result: "verified-done", completedAt: AT } });
-  const proof = { state: "unknown", reason: "retrieval-incomplete" } as const;
+  const proof = { state: "unknown", comparisonMode: "exact-page", reason: "retrieval-incomplete" } as const;
   const privateProof = { ...proof, pageSha256: "a".repeat(64), name: "Private Example", emplId: "10000001" };
-  let result: typeof proof = proof;
+  let result: OnbaseLookupResultValue = proof;
   const unused = () => { throw new Error("unexpected read"); };
   const onbaseLookupResult = (id: string, version: number) => {
     assert.equal(id, detail.runId);
@@ -190,10 +191,13 @@ it("reads only the bounded OnBase lookup proof for the selected run revision", a
   const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
     operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
   const read = () => tool.invoke({ run }, context);
-  assert.deepEqual(await read(), { run, workflow: "onbase-lookup", person: null, status: "done", attempt: 1, version: 3,
+  const expected = { run, workflow: "onbase-lookup", person: null, status: "done", attempt: 1, version: 3,
     gate: { state: "absent", label: null, resolution: null, reason: null },
     outcome: { state: "terminal", result: "verified-done", dryRunPreview: false, completedAt: AT, reason: null },
-    failure: null, ucpathCheck: null, onbaseLookup: proof });
+    failure: null, ucpathCheck: null, onbaseLookup: proof };
+  assert.deepEqual(await read(), expected);
+  result = { state: "exact-page-absent", comparisonMode: "exact-page" };
+  assert.deepEqual(await read(), { ...expected, onbaseLookup: result });
   result = privateProof;
   await assert.rejects(read(), (error: unknown) => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_READ_UNAVAILABLE");
 });

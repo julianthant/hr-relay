@@ -8,6 +8,7 @@ const group = {
   system: "onbase",
   description: "Read the complete OnBase retrieval results for the employee and compare exact page bytes when a page digest is supplied.",
   operatorFields: [
+    { label: "Comparison mode", sources: [{ nodeId: "lookup", kind: "output", fieldPath: "comparisonMode" }] },
     { label: "Outcome", sources: [{ nodeId: "lookup", kind: "output", fieldPath: "state" }] },
     { label: "Proof unavailable reason", sources: [{ nodeId: "lookup", kind: "output", fieldPath: "reason" }] },
     { label: "Matching documents", sources: [{ nodeId: "lookup", kind: "output", fieldPath: "matches" }] },

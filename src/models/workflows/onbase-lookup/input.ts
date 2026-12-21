@@ -1,3 +1,4 @@
+import { REFERENCE_CHECK_ID } from "../../processing/workbooks/reference-fields.js";
 import { ONBASE_EXAMPLE_INPUT } from "../../systems/onbase/import-document.js";
 import { OnbaseLookupInput } from "../../systems/onbase/read-documents.js";
 import { defineCanonicalInput } from "../../workflow/canonical-input.js";
@@ -8,6 +9,7 @@ export const onbaseLookupCanonicalInput = defineCanonicalInput(OnbaseLookupInput
   { emplId: ONBASE_EXAMPLE_INPUT.ucpathId }, { emplId: ONBASE_EXAMPLE_INPUT.ucpathId, pageSha256: "a".repeat(64) },
 ]);
 export const onbaseLookupInputSurface = {
+  workbookRows: { typeId: REFERENCE_CHECK_ID, inputField: "emplId" },
   placeholder: "Separate employee IDs with semicolons",
   parser: {
     split: { kind: "delimited", delimiters: [";", "\n"] },

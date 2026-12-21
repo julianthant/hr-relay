@@ -15,11 +15,14 @@ export const OnbaseLookupReason = z.enum([
   "saved-pdf-link-missing", "saved-pdf-link-foreign", "saved-pdf-unreadable",
   "application-unproved", "retrieval-unavailable",
 ]);
+const ComparisonMode = z.enum(["document-presence", "exact-page"]);
 export const OnbaseLookupResult = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("present"), matches: z.number().int().positive() }),
-  z.strictObject({ state: z.literal("absent") }),
-  z.strictObject({ state: z.literal("ambiguous"), matches: z.number().int().min(2) }),
-  z.strictObject({ state: z.literal("unknown"), reason: OnbaseLookupReason }),
+  z.strictObject({ state: z.literal("present"), comparisonMode: z.literal("document-presence"), matches: z.number().int().positive() }),
+  z.strictObject({ state: z.literal("exact-page-present"), comparisonMode: z.literal("exact-page"), matches: z.literal(1) }),
+  z.strictObject({ state: z.literal("absent"), comparisonMode: z.literal("document-presence") }),
+  z.strictObject({ state: z.literal("exact-page-absent"), comparisonMode: z.literal("exact-page") }),
+  z.strictObject({ state: z.literal("ambiguous"), comparisonMode: z.literal("exact-page"), matches: z.number().int().min(2) }),
+  z.strictObject({ state: z.literal("unknown"), comparisonMode: ComparisonMode, reason: OnbaseLookupReason }),
 ]);
 export type OnbaseLookupInputValue = z.output<typeof OnbaseLookupInput>;
 export type OnbaseLookupResultValue = z.output<typeof OnbaseLookupResult>;
@@ -30,5 +33,5 @@ export const OnbaseLookupDocuments = defineTaskContract({
   errorCodes: ONBASE_IMPORT_ERROR_CODES,
   subject: { kind: "none", reason: "Retrieval filters and every document row must match the exact employee and document keywords." },
   freshness: { defaultMaxAgeMs: 0, defaultOverride: "forbidden" }, provenance: { default: "live" },
-  scenarios: ["onbase-lookup/presence"], example: { state: "present", matches: 1 },
+  scenarios: ["onbase-lookup/presence"], example: { state: "present", comparisonMode: "document-presence", matches: 1 },
 });

@@ -65,10 +65,10 @@ async function harnessFor(descriptor: AnyWorkflowDescriptor, submissions: readon
   const service = createStartPlanService({ authority: database, authorityRead: database, workbooks: library,
     descriptors: { resolve: workflowId => workflowId === String(descriptor.id) ? descriptor : undefined },
     clock: CLOCK, ids: sequentialIdFactory("b"), planTtlMs: 600_000, configFingerprint: CONFIG_SNAPSHOT.fingerprint, configSnapshotId: UUID_4, plannedBy: "local-operator" });
-  const sheet = (name: string, fields: readonly string[]) => {
+  const sheet = (name: string, fields: readonly string[], eids: readonly string[] = []) => {
     const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "people", name: "People", width: fields.length, hidden: [], headerRow: 1,
       columnBindings: fields.map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
-      rows: [{ id: "header", cells: fields.map(value => ({ value })) }] }] });
+      rows: [{ id: "header", cells: fields.map(value => ({ value })) }, ...eids.map((eid, index) => ({ id: `row-${index}`, cells: fields.map(field => ({ value: field === "eid" ? eid : "" })) }))] }] });
     return { libraryId: saved.libraryId, sheetId: "people", expectedVersion: library.read(saved.libraryId).version };
   };
   const plan = (workbookReferences?: readonly Record<string, unknown>[]) => service.plan({ workflowId: String(descriptor.id), submissions, dryRun: false,
@@ -113,6 +113,19 @@ describe("optional reference check picks in a start plan", () => {
     assert.deepEqual(selected.refused, []);
     assert.deepEqual(types(selected), [[["reference-check", "Fixture roster", ["eid"]]]]);
     assert.equal(selected.planned[0]?.workbookReferences?.[0]?.version, roster.expectedVersion);
+  });
+
+  it("binds OnBase worksheet launches to the submitted employee and refuses mismatched or duplicate rows", async () => {
+    const h = await harnessFor(workflowModuleOf("onbase-lookup").descriptor, [{ emplId: "10000001" }]);
+    const roster = h.sheet("Fixture roster", ["eid"], ["10000001", "10000002"]);
+    const pick = { entry: 1, typeId: "reference-check", ...roster, selectedRow: { sheetId: "people", rowId: "row-0" } };
+    assert.deepEqual(h.plan([pick]).refused, []);
+    assert.deepEqual(h.plan([pick]).planned[0]?.workbookReferences?.[0]?.selectedRow, pick.selectedRow);
+    assert.deepEqual(h.plan([{ ...pick, selectedRow: { sheetId: "people", rowId: "row-1" } }]).refused.map(refusal => refusal.code), ["capability-unavailable"]);
+    const duplicate = h.sheet("Duplicate roster", ["eid"], ["10000001", "10000001"]);
+    assert.deepEqual(h.plan([{ ...pick, ...duplicate }]).refused.map(refusal => refusal.code), ["capability-unavailable"]);
+    h.save(roster.libraryId);
+    assert.deepEqual(h.plan([pick]).refused.map(refusal => refusal.code), ["capability-unavailable"]);
   });
 
   it("captures each picked check spreadsheet by its Employee ID column, with or without a name column", async () => {

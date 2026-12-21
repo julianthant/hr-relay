@@ -230,3 +230,36 @@ it("lists a row without a lookup key as skipped and runs the rest", async () => 
   assert.equal(planned?.submissions.length, 1);
   assert.deepEqual(planned?.workbookReferences?.map(reference => reference.selectedRow), [{ sheetId: "first", rowId: "same-row" }]);
 });
+
+it("launches OnBase employee submissions from the selected worksheet with exact row identities", async () => {
+  const lookup = DESCRIPTORS.find(flow => flow.id === "onbase-lookup"); assert.ok(lookup?.surfaces.inputRun);
+  const lookupWorkflow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: lookup.id, label: lookup.label, version: lookup.version,
+    requiredWorkbookFields: [], workbookCheck: lookup.workbookCheck, steps: projectStartSteps(lookup),
+    inputRun: { state: "present", surface: lookup.surfaces.inputRun } };
+  const roster = SavedWorkbookSchema.parse({ ...currentWorkbook, workbook: { ...currentWorkbook.workbook,
+    sheets: currentWorkbook.workbook.sheets.map(sheet => ({ ...sheet, width: 1,
+      columnBindings: [{ id: "eid", sourceColumn: 0, sourceHeader: "Employee ID", fieldId: "eid", basis: "manual" }],
+      rows: [{ id: "header", cells: [{ value: "Employee ID" }] }, ...["10000001", "", "10000002", "10000002", "10000003"].map((value, index) => ({ id: `row-${index}`, cells: [{ value }] }))],
+    })) } });
+  const compatible = projectWorkbookCompatibility([lookup], [{ libraryId: entry.libraryId, version: entry.version, origin: { kind: "local" }, removed: false,
+    sheets: roster.workbook.sheets.map(sheet => ({ id: sheet.id, name: sheet.name, mappings: [{ fieldId: "eid", column: 0, basis: "manual" }] })) }]);
+  let planned: StartPlanRequest | undefined;
+  let issued = 0;
+  const dialog = await h.openDialog(h.stubClient({ ...libraryReads, workbookOpen: async () => roster, workbookCompatibility: async () => compatible,
+    submitStartPlan: async input => {
+      planned = StartPlanRequestSchema.parse(input);
+      const response = proposal(planned);
+      return StartPlanWireSchema.parse({ ...response, workflowId: lookup.id, planned: response.planned.map(item => ({ ...item,
+        workbookReferences: item.workbookReferences?.map(reference => ({ ...reference, type: { id: "reference-check", name: "Roster", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: null } })) })) });
+    },
+    executeCommand: async () => { issued += 1; return h.APPLIED; },
+  }), { workflows: [lookupWorkflow], panelWorkflowId: lookup.id });
+  await h.settle(); await chooseCurrent();
+  assert.match(dialog.text(), /2 people from First, 3 skipped/u);
+  await dialog.press("Next"); await dialog.press("Start run");
+  assert.ok(planned, dialog.text());
+  assert.equal(issued, 1, dialog.text());
+  assert.deepEqual(planned.submissions, [{ emplId: "10000001" }, { emplId: "10000003" }]);
+  assert.deepEqual(planned?.workbookReferences, [0, 4].map((index, entryIndex) => ({ typeId: "reference-check", entry: entryIndex + 1,
+    libraryId: "roster", sheetId: "first", expectedVersion: 1, selectedRow: { sheetId: "first", rowId: `row-${index}` } })));
+});

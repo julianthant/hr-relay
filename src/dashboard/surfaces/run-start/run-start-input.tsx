@@ -120,9 +120,11 @@ function ReferenceControls({ scope, types, withCheck }: { scope: InputScope; typ
 function SavedRowsInput({ scope, typeId }: { scope: InputScope; typeId: string }) {
   const { spreadsheets: { library, worksheetSources }, savedRows: { rowLibrary, workbookRows, rowsToRun }, draft: { referenceSelections }, sending } = scope.view;
   const rowChoices = workbookRows.state === "ready" ? workbookRows.choices : [];
-  const worksheetName = worksheetSources.filter(source => referenceSelections[typeId]?.sheetIds.includes(source.sheetId)).map(source => source.sheetName).join(", ");
+  const optional = typeId === scope.view.spreadsheets.workbookCheck?.id;
+  const worksheetName = optional ? scope.view.spreadsheets.checkSheets.flatMap(sheet => sheet.worksheets.filter(worksheet => sheet.pickedSheetIds?.includes(worksheet.sheetId)).map(worksheet => worksheet.sheetName)).join(", ") : worksheetSources.filter(source => referenceSelections[typeId]?.sheetIds.includes(source.sheetId)).map(source => source.sheetName).join(", ");
   return <>
-    <ReferenceControls scope={scope} types={[typeId]} withCheck />
+    <ReferenceControls scope={scope} types={optional ? [] : [typeId]} withCheck />
+    {optional && Object.keys(scope.view.draft.checkPicks).length > 1 && <FailureNotice sentence="Choose worksheets from one spreadsheet to start saved rows." />}
     {library.catalogRefreshing && <p role="status">Refreshing reference data. Rows are paused.</p>}
     {workbookRows.state === "loading" && <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading saved rows" /></div>}
     {workbookRows.state === "error" && <FailureNotice sentence={`Couldn't read the rows of ${rowLibrary?.name ?? "the saved spreadsheet"}: ${workbookRows.error}`}
@@ -159,7 +161,8 @@ function InputSource({ scope }: { scope: InputScope }) {
 }
 
 export function RunStartInput({ view, update, referencesOnly = false }: { view: RunStartInputView; update: InputUpdate; referencesOnly?: boolean }) {
-  const { spreadsheets: { compatibilityMissing, requiredTypes }, savedRows: { rowCapability } } = view;
+  const { spreadsheets: { compatibilityMissing, requiredTypes, workbookCheck }, savedRows: { rowCapability }, inputRun } = view;
+  const optionalRows = inputRun.state === "present" && inputRun.surface.workbookRows !== undefined && inputRun.surface.workbookRows.typeId === workbookCheck?.id;
   const locked = referencesOnly || view.sending;
   if (compatibilityMissing) return <RetryNotice sentence="Spreadsheets can't be checked." onRetry={locked ? undefined : refreshLibrary(view)} />;
   const scope: InputScope = { view, update, referencesOnly, locked };
@@ -167,6 +170,7 @@ export function RunStartInput({ view, update, referencesOnly = false }: { view: 
   return (
     <section aria-label="Input" className="launch-form-sections flex min-h-0 flex-1 flex-col">
       <InputSource scope={scope} />
+      {optionalRows && rowCapability === undefined && <p className="text-caption text-ui-muted">To launch from a worksheet, leave the input empty and choose a spreadsheet.</p>}
       <ReferenceControls scope={scope} types={requiredTypes.filter(typeId => typeId !== rowCapability?.typeId)} withCheck={rowCapability === undefined} />
     </section>
   );

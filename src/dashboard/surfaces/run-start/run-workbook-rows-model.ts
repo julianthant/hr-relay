@@ -14,7 +14,7 @@ interface WorkbookRowCoordinate {
 export type WorkbookRowChoice = WorkbookRowCoordinate & {
   readonly sourceLabel: string;
   readonly key: { readonly state: "available"; readonly value: string }
-    | { readonly state: "unavailable"; readonly reason: "key-field-missing" | "key-binding-missing" | "key-binding-ambiguous" | "key-missing" | "key-not-text" | "key-blank" };
+    | { readonly state: "unavailable"; readonly reason: "key-field-missing" | "key-binding-missing" | "key-binding-ambiguous" | "key-missing" | "key-not-text" | "key-blank" | "key-duplicate" };
 };
 
 export const WORKBOOK_ROW_UNAVAILABLE_TEXT = {
@@ -24,6 +24,7 @@ export const WORKBOOK_ROW_UNAVAILABLE_TEXT = {
   "key-missing": "This row has no lookup key.",
   "key-not-text": "The lookup key must be text.",
   "key-blank": "The lookup key is blank.",
+  "key-duplicate": "The lookup key appears more than once in the selected worksheets.",
 } satisfies Record<Extract<WorkbookRowChoice["key"], { state: "unavailable" }>["reason"], string>;
 
 type SheetWire = EditableWorkbookWire["sheets"][number];
@@ -42,11 +43,18 @@ function rowKey(row: SheetWire["rows"][number], columns: readonly number[]): Row
 export function workbookRowChoices(workbook: EditableWorkbookWire, keyFieldId: string, selectedSheetId: string): readonly WorkbookRowChoice[] {
   const sheet = workbook.sheets.find(entry => entry.id === selectedSheetId);
   if (sheet === undefined) throw new Error(`RUN_WORKBOOK_SHEET_UNAVAILABLE: ${selectedSheetId}`);
-  const columns = sheet.columnBindings?.flatMap((binding, index) => binding.fieldId === keyFieldId ? [index] : []) ?? [];
+  const columns = sheet.columnBindings?.flatMap((binding, index) => binding.fieldId === keyFieldId && binding.basis !== "unmapped" ? [index] : []) ?? [];
   const headerRows = sheet.headerRow ?? 1;
   return sheet.rows.slice(headerRows).map((row, index): WorkbookRowChoice => ({
     sheetId: sheet.id, rowId: row.id, sourceLabel: `${sheet.name} · Row ${row.sourceRow ?? headerRows + index + 1}`, key: rowKey(row, columns),
   }));
+}
+
+export function uniqueWorkbookRowChoices(choices: readonly WorkbookRowChoice[]): readonly WorkbookRowChoice[] {
+  const counts = new Map<string, number>();
+  for (const choice of choices) if (choice.key.state === "available") counts.set(choice.key.value, (counts.get(choice.key.value) ?? 0) + 1);
+  return choices.map(choice => choice.key.state === "available" && (counts.get(choice.key.value) ?? 0) > 1
+    ? { ...choice, key: { state: "unavailable", reason: "key-duplicate" } } : choice);
 }
 
 type RowSubmission = RunInputPreview["submissions"][number];

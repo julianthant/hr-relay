@@ -85,7 +85,7 @@ describe("OnBase semantic import driver", () => {
 
   it("onbase-lookup/presence — counts documents without reading page bytes", async () => {
     const f = world({ saved: [{ id: "1", eid: target.ucpathId, bytes }, { id: "2", eid: target.ucpathId, bytes }], unreadablePdf: true });
-    assert.deepEqual(await f.driver.lookupDocuments({ emplId: target.ucpathId }), { state: "present", matches: 2 });
+    assert.deepEqual(await f.driver.lookupDocuments({ emplId: target.ucpathId }), { state: "present", comparisonMode: "document-presence", matches: 2 });
     assert.equal(f.actions.some(action => action.startsWith("download:") || action === "upload" || action === "click:Import"), false);
     assert.equal((await world().driver.lookupDocuments({ emplId: target.ucpathId })).state, "absent");
     assert.equal((await world({ incomplete: true }).driver.lookupDocuments({ emplId: target.ucpathId })).state, "unknown");
@@ -96,8 +96,8 @@ describe("OnBase semantic import driver", () => {
     const first = { id: "1", eid: target.ucpathId, bytes };
     const saved = [first, { id: "2", eid: target.ucpathId, bytes }];
     assert.equal((await world({ saved }).driver.lookupDocuments(input)).state, "ambiguous");
-    assert.equal((await world({ saved: saved.slice(0, 1) }).driver.lookupDocuments(input)).state, "present");
-    assert.equal((await world({ saved: [{ ...first, bytes: Buffer.from("other page") }] }).driver.lookupDocuments(input)).state, "absent");
+    assert.deepEqual(await world({ saved: saved.slice(0, 1) }).driver.lookupDocuments(input), { state: "exact-page-present", comparisonMode: "exact-page", matches: 1 });
+    assert.deepEqual(await world({ saved: [{ ...first, bytes: Buffer.from("other page") }] }).driver.lookupDocuments(input), { state: "exact-page-absent", comparisonMode: "exact-page" });
     assert.equal((await world({ saved, unreadablePdf: true }).driver.lookupDocuments(input)).state, "unknown");
     assert.equal((await world({ saved, changeDuringDownload: true }).driver.lookupDocuments(input)).state, "unknown");
     assert.equal((await world({ saved: [{ ...first, eid: "10800001" }] }).driver.lookupDocuments(input)).state, "unknown");

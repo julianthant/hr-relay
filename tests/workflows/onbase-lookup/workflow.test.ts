@@ -17,6 +17,9 @@ it("exposes a read-only employee lookup and mapped roster intake", () => {
   assert.ok(parser);
   assert.deepEqual(parseInputRunText(parser, "10000001;10000002").map(toRawSubmission), [{ emplId: "10000001" }, { emplId: "10000002" }]);
   assert.equal(assistantWorkflowFacts([descriptor]).facts[0]?.start, "live-read");
+  assert.equal(descriptor.outcomeProjection?.cases.find(item => item.value === "exact-page-absent")?.label, "No exact page match");
+  assert.equal(descriptor.outcomeProjection?.cases.find(item => item.value === "absent")?.label, "Confirmed document absence");
+  assert.equal(descriptor.outcomeProjection?.cases.find(item => item.value === "exact-page-present")?.label, "Exact page found");
 });
 
 it("rejects provider diagnosis text and extra result fields at the lookup boundary", () => {

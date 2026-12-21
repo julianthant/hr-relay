@@ -219,19 +219,21 @@ function savedImportReader(controls: Controls, clock: Clock): OnbaseDriver["read
 
 async function lookupDocuments(controls: Controls, input: Parameters<OnbaseDriver["lookupDocuments"]>[0]): Promise<OnbaseLookupResultValue> {
   const target = OnbaseLookupInput.parse(input);
+  const comparisonMode = target.pageSha256 === undefined ? "document-presence" : "exact-page";
   try {
     const result = await readDocuments(controls, { ucpathId: target.emplId, ...target.pageSha256 === undefined ? {} : { pageSha256: target.pageSha256 } });
-    if (result.state === "unknown") return result;
+    if (result.state === "unknown") return { ...result, comparisonMode };
     const matches = result.proofs.length;
-    if (matches === 0) return { state: "absent" };
-    return { state: target.pageSha256 !== undefined && matches > 1 ? "ambiguous" : "present", matches };
+    if (matches === 0) return comparisonMode === "exact-page" ? { state: "exact-page-absent", comparisonMode } : { state: "absent", comparisonMode };
+    if (comparisonMode === "exact-page") return matches === 1 ? { state: "exact-page-present", comparisonMode, matches } : { state: "ambiguous", comparisonMode, matches };
+    return { state: "present", comparisonMode, matches };
   } catch (error) {
     controls.current();
     if (error instanceof OnbaseImportError) {
       const reason = OnbaseLookupReason.safeParse(error.reason);
-      return { state: "unknown", reason: reason.success ? reason.data : "retrieval-unavailable" };
+      return { state: "unknown", comparisonMode, reason: reason.success ? reason.data : "retrieval-unavailable" };
     }
-    if (error instanceof Error && error.name === "TimeoutError") return { state: "unknown", reason: "retrieval-unavailable" };
+    if (error instanceof Error && error.name === "TimeoutError") return { state: "unknown", comparisonMode, reason: "retrieval-unavailable" };
     throw error;
   }
 }
