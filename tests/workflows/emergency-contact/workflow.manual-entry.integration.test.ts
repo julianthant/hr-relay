@@ -8,12 +8,14 @@ import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority
 import { createDeterministicContactPersistence } from "../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { ocrReviewDigest, operatorOcrFields } from "../../../src/models/ocr/review.js";
-import { OcrOperatorPagesSchema } from "../../../src/models/ocr/review-record.js";
+import { OcrOperatorPagesSchema, type OcrReviewRecord } from "../../../src/models/ocr/review-record.js";
+import type { RunRecord } from "../../../src/models/run/record.js";
 import { RunDelegatedDryRunPreviewResultSchema } from "../../../src/models/run/result.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { UcpathContactPageSnapshotSchema } from "../../../src/models/ui/ucpath-emergency-contact.js";
 import { EmergencyContactMemberInputSchema } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
+import { EmergencyContactMemberResultSchema } from "../../../src/models/workflows/emergency-contact/result.js";
 import { OcrInputSchema } from "../../../src/models/workflows/ocr/input.js";
 import { accountOcrPages, OcrPageAccountingSchema, ocrExtractionItemId } from "../../../src/models/workflows/ocr/page-accounting.js";
 import { OcrApprovalReferenceSchema } from "../../../src/models/workflows/ocr/result.js";
@@ -115,6 +117,41 @@ it("refuses empty approval with a plain sentence and keeps the manual-entry revi
   assert.deepEqual(f.database.authority.ocrReviews.snapshots(f.run.envelope.runId), []);
 });
 
+async function assertManualEntryPreview(f: Awaited<ReturnType<typeof world.fixture>>, member: RunRecord, resumed: boolean) {
+  const result = f.database.authority.runResults.get(f.parentRun.envelope.runId); assert.ok(result);
+  assert.equal(RunDelegatedDryRunPreviewResultSchema.parse(result.result.value).externalCommit, "none");
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(member.envelope.runId), []);
+  if (resumed) {
+    assert.ok(f.worksheetContinuation);
+    assertContinuedWorksheetReceipt(f, f.root.descriptor, f.worksheetContinuation);
+    assert.equal(f.ocrCalls(), 0);
+    return;
+  }
+  const descriptor = DESCRIPTORS.find(entry => entry.id === "emergency-contact"); assert.ok(descriptor);
+  const original = EmergencyContactInputSchema.parse(f.parentRun.input.parsed.value);
+  assert.equal(original.fileName, "source.pdf");
+  const source = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(source);
+  const rerun = f.canonical.start(descriptor, { ...original, roster: null, readingId: randomUUID() }, { dryRun: true,
+    ...(f.workbookReferences === undefined ? {} : { workbookReferences: f.workbookReferences }),
+    rerunSource: { runId: source.envelope.runId, expectedVersion: source.version, intent: "rerun", selectedStepKeys: descriptor.timeline.map(step => step.key) } });
+  await f.canonical.execute(rerun, new AbortController().signal);
+  const child = f.database.authority.runs.listChildren(rerun.envelope.runId).find(run => run.envelope.workflow === "ocr"); assert.ok(child);
+  assert.deepEqual(OcrInputSchema.parse(child.input.parsed.value).document, original.document);
+  assert.ok(child.lifecycle.state === "parked-gate" && child.lifecycle.gateId === "approve-records", JSON.stringify(child.lifecycle));
+  assert.deepEqual(f.database.authority.runs.get(source.envelope.runId), source);
+}
+
+function assertManualEntryAddress(f: Awaited<ReturnType<typeof world.fixture>>, member: RunRecord,
+  contactAddress: NonNullable<OcrReviewRecord["contactAddress"]>, dryRun: boolean) {
+  assert.deepEqual(f.database.authority.ocrReviews.snapshots(f.run.envelope.runId)[0]?.records[0]?.contactAddress, contactAddress);
+  if (!dryRun) {
+    const result = f.database.authority.runResults.get(member.envelope.runId);
+    const saved = EmergencyContactMemberResultSchema.parse(result?.result.value);
+    assert.equal(saved.disposition, "committed");
+    if (saved.disposition === "committed") assert.deepEqual(saved.proof.effect.address, contactAddress);
+  }
+}
+
 it.each([
   { dryRun: false, resumed: false },
   { dryRun: true, resumed: false },
@@ -164,6 +201,12 @@ it.each([
     target: { runId: f.run.envelope.runId, expectedRevision: 2 }, payload: { recordId: added.recordId, fields, assertedEid: "10800001" } }).state, "applied");
   assert.equal(f.canonical.kernel.execute({ ...envelope, commandId: randomUUID(), type: "restore-ocr-record",
     target: { runId: f.run.envelope.runId, expectedRevision: 3 }, payload: { recordId: added.recordId } }).state, "applied");
+  assert.equal(f.canonical.kernel.execute(f.approval([added.recordId])).state, "rejected");
+  assert.deepEqual(f.database.authority.ocrReviews.snapshots(f.run.envelope.runId), []);
+  const contactAddress = { kind: dryRun ? "same-as-employee" as const : "explicit" as const,
+    fields: { address1: "1 Example Street", address2: "Unit 2", city: "Example", state: "CA", postalCode: "90000", country: "United States" } };
+  assert.equal(f.canonical.kernel.execute({ ...envelope, commandId: randomUUID(), type: "correct-ocr-record",
+    target: { runId: f.run.envelope.runId, expectedRevision: 4 }, payload: { recordId: added.recordId, fields, assertedEid: "10800001", contactAddress } }).state, "applied");
   assert.equal(f.canonical.kernel.execute(f.approval([added.recordId])).state, "applied");
   const completed = await f.canonical.execute(f.parentRun, new AbortController().signal);
   assert.ok(completed.run?.lifecycle.state === "terminal" && completed.run.lifecycle.outcome === "done", JSON.stringify(completed.outcomes));
@@ -175,29 +218,10 @@ it.each([
   assert.equal(input.record.assertedEid, "10800001");
   assert.equal(input.sourcePage, 2);
   assert.deepEqual(input.record.fields, fields);
+  assert.deepEqual(input.record.contactAddress, contactAddress);
+  assertManualEntryAddress(f, member, contactAddress, dryRun);
   assert.equal(persistence.submissions.length, dryRun ? 0 : 1);
-  if (dryRun) {
-    const result = f.database.authority.runResults.get(f.parentRun.envelope.runId); assert.ok(result);
-    assert.equal(RunDelegatedDryRunPreviewResultSchema.parse(result.result.value).externalCommit, "none");
-    assert.deepEqual(f.database.authority.writeIntents.listByRun(member.envelope.runId), []);
-    if (resumed) {
-      assert.ok(f.worksheetContinuation);
-      assertContinuedWorksheetReceipt(f, f.root.descriptor, f.worksheetContinuation);
-      assert.equal(f.ocrCalls(), 0);
-      return;
-    }
-    const descriptor = DESCRIPTORS.find(entry => entry.id === "emergency-contact"); assert.ok(descriptor);
-    const original = EmergencyContactInputSchema.parse(f.parentRun.input.parsed.value);
-    assert.equal(original.fileName, "source.pdf");
-    const source = f.database.authority.runs.get(f.parentRun.envelope.runId); assert.ok(source);
-    const rerun = f.canonical.start(descriptor, { ...original, roster: null, readingId: randomUUID() }, { dryRun: true,
-      ...(f.workbookReferences === undefined ? {} : { workbookReferences: f.workbookReferences }),
-      rerunSource: { runId: source.envelope.runId, expectedVersion: source.version, intent: "rerun", selectedStepKeys: descriptor.timeline.map(step => step.key) } });
-    await f.canonical.execute(rerun, new AbortController().signal);
-    const child = f.database.authority.runs.listChildren(rerun.envelope.runId).find(run => run.envelope.workflow === "ocr"); assert.ok(child);
-    assert.deepEqual(OcrInputSchema.parse(child.input.parsed.value).document, original.document);
-    assert.ok(child.lifecycle.state === "parked-gate" && child.lifecycle.gateId === "approve-records", JSON.stringify(child.lifecycle));
-    assert.deepEqual(f.database.authority.runs.get(source.envelope.runId), source);
-  }
+  if (dryRun) await assertManualEntryPreview(f, member, resumed);
+  if (dryRun && resumed) return;
   assert.equal(f.ocrCalls(), 0);
 });

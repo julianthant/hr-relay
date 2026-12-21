@@ -5,6 +5,7 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import { deriveGateResultCheckpointFingerprint as deriveGateFingerprint } from "../../../models/workflow/gates.js";
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
+import { approvedEmergencyContact, contactEffect } from "../../../rules/ucpath/emergency-contact.js";
 import { checkGatePark, settleGate } from "../../../rules/runs/gate-settlement.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { type AnyWorkflowDescriptor, descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
@@ -110,6 +111,11 @@ function approveReview(dependencies: CommandKernelDependencies, repositories: Au
   if (!parsed.success) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
   const snapshot = parsed.data;
   assertOcrSelectionCurrent(review.revision.seed, snapshot.records);
+  const parent = review.run.envelope.parent;
+  if (parent !== undefined && repositories.runs.get(parent.runId)?.envelope.workflow === "emergency-contact") {
+    try { for (const record of snapshot.records) contactEffect(approvedEmergencyContact(record)); }
+    catch { reject(request, "invalid-state", ERROR_CATALOG.CONTACT_APPROVED_FIELDS_INVALID.text); }
+  }
   if (canonicalJsonStringify(parsedValue.data) !== canonicalJsonStringify({ snapshotId: snapshot.snapshotId,
     sourceRunId: snapshot.sourceRunId, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) })) reject(request, "schema-mismatch", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
   repositories.ocrReviews.approve(snapshot);

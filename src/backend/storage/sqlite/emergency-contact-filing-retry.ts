@@ -27,9 +27,9 @@ type Filing = { manifest: Selected["manifest"]; invocation: Selected["group"]["i
   dependencyId: string; settledDependencyVersion: number };
 type Settlement = { run: RunRecord; result: RunResultRecord };
 
-const ROOT_V2 = "9b1042199adedad49ab933e1b5e776342ed7df21f3d8822032525b75151bc78d";
-const MEMBER_V1 = "9dcfdbf5c0200c18585442e3b1734ab4f509fa5eb46405adc66743f073ea8a2a";
-const MEMBER_V2 = "451348006a3a4821a4275010e393f04c59b1414f15821430e3cd3ae19004b4e8";
+const ROOT_V2 = "ef7a01b80f1b8042edbf4cd1ef52775daf6ed91fc4e5b991d86ee51ec99b260c";
+const MEMBER_V1 = "d114fc214b2dfa2717d164106f769fbafd3cfa1116b8c616ed05759e9962d7e8";
+const MEMBER_V2 = "fb2b871aa3cfc741977ba5152dd663ebdb4a112521c16288b8744fad99ae6d42";
 const ONBASE_V1 = "648edbe4f2381bf6ce8ee80c1b126d790035f4da5a2c233fe032eb233b2030bd";
 
 function refuse(reason: string): never {

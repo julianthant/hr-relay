@@ -19,6 +19,7 @@ export const commandResultCatalog: {
   ],
   origins: {
     ocr: [
+      ...["address1", "address2", "city", "state", "postalCode", "country"].map(field => ({ surface: "wire/ocr-command-result", path: `request.payload.contactAddress.fields.${field}`, origin: "captured-hr-value" as const })),
       { surface: "wire/ocr-command-result", path: "request.payload.fields.answers[].raw", origin: "captured-hr-value" },
       { surface: "wire/ocr-command-result", path: "request.payload.fields.answers[].reason", origin: "captured-hr-value" },
       { surface: "wire/ocr-command-result", path: "request.payload.fields.answers[].value", origin: "captured-hr-value" },

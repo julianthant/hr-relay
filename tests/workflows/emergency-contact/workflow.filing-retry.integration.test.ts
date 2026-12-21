@@ -21,7 +21,7 @@ const signal = () => new AbortController().signal;
 it("ships the member definition allowed for post-finish filing Retry", () => {
   const { version, contractFingerprint } = emergencyContactMemberModule.descriptor;
   assert.equal(version, 2);
-  assert.equal(contractFingerprint, "451348006a3a4821a4275010e393f04c59b1414f15821430e3cd3ae19004b4e8");
+  assert.equal(contractFingerprint, "fb2b871aa3cfc741977ba5152dd663ebdb4a112521c16288b8744fad99ae6d42");
 });
 
 function people(fixture: Fixture) {
@@ -133,6 +133,9 @@ describe("registered all-settled filing", () => {
     assert.ok(save.disposition === "committed");
     assert.equal(save.proof.contacts.observation, "persisted");
     const input = EmergencyContactMemberInputSchema.parse(member.input.parsed.value);
+    assert.equal(save.proof.emplId, input.record.assertedEid);
+    assert.equal(input.record.contactAddress?.kind, "explicit");
+    assert.deepEqual(save.proof.effect.address, input.record.contactAddress);
     assert.deepEqual(filing.input.parsed.value, { ucpathId: input.record.assertedEid, referenceName: f.facts[0]?.employeeName,
       document: input.document, sourcePage: input.sourcePage });
     assert.equal(assertCites(f, memberResult, "onbase-filing", { run: filing, lifecycle: "failed" }).manifest.join, "all-settled");
@@ -160,6 +163,7 @@ describe("registered all-settled filing", () => {
     assert.equal(f.filing.imports(), 1, "only the other member has filed");
     assert.deepEqual(saves(f), [1, 1]);
     assert.equal(served(f, filing), true);
+    const ucpathOpens = f.sessionOpens("ucpath");
     const command = f.runCommand("retry", f.current(filing.envelope.runId));
     assert.equal(f.canonical.kernel.execute(command).state, "applied");
     assert.equal(f.canonical.kernel.execute(command).state, "already-applied");
@@ -175,6 +179,7 @@ describe("registered all-settled filing", () => {
     assert.deepEqual(intents.flatMap(intent => f.database.authority.writeAttempts.listByIntent(intent.writeIntentId).map(attempt => attempt.outcome.state)), ["committed"]);
     assert.equal(f.filing.failedOpens(), 1);
     assert.equal(f.filing.imports(), 2);
+    assert.equal(f.sessionOpens("ucpath"), ucpathOpens);
     assert.deepEqual(saves(f), [1, 1]);
   });
 

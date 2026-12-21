@@ -15,6 +15,7 @@ export const OcrApprovalReadResultSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unavailable"), code: z.literal("OCR_APPROVAL_UNAVAILABLE") }),
 ]);
 export const record = OcrReviewRecordSchema.parse({ recordId: `${"b".repeat(64)}#emergency-contact#1`, discarded: false, assertedEid: PERSON_LOOKUP_EXAMPLE_EID,
+  contactAddress: { kind: "explicit", fields: { address1: null, address2: "Unit 2", city: null, state: null, postalCode: null, country: "United States" } },
   fields: { answers: [{ state: "read", path: "contact.name", raw: "Example Contact", value: "Example Contact", confidence: 1 }],
     blockingPaths: [], answersFingerprint: "a".repeat(64) } });
 export const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: "00000000-0000-4000-8000-000000000001",

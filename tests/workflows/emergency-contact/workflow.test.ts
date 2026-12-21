@@ -51,6 +51,17 @@ it("refuses conflicting primary effects for one employee at the actual parent me
   assert.throws(() => members.bind(scope(true)), (error: unknown) => error instanceof TaskError && error.code === "CONTACT_APPROVED_PLAN_CONFLICT");
 });
 
+it("refuses identical address values with conflicting approved address choices for one employee", () => {
+  const initial = scope();
+  const address = first.contactAddress;
+  assert.ok(address);
+  const second = { ...first, recordId: recordIds[1], contactAddress: { ...address, kind: "same-as-employee" as const } };
+  const snapshot = OcrApprovedSnapshotSchema.parse({ ...ReadApprovedOcrSnapshot.example.snapshot,
+    records: [first, second], selectedRecordIds: [first.recordId, second.recordId] });
+  assert.throws(() => members.bind({ ...initial, outputs: { ...initial.outputs, "approved-records": { snapshot } } }),
+    (error: unknown) => error instanceof TaskError && error.code === "CONTACT_APPROVED_PLAN_CONFLICT");
+});
+
 it("binds a three-record approved subset in selected order through the registered shared graph", () => {
   const records = [0, 1, 2].map(index => ApprovedOcrRecordInputSchema.shape.record.parse({ ...first,
     recordId: `${"b".repeat(64)}#emergency-contact#${String(index + 1)}`, assertedEid: String(10800000 + index) }));

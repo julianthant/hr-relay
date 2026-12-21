@@ -7,6 +7,7 @@ import { cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
+import type { AdmittedRecord } from "../../../../src/models/ocr/extraction.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { createDeterministicContactPersistence } from "../../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
@@ -73,7 +74,9 @@ type OcrFixture = Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fi
 function approveFixtureRecords(f: OcrFixture, supplyNamesInReview: boolean, pages: typeof facts) {
   for (const [index, fact] of pages.entries()) {
     const command = f.command("correct-ocr-record", index + 1, index);
-    const payload = { ...command.payload, assertedEid: String(10800000 + facts.indexOf(fact)) };
+    const payload: Omit<typeof command.payload, "assertedEid" | "fields"> & { assertedEid: string; fields?: AdmittedRecord } = {
+      ...command.payload, assertedEid: String(10800000 + facts.indexOf(fact)),
+    };
     if (supplyNamesInReview) {
       assert.ok(payload.fields);
       const extraction = { ...f.reading.extraction, record: payload.fields };
@@ -161,7 +164,7 @@ function present({ templates }: RetryWorld, f: OcrFixture, live: ReturnType<type
   const snapshot = async () => {
     const checkpoint = await capture({ ...f, live, mintedIds: mintedIds() }); templates.set(checkpoint.workspace, checkpoint); return checkpoint;
   };
-  return { ...f, snapshot, raw: f.canonical, canonical: { ...f.canonical, step }, facts, persistence: live.persistence, control: live.control, hooks: live.hooks, approvedReader: live.approvedReader, current, runCommand: command, children, filing: live.filing };
+  return { ...f, snapshot, raw: f.canonical, canonical: { ...f.canonical, step }, facts, persistence: live.persistence, control: live.control, hooks: live.hooks, approvedReader: live.approvedReader, current, runCommand: command, children, filing: live.filing, sessionOpens: live.sessions.opens };
 }
 
 async function capture(built: Awaited<ReturnType<typeof build>>): Promise<MemberStageTemplate> {

@@ -1,12 +1,12 @@
 import { UcpathContactRefusedError } from "../../../models/systems/ucpath/emergency-contacts.js";
 import { PlanApprovedEmergencyContact } from "../../../models/workflows/emergency-contact-member/read-contact-plan.js";
-import { contactEffect, contactPlanChanges, defaultEmergencyContactCountry, planEmergencyContact } from "../../../rules/ucpath/emergency-contact.js";
+import { contactEffect, contactPlanChanges, planEmergencyContact } from "../../../rules/ucpath/emergency-contact.js";
 import { defineTask } from "../../../workflow-kit/task.js";
 
 export const planApprovedEmergencyContactTask = defineTask(PlanApprovedEmergencyContact, {
   sessions: [], async run({ input, ctx }) {
     try {
-      const plan = planEmergencyContact(input.contacts, defaultEmergencyContactCountry(contactEffect(input.contact)));
+      const plan = planEmergencyContact(input.contacts, contactEffect(input.contact));
       const changes = contactPlanChanges(plan);
       const output = { target: { ...input.contact, plan }, changes,
         demotionLine: plan.state === "prepare" && plan.demotion !== null ? changes[0] : "No existing primary needs demotion",
