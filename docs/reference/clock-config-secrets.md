@@ -1283,10 +1283,13 @@ The confirmed `POST /api/v1/profile/delete-account` command requires the confirm
 `expectedProfileId` and `expectedEpoch`. The server compares both against the session-authenticated
 selection before acquiring its transition lock, with no intervening await. A mismatch refuses before
 draining work, detaching or erasing data. The command stops work and awaits native settlement.
-The route first closes any open Duo re-enrolment and rechecks the session. A refusal there, such as
-`BROWSER_CLOSURE_UNPROVED`, publishes no intent and leaves the next startup unblocked by erasure.
-Before draining, the route publishes an intent in `account-deletion.json` that binds the
-installation, operation, person and confirmed epoch. Only that live attempt can replace the
+The route checks for retained upgrade archives before closing any open Duo re-enrolment.
+It rechecks the session and drains work. A refusal during these steps, such as
+`BROWSER_CLOSURE_UNPROVED` or `PROFILE_LOGOUT_BLOCKED`, leaves the session epoch unchanged and publishes no erase intent.
+After a successful drain, the route checks the session owner, confirmed epoch, protected registry
+and retained upgrade archives before publishing the intent in `account-deletion.json`. The intent
+binds the installation, operation, person and confirmed epoch. Session revocation follows in the
+same synchronous step. Only that live attempt can replace the
 intent with a full erasure plan after native settlement at the next epoch. The plan captures exact
 file and directory membership, native key metadata and prior and next registry and browser
 documents. Stopped custody and process closure precede erasure.

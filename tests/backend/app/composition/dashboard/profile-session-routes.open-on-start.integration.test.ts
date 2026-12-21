@@ -5,7 +5,7 @@ import { createDashboardClient } from "../../../../../src/dashboard/client/index
 import { seedHistoricalProfile } from "../../../../support/helpers/backend/historical-profile.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeDashboardApplication as composeApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
@@ -15,11 +15,12 @@ import { createProfileRegistry } from "../../../../../src/backend/profiles/regis
 import { NativeBrowserClosureUnprovedError } from "../../../../../src/backend/runtime/browser/native-browser.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import * as settingsMaintenance from "../../../../../src/backend/storage/maintenance/protected-settings-upgrade.js";
+import { StoppedBrowserRootsV1Schema } from "../../../../../src/backend/storage/browser-root-contract.js";
 import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard/bootstrap.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/protected-settings.js";
-import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
+import { DuoReenrolStateSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
@@ -37,7 +38,7 @@ const strangers: HeaderValues[] = [{}, { "x-relay-session": "active.foreign" }];
 const staleSession = { state: "refused", code: "PROFILE_SESSION_STALE" };
 const twoPeople = { state: "refused", code: "PROFILE_MULTIPLE_PEOPLE", message: "2 people are set up in this installation. Relay opens for only one." };
 
-async function installation(sharedMachine = true) {
+async function installation(sharedMachine = true, onboardingDuo?: ReturnType<typeof syntheticOnboardingDuo>) {
   const f = await createBoundProfileFixture(sharedMachine ? { sharedMachine: true } : {});
   const clock = manualClock(new Date(at));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
@@ -55,7 +56,7 @@ async function installation(sharedMachine = true) {
     },
     async start() {
       app = await composeDashboardApplication({ admission: machine, lifetimeLock: f.lifetime, repoRoot: f.workspace, isolation: rebuildRuntimeIsolation,
-        backendPortOverride: port, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners, shutdownBackup: async () => {},
+        backendPortOverride: port, frontendPortOverride: 0, clock, ...(onboardingDuo && { onboardingDuo }), env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners, shutdownBackup: async () => {},
         workerProcess: { spawn() { throw new Error("opening must not spawn a worker"); } } });
       port = app.port;
     },
@@ -427,5 +428,48 @@ it("treats every removed login route as unknown and requires current authority f
     assert.deepEqual([erased.status, await erased.json()], [409, { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" }]);
     assert.equal(world.machine().readProfileRegistry().profiles[0]?.profileId, state.profileId);
     assert.equal(census.mock.calls.length, 0);
+  } finally { await world.close(); }
+});
+
+it("refuses Erase for a shared archive before changing the session or setup", async () => {
+  const world = await installation(false, syntheticOnboardingDuo());
+  try {
+    await world.start();
+    const { state, headers } = await world.read();
+    assert.ok(state.state === "active");
+    const session = headers.get("x-relay-session");
+    assert.ok(session);
+    const current = { "x-relay-session": session };
+    const opened = await world.post("duo/reenrol/begin", {}, current);
+    assert.equal(opened.status, 200);
+    const setup = DuoReenrolStateSchema.parse(await opened.json());
+    const registry = world.machine().readProfileRegistry();
+    const operations = world.machine().machine.readProfileOperations();
+    const control = join(world.f.workspace, ".tracker", "control");
+    const archives = join(control, "browser-root-upgrades");
+    mkdirSync(archives, { mode: 0o700 });
+    const archive = join(archives, `${randomUUID()}.before.json`);
+    const document = StoppedBrowserRootsV1Schema.parse({
+      schemaVersion: 1, installationId: world.f.admission.profileBinding.installationId, revision: 1, nextGeneration: 3,
+      roots: [state.profileId, randomUUID()].map((profileId, index) => {
+        const profileRoot = `profiles/${profileId}/browsers`;
+        return { profileId, profileRoot, directory: `${profileRoot}/commands/sharepoint`, sessionGeneration: state.epoch,
+          owner: { kind: "command", commandId: randomUUID(), requestDigest: "a".repeat(64), system: "sharepoint" },
+          credentialFingerprint: null, launch: { launchId: randomUUID(), generation: index + 1, state: "closed" } };
+      }),
+    });
+    const bytes = JSON.stringify(document);
+    writeFileSync(archive, bytes, { mode: 0o600 });
+    const confirmation = { confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch };
+    const erased = await world.post("delete-account", confirmation, current);
+    const result: unknown = await erased.json();
+    assert.deepEqual(readdirSync(control).filter(name => name.startsWith("account-deletion")), [], JSON.stringify(result));
+    assert.deepEqual([erased.status, result], [409, { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" }]);
+    assert.deepEqual(world.machine().readProfileRegistry(), registry);
+    assert.deepEqual(world.machine().machine.readProfileOperations(), operations);
+    assert.equal(readFileSync(archive, "utf8"), bytes);
+    assert.deepEqual((await world.read(current)).state, state);
+    const retained = await world.post("duo/reenrol/read", { operationId: setup.operationId }, current);
+    assert.deepEqual([retained.status, await retained.json()], [200, setup]);
   } finally { await world.close(); }
 });

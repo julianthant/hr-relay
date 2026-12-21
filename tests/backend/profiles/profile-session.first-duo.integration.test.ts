@@ -55,6 +55,9 @@ it.each([undefined, "different-user", "fixture@example.com"])("refuses unproved 
 it.each([{ set: "changed-password" }, { clear: true }] as const)("rediscovers only cancellation in the mounted epoch after a credential edit %j", async edit => {
   const { world, session, token, operationId, profileId } = await setup();
   const { sessionGeneration: epoch } = world.machine.readProfileRegistry();
+  const mounted = session.readDuoReenrol(token, operationId);
+  assert.equal(mounted.step, "ready");
+  assert.equal(mounted.cancelOnly, undefined);
   world.saveInSettings(profileId, { ucpathPassword: edit });
   const before = world.machine.machine.readProfileOperations();
   const recovered = session.beginDuoReenrol(token);
@@ -63,6 +66,7 @@ it.each([{ set: "changed-password" }, { clear: true }] as const)("rediscovers on
   assert.equal(recovered.step, "duo");
   assert.equal(recovered.methods.key.state, "unavailable");
   assert.equal(recovered.methods.key.attemptId, undefined);
+  assert.deepEqual(session.readDuoReenrol(token, operationId), recovered);
   assert.deepEqual(session.beginDuoReenrol(token), recovered);
   assert.deepEqual(world.machine.machine.readProfileOperations(), before);
   assert.equal(world.machine.readProfileRegistry().sessionGeneration, epoch);
@@ -110,6 +114,7 @@ it.each([false, true])("permits only cancellation after workspace resume with in
   assert.ok(active.state === "active" && active.profileId === profileId && active.epoch > epoch);
   const stale = { code: "PROFILE_SESSION_STALE" };
   await assert.rejects(session.cancelDuoReenrol(token, operationId), stale);
+  assert.throws(() => session.readDuoReenrol(token, operationId), stale);
   assert.throws(() => session.readDuoReenrol(active.token, operationId), stale);
   await assert.rejects(session.commitDuoReenrol(active.token, operationId), stale);
   if (interrupted) await assert.rejects(session.cancelDuoReenrol(active.token, operationId), stale);

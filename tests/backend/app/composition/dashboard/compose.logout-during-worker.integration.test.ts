@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import * as profiles from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
+import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import * as closure from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { activeLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
@@ -29,11 +30,16 @@ it("drains an owned claimed worker under its admitted epoch before confirmed era
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), spawned = Promise.withResolvers<void>();
   const actual = (await vi.importActual<typeof profiles>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
   let context: ReturnType<ReturnType<typeof actual>["storage"]["selectedContext"]> | undefined;
+  let revokedEpoch: number | undefined;
   const factory = vi.spyOn(profiles, "composeProfileRuntime").mockImplementation(input => {
     const runtime = actual(input);
     return { ...runtime,
       storage: { ...runtime.storage, selectedContext(token) { context = runtime.storage.selectedContext(token); return context; },
-        async prepareSelectedContext(token) { context = await runtime.storage.prepareSelectedContext(token); return context; } },
+        async prepareSelectedContext(token) { context = await runtime.storage.prepareSelectedContext(token); return context; },
+        settlement: { ...runtime.storage.settlement, deleteLoggedOutAccount(operationId, attempt) {
+          revokedEpoch = f.machine.readProfileRegistry().sessionGeneration;
+          runtime.storage.settlement.deleteLoggedOutAccount(operationId, attempt);
+        } } },
       activity: { ...runtime.activity, bindSupervisor(token, supervisor) { runtime.activity.bindSupervisor(token, { snapshot: () => supervisor.snapshot(),
         async stopAll(reason) { entered.resolve(); await release.promise; return supervisor.stopAll(reason); } }); } } };
   });
@@ -89,7 +95,8 @@ it("drains an owned claimed worker under its admitted epoch before confirmed era
     const response = await logout;
     assert.ok(census.mock.calls.length > 0);
     assert.equal(response.status, 200); assert.equal(PublicProfileStateSchema.parse(await response.json()).state, "signed-out");
-    assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch + 1);
+    assert.equal(revokedEpoch, epoch + 1);
+    assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch + 2);
     assert.throws(() => context?.admission.assertProfileRuntime());
     const next = await fetch(origin + "/api/v1/profile/state");
     assert.equal(next.status, 200); assert.equal(PublicProfileStateSchema.parse(await next.json()).state, "active");
@@ -108,4 +115,55 @@ it("drains an owned claimed worker under its admitted epoch before confirmed era
   };
   await closeOwnedResources();
   if (failures.length > 0) throw new AggregateError(failures, "logout worker proof or owned fixture closure failed");
+});
+
+it("refuses erasure with unresolved work before recording intent and safely reopens the same workspace", async () => {
+  const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-04T12:00:00.000Z"));
+  const actual = (await vi.importActual<typeof profiles>("../../../../../src/backend/app/composition/profile-runtime.js")).composeProfileRuntime;
+  let busy = true;
+  using _factory = vi.spyOn(profiles, "composeProfileRuntime").mockImplementation(input => {
+    const runtime = actual(input);
+    return { ...runtime, storage: { ...runtime.storage,
+      async prepareSelectedContext(token) {
+        const context = await runtime.storage.prepareSelectedContext(token);
+        runtime.activity.registerCommandActivity(token, {
+          hasUnquiescedWork: () => busy,
+          requestCancellation() {},
+          async awaitCancellation() {},
+        });
+        return context;
+      } } };
+  });
+  const start = (admission: typeof f.machine) => composeDashboardApplication({ lifetimeLock: f.lifetime, admission, repoRoot: f.workspace,
+    isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  let app: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
+    app = await start(f.machine);
+    const origin = `http://127.0.0.1:${app.port}`;
+    const login = await fetch(origin + "/api/v1/profile/state");
+    const active = PublicProfileStateSchema.parse(await login.json());
+    assert.equal(login.status, 200); assert.equal(active.state, "active");
+    const credential = login.headers.get("x-relay-session"); assert.ok(credential);
+    const registry = f.machine.readProfileRegistry();
+    assert.equal(registry.activeProfileId, active.profileId);
+    const response = await fetch(origin + "/api/v1/profile/delete-account", { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": credential },
+      body: JSON.stringify({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: registry.sessionGeneration }) });
+    const denial = PublicProfileStateSchema.parse(await response.json());
+    assert.equal(response.status, 409); assert.equal(denial.state, "refused"); assert.equal(denial.code, "PROFILE_LOGOUT_BLOCKED");
+    assert.equal(denial.busyCounts?.commands, 1);
+    assert.deepEqual(f.machine.readProfileRegistry(), registry);
+    assert.equal(existsSync(join(f.workspace, ".tracker", "control", "account-deletion.json")), false, "busy erasure must leave no durable request");
+
+    busy = false;
+    await app.stop(); app = undefined;
+    app = await start(acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime));
+    const reopened = await fetch(`http://127.0.0.1:${app.port}/api/v1/profile/state`);
+    const state = PublicProfileStateSchema.parse(await reopened.json());
+    assert.equal(reopened.status, 200); assert.equal(state.state, "active"); assert.equal(state.profileId, active.profileId);
+  } finally {
+    busy = false;
+    try { await app?.stop(); } finally { await f.close(); }
+  }
 });

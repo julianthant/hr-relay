@@ -80,7 +80,13 @@ export function beginDuoReenrol(ctx: SessionContext, token: string): DuoReenrolS
 }
 
 export function readDuoReenrol(ctx: SessionContext, token: string, operationId: string): DuoReenrolState {
-  return withProfileLock(ctx.machineRoot, () => reenrolState(ctx, requireReenrol(ctx, token, operationId, "inspect").operation));
+  return withProfileLock(ctx.machineRoot, () => {
+    const { operation } = requireReenrol(ctx, token, operationId, "inspect");
+    if (operation.first && operation.first.protectedRevision !== storeFor(ctx, operation.profileId).read().revision) {
+      return cancellationState(ctx, operation);
+    }
+    return reenrolState(ctx, operation);
+  });
 }
 
 export async function showDuoReenrolBrowser(ctx: SessionContext, token: string, operationId: string): Promise<DuoReenrolState> {

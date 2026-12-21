@@ -47,6 +47,7 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   readFlatStartCleanIntent(): FlatStartCleanIntent | undefined;
   prepareFlatStartClean(restore: OfflineMaintenanceOperation, timing: FlatStartCleanIntent["timing"]): void;
   startCleanFlatStore(restore: OfflineMaintenanceOperation, backup: RuntimeAdmission, closure: StoppedBackupClosure): Promise<void>;
+  assertProfileAccountDeletionArchiveClear(profileId: string, confirmedEpoch: number): void;
   prepareProfileAccountDeletion(profileId: string, confirmedEpoch: number): AccountDeletionAttempt;
   deleteProfileAccount(profileId: string, epoch: number, attempt?: AccountDeletionAttempt): void;
   abortUnpublishedProfile(operation: z.infer<typeof SignUpOperationSchema>, head?: z.infer<typeof CanonicalCredentialPublicationSourceSchema.shape.head>): boolean;
