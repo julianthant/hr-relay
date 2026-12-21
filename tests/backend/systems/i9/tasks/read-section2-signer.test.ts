@@ -93,7 +93,10 @@ describe("I-9 signer task", () => {
     const stop = new Error(reason);
     const abort = new AbortController();
     let active = true;
-    const { page, actions } = fakeI9Page({ onAuditWait: () => { waiting.resolve(); return late.promise; } });
+    const { page, actions } = fakeI9Page({ onAuditWait: () => {
+      waiting.resolve();
+      return late.promise;
+    } });
     const driver = createI9Driver(() => { if (!active) throw stop; }, page);
     const effects: string[] = [];
     const read = readSection2SignerTask.impl.run({ input, ctx: { driver, signal: abort.signal, log,

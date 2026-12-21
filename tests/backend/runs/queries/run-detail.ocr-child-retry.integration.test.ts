@@ -112,7 +112,8 @@ it("serves an inconclusive signer lookup as failed and offers Retry only on its 
     signerLookup: { firstNames: ["Avery"], failOnce: "Avery", failureCode: "I9_AUDIT_INCONCLUSIVE" } });
   const { deps, projection } = detailPorts(f);
   const authority = f.database.authority, parentId = f.run.envelope.runId;
-  const child = authority.runs.listChildren(parentId).find(run => run.envelope.workflow === "i9-lookup"); assert.ok(child);
+  const child = authority.runs.listChildren(parentId).find(run => run.envelope.workflow === "i9-lookup");
+  assert.ok(child);
   const childId = child.envelope.runId;
   const row = () => f.database.withAuthorityReadSnapshot(() =>
     readOcrQueueMembers(authority, f.canonical.lifecycle, parentId, f.resolve)?.members.find(member => member.kind === "record"));
