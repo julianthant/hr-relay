@@ -101,6 +101,22 @@ it("carries the run's OnBase pick to every member and keeps it out of the OCR ch
   }
 });
 
+it("binds the run's PDF, first source page and file pick, nulls a later equal contact's duplicate first page, keeps a genuinely different page, and files after Save", () => {
+  const contacts = recordIds.map(recordId => ({ ...first, recordId }));
+  const initial = scope(false, index => index === 2 ? 7 : 4, "file");
+  const snapshot = OcrApprovedSnapshotSchema.parse({ ...ReadApprovedOcrSnapshot.example.snapshot,
+    records: contacts, selectedRecordIds: contacts.map(record => record.recordId) });
+  const bound = z.array(EmergencyContactMemberInputSchema).parse(members.bind({ ...initial, outputs: { ...initial.outputs,
+    "approved-records": ReadApprovedOcrSnapshot.output.parse({ snapshot }) } }));
+  const document = EmergencyContactInputSchema.parse(initial.input).document;
+  assert.deepEqual(bound.map(member => member.document), [document, document, document]);
+  assert.deepEqual(bound.map(member => member.sourcePage), [4, null, 7]);
+  assert.deepEqual(bound.map(member => member.onbaseFiling), ["file", "file", "file"]);
+  const keys = descriptor.startRows.map(row => row.key);
+  const save = keys.indexOf("fill-emergency-contact"), filing = keys.indexOf("file-to-onbase");
+  assert.ok(save >= 0 && filing > save);
+});
+
 it("refuses a run input without an OnBase pick: the pick has no default", () => {
   const { sourceRunId: _sourceRunId, formType: _formType, approval: _approval, ...input } = OCR_INPUT_EXAMPLE;
   assert.equal(EmergencyContactInputSchema.safeParse(input).success, false);

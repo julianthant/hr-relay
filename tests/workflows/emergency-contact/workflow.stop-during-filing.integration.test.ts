@@ -65,6 +65,38 @@ function settle(fixture: Fixture, { claim: { workerId } }: Awaited<ReturnType<Fi
   }
 }
 
+it("an unavailable OnBase open fails before any page exists, then onOpen runs inside the running filing before any page action", async () => {
+  assert.equal(f.filing.failedOpens(), 0);
+  assert.equal(f.filing.pages.length, 0);
+  let opened = false, shaped = 0;
+  f.filing.next.page = { get queue() { shaped += 1; return 0; } };
+  f.filing.next.onOpen = () => {
+    opened = true;
+    assert.equal(people(f).filing.lifecycle.state, "running");
+    assert.equal(f.filing.pages.length, 0);
+    assert.equal(shaped, 0);
+    assert.equal(f.filing.imports(), 0);
+    assert.equal(stop(f).state, "applied");
+  };
+  f.filing.next.unavailable = 1;
+  const failed = await f.raw.step(f.parentRun, signal());
+  assert.equal(failed.run.envelope.workflow, "onbase");
+  assert.equal(failed.outcome.state, "failed");
+  assert.equal(opened, false);
+  assert.equal(shaped, 0);
+  assert.equal(f.filing.failedOpens(), 1);
+  assert.equal(f.filing.pages.length, 0);
+  assert.equal(f.filing.imports(), 0);
+  assert.match(f.database.authority.failures.listByRun(failed.run.envelope.runId)[0]?.summary ?? "", /fixture-onbase-unavailable/u);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(people(f).filing.envelope.runId))).state, "applied");
+  const stepped = await f.raw.step(f.parentRun, signal());
+  assert.equal(opened, true);
+  assert.ok(shaped > 0);
+  assert.equal(f.filing.pages.length, 1);
+  assert.equal(f.filing.imports(), 0);
+  assert.deepEqual(stepped.outcome, { state: "abandoned", runId: people(f).filing.envelope.runId, reason: "cancelled" });
+});
+
 it("one Stop while the filing has not reached its Import cancels it, then the person and the run settle cancelled with nothing queued", async () => {
   const contact = confirmedContact(f);
   assert.deepEqual(saves(f), [1, 1]);
