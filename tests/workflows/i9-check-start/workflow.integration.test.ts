@@ -396,13 +396,16 @@ describe("a partial I-9 batch", () => {
   afterAll(world.cleanup);
 
   it.each([
-    { state: "unresolved-identity", missingRosterRow: true, section2Only: false, verifiedCount: 1 },
+    { state: "unresolved-identity", missingRosterRow: true, section2Only: false, verifiedCount: 2 },
     { state: "incomplete-section", missingRosterRow: false, section2Only: true, verifiedCount: 0 },
   ])("retains $state pages on the failed run without publishing", async ({ state, missingRosterRow, section2Only, verifiedCount }) => {
-    const f = await world.fixture({ singlePdf: true, missingRosterRow, section2Only });
+    const extraKinds = ["blank", "unrelated", "oath"] as const;
+    const f = await world.fixture({ singlePdf: true, missingRosterRow, section2Only,
+      extraPages: missingRosterRow ? [...extraKinds.map(kind => ({ kind, eid: "10000001" })),
+        { kind: "i9-section1", eid: "10000001", unnamed: true }] : [] });
     const { authority } = f.database, runId = f.run.envelope.runId, signal = new AbortController().signal;
     await f.canonical.execute(f.run, signal);
-    f.approveNext();
+    const documentRunId = f.approveNext();
     const { run, outcomes } = await f.canonical.execute(f.run, signal);
     expect(run?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
     const failures = outcomes.flatMap(outcome => {
@@ -416,15 +419,38 @@ describe("a partial I-9 batch", () => {
     assert.ok(checkpoint && checkpoint.assertion === undefined && checkpoint.contractFingerprint === f.root.descriptor.contractFingerprint,
       "Expected the parent accounting task checkpoint for the registered workflow graph");
     const accounting = I9CheckAccountingSchema.parse(checkpoint.output.value);
-    expect(accounting).toMatchObject({ state: "partial", verifiedCount, refusedCount: 0 });
-    expect(accounting.heldPages).toHaveLength(2);
-    expect(accounting.heldPages.map(page => page.state)).toEqual([state, state]);
+    expect(accounting).toMatchObject({ state: "partial", personCount: verifiedCount, verifiedCount, refusedCount: 0 });
+    const unresolved = accounting.heldPages.filter(page => page.state !== "ignored" && page.source.sourcePage !== 8);
+    expect(unresolved).toHaveLength(2);
+    expect(unresolved.map(page => page.state)).toEqual([state, state]);
+    const ignored = accounting.heldPages.filter(page => page.state === "ignored");
+    expect(ignored.map(({ source }) => [source.sourcePage, source.pageKind, source.disposition, source.section, source.recordId])).toEqual(
+      missingRosterRow ? [[5, "blank", "blank", null, null], [6, "unrelated", "unrelated", null, null], [7, "oath", "wrong-form", null, null]] : []);
+    const unnamed = accounting.heldPages.find(({ source }) => source.sourcePage === 8);
+    if (missingRosterRow) {
+      const extractionId: unknown = expect.any(String);
+      expect(unnamed).toMatchObject({ state: "unresolved-identity", source: {
+        pageKind: null, section: null, disposition: "record", child: { state: "done", extractionId },
+      } });
+    }
+    const sources = [...accounting.people.filter(person => !missingRosterRow || person.eid !== "10000002")
+      .flatMap(person => person.sources), ...accounting.heldPages.map(page => page.source)]
+      .toSorted((a, b) => a.sourcePage - b.sourcePage);
+    const pageRuns = authority.runs.listChildren(documentRunId).filter(child => child.envelope.workflow === "ocr-page");
+    expect(sources.map(source => source.sourcePage)).toEqual(f.input.documents[0].reading.kind === "manual"
+      ? f.input.documents[0].reading.assertions.map(assertion => assertion.sourcePage) : []);
+    expect(sources.map(source => source.child?.runId).toSorted()).toEqual(pageRuns.map(child => child.envelope.runId).toSorted());
+    for (const source of sources) expect(source).toMatchObject({
+      ocrRunId: documentRunId, documentId: f.input.documents[0].document.id, documentSha256: f.input.documents[0].document.sha256,
+      readingId: f.input.documents[0].readingId, child: { state: "done" },
+    });
     if (section2Only) expect(accounting.heldPages.map(({ source }) => [source.sourcePage, source.section]))
       .toEqual([[1, "i9-section2"], [2, "i9-section2"]]);
     expect(accounting.rosterVersions).toEqual(section2Only ? [] : [{ libraryId: f.referenceId, sheetId: "history", version: f.referenceVersion }]);
     const people = authority.runs.listChildren(runId).filter(child => child.envelope.workflow === "i9-check");
     expect(people).toHaveLength(verifiedCount);
     expect(people.every(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "done")).toBe(true);
+    if (missingRosterRow) assertMissingRosterLookups(f, accounting);
     expect(f.publishCalls).toEqual([]);
     expect(f.projections).toEqual([]);
     expect(authority.writeIntents.listByRun(runId)).toEqual([]);
@@ -433,3 +459,24 @@ describe("a partial I-9 batch", () => {
     expect(terminalEvidenceResult(evidence)).toMatchObject({ kind: "failed-evidence" });
   });
 });
+
+function assertMissingRosterLookups(f: Awaited<ReturnType<ReturnType<typeof createI9CheckStartWorld>["fixture"]>>,
+  accounting: ReturnType<typeof I9CheckAccountingSchema.parse>) {
+  const { authority } = f.database;
+  const people = authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "i9-check");
+  const unresolved = accounting.heldPages.filter(page => page.state !== "ignored" && page.source.sourcePage !== 8);
+  const [sibling, missing] = accounting.people;
+  assert.ok(sibling?.state === "verified" && missing?.state === "verified");
+  expect([sibling.eid, missing.eid]).toEqual(["10000001", "10000002"]);
+  expect(sibling.sources.map(source => [source.sourcePage, source.section])).toEqual([[1, "i9-section1"], [2, "i9-section2"]]);
+  expect(missing.sources.map(source => [source.sourcePage, source.section])).toEqual([[3, "i9-section1"], [4, "i9-section2"]]);
+  expect(unresolved).toEqual(missing.sources.map(source => ({ state: "unresolved-identity", reason: "missing-roster-row", source })));
+  expect(missing.result.row).toMatchObject({ action: "", notes: "No roster separation date; review manually." });
+  expect(people.map(child => I9CheckCanonicalInput.parse(child.input.parsed.value).roster.rows.map(row => row.eid))).toEqual([["10000001"], []]);
+  for (const [index, child] of people.entries()) {
+    const person = accounting.people[index];
+    assert.ok(person?.state === "verified");
+    expect(person.result).toMatchObject({ identity: { status: "found", eid: person.eid }, row: { ucpathEmplId: person.eid, foundInUcpath: "Yes" } });
+    expect(authority.runResults.get(child.envelope.runId)?.result.value).toEqual(person.result);
+  }
+}

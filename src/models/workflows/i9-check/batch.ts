@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { ArtifactIdSchema, CommandIdSchema, EidSchema, FingerprintSchema, RunIdSchema, StableRecordIdSchema } from "../../../rules/identity/ids.js";
+import { ArtifactIdSchema, CommandIdSchema, EidSchema, FingerprintSchema, ItemIdSchema, RunIdSchema, StableRecordIdSchema } from "../../../rules/identity/ids.js";
+import { OcrPageKindSchema } from "../../ocr/form-registry.js";
+import { OcrPageDispositionSchema } from "../ocr/review-records.js";
+import { OcrReviewCheckpointSchema } from "../ocr/review-seed.js";
 import { WorkbookReferenceReadSchema } from "../../processing/workbooks/read-reference.js";
 import { WorkflowWorkbookResultSchema } from "../../processing/workbooks/read-result.js";
 import { I9CheckRowsSchema } from "./check.js";
@@ -10,20 +13,40 @@ import { CANONICAL_FIELDS } from "../../fields/registry.js";
 import { WorkbookIdSchema, WorkbookRevisionSchema } from "../../dashboard/workbooks.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 
+const section = OcrPageKindSchema.extract(["i9-section1", "i9-section2"]);
+const pageDisposition = z.enum([...OcrPageDispositionSchema.shape.disposition.options, "missing"]);
+const pageChild = OcrReviewCheckpointSchema.shape.accounting.options[0].shape.outcomes.element;
+const ignoredDispositions = new Set(["blank", "boilerplate", "unrelated", "wrong-form"]);
 export const I9CheckSourceSchema = z.strictObject({
   documentId: ArtifactIdSchema, documentSha256: FingerprintSchema, ocrRunId: RunIdSchema,
-  snapshotId: CommandIdSchema, recordId: StableRecordIdSchema.nullable(), sourcePage: z.number().int().positive(),
-  section: z.enum(["i9-section1", "i9-section2"]).nullable(),
-});
+  readingId: ItemIdSchema, snapshotId: CommandIdSchema, revision: z.number().int().positive(), reviewDigest: FingerprintSchema,
+  recordId: StableRecordIdSchema.nullable(), originalRecordId: StableRecordIdSchema.optional(), sourcePage: z.number().int().positive(),
+  section: section.nullable(), pageKind: OcrPageKindSchema.nullable(), disposition: pageDisposition,
+  child: pageChild.nullable(), approvedSection: section.optional(),
+}).refine(source => source.section === (section.safeParse(source.pageKind).data ?? null),
+  "The source section must match the observed OCR page kind");
 export const I9CheckPersonSeedSchema = z.strictObject({
   eid: EidSchema, ocrRunId: RunIdSchema, recordId: z.string().min(1),
   person: I9CheckPersonSchema, sources: z.array(I9CheckSourceSchema).min(1),
 });
 const heldPage = z.strictObject({
-  state: z.enum(["unresolved-identity", "incomplete-section"]), source: I9CheckSourceSchema,
-});
+  state: z.enum(["unresolved-identity", "incomplete-section", "failed", "cancelled", "blocked", "missing", "ignored"]),
+  source: I9CheckSourceSchema, reason: z.literal("missing-roster-row").optional(),
+}).refine(page => page.state !== "ignored" || ignoredDispositions.has(page.source.disposition),
+  "Only pages outside the I-9 check may be ignored");
+export const hasUnresolvedI9Pages = (pages: z.output<typeof heldPage>[]) => pages.some(page => page.state !== "ignored");
 const uniqueSources = (sources: z.output<typeof I9CheckSourceSchema>[]) =>
-  new Set(sources.map(source => JSON.stringify([source.documentSha256, source.documentId, source.sourcePage, source.section]))).size === sources.length;
+  new Set(sources.map(source => JSON.stringify([source.documentId, source.sourcePage]))).size === sources.length;
+const uniqueAccountedSources = (
+  people: readonly { sources: z.output<typeof I9CheckSourceSchema>[] }[],
+  pages: readonly z.output<typeof heldPage>[],
+) => {
+  const personSources = people.flatMap(person => person.sources);
+  const keys = new Set(personSources.map(source => JSON.stringify([source.documentId, source.sourcePage])));
+  return uniqueSources(personSources) && uniqueSources(pages.map(page => page.source))
+    && pages.every(page => (page.state === "unresolved-identity" && page.reason === "missing-roster-row")
+      || !keys.has(JSON.stringify([page.source.documentId, page.source.sourcePage])));
+};
 export const I9CheckPeopleSchema = z.strictObject({
   hasPeople: z.boolean(), people: z.array(I9CheckPersonSeedSchema), heldPages: z.array(heldPage),
 }).refine(value => value.hasPeople === (value.people.length > 0)
@@ -37,7 +60,11 @@ export const I9_CHECK_PERSON_EXAMPLE = I9CheckPersonSeedSchema.parse({
   sources: [{ documentId: I9_CHECK_START_EXAMPLE.documents[0].document.id,
     documentSha256: I9_CHECK_START_EXAMPLE.documents[0].document.sha256,
     ocrRunId: "00000000-0000-4000-8000-000000000001", snapshotId: "00000000-0000-4000-8000-000000000002",
-    recordId: `${I9_CHECK_START_EXAMPLE.documents[0].document.sha256}#i9#1`, sourcePage: 1, section: "i9-section1" }],
+    readingId: I9_CHECK_START_EXAMPLE.documents[0].readingId, revision: 1, reviewDigest: "a".repeat(64),
+    recordId: `${I9_CHECK_START_EXAMPLE.documents[0].document.sha256}#i9#1`, sourcePage: 1,
+    section: "i9-section1", pageKind: "i9-section1", disposition: "record", child: {
+      state: "done", runId: "00000000-0000-4000-8000-000000000003", itemId: "00000000-0000-4000-8000-000000000004", extractionId: "b".repeat(64),
+    } }],
 });
 export const I9_CHECK_REFERENCE_EXAMPLE = WorkbookReferenceReadSchema.shape.reference.parse({
   request: { typeId: "action-history", libraryId: "reference-library", sheetId: "history", expectedVersion: 1, keys: [I9_CHECK_PERSON_EXAMPLE.eid], fields: [...I9_CHECK_REFERENCE.fields] },
@@ -74,7 +101,7 @@ export const I9CheckStartResultSchema = I9CheckBatchRowsSchema.safeExtend({ work
 const accountedPerson = { eid: EidSchema, sources: z.array(I9CheckSourceSchema).min(1) };
 const I9CheckPersonAccountSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("verified"), ...accountedPerson, result: ReadRetentionRow.output }),
-  z.strictObject({ state: z.literal("refused"), ...accountedPerson, outcome: z.enum(["failed", "cancelled", "blocked", "ambiguous"]), runId: RunIdSchema }),
+  z.strictObject({ state: z.literal("refused"), ...accountedPerson, outcome: z.enum(["failed", "cancelled", "blocked", "ambiguous", "not-found"]), runId: RunIdSchema }),
 ]);
 export const I9CheckAccountingSchema = z.strictObject({
   batchKey: FingerprintSchema, state: z.enum(["complete", "partial"]), personCount: z.number().int().nonnegative(),
@@ -85,9 +112,9 @@ export const I9CheckAccountingSchema = z.strictObject({
   && new Set(value.people.map(person => person.eid)).size === value.personCount
   && value.verifiedCount === value.people.filter(person => person.state === "verified").length
   && value.refusedCount === value.personCount - value.verifiedCount
-  && uniqueSources([...value.people.flatMap(person => person.sources), ...value.heldPages.map(page => page.source)])
+  && uniqueAccountedSources(value.people, value.heldPages)
   && (value.personCount === 0 || value.rosterVersions.length > 0)
-  && value.state === (value.personCount > 0 && value.refusedCount === 0 && value.heldPages.length === 0 ? "complete" : "partial"),
+  && value.state === (value.personCount > 0 && value.refusedCount === 0 && !hasUnresolvedI9Pages(value.heldPages) ? "complete" : "partial"),
 "Every approved person is accounted for once as verified or refused");
 export const I9_CHECK_ACCOUNTING_EXAMPLE = I9CheckAccountingSchema.parse({ batchKey: "a".repeat(64), state: "complete",
   personCount: 1, verifiedCount: 1, refusedCount: 0, heldPages: [],

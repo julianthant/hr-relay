@@ -1,5 +1,7 @@
+import assert from "node:assert/strict";
 import { expect, it } from "vitest";
-import { i9CheckApprovedPeople, i9CheckPersonRequests, i9CheckBatchRows, i9CheckPersonAccounting } from "../../../src/rules/i9-check/batch.js";
+import { i9CheckApprovedPeople } from "../../../src/rules/i9-check/pages.js";
+import { i9CheckPersonRequests, i9CheckBatchRows, i9CheckPersonAccounting } from "../../../src/rules/i9-check/batch.js";
 import { I9CheckAccountingSchema } from "../../../src/models/workflows/i9-check/batch.js";
 import { I9CheckStartInput, i9CheckStartMatchKey, I9_CHECK_REFERENCE } from "../../../src/models/workflows/i9-check/start.js";
 import { ReadI9CheckRows } from "../../../src/models/workflows/i9-check-start/read-rows.js";
@@ -51,6 +53,8 @@ it("retains both approved section coordinates for one operator-added I-9 person 
   expect(people.people).toHaveLength(1);
   expect(people.people[0].person).toMatchObject({ dob: "2000-01-15", hireDate: "2020-06-01", sourcePages: [1, 2] });
   expect(people.people[0].sources.map(source => [source.recordId, source.sourcePage])).toEqual([[manual.recordId, 1], [manual.recordId, 2]]);
+  expect(people.people[0].sources.map(source => [source.originalRecordId, source.approvedSection]))
+    .toEqual([[first.recordId, "i9-section1"], [second.recordId, "i9-section2"]]);
   expect(() => i9CheckApprovedPeople({ request, selection: { state: "ready", sources: [{ ...f.source,
     snapshot: { ...snapshot, records: [{ ...manual, provenance: undefined }] } }] } })).toThrow("ocr-review-record-source-missing");
 });
@@ -76,8 +80,9 @@ it("groups sections from multiple PDFs into one person each while retaining sour
     { eid: "10000001", ppsEid: "000012345", separationDate: "2024-01-01", action: "TER" },
     { eid: "10000002", ppsEid: "000012345", separationDate: "2024-01-01", action: "TER" },
   ]);
-  expect(prepared.reference?.snapshot).toMatchObject({ version: 8 });
-  expect(prepared.reference?.snapshot.rows[0].matches[0]).toMatchObject({ sheetId: "history", rowId: "history-10000001" });
+  assert.ok(prepared.reference);
+  expect(prepared.reference.snapshot).toMatchObject({ version: 8 });
+  expect(prepared.reference.snapshot.rows[0].matches[0]).toMatchObject({ sheetId: "history", rowId: "history-10000001" });
 });
 it("merges matching approved sections across PDFs and refuses contradictory person facts or source membership", () => {
   const f = fixture(), first = f.selection.sources[0];
@@ -106,7 +111,7 @@ it("retains unapproved and incomplete pages individually without using names as 
   const people = i9CheckApprovedPeople({ request, selection: { state: "ready", sources: [...f.selection.sources, { ...extra.source, snapshot }] } });
   expect(people.people.map(person => person.eid)).toEqual(["10000001", "10000002"]);
   expect(people.heldPages.map(({ state, source }) => [state, source.sourcePage, source.section])).toEqual([
-    ["unresolved-identity", 2, "i9-section1"], ["incomplete-section", 3, null], ["incomplete-section", 1, "i9-section2"],
+    ["unresolved-identity", 2, "i9-section1"], ["failed", 3, null], ["incomplete-section", 1, "i9-section2"],
   ]);
   for (const { source } of people.heldPages) expect(source).toMatchObject({
     documentId: extra.requestDocument.document.id, documentSha256: extra.requestDocument.document.sha256, snapshotId: snapshot.snapshotId,
@@ -131,14 +136,83 @@ it("retains a batch with only held pages without a roster read or person outcome
   expect(() => i9CheckBatchRows(input)).toThrow("i9-check-person-checks-incomplete");
 });
 
-it("withholds an approved identity missing from the captured roster and retains both source sections", () => {
+it("retains distinct OCR dispositions and child references for every original page", () => {
+  const f = i9ApprovedSource(6, [
+    { eid: "10000001", kind: "i9-section1", dob: "01/15/2000" },
+    { eid: "10000001", kind: "i9-section2", hireDate: "06/01/2020" },
+    { eid: "10000001", kind: "i9-section1", unnamed: true },
+    { eid: "10000001", kind: "blank" },
+    { eid: "10000001", kind: "unrelated" },
+    { eid: "10000001", kind: "oath" },
+    { eid: "10000001", kind: "boilerplate" },
+    { eid: "10000001", kind: "i9-section1", failed: true },
+    { eid: "10000001", kind: "i9-section2", unread: "blocked" },
+    { eid: "10000001", kind: "i9-section2", unread: "cancelled" },
+    { eid: "10000001", kind: "i9-section2", unnamed: true },
+    { eid: "10000001", kind: "blank" },
+  ]);
+  const request = I9CheckStartInput.parse({ documents: [f.requestDocument], asOf: "2026-11-01", reviewerName: "Example Reviewer" });
+  const { review } = f.source, outcomes = review.accounting.outcomes.slice(0, -1);
+  const selection = { state: "ready" as const, sources: [
+    { ...f.source, review: { ...review, accounting: { ...review.accounting, formType: "i9" as const, outcomes } } },
+  ] };
+  const people = i9CheckApprovedPeople({ request, selection });
+  expect(people.people.map(person => person.eid)).toEqual(["10000001"]);
+  expect(review.grouping.unidentified).toEqual([3, 11]);
+  expect(people.heldPages.map(({ state, source }) => [source.sourcePage, state, source.disposition, source.pageKind])).toEqual([
+    [3, "unresolved-identity", "record", null],
+    [4, "ignored", "blank", "blank"],
+    [5, "ignored", "unrelated", "unrelated"],
+    [6, "ignored", "wrong-form", "oath"],
+    [7, "ignored", "boilerplate", "boilerplate"],
+    [8, "failed", "failed", null],
+    [9, "blocked", "blocked", null],
+    [10, "cancelled", "cancelled", null],
+    [11, "unresolved-identity", "record", null],
+    [12, "missing", "missing", null],
+  ]);
+  const sources = [...people.people[0].sources, ...people.heldPages.map(page => page.source)];
+  expect(sources.map(source => source.sourcePage)).toEqual(review.accounting.manifest.pages.map(page => page.sourcePage));
+  expect(sources.map(source => source.child)).toEqual([...outcomes, null]);
+  expect(sources[2].recordId).toBe(review.records[2].recordId);
+  expect(sources[10].recordId).toBe(review.records[3].recordId);
+  expect(sources.every(source => source.snapshotId === f.source.snapshot.snapshotId && source.reviewDigest === f.source.snapshot.reviewDigest)).toBe(true);
+  expect(() => i9CheckApprovedPeople({ request, selection: { state: "ready", sources: [{
+    ...f.source, review: { ...review, accounting: { ...review.accounting, formType: "i9", outcomes: outcomes.toReversed() } },
+  }] } })).toThrow("i9-check-page-child-mismatch");
+});
+
+it("settles both authorized children when a searchable approved identity is missing from the captured roster", () => {
   const f = fixture(), facts = reference(f);
   const missing = { ...facts, snapshot: { ...facts.snapshot, rows: [
     { key: facts.snapshot.rows[0].key, state: "missing" as const, matches: [] }, facts.snapshot.rows[1],
   ] } };
   const prepared = i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead(missing) });
-  expect(prepared.children.map(child => child.roster.rows[0]?.eid)).toEqual(["10000002"]);
-  expect(prepared.heldPages).toEqual(f.people.people[0].sources.map(source => ({ state: "unresolved-identity", source })));
+  expect(prepared.people.map(person => person.eid)).toEqual(["10000001", "10000002"]);
+  expect(prepared.children.map(child => child.roster.rows[0]?.eid)).toEqual([undefined, "10000002"]);
+  expect(prepared.children[0]).toMatchObject({ person: { useMatch: true }, roster: { rows: [] } });
+  expect(prepared.people.map(person => person.sources)).toEqual(f.people.people.map(person => person.sources));
+  expect(prepared.heldPages).toEqual(f.people.people[0].sources.map(source => ({ state: "unresolved-identity", reason: "missing-roster-row", source })));
+  expect(prepared.reference?.snapshot.rows.map(row => [row.key, row.state])).toEqual([["10000001", "missing"], ["10000002", "matched"]]);
+  const outcomes = prepared.children.map((child, index) => ({ state: "done" as const, itemId: deriveItemId("i9-check", i9CheckMatchKey(child)),
+    runId: `00000000-0000-4000-8000-${String(index + 900).padStart(12, "0")}`,
+    output: i9RetentionRow({ input: child, initial: { status: "found", eid: prepared.people[index].eid, name: child.person.name } }) }));
+  expect(outcomes[0].output.row).toMatchObject({ action: "", notes: "No roster separation date; review manually.", foundInUcpath: "Yes" });
+  const input = ReadI9CheckRows.input.parse({ batchKey: i9CheckStartMatchKey(f.request), prepared, outcomes });
+  const accounting = i9CheckPersonAccounting(input);
+  expect(accounting).toMatchObject({ state: "partial", personCount: 2, verifiedCount: 2, refusedCount: 0,
+    rosterVersions: [{ libraryId: "action-history", sheetId: "history", version: 8 }] });
+  expect(accounting.people[0]).toEqual({ state: "verified", eid: "10000001", sources: prepared.people[0].sources, result: outcomes[0].output });
+  expect(accounting.people[1]).toEqual({ state: "verified", eid: "10000002", sources: prepared.people[1].sources, result: outcomes[1].output });
+  expect(accounting.heldPages).toEqual(prepared.heldPages);
+  expect(() => I9CheckAccountingSchema.parse({ ...accounting, heldPages: accounting.heldPages.map(page => ({ state: page.state, source: page.source })) })).toThrow();
+  expect(() => i9CheckBatchRows(input)).toThrow("i9-check-person-checks-incomplete");
+  const withheld = i9CheckPersonRequests({ request: f.request, people: f.people, reference: retainedRead({ ...facts, snapshot: { ...facts.snapshot, rows: [
+    facts.snapshot.rows[0], { key: facts.snapshot.rows[1].key, state: "missing" as const, matches: [] },
+  ] } }) });
+  expect(withheld.people.map(person => person.eid)).toEqual(["10000001"]);
+  expect(withheld.children.map(child => child.roster.rows[0]?.eid)).toEqual(["10000001"]);
+  expect(withheld.heldPages).toEqual(f.people.people[1].sources.map(source => ({ state: "unresolved-identity", reason: "missing-roster-row", source })));
 });
 
 it("rejects roster membership, malformed dates and missing fields rather than inventing retention facts", () => {
@@ -168,8 +242,19 @@ function settledBatch() {
   }));
   return ReadI9CheckRows.input.parse({ batchKey: i9CheckStartMatchKey(f.request), prepared, outcomes });
 }
+it("accounts for pages outside the form without blocking complete publication", () => {
+  const f = fixture(), input = settledBatch();
+  const extra = i9ApprovedSource(7, [{ eid: "10000001", kind: "i9-section2", hireDate: "06/01/2020" }, { eid: "10000001", kind: "blank" }]);
+  const request = { ...f.request, documents: [...f.request.documents, extra.requestDocument] };
+  const people = i9CheckApprovedPeople({ request, selection: { state: "ready", sources: [...f.selection.sources, extra.source] } });
+  const prepared = i9CheckPersonRequests({ request, people, reference: retainedRead(reference(f)) });
+  const complete = { ...input, batchKey: i9CheckStartMatchKey(request), prepared };
+  expect(i9CheckPersonAccounting(complete)).toMatchObject({ state: "complete", verifiedCount: 2,
+    heldPages: [{ state: "ignored", source: { sourcePage: 2, disposition: "blank" } }] });
+  expect(i9CheckBatchRows(complete).tracker.rows).toHaveLength(2);
+});
 it("accounts for every person child and refuses failed, foreign, reordered or mismatched employee outcomes", () => {
-  const input = settledBatch(), { prepared } = input;
+  const input = settledBatch();
   const rows = i9CheckBatchRows(input);
   expect(rows.personCount).toBe(2);
   expect(rows.tracker.rows.map(row => row.action)).toEqual(["Keep", "Keep"]);
@@ -187,17 +272,29 @@ it("accounts for every person child and refuses failed, foreign, reordered or mi
     { ...first, itemId: input.outcomes[1].itemId },
     { ...first, output: { ...first.output, row: { ...first.output.row, recordId: "foreign" } } },
     { ...first, output: { ...first.output, identity: { status: "found", eid: "10000002", name: "Foreign Person" } } },
+    { ...first, output: { ...first.output, row: { ...first.output.row, ucpathEmplId: "10000002" } } },
+    { ...first, output: { ...first.output, row: { ...first.output.row, foundInUcpath: "Not found in UCPath" } } },
   ]) expect(() => i9CheckBatchRows(ReadI9CheckRows.input.parse({ ...input, outcomes: [altered, input.outcomes[1]] }))).toThrow("i9-check-child-result-mismatch");
-  const absent = i9RetentionRow({ input: prepared.children[0], initial: { status: "not-found", candidateCount: 0 }, candidates: i9EmploymentCandidates(i9Search([])).candidates });
-  const notFound = i9CheckBatchRows(ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, output: absent }, input.outcomes[1]] }));
-  expect(notFound.personCount).toBe(2);
-  expect(notFound.tracker.rows[0]).toMatchObject({ foundInUcpath: "Not found in UCPath", action: "Shred" });
 });
 function settledPair() {
   const input = settledBatch(), [first, second] = input.outcomes;
   if (first?.state !== "done" || second?.state !== "done") throw new Error("Missing completed fixture children");
   return { input, first, second };
 }
+it("retains a completed UCPath no-match as refused evidence and blocks batch publication", () => {
+  const { input, first, second } = settledPair(), { prepared } = input;
+  const output = i9RetentionRow({ input: prepared.children[0], initial: { status: "not-found", candidateCount: 0 },
+    candidates: i9EmploymentCandidates(i9Search([])).candidates });
+  expect(output.identity).toEqual({ status: "not-found", candidateCount: 0 });
+  expect(output.row).toMatchObject({ foundInUcpath: "Not found in UCPath", action: "Shred" });
+  const partial = ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, output }, second] });
+  const accounting = i9CheckPersonAccounting(partial), complete = i9CheckPersonAccounting(input);
+  expect(accounting).toEqual({ ...complete, state: "partial", personCount: 2, verifiedCount: 1, refusedCount: 1, people: [
+    { state: "refused", eid: prepared.people[0].eid, sources: prepared.people[0].sources, outcome: "not-found", runId: first.runId },
+    complete.people[1],
+  ] });
+  expect(() => i9CheckBatchRows(partial)).toThrow("i9-check-person-checks-incomplete");
+});
 it.each([
   { state: "failed", failureId: "00000000-0000-4000-8000-000000000999" },
   { state: "cancelled", reason: "operator cancelled", cancelledBy: "operator" },

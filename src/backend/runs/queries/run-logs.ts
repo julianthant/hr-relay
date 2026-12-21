@@ -18,6 +18,7 @@ import { readStoredCommittedNotes, readStoredLogSpans, readStoredRunTimeline, re
 
 import { logIdAt, logIdOf, logSnapshotsFor, type RunNoteScanCache } from "./run-log-snapshots.js";
 import { logRowOf, observedFieldsForLogs, unreadReadFields } from "./run-log-rows.js";
+import { isI9AccountingObservation } from "./i9-accounting-log.js";
 export { createRunNoteScanCache, type RunNoteScanCache } from "./run-log-snapshots.js";
 export { projectObservedOperatorFields } from "./run-log-rows.js";
 
@@ -172,7 +173,7 @@ function logLinesForRun(
       assertRunLogIdentity("span", event, line, { runId, authority });
       const producer = producerOf(descriptor, event, line, historical);
       const entry = { kind: "observed" as const, line, event: retainedObservation(event), producer, historical };
-      if (observedFieldsForLogs(entry).length > 0) matches.push(entry);
+      if (isI9AccountingObservation(entry) || observedFieldsForLogs(entry).length > 0) matches.push(entry);
       continue;
     }
     assertScopedSpanWorkflow(event, line);
@@ -270,7 +271,7 @@ function logsPage(
   const rows = page.map((entry, index) => LogRowWireSchema.parse(logRowOf(
     entry,
     offset + index,
-    { authority, operatorOnly: true, unreadLabels: unread?.logId === logIdOf(entry) ? unread.labels : [] },
+    { authority, canonical: deps.canonical, operatorOnly: true, unreadLabels: unread?.logId === logIdOf(entry) ? unread.labels : [] },
   )));
   return {
     section: "logs",
