@@ -22,14 +22,17 @@ export const readWorkStudyAssignmentTask = defineTask(ucpathDriver, ReadWorkStud
       return ctx.fail("work-study-assignment", "PayPath did not verify the reviewed job and date before submission.", { cause });
     });
     ctx.signal.throwIfAborted();
-    if (check.alert !== undefined) ctx.recordData({ direction: "read", field: "alertText", value: check.alert });
-    if (check.emplRecord !== job.emplRecord) return ctx.fail("work-study-assignment", "PayPath opened a different employment record.");
+    const fail = (...args: Parameters<typeof ctx.fail>): never => {
+      if (check.alert !== undefined) ctx.recordData({ direction: "read", field: "alertText", value: check.alert });
+      return ctx.fail(...args);
+    };
+    if (check.emplRecord !== job.emplRecord) return fail("work-study-assignment", "PayPath opened a different employment record.");
     const date = resolveWorkStudyDate(requestedDate, job.hireDate, check);
-    if (!date) return ctx.fail("work-study-date", "UCPath did not confirm the hire date for this assignment. Review the date before filing.");
+    if (!date) return fail("work-study-date", "UCPath did not confirm the hire date for this assignment. Review the date before filing.");
     if (date.correction) {
-      const original = await readWorkStudyVerdict(ctx.driver, input, workStudyPrewriteVerdict, ctx.fail);
+      const original = await readWorkStudyVerdict(ctx.driver, input, workStudyPrewriteVerdict, fail);
       ctx.signal.throwIfAborted();
-      if (original.state !== "absent") return ctx.fail("work-study-date", "The original transaction is unresolved. Check UCPath before filing.");
+      if (original.state !== "absent") return fail("work-study-date", "The original transaction is unresolved. Check UCPath before filing.");
     }
     const proof = { emplId, expectedName, positionNumber, requestedDate, emplRecord: check.emplRecord, observedAt: check.observedAt, ...date };
     ctx.recordData(Object.entries(proof).map(([field, value]) => ({ direction: "read" as const, field, value })));

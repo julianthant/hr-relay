@@ -527,6 +527,9 @@
   {"code":"WORKER_START_FAILED","text":"The worker could not be started.","parameterKeys":[]},
   {"code":"WORKER_START_TIMED_OUT","text":"The worker was not ready in time and was stopped. Retry it.","parameterKeys":[]},
   {"code":"WORKER_TARGET_STALE","text":"The worker changed since this loaded. Refresh and try again.","parameterKeys":[]},
+  {"code":"WORK_STUDY_ASSIGNMENT","text":"UCPath did not confirm one active record for the reviewed employee and position.","parameterKeys":[]},
+  {"code":"WORK_STUDY_CLOCK_IN","text":"New Kronos did not verify an In punch this Pacific month on or after the hire and effective dates.","parameterKeys":[]},
+  {"code":"WORK_STUDY_DATE","text":"The hire date or original transaction could not be verified. Review UCPath before filing.","parameterKeys":[]},
   {"code":"WRITE_BUILD_CHANGED","text":"Relay was updated after approval. Retry the run to approve it again.","parameterKeys":[]},
   {"code":"WRITE_COMMITTED_EFFECT_ABSENT","text":"The earlier Save is gone from UCPath. Check it, then rerun.","parameterKeys":[]},
   {"code":"WRITE_RECOVERY_ACTIVITY_UNAVAILABLE","text":"The recovery check could not be recorded. The write stays held.","parameterKeys":[]}

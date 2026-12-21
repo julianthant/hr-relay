@@ -55,7 +55,7 @@
     "src/backend/storage/sqlite/write-commit-contracts.ts": 1,
     "src/backend/systems/crm/driver/hire-operation.ts": 1,
     "src/backend/systems/ucpath/driver/smart-hr-operation.ts": 1,
-    "src/backend/systems/ucpath/driver/workforce-job-summary-operation.ts": 3,
+    "src/backend/systems/ucpath/driver/workforce-job-summary-operation.ts": 2,
     "src/backend/transports/cli/transactions.ts": 1,
     "src/backend/transports/http/http-server.ts": 1,
     "src/backend/transports/http/static-bundle.ts": 1,
