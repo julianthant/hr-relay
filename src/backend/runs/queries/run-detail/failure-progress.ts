@@ -140,8 +140,8 @@ function i9FailureObservation(child: RunRecord, failureId: string | undefined,
   if (Date.parse(failed.occurredAt) > Date.parse(parentFailure.occurredAt) || failed.taskId !== I9ReadSection2Signer.id) {
     return unverifiedI9Observation;
   }
-  const { code } = failed;
-  return code === "I9_AUDIT_INCONCLUSIVE" || code === "I9_SEARCH_INCOMPLETE_RECORD"
-    ? { state: "verified", text: `${operatorFailureSentence(code)} No profile was created.` } as const
-    : unverifiedI9Observation;
+  const signerCode = I9ReadSection2Signer.errorCodes.find(candidate => candidate === failed.code);
+  return signerCode === undefined
+    ? unverifiedI9Observation
+    : { state: "verified", text: `${operatorFailureSentence(signerCode)} No profile was created.` } as const;
 }
