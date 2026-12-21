@@ -4,20 +4,35 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { IntakeCommandResultWireSchema, type IntakeCommandResultWire } from "../../../models/dashboard/workbooks.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
+function enqueueTargetsHold(audit: CommandAuditRecord, targets: Extract<CommandAuditRecord["result"], { state: "applied" | "already-applied" }>["affectedTargets"]): boolean {
+  const runs = new Set(targets.flatMap(target => target.family === "run" ? [target.runId] : []));
+  return runs.size > 0 && targets.length === runs.size + 1
+    && audit.versionChanges.every(({ target }) => target.family === "intake" || target.family === "run" && runs.delete(target.runId))
+    && runs.size === 0;
+}
+
+function intakeVersion(change: CommandAuditRecord["versionChanges"][number] | undefined, session: string) {
+  if (change === undefined) return { appliedVersion: null };
+  if (change.target.family !== "intake" || change.target.intakeSessionId !== session) throw new Error("intake-command-result-target-mismatch");
+  const before: number = change.before;
+  if (change.after === before) return { appliedVersion: null, noOpVersion: change.after };
+  if (change.after !== before + 1) throw new Error("intake-command-result-version-mismatch");
+  return { appliedVersion: change.after };
+}
+
 function auditedVersion(audit: CommandAuditRecord, session: string, enqueue: boolean) {
-  const applied = audit.result.state === "applied" || audit.result.state === "already-applied";
+  const { result } = audit;
+  const applied = result.state === "applied" || result.state === "already-applied";
   const changes = audit.versionChanges.filter(change => change.target.family === "intake");
   const otherEffects = audit.versionChanges.length !== changes.length || audit.affectedDependencyIds.length !== 0;
   if (audit.writeResolution !== undefined || audit.parkedWriteCheck !== undefined || otherEffects && (!applied || !enqueue)
     || changes.length > 1) {
     throw new Error("intake-command-result-version-mismatch");
   }
-  const change = changes[0];
-  if (change === undefined) return { appliedVersion: null };
-  if (change.target.family !== "intake" || change.target.intakeSessionId !== session) throw new Error("intake-command-result-target-mismatch");
-  if (change.after === change.before) return { appliedVersion: null, noOpVersion: change.after };
-  if (change.after !== change.before + 1) throw new Error("intake-command-result-version-mismatch");
-  return { appliedVersion: change.after };
+  if (applied && enqueue && !enqueueTargetsHold(audit, result.affectedTargets)) {
+    throw new Error("intake-command-result-target-mismatch");
+  }
+  return intakeVersion(changes[0], session);
 }
 
 export function createIntakeCommandResultQuery(database: AuthorityDatabase) {
