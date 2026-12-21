@@ -23,7 +23,7 @@ function ExplorerDefinition({ id, read, onWorkflow }: { id: string; read: Explor
   const focus = useReportRetryFocus(id, settled, retry, { owner: resource, reading });
   const spec = state.state === "ready" ? state.spec : state.state === "refused" ? state.previous : undefined;
   const refused = state.state === "refused";
-  return <section ref={focus.region} tabIndex={-1} aria-label="Workflow definition" aria-busy={reading && spec !== undefined || undefined} className={`flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] ${dsFocus}`} onBlur={focus.cancel}>
+  return <section ref={focus.attachRegion} tabIndex={-1} aria-label="Workflow definition" aria-busy={reading && spec !== undefined || undefined} className={`flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] ${dsFocus}`} onBlur={focus.cancel}>
     {refused && spec !== undefined && !focus.joining && <FailureNotice
       sentence={`Workflow definition unavailable. ${formatErrorCatalogFailure(state.failure).text}`}
       action={{ label: "Retry", ref: focus.action, onClick: focus.run }} />}

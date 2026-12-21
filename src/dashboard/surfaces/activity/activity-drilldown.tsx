@@ -14,7 +14,9 @@ function RunStatus({ run }: { run: ActivityRunRecord }) {
   return <StatusBadge presentation="queue" status={(run.status === 'completed' ? run.readback === true ? 'verifiedDone' : 'doneWarnings' : run.status === 'waiting' ? 'waiting' : dsStatusOf(run.status))} />;
 }
 
-export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: { report: ActivitySummary; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData | null }) {
+export function ActivityBreadcrumbs({ report, selection, onSelection, browse }: {
+  report: ActivitySummary; selection: ActivityBrowse; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData | null;
+}) {
   const result = browse === undefined && report.runs ? activityDrilldown(report.runs, selection) : browse;
   const title = activityDrilldownTitle(selection, result?.state === 'loaded' ? result.workflowLabel : undefined);
   const runLabel = result?.state === 'loaded' && result.run ? result.run.subject : result === null ? 'Logs' : 'Run unavailable';

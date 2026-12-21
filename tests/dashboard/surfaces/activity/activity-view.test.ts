@@ -29,9 +29,11 @@ it('exports CSV exactly once while pending and retains refusal feedback', async 
   let reject!: () => void;
   const onExport = vi.fn(() => new Promise<void>((_, fail) => { reject = () => fail(new Error('refused')); }));
   await render(data, onExport); await act(async () => button().click());
-  assert.equal(button().getAttribute('aria-disabled'), 'true'); assert.equal(button().getAttribute('aria-busy'), 'true');
+  assert.equal(button().getAttribute('aria-disabled'), 'true');
+  assert.equal(button().getAttribute('aria-busy'), 'true');
   await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
-  await act(async () => reject()); assert.match(document.body.textContent, /CSV export unavailable/); assert.equal(button().hasAttribute('aria-disabled'), false);
+  await act(async () => reject()); assert.match(document.body.textContent, /CSV export unavailable/);
+  assert.equal(button().hasAttribute('aria-disabled'), false);
 });
 it('ignores a late refusal from a replaced report and disables missing authority', async () => {
   let reject!: () => void;
@@ -39,12 +41,15 @@ it('ignores a late refusal from a replaced report and disables missing authority
   await act(async () => button().click());
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
   await act(async () => reject()); assert.doesNotMatch(document.body.textContent, /CSV export unavailable/);
-  for (const report of [{ state: 'loading' }, { state: 'unavailable', reason: 'Unavailable' }, data] as const) { await render(report); assert.equal(button().getAttribute('aria-disabled'), 'true'); }
+  for (const report of [{ state: 'loading' }, { state: 'unavailable', reason: 'Unavailable' }, data] as const) {
+    await render(report);
+    assert.equal(button().getAttribute('aria-disabled'), 'true');
+  }
 });
 it('supports the existing synchronous export callback', async () => {
-  const onExport = vi.fn(); await render(data, onExport); await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]); assert.equal(button().hasAttribute('aria-disabled'), false);
+  const onExport = vi.fn(); await render(data, onExport); await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
+  assert.equal(button().hasAttribute('aria-disabled'), false);
 });
-
 it('the mock report refuses export visibly without starting a download', async () => {
   await render();
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {} })));
@@ -52,7 +57,6 @@ it('the mock report refuses export visibly without starting a download', async (
   assert.ok(document.body.textContent.includes(ERROR_CATALOG.DASHBOARD_READ_FAILED.text));
   assert.equal(document.querySelectorAll('a[download]').length, 0);
 });
-
 it('resets the workflow filter to All when the selected workflow leaves the period', async () => {
   const loaded = (report: typeof data) => report;
   if (data.state !== 'loaded') throw new Error('sample not loaded');
@@ -68,7 +72,6 @@ it('resets the workflow filter to All when the selected workflow leaves the peri
   assert([...document.querySelectorAll('button')].some(item => item.textContent === 'All workflows'));
   assert.doesNotMatch(document.body.textContent, /No finished runs in this period/);
 });
-
 const figure = (label: string) => Number([...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith(label))?.nextElementSibling?.querySelector('span')?.textContent);
 
 it('counts the chart\'s runs in the header and does not announce open runs', async () => {
@@ -78,7 +81,6 @@ it('counts the chart\'s runs in the header and does not announce open runs', asy
   assert.equal(figure('Runs'), 1);
   assert.doesNotMatch(document.querySelector('section[aria-label="Runs"] dl')?.textContent ?? '', /open now/);
 });
-
 const days = (count: number) => Array.from({ length: count }, (_, index) => `2026-09-${String(20 + index)}`);
 const withAssistant = (messages: readonly number[], proposed: readonly number[]): ActivityViewState => {
   if (data.state !== 'loaded') throw new Error('sample not loaded');
@@ -86,7 +88,6 @@ const withAssistant = (messages: readonly number[], proposed: readonly number[])
     messages: days(7).map((date, index) => ({ date, count: messages[index] ?? 0 })), actions: days(7).map((date, index) => ({ date, proposed: proposed[index] ?? 0 })) } } } };
 };
 const headings = () => [...document.querySelectorAll('h2, h3')].map(item => item.textContent);
-
 it('draws Messages and Proposed actions under Assistant, with the served counts', async () => {
   await render(withAssistant([1, 2, 3, 0, 0, 4, 5], [0, 1, 0, 0, 2, 0, 0]));
   assert.deepEqual(headings().filter(text => text !== 'Analytics'), ['Workflows', 'Assistant']);
@@ -97,14 +98,12 @@ it('draws Messages and Proposed actions under Assistant, with the served counts'
   assert.match(actions.textContent ?? '', /Proposed actions\s*3/);
   assert.deepEqual([...actions.querySelectorAll('table tbody tr')].map(row => row.lastElementChild?.textContent), ['0', '1', '0', '0', '2', '0', '0']);
 });
-
 it('shows no tools section and no not-recorded line, since neither is recorded', async () => {
   await render(withAssistant([1], [1]));
   assert.equal(headings().includes('Tools used'), false);
   assert.equal(document.querySelector('figure[aria-label="Tool calls per day"]') === null, true);
   assert.doesNotMatch(document.body.textContent, /not recorded yet/);
 });
-
 it('shows Assistant empty when the range has no assistant use', async () => {
   await render(withAssistant([], []));
   assert.match(document.body.textContent, /No assistant use in this period/);
@@ -200,7 +199,8 @@ it('while another range loads, keeps the last report under its own period with E
   await act(async () => link.click());
   assert.equal(opened.length, 1);
   assert.equal(button().getAttribute('aria-disabled'), 'true');
-  await act(async () => button().click()); assert.equal(props.onExport.mock.calls.length, 0);
+  await act(async () => button().click());
+  assert.equal(props.onExport.mock.calls.length, 0);
   const spinner = document.querySelector('[data-analytics-reading] > *'); assert(spinner);
   const slot = spinner.parentElement; const nextButton = document.querySelector('[aria-label="Next period"]'); assert(slot && nextButton);
   assert(nextButton.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING);

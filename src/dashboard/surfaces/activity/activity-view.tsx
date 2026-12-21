@@ -21,14 +21,15 @@ type ReportBodyProps = Readonly<{
   browsing?: ActivityBrowsing; onRetry?: () => void; refresh?: ComponentProps<typeof ActivityDrilldown>["refresh"];
 }>;
 
-function ReportPopulation({ data, range, workflow, held, browsing, onRetry, retryAction }: Omit<ReportBodyProps, "onRetry"> & {
+function ReportPopulation({ data, range, workflow, held, blocked, browsing, onRetry, retryAction }: Omit<ReportBodyProps, "onRetry"> & {
   retryAction?: Ref<HTMLButtonElement>; onRetry?: MouseEventHandler<HTMLButtonElement>;
 }) {
   if (data.state === "loading") return <ActivitySkeleton />;
   if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry, ref: retryAction }} />
     : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
   if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : "Pick another period to see how your workflows are going."} />;
-  return <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsLocked={held}
+  const openRunsState = held ? "held-period" : blocked ? "unavailable" : "current";
+  return <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsState={openRunsState}
     onOpenRuns={browsing && data.report.runs ? (metric, id) => browsing.onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />;
 }
 
@@ -45,7 +46,7 @@ function ReportBody({ focus, ...props }: ReportBodyProps & { focus: ReportFocus 
   const summaryRefusal = browsing?.selection ? undefined : props.refresh?.reason;
   const population = focus.joining && data.state !== "loaded" ? <ActivitySkeleton />
     : <ReportPopulation {...props} retryAction={focus.action} onRetry={onRetry && focus.run} />;
-  return <section ref={focus.region} tabIndex={-1} aria-label="Analytics results" onBlur={focus.cancel}
+  return <section ref={focus.attachRegion} tabIndex={-1} aria-label="Analytics results" onBlur={focus.cancel}
     className={`min-w-0 ${dsFocus}`} aria-busy={focus.joining || data.state === "loading" || props.pending || props.held || undefined}>
     {renderSummaryRefusal(summaryRefusal, focus, onRetry)}
     {browsing?.selection ? <ActivityDrilldown report={data.state === "loaded" ? data.report : undefined}

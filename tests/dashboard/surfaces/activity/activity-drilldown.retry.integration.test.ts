@@ -31,7 +31,6 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => vi.unstubAllGlobals());
-
 function mountReport(client: ActivityClient, selected: Population, initial: ViewRoute["activityBrowse"] = runs) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -46,7 +45,10 @@ function mountReport(client: ActivityClient, selected: Population, initial: View
   return {
     host,
     render: () => act(async () => root.render(createElement(Report))),
-    dispose: async () => { await act(async () => root.unmount()); host.remove(); },
+    dispose: async () => {
+      await act(async () => root.unmount());
+      host.remove();
+    },
   };
 }
 
@@ -122,13 +124,11 @@ it.each([
     await dispose();
   }
 });
-
 function button(host: HTMLElement, label: string) {
   const match = [...host.querySelectorAll("button")].find(candidate => candidate.textContent === label);
   assert.ok(match, label);
   return match;
 }
-
 async function beginPassiveRefresh(client: ActivityClient, host: HTMLElement) {
   const next = selection([{ status: "done", title: "Updated result" }]);
   const refreshed = { ...next, snapshot: { ...next.snapshot, token: "ap1.refreshed.signature" } };
@@ -152,7 +152,6 @@ async function beginPassiveRefresh(client: ActivityClient, host: HTMLElement) {
   assert.equal(host.querySelector(loadingSelector) === null, true);
   return { retry, browseReply, refreshed };
 }
-
 it.each(["success", "repeated refusal", "breadcrumb focus"] as const)("keeps focused Runs Retry through a served passive refresh: %s", async outcome => {
   const selected = selection([{ status: "done" }]);
   const client = clientOf(selected);
@@ -175,7 +174,6 @@ it.each(["success", "repeated refusal", "breadcrumb focus"] as const)("keeps foc
     assert.equal(document.activeElement === (outcome === "success" ? host.querySelector(headingSelector) : breadcrumb), true);
   } finally { await dispose(); }
 });
-
 it("keeps the focused Runs refusal through a population failure until the authoritative browse succeeds", async () => {
   const selected = selection([{ status: "done" }]);
   const next = selection([{ status: "done", title: "Recovered result" }]);
@@ -214,7 +212,6 @@ it("keeps the focused Runs refusal through a population failure until the author
     assert.match(host.querySelector("table")?.textContent ?? "", /Recovered result/);
   } finally { await dispose(); }
 });
-
 it.each(["repeat refusal", "navigate away"] as const)("keyboard Retry joins the pending Runs read: %s", async outcome => {
   const selected = selection([{ status: "done" }]);
   const client = clientOf(selected);
@@ -224,7 +221,10 @@ it.each(["repeat refusal", "navigate away"] as const)("keyboard Retry joins the 
   try {
     await render();
     const { retry, browseReply, refreshed } = await beginPassiveRefresh(client, host);
-    await act(async () => { retry.click(); retry.click(); });
+    await act(async () => {
+      retry.click();
+      retry.click();
+    });
     assert.equal(document.activeElement === host.querySelector(headingSelector), true);
     assert.equal(retry.isConnected, false);
     assert.ok(host.querySelector(loadingSelector));
@@ -244,9 +244,11 @@ it.each(["repeat refusal", "navigate away"] as const)("keyboard Retry joins the 
       assert.equal(host.querySelector('[aria-label="Analytics runs"]') === null, true);
       assert.ok(host.querySelector('[aria-label="Runs"]'));
     }
-  } finally { await dispose(); outside.remove(); }
+  } finally {
+    await dispose();
+    outside.remove();
+  }
 });
-
 it("announces and retains the latest cold Runs refusal for the exact requested page", async () => {
   const selected = selection([{ status: "done" }]);
   const client = clientOf(selected);
@@ -279,7 +281,6 @@ it("announces and retains the latest cold Runs refusal for the exact requested p
     assert.ok(document.activeElement === nextRetry);
   } finally { await dispose(); }
 });
-
 function logsClient(selected: Population) {
   const client = clientOf(selected);
   const [run] = selected.population;
@@ -298,7 +299,6 @@ function logsClient(selected: Population) {
   }));
   return client;
 }
-
 async function focusReportSearch(host: HTMLElement, surface: "Runs" | "Logs") {
   const label = surface === "Logs" ? "Search logs" : "Search runs";
   if (surface === "Logs") await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]')?.click());
@@ -312,14 +312,12 @@ async function focusReportSearch(host: HTMLElement, surface: "Runs" | "Logs") {
   });
   return { search, selector };
 }
-
 function loadedDrilldown(selected: Population, surface: "Runs" | "Logs") {
   if (surface === "Logs") return {
     client: logsClient(selected), browse: { ...runs, run: selected.population[0].runId }, focusTarget: logsSelector,
   };
   return { client: clientOf(selected), browse: { ...runs, query: "Person" }, focusTarget: headingSelector };
 }
-
 it.each([
   ["Runs", "success"], ["Runs", "failure"], ["Logs", "success"], ["Logs", "failure"],
 ] as const)("keeps the loaded %s search mounted through an isolated reset and %s", async (surface, outcome) => {
@@ -362,7 +360,6 @@ it.each([
     if (row) assert.equal(row.getAttribute("aria-disabled"), outcome === "failure" ? "true" : null);
   } finally { await dispose(); }
 });
-
 function loadedRetry(host: HTMLElement) {
   const actions = [...host.querySelectorAll("button")].filter(node => node.textContent === "Retry");
   assert.equal(actions.length, 1);
@@ -373,16 +370,17 @@ function loadedRetry(host: HTMLElement) {
   assert.equal(alert?.textContent, `Couldn't load Analytics. ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`);
   return retry;
 }
-
 async function activateLoadedRetry(host: HTMLElement, retry: HTMLButtonElement) {
-  await act(async () => { retry.click(); retry.click(); });
+  await act(async () => {
+    retry.click();
+    retry.click();
+  });
   const heading = host.querySelector(headingSelector);
   assert.ok(heading?.classList.contains("ds-focus"));
   assert.equal(document.activeElement === heading, true);
   assert.equal(retry.isConnected, false);
   assert.ok(host.querySelector(loadingSelector));
 }
-
 it.each(["Runs", "Logs"] as const)("recovers an interrupted first %s read after both reconnect population reads fail", async surface => {
   const selected = selection([{ status: "done" }, { status: "failed" }]);
   const refreshed = { ...selected, snapshot: { ...selected.snapshot, token: "ap1.recovered.signature" } };
@@ -435,7 +433,6 @@ it.each(["Runs", "Logs"] as const)("recovers an interrupted first %s read after 
     assert.match(host.querySelector(surface === "Runs" ? "table" : logsSelector)?.textContent ?? "", surface === "Runs" ? /Person 2/ : /Person 1/);
   } finally { await dispose(); }
 });
-
 it.each([
   ["Runs", "population", "explicit"], ["Logs", "population", "repeat refusal"],
   ["Runs", "browse", "joined"], ["Logs", "browse", "outside"],
@@ -505,9 +502,11 @@ it.each([
     assert.equal(document.activeElement === (mode === "outside" ? outside : host.querySelector(focusTarget)), true);
     if (row) assert.equal(row.getAttribute("aria-disabled"), null);
     assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls.length, 0);
-  } finally { await dispose(); outside.remove(); }
+  } finally {
+    await dispose();
+    outside.remove();
+  }
 });
-
 async function buildRecoveryStylesheet() {
   const { build } = await import("vite");
   const { default: tailwindcss } = await import("@tailwindcss/vite");
@@ -532,7 +531,6 @@ async function buildRecoveryStylesheet() {
   const css = typeof stylesheet.source === "string" ? stylesheet.source : Buffer.from(stylesheet.source).toString("utf8");
   return { path: `/${stylesheet.fileName}`, css };
 }
-
 async function assertPaintedRecoveryRings(heading: string, logs: string) {
   const stylesheet = await buildRecoveryStylesheet();
   const origin = "http://report-retry.test";
@@ -572,7 +570,6 @@ async function assertPaintedRecoveryRings(heading: string, logs: string) {
     }
   } finally { await browser.close(); }
 }
-
 it("paints the keyboard ring on the Runs heading and on the exact served Logs recovery target", async () => {
   const selected = selection([{ status: "done" }]);
   const client = logsClient(selected);
@@ -584,7 +581,10 @@ it("paints the keyboard ring on the Runs heading and on the exact served Logs re
   try {
     await render();
     const retry = button(host, "Retry");
-    await act(async () => { retry.focus(); retry.click(); });
+    await act(async () => {
+      retry.focus();
+      retry.click();
+    });
     const heading = host.querySelector(headingSelector);
     assert.ok(heading);
     assert.equal(document.activeElement === heading, true);

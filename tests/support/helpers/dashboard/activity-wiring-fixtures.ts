@@ -78,13 +78,20 @@ export function mountRunsRetry(client: ActivityClient, selected: ActivityPopulat
   const begin = async () => {
     const action = retry();
     assert.ok(action);
-    await act(async () => { action.focus(); action.click(); });
+    await act(async () => {
+      action.focus();
+      action.click();
+    });
     return action;
   };
   const render = () => act(async () => root.render(createElement(ViewNavigationContext.Provider, { value: navigation }, createElement(ActivityReport, {
     client, range: `${selected.report.from}..${selected.report.to}`, today: selected.report.to, onRange() {}, workflowSources: sources,
   }))));
   const close = () => act(async () => root.render(null));
-  const dispose = async () => { await act(async () => root.unmount()); host.remove(); outside.remove(); };
+  const dispose = async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    outside.remove();
+  };
   return { host, outside, retry, begin, render, close, dispose };
 }

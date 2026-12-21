@@ -15,7 +15,6 @@ import { rememberRefusal, retainedBrowse, sameBrowseSelection, type BrowseReques
 import { useDashboardCommandBinding } from "./client-context-model.js";
 import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { SettingsReadSuperseded, useSettingsRead, type SettingsRead, type SettingsReadInvalidation } from "./settings-read-model.js";
-
 export type ActivityClient = Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
 export function activityFailureText(error: unknown): string {
   const code = ErrorCatalogCodeSchema.safeParse(error instanceof DashboardClientError ? error.code : undefined);
@@ -44,8 +43,10 @@ function useActivityRange(client: ActivityClient | undefined, range: ActivityDat
     const kept = activeClient === undefined ? undefined : keptActivityRanges.get(activeClient, owner, rangeKey);
     return kept?.value.revision ?? { from: request.from, to: request.to, version: 0 };
   }, [activeClient, owner, rangeKey, request]);
-  const subscribe = useCallback((listener: () => void) => activeClient === undefined
-    ? () => undefined : subscribeRunData(activeClient, revision, () => { resource.invalidate(); listener(); }), [activeClient, resource, revision]);
+  const subscribe = useCallback((listener: () => void) => activeClient === undefined ? () => undefined : subscribeRunData(activeClient, revision, () => {
+    resource.invalidate();
+    listener();
+  }), [activeClient, resource, revision]);
   const snapshot = useCallback(() => revision.version, [revision]);
   const version = useSyncExternalStore(subscribe, snapshot, snapshot);
   const [settledReport, setSettledReport] = useState<{ owner: typeof owner; selection: ActivityPopulationSelection }>();
@@ -147,8 +148,7 @@ function usePairHistory(range: ActivityRange, completed: Completed | undefined, 
   return range.request.enabled && pair.value?.resource === resource ? pair.value : undefined;
 }
 function useActivityExport(range: ActivityRange, blocked: boolean) {
-  const { request, resource, selection } = range;
-  const { client } = request;
+  const { request, request: { client }, resource, selection } = range;
   const admitted = { request, resource, selection, blocked };
   const latest = useRef(admitted);
   latest.current = admitted;
@@ -195,6 +195,6 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
   const exportCsv = useActivityExport(activityRange, state.blocked);
   const displayed = history?.selection ?? activityRange.selection ?? activityRange.held;
   const projected = useMemo(() => displayed === undefined ? undefined : projectActivityPopulation(displayed), [displayed]);
-  return { data: activityData(activityRange, projected, browse === null), browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending,
-    reading: enabled && client !== undefined && activityRange.base.state === "loading", exportReady: !state.blocked, notice: activityNotice(activityRange, view, state, history), exportCsv, owner: activityRange.resource };
+  return { data: activityData(activityRange, projected, browse === null), browse: browseData(view, state, history), authoritativeBrowse: true, pending: state.pending, exportReady: !state.blocked,
+    reading: enabled && client !== undefined && activityRange.base.state === "loading", notice: activityNotice(activityRange, view, state, history), exportCsv, owner: activityRange.resource };
 }

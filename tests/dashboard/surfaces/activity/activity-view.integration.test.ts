@@ -88,6 +88,81 @@ it.each([
   }
 });
 
+it.each([
+  ["Open failed runs", "1", { metric: "failed", page: 0 }],
+  ["Open needs attention runs", "1", { metric: "outstanding", page: 0 }],
+  ["Open runs", "Open runs", { metric: "failed", workflow: "fixture", page: 0 }],
+] as const)("keeps %s focused and unavailable through a same-period passive refusal", async (label, text, browse) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const selected = selection([{ status: "failed" }, { status: "blocked" }]);
+  const client = clientOf(selected);
+  const refresh = Promise.withResolvers<typeof selected>();
+  const population = vi.mocked(client.activityPopulation);
+  population.mockResolvedValueOnce(selected).mockReturnValueOnce(refresh.promise).mockResolvedValueOnce(selected);
+  const read = vi.mocked(client.readActivityPopulation);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const findAction = () => [...host.querySelectorAll("button")].find(button =>
+    (button.getAttribute("aria-label") ?? button.textContent?.trim()) === label);
+  try {
+    await act(async () => root.render(createElement(ActivityReport, {
+      client, range: activityRangeValue(selected.report), today: selected.report.to, onRange() {},
+    })));
+    const details = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"][aria-label^="Show "]');
+    assert.ok(details);
+    await act(async () => details.click());
+    const action = findAction();
+    assert.ok(action);
+    assert.equal(action.getAttribute("aria-disabled"), null);
+    action.focus();
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.equal(population.mock.calls.length, 2);
+    assert.equal(action.getAttribute("aria-disabled"), "true");
+    await act(async () => refresh.reject(refusal));
+    assert.deepEqual(summaryAlerts(host).map(alert => alert.textContent), [failureText]);
+    assert.equal(findAction() === action, true, `${label} stays the same mounted node through the passive refusal`);
+    assert.equal(document.activeElement === action, true, `${label} keeps focus through the passive refusal`);
+    assert.equal(action.textContent?.trim(), text);
+    assert.equal(action.getAttribute("aria-disabled"), "true");
+    assert.equal(action.disabled, false);
+    assert.equal(action.tabIndex, 0);
+    await act(async () => {
+      for (const key of ["Enter", " "]) {
+        const press = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        action.dispatchEvent(press);
+        assert.equal(press.defaultPrevented, true);
+      }
+      action.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+      action.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    assert.equal(read.mock.calls.length, 0);
+    assert.equal(host.querySelector('[aria-label="Analytics runs"]') === null, true, `${label} opens no Analytics runs while unavailable`);
+    await act(async () => changeRunData(client, selected.report.from));
+    assert.deepEqual(population.mock.calls.map(([from, to]) => [from, to]),
+      Array.from({ length: 3 }, () => [selected.report.from, selected.report.to]));
+    assert.deepEqual(summaryAlerts(host).map(alert => alert.textContent), []);
+    assert.equal(findAction() === action, true, `${label} stays the same mounted node after the reconnect`);
+    assert.equal(document.activeElement === action, true, `${label} keeps focus after the reconnect`);
+    assert.equal(action.getAttribute("aria-disabled"), null);
+    await act(async () => {
+      for (const key of ["Enter", " "]) {
+        const press = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        action.dispatchEvent(press);
+        assert.equal(press.defaultPrevented, false);
+      }
+      action.click();
+    });
+    assert.equal(read.mock.calls.length, 1);
+    assert.deepEqual(read.mock.calls[0]?.slice(0, 2), [selected, browse]);
+    assert.ok(host.querySelector('[aria-label="Analytics runs"]'));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics summary after two reconnect refusals when %s", async mode => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -129,7 +204,10 @@ it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics
     assert.equal(exportButton.getAttribute("aria-disabled"), "true");
     await act(async () => drilldown.click());
     assert.equal(host.querySelector('[aria-label="Analytics runs"]') === null, true);
-    await act(async () => { retry.focus(); retry.click(); });
+    await act(async () => {
+      retry.focus();
+      retry.click();
+    });
     assert.equal(population.mock.calls.length, 4);
     assert.equal(document.activeElement === results, true);
     assert.equal(retry.isConnected, false);
@@ -139,7 +217,10 @@ it.each(["focus stays", "focus moves"] as const)("retries the retained Analytics
     await act(async () => failedRetry.reject(refusal));
     const restored = summaryRetry(host, results);
     assert.equal(document.activeElement === (mode === "focus moves" ? details : restored), true);
-    await act(async () => { restored.focus(); restored.click(); });
+    await act(async () => {
+      restored.focus();
+      restored.click();
+    });
     assert.equal(population.mock.calls.length, 5);
     await act(async () => success.resolve(refreshed));
     assert.equal(document.activeElement === results, true);

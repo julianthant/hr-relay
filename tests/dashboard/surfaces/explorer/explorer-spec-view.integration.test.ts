@@ -20,7 +20,10 @@ const workflows = [{ id: "person-lookup", title: "Person Lookup" }];
 async function mount(reviewSpec = spec) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(ExplorerPage, { workflowId: "person-lookup", workflows, onWorkflow: () => undefined, children: createElement(ExplorerSpecView, { spec: reviewSpec, onWorkflow: () => undefined }) }))));
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(ExplorerPage, {
+    workflowId: "person-lookup", workflows, onWorkflow: () => undefined,
+    children: createElement(ExplorerSpecView, { spec: reviewSpec, onWorkflow: () => undefined }),
+  }))));
   return host;
 }
 const click = async (node: Element | null) => { assert.ok(node instanceof HTMLElement); await act(async () => { node.focus(); node.click(); }); };

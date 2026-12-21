@@ -23,22 +23,19 @@ function useRunsRecoveryFocus({ scope, owner, ready, showLogs, onRetry }: {
   const activated = useRef<HTMLButtonElement | null>(null);
   const logs = useRef<HTMLElement>(null);
   const focus = useReportRetryFocus<HTMLHeadingElement>(scope, ready, onRetry, { owner });
-  const { action, identity, region: heading } = focus;
-  const removed = useRef<typeof identity | undefined>(undefined);
+  const { action, region: heading } = focus;
   const attachRetry = useCallback((node: HTMLButtonElement | null) => {
     if (!node) return;
-    action(node);
+    const detach = action(node);
     return () => {
-      if (document.activeElement === node) removed.current = identity;
+      detach?.();
       if (activated.current === node) activated.current = null;
     };
-  }, [action, identity]);
+  }, [action]);
   const settleFocus = () => {
-    const active = document.activeElement;
     const target = showLogs ? logs.current : heading.current;
-    const lostRetry = removed.current === identity && active === document.body;
-    removed.current = undefined;
-    if (ready && (lostRetry || showLogs && active === heading.current)) target?.focus({ preventScroll: true });
+    focus.settle(target);
+    if (ready && showLogs && document.activeElement === heading.current) target?.focus({ preventScroll: true });
   };
   const retry = (event: MouseEvent<HTMLButtonElement>) => {
     if (activated.current === event.currentTarget) return;

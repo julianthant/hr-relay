@@ -44,7 +44,7 @@ export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidatio
       supersede(); publish(previous);
     };
     signal?.addEventListener("abort", cancel, { once: true });
-    publish(readingWith(previous, snapshot.state === "loading" && snapshot.refusal !== undefined));
+    publish(readingWith<Value>(previous, snapshot.state === "loading" && snapshot.refusal !== undefined));
     const reading = readWithDeadline(reader, code, milliseconds, signal).then(value => {
       if (started !== sequence) throw new SettingsReadSuperseded();
       publish({ state: "loaded", value });
@@ -69,7 +69,7 @@ export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidatio
     accept(value: Value) { sequence += 1; pending = undefined; publish({ state: "loaded", value }); },
     invalidate() {
       sequence += 1; pending = undefined; stale += 1;
-      publish(invalidation === "retain" || invalidation === "retain-deferred" ? readingWith(beforeRead(snapshot), true) : { state: "loading" });
+      publish(invalidation === "retain" || invalidation === "retain-deferred" ? readingWith<Value>(beforeRead(snapshot), true) : { state: "loading" });
       if (invalidation === "defer" || invalidation === "retain-deferred" || last === undefined || last.signal?.aborted) return;
       void startRead(last.read, last.code, last.milliseconds, last.signal).catch(() => snapshot);
     },
@@ -77,7 +77,8 @@ export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidatio
 }
 export type SettingsRead<Value> = ReturnType<typeof createSettingsRead<Value>>;
 export const SETTINGS_READS_LIMIT = 16;
-const scopes = new WeakMap<object, { authority: object; coordinate: string; resources: Map<string, SettingsRead<unknown>> }>();
+type SettingsReadLifecycle = Pick<SettingsRead<unknown>, "idle" | "invalidate" | "reset">;
+const scopes = new WeakMap<object, { authority: object; coordinate: string; resources: Map<string, SettingsReadLifecycle> }>();
 function scopedSettingsRead<Value>(client: object, authority: object, coordinate: string, options: { name: string; invalidation?: SettingsReadInvalidation }): SettingsRead<Value> {
   const { name, invalidation } = options;
   let scope = scopes.get(client);

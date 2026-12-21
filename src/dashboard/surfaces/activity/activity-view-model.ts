@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { formatDuration } from "../../lib/date-format.js";
 import { useReportRetryFocus } from "../shared/report-retry-focus-model.js";
 import type { ActivityVolume } from "../../../models/dashboard/activity.js";
@@ -54,7 +54,7 @@ export function useActivityPopulationFocus(scope: string, { loaded, showRuns, ow
 }) {
   const settledWithoutRetry = loaded && (showRuns || (!reading && refusal === undefined));
   const focus = useReportRetryFocus(scope, settledWithoutRetry, onRetry, { owner, reading });
-  const { identity, region } = focus;
+  const { identity } = focus;
   const removed = useRef<{ identity: typeof identity; toolbar: HTMLDivElement; active: Element }>(undefined);
   const menu = useRef<HTMLDivElement>(null);
   const row = useCallback((toolbar: HTMLDivElement | null) => {
@@ -66,13 +66,15 @@ export function useActivityPopulationFocus(scope: string, { loaded, showRuns, ow
       }
     };
   }, [identity]);
-  useLayoutEffect(() => {
+  const attachRegion = (node: HTMLElement | null) => {
+    focus.attachRegion(node);
+    if (!node) return;
     const loss = removed.current;
     removed.current = undefined;
     if (showRuns && loss?.identity === identity && !loss.toolbar.isConnected && !loss.active.isConnected
-      && document.activeElement === document.body) region.current?.focus({ preventScroll: true });
-  });
-  return { focus, toolbarFocus: { row, menu } };
+      && document.activeElement === document.body) node.focus({ preventScroll: true });
+  };
+  return { focus: { ...focus, attachRegion }, toolbarFocus: { row, menu } };
 }
 
 export const activityDuration = (seconds: number | null): string => seconds === null ? "Unavailable" : formatDuration(seconds);
@@ -94,15 +96,20 @@ export function useCsvExport(data: ActivityViewState, onExport: ((format: "csv" 
   latest.current = { data, onExport };
   const requestRef = useRef<object | undefined>(undefined);
   const exportCsv = async () => {
-    if (!onExport || data.state !== "loaded" || latest.current.onExport !== onExport || latest.current.data !== data || requestRef.current) return;
+    if (!onExport || data.state !== "loaded" || latest.current.onExport !== onExport
+      || latest.current.data !== data || requestRef.current) return;
     const report = data;
     const request = {};
     requestRef.current = request;
     setExporting(request);
     setExportError(undefined);
-    try { await onExport('csv'); }
-    catch { if (requestRef.current === request && latest.current.data === report) setExportError({ report, reason: 'CSV export unavailable. Try again from this report.' }); }
-    finally {
+    try {
+      await onExport("csv");
+    } catch {
+      if (requestRef.current === request && latest.current.data === report) {
+        setExportError({ report, reason: "CSV export unavailable. Try again from this report." });
+      }
+    } finally {
       if (requestRef.current === request) {
         requestRef.current = undefined;
         setExporting(undefined);
