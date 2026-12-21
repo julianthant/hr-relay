@@ -6,10 +6,12 @@ import { Grey, V2Button } from './sheets-v2-ui.js';
 
 export type DialogKind = 'rename' | 'link' | 'clone' | 'delete';
 
-function Shell({ title, description, onClose, footer, children }: {
-  title: string; description?: ReactNode; onClose: () => void; footer: ReactNode; children?: ReactNode;
+const SHAREPOINT_DESCRIPTION = 'Use a direct .xlsx or .csv link. Sharing and viewer links won’t work. Sync now updates only Relay’s copy.';
+
+export function SpreadsheetDialog({ title, description, sharePoint, onClose, footer, children }: {
+  title: string; description?: string; sharePoint?: boolean; onClose: () => void; footer: ReactNode; children?: ReactNode;
 }) {
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="sv2-dialog" size="sm" title={title} description={description}>
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="sv2-dialog" size="sm" title={title} description={sharePoint ? SHAREPOINT_DESCRIPTION : description}>
     {children && <DialogBody>{children}</DialogBody>}
     <DialogFooter>{footer}</DialogFooter>
   </DialogContent></Dialog>;
@@ -60,9 +62,9 @@ export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKin
   const run = { rename: () => actions.rename(value), clone: () => actions.clone(value), link: () => actions.link(value) }[kind];
   const ready = kind === 'link' ? /^https:\/\//u.test(value) : value !== '';
   const link = kind === 'link';
-  const description = link ? 'Relay pulls this workbook in. It becomes read-only here.' : kind === 'clone' ? `A copy of ${sheet.name} as it is now.` : undefined;
+  const description = kind === 'clone' ? `A copy of ${sheet.name} as it is now.` : undefined;
   const footer = <><Cancel onClose={onClose} /><V2Button look="primary" disabled={!ready || busy} onClick={send(run)}>{COPY[kind].submit}</V2Button></>;
-  return <Shell title={link && sheet.sharePoint ? 'Change SharePoint link' : COPY[kind].title} description={description} onClose={onClose} footer={footer}>
+  return <SpreadsheetDialog title={link && sheet.sharePoint ? 'Change SharePoint link' : COPY[kind].title} description={description} sharePoint={link} onClose={onClose} footer={footer}>
     <Field label={COPY[kind].label}>
       <Input aria-label={COPY[kind].label} placeholder={link ? 'https://…sharepoint.com/…' : undefined} value={text}
         onChange={event => {
@@ -71,5 +73,5 @@ export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKin
           setRefusal('');
         }} />
     </Field>
-    <Refusal text={refusal} /></Shell>;
+    <Refusal text={refusal} /></SpreadsheetDialog>;
 }

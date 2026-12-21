@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { hasTimingArtifact, registeredTimingWorkflows, timingRunIds } from "../../../scripts/test/ci-plan.js";
 import { readTestSettings } from "../../../scripts/test/test-settings.js";
 import { LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES, selectCiFiles } from "../../../scripts/test/ci-files.js";
 import { dialogsShareShape } from "../../support/helpers/dashboard/smoke/state-rules.js";
 import {
-  expandActions, expression, filters, githubScript, job, jobNames, planFor, portableResults,
+  discoverTimings, expandActions, expression, filters, githubScript, job, jobNames, planFor, portableResults,
   publication, releaseResults, selectUsingAdapter, summary, uploadGate, workflowSources,
 } from "../../support/helpers/scripts/workflow-steps.js";
 
@@ -126,9 +124,10 @@ describe("separate event and admitted proof workflows", () => {
     expect(() => selectUsingAdapter("portable", "pull_request", { base: "staging", head: "development" }, {})).toThrow();
   });
 
-  it("uses small runners for selection, metadata, and workflow results", () => {
+  it("uses standard runners for Development setup and small runners for the other pinned jobs", () => {
+    for (const name of ["changes", "development"]) expect(job(development, name)).toMatch(/^ {4}runs-on: ubuntu-latest$/mu);
     for (const [workflow, name] of [
-      [development, "changes"], [development, "development"], [pr, "metadata"],
+      [pr, "metadata"],
       [staging, "changes"], [staging, "staging"], [production, "production"],
     ]) expect(job(workflow, name)).toContain("runs-on: ubuntu-slim");
   });
@@ -218,7 +217,11 @@ describe("separate event and admitted proof workflows", () => {
   });
 
   it("keeps portable timing discovery and browser suites in Staging", () => {
-    expect(githubScript("timings", staging)).toBe(githubScript("timings"));
+    const portableLookup = githubScript("timings", staging);
+    expect(portableLookup).not.toContain("listArtifactsForRepo");
+    expect(githubScript("timings")).toContain("listArtifactsForRepo");
+    const developmentLookup = githubScript("timings");
+    expect(githubScript("timings", staging)).toBe(developmentLookup.slice(developmentLookup.indexOf("const { execFileSync } = require('node:child_process');")));
     for (const name of ["perf", "smoke"]) {
       expect(job(staging, name)).toContain(`run: npm run test:${name}`);
       expect(job(staging, name)).toContain(`if: \${{ fromJSON(needs.changes.outputs.plan).${name} }}`);
@@ -338,48 +341,38 @@ describe("separate event and admitted proof workflows", () => {
   });
 });
 
-async function discoverTimings(workflows: { id: number; path: string }[], emptyHistory = false, failAt = "", warning = vi.fn()) {
-  const queried: number[] = [];
-  const artifacts: number[] = [];
-  const output: Record<string, string> = {};
-  const policies: Record<string, (input: unknown) => unknown> = {
-    workflows: registeredTimingWorkflows, history: timingRunIds, artifact: hasTimingArtifact,
-  };
-  await runInNewContext(`(async () => {${githubScript("timings")}\n})()`, {
-    require: () => ({ execFileSync: (_node: string, args: string[]) => {
-      const policy = policies[args[3] ?? ""];
-      assert.ok(policy);
-      return JSON.stringify(policy(JSON.parse(args[4] ?? "")));
-    } }),
-    context: { repo: { owner: "owner", repo: "relay" }, runId: 99 },
-    github: {
-      paginate: async (operation: string, args: { run_id?: number }) => {
-        if (failAt === operation) throw new Error(`API ${operation} failed`);
-        if (operation === "workflows") return workflows;
-        assert.equal(operation, "artifacts");
-        assert.ok(args.run_id);
-        artifacts.push(args.run_id);
-        return [{ name: "ci-timings", expired: args.run_id === 30 }];
-      },
-      rest: { actions: { listRepoWorkflows: "workflows", listWorkflowRunArtifacts: "artifacts",
-        listWorkflowRuns: async ({ workflow_id }: { workflow_id: number }) => {
-          if (failAt === "runs") throw new Error("API runs failed");
-          queried.push(workflow_id);
-          assert.ok(workflows.some(row => row.id === workflow_id), "Must not query an unregistered workflow");
-          return { data: { workflow_runs: emptyHistory ? [] : workflow_id === 1
-            ? [{ id: 10, created_at: "2026-11-01T00:00:00Z", conclusion: "success" }]
-            : [{ id: 30, created_at: "2026-11-03T00:00:00Z", conclusion: "success" },
-              { id: 20, created_at: "2026-11-02T00:00:00Z", conclusion: "success" },
-              { id: 99, created_at: "2026-11-04T00:00:00Z", conclusion: "success" }] } };
-        } } },
-    },
-    core: { info: () => undefined, warning, setOutput: (key: string, value: string) => { output[key] = value; } },
-  });
-  return { queried, artifacts, output };
-}
-
 describe("shared timing discovery adapters", () => {
   const stagingWorkflow = { id: 1, path: ".github/workflows/staging.yml" };
+  const archiveQuery = { owner: "owner", repo: "relay", name: "ci-timings", per_page: 1 };
+
+  it("uses committed timings without discovering workflows when the archive is confirmed empty", async () => {
+    const listArtifactsForRepo = vi.fn().mockResolvedValue({ data: { total_count: 0, artifacts: [] } });
+    const listWorkflows = vi.fn();
+    const info = vi.fn();
+    expect(await discoverTimings([stagingWorkflow], false, "", { listArtifactsForRepo, listWorkflows, info }))
+      .toEqual({ queried: [], artifacts: [], output: {} });
+    expect(listArtifactsForRepo).toHaveBeenCalledExactlyOnceWith(archiveQuery);
+    expect(listWorkflows).not.toHaveBeenCalled();
+    expect(info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("using committed file timings."));
+  });
+
+  it.each([
+    { response: { total_count: 1, artifacts: [{ name: "ci-timings" }] }, label: "nonempty archive" },
+    { response: { total_count: 0, artifacts: [{ name: "ci-timings" }] }, label: "inconsistent archive" },
+    { response: { total_count: 0 }, label: "missing artifact list" },
+    { response: { artifacts: [] }, label: "missing total" },
+    { response: null, label: "failed archive request" },
+  ])("uses the trusted run lookup after a $label", async ({ response }) => {
+    const listArtifactsForRepo = response === null ? vi.fn().mockRejectedValue(new Error("API failed"))
+      : vi.fn().mockResolvedValue({ data: response });
+    const listWorkflows = vi.fn();
+    expect(await discoverTimings([stagingWorkflow], false, "", { listArtifactsForRepo, listWorkflows }))
+      .toEqual({ queried: [1], artifacts: [10], output: { run: "10" } });
+    expect(listArtifactsForRepo).toHaveBeenCalledExactlyOnceWith(archiveQuery);
+    expect(listWorkflows).toHaveBeenCalledTimes(1);
+    expect(listArtifactsForRepo).toHaveBeenCalledBefore(listWorkflows);
+  });
+
   it("uses one policy and handles an unregistered new release workflow without a 404 query", async () => {
     expect(await discoverTimings([stagingWorkflow])).toEqual({ queried: [1], artifacts: [10], output: { run: "10" } });
     expect(await discoverTimings([stagingWorkflow, { id: 2, path: ".github/workflows/production.yml" }]))
@@ -395,6 +388,11 @@ describe("shared timing discovery adapters", () => {
   it.each(["workflows", "runs", "artifacts"])("uses committed timings when the %s request fails", async failAt => {
     const warning = vi.fn();
     expect((await discoverTimings([stagingWorkflow], false, failAt, warning)).output).toEqual({});
+    expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("using committed file timings."));
+    warning.mockClear();
+    const listArtifactsForRepo = vi.fn().mockRejectedValue(new Error("Archive API failed"));
+    expect((await discoverTimings([stagingWorkflow], false, failAt, { warning, listArtifactsForRepo })).output).toEqual({});
+    expect(listArtifactsForRepo).toHaveBeenCalledExactlyOnceWith(archiveQuery);
     expect(warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("using committed file timings."));
   });
 });

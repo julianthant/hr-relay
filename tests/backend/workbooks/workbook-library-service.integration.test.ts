@@ -8,7 +8,8 @@ import { ArtifactRefSchema } from '../../../src/models/artifacts/artifacts.js';
 import { MatchSpreadsheetInputSchema } from '../../../src/models/processing/roster/match-spreadsheet.js';
 import { editSpreadsheetCell, updateSpreadsheetFields, sortSpreadsheet } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { importWorkbook as importSpreadsheet, writeWorkbookXlsx as spreadsheetXlsx } from '../../../src/rules/spreadsheets/workbook-io.js';
-import { prepareSpreadsheetColumns, selectSpreadsheetColumns, spreadsheetColumnErrors, spreadsheetColumnValueIssues } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
+import { prepareSpreadsheetColumns } from '../../../src/rules/spreadsheets/column-mapping.js';
+import { selectSpreadsheetColumns, spreadsheetColumnErrors, spreadsheetColumnValueIssues } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
 import { CANONICAL_FIELDS } from '../../../src/models/fields/registry.js';
 import { defineIntakeProjection } from '../../../src/models/intake/projection.js';
 import { confirmBinding, detectColumns, ColumnMappingSchema, headerFingerprint } from '../../../src/models/intake/mapping.js';
@@ -22,6 +23,7 @@ import { afterEach, expect, it } from "vitest";
 import { createWorkbookLibraryRepository } from "../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { WorkbookLibraryError } from "../../../src/backend/workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
+import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 
 const databases: DatabaseSync[] = [];
@@ -77,6 +79,25 @@ it("refuses stale versions and identity changes without touching the current wor
   failure(() => f.service.save(created.libraryId, 2, { ...created.workbook, sheets: [] }), "WORKBOOK_INVALID");
   expect(f.service.read(created.libraryId)).toEqual(saved);
   failure(() => f.service.read("missing"), "WORKBOOK_NOT_FOUND");
+});
+
+it("reports recovery for a protected column while a malformed mapping save stays invalid", () => {
+  const { service } = fixture(), created = service.create(workbook());
+  const edited = structuredClone(created.workbook);
+  edited.sheets[0].rows[1].cells[1].value = "Saved note";
+  const saved = service.save(created.libraryId, created.version, edited);
+  const remapped = structuredClone(saved.workbook);
+  const binding = remapped.sheets[0].columnBindings?.[1];
+  if (binding === undefined) throw new Error("Expected the saved Notes binding");
+  binding.fieldId = null;
+  binding.basis = "unmapped";
+  const code = "WORKBOOK_MAPPING_SAVE_REFUSED";
+  expect(() => service.save(created.libraryId, saved.version, remapped)).toThrow(expect.objectContaining({
+    name: "WorkbookLibraryError", code, disposition: "invalid", retryable: false, message: ERROR_CATALOG[code].text,
+  }));
+  remapped.sheets[0].width++;
+  failure(() => service.save(created.libraryId, saved.version, remapped), "WORKBOOK_INVALID");
+  expect(service.read(created.libraryId)).toEqual(saved);
 });
 
 it("orders a populated library by saved time with stable identity tie breaking", () => {
