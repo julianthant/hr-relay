@@ -125,7 +125,8 @@ export function reviewCommands({ database, clock, root }: Review, run: RunRecord
     return { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
       family: "ocr-review" as const, type, target: { runId: run.envelope.runId, expectedRevision },
       payload: type === "correct-ocr-record" ? { recordId: record.recordId, fields: correctedRecord, assertedEid: "10800000",
-        ...(root.descriptor.id === "emergency-contact" ? { contactAddress: { kind: "explicit" as const, fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } } } : {}) } : { recordId: record.recordId } };
+        ...(root.descriptor.id === "emergency-contact" ? { contactAddress: { kind: "explicit" as const,
+          fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } } } : {}) } : { recordId: record.recordId } };
   };
   const approval = (selectedRecordIds?: readonly string[]) => {
     const review = database.authority.ocrReviews.latest(run.envelope.runId); assert.ok(review);
