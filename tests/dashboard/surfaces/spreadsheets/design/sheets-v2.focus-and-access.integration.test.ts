@@ -84,7 +84,7 @@ it('consumes workbook-row Enter while leaving a nested button Enter alone', asyn
   assert.equal(document.activeElement === pin, true);
   await enterRow();
   await readyPreview();
-  assert.equal(document.activeElement === button('Back'), true);
+  assert.equal(document.activeElement === button('Spreadsheets'), true);
 });
 
 it('announces a safe open error, focuses Retry and returns to the row after recovery', async () => {
@@ -97,11 +97,11 @@ it('announces a safe open error, focuses Retry and returns to the row after reco
   await vi.waitFor(() => assert.match(host.querySelector('[role="alert"]')?.textContent ?? '', /This spreadsheet couldn't be opened\./u));
   assert.doesNotMatch(host.textContent ?? '', /private|synthetic-workbook/u);
   assert.equal(document.activeElement === button('Retry'), true);
-  assert.equal(document.activeElement === button('Back'), false);
+  assert.equal(document.activeElement === button('Spreadsheets'), false);
   await click(button('Retry'));
   await readyPreview();
   assert.equal(workbookOpen.mock.calls.length, 2);
-  const back = button('Back');
+  const back = button('Spreadsheets');
   back?.focus();
   await click(back);
   assert.equal(document.activeElement === storyRow(), true);
@@ -154,7 +154,7 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
   await act(async () => { preview.dispatchEvent(copy); });
   assert.equal(copy.defaultPrevented, false);
-  await click(button('Back'));
+  await click(button('Spreadsheets'));
   assert.equal(host.querySelector('input[type="file"], button[aria-label^="Pin "], button[aria-label^="Unpin "], button[aria-label^="Add a tag"], a[href]') === null, true);
   assert.ok(host.querySelector('input[aria-label="Search spreadsheets"]'));
   assert.ok(host.querySelector('button[aria-label="Filter by tag"]'));
@@ -261,7 +261,7 @@ it.each([false, true])('focuses Retry on a failed sample pointer open unless Bac
   await render({ ...client, workbookOpen: () => pending.promise }, 'sample');
   await readyLibrary();
   await click(storyRow());
-  const back = button('Back');
+  const back = button('Spreadsheets');
   assert.ok(back);
   assert.equal(document.activeElement === back, true);
   if (manualBack) {
@@ -298,7 +298,7 @@ it('keeps a sample library readable from the start without sending writes', asyn
   assert.ok(storyRow());
   await enterRow();
   await readyPreview();
-  assert.equal(document.activeElement === button('Back'), true);
+  assert.equal(document.activeElement === button('Spreadsheets'), true);
   await click(host.querySelector('button[aria-label="Worksheet"]'));
   const alternate = host.querySelectorAll('ul[aria-label="Worksheets"] button')[1];
   assert.ok(alternate);
@@ -315,7 +315,7 @@ it('keeps a sample library readable from the start without sending writes', asyn
   const copy = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
   await act(async () => { preview.dispatchEvent(copy); });
   assert.equal(copy.defaultPrevented, false);
-  await click(button('Back'));
+  await click(button('Spreadsheets'));
   assert.equal(document.activeElement === storyRow(), true);
   assert.equal(host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]')?.value, 'Onboarding');
   assert.equal(workbookOpen.mock.calls.length, 1);
@@ -333,7 +333,7 @@ it('keeps the tag filter after opening a matching row and returning', async () =
   assert.equal(host.querySelector('button[aria-label="Filter by tag"]')?.textContent, 'Onboarding');
   await enterRow();
   await readyPreview();
-  await click(button('Back'));
+  await click(button('Spreadsheets'));
   assert.equal(document.activeElement === storyRow(), true);
   assert.ok(host.querySelector('button[aria-label="Filter by tag"]'));
   assert.equal(host.querySelector('li[aria-label="Imported contacts.xlsx"]') === null, true);

@@ -69,15 +69,17 @@ async function pickFile() {
   await vi.waitFor(() => assert.equal(draftName()?.value, 'New hires'));
 }
 
-it('keeps an edited import draft while the operator looks at Records', async () => {
+it('shows the References and Records switch only on the main page', async () => {
   await openLibrary();
+  assert.ok(view('records'));
   await pickFile();
-  await type(draftName(), 'December hires');
-  await click(view('records'));
-  await vi.waitFor(() => assert.ok(host.querySelector('[aria-label="Daily record worksheet"]')));
-  await click(view('references'));
-  assert.equal(draftName()?.value, 'December hires');
-  assert.equal(draftName()?.closest('[hidden]') === null, true);
+  assert.ok(!view('records'));
+  await click(button('Discard', host));
+  assert.ok(view('records'));
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  assert.ok(!view('records'));
+  await click(button('Spreadsheets', host));
+  assert.ok(view('records'));
 });
 
 it.each(['Discard', 'Spreadsheets'])('asks before %s drops an edited import draft', async exit => {
@@ -102,12 +104,13 @@ it('discards an unchanged import draft without a question', async () => {
   assert.equal(draftName() === null, true);
 });
 
-it('puts the read-only notice inside the heading of an open spreadsheet', async () => {
+it('shows one Read-only tag beside the title of an open spreadsheet', async () => {
   await openLibrary('sample');
   await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
   const heading = host.querySelector('[data-sheet] header');
-  assert.match(heading?.textContent ?? '', /^Onboarding list\.xlsx.*Sample dashboard is read-only\./u);
-  assert.equal(host.textContent?.match(/You can search, filter and open spreadsheets\./gu)?.length, 1);
+  assert.match(heading?.textContent ?? '', /^Onboarding list\.xlsxRead-only/u);
+  assert.equal(host.querySelector('[data-sheet]')?.textContent?.match(/Read-only/gu)?.length, 1);
+  assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
 });
 
 it('mentions the tag filter in the no-match text only while one is set', async () => {
@@ -121,7 +124,7 @@ it('offers the record exports before the table rows', async () => {
   await openLibrary();
   await click(view('records'));
   await vi.waitFor(() => assert.ok(host.querySelector('[aria-label="Daily record worksheet"]')));
-  const exports = host.querySelector('[role="group"][aria-label="Export records"]');
+  const exports = button('Export', host);
   const table = host.querySelector('[aria-label="Daily record worksheet"]');
   assert.ok(exports && table);
   assert.ok(exports.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING);

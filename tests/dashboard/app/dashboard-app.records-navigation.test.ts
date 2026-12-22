@@ -29,6 +29,22 @@ function recordsTransport() {
   return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
 }
 
+const datesTrigger = (host: HTMLElement) => host.querySelector<HTMLElement>('[aria-label^="Dates:"]');
+
+async function openDates(host: HTMLElement) {
+  const trigger = datesTrigger(host);
+  if (!trigger) throw new Error("Missing dates");
+  if (trigger.getAttribute("aria-expanded") !== "true") await act(async () => trigger.click());
+}
+
+async function pressDateSegment(host: HTMLElement, index: number, key: "ArrowUp" | "ArrowDown") {
+  await openDates(host);
+  const segment = document.querySelectorAll<HTMLElement>('[role="group"][aria-label="Dates"] [role="spinbutton"]')[index];
+  if (!segment) throw new Error("Missing date segment");
+  await act(async () => segment.focus());
+  await act(async () => segment.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+}
+
 async function editInput(input: HTMLInputElement | null, value: string) {
   if (!input) throw new Error("Missing input");
   await act(async () => {
@@ -97,7 +113,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host);
   try {
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledWith(selection, expect.any(AbortSignal)));
-    await clickButton(host, "Next page");
+    await clickButton(host, "Next");
     expect(dailyRecords.mock.lastCall?.[0]).toEqual({ ...selection, offset: 100, selectionDigest: RECORD_DIGEST });
     expect(view()?.dailyRecords).toEqual(selection);
     const picker = host.querySelector<HTMLButtonElement>('[aria-label="All results Result"]');
@@ -196,8 +212,8 @@ it("uses the run footer ID and workflow label on an unreadable first read", asyn
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host);
   try {
     const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]')?.textContent;
-    const picker = () => host.querySelector('[aria-label="Person Lookup Workflow workbook"]');
-    expect(host.textContent).toContain("Loading records…");
+    const picker = () => host.querySelector('[aria-label="Person Lookup Workflow"]');
+    expect(host.querySelector('[aria-label="Loading records"]')).toBeTruthy();
     expect.soft(picker()).toBeTruthy();
     await act(async () => response.reject(RECORDS_UNREADABLE));
     const short = runDisplayId(RECORD_RUN, "pl");
@@ -225,13 +241,14 @@ it("keeps a pending download, the second page and a date draft when Settings sea
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords, exportDailyRecords }, host);
   try {
     await vi.waitFor(() => expect(host.textContent).toContain("1–100 of 101"));
-    await clickButton(host, "Next page");
+    await clickButton(host, "Next");
     await vi.waitFor(() => expect(host.textContent).toContain("101–101 of 101"));
-    await clickButton(host, "Export range");
+    await clickButton(host, "Export");
+    await act(async () => document.querySelector<HTMLElement>('[role="menu"] [role="menuitem"]')?.click());
     expect(host.textContent).toContain("Preparing download…");
-    const previous = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Previous page");
+    const previous = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Previous");
     expect(previous?.getAttribute("aria-disabled")).toBe("true");
-    await clickButton(host, "Previous page");
+    await clickButton(host, "Previous");
     const search = host.querySelector<HTMLInputElement>('[aria-label="Search settings"]');
     await editInput(search, "display");
     expect(view()?.settingsQuery).toBe("display");
@@ -239,11 +256,10 @@ it("keeps a pending download, the second page and a date draft when Settings sea
     expect.soft(host.textContent).toContain("101–101 of 101");
     await act(async () => download.resolve({ filename: "daily-records.xlsx", bytes: new ArrayBuffer(1), mediaType: "application/octet-stream" }));
     expect.soft(click).toHaveBeenCalledTimes(1);
-    const to = host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1];
-    await editInput(to, "2026-11-18");
+    await pressDateSegment(host, 0, "ArrowDown");
     await editInput(search, "date");
     expect(view()?.settingsQuery).toBe("date");
-    expect(to?.value).toBe("2026-11-18");
+    expect(datesTrigger(host)?.textContent).toBe("Oct 19 – Nov 21, 2026");
     expect(host.textContent).toContain("Select up to 31 consecutive days in order.");
     expect(dailyRecords).toHaveBeenCalledTimes(2);
   } finally {
@@ -270,13 +286,14 @@ it.each(["linked", "typed"] as const)("explains a %s future Records date without
   try {
     if (input === "typed") {
       await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
-      await editInput(host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1], "2026-12-22");
+      await pressDateSegment(host, 4, "ArrowUp");
     }
     const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]');
     await vi.waitFor(() => expect(alert()?.textContent).toBe("Choose dates through today (Pacific)."));
     expect(alert()?.querySelector("button")).toBeNull();
     expect(dailyRecords).toHaveBeenCalledTimes(input === "linked" ? 1 : 2);
-    await clickButton(host, "Today (Pacific)");
+    await openDates(host);
+    await act(async () => [...document.querySelectorAll<HTMLElement>("button:not([aria-label])")].find(button => button.textContent === "Today")?.click());
     await vi.waitFor(() => expect(dailyRecords.mock.lastCall?.[0]).toMatchObject({ from: "2026-12-21", to: "2026-12-21" }));
     expect(alert()).toBeNull();
   } finally {
@@ -287,7 +304,7 @@ it.each(["linked", "typed"] as const)("explains a %s future Records date without
   }
 });
 
-it.each([["From (Pacific)", 0, "from"], ["To (Pacific)", 1, "to"]] as const)("keeps a date typed into %s and reads it once", async (_label, index, field) => {
+it.each([["From", 1, "ArrowUp", "from"], ["To", 4, "ArrowDown", "to"]] as const)("keeps a date typed into %s and reads it once", async (_label, index, key, field) => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
   const host = document.body.appendChild(document.createElement("div"));
@@ -296,17 +313,9 @@ it.each([["From (Pacific)", 0, "from"], ["To (Pacific)", 1, "to"]] as const)("ke
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host);
   try {
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
-    const input = host.querySelectorAll<HTMLInputElement>('input[type="date"]')[index];
-    if (!input) throw new Error("Missing date input");
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "2026-11-20");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(input.value).toBe("2026-11-20");
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    await pressDateSegment(host, index, key);
     const changed = { ...selection, [field]: "2026-11-20" };
-    await act(async () => {});
     await vi.waitFor(() => expect(view()?.dailyRecords).toEqual(changed));
-    expect(input.value).toBe("2026-11-20");
     expect(dailyRecords).toHaveBeenCalledTimes(2);
     expect(dailyRecords.mock.lastCall?.[0]).toEqual(changed);
   } finally {

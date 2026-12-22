@@ -314,7 +314,7 @@ shows its data with no placeholder frame.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
-  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option and the Records Daily worksheet do.
+  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records shows its dates on one button: "Today", one day or one range. The button opens typed dates, the calendar and presets (`DateRangeInput` with `variant="toolbar"`).
 
 ### Time
 
@@ -405,7 +405,7 @@ The Baton mark appears only in the setup title: the 24 px accent symbol, then "R
 
 ### Page top
 
-Start a data page with `PageHeading`: the title, a one-line description and the page's one main action, then any page notice. A page with several views wraps the heading and its view switch in `PageTop`, with the switch last. The heading row keeps one control height with or without an action. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
+Start a data page with `PageHeading`: the title, a description only when the operator needs it to act, and the page's one main action, then any page notice. A page with several views wraps the heading and its view switch in `PageTop`, with the switch last. The heading row keeps one control height with or without an action. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
 
 ### Settings and setup
 
@@ -582,25 +582,18 @@ The history icon opens History, with two tabs: Chats (the chat list) and Activit
 
 Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notifications/`.
 
-- Spreadsheets opens References with a segmented choice for Records in the standard Settings body rhythm.
-  Records uses compact field labels and a keyboard-focusable scroll region. It states the number of
-  records and distinct identified people before the identity breakdown. Top-align worksheet cells so
-  the row stays identifiable as evidence expands. Action evidence uses the system's display name and
-  plain completion words. An unreadable run alert shows the short ID and the workflow label when
-  available, with Retry or Refresh selection after an export. Explain future dates without a Retry
-  action. When the selection has no matching records, explain why day and range exports are disabled
-  under the export buttons. Exports sit beside the totals and above the table, so the keyboard reaches
-  them before the rows.
+- Spreadsheets opens References with a segmented choice for Records. The choice appears only on the main page, never inside a spreadsheet or an import draft. Neither view has a description.
+- Records has one toolbar row: workflow, dates, result and Export. Export is a menu that asks for a workflow first when none is chosen. Export items without matching records are disabled. One line counts records and people. When some records are not fully identified, one button beside the counts names each kind. State the retained dates when the selection reaches outside them. Group a person's records under one line with the name; use a Person column when nobody has more than one record. A row opens its evidence, Open Logs and Copy run ID. Show the attempt only after the first. An unreadable run alert shows the short ID and the workflow label when available, with Retry, or Refresh selection after an export. Explain future dates without a Retry action.
 - Spreadsheets: in the dark theme a workbook cell fill is drawn as an 18% tint with the normal text colour; the light theme draws it in full.
-- Spreadsheets access: sample and unavailable environments show a read-only notice below the title of the library and the open workbook. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
-- Spreadsheets navigation: focus moves to Back on open. Back is the first control, before the breadcrumb. Held Enter cannot activate Back, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. Back and the breadcrumb restore the focused row and list position.
-- Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added. The References and Records switch stays above the draft, and the draft survives switching. Discard and the breadcrumb drop an unchanged draft at once and ask first when its name, tags or columns changed. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
-- Spreadsheets tags and pins: + on the draft page and on every list row opens one tag menu: search the library's tags, check to add, type to create. A list row shows a pin where Download was, filled when pinned; Download lives in ⋯.
-- Spreadsheets mapping: a Columns side panel sits beside the grid. It has the same maximum height as the grid and scrolls inside. Its top control lists the worksheets with "matched of total" and a search; a fully matched worksheet shows no note. Below it every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
+- Spreadsheets access: sample and unavailable environments show a small Read-only tag beside the title. An unavailable environment also shows a notice below the title. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
+- Spreadsheets navigation: focus moves to the Spreadsheets link on open. It is the first control and the only way back in the page. Held Enter cannot activate it, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. It restores the focused row and list position.
+- Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added. Discard and the Spreadsheets link drop an unchanged draft at once and ask first when its name, tags or columns changed. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
+- Spreadsheets tags and pins: Add tag on the draft page and + on every list row open one tag menu: search the library's tags, check to add, type to create. A list row shows a pin where Download was, filled when pinned; Download lives in ⋯.
+- Spreadsheets mapping: a Columns side panel sits beside the grid. It has the same maximum height as the grid and scrolls inside. Its top control lists the worksheets with "matched of total" and a search; a fully matched worksheet shows no note. A read-only sheet lists its mapped fields, then names the rest on one line. Otherwise every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
 - A saved worksheet with missing bindings keeps its preview and worksheet picker. The Columns
   panel explains that it needs setup and offers Set up column mapping when writes are available.
   Field pickers return after save readback confirms setup.
-  Back and the breadcrumb keep an unconfirmed save or mapping copy pending while returning to the
+  The Spreadsheets link keeps an unconfirmed save or mapping copy pending while returning to the
   library. Reopening in the same dashboard session restores the held draft. Reload saved columns
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
 - Analytics: Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.

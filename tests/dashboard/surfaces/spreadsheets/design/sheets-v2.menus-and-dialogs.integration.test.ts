@@ -328,8 +328,8 @@ it('restores the list scroll and the opened row focus when Back is chosen while 
   await click(host.querySelector('li[aria-label="Keys.xlsx"]'));
   assert.ok(host.querySelector('[role="status"][aria-busy="true"][aria-label="Opening Keys.xlsx"]'));
   assert.equal(host.scrollTop, 0);
-  assert.equal(document.activeElement === byText('button', 'Back'), true);
-  await click(byText('button', 'Back'));
+  assert.equal(document.activeElement === byText('button', 'Spreadsheets'), true);
+  await click(byText('button', 'Spreadsheets'));
   await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('li[aria-label="Keys.xlsx"]'), true));
   assert.equal(host.scrollTop, 240);
   assert.deepEqual(wiring.adapter.close.mock.calls, [['keys']]);
@@ -351,7 +351,7 @@ it('ignores held Enter on Back and on the restored row while accepting a new pre
   row()?.focus();
   assert.equal(await pressEnter(row()), true);
   await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
-  const back = byText('button', 'Back');
+  const back = byText('button', 'Spreadsheets');
   assert.equal(document.activeElement === back, true);
   assert.equal(await pressEnter(back, true), true);
   assert.equal(document.activeElement === back, true);
@@ -361,7 +361,7 @@ it('ignores held Enter on Back and on the restored row while accepting a new pre
   assert.equal(await pressEnter(row(), true), true);
   assert.equal(document.activeElement === row(), true);
   assert.equal(await pressEnter(row()), true);
-  assert.equal(document.activeElement === byText('button', 'Back'), true);
+  assert.equal(document.activeElement === byText('button', 'Spreadsheets'), true);
 });
 
 it.each(['keyboard', 'pointer'])('ignores held Enter on focused open Retry and accepts a later %s retry', async activation => {
@@ -494,8 +494,8 @@ it('preserves background focus through open failures and discards a retry that s
   await render(served);
   assert.equal(document.activeElement === section, true);
   await click(retry());
-  assert.equal(document.activeElement === byText('button', 'Back'), true);
-  await click(byText('button', 'Back'));
+  assert.equal(document.activeElement === byText('button', 'Spreadsheets'), true);
+  await click(byText('button', 'Spreadsheets'));
   assert.equal(document.activeElement === row(), true);
   const saved = await client.workbookOpen('plain');
   await act(async () => {

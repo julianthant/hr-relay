@@ -133,8 +133,8 @@ const chooseFailed = async (page: Page): Promise<void> => {
 };
 
 const chooseWorkbook = async (page: Page): Promise<void> => {
-  await page.getByText(/distinct identified|Couldn’t load records/).first().waitFor();
-  await page.getByRole("button", { name: "All workflows Workflow workbook" }).press("Enter");
+  await page.getByText(/\d+ records? ·|Couldn’t load records/).first().waitFor();
+  await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
   await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
 };
 
@@ -161,20 +161,21 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
   };
 }
 const RECORDS = {
-  loading: { ...recordsScene("loading", 'text="Loading records…"'), slowFetch: { region: '[aria-label="Daily records"]' } },
+  loading: { ...recordsScene("loading", '[aria-label="Loading records"]'), slowFetch: { region: '[aria-label="Daily records"]' } },
   loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
   light: recordsScene("light", '[aria-label="Daily record worksheet"]'),
-  empty: recordsScene("empty", 'text="No retained records yet."'),
-  "no-match": recordsScene("no-match", 'text="Day and range exports need records that match this selection."', then(chooseWorkbook, chooseFailed)),
+  empty: recordsScene("empty", 'text="No retained records yet"'),
+  "no-match": recordsScene("no-match", 'text="No records match this selection."', then(chooseWorkbook, chooseFailed)),
   "future-date": recordsScene("future-date", 'text="Choose dates through today (Pacific)."', async page => {
-    await page.getByLabel("To (Pacific)", { exact: true }).fill("2026-12-22");
+    await page.getByRole("button", { name: /^Dates:/ }).click();
+    await page.getByRole("group", { name: "Dates" }).getByRole("spinbutton").nth(4).press("ArrowUp");
   }),
   failed: recordsScene("failed", "text=/Couldn't load records/"),
   unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),
-  paged: recordsScene("paged", "text=/101–101 of 101/", click("Next page")),
-  stale: recordsScene("stale", 'text="Records changed."', click("Next page")),
+  paged: recordsScene("paged", "text=/101–101 of 101/", click("Next")),
+  stale: recordsScene("stale", 'text="Records changed."', click("Next")),
   "export-failed": recordsScene("export-failed", "text=/Couldn't download records/", then(
-    async page => page.getByRole("table", { name: "Daily record worksheet" }).waitFor(), chooseWorkbook, click("Export day"),
+    async page => page.getByRole("table", { name: "Daily record worksheet" }).waitFor(), chooseWorkbook, click("Export"), async page => page.getByRole("menuitem", { name: "Excel (.xlsx)" }).first().click(),
   )),
 } satisfies Record<RecordsState, Story>;
 

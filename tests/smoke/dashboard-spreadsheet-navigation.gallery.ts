@@ -22,11 +22,11 @@ async function openSampleWorkbookByKeyboard({ page }: { page: Page }) {
   await expect(page.getByRole("button", { name: "Import", exact: true })).toHaveCount(0);
   await row.press("Enter");
   await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "Spreadsheets" })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(row).toBeFocused();
   await expect(search).toHaveValue("Onboarding");
@@ -54,9 +54,9 @@ async function openInstalledWorkbookByKeyboard({ page }: { page: Page }) {
   const row = page.getByRole("listitem", { name, exact: true });
   await row.press("Enter");
   await expect(page.getByRole("region", { name: "Preview" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
   await expect(page.getByRole("button", { name: `Pin ${name}`, exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").press("Enter");
   await expect(row).toBeFocused();
 }
 
@@ -70,7 +70,7 @@ async function recoverFailedWorkbookOpenByKeyboard({ page }: { page: Page }) {
   await expect(retry).toBeFocused();
   await retry.press("Enter");
   await expect(retry).toBeFocused();
-  await page.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").press("Enter");
   await expect(row).toBeFocused();
 }
 

@@ -725,18 +725,17 @@ Origin-wide browser preferences are never read or adopted.
 ## Spreadsheets
 
 Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
-Records is a separate read-only view in Spreadsheets. Choose a workflow workbook, Pacific calendar
-month and a daily worksheet or range of up to 31 days through today. The picker includes declared workflow
-workbooks in every month. Day labels show retained source run counts for navigation. Each page
+Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
+31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
 groups rows by workflow and opaque person key. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
-a row for attempt and retry evidence or open Logs at the served run partition.
+a row for its evidence, copy the run ID or open Logs at the served run partition.
 
 The URL retains the selected view, workflow, month, dates and result for Back from Logs. Records
 saves its initial dates in its own history entry, and opening Records from References starts
 from today again. The server decides whether a date is in the future, and a refused date shows
-"Choose dates through today (Pacific)." without Retry. Today (Pacific) reads the later of the
+"Choose dates through today (Pacific)." without Retry. Today reads the later of the
 dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
 that the server is on another day, Records selects that day once and reads it, and prefers the
 server's day until the clock's day changes. A refused default day is corrected the same way. A refusal

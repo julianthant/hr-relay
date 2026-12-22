@@ -315,7 +315,7 @@ it('opens a picked file as a draft page whose grid waits for the read, with Add 
   await render();
   await pick('Large roster.csv');
   assert.equal(host.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'Large roster');
-  assert.match(host.textContent ?? '', /Not in the library yet/u);
+  assert.ok(host.querySelector('input[type="radio"][value="records"]') === null);
   assert.ok(host.querySelector('[role="status"][aria-busy="true"][aria-label="Opening Large roster"]'));
   assert.equal(button('Add to library')?.disabled, true);
   await click(button('Discard'));
@@ -557,7 +557,7 @@ it('returns to a nearby row when the opened spreadsheet leaves the library', asy
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true }), make('keys', 'Keys.xlsx')];
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
-  assert.equal(document.activeElement === button('Back'), true);
+  assert.equal(document.activeElement === button('Spreadsheets'), true);
   wiring.catalog = [make('keys', 'Keys.xlsx')];
   await render();
   assert.equal(host.querySelector('li[aria-label="Roster.xlsx"]') === null, true);

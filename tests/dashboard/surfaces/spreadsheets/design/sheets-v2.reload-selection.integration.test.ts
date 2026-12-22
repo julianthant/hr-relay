@@ -182,7 +182,7 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     assert.equal(employeeNotes() === null, true, 'The held mapping is read-only until the save is reconciled');
     assert.equal(heldPanel.querySelector('button[data-mapping-field]') === null, true);
     assert.equal(save.mock.calls.length, 1);
-    await click(view.button('Back'));
+    await click(view.button('Spreadsheets'));
     await click(view.row());
     await click(reload());
     await vi.waitFor(() => assert.ok(employeeNotes(), 'The confirmed Employee ID mapping is editable again'));
@@ -246,7 +246,7 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     await vi.waitFor(() => assert.ok(discard()));
     assert.match(panel(), /Employee IDNotes/u);
     assert.equal(field('Employee ID column, Employee ID') === null, true, 'The saved mapping remains unopened');
-    const back = button('Back');
+    const back = button('Spreadsheets');
     assert.ok(back);
     await act(async () => back.focus());
     await click(back);
@@ -353,7 +353,7 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     assert.equal(reload() === undefined, true, 'The reload action disappears after opening the saved revision');
     await vi.waitFor(() => {
       assert.equal(dialog() === undefined, true, 'Confirmation closes the discard dialog');
-      assert.equal(document.activeElement === button('Back'), true, 'Confirmation returns focus to Back');
+      assert.equal(document.activeElement === button('Spreadsheets'), true, 'Confirmation returns focus to Back');
     });
     assert.doesNotMatch(pageText(), /(?:Earlier column|Column) save confirmed/u);
     assert.equal(save.mock.calls.length, 1);
@@ -393,7 +393,7 @@ it('holds a queued worksheet copy across duplicate activation, Back, reopen and 
     const reload = () => view.button('Reload saved columns');
     await vi.waitFor(() => assert.ok(reload()));
     assert.equal(button() === undefined, true, 'Copy while the previous copy is held');
-    const back = view.button('Back');
+    const back = view.button('Spreadsheets');
     assert.ok(back);
     await act(async () => back.focus());
     await click(back);
