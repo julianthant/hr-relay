@@ -4,7 +4,7 @@ import {
   AssistantAcceptedTurnSchema, AssistantDeliverySchema, AssistantMessageKindSchema,
   AssistantStoredMessageSchema, AssistantTurnQueueSchema,
 } from "./edits.js";
-import { ASSISTANT_START_ROWS_MAX, AssistantProposalMarkSchema } from "./proposals.js";
+import { ASSISTANT_START_ROWS_MAX } from "./proposals.js";
 import { FailureCode, ReplyLabelSchema } from "./vocabulary.js";
 import {
   ASSISTANT_MESSAGES_MAX, AssistantMessageRecordSchema, AssistantConversationViewSchema,
@@ -71,6 +71,8 @@ export const AssistantChainProgressSchema = z.strictObject({
     AssistantSessionPartSchema,
   ])).min(1).max(1 + ASSISTANT_START_ROWS_MAX),
 });
+export const AssistantProposalMarkSchema = z.strictObject({ messageId: z.uuid(), from: z.number().int().nonnegative(), state: z.enum(["open", "answered", "superseded"]) });
+export type AssistantProposalMark = z.infer<typeof AssistantProposalMarkSchema>;
 export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSchema.extend({
   sessions: z.array(AssistantSessionViewSchema).max(ASSISTANT_MESSAGES_MAX),
   chain: AssistantChainProgressSchema.optional(),
