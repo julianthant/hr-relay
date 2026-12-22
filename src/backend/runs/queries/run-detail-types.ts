@@ -108,6 +108,7 @@ export interface RunDetailQueryDeps {
     delegationWait?(runId: string): import("../../../models/run/summary.js").DelegationWaitState | null;
     getRun(runId: string): RunRecord | undefined;
     readRunResult?(runId: string): import("../../../models/run/result.js").RunResultRecord | undefined;
+    readReplayEvent?(eventId: string, runId: string): import("../../../models/events/timeline.js").TimelineEventRecord | undefined;
     latestCheckpoint(
       workflowId: string,
       itemId: string,

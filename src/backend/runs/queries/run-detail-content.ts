@@ -1,5 +1,5 @@
 import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
-import { readStoredRunTimeline, readStoredRunTitle } from "./stored-run-read.js";
+import { readStoredRunTitle } from "./stored-run-read.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
@@ -96,11 +96,7 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
 export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
   const { row, authority, readCheckpoints, delegationWait, deps: { canonical, authority: evidence } } = facts;
   const { timelineWire, referenceReviews } = events;
-  let records = facts.nativeRecords.length === 0 ? undefined : events.nativeById;
-  const readReplayEvent = (id: string) => {
-    records ??= new Map(readStoredRunTimeline(facts.deps, authority).map(record => [record.eventId, record]));
-    return records.get(id);
-  };
+  const readReplayEvent = (id: string, runId: string) => events.nativeById.get(id) ?? evidence.readReplayEvent?.(id, runId);
   return {
     events: timelineWire,
     ...(facts.timeline === undefined || row === undefined ? {} : {
