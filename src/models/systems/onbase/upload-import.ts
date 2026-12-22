@@ -7,6 +7,8 @@ export const OnbaseCommitImport = defineTaskContract({
   id: taskId("onbase/upload-import"), title: "Import Emergency Contact once", effect: "commit", input: OnbaseTargetSchema, output: OnbaseImportOutputSchema,
   errorCodes: ONBASE_IMPORT_ERROR_CODES, subject: ONBASE_IMPORT_SUBJECT, scenarios: ["onbase/committed", "onbase/unknown"],
   writeSafety: {
+    savedRecovery: { membership: "complete-and-stable",
+      identify: ({ ucpathId, documentId }: OnbaseSavedDocument) => ["onbase", "import", ucpathId, documentId] },
     completion: { kind: "upload-verify", verify: { taskId: TaskIdSchema.parse("onbase/verify-import"), effect: "read" }, proofSchema: OnbaseSavedDocumentSchema,
       proofFromOutput: (output: z.output<typeof OnbaseImportOutputSchema>) => output.savedDocument,
       proofFromPresentProbe: ({ proof }: { proof: OnbaseSavedDocument }) => proof, outputFromProof: (proof: OnbaseSavedDocument) => ({ savedDocument: proof }) },

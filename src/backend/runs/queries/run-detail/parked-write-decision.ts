@@ -15,8 +15,8 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   const saved = actions.find(action => action.key === SAVED_ANSWER_KEY);
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
-  const savedHint = transaction !== undefined ? { hint: "Relay verifies this number first." }
-    : record?.savedStaysParked === true ? { hint: SAVED_STAYS_PARKED_HINT } : {};
+  const savedHint = saved?.detail === SAVED_STAYS_PARKED_HINT || record?.savedStaysParked === true ? { hint: SAVED_STAYS_PARKED_HINT }
+    : transaction !== undefined ? { hint: "Relay verifies this number first." } : {};
   if (parked.readBack) {
     const system = record?.system ?? parked.system;
     return projectDecision("read-back-failed", [

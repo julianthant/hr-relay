@@ -8,7 +8,6 @@ import { hasProtectedTransactionInput, retainedRunProtectedBindings } from "../.
 import { IsoInstantSchema, type BrowserSystemId, type IsoInstant } from "../../../../rules/identity/ids.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
-import { confirmsSavedWrite } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
@@ -114,11 +113,12 @@ function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
   const replaysCommittedOutcome = storedCheckpoint !== undefined && (sourceBound === undefined || storedCheckpoint.runId === envelope.runId);
   const recheck = requestedParkedWriteRecheck(deps.authority.authority, run, node);
   const absenceOperator = recheck?.command.type === "resolve-write-absent" ? recheck.command.requestedBy : undefined;
-  const savedAnswer = recheck !== undefined && confirmsSavedWrite(recheck.command);
+  const savedAnswer = recheck?.savedAnswer;
   const payPathRecheck = commitContract.id === "ucpath/submit-paypath-work-study" && recheck?.command.type === "recheck-write";
   if (!payPathRecheck && absenceOperator === undefined && !replaysCommittedOutcome && envelope.buildId !== currentBuildId()) {
     throw new TaskError(commitContract.id, "WRITE_BUILD_CHANGED",
-      "Relay was updated after this run was approved. Retry the run to approve its write under this version.");
+      "Relay was updated after this run was approved. Saved cannot confirm a write parked by an earlier build. "
+        + "Retry the run to approve its write under this version.");
   }
   return { ...input, sourceBound, replay: replaysCommittedOutcome ? storedCheckpoint : undefined, recheck, savedAnswer, absenceOperator, payPathRecheck };
 }

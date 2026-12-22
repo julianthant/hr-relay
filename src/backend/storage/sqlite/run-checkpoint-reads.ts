@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLOutputValue, SQLInputValue } from "node:sqlite";
 import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import { ItemIdSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
+import { FingerprintSchema, IsoInstantSchema, ItemIdSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import { checkpointHistoryTable } from "./isolated-history-store.js";
 
@@ -41,6 +41,10 @@ export function createRunCheckpointReads(database: DatabaseSync, decode: DecodeC
     listByRunAttempt: (workflow, item, run, attempt) => listCheckpoints(database, decode,
       "SELECT * FROM run_checkpoints WHERE workflow=? AND item_id=? AND run_id=? AND attempt=? ORDER BY claim_generation,node_id",
       [WorkflowIdSchema.parse(workflow), ItemIdSchema.parse(item), RunIdSchema.parse(run), PositiveIntSchema.parse(attempt)]),
+    listObservationsBefore: (hashes, fencedAt) => listCheckpoints(database, decode,
+      `SELECT * FROM run_checkpoints WHERE julianday(created_at)<=julianday(?)
+        AND json_extract(payload_json,'$.output.schemaHash') IN (SELECT value FROM json_each(?))`,
+      [IsoInstantSchema.parse(fencedAt), JSON.stringify(hashes.map(hash => FingerprintSchema.parse(hash)))]),
     listByItem: (workflow, item, runId) => listCheckpoints(database, decode,
       `SELECT * FROM ${runId === undefined ? "run_checkpoints" : checkpointHistoryTable(database, runId)} WHERE workflow=? AND item_id=? ORDER BY attempt,claim_generation,node_id`,
       [WorkflowIdSchema.parse(workflow), ItemIdSchema.parse(item)]),

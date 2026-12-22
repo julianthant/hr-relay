@@ -1,4 +1,3 @@
-/** The COMMIT arm of the finalization: the ONE `Save` click, whose completion arm is `save-verify` because Kuali's save signal is worthless in both directions. */
 import { z } from "zod";
 import { EidSchema, ObservationIdSchema, TaskIdSchema, taskId } from "../../../rules/identity/ids.js";
 import { KUALI_RRSS_DISPLAYED_EID } from "../../ui/kuali-rrss-document.js";
@@ -10,7 +9,6 @@ import type { KualiSavedFinalizationProof } from "../../ui/kuali-separation-fina
 import { ContractFieldPathSchema, defineTaskContract } from "../../task/task-contract.js";
 import { EXAMPLE_KUALI_FINALIZATION_FIELDS } from "./match-separation-finalization.js";
 
-/** The commit's own output: the exact document identity and field set the click targeted — not evidence the save landed. */
 export const KualiSaveSeparationFinalizationOutputSchema = z.strictObject({
   savedState: KualiSavedFinalizationProofSchema,
 });
@@ -41,6 +39,8 @@ export const KualiSaveSeparationFinalization = defineTaskContract({
   },
   scenarios: ["separations-kuali-finalization/save-verify-read-back"],
   writeSafety: {
+    savedRecovery: { membership: "complete-and-stable",
+      identify: ({ observedEid, documentNumber }: KualiSavedFinalizationProof) => ["kuali", "finalization", observedEid, documentNumber] },
     completion: {
       kind: "save-verify",
       verify: {

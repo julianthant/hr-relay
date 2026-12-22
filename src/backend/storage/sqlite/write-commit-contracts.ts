@@ -139,12 +139,14 @@ export const AtomicWriteCommitReportSchema = z.strictObject({
 
 export const ResolvedParkedWriteCommitInputSchema = z.strictObject({
   commit:AtomicWriteCommitInputSchema,checkpoint:RunCheckpointRecordSchema,
+  observedRunVersion: PositiveIntSchema,
   expectedIntentVersion:PositiveIntSchema,resolution:ParkedWriteResolutionBindingSchema.extend({decision:z.literal("present")}),
   claim: RunClaimTokenSchema,
 });
 
 export const ResolvedParkedWriteAbsenceInputSchema = z.strictObject({
   writeIntentId:WriteIntentIdSchema,generation:PositiveIntSchema,expectedIntentVersion:PositiveIntSchema,
+  observedRunVersion: PositiveIntSchema,
   settlement:OperatorAbsenceResolutionSchema.required({evidence:true}),
   resolution:ParkedWriteResolutionBindingSchema.extend({decision:z.literal("absent")}),
   claim:RunClaimTokenSchema,

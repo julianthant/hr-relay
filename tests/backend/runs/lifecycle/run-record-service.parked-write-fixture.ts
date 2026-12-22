@@ -163,7 +163,8 @@ function parkedAbsence(getDatabase: () => AuthorityDatabase, seeded: SeededParke
     requestRead();
     if(fault === "run")throw new Error("resolution-fault");
     const active=claimRead();
-    const result=getDatabase().writes.settleResolvedParkedAbsence({writeIntentId:parked.writeIntentId,generation:1,expectedIntentVersion:3,settlement,resolution,claim:active.claim});
+    const result=getDatabase().writes.settleResolvedParkedAbsence({writeIntentId:parked.writeIntentId,generation:1,
+      expectedIntentVersion:3, observedRunVersion:active.run.version, settlement, resolution, claim:active.claim});
     if(fault === "intent")throw new Error("resolution-fault");
     expect(result).toEqual({...base,status:"retryable",settlement,resolvedAt:LATER,updatedAt:LATER,version:4,resolution});
     return active.run;
@@ -218,8 +219,8 @@ export function positive(f:Awaited<ReturnType<typeof fixture>>) {
     repositories.commands.insert(command);repositories.commandAudits.insert(audit);
     f.requestRead();
     const {claim}=writeFenceFixtureInput(f.db,{intent:WRITE_INTENT_ATTEMPTING,attempt:WRITE_ATTEMPT});
-    const report=f.db.writes.commitRecheckedParkedWrite({commit,checkpoint,expectedIntentVersion:3,resolution,claim});
     const running=repositories.runs.get(f.run.envelope.runId)!;
+    const report=f.db.writes.commitRecheckedParkedWrite({commit,checkpoint,expectedIntentVersion:3, observedRunVersion:running.version, resolution, claim});
     repositories.runs.transition({runId:f.run.envelope.runId,expectedVersion:running.version,claim,lifecycle:{state:"queued"},now:LATER});
     return report;
   });

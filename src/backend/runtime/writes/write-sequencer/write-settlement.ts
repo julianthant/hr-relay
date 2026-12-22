@@ -19,7 +19,7 @@ import {
 } from "./write-commit.js";
 import { authorityExceptionDetail, authorityReason, failureMessage, PostFenceWriteFailure } from "./write-failure.js";
 import { refuseStoppedRun } from "./write-fence.js";
-import { SavedAnswerRefusedError } from "./saved-answer-recovery.js";
+import { requireNoEarlierAttestation, requireUnclaimedRecord, SavedAnswerRefusedError } from "./saved-answer-recovery.js";
 import type { WriteSequencerDependencies, WriteSequencerRepositories } from "./write-sequencer-ports.js";
 
 type SettlementDeps = Pick<WriteSequencerDependencies,
@@ -49,7 +49,7 @@ type VerifiedSettlementInput = Readonly<{
   proofSource: "normal-output" | "recovery-probe" | "operator-attestation";
   proofValue: JsonValue;
   outputValue: JsonValue;
-  admit?: (repositories: WriteSequencerRepositories) => void;
+  observedRunVersion?: number;
   deliverCommitEnd?: () => void;
 }>;
 
@@ -228,7 +228,7 @@ function claimedAtFor(context: WriteSequencerContext): string {
 }
 
 async function settleVerified(deps: SettlementDeps, operator: ActorId, input: VerifiedSettlementInput) {
-  const { context, intent, proofSource, proofValue, outputValue, admit, deliverCommitEnd } = input;
+  const { context, intent, proofSource, proofValue, outputValue, observedRunVersion, deliverCommitEnd } = input;
   try {
     const commitContract = context.node.commit.uses;
     const built = buildCommittedSettlement({
@@ -241,14 +241,16 @@ async function settleVerified(deps: SettlementDeps, operator: ActorId, input: Ve
       const runId = context.run.envelope.runId;
       const current = repositories.runs.get(runId);
       if (current === undefined) throw new Error(`run ${runId} disappeared from authority`);
-      if (admit !== undefined) {
-        refuseStoppedRun(current);
-        admit(repositories);
-      }
+      const parkedRead = intent.status === "parked" && intent.recheck !== undefined ? intent : undefined;
+      if (parkedRead !== undefined && observedRunVersion === undefined) throw new Error("parked-write-read-version-required");
+      const saved = { commitContract, intent, proof: proofValue };
+      if (proofSource === "operator-attestation") requireUnclaimedRecord(repositories, saved);
+      else requireNoEarlierAttestation(repositories, saved);
       executeSequencedWriteCommit(deps.authority, {
-        run: { runId, expectedVersion: current.version, claim: context.claim },
+        run: { runId, expectedVersion: parkedRead === undefined ? current.version : observedRunVersion, claim: context.claim },
         checkpoint: built.checkpoint, commit: built.commit,
-      }, { kind: "advance-running", claim: context.claim, claimedAt: claimedAtFor(context), port: deps.lifecycle }, deps.hooks);
+      }, { kind: "advance-running", claim: context.claim, claimedAt: claimedAtFor(context), port: deps.lifecycle,
+        ...(parkedRead === undefined ? {} : { parkedRead }) }, deps.hooks);
     });
     deliverCommitEnd?.();
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);

@@ -15,7 +15,6 @@ import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validati
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import { PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import { acceptsRecheckTransactionId, confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
 import { WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
@@ -166,6 +165,17 @@ function requireResolutionTarget(
     intent: context.intent,
     repositories,
   });
+  const { command } = context;
+  if (command.type === "recheck-write") {
+    const completion = node.commit.uses.writeSafety.completion;
+    const acceptsId = completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
+    if (command.payload.transactionId !== undefined && !acceptsId) {
+      rejectCommandRequest(command, "invalid-value", "This write does not support checking one transaction ID");
+    }
+    if (command.payload.operatorConfirmedSaved === true && command.payload.transactionId === undefined && acceptsId) {
+      rejectCommandRequest(command, "invalid-value", "Enter the transaction number to confirm this save");
+    }
+  }
   return Object.freeze({ descriptor, node });
 }
 
@@ -237,14 +247,6 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       if (context.command.type !== "recheck-write") throw new Error("write-recheck-command-required");
       requireResolvableIntent(context);
       const { node } = requireResolutionTarget(deps, repositories, context, "recheck");
-      const completion = node.commit.uses.writeSafety.completion;
-      if (context.command.payload.transactionId !== undefined
-        && (completion.kind === "receipt" || completion.verify.taskId !== "ucpath/verify-termination")) {
-        rejectCommandRequest(context.command, "invalid-value", "This write does not support checking one transaction ID");
-      }
-      if (confirmsSavedWrite(context.command) && context.command.payload.transactionId === undefined && acceptsRecheckTransactionId(completion)) {
-        rejectCommandRequest(context.command, "invalid-value", "Enter the transaction number to confirm this save");
-      }
       return requestResolution(deps, repositories, context, node);
     },
 

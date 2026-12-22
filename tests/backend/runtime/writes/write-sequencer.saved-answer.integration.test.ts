@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
-import { settledOperatorSaveDecision } from "../../../../src/backend/runs/decisions/decision-answer.js";
+import { settledSaveDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
+import { requireSavedAnswerFence } from "../../../../src/backend/runtime/writes/write-sequencer/saved-answer-recovery.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
+import { savedObservationSource, type SavedRecordIdentity } from "../../../../src/models/task/write-safety.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
+import { observationLeafPaths } from "../../../../src/models/events/data-observation-origin.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
-  absentProbeEvidence, matchingWriteCommit, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID,
+  absentProbeEvidence, matchingWriteCommit, WriteFixtureProofSchema, unknownProbeVerdict, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { prerequisiteWriteFixture } from "../../../support/fixtures/write-prerequisite-fixtures.js";
 import { createTypedRecheckWorld, termination, TYPED_RECEIPT } from "../../../support/helpers/backend/typed-recheck-world.js";
@@ -23,20 +26,27 @@ afterEach(async () => {
   await cleanup();
 });
 
+function identifyReceipt(proof: ReturnType<typeof WriteFixtureProofSchema.parse>): SavedRecordIdentity {
+  return ["ucpath", "synthetic-write", proof.documentNumber ?? "", proof.transactionId];
+}
+
 function unattributedCommit(afterRead: () => void = () => undefined) {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = matchingWriteCommit(false);
   const { completion, idempotency, matchesRetainedProof } = writeSafety;
   return defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
-    writeSafety: { completion, idempotency, matchesRetainedProof: (request, proof) => {
+    writeSafety: { completion, idempotency, savedRecovery: {
+      membership: "complete-and-stable", identify: identifyReceipt, observations: [
+        savedObservationSource(WriteFixtureProofSchema, proof => [identifyReceipt(proof)]),
+      ],
+    }, matchesRetainedProof: (request, proof) => {
       afterRead();
       return matchesRetainedProof?.(request, proof) === true;
     } } });
 }
 
-async function parkedWorld(afterRead?: () => void) {
-  const source = { eid: String(WRITE_FIXTURE_EID) };
-  const commit = unattributedCommit(afterRead);
-  const { descriptor } = prerequisiteWriteFixture("always-rerun", () => source.eid, commit);
+async function parkedWorld(afterRead?: () => void, optedIn = true) {
+  const commit = optedIn ? unattributedCommit(afterRead) : matchingWriteCommit(false);
+  const { descriptor } = prerequisiteWriteFixture("always-rerun", () => String(WRITE_FIXTURE_EID), commit);
   const h = await roundTrip(descriptor, undefined, descriptor, commit);
   assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
   const original = parkedIntent(h.database);
@@ -58,7 +68,7 @@ async function parkedWorld(afterRead?: () => void) {
     assert.equal(h.world.events.some(event => /prepare|stage|fence|commit-click/u.test(event)), false);
     return held;
   };
-  return { h, source, original, request, assertHeld };
+  return { h, original, request, assertHeld };
 }
 
 type World = Awaited<ReturnType<typeof parkedWorld>>;
@@ -104,6 +114,24 @@ describe("the operator's Saved answer", () => {
     assert.equal(h.world.events.some(event => event.startsWith("commit-click")), false);
   });
 
+  it("leaves a contract without Saved opt-in parked before a fresh read", async () => {
+    const { h, request, assertHeld } = await parkedWorld(undefined, false);
+    request();
+    h.world.probeResults.push({ state: "present", proof: receipt });
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    assert.equal(h.world.probeResults.length, 1);
+    assert.match(assertHeld().message, /cannot confirm this write from its read/u);
+  });
+
+  it.each([
+    [2, "always", false, /fenced again/u],
+    [1, "always", true, /source-bound repeat/u],
+    [1, "on-retry", false, /without a complete pre-write read/u],
+  ] as const)("refuses fence generation %s, policy %s, source-bound %s when absence is unproved", async (generation, probePolicy, sourceBound, reason) => {
+    const { original } = await parkedWorld();
+    assert.throws(() => requireSavedAnswerFence({ commitContract: unattributedCommit(), intent: { ...original, generation }, probePolicy, sourceBound }), reason);
+  });
+
   it("never settles a match when the command carries no Saved answer", async () => {
     const { h, request, assertHeld } = await parkedWorld();
     request(false);
@@ -128,9 +156,13 @@ describe("the operator's Saved answer", () => {
   });
 
   it("reads nothing when the original input cannot be confirmed", async () => {
-    const { h, source, request, assertHeld } = await parkedWorld();
-    source.eid = OTHER_EID;
+    const { h, original, request, assertHeld } = await parkedWorld();
+    const checkpoints = h.database.authority.runCheckpoints;
+    const earlier = checkpoints.listByItem(original.workflowId, original.itemId).find(({ nodeId }) => nodeId === "eligible");
+    assert.ok(earlier);
     request();
+    assert.equal(checkpoints.insert({ ...earlier, claimGeneration: earlier.claimGeneration + 1,
+      output: { ...earlier.output, value: { eid: OTHER_EID } } }).state, "inserted");
     h.world.probeResults.push({ state: "present", proof: receipt });
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
     assert.equal(h.world.probeResults.length, 1);
@@ -151,12 +183,18 @@ describe("the operator's Saved answer", () => {
     const { runCheckpoints } = h.database.authority;
     const earlier = runCheckpoints.listByItem(original.workflowId, original.itemId).find(({ nodeId }) => nodeId === "confirmed");
     assert.ok(earlier);
+    const origin = earlier.observationOrigins?.[0]?.origin;
+    assert.ok(origin);
     assert.equal(runCheckpoints.insert({ ...earlier, nodeId: "earlier-read",
-      output: { ...earlier.output, value: { rows: [{ transactionId: receipt.transactionId }] } } }).state, "inserted");
+      output: { schemaHash: deriveSchemaHash(WriteFixtureProofSchema, "output"), value: receipt },
+      observationOrigins: observationLeafPaths(receipt).map(path => ({
+        path, origin: { ...origin, nodeId: "earlier-read", field: String(path[0]), path: [] },
+      })),
+    }).state, "inserted");
     request();
     h.world.probeResults.push({ state: "present", proof: receipt });
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
-    assert.equal(assertHeld().message, "Relay found a matching record, but it existed before this write was sent. The write stays parked.");
+    assert.equal(assertHeld().message, "Relay found a record indistinguishable from one it read before this write was sent. The write stays parked.");
   });
 
   it("refuses a termination's Saved answer without its transaction ID", async () => {
@@ -187,8 +225,9 @@ describe("the operator's Saved answer", () => {
     await h.resume();
     const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
     assert.ok(run);
-    const decision = settledOperatorSaveDecision(h.database.authority, run, () => "Operator");
-    assert.deepEqual(decision?.answer?.actor, { kind: "person", name: "Operator" });
+    const decision = settledSaveDecisions(h.database.authority, run, () => "Operator")[0]?.decision;
+    assert.ok(decision);
+    assert.deepEqual(decision.answer?.actor, { kind: "person", name: "Operator" });
     assert.equal(decision.options[0]?.hint, "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.");
   });
 });

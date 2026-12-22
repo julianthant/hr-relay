@@ -183,7 +183,7 @@ function parkedWriteActions(
   return [
     recheck,
     { ...recheck, key: SAVED_ANSWER_KEY, label: "Saved", detail: savedStaysParked ? SAVED_STAYS_PARKED_HINT : SAVED_ANSWER_HINT, placement: ["review"], confirmsSaved: true,
-      confirm: { title: "Confirm the write saved", body: savedStaysParked ? `Relay reads ${intent.system}; submits nothing. ${SAVED_STAYS_PARKED_HINT}`
+      confirm: { title: "Confirm the write saved", body: savedStaysParked ? `Submits nothing. ${SAVED_STAYS_PARKED_HINT}`
           : `Relay reads ${intent.system}; submits nothing. It records your confirmation only if one record matches.`,
         confirmLabel: "It saved", tone: "neutral" } },
     ...(needsQueuedCheck ? [{ ...recheck, key: READ_BACK_CHECK_KEY, placement: ["review"] }] : []),
