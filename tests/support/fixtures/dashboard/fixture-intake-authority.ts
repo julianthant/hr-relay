@@ -93,6 +93,7 @@ function compose(state: IntakeState) {
     authority: {
       queueParents: envelopes => state.database.authority.dependencies.parents(envelopes),
       listCheckpoints: (workflowId, itemId) => state.database.authority.runCheckpoints.listByItem(workflowId, itemId),
+      readReplayEvent: (eventId, runId) => state.database.authority.timelineEvents.get(eventId, runId),
       listGateResults: runId => state.database.authority.gateResults.listByRun(runId),
       runStateFacts: state.database.authority.runStateFacts,
       listWorkerPools: () => state.database.authority.workerPools.list(),

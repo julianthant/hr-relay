@@ -34,7 +34,7 @@ it("shows the hire review's split legal and preferred names before approval", as
 });
 
 it("prefills a served text input with the rejected value", async () => {
-  const { host, done } = await render(served({}, [{ id: "retry-with-value", label: "Enter EID", hint: "Start again.", send: { via: "start-plan" },
+  const { host, done } = await render(served({ type: "correct-value", title: "Enter the EID" }, [{ id: "retry-with-value", label: "Enter EID", hint: "Start again.", send: { via: "start-plan" },
     input: { kind: "text", label: "Employee ID", pattern: "^10\\d{6}$", prefill: "1003187" } }]));
   try {
     assert.equal(host.querySelector<HTMLInputElement>("input")?.value, "1003187");

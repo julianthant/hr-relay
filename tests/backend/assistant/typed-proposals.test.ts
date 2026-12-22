@@ -8,7 +8,7 @@ import { parseInputRunText, toRawSubmission } from "../../../src/models/workflow
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { workflowPlanning } from "../../../src/workflow-kit/workflow.js";
 import type { AssistantProposalDraft, AssistantToolContext } from "../../../src/backend/assistant/plugins/plugin.js";
-import { AssistantAcceptedTurnSchema, AssistantProposalOperationSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import { AssistantAcceptedTurnSchema, AssistantProposalOperationSchema, AssistantProposalSnapshotSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
@@ -160,7 +160,12 @@ it("proposes 1 to 20 rows from per-row fresh plans with the reviewed options and
 
 it("runs each reviewed row under its own claim and command after the typed yes, once, even hours after the proposal", async () => {
   const w = world(), { record } = await w.propose("propose_workflow_start", { workflow: "person-lookup", entries: entries(2), dryRun: false });
+  assert.equal(w.f.submitted.length, 0);
+  assert.deepEqual(w.states(record.snapshot.id), ["not-started", "not-started"]);
+  assert.equal(AssistantProposalSnapshotSchema.safeParse({ ...record.snapshot, rows: [...record.snapshot.rows].reverse() }).success, false);
+  assert.equal(AssistantProposalSnapshotSchema.safeParse({ ...record.snapshot, label: "Changed" }).success, false);
   w.f.clock.advanceWall(3 * 3_600_000);
+  assert.equal(w.f.owner.open(w.chat)?.snapshot.id, record.snapshot.id);
   const attempt = w.yes(record), reply = await w.answer(attempt);
   assert.equal(w.f.submitted.length, 2);
   assert.deepEqual(w.f.submitted.map(entry => entry.attribution), record.snapshot.rows.map(row => ({ kind: "assistant", requestedBy: "local-operator", profileId: w.storage.profileId(),
@@ -191,7 +196,14 @@ it("refuses a row whose fresh plan no longer matches what was reviewed while the
   const w = world(), { record } = await w.propose("propose_workflow_start", { workflow: "person-lookup", entries: entries(3), dryRun: false });
   let plans = 0;
   const plan = w.f.ports.plans.plan.bind(w.f.ports.plans);
-  w.f.ports.plans.plan = input => { w.f.knobs.workbookVersion = ++plans === 2 ? 2 : 1; return plan(input); };
+  w.f.ports.plans.plan = input => {
+    assert.ok(record.snapshot.options);
+    assert.ok(typeof input === "object" && input !== null && "browserMode" in input && "captureBrowserScreenshots" in input);
+    assert.equal(input.browserMode, record.snapshot.options.browserMode);
+    assert.equal(input.captureBrowserScreenshots, record.snapshot.options.captureBrowserScreenshots);
+    w.f.knobs.workbookVersion = ++plans === 2 ? 2 : 1;
+    return plan(input);
+  };
   const reply = await w.answer(w.yes(record));
   assert.deepEqual(w.states(record.snapshot.id), ["applied", "refused", "applied"]);
   assert.equal(w.f.submitted.length, 2);
@@ -281,6 +293,16 @@ it("names dry-run and read-only confirmation actions without promising a filing"
   assert.equal(read.f.submitted.length, 0);
 });
 
+it("shows the effect text in the rendered proposal and leaves it out of the stored proposal record", async () => {
+  const w = world();
+  const { draft, record } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: true });
+  assert.equal(draft.effect, "Stops before the commit: Clear Pending Terminations.");
+  assert.ok(assistantProposalParts(draft).some(part => part.kind === "text" && part.runs.some(run => run.kind === "plain" && run.text === draft.effect)));
+  const stored = w.storage.database.prepare("SELECT snapshot_json FROM assistant_proposals WHERE id=?").get(record.snapshot.id)?.snapshot_json;
+  assert.ok(typeof stored === "string" && stored.includes(draft.label));
+  assert.equal(stored.includes("Stops before the commit"), false);
+});
+
 it("names the step a dry run stops before from the descriptor, and none for a live read", () => {
   const descriptor = (id: string) => { const found = DESCRIPTORS.find(candidate => candidate.id === id); assert.ok(found); return found; };
   assert.equal(dryRunStopStep(descriptor("separations")), "Clear Pending Terminations");
@@ -296,6 +318,7 @@ it("shows Separations document identities from the real planned canonical inputs
   });
   assert.deepEqual(rows, [{ kind: "document", documentNumber: "4502" }, { kind: "document", documentNumber: "4510" }]);
   assert.deepEqual(plannedRowDisplay("separations", { value: { documentNumber: "4502" } }), { kind: "request" });
+  assert.deepEqual(plannedRowDisplay("separations", { schemaHash, value: { modelText: "4502" } }), { kind: "request" });
 });
 
 it("shows an Emergency Contact PDF start row as its attached file, never as a person", () => {
@@ -316,6 +339,7 @@ it("keeps a row whose submit failed UNKNOWN, never reclaims it and runs the next
   const [row] = record.snapshot.rows;
   assert.ok(row);
   assert.equal(w.f.ports.store.claimRow(record.snapshot.id, row.id, randomUUID()), false);
+  assert.deepEqual(w.states(record.snapshot.id), ["unknown", "applied"]);
 });
 
 it("stops issuing commands once the accepted turn is retired", async () => {

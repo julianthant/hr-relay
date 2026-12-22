@@ -57,19 +57,21 @@ async function stageAttachment(file: File, attached: AssistantFile, served: Serv
 type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts; isCurrent: () => boolean; onDispatched: () => void }>;
 
 async function sendWork({ value, conversation, served, ports, isCurrent, onDispatched }: SendRound): Promise<AssistantConversation> {
+  const revision = served.queue?.displayedRevision();
   const attachments = value.files.map(file => ({ id: file.id, name: file.name }));
   const next = { ...conversation, files: [...conversation.files, ...value.files] };
   for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
   if (!isCurrent()) return next;
   const staged = value.files.filter(file => file.stage?.state === 'staged').map(file => file.id);
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
-    await served.queue.enqueue(value.text, value.approvalMode, staged);
+    const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
+    await served.queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets, worksheet: value.worksheet });
     onDispatched();
     return next;
   }
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
-  served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged });
+  served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged, ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }) });
   onDispatched();
   return next;
 }

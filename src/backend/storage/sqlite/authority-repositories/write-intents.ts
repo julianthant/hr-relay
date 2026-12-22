@@ -53,7 +53,6 @@ function fenceAttempt(connection: WriteIntentConnection, input: unknown) {
   });
 }
 
-/** The re-fence's permanent fields, generation, version and binding proof against the stored intent. */
 function assertRefenceAdvance(current: ReturnType<typeof applyWriteTransition>["intent"], intent: AttemptingIntent): void {
   if (intent.generation !== current.generation + 1) {
     throw new Error(`re-fence of ${intent.writeIntentId} must advance generation ${String(current.generation)} by exactly one, not to ${String(intent.generation)}`);
@@ -199,12 +198,8 @@ function listAttemptingByItem(connection: WriteIntentConnection, input: unknown)
   }));
 }
 
-function listByRun(connection: WriteIntentConnection, runId: string) {
-  const rows = connection.prepare(`
-            SELECT * FROM write_intents
-            WHERE json_extract(payload_json, '$.runId') = ?
-            ORDER BY created_at, id
-          `).all(RunIdSchema.parse(runId));
+function listWriteIntents(connection: WriteIntentConnection, where: string, value: string) {
+  const rows = connection.prepare(`SELECT * FROM write_intents WHERE ${where} ORDER BY created_at, id`).all(value);
   return Object.freeze(rows.map((row) => connection.parseNativeRow("write_intents",row,WriteIntentRecordSchema)));
 }
 
@@ -255,7 +250,9 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
       IdempotencyKeySchema.parse(idempotencyKey),
     ),
     listAttemptingByItem: (input: unknown) => listAttemptingByItem(connection, input),
-    listByRun: (runId: string) => listByRun(connection, runId),
+    listBySystem: (system: string, settlement: "settled" | "unresolved") => listWriteIntents(connection, settlement === "settled"
+      ? "system = ? AND status IN ('committed', 'observed-present')" : "system = ? AND status IN ('attempting', 'parked')", BrowserSystemIdSchema.parse(system)),
+    listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", RunIdSchema.parse(runId)),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });
 }

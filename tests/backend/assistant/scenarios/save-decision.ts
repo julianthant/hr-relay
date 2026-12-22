@@ -167,7 +167,7 @@ async function assertAnswer(decision: Decision) {
     assert.equal(command.payload.assistantEvidence?.runId, checked.run.envelope.runId);
     assert.equal(command.payload.assistantEvidence?.resultDigest, checked.proof.resultDigest);
     if (scenario === "chain") assert.deepEqual(chains?.latest(conversationId)?.steps.map(step => step.state), ["done", "done"]);
-    else assert.match(JSON.stringify(answer.result.reply.parts), /once Relay verifies the save/u);
+    else assert.match(JSON.stringify(answer.result.reply.parts), /once Relay verifies the selected transaction number and records your answer/u);
   } else assert.equal(command, undefined);
   assert.equal((await send(answerRequest)).kind, "delivery");
   assert.equal(fixture.submitted.length, submits ? 1 : 0);

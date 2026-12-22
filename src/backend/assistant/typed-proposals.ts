@@ -29,9 +29,10 @@ import { type SkippedStart, attribution, createRowCustody, runRow } from "./prop
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
+export const isPlainYes = (text: string): boolean => normalizedAnswer(text) === "yes";
 export function isTypedYes(text: string, proposal?: AssistantProposalSnapshot): boolean {
   return proposal?.rows.some(({ operation }) => operation.kind === "run-action" && operation.action === "recheck-write")
-    ? normalizedAnswer(text) === "yes" : TYPED_YES.has(normalizedAnswer(text));
+    ? isPlainYes(text) : TYPED_YES.has(normalizedAnswer(text));
 }
 export const isIncludeAnyway = (text: string): boolean => normalizedAnswer(text) === "include them anyway";
 

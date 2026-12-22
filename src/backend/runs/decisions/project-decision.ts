@@ -13,7 +13,7 @@ export type ServedOption = Readonly<{
 }>;
 
 export function projectDecision(type: RunDecisionType, served: readonly ServedOption[],
-  extra: Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string; strip?: RunDecisionWire["strip"] }> = {}): RunDecisionWire {
+  extra: Readonly<{ title?: string; context?: string; answer?: DecisionAnswerWire; recommend?: string | null; strip?: RunDecisionWire["strip"] }> = {}): RunDecisionWire {
   const declaration = DECISION_CATALOG[type];
   if (declaration.projected === false) throw new Error(`decision ${type} is catalog-only`);
   const ordered = declaration.gateArms ? served : declaration.options.flatMap(option => {
@@ -21,8 +21,8 @@ export function projectDecision(type: RunDecisionType, served: readonly ServedOp
     return match === undefined ? [] : [{ ...match, label: match.label ?? option.label, hint: match.hint ?? option.hint }];
   });
   if (!declaration.gateArms && ordered.length !== served.length) throw new Error(`decision ${type} served an undeclared option`);
-  const recommended = declaration.gateArms ? ordered[0]?.id
-    : [...(extra.recommend === undefined ? [] : [extra.recommend]), ...declaration.recommended].find(id => ordered.some(option => option.id === id));
+  const candidates = extra.recommend === undefined ? declaration.recommended : extra.recommend === null ? [] : [extra.recommend, ...declaration.recommended];
+  const recommended = declaration.gateArms ? ordered[0]?.id : candidates.find(id => ordered.some(option => option.id === id));
   return RunDecisionWireSchema.parse({
     type,
     title: extra.title ?? declaration.title,

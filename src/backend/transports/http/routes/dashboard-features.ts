@@ -12,7 +12,7 @@ import { registerQueueRoutes } from "./queue.js";
 import { registerIntakeRoutes } from "./intake.js";
 import { registerOcrRoutes } from "./ocr.js";
 import { registerCommandsRoutes } from "./commands.js";
-import { resolveGateArmAnswer, resolveIdentityGateAnswer } from "../../../runs/queries/run-detail.js";
+import { resolveGateArmAnswer, resolveIdentityGateAnswer, resolveSavedWriteAnswer } from "../../../runs/queries/run-detail.js";
 import { registerRunDetailRoutes } from "./run-detail.js";
 import type { DashboardApp, DashboardAppDeps } from "./api-types.js";
 import { registerDataRoutes } from "./data.js";
@@ -42,6 +42,7 @@ export function registerDashboardFeatures(app: DashboardApp, deps: DashboardAppD
     bulkCommandAcceptances: deps.bulkCommandAcceptances, protectedCommandAcceptedAt: deps.protectedCommandAcceptedAt,
     intake: deps.intake, resolveIdentityGateAnswer: (answer, journaled) => resolveIdentityGateAnswer(deps.runDetail, answer, journaled),
     resolveGateArmAnswer: (answer, journaled) => resolveGateArmAnswer(deps.runDetail, answer, journaled),
+    resolveSavedWriteAnswer: (answer, journaled) => resolveSavedWriteAnswer(deps.runDetail, answer, journaled),
     ...(deps.workerCommandResult === undefined ? {} : { workerCommandResult: deps.workerCommandResult }),
     ...(deps.resumeCommandResult === undefined ? {} : { resumeCommandResult: deps.resumeCommandResult }),
     ...(deps.refuseSampleCommand === undefined ? {} : { refuseSampleCommand: deps.refuseSampleCommand }) });

@@ -24,27 +24,30 @@ export type DecisionDeclaration = Readonly<{
 
 const cancelRun: DeclaredOption = { id: "cancel-run", label: "Cancel run", send: { via: "row-action", command: "cancel" } };
 const annotate = { via: "command", family: "failure-resolution", type: "annotate-failure" } as const;
+export const SAVED_ANSWER_HINT = "Relay checks for a match and records confirmation.";
+export const SAVED_STAYS_PARKED_HINT = "Relay cannot confirm this one. It stays parked.";
 const checkAgain: DeclaredOption = { id: "check-again", label: "Check again", hint: "Files nothing.", send: { via: "action", command: "check-parked-write" } };
 const parkedWrite: readonly DeclaredOption[] = [
   checkAgain,
-  { id: "saved", label: "Saved", hint: "Relay verifies first.", send: { via: "action", command: "recheck-write" } },
+  { id: "saved", label: "Saved", hint: SAVED_ANSWER_HINT, send: { via: "action", command: "recheck-write" } },
   { id: "not-saved", label: "Not saved, write it again", send: { via: "action", command: "resolve-write-absent" } },
 ];
 export const MARK_READ_BACK_FAILED: DeclaredOption = { id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run and files nothing.",
   send: { via: "action", command: "fail-read-back" } };
 export const withdrawnFileAgainLabel = (system: string): string => `Withdrawn in ${system}, file again`;
 
-export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string;
+export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string; savedStaysParked?: true;
   id?: Readonly<{ segment: number; prefix?: string; where: (id: string) => string }> }>;
 export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> = Object.freeze({
   "ucpath/create-termination": { record: "termination", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
   "ucpath/delete-pending-terminations": { record: "pending termination removal", system: "UCPath", act: "Save", check: "Smart HR Transactions", again: "remove them again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
-  "ucpath/submit-paypath-work-study": { record: "work-study transaction", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
+  "ucpath/submit-paypath-work-study": { record: "work-study transaction", system: "UCPath", act: "Submit", savedStaysParked: true, check: "Smart HR Transactions", again: "file it again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
   "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again" },
   "ucpath/save-emergency-contact": { record: "emergency contact", system: "UCPath", act: "Save", check: "the employee's emergency contacts", again: "save it again" },
+  "ucpath/save-oath-signature": { record: "Oath Signature date", system: "UCPath", act: "Save", check: "the employee's Oath Signature in Person Profile", again: "save it again" },
   "kuali/save-separation-finalization": { record: "separation document", system: "Kuali", act: "Save", check: "the separation document", again: "save it again",
     id: { segment: 0, prefix: "kuali:", where: id => `document ${id} in Kuali` } },
   "i9/create-profile": { record: "I-9 profile", system: "I-9", act: "Save", check: "the employee's I-9 profile", again: "save it again" },
@@ -69,7 +72,7 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
   "write-unknown": { choiceLabel: "Answer", title: "Did the write save?", recommended: ["saved", "check-again"], options: parkedWrite },
   "read-back-failed": { choiceLabel: "Next step", title: "The write saved, but the read-back failed", recommended: ["check-again"], options: [
     checkAgain,
-    { id: "saved", label: "Checked by hand, continue", hint: "Relay verifies first.", send: { via: "action", command: "recheck-write" } },
+    { id: "saved", label: "Checked by hand, continue", hint: SAVED_ANSWER_HINT, send: { via: "action", command: "recheck-write" } },
     { id: "not-saved", label: withdrawnFileAgainLabel("UCPath"), hint: "Relay checks the system before filing again.", send: { via: "action", command: "resolve-write-absent" } },
     MARK_READ_BACK_FAILED,
   ] },

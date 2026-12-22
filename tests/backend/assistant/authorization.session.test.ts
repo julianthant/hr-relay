@@ -37,6 +37,8 @@ it("starts a transaction-free registered workflow in real mode under the accepte
   assert.equal(entry.outcome.state, "started");
   assert.deepEqual(entry.outcome.state === "started" ? entry.outcome.runIds : [], started.map(run => run.envelope.runId));
   assert.deepEqual(sent.command, entry.claim.command);
+  assert.equal(entry.claim.acceptedTurn.messageId, accepted.messageId);
+  assert.equal(AssistantSessionClaimSchema.safeParse({ ...entry.claim, command: { ...entry.claim.command, source: "dashboard" } }).success, false);
   assert.equal(sent.command.source, "assistant");
   assert.deepEqual(sent.attribution, { kind: "assistant", requestedBy: "local-operator", profileId: s.owner.profileId, conversationId: accepted.conversationId,
     acceptedMessageId: accepted.messageId, binding: { kind: "session", actionId: entry.claim.actionId } });
@@ -62,6 +64,24 @@ it("starts an exact UCPath read from opaque input references and refuses malform
 
   const started = await s.start(turn(s.owner), request.workflowId, request.entries);
   assert.equal(started.length, 1);
+  assert.equal(s.plans[0]?.dryRun, false);
+});
+
+it("admits one OnBase read from an opaque employee ID and refuses the hidden import", async () => {
+  const s = sessionAuthorizationFixture(), references = createAssistantReferenceTable(1);
+  const [tool] = sessionsPlugin().tools;
+  assert.ok(tool?.kind === "session");
+  const masked = maskOperatorText("10000001", references);
+  assert.equal(masked, "[[E1.g1]]");
+  const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: "fixture",
+    operatorText: masked, assertCurrent() {}, assertRetainedCurrent() {} };
+  const request = tool.request({ workflow: "onbase-lookup", entries: [masked] }, context);
+  assert.deepEqual(request, { workflowId: "onbase-lookup", entries: ["10000001"] });
+  const accepted = turn(s.owner);
+  await assert.rejects(s.start(accepted, "onbase", request.entries), refused);
+  assert.equal(s.plans.length, 0);
+  assert.equal((await s.start(accepted, request.workflowId, request.entries)).length, 1);
+  assert.equal(s.plans[0]?.workflowId, "onbase-lookup");
   assert.equal(s.plans[0]?.dryRun, false);
 });
 

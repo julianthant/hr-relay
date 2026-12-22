@@ -1,7 +1,6 @@
 import type { createAssistantController } from "./assistant-controller-model.js";
 import type { AccountAccess } from "./assistant-account-model.js";
 import type { AssistantAction } from "./assistant-model.js";
-import type { AssistantQueries } from '../../client/index.js';
 import { commandAttemptView } from '../../app/commands/command-outcome.js';
 import { composeCommandRequest } from '../../app/commands/command-dispatch.js';
 import { AssistantModelPreferenceCommandRequestSchema } from '../../../rules/commands/commands.js';
@@ -33,12 +32,13 @@ function preferenceVerdict(view: AssistantModelPreferenceView, actual: Assistant
 }
 
 export async function savePreference(
-  client: AssistantQueries, preference: AssistantModelPreference, { binding, abort: { signal } }: PreferenceOwner, current: () => boolean,
+  ctx: ControllerContext, preference: AssistantModelPreference, { binding, abort: { signal } }: PreferenceOwner, current: () => boolean,
 ): Promise<PreferenceSave> {
+  const { client } = ctx;
   const refused = (text: string = ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE) => ({ kind: "refused" as const, text });
   if (client.assistantModelPreference === undefined) return refused();
   const view = AssistantModelPreferenceViewSchema.parse(await client.assistantModelPreference(signal));
-  const { commands } = binding;
+  const { commands } = ctx;
   if (!current() || commands === undefined) return refused();
   const { scope, feedback } = commands;
   if (scope.actorId !== LOCAL_OPERATOR_ACTOR_ID || !Object.is(scope.client, client)) return refused();
@@ -66,18 +66,18 @@ export async function choosePreference(ctx: ControllerContext, preference: Assis
   const { binding } = ctx;
   const current = () => !ctx.retired && ctx.binding === binding;
   try {
-    await savePreference(ctx.client, preference, { binding, abort: new AbortController() }, current);
+    await savePreference(ctx, preference, { binding, abort: new AbortController() }, current);
   } catch (cause) {
-    if (current()) binding.commands?.feedback(dispatchFailure('COMMAND_DISPATCH_FAILED', cause));
+    if (current()) ctx.commands?.feedback(dispatchFailure('COMMAND_DISPATCH_FAILED', cause));
   }
 }
 
 const sessionOf = (ctx: ControllerContext, runId: string) => ctx.state.sessions?.find(session => session.runId === runId);
 
 export async function stopSession(ctx: ControllerContext, { runId }: SessionStop): Promise<void> {
-  if (ctx.retired || ctx.binding.commands === undefined) return;
+  if (ctx.retired || ctx.commands === undefined) return;
   await refreshSessions(ctx);
-  const { commands } = ctx.binding;
+  const { commands } = ctx;
   const before = sessionOf(ctx, runId);
   if (ctx.retired || commands === undefined || !before?.stop) return;
   const { scope, feedback, executor } = commands;

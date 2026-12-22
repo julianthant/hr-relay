@@ -9,14 +9,13 @@ import { LogFeed } from "../../../../../src/dashboard/surfaces/run-detail/logs/l
 import type { LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
-const served = RunDecisionWireSchema.parse({ type: "write-parked", title: "Enter the EID", options: [{ id: "retry-with-value", label: "Enter EID", hint: "Start again.",
+const served = RunDecisionWireSchema.parse({ type: "correct-value", title: "Enter the EID", options: [{ id: "retry-with-value", label: "Enter EID", hint: "Start again.",
   send: { via: "start-plan" }, input: { kind: "text", label: "Employee ID", pattern: "^10\\d{6}$" } }] });
 const steps: readonly LogStep[] = Array.from({ length: 300 }, (_, index) => ({ id: `step-${index}`, time: "10:00 AM", title: `Step ${index}`,
   entries: index === 0
-    ? [{ kind: "decision", id: "decision", time: "10:00 AM", decision: { title: "Enter the EID", state: "parked", served } }]
+    ? [{ kind: "decision", id: "decision", time: "10:00 AM", decision: { title: "Enter the EID", state: "failed", served } }]
     : [{ kind: "note", id: `note-${index}`, time: "10:00 AM", message: `Action ${index}` }] }));
 
-/** jsdom has no layout: keep scrollTop as written and tell the list it moved. */
 const scrollTo = async (scroller: HTMLElement, top: number) => {
   await act(async () => { scroller.scrollTop = top; scroller.dispatchEvent(new Event("scroll")); });
 };

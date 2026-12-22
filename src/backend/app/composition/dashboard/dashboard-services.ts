@@ -117,7 +117,7 @@ function serveAssistant(ctx: Queries, links: Links) {
   const assistantActivity = createAssistantActivityQuery({ database, clock, assertCurrent,
     workflowLabel: workflowId => readableDescriptors.resolve(workflowId)?.label });
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, workbooks: links.workbooks, executeEditCommand: command => commands.execute(command),
-    crossCheck: { workbooks: links.workbooks, cancel: command => commands.submit(command) },
+    crossCheck: { workbooks: links.workbooks, cancel: command => commands.submit(command), filingRuns: lifecycle },
     chainStore: database.authority.assistantChains,
     watchStore: database.authority.assistantRunWatches,
     onRunChange: (runId, listener) => projection.onChange(change => {
