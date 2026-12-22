@@ -47,7 +47,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 `node_modules/.cache/relay/`; runtime package prehooks and the Vitest/Vite configs call it. [Guards and tests](guards-and-tests.md#contract-fingerprints-and-build-id)
 owns the contract fingerprint and build id.
 `npm run web:build` produces the dashboard bundle in `dist/`. The build keeps only React Aria's `en-US` strings, so a browser
-in another language reads English labels with its own date and number formats. `npm run build:backend` bundles every entry that
+in another language reads English labels; date and number formats do not change. `npm run build:backend` bundles every entry that
 `src/backend/app/host/backend-entry.ts` registers into a generation folder, `dist/backend/<hash of its bytes>/app/`, each behind an `<entry>.js` file beside `app/` that
 turns on Node's compile cache; packages stay in `node_modules`. `dist/backend/current` names the published generation. Only `buildRelay` writes `dist/backend`, and only while it holds
 the profile launcher bind; any other build goes to a private folder outside `dist/backend`. `npm run dashboard:prod` and `relay.cmd` run
