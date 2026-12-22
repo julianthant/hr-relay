@@ -3,9 +3,10 @@ import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 
-it.each(["locator", "element handle"])("dispatches one Save click through the development loader using %s", async entry => {
+async function runClickProbe(probe: string) {
   const script = `
     import assert from "node:assert/strict";
+    import { setTimeout as delay } from "node:timers/promises";
     import { chromium } from "playwright";
     import { clickWithMutationCapability } from "./src/backend/systems/browser-shared/mutation-click.ts";
     import { FingerprintSchema, PositiveIntSchema } from "./src/rules/identity/ids.ts";
@@ -19,9 +20,7 @@ it.each(["locator", "element handle"])("dispatches one Save click through the de
         const locator = page.getByRole("button", { name: "Save" });
         const deadline = performance.now() + 5000;
         const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => deadline - performance.now());
-        const target = ${JSON.stringify(entry)} === "locator" ? locator : await locator.elementHandle();
-        await clickWithMutationCapability(capability, target, 5000);
-        assert.equal(await locator.getAttribute("data-clicks"), "1");
+        await (${probe})({ page, locator, capability, clickWithMutationCapability, mintMutationCapability, PositiveIntSchema, FingerprintSchema, delay, assert });
       } finally {
         await browser.close();
       }
@@ -48,4 +47,48 @@ it.each(["locator", "element handle"])("dispatches one Save click through the de
     },
   });
   await owned.stop();
+}
+
+it.each(["locator", "element handle"])("dispatches one Save click through the development loader using %s", async entry => {
+  await runClickProbe(`async ({ locator, capability, clickWithMutationCapability, assert }) => {
+    const target = ${JSON.stringify(entry)} === "locator" ? locator : await locator.elementHandle();
+    await clickWithMutationCapability(capability, target, 5000);
+    assert.equal(await locator.getAttribute("data-clicks"), "1");
+  }`);
+});
+
+it("charges browser sample transport time against the probe deadline", async () => {
+  await runClickProbe(`async ({
+    locator, clickWithMutationCapability, mintMutationCapability, PositiveIntSchema, FingerprintSchema, delay, assert,
+  }) => {
+    const handle = await locator.elementHandle();
+    const evaluate = handle.evaluate.bind(handle);
+    let budget = 5000;
+    handle.evaluate = async (...args) => {
+      const sample = await evaluate(...args);
+      await delay(150);
+      budget = 50;
+      return sample;
+    };
+    const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => budget);
+    await assert.rejects(clickWithMutationCapability(capability, handle, 5000), /probe deadline/u);
+    assert.equal(await locator.getAttribute("data-clicks"), "0");
+  }`);
+});
+
+it("observes the Save click before its navigation replaces the document", async () => {
+  await runClickProbe(`async ({ page, capability, clickWithMutationCapability, delay, assert }) => {
+    const receipt = "https://fixture.invalid/receipt";
+    let requests = 0;
+    await page.route(receipt, async route => {
+      requests++;
+      await delay(50);
+      await route.fulfill({ contentType: "text/html", body: "<output>saved</output>" });
+    });
+    await page.setContent('<a href="' + receipt + '">Save</a>');
+    await clickWithMutationCapability(capability, page.getByRole("link", { name: "Save" }), 5000);
+    assert.equal(page.url(), receipt);
+    assert.equal(await page.locator("output").textContent(), "saved");
+    assert.equal(requests, 1);
+  }`);
 });
