@@ -17,7 +17,8 @@ type Cell = ReturnType<ReturnType<CheckLibrary["createReferenceCapture"]>>["rows
 
 export type WorksheetSourceRow = Readonly<{ position: string; sheetId: string; rowId: string }>;
 export type CheckSubject = Readonly<{ eid: string; rows: readonly WorksheetSourceRow[] }>;
-export type CheckSubjects = Readonly<{ subjects: readonly CheckSubject[]; invalid: readonly WorksheetSourceRow[]; sourceRows: number; worksheet: number }>;
+export type CheckSubjects = Readonly<{ subjects: readonly CheckSubject[]; invalid: readonly WorksheetSourceRow[];
+  sourceRows: number; worksheet: number; worksheetName: string; workbookName: string }>;
 
 function selectWorksheet(workbook: WorkbookLibraryEntry, requested: number | undefined) {
   const count = workbook.worksheets.length, index = (requested ?? 1) - 1;
@@ -100,5 +101,6 @@ export function readCheckScope(library: CheckLibrary, scope: AssistantWorksheetS
     throw error;
   }
   if (selected.size > 0) return CHECK_SCOPE_CHANGED;
-  return { subjects: [...byEid].map(([eid, rows]) => ({ eid, rows })), invalid, sourceRows: scope.rowIds.length, worksheet: index + 1 };
+  return { subjects: [...byEid].map(([eid, rows]) => ({ eid, rows })), invalid, sourceRows: scope.rowIds.length,
+    worksheet: index + 1, worksheetName: entry.worksheets[index].name, workbookName: entry.name };
 }

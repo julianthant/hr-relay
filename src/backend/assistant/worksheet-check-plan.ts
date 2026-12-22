@@ -1,10 +1,11 @@
 import { ASSISTANT_CHATS_MAX, type AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
-import { answersCheck, checkFollowUp, namedCheckIntent, namesSelection, narrowsSelection, refersToSheet, scopedCheckDetails,
+import { answersSource, checkFollowUp, mismatchesScope, namedCheckIntent, namesSelection, narrowsSelection, refersToSheet, scopedCheckDetails,
   type CheckFollowUp, type ScopedCheckDetails } from "./worksheet-check-intent.js";
 import type { WorksheetCheckOutcome } from "./worksheet-check.js";
 
 export const CHECK_MODEL_TEXT = "The operator asked Relay for a worksheet check. Relay handles the wording and the rows locally.";
 const NO_SCOPE = "Open the sheet in Spreadsheets and select or filter the rows first, or name the worksheet in your request. Then ask again.";
+const SCOPE_MISMATCH = "The captured rows do not match what you asked for. Select, filter or clear the selection in the sheet to capture the requested rows, then ask again.";
 const NARROWED = "I can only check the rows you captured. Search or select those rows in the sheet, then ask again without the condition.";
 
 export type RetainedCheck = Readonly<{ outcome: WorksheetCheckOutcome; checkedAt: string }>;
@@ -26,9 +27,13 @@ export function planWorksheetCheck({ message, worksheet }: Readonly<{ message: s
 function planScopedCheck(message: string, worksheet: AssistantWorksheetScope | undefined, memory: CheckMemory | undefined): CheckPlan | undefined {
   const details = scopedCheckDetails(message, memory?.details);
   if (details === undefined) return undefined;
-  const scope = memory !== undefined && answersCheck(message) ? memory.scope : worksheet ?? memory?.scope;
-  if (scope === undefined) return refersToSheet(message) ? { kind: "notice", text: NO_SCOPE } : undefined;
-  return narrowsSelection(message) ? { kind: "notice", text: NARROWED } : { kind: "scoped", scope, details };
+  const needsCapture = refersToSheet(message);
+  if (worksheet === undefined && needsCapture) return { kind: "notice", text: NO_SCOPE };
+  if (narrowsSelection(message)) return { kind: "notice", text: NARROWED };
+  const scope = memory !== undefined && memory.result === undefined && answersSource(message) ? memory.scope : worksheet ?? memory?.scope;
+  if (scope === undefined) return undefined;
+  if (mismatchesScope(message, scope.kind)) return { kind: "notice", text: SCOPE_MISMATCH };
+  return { kind: "scoped", scope, details };
 }
 
 type Owner = Readonly<{ profileId: string; epoch: number }>;

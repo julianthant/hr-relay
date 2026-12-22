@@ -1,3 +1,4 @@
+import { WORKSHEET_CHECK, WORKSHEET_SCOPE } from '../../../support/helpers/dashboard/smoke/stories/worksheet-check-stories.js';
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
@@ -136,4 +137,20 @@ it("draws each plan step with its state named and no button", async () => {
   assert.match(view.host.querySelector("li:last-child")!.textContent, /^Waiting for your yes: /);
   assert.equal(view.host.querySelectorAll("button").length, 0);
   assert.equal(AssistantReplyPartsSchema.safeParse([{ kind: "plan", steps: [{ state: "later", runs: [{ kind: "plain", text: "x" }] }] }]).success, false);
+});
+
+it.each(Object.entries(WORKSHEET_SCOPE))('renders the captured %s worksheet in the composer', async (state, story) => {
+  root = createRoot(document.body);
+  await act(async () => root?.render(story.render()));
+  const badge = document.querySelector(story.ready ?? '[data-worksheet-scope]');
+  assert.ok(badge);
+  assert.ok(badge.closest('.hub-composer-wrap'));
+  assert.match(badge.textContent ?? '', /Roster 1, New hires/u);
+  assert.equal(badge.querySelector('[role="status"]') !== null, state === 'over-limit');
+});
+
+it('renders the running worksheet check session', async () => {
+  root = createRoot(document.body);
+  await act(async () => root?.render(WORKSHEET_CHECK.loading.render()));
+  assert.match(document.querySelector('.reply-session[data-state="running"]')?.textContent ?? '', /4 of 12 rows/u);
 });

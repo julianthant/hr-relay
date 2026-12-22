@@ -18,6 +18,9 @@ const run = (kind: "plain" | "bold", text: string): AssistantInline => ({ kind, 
 const sentence = (kind: "plain" | "bold", text: string): AssistantReplyPart => ({ kind: "text", runs: [run(kind, text)] });
 const positions = (rows: readonly WorksheetSourceRow[]) => rows.map(row => row.position).join(", ");
 
+export const worksheetCheckSourcePart = ({ worksheetName, workbookName }: Pick<WorksheetCheckOutcome, "worksheetName" | "workbookName">): AssistantReplyPart =>
+  ({ kind: "text", runs: [run("plain", "Worksheet "), run("bold", worksheetName), run("plain", " in workbook "), run("bold", workbookName), run("plain", ".")] });
+
 export const checkInstant = (instant: string) => `${instant.slice(0, 16).replace("T", " ")} UTC`;
 
 function rowItem(row: WorksheetCheckRow): AssistantInline[] {
@@ -35,15 +38,22 @@ export function renderWorksheetCheck(outcome: WorksheetCheckOutcome): CrossCheck
   const wording = CHECK_WORDING[outcome.source], inState = (state: WorksheetCheckRow["state"]) => outcome.rows.filter(row => row.state === state);
   const found = inState("found"), missing = inState("not-found"), uncertain = inState("uncertain"), failed = inState("failed"), unchecked = inState("unchecked");
   const total = outcome.rows.length, checked = total - unchecked.length;
-  const lead = `${outcome.stopped ? "Stopped. " : ""}Checked ${String(checked)}${checked === total ? "" : ` of ${String(total)}`} employees from ${String(outcome.sourceRows)} rows in worksheet ${String(outcome.worksheet)} against ${wording.against}.`;
-  const parts: AssistantReplyPart[] = [sentence("plain", lead), sentence("plain", `${String(found.length)} ${wording.found}.`)];
+  const checkedCount = checked === total ? String(checked) : `${String(checked)} of ${String(total)}`;
+  const lead = `${outcome.stopped ? "Stopped. " : ""}Checked ${checkedCount} employees from ${String(outcome.sourceRows)} rows `
+    + `in worksheet ${String(outcome.worksheet)} against ${wording.against}.`;
+  const parts: AssistantReplyPart[] = [sentence("plain", lead), worksheetCheckSourcePart(outcome), sentence("plain", `${String(found.length)} ${wording.found}.`)];
   appendSection(parts, `${String(missing.length)} ${wording.missing}.`, missing.map(rowItem));
   if (missing.length > 0 || outcome.source === "onbase-presence" && found.length > 0) parts.push(sentence("plain", wording.caveat));
   appendSection(parts, `${String(uncertain.length)} uncertain. Open each run to review it.`, uncertain.map(rowItem));
   appendSection(parts, `${String(failed.length)} failed to check.`, failed.map(rowItem));
   appendSection(parts, `${String(unchecked.length)} unchecked.`, unchecked.map(rowItem));
   if (outcome.invalid.length > 0) parts.push(sentence("plain", `Skipped rows without a valid Employee ID: ${positions(outcome.invalid)}.`));
-  if (outcome.startRefusal !== undefined) parts.push(sentence("plain", `Could not start the remaining checks. ${ASSISTANT_FAILURES[outcome.startRefusal]}`));
+  if (outcome.startRefusal !== undefined) {
+    parts.push(sentence("plain", `Could not start the remaining checks. ${ASSISTANT_FAILURES[outcome.startRefusal]}`));
+    if (outcome.startRefusal === "ASSISTANT_PROPOSAL_REFUSED") {
+      parts.push(sentence("plain", "If one person already has a lookup running, that group and any later groups remain unchecked."));
+    }
+  }
   const unconfirmed = outcome.stopUnconfirmed === 0 ? "" : ` Stop could not be confirmed for ${String(outcome.stopUnconfirmed)} runs.`;
   if (unconfirmed !== "") parts.push(sentence("plain", unconfirmed.trim()));
   const counts = [`${String(found.length)} ${wording.found}.`, `${String(missing.length)} ${wording.missing}.`, `${String(uncertain.length)} uncertain.`,
@@ -58,12 +68,13 @@ export function renderCheckFollowUp({ outcome, checkedAt }: RetainedCheck, state
   const wording = CHECK_WORDING[outcome.source], lead = `From the check of worksheet ${String(outcome.worksheet)} at ${checkInstant(checkedAt)}, against ${wording.against}:`;
   if (state === "invalid") {
     const summary = `${String(outcome.invalid.length)} rows without a valid Employee ID.`;
-    return { modelText: `${lead} ${summary}`, parts: [sentence("plain", lead), sentence("bold", summary),
+    return { modelText: `${lead} ${summary}`, parts: [sentence("plain", lead), worksheetCheckSourcePart(outcome), sentence("bold", summary),
       ...(outcome.invalid.length === 0 ? [] : [sentence("plain", positions(outcome.invalid))])] };
   }
   const rows = outcome.rows.filter(row => row.state === state);
   const label = state === "found" ? wording.found : state === "not-found" ? wording.missing : LISTED[state];
-  const summary = `${String(rows.length)} ${label}.`, parts: AssistantReplyPart[] = [sentence("plain", lead)];
+  const summary = `${String(rows.length)} ${label}.`;
+  const parts: AssistantReplyPart[] = [sentence("plain", lead), worksheetCheckSourcePart(outcome)];
   if (rows.length === 0) parts.push(sentence("bold", summary));
   appendSection(parts, summary, rows.map(rowItem));
   if (state === "not-found" && rows.length > 0) parts.push(sentence("plain", wording.caveat));

@@ -999,7 +999,12 @@ checks the exact assistant attribution. The launcher combines open proposal and 
 An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
 Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
 Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
-rows and offers Remove. A later selection or search changes them. The operator can instead name the workbook, its worksheet number and one filter,
+rows and offers Remove. A later selection or search changes them. A new check uses the latest
+capture. Only a short answer to a pending source question uses the original capture in preference
+to the current one. A request for this sheet needs a capture. A plain follow-up about the result
+can use the earlier check in the same chat. A request for whole, selected or matching rows must
+agree with the capture. Other conditions require the operator to filter or select the rows first.
+The operator can instead name the workbook, its worksheet number and one filter,
 `where <mapped header> is <value>`. Send binds the check to the library, sheet, version and row IDs
 (`src/backend/assistant/worksheet-check-scope.ts`). If any of them changed, Relay refuses and checks nothing.
 Relay asks which evidence to check when the request does not say: `filed by Relay` reads Relay's own filing records,
@@ -1007,7 +1012,8 @@ and `currently on file` or `in OnBase` starts OnBase Document Lookup runs. Relay
 worksheet row that carries it. The reply counts employees with a document and lists the others by Employee ID and row as
 missing, uncertain, failed or unchecked. Rows without a valid Employee ID are listed as skipped.
 The operator can ask for one group again or export the result. Export saves one line per source row as a workbook in
-Spreadsheets. The result stays in memory until Relay restarts or the chat is cleared.
+Spreadsheets. The result, follow-up replies and exported rows identify the source worksheet and workbook.
+The result stays in memory until Relay restarts or the chat is cleared.
 
 - Relay's filing records (`src/backend/assistant/onbase-filing-evidence.ts`) cover retained OnBase runs across available
   dates. A normal-output confirmed Import publication must match the run, intent, attempt and selected PDF page.
@@ -1015,10 +1021,13 @@ Spreadsheets. The result stays in memory until Relay restarts or the chat is cle
   deleted runs may be unavailable. A missing verified upload does not show that OnBase lacks the document. This read starts no run.
 - OnBase presence uses the shared `onbase-lookup` workflow. Relay starts it through `start_session` in Ask mode, which
   admits only transaction-free reads, in the same waves of 20 with the same progress chip and Stop as the cross-check
-  (`src/backend/assistant/check-batch.ts`). A found document does not show that Relay filed it.
+  (`src/backend/assistant/check-batch.ts`). If a person already has an active lookup, admission can
+  refuse the group. That group and later groups remain unchecked. A found document does not show
+  that Relay filed it.
 
-The model receives a fixed sentence in place of the operator's request, the workbook reference and the count summary. Employee IDs, row positions, cell values and
-filter matches stay in the operator's reply.
+The model receives a fixed sentence in place of the operator's request, the workbook reference and the count summary. The check keeps worksheet
+and workbook names, Employee IDs, row positions, cell values and filter matches out of model
+requests and model text.
 
 `scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy. The assistant composition checks that file against the definitions at startup.
 

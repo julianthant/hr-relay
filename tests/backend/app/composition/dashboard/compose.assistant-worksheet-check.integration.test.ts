@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createAssistantReferenceTable } from "../../../../../src/backend/assistant/references.js";
 import { captureNamedCheck } from "../../../../../src/backend/assistant/worksheet-check-scope.js";
 import { planWorksheetCheck } from "../../../../../src/backend/assistant/worksheet-check-plan.js";
+import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
 import { prepareWorksheetCheck, type WorksheetCheckPorts } from "../../../../../src/backend/assistant/worksheet-check.js";
 import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -108,7 +109,7 @@ it('answers a worksheet check from Relay filing records with only the workbook r
     transport.setResponse(init => {
       if (typeof init.body !== 'string') throw new Error('synthetic request body required');
       const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body)), outbound = JSON.stringify(request);
-      assert.doesNotMatch(outbound, /1099000|Fixtureworker|Fixture roster/u);
+      assert.doesNotMatch(outbound, /1099000|Fixtureworker|Fixture roster|Roster 1/u);
       assert.equal(outbound.includes('"name":"start_session"'), true);
       assert.equal(outbound.includes('"name":"read_spreadsheets"'), false);
       const reference = /\[\[S[1-9]\d*\.g[1-9]\d*\]\]/u.exec(outbound)?.[0];
@@ -120,7 +121,8 @@ it('answers a worksheet check from Relay filing records with only the workbook r
     });
     const sessions = context.database.authority.runSessions.list();
     assert.deepEqual(await send(clientDoor(createDashboardClient({ baseUrl: origin })), { message: filed }), { state: 'answered', text: [
-      "Checked 2 employees from 3 rows in worksheet 1 against Relay's retained Emergency Contact filing run history (all available dates).", '0 filed by Relay.', '2 with no verified Relay upload in retained runs.',
+      "Checked 2 employees from 3 rows in worksheet 1 against Relay's retained Emergency Contact filing run history (all available dates).",
+      'Worksheet Roster 1 in workbook Fixture roster.', '0 filed by Relay.', '2 with no verified Relay upload in retained runs.',
       `EID ${eid(0)} · worksheet 1 data row 1, worksheet 1 data row 3`, `EID ${eid(1)} · worksheet 1 data row 2`,
       'Earlier or deleted runs may be unavailable. A missing verified Relay upload does not show that OnBase lacks the document.',
     ].join('\n') });
@@ -215,6 +217,29 @@ it('reads document presence in waves of 20 and keeps failed and unchecked employ
   });
 });
 
+it('explains why a busy lookup can leave its wave and later rows unchecked', async () => {
+  await withServedAssistant(async fixture => {
+    const roster = fixtureRoster(fixture, [Array.from({ length: 21 }, (_, index) => [eid(index), 'Synthetic row'])]);
+    const presence = presenceSource(LOOKUP);
+    const ports: WorksheetCheckPorts = { clock: fixture.clock, workbooks: () => roster.library, runs: unusedRuns, presence: presence.source };
+    const references = createAssistantReferenceTable(1);
+    const check = prepare(ports, `Check the ${NAME} for Emergency Contact documents in OnBase`, references);
+    assert.ok(check && 'execute' in check);
+    const start = vi.fn(async (_accepted: unknown, { entries }: { entries: readonly string[] }) => {
+      assert.equal(entries.length, 20);
+      assert.ok(entries.includes(eid(0)));
+      throw new AssistantToolRefusal('ASSISTANT_PROPOSAL_REFUSED');
+    });
+    const token = references.issue('S', roster.libraryId, NAME);
+    const reply = await check.execute({ workflow: 'worksheet-check', entries: [token] }, { ...checkTurn(fixture), start });
+    assert.equal(start.mock.calls.length, 1);
+    const rendered = JSON.stringify(reply.parts);
+    assert.match(rendered, /21 unchecked/u);
+    assert.match(rendered, /one person already has a lookup running.*that group and any later groups remain unchecked/u);
+    roster.unchanged();
+  });
+});
+
 it('refuses a presence run that was not admitted as the read-only lookup workflow', async () => {
   await withServedAssistant(async fixture => {
     const roster = fixtureRoster(fixture, [[[eid(0), 'Fixtureworker, One']]]), presence = presenceSource('onbase');
@@ -279,9 +304,15 @@ it('asks which records to use, then checks only the captured rows and never send
     const answered = await chat({ message: 'Filed by Relay' });
     assert.match(answered, /Checked 1 employees from 2 rows in worksheet 1/u);
     assert.match(answered, /Skipped rows without a valid Employee ID: worksheet 1 data row 3\./u);
+    assert.match(answered, /Roster 1.*Fixture roster/u);
     assert.equal(outbound.length, 1);
-    assert.doesNotMatch(outbound[0], /1099000|Fixtureworker|Fixture roster/u);
-    for (const id of [worksheet.libraryId, worksheet.sheetId, ...worksheet.rowIds]) assert.equal(outbound[0].includes(id), false);
+    const repeated = await chat({ message: 'Emergency Contact documents filed by Relay', worksheet });
+    assert.match(repeated, /Roster 1.*Fixture roster/u);
+    assert.equal(outbound.length, 2);
+    for (const body of outbound) {
+      assert.doesNotMatch(body, /1099000|Fixtureworker|Fixture roster|Roster 1/u);
+      for (const id of [worksheet.libraryId, worksheet.sheetId, ...worksheet.rowIds]) assert.equal(body.includes(id), false);
+    }
     roster.unchanged();
   });
 });
@@ -308,14 +339,27 @@ it('answers follow-ups and exports every source row from the retained result', a
     } });
     await chat('Which of these people have an Emergency Contact document filed by Relay?', captured(roster, [1, 2, 3, 4]));
     const missing = await chat('Who is missing?');
-    assert.match(missing?.modelText ?? '', /1 with no verified Relay upload in retained runs\.$/u);
-    assert.match(JSON.stringify(missing?.parts), new RegExp(`EID ${eid(0)}`, 'u'));
+    assert.ok(missing);
+    assert.match(missing.modelText, /1 with no verified Relay upload in retained runs\.$/u);
+    assert.match(JSON.stringify(missing.parts), /Roster 1.*Fixture roster/u);
+    assert.doesNotMatch(missing.modelText, /Roster 1|Fixture roster/u);
+    for (const question of ["Which rows don't have a valid employee ID?", 'Which employee IDs are not valid?']) {
+      const skipped = await chat(question);
+      assert.ok(skipped);
+      assert.match(JSON.stringify(skipped.parts), /1 rows without a valid Employee ID.*worksheet 1 data row 4/u);
+      assert.doesNotMatch(JSON.stringify(skipped.parts), /EID /u);
+    }
+    assert.match(JSON.stringify(missing.parts), new RegExp(`EID ${eid(0)}`, 'u'));
     assert.match((await chat('Which are unchecked?'))?.modelText ?? '', /0 unchecked\.$/u);
     const exported = await chat('Export the result');
-    assert.equal(exported?.modelText, 'Saved the result with 4 source rows to Spreadsheets.');
+    assert.ok(exported);
+    assert.equal(exported.modelText, 'Saved the result with 4 source rows to Spreadsheets.');
+    assert.match(JSON.stringify(exported.parts), /Roster 1.*Fixture roster/u);
     const saved = roster.library.catalog().find(entry => entry.name.startsWith('Emergency Contact check'));
     assert.ok(saved);
-    const rows = roster.library.read(saved.libraryId).workbook.sheets[0].rows.slice(1).map(row => row.cells.slice(0, 2).map(cell => cell.value));
+    const data = roster.library.read(saved.libraryId).workbook.sheets[0].rows.slice(1);
+    for (const row of data) assert.deepEqual(row.cells.slice(-2).map(cell => cell.value), ['Roster 1', NAME]);
+    const rows = data.map(row => row.cells.slice(0, 2).map(cell => cell.value));
     assert.deepEqual(rows, [[eid(0), 'worksheet 1 data row 1'], [eid(0), 'worksheet 1 data row 3'], [eid(1), 'worksheet 1 data row 2'], ['', 'worksheet 1 data row 4']]);
     assert.equal(reads, 1);
     assert.match((await chat('Are they currently on file?'))?.modelText ?? '', /cannot check OnBase/u);

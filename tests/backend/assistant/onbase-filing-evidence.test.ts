@@ -4,13 +4,15 @@ import { it } from "vitest";
 import { readRelayFilingEvidence } from "../../../src/backend/assistant/onbase-filing-evidence.js";
 import { ConfirmationPublicationSchema, confirmedOperationTimeline, type ConfirmationPublication } from "../../../src/models/events/confirmed-operation.js";
 import { RunRecordSchema, type RunRecord } from "../../../src/models/run/record.js";
-import { ONBASE_EXAMPLE_INPUT, ONBASE_EXAMPLE_PROOF, OnbaseImportOutputSchema, OnbaseSavedDocumentSchema, OnbaseTargetSchema, onbaseImportKey } from "../../../src/models/systems/onbase/import-document.js";
+import { ONBASE_EXAMPLE_INPUT, ONBASE_EXAMPLE_PROOF, OnbaseImportOutputSchema,
+  OnbaseSavedDocumentSchema, OnbaseTargetSchema, onbaseImportKey } from "../../../src/models/systems/onbase/import-document.js";
 import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema, type RunCheckpointRecord } from "../../../src/models/workflow/checkpoint.js";
 import { EidSchema, PositiveIntSchema, TaskIdSchema, WriteAttemptIdSchema } from "../../../src/rules/identity/ids.js";
 import { LedgerEntryPayloadSchema, WriteCommittedSpanOutboxPayloadSchema } from "../../../src/rules/runs/ledger.js";
-import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, deriveWriteAuthorityReason, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../src/rules/write-safety/write-safety.js";
+import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, deriveWriteAuthorityReason,
+  WriteIntentRecordSchema, type WriteIntentRecord } from "../../../src/rules/write-safety/write-safety.js";
 import { COMMITTED_OUTCOME, LEDGER_PAYLOAD, SUBJECT_PROOF, SPAN_OUTBOX_PAYLOAD, NOW, LATER, HASH_A } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { personLookupQueuedRun } from "../../support/helpers/phase1f-executor-harness.js";
 
@@ -44,7 +46,8 @@ function publicationFor(run: RunRecord, intent: ReturnType<typeof committed>, pr
     writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, idempotencyKey: intent.idempotencyKey,
     idempotencyKeyDigest: intent.idempotencyKeyDigest, bindingProofDigest: intent.bindingProofDigest,
     completionKind, proofSource, proof: intent.completionProof });
-  const outcome = { ...COMMITTED_OUTCOME, proofSource, proof: ledger.proof, output: { schemaHash: deriveSchemaHash(OnbaseImportOutputSchema, "output"), value: { savedDocument: ledger.proof.value } } };
+  const outcome = { ...COMMITTED_OUTCOME, proofSource, proof: ledger.proof,
+    output: { schemaHash: deriveSchemaHash(OnbaseImportOutputSchema, "output"), value: { savedDocument: ledger.proof.value } } };
   const span = WriteCommittedSpanOutboxPayloadSchema.parse({ ...SPAN_OUTBOX_PAYLOAD, ...Object.fromEntries(
     Object.entries(ledger).filter(([key]) => key in SPAN_OUTBOX_PAYLOAD)), outcome });
   const checkpoint = RunCheckpointRecordSchema.parse({ workflowId: ledger.workflowId, itemId: ledger.itemId,

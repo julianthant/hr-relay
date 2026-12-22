@@ -111,7 +111,8 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
       ...(worksheet === undefined ? {} : { worksheet }) };
     const previous = unresolved.current;
-    const key = JSON.stringify([message, attachments, spreadsheets, worksheet]);
+    const scope = worksheet === undefined ? undefined : [worksheet.kind, worksheet.libraryId, worksheet.sheetId, worksheet.rowIds];
+    const key = JSON.stringify([message, attachments, spreadsheets, scope]);
     const sameRequest = previous?.key === key;
     const queue = previous === undefined ? undefined : await resolveUnresolved(previous.operation, sameRequest, served, settled => {
       finishEnqueue(tracking, previous.operation.request.messageId, settled);

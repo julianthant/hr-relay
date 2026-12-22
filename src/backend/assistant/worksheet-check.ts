@@ -98,7 +98,7 @@ export function prepareWorksheetCheck(ports: WorksheetCheckPorts | undefined, pl
     retain({ scope, details });
     return crossCheckNotice(check);
   }
-  const workbookRef = references.issue("S", scope.libraryId, entry.name);
+  const workbookRef = references.issue("S", scope.libraryId, "Worksheet check workbook");
   return {
     prompt: `\n\nFor this worksheet check, call start_session once with workflow worksheet-check and entries ["${workbookRef}"]. Relay runs the check locally and provides the reply.`,
     async execute(parameters: unknown, turn: CheckTurn) {

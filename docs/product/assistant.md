@@ -29,7 +29,14 @@ In Spreadsheets, I open a sheet and choose Ask Relay beside Search this sheet. T
 over the sheet with the cursor in the message box, and the sheet stays open. The message box names the
 rows that go with my next message, such as "All 11 rows in", "3 selected rows in" or "5 matching rows
 in" the worksheet and workbook. Selecting cells or searching changes them, and Remove leaves them out.
-A check reads up to 200 rows.
+A check reads up to 200 rows. A new question uses the rows shown when I send it. A short answer
+like "filed by Relay" to a pending source question uses the rows from the original question.
+If I removed the capture or my request describes different rows, Relay asks me to capture the rows
+I want. To ask about people hired in May, I first filter or select them in the sheet.
+
+The result, follow-up answers and export name the worksheet and workbook that Relay checked.
+I can ask which rows had no valid Employee ID to see the skipped rows. For OnBase, a lookup
+already running for someone can leave that group and the remaining groups unchecked.
 
 ## Dashboard help
 
