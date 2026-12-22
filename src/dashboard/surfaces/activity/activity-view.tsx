@@ -27,7 +27,7 @@ function ReportPopulation({ data, range, workflow, held, blocked, browsing, onRe
   if (data.state === "loading") return <ActivitySkeleton />;
   if (data.state !== "loaded") return onRetry ? <FailureNotice sentence="Couldn't load Analytics." action={{ label: "Retry", onClick: onRetry, ref: retryAction }} />
     : <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
-  if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : "Pick another period to see how your workflows are going."} />;
+  if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden className="size-6 text-ui-muted" />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : undefined} />;
   const openRunsState = held ? "held-period" : blocked ? "unavailable" : "current";
   return <AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsState={openRunsState}
     onOpenRuns={browsing && data.report.runs ? (metric, id) => browsing.onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} />;

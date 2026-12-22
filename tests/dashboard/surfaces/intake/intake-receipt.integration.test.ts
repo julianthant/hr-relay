@@ -84,7 +84,7 @@ it("releases an audited stale comparison to Reload and keeps edits locked throug
   assert.ok(tab instanceof HTMLButtonElement);
   await flush(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 })));
   assert.equal(tab.getAttribute("aria-selected"), "true");
-  const label = [...workspace.host.querySelectorAll("label")].find(value => value.textContent === "Earlier import manifest");
+  const label = [...workspace.host.querySelectorAll("label")].find(value => value.textContent === "Earlier plan ID");
   const input = label?.control;
   assert.ok(input instanceof HTMLInputElement);
   await flush(() => {

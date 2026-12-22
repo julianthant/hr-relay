@@ -1,5 +1,3 @@
-/** The ONE affix that says "this entry is a step, not a workflow" (ref dashboard-surfaces
- * §Shell). */
 import { CornerDownRight } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
@@ -15,11 +13,11 @@ export function WorkflowHarnessTag({
   const of = workflowHarnessOfName(harness);
   return (
     <span
-      title={`A proving harness of ${of} — a step of that workflow, not a workflow of its own`}
+      title={`Test of one step in ${of}`}
       className={cn("inline-flex shrink-0 items-center", className)}
     >
       <CornerDownRight aria-hidden className={cn(dsIcon.sm, "text-[color:var(--ds-fg-faint)]")} />
-      <span className="sr-only">{`, a proving harness of ${of}`}</span>
+      <span className="sr-only">{`, test of one step in ${of}`}</span>
     </span>
   );
 }

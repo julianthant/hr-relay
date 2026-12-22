@@ -101,7 +101,7 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
   const duoSetup = <OnboardingSetup key={draft && `${draft.profileId}:${draft.operationId}`} page="fast" port={port} />;
   switch (keepLaunch ? "workspace" : screen) {
     case "invalid-link":
-      return <EmptyState title="Invalid navigation link" description="The view parameters are invalid. Open the dashboard to recover." action={<Button onClick={openDashboard}>Open dashboard</Button>} />;
+      return <EmptyState title="Invalid navigation link" description="This link is not valid." action={<Button onClick={openDashboard}>Open dashboard</Button>} />;
     case "duo-reenrol": case "duo-setup":
       return duoSetup;
     case "startup":

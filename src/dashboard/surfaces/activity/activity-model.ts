@@ -5,9 +5,6 @@ import type {
 import { activityWorkflowLabel } from "../../../rules/activity/activity-stats.js";
 import { plural } from "../shared/status/format.js";
 
-/** The activity report's range vocabulary — the one shape the URL carries. */
-
-/** What the Activity Who column needs off a queue row, and nothing else. */
 export interface QueueRowIdentity {
   runId: string;
   workflowId: string;
@@ -16,17 +13,13 @@ export interface QueueRowIdentity {
   displayName: { state: "present"; value: string } | { state: "absent"; reason: string };
 }
 
-/** A sampled open run resolved only against Queue rows the shell already holds. */
 export interface ResolvedActivityWho {
   runId: string;
-  /** the subject or the operator's rename — the Queue row's own choice */
   name: { state: "present"; value: string } | { state: "absent"; reason: string };
   workflowLabel: string | undefined;
   traceId: string | undefined;
 }
 
-/** Resolve one served Activity sample without fetching or inventing identity.
- * A range routinely names a run outside the one Queue day held by the shell */
 export function resolveActivityWho(
   runId: string,
   rows: readonly QueueRowIdentity[],
@@ -53,7 +46,6 @@ export function resolveActivityWho(
   };
 }
 
-/** The Runs tile's explanation of the server-internal people count. */
 export function activityPeopleEvidenceItems(people: ActivityPeopleTotal): readonly string[] {
   return people.state === "present"
     ? [
@@ -67,9 +59,7 @@ export function activityPeopleEvidenceItems(people: ActivityPeopleTotal): readon
     ];
 }
 
-/** `from..to`, the one shape the URL carries. */
 export function parseActivityRange(value: string, today: string): { from: string; to: string; refusal?: string } {
-  // Only a navigation entry with no selection gets the 7-day default.
   if (value === "") {
     if (!isActivityCalendarDate(today)) return { from: "", to: "", refusal: ACTIVITY_RANGE_REFUSAL };
     return { from: shiftActivityCalendarDay(today, -6), to: today };
@@ -85,9 +75,8 @@ export function activityRangeValue(range: { from: string; to: string }): string 
   return `${range.from}..${range.to}`;
 }
 
-const ACTIVITY_RANGE_REFUSAL = "Choose valid From and To dates, with From no later than To. The requested range was not replaced.";
+const ACTIVITY_RANGE_REFUSAL = "Choose a valid date range.";
 
-/** Treat report dates as calendar dates; UTC arithmetic avoids browser-zone shifts. */
 export interface ActivityDateRange {
   from: string;
   to: string;
