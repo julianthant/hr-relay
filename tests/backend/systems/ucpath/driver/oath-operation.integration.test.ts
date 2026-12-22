@@ -1,7 +1,7 @@
 import { UCPATH_PUBLIC_ORIGIN } from "../../../../../src/models/trust/sign-in-registry.js";
 import { readFileSync } from "node:fs";
-import { chromium } from "playwright";
-import { describe, expect, it } from "vitest";
+import { chromium, type JSHandle } from "playwright";
+import { describe, expect, it, vi } from "vitest";
 import { createUcpathPersonOrgDriver } from "../../../../../src/backend/systems/ucpath/driver/interpreter.js";
 import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
@@ -72,6 +72,43 @@ describe("UCPath Oath Signature source-backed page operations", () => {
     } finally { await f.browser.close(); }
   });
   it.each([
+    { phase: "before dispatch", ignoreSave: false },
+    { phase: "after dispatch", ignoreSave: false },
+    { phase: "after dispatch", ignoreSave: true },
+  ])("preserves the Save result when handle disposal fails $phase (ignored Save: $ignoreSave)", async ({ phase, ignoreSave }) => {
+    const f = await browserFixture({ ignoreSave });
+    try {
+      await f.driver.stageOathSignature(OATH_TARGET);
+      const handle = await f.page.evaluateHandle(() => null);
+      const prototype = Reflect.getPrototypeOf(handle) as Pick<JSHandle<unknown>, "dispose">;
+      await handle.dispose();
+      const dispose = prototype.dispose;
+      let failedDisposals = 0;
+      const spy = vi.spyOn(prototype, "dispose").mockImplementation(async function (this: JSHandle<unknown>) {
+        await dispose.call(this);
+        if (phase === "after dispatch" && f.state.saves === 0) return;
+        failedDisposals += 1;
+        throw new Error("fixture handle disposal failed");
+      });
+      const saving = f.driver.saveOathSignature(OATH_TARGET, capability()).finally(() => spy.mockRestore());
+      if (phase === "before dispatch") {
+        await expect(saving).rejects.toThrow("fixture handle disposal failed");
+        expect(failedDisposals).toBeGreaterThan(0);
+        expect(f.state.postedSaves).toEqual([]);
+        return;
+      }
+      const saved = await saving;
+      expect(failedDisposals).toBeGreaterThanOrEqual(3);
+      expect(f.state.postedSaves).toEqual([{ emplId: OATH_TARGET.emplId, date: "11/01/2026" }]);
+      expect(saved).toMatchObject({
+        observation: "persisted",
+        emplId: OATH_TARGET.emplId,
+        dates: ignoreSave ? [] : [OATH_TARGET.signatureDate],
+        explicitEmpty: ignoreSave,
+      });
+    } finally { await f.browser.close(); }
+  });
+  it.each([
     { label: "another displayed employee", foreign: true },
     { label: "an existing different date", dates: ["11/02/2026"] },
     { label: "duplicate existing rows", dates: ["11/01/2026", "11/01/2026"] },
@@ -114,7 +151,7 @@ describe("UCPath Oath Signature source-backed page operations", () => {
     } finally { await f.browser.close(); }
   });
   it.each([
-    ...["pointerdown", "pointerup", "mouseup", "click"].map(eventType => ({ eventType, field: "employee" })),
+    ...["pointerdown", "mousedown", "pointerup", "mouseup", "click"].map(eventType => ({ eventType, field: "employee" })),
     { eventType: "click", field: "date" },
   ])("refuses Save when the staged $field changes on $eventType", async ({ eventType, field }) => {
     const f = await browserFixture();

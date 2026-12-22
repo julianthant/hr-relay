@@ -2,7 +2,7 @@ import { UcpathContactSetSchema } from "./emergency-contacts.js";
 import { z } from "zod";
 import { DateOnlySchema, EidSchema, IsoInstantSchema } from "../../../rules/identity/ids.js";
 
-export const OathSubjectSchema = z.strictObject({ emplId: EidSchema, expectedName: z.string().min(1) });
+const OathSubjectSchema = z.strictObject({ emplId: EidSchema, expectedName: z.string().min(1) });
 export const OathTargetSchema = OathSubjectSchema.extend({ signatureDate: DateOnlySchema });
 export const OathProfileSchema = z.strictObject({
   emplId: EidSchema,

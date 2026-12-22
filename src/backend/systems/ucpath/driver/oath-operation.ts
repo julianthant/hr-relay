@@ -26,12 +26,10 @@ type OathSaveExpected = {
   datesSelector: string;
 };
 
-function guardOathSave(button: Element, expected: OathSaveExpected) {
-  const doc = button.ownerDocument, view = doc.defaultView, listen = new AbortController();
+function oathSaveSnapshot(button: Element, expected: OathSaveExpected) {
+  const doc = button.ownerDocument, view = doc.defaultView;
   if (!view) throw new Error("commit control has no active window");
-  const control = button instanceof HTMLButtonElement || button instanceof HTMLInputElement ? button : undefined;
-  const form = control?.form, nativeSubmit = form != null && control?.type === "submit";
-  const snapshot = (submitForm?: HTMLFormElement | null): OathSaveVerdict => {
+  return (submitForm?: HTMLFormElement | null): OathSaveVerdict => {
     const value = (selector: string) => {
       const [node, ...duplicates] = Array.from(doc.querySelectorAll(selector));
       if (duplicates.length !== 0 || !(node instanceof HTMLElement) || node.hidden) return;
@@ -40,19 +38,32 @@ function guardOathSave(button: Element, expected: OathSaveExpected) {
     };
     const postedValue = (owner: HTMLFormElement, name: string) => {
       const [field, ...duplicates] = Array.from(owner.elements).filter(field => field.getAttribute("name") === name);
-      return duplicates.length === 0 && field instanceof HTMLInputElement && !field.matches(":disabled, datalist *") && !["button", "reset", "submit", "image", "file"].includes(field.type) && (!["checkbox", "radio"].includes(field.type) || field.checked) ? field.value : undefined;
+      return duplicates.length === 0 && field instanceof HTMLInputElement && !field.matches(":disabled, datalist *")
+        && !["button", "reset", "submit", "image", "file"].includes(field.type)
+        && (!["checkbox", "radio"].includes(field.type) || field.checked) ? field.value : undefined;
     };
     const eid = value(expected.eidSelector), name = value(expected.nameSelector), forms = [...doc.querySelectorAll('input[name="emplId"]')];
     if ((eid && eid !== expected.emplId) || (name && name !== expected.displayedName)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
     if (!eid || !name || doc.querySelectorAll(expected.datesSelector).length !== 1) return { dispatch: "refused", refusal: "OATH_PROFILE_UNREADABLE" };
-    if (forms.length > 1 || !forms.every(input => input instanceof HTMLInputElement && input.value === expected.emplId) || (submitForm && postedValue(submitForm, "emplId") !== expected.emplId)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
+    if (forms.length > 1 || !forms.every(input => input instanceof HTMLInputElement && input.value === expected.emplId)
+      || (submitForm && postedValue(submitForm, "emplId") !== expected.emplId)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
     const dates = [value(expected.dateSelector), ...(submitForm ? [postedValue(submitForm, "date")] : [])];
-    const observedDate = dates.map(raw => raw?.replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u, (_date, month: string, day: string, year: string) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`) ?? "").find(date => date !== expected.signatureDate);
+    const observedDate = dates.map(raw => raw?.replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u,
+      (_date, month: string, day: string, year: string) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`) ?? "")
+      .find(date => date !== expected.signatureDate);
     return observedDate === undefined ? { dispatch: "pending" } : { dispatch: "refused", observedDate, refusal: "OATH_PROFILE_UNREADABLE" };
   };
+}
+
+function guardOathSave(button: Element, snapshot: ReturnType<typeof oathSaveSnapshot>) {
+  const view = button.ownerDocument.defaultView, listen = new AbortController();
+  if (!view) throw new Error("commit control has no active window");
+  const control = button instanceof HTMLButtonElement || button instanceof HTMLInputElement ? button : undefined;
+  const form = control?.form, nativeSubmit = form != null && control?.type === "submit";
   let state = snapshot(), clickReady = false;
   const verdict = Promise.withResolvers<OathSaveVerdict>();
-  const eligible = (event: Event) => event instanceof SubmitEvent ? clickReady && !event.defaultPrevented && event.target === form && event.submitter === button && control?.form === form : !clickReady;
+  const eligible = (event: Event) => event instanceof SubmitEvent
+    ? clickReady && !event.defaultPrevented && event.target === form && event.submitter === button && control?.form === form : !clickReady;
   const completesSave = (event: Event) => event.eventPhase === Event.BUBBLING_PHASE && (event.type === "submit" || (clickReady && !nativeSubmit));
   const inspect = (event: Event) => {
     if (event.type !== "submit" && !event.composedPath().includes(button)) return;
@@ -74,7 +85,13 @@ function guardOathSave(button: Element, expected: OathSaveExpected) {
   };
   for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "submit"]) view.addEventListener(type, inspect, { capture: true, signal: listen.signal });
   for (const type of ["click", "submit"]) view.addEventListener(type, inspect, { signal: listen.signal });
-  return { verdict: verdict.promise, stop() { listen.abort(); verdict.resolve(state); } };
+  return {
+    verdict: verdict.promise,
+    stop() {
+      listen.abort();
+      verdict.resolve(state);
+    },
+  };
 }
 
 type OathSaveGuard = ReturnType<typeof guardOathSave>;
@@ -109,7 +126,7 @@ async function readOathGuard(observation: JSHandle<OathSaveGuard>, verdict: Prom
   const [read] = await verdict;
   if (read.status === "rejected") throw read.reason;
   if (stopped.status === "rejected" && read.value.dispatch !== "accepted") throw stopped.reason;
-  if (disposed.status === "rejected") throw disposed.reason;
+  if (disposed.status === "rejected" && read.value.dispatch === "pending") throw disposed.reason;
   return read.value;
 }
 
@@ -120,19 +137,25 @@ async function clickCurrentOath(access: OathPageAccess, capability: OathCapabili
 
 async function guardedOathClick(access: OathPageAccess, capability: OathCapability, button: OathSaveButton, expected: OathSaveExpected) {
   access.assertCurrent();
-  const observation = await button.evaluateHandle(guardOathSave, expected);
+  const snapshot = await button.evaluateHandle(oathSaveSnapshot, expected);
+  const [guarded] = await Promise.allSettled([button.evaluateHandle(guardOathSave, snapshot)]);
+  const [snapshotDisposed] = await Promise.allSettled([snapshot.dispose()]);
+  if (guarded.status === "rejected") throw guarded.reason;
+  const observation = guarded.value;
   const verdict = Promise.allSettled([observation.evaluate(state => state.verdict)]);
-  const [attempt] = await Promise.allSettled([clickCurrentOath(access, capability, button)]);
+  const attempt = snapshotDisposed.status === "rejected" ? snapshotDisposed
+    : (await Promise.allSettled([clickCurrentOath(access, capability, button)]))[0];
   const [read] = await Promise.allSettled([readOathGuard(observation, verdict)]);
   if (attempt.status === "rejected") throw attempt.reason;
   const [click] = attempt.value;
+  if (read.status === "fulfilled" && read.value.dispatch === "accepted") return;
   if (read.status === "fulfilled" && read.value.dispatch === "refused") {
     const date = DateOnlySchema.safeParse(read.value.observedDate);
     throw new OathRefusalError(date.success && date.data !== expected.signatureDate ? "OATH_DATE_CONFLICT" : read.value.refusal ?? "OATH_PROFILE_UNREADABLE");
   }
   if (click.status === "rejected") throw click.reason;
   if (read.status === "rejected") throw read.reason;
-  if (read.value.dispatch !== "accepted") throw new OathRefusalError("OATH_PROFILE_UNREADABLE");
+  throw new OathRefusalError("OATH_PROFILE_UNREADABLE");
 }
 
 async function clickOathSave(access: OathPageAccess, capability: OathCapability, expected: OathSaveExpected) {
@@ -141,9 +164,8 @@ async function clickOathSave(access: OathPageAccess, capability: OathCapability,
   const button = await save.elementHandle({ timeout: 10_000 });
   if (button === null) throw new OathRefusalError("OATH_PROFILE_UNREADABLE");
   const [outcome] = await Promise.allSettled([guardedOathClick(access, capability, button, expected)]);
-  const [disposed] = await Promise.allSettled([button.dispose()]);
+  await Promise.allSettled([button.dispose()]);
   if (outcome.status === "rejected") throw outcome.reason;
-  if (disposed.status === "rejected") throw disposed.reason;
 }
 
 async function saveOath(access: OathPageAccess, input: OathTarget, capability: OathCapability) {
