@@ -12,13 +12,16 @@ import { requestedParkedWriteRecheck } from "./run-execution-write.js";
 type Failure = Parameters<RunExecutionContext["terminalizeAsFailure"]>[0];
 type Request = NonNullable<ReturnType<typeof requestedParkedWriteRecheck>>;
 
-function earlierReadFailed({ initial }: ExecutionBase, failure: Failure | undefined) {
-  return failure?.taskId !== undefined && failure.nodeId !== initial.envelope.startAt && failure.code !== "RESUME_VALIDATION_FAILED";
+function unprovedPart({ initial }: ExecutionBase, failure: Failure | undefined) {
+  if (failure?.code === "WRITE_NOT_STARTED") return "new-save";
+  return failure?.taskId !== undefined && failure.nodeId !== initial.envelope.startAt && failure.code !== "RESUME_VALIDATION_FAILED"
+    ? "earlier-read" : "earlier-results";
 }
 
 function holdMessage(base: ExecutionBase, { intent, command }: Request, failure: Failure | undefined, cancelled: boolean) {
-  if (cancelled) return "The run stopped before checking the save. Answer again to check it.";
-  if (command.type === "resolve-write-absent") return notSavedHoldMessage(intent.taskId, earlierReadFailed(base, failure));
+  const notSaved = command.type === "resolve-write-absent";
+  if (cancelled) return `The run stopped ${notSaved ? "before saving again" : "before checking the save"}. Answer again to check it.`;
+  if (notSaved) return notSavedHoldMessage(intent.taskId, unprovedPart(base, failure));
   return command.type === "recheck-write" && command.payload.operatorConfirmedSaved === true && failure?.code === "WRITE_BUILD_CHANGED"
     ? SAVED_BUILD_CHANGED_MESSAGE : "The original evidence could not be verified. Check it before requesting another receipt lookup.";
 }

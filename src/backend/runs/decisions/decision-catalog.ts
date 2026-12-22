@@ -56,9 +56,12 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
   "onbase/upload-import": { record: "document", system: "OnBase", act: "Import", check: "the employee's documents", again: "import it again" },
 });
 
-export function notSavedHoldMessage(taskId: string, canTryAgain: boolean): string {
-  if (canTryAgain) return "Relay could not check the earlier results of this run, so nothing was saved again. Try again.";
-  const system = PARKED_WRITE_RECORDS[taskId]?.system ?? "the target system";
+export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORDS[taskId]?.system ?? "the target system";
+
+export function notSavedHoldMessage(taskId: string, unproved: "earlier-read" | "earlier-results" | "new-save"): string {
+  const system = savedRecordSystem(taskId);
+  if (unproved === "earlier-read") return `Relay could not check the earlier results of this run, so nothing was saved again in ${system}. Try again.`;
+  if (unproved === "new-save") return `Relay found no saved record in ${system}, but it could not start the new save. Nothing was saved again. Try again.`;
   return `Relay cannot confirm the earlier results of this run, so nothing was saved again. Finish this record in ${system}.`;
 }
 

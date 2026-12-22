@@ -57,11 +57,12 @@ export abstract class RunAdmission extends RunInterrupts {
     });
   }
 
-  stopBeforeWrite({ runId, claim }: Readonly<{ runId: string; claim: ChildRunBatchContext["claim"] }>): boolean {
+  stopBeforeWrite({ runId, claim, beforeStop }: Readonly<{ runId: string; claim: ChildRunBatchContext["claim"]; beforeStop?: () => void }>): boolean {
     return this.dependencies.database.withAuthorityTransaction(repositories => {
       const run = repositories.runs.get(runId);
       if (run === undefined || !hasStoppedCascadeAncestor(repositories, run)) return false;
       this.assertCurrentExecution({ runId, claim });
+      beforeStop?.();
       this.#requestStop("stop-before-write", run);
       return true;
     });
