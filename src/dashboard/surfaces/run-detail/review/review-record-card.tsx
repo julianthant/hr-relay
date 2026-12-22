@@ -65,6 +65,10 @@ function renderGroup(group: ReturnType<typeof reviewFieldGroups>[number], card: 
   </section>;
 }
 
+function RecordCaption({ position, selected, selectionHeld, selectionId }: { position: number; selected: boolean; selectionHeld?: boolean; selectionId: string }) {
+  return <p className="m-0 text-caption text-ui-muted">Record {position}{selectionHeld && <> · <span id={selectionId}>{selected ? "Selected" : "Not selected"}</span></>}</p>;
+}
+
 function RecordSelection({ card, position, flags, onChange }: {
   card: RecordReviewCard; position: number; flags: ReviewCardFlags; onChange?: (record: ReviewRecordView) => void;
 }) {
@@ -76,7 +80,7 @@ function RecordSelection({ card, position, flags, onChange }: {
     className={cn("inline-block min-w-0 break-words rounded-sm text-body font-medium", dsFocus)}>{name}</span>;
   return <Panel variant="card" role="group" aria-label="Record selection">
     <PanelBody variant="card" className="space-y-2 p-3">
-      <p className="m-0 text-caption text-ui-muted">Record {position}{selectionHeld && <> · <span id={selectionId}>{record.selected ? "Selected" : "Not selected"}</span></>}</p>
+      <RecordCaption position={position} selected={record.selected} selectionHeld={selectionHeld} selectionId={selectionId} />
       <div className="flex flex-wrap items-center gap-2">
         <div key={selectionHeld ? 1 : 0} ref={content} className="min-w-0 flex-1">{selectionHeld
           ? <div className="ds-checkbox-copy flex min-w-0 flex-col pl-[calc(1rem+var(--ds-space-base))]"><span className={cn("ds-checkbox-label", dsText.ui)}>{heading}</span></div>
