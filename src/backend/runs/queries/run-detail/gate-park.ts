@@ -353,7 +353,7 @@ function parkedWriteProofContract(
 }
 
 
-const HIRE_RECHECK_OUTCOME = "The run will end as failed and the write will stay parked.";
+const HIRE_RECHECK_OUTCOME = "The run usually ends as failed before Relay checks UCPath, and the write stays parked. A run that was recovered, or paused and resumed, can still complete the check.";
 
 function parkedWriteActions(
   authority: RunRecord,

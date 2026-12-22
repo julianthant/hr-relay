@@ -51,8 +51,8 @@ it("serves typed-ID support from the exact runtime completion contract for each 
     if (taskId === "ucpath/create-hire") {
       const saved = response.payload.actions.find(action => action.key === "recheck-write");
       assert.ok(saved?.kind === "command");
-      assert.match(saved.detail ?? "", /run will end as failed and the write will stay parked/u);
-      assert.match(saved.confirm?.body ?? "", /run will end as failed and the write will stay parked/u);
+      assert.match(saved.detail ?? "", /run usually ends as failed before Relay checks UCPath, and the write stays parked\. A run that was recovered, or paused and resumed, can still complete the check\./u);
+      assert.match(saved.confirm?.body ?? "", /run usually ends as failed before Relay checks UCPath, and the write stays parked\. A run that was recovered, or paused and resumed, can still complete the check\./u);
     }
     const mismatched = { ...deps, canonical: { ...deps.canonical!, descriptors: { resolve: () => undefined } } };
     const unavailable = buildGateParkSection(mismatched, run.envelope.runId, "parked-write");

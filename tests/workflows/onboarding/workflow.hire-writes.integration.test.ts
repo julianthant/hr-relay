@@ -146,7 +146,7 @@ describe("released onboarding write retry safety", () => {
       assert.ok(failure);
       assert.match(failure.summary, /search the target system under the old and new details/iu);
       assert.equal(failure.code, "ONBOARDING_UNRESOLVED_WRITE");
-      assert.match(projectFailureForOperator(failure, true).summary, /search the target system under the old and new details/iu);
+      assert.match(projectFailureForOperator(failure, true).summary, /search UCPath and I-9 under the old and new details.*keeps refusing new hire and profile submissions for this item, even after a manual filing/iu);
       assert.deepEqual(authority.writeIntents.get(intent.writeIntentId), retryable);
       assert.deepEqual(authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
       assert.deepEqual([...h.calls, ...h.hire.events, ...h.i9.events], events);
@@ -245,7 +245,7 @@ describe("released onboarding write retry safety", () => {
     assert.ok(failure);
     assert.equal(failure.nodeId, "i9-profile-save");
     assert.equal(failure.code, "ONBOARDING_UNRESOLVED_WRITE", failure.summary);
-    assert.match(projectFailureForOperator(failure, true).summary, /search the target system under the old and new details/iu);
+    assert.match(projectFailureForOperator(failure, true).summary, /search UCPath and I-9 under the old and new details.*keeps refusing new hire and profile submissions for this item, even after a manual filing/iu);
     assert.ok(h.i9.events.slice(events).includes("prepare:profile-readback"));
     assert.equal(h.i9.events.filter(event => event === "commit:profile").length, 1);
     assert.equal(h.i9.profiles.length, 1);
