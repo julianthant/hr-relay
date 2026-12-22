@@ -658,7 +658,10 @@ New Kronos, and UCPath. The semantic registries name these fixtures; architectur
 registry test read or assert their paths.
 `src/backend/systems/ucpath/driver/contact-page.ts` adapts the standalone contact editor to the
 shared contact-set interpreter and the single UCPath driver. Pure mapping, complete-set fingerprints,
-primary-plan decisions and exact presence rules live in `src/rules/ucpath/emergency-contact.ts`. Candidate recipes live in
+primary-plan decisions and exact presence rules live in `src/rules/ucpath/emergency-contact.ts`.
+`emergency-contact-selection.ts` checks selected records before OCR approval and member delegation,
+returning incomplete record IDs and the IDs of all records for employees with conflicting contact effects.
+Candidate recipes live in
 `UCPATH_PENDING_CONTACT_RECIPES` outside the verified UI registry; the synthetic contact HTML
 fixture proves adapter behavior, not live selector validity. Contact read, prepare and comparison
 contracts use their task-ID suffix modules under `src/models/systems/ucpath/`, with shared schemas and idempotency in `contact-contract.ts`; their implementations live under
