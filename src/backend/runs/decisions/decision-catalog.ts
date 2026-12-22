@@ -57,7 +57,7 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
   "onbase/upload-import": { record: "document", system: "OnBase", act: "Import", check: "the employee's documents", again: "import it again" },
 });
 
-export const savedRecordSystem = (taskId: string, fallback = "the target system"): string => PARKED_WRITE_RECORDS[taskId]?.system ?? fallback;
+export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORDS[taskId]?.system ?? "the target system";
 
 export const finishByHand = (system: string): string => `Finish this record in ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
 

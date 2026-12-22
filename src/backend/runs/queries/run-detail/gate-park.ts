@@ -223,7 +223,7 @@ function resolutionActions(authority: RunRecord, intent: Extract<WriteIntentReco
       expectedVersion: authority.version,
       confirm: {
         title: "Mark the run as failed",
-        body: `Ends the run as failed. Relay cannot save this record again, so finish it in ${savedRecordSystem(intent.taskId, intent.system)}.`,
+        body: `Ends the run as failed. Relay cannot save this record again, so finish it in ${savedRecordSystem(intent.taskId)}.`,
         confirmLabel: MARK_READ_BACK_FAILED.label,
         tone: "destructive",
       },
