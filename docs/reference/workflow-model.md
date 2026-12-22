@@ -50,7 +50,8 @@ projects prepare and commit child steps under one graph node.
 from the workflow and match key. Changing a match key changes item identity; it is not a display
 edit. Descriptor `version` is a positive integer. `compileWorkflow` uses `workflowContractFingerprint`
 (`src/workflow-kit/fingerprints.ts`) to hash the kit version, workflow identity and version,
-declared schemas, graph, task contracts, and workbook declarations. Authors
+declared schemas, graph, task contracts, workbook declarations, and the execution sequence when
+it differs from dependency order. Authors
 do not supply it to `defineWorkflow`. Each run envelope also carries the app `buildId` that approved
 it (a delegated child carries its parent's); a transaction refuses to derive its key, fence or click
 under a different build, and a parked-write resolution treats equal contracts as identical code only
