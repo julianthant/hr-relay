@@ -132,7 +132,7 @@ it("keeps every seeded personal value out of the provider requests across all pr
       }
       if (step === 8) tokens.sheet = z.object({ sheets: z.array(z.object({ sheet: z.string() })).min(1) }).parse(outputs[6]).sheets[0]?.sheet;
       const calls: readonly (readonly [string, unknown] | null)[] = [["find_runs", { workflow: null, status: null, day: null, limit: 5 }], ["find_people", { query: tokens.person }],
-        ["read_run", { run: tokens.run }], ["read_run_logs", { run: tokens.run, last: 5 }], ["list_notifications", { unreadOnly: false }], ["read_settings", { key: null }], null,
+        ["read_run", { run: tokens.run, payPath: null }], ["read_run_logs", { run: tokens.run, last: 5 }], ["list_notifications", { unreadOnly: false }], ["read_settings", { key: null }], null,
         ["read_spreadsheets", { view: "list", sheet: null, limit: 10 }], ["read_spreadsheets", { view: "open", sheet: tokens.sheet, limit: 10 }],
         ["read_spreadsheets", { view: "types", sheet: null, limit: 10 }], null];
       const next = calls[step++];

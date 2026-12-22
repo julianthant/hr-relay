@@ -5,8 +5,8 @@ import {
   GROUP_OWNER,
   type WorkflowTimelineGroup,
   type AnyWorkflowEntry,
-  type ParallelEntry,
   type RuntimeEntry,
+  type ParallelEntry,
   type WorkflowTimelineTuple,
 } from "./workflow-entries.js";
 
@@ -170,28 +170,17 @@ export function entryNodeIds(entry: AnyWorkflowEntry): readonly string[] {
     : [entry.id];
 }
 
-export function topologicalEntries(steps: readonly WorkflowTimelineTuple[], parallelOf: ReadonlyMap<AnyWorkflowEntry, ParallelEntry<string, unknown>>): readonly RuntimeEntry[] {
-  const entries = flattenEntries(steps) as unknown as readonly RuntimeEntry[];
-  const ordered: RuntimeEntry[] = [];
-  const remaining = new Set(entries);
+export function dependencyOrderedIds(entries: readonly RuntimeEntry[]): readonly string[] {
+  const parents = new Map<AnyWorkflowEntry, RuntimeEntry>(entries.flatMap(entry => entry.kind === "parallel"
+    ? entry.branches.flatMap(branch => branch.leaves.map(leaf => [leaf, entry] as const)) : []));
+  const remaining = new Set<AnyWorkflowEntry>(entries);
+  const ordered: string[] = [];
   while (remaining.size > 0) {
-    const ready = entries.find((entry) =>
-      remaining.has(entry)
-      && [...entry.references, ...(parallelOf.get(entry)?.references ?? [])].every((reference) => !remaining.has(reference as RuntimeEntry)));
-    if (ready === undefined) {
-      throw new Error(`workflow dependency cycle among: ${[...remaining].map(({ id }) => id).join(", ")}`);
-    }
-    remaining.delete(ready);
-    ordered.push(ready);
+    const entry = entries.find(candidate => remaining.has(candidate)
+      && [...candidate.references, ...(parents.get(candidate)?.references ?? [])].every(reference => !remaining.has(reference)));
+    if (entry === undefined) throw new Error("workflow dependency cycle");
+    remaining.delete(entry);
+    ordered.push(entry.id);
   }
-  return Object.freeze(ordered);
-}
-
-export function parallelMembership(steps: readonly WorkflowTimelineTuple[]) {
-  const membership = new Map<AnyWorkflowEntry, ParallelEntry<string, unknown>>();
-  for (const entry of flattenEntries(steps)) {
-    if (!isParallel(entry)) continue;
-    for (const branch of entry.branches) for (const leaf of branch.leaves) membership.set(leaf, entry);
-  }
-  return membership;
+  return ordered;
 }

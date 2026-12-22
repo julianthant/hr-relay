@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import assert from 'node:assert/strict';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, it, vi } from 'vitest';
+import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
+import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
+import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import type { AssistantMessage } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import type { ComposerDraftPort } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
+import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
+import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
+import { ASSISTANT_MODEL_COMMAND } from '../../../../src/models/dashboard/assistant.js';
+import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
+import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
+
+Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+
+const LOCAL_REPLY: AssistantMessage = { id: 'assistant-1', role: 'assistant', text: 'Model saved.' };
+const STORED_REPLY: AssistantMessage = { id: 'stored-reply', role: 'assistant', text: 'Model saved.' };
+const conversationPort = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
+const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); } });
+const unexpected = async () => { throw new Error('unexpected queue change'); };
+let root: Root | undefined;
+
+beforeEach(() => { vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver); });
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+async function mountPanel(initialText: string, enqueue: () => Promise<void>, draft?: ComposerDraftPort) {
+  function Harness({ messages }: { messages: readonly AssistantMessage[] }) {
+    const served = useAssistantController(client, 'profile', { shellMounted: false });
+    return createElement(AssistantPanel, { conversationPort, initialText, draft, served: {
+      ...served, canCompose: true, onAction() {}, state: { ...served.state, messages },
+      queue: { displayedRevision: () => 0, enqueue, editQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
+    } });
+  }
+  const host = document.body.appendChild(document.createElement('div'));
+  const mounted = createRoot(host);
+  root = mounted;
+  const show = (messages: readonly AssistantMessage[]) => act(async () => {
+    mounted.render(createElement(TooltipProvider, null, createElement(Harness, { messages })));
+  });
+  await show([LOCAL_REPLY]);
+  const send = () => act(async () => {
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+    assert.ok(submit);
+    assert.equal(submit.disabled, false);
+    submit.click();
+  });
+  const edit = (text: string) => act(async () => {
+    const textarea = host.querySelector('textarea');
+    assert.ok(textarea);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(textarea, text);
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return { host, show, send, edit, text: () => host.querySelector('textarea')?.value };
+}
+
+it.each(['while the send is pending', 'after the send is refused'])('keeps a queued draft when a stored reply replaces the local one %s', async order => {
+  const gate = Promise.withResolvers<void>();
+  const enqueue = vi.fn(() => gate.promise);
+  const panel = await mountPanel('Check again', enqueue);
+  const refuse = () => act(async () => { gate.reject(new Error('Synthetic refusal')); });
+  await panel.send();
+  assert.equal(enqueue.mock.calls.length, 1);
+  if (order === 'after the send is refused') await refuse();
+  await panel.show([STORED_REPLY]);
+  if (order === 'while the send is pending') await refuse();
+  assert.equal(panel.text(), 'Check again');
+  assert.match(panel.host.textContent ?? '', /Synthetic refusal/u);
+});
+
+it('clears a setup command when its local reply arrives beside a served queue', async () => {
+  const panel = await mountPanel(ASSISTANT_MODEL_COMMAND, unexpected);
+  await panel.send();
+  assert.equal(panel.text(), ASSISTANT_MODEL_COMMAND);
+  await panel.show([LOCAL_REPLY, { ...LOCAL_REPLY, id: 'assistant-2' }]);
+  assert.equal(panel.text(), '');
+});
+
+function sessionDraft() {
+  const adapter = createSpreadsheetWiringAdapter(createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: () => { throw Error('Unused'); } }));
+  const { draft } = createHubAssistantSession('chat', adapter);
+  const other = createHubAssistantSession('other', adapter).draft;
+  draft.retain({ text: 'Check again', files: [] });
+  other.retain({ text: 'Other draft', files: [] });
+  return { draft, other };
+}
+
+async function unmountPanel() {
+  await act(async () => root?.unmount());
+  root = undefined;
+}
+
+it('clears the retained draft when a queued send succeeds after unmount', async () => {
+  const gate = Promise.withResolvers<void>();
+  const { draft, other } = sessionDraft();
+  const enqueue = vi.fn(() => gate.promise);
+  const panel = await mountPanel('Check again', enqueue, draft);
+  await panel.send();
+  await unmountPanel();
+  await act(async () => gate.resolve());
+  const remounted = await mountPanel('Check again', enqueue, draft);
+  assert.equal(remounted.text(), '');
+  assert.equal(other.read().text, 'Other draft');
+  assert.equal(enqueue.mock.calls.length, 1);
+});
+
+it('clears the reopened composer when its queued send succeeds', async () => {
+  const gate = Promise.withResolvers<void>();
+  const { draft, other } = sessionDraft();
+  const panel = await mountPanel('Check again', () => gate.promise, draft);
+  await panel.send();
+  await unmountPanel();
+  const reopened = await mountPanel('Check again', unexpected, draft);
+  assert.equal(reopened.text(), 'Check again');
+  await act(async () => gate.resolve());
+  assert.equal(reopened.text(), '');
+  assert.equal(draft.read().text, '');
+  assert.equal(other.read().text, 'Other draft');
+});
+
+it('keeps the reopened draft edited back to the sent text after success', async () => {
+  const gate = Promise.withResolvers<void>();
+  const { draft } = sessionDraft();
+  const panel = await mountPanel('Check again', () => gate.promise, draft);
+  await panel.send();
+  await unmountPanel();
+  const reopened = await mountPanel('Check again', unexpected, draft);
+  await reopened.edit('Next question');
+  await reopened.edit('Check again');
+  await act(async () => gate.resolve());
+  assert.equal(reopened.text(), 'Check again');
+  assert.equal(draft.read().text, 'Check again');
+});
+
+it('keeps a mounted draft edited back to the sent text in the saved draft', async () => {
+  const gate = Promise.withResolvers<void>();
+  const { draft } = sessionDraft();
+  const panel = await mountPanel('Check again', () => gate.promise, draft);
+  await panel.send();
+  await panel.edit('Next question');
+  await panel.edit('Check again');
+  await act(async () => gate.resolve());
+  assert.equal(panel.text(), 'Check again');
+  assert.equal(draft.read().text, 'Check again');
+  await unmountPanel();
+  const reopened = await mountPanel('Check again', unexpected, draft);
+  assert.equal(reopened.text(), 'Check again');
+});
+
+it.each(['Synthetic refusal', 'Delivery unknown'])('keeps a reopened draft when send fails: %s', async message => {
+  const gate = Promise.withResolvers<void>();
+  const { draft } = sessionDraft();
+  const panel = await mountPanel('Check again', () => gate.promise, draft);
+  await panel.send();
+  await unmountPanel();
+  const reopened = await mountPanel('Check again', unexpected, draft);
+  await act(async () => gate.reject(new Error(message)));
+  assert.equal(reopened.text(), 'Check again');
+  assert.equal(draft.read().text, 'Check again');
+});

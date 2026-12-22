@@ -5,7 +5,7 @@ import { OnbaseWorkflowCanonicalInputSchema } from "../../../models/workflows/on
 import { onbaseImportKey } from "../../../models/systems/onbase/import-document.js";
 import type { UcpathContactEffect } from "../../../models/systems/ucpath/emergency-contacts.js";
 import { UcpathSaveEmergencyContact } from "../../../models/systems/ucpath/save-emergency-contact.js";
-import { type approvedEmergencyContact, contactEffect, defaultEmergencyContactCountry } from "../../../rules/ucpath/emergency-contact.js";
+import { type approvedEmergencyContact, contactEffect } from "../../../rules/ucpath/emergency-contact.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deriveIdempotencyKeyDigest, TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
@@ -14,7 +14,7 @@ import { continuationEvidenceDigest, RunContinuationRefusedError, validateRunCon
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left ?? null) === canonicalJsonStringify(right ?? null);
 
 function assertRetainedContactEffect(saved: UcpathContactEffect, approved: UcpathContactEffect): void {
-  if (![approved, defaultEmergencyContactCountry(approved)].some(effect => same(saved, effect))) {
+  if (approved.address.kind === "unspecified" || approved.address.fields.country === null || !same(saved, approved)) {
     throw new RunContinuationRefusedError("finished-emergency-contact-filing-save-binding-mismatch");
   }
 }
