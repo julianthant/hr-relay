@@ -6,6 +6,7 @@ import type { LaunchGates } from "./run-dialog-model.js";
 import type * as launchDraft from "./run-launch-draft-model.js";
 import { MISSING_REFERENCE_REASON } from "./run-start-references.js";
 import { type RunInputPreview } from "./run-start-input-preview.js";
+import { previewSubjectCount } from "./run-start-model.js";
 import { pdfRunOfferedFields, unpickedPdfRunField, type usePdfRunInput } from "./run-start-pdfs.js";
 import type { runStartSpreadsheetReadiness, useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import { adjacentRunStartStage, type RunStartStage, type runStartStages } from "./run-start-timeline.js";
@@ -55,20 +56,21 @@ function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInp
   const referenceMissing = spreadsheets.requiredTypes.some(typeId => draft.referenceSelections[typeId] === undefined);
   if (pdfSurface !== undefined) return pdfBlockedReason(pdfInput, preview, referenceMissing);
   if (inputRun.state !== "present") return inputRun.reason;
-  if (preview.problem !== null) return preview.dateProblems === undefined ? "Fix the refused entry first." : "Fix the date first.";
+  if (preview.problem !== null && (savedRows.rowCapability === undefined || preview.submissions.length === 0))
+    return preview.dateProblems === undefined ? "Fix the refused entry first." : "Fix the date first.";
   if (preview.entries.length === 0) return savedRows.rowCapability === undefined ? "Type at least one value." : "Select at least one saved row.";
   return referenceMissing ? MISSING_REFERENCE_REASON : null;
 }
 
 function rerunInputBlockedOf({ pdfSurface, preview, declaredInput }: GateFacts, blockedReason: string | null): boolean {
   if (pdfSurface !== undefined) return blockedReason !== null;
-  return preview.problem !== null || preview.entries.length > 1 || (declaredInput && preview.entries.length === 0);
+  return preview.problem !== null || previewSubjectCount(preview) > 1 || (declaredInput && previewSubjectCount(preview) === 0);
 }
 
 function stepsFailureOf({ customizeSteps, handOffReason, preview, openRows }: GateFacts) {
   if (!customizeSteps) return null;
   if (handOffReason !== null) return { text: handOffReason, rowKey: "", fieldKey: "" };
-  const subjectCount = preview.entries.length;
+  const subjectCount = previewSubjectCount(preview);
   if (subjectCount > 1 && openRows.some(({ form }) => form.fields.length > 0)) {
     return { text: `Typed values fit one person; ${String(subjectCount)} are entered.`, rowKey: "", fieldKey: "" };
   }
@@ -120,6 +122,6 @@ export function runStartGates(facts: GateFacts) {
     path: launchStages.map(stage => stage.label),
     omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun ? { dryRun } : {}),
   };
-  return { gates, blockedReason, ...pdfFields, multiSubject: facts.preview.entries.length > 1, stepsFailure, stepsBlockedReason,
+  return { gates, blockedReason, ...pdfFields, multiSubject: previewSubjectCount(facts.preview) > 1, stepsFailure, stepsBlockedReason,
     ...omitted, rerunInputGone, dryRunGone };
 }
