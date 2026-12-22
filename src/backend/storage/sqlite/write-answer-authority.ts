@@ -1,4 +1,4 @@
-import type { RunRecord } from "../../../models/run/record.js";
+import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { authenticateParkedWriteRecheck } from "../../../rules/write-safety/parked-resolution.js";
@@ -49,6 +49,14 @@ export function provesWriteAnswer(repositories: AuthorityRepositories, run: RunR
 
 export function hasWriteAnswerAfterStop(repositories: AuthorityRepositories, run: RunRecord): boolean {
   return run.cancelRequested !== true && provesWriteAnswer(repositories, run);
+}
+
+export function actsOnNotSaved(repositories: AuthorityRepositories, run: RunRecord, intent: WriteIntentRecord): boolean {
+  if (intent.status !== "parked" || intent.recheck === undefined || runClaim(run) === undefined) return false;
+  const { commandId } = intent.recheck;
+  const answer = writeAnswerVersion(repositories, run, commandId);
+  return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent)
+    && repositories.commands.get(commandId)?.type === "resolve-write-absent";
 }
 
 export function canRestoreQueuedWrite(repositories: AuthorityRepositories, run: RunRecord, intent: Parked): boolean {
