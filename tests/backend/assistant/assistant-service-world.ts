@@ -69,7 +69,10 @@ function faultableHistory(storage: ReturnType<typeof assistantM1HistoryFixture>)
 
 function forwardedProposals(owner: () => ReturnType<typeof typedProposalFixture>["owner"], issueFails: () => boolean): AssistantM1ServiceOptions["proposals"] {
   return { open: id => owner().open(id), marks: messages => owner().marks(messages), supersede: id => owner().supersede(id),
-    issue: (...args) => { if (issueFails()) throw new Error("PRIVATE_ISSUE_CANARY"); return owner().issue(...args); },
+    issue: (...args) => {
+      if (issueFails()) throw new Error("PRIVATE_ISSUE_CANARY");
+      return owner().issue(...args);
+    },
     answer: (...args) => owner().answer(...args), needsYou: () => owner().needsYou() };
 }
 
@@ -93,7 +96,8 @@ export async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFa
       tokens.add(token);
       return { person: token };
     } };
-  const options: AssistantM1ServiceOptions = { account: account.service, proposals: forwardedProposals(() => typed.owner, () => failIssue), history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
+  const options: AssistantM1ServiceOptions = { account: account.service,
+    proposals: forwardedProposals(() => typed.owner, () => failIssue), history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
     owner: () => ({ profileId, epoch: storage.epoch() }), assertComposition() { if (profileId !== storage.profileId()) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE"); },
     selectedModel() {
       const preference = { slug: "gpt-6.1-sol", effort };
