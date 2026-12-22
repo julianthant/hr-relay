@@ -127,6 +127,9 @@ it("keeps the retained copy and its workbook payload immutable", () => {
   assert.throws(() => database.prepare("UPDATE workbook_run_versions SET payload_json='{}'").run(), /workbook-evidence-immutable/u);
   assert.throws(() => database.prepare("DELETE FROM workbook_run_versions").run(), /workbook-evidence-immutable/u);
   assert.throws(() => database.exec("INSERT OR REPLACE INTO workbook_run_versions SELECT id,payload_json FROM workbook_run_versions"), /workbook-evidence-immutable/u);
+  assert.equal(database.prepare(`SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=?
+    UNION ALL SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=?`)
+    .get(retained.workbookDigest, retained.workbookDigest), undefined);
   assert.throws(() => database.prepare("DELETE FROM workbook_payloads WHERE digest=?").run(retained.workbookDigest), /workbook-payload-referenced/u);
 });
 
