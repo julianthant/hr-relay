@@ -115,7 +115,7 @@ it.each([
   ["ChatGPT and model settings", "settings/general/chatgpt-account.tsx", ["Assistant access", "Subscription", "API key"]],
   ["Action approval", "settings/general/hub-preferences.tsx", ["Full access"]],
   ["Credentials", "settings/settings-model.ts", ["Account"]],
-  ["Settings search", "settings/settings-model.ts", ["Personal", "Data", "Help"]],
+  ["Settings search", "settings/settings-model.ts", ["Workspace", "Data", "Help"]],
   ["Spreadsheets library", "settings/settings-model.ts", ["Spreadsheets"]],
   ["Explorer", "settings/settings-model.ts", ["Explorer"]],
   ["Analytics", "settings/settings-model.ts", ["Analytics"]],
