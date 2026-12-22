@@ -73,7 +73,7 @@ function parkedAttempt(deps: RunDetailQueryDeps, authority: RunRecord) {
 
 type ParkedSource = ReturnType<typeof parkedAttempt>;
 
-function parkedEvent({ deps, authority, intent, runId, lifecycle, readBack }: ParkedSource) {
+function parkedEvent({ deps, authority, intent, runId, lifecycle }: ParkedSource) {
   const nativeEvents = readStoredRunTimeline(deps, authority).flatMap(record => {
     const { payload } = record;
     return payload.kind === "write-parked" && payload.writeIntentId === intent.writeIntentId
@@ -84,7 +84,7 @@ function parkedEvent({ deps, authority, intent, runId, lifecycle, readBack }: Pa
     && payload.workflow === authority.envelope.workflow
     && intent.bindingProof.afterPrepareSpanPath === `${payload.traceId}/${payload.nodeId}/prepare`;
   const latestPark = nativeEvents.at(-1);
-  if (nativeEvents.length > 1 && (!readBack || latestPark?.record.occurredAt !== lifecycle.parkedAt
+  if (nativeEvents.length > 1 && (latestPark?.record.occurredAt !== lifecycle.parkedAt
     || !nativeEvents.every(event => event.record.source.kind === "native" && matchesOccurrence(event)))) {
     throw new LogIdentityRefusedError("RUN_LOG_WRITE_NATIVE_IDENTITY_DUPLICATE");
   }
