@@ -293,11 +293,11 @@ it.each(["correct", "deselect"] as const)("blocks different address modes for on
     const include = second.querySelector<HTMLButtonElement>('[role="checkbox"]');
     assert.ok(include);
     await act(async () => include.click());
-    assert.equal(host.querySelector('[aria-label="Blocking records"]'), null);
+    assert.equal(host.querySelector('[aria-label="Blocking records"]') === null, true);
   }
   assert.equal(button(host, "Approve records").disabled, true);
   await saveEdits();
-  assert.equal(host.querySelector('[aria-label="Blocking records"]'), null);
+  assert.equal(host.querySelector('[aria-label="Blocking records"]') === null, true);
   assert.equal(button(host, "Approve records").disabled, false);
   await act(async () => button(host, "Approve records").click());
   assert.equal(world.page().ocr?.approvedSnapshots[0]?.records.length, resolution === "correct" ? 2 : 1);
