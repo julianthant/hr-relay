@@ -107,7 +107,7 @@ function payPathFilingOf(deps: AssistantPluginDeps, input: z.output<typeof runPa
 
 const readRunDescription = "Read run status, attempt, gate, outcome and failure, plus Check in UCPath and Search Smart HR Transactions results. " +
   "A filtered no-match covers only those filters; excluded counts can overlap. " +
-  "OnBase presence mode ignores the document name. " +
+  "OnBase lookup: Presence mode searched by employee and document type, whatever the document name. " +
   "Set payPath to null except to check an exact Work-Study run for a filing Relay recorded; use references verbatim. " +
   "not-established means a committed write this read cannot confirm. Nothing here proves approval or absence outside Relay or permits Save or Submit.";
 
