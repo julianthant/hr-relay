@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import assert from 'node:assert/strict';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import {
   ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND,
@@ -168,6 +169,7 @@ it('keeps the composer draft with the received notice until the operator deliber
     },
     async assistantChangeTurn(operation: AssistantTurnOperation) {
       sent.push(operation);
+      assert.ok(operation.operation === 'enqueue');
       server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
       if (failReads) throw new TypeError('lost mutation response');
       return { state: 'updated' as const };

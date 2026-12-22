@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { act, createElement, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
+import type { AppRouteState } from "../../../src/dashboard/app/navigation/url-state.js";
+import { RerunValuesRequestSchema } from "../../../src/models/dashboard/rerun-values.js";
+import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { useWorkspaceLaunch } from "../../../src/dashboard/app/workspace-navigation-model.js";
 import { useRunAside } from "../../../src/dashboard/app/workspace-run-aside-model.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
@@ -63,22 +66,25 @@ async function mountModalAssistant() {
     const aside = useRunAside(open, fixtures.WORKFLOW_ID);
     const runAside = useMemo(() => !(aside.active || aside.drawn) ? undefined : { active: aside.active, open: aside.ask, resume: aside.resume }, [aside.drawn, aside.active, aside.ask, aside.resume]);
     latestScreen = open && aside.active && aside.checks ? "run-checks" : undefined;
+    const dialog = createElement(RunStartDialog, {
+      open, onOpenChange: setOpen, hidden: aside.active, catalog, panelWorkflowId: aside.panelWorkflowId, actorId: fixtures.ACTOR_ID,
+      onCloseAutoFocus: event => {
+        event.preventDefault();
+        launcherFocusCalls += 1;
+      },
+    });
+    const commandBinding = createElement(FixtureCommandBinding, {
+      actorId: fixtures.ACTOR_ID,
+      children: createElement(RunAssistantContext.Provider, { value: aside.assistant, children: dialog }),
+    });
+    const children = createElement(TooltipProvider, null,
+      createElement(ToastProvider, null,
+        createElement(AssistantLauncher),
+        createElement(HubShell, { settingsOpen: false, view: latestScreen, runAside }),
+        commandBinding));
     return createElement(PersonPreferencesContext.Provider, { value: preferences },
       createElement(ChatGptAccountContext.Provider, { value: { ...preview, mode: "live" as const } },
-        createElement(DashboardClientProvider, { client },
-          createElement(TooltipProvider, null,
-            createElement(ToastProvider, null,
-              createElement(AssistantLauncher),
-              createElement(HubShell, { settingsOpen: false, view: latestScreen, runAside }),
-              createElement(FixtureCommandBinding, { actorId: fixtures.ACTOR_ID },
-                createElement(RunAssistantContext.Provider, { value: aside.assistant },
-                  createElement(RunStartDialog, {
-                    open, onOpenChange: setOpen, hidden: aside.active, catalog, panelWorkflowId: aside.panelWorkflowId, actorId: fixtures.ACTOR_ID,
-                    onCloseAutoFocus: event => {
-                      event.preventDefault();
-                      launcherFocusCalls += 1;
-                    },
-                  }))))))));
+        createElement(DashboardClientProvider, { client, children })));
   }
 
   const host = document.body.appendChild(document.createElement("div"));
@@ -165,8 +171,9 @@ it("resumes a set-aside run with a clear notice when a different Start or Rerun 
   let launch!: ReturnType<typeof useWorkspaceLaunch>;
   const epoch = {};
   function LaunchHarness() {
-    const [route, setRoute] = useState({ start: false });
-    launch = useWorkspaceLaunch({ route, setRoute, onPopstateRef: { current: undefined }, nativeHistory: false }, epoch, "person-lookup",
+    const [route, setRoute] = useState<AppRouteState>({ start: false });
+    const nativeHistory = { accept: vi.fn(), restore: vi.fn(), replay: vi.fn() };
+    launch = useWorkspaceLaunch({ route, setRoute, onPopstateRef: { current: undefined }, nativeHistory }, epoch, "person-lookup",
       input => { notices.push(input.title); });
     return null;
   }
@@ -193,7 +200,7 @@ it("resumes a set-aside run with a clear notice when a different Start or Rerun 
   assert.deepEqual(notices, ["Finish or close the run you started first."]);
 
   await act(async () => launch.aside.ask());
-  await act(async () => launch.controller.openRerun({ runId: "00000000-0000-4000-8000-000000000001", expectedVersion: 1 }));
+  await act(async () => launch.controller.openRerun(RerunValuesRequestSchema.parse({ runId: FIXTURE_IDS.failedRun, expectedVersion: 1 })));
   assert.equal(launch.aside.active, false);
   assert.equal(notices.length, 2);
 
@@ -201,7 +208,7 @@ it("resumes a set-aside run with a clear notice when a different Start or Rerun 
     launch.aside.assistant.report("none");
     launch.controller.setOpen(false);
   });
-  await act(async () => launch.controller.openRerun({ runId: "00000000-0000-4000-8000-000000000002", expectedVersion: 1 }, undefined, true));
+  await act(async () => launch.controller.openRerun(RerunValuesRequestSchema.parse({ runId: FIXTURE_IDS.doneRun, expectedVersion: 1 }), undefined, true));
   assert.equal(launch.controller.open, true);
   assert.equal(launch.controller.rerunInOneClick, true);
   await act(async () => launch.aside.ask());

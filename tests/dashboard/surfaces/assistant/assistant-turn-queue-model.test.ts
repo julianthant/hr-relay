@@ -7,7 +7,7 @@ import type { AssistantQueries } from '../../../../src/dashboard/client/index.js
 import { createAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import type { AssistantView } from '../../../../src/dashboard/surfaces/assistant/assistant-origin-model.js';
-import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import { ASSISTANT_UNKNOWN_NOTICE, type AssistantState } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 
 const PREFERENCE = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } as const;
@@ -72,6 +72,15 @@ function settleInServer(server: ReturnType<typeof assistantHistoryServer>, accep
   }, server.now());
 }
 
+function assertOrigins(messages: AssistantState['messages'], reply: string): void {
+  assert.equal(messages.at(-1)?.text, reply);
+  for (const entry of [messages[0], messages.at(-1)]) {
+    assert.ok(entry);
+    assert.equal(entry.origin?.view, 'queue');
+    assert.equal(entry.origin?.runLabel, 'PL00000001');
+  }
+}
+
 it.each([
   { label: 'typed yes message', message: 'yes', chain: false, reply: 'Received yes.' },
   { label: 'running chain', message: 'Check and prepare separation', chain: true, reply: 'Chain finished.' },
@@ -117,13 +126,7 @@ it.each([
     settleInServer(fixture.server, accepted ?? acceptInServer(fixture.server, fixture.id, enqueued), reply);
     await fixture.controller.refreshQueue(new AbortController().signal);
     assert.deepEqual(operations.map(({ operation }) => operation), ['enqueue'], 'changing screens sends no other queue operation');
-    const messages = fixture.controller.snapshot().messages;
-    assert.equal(messages.at(-1)?.text, reply);
-    for (const entry of [messages[0], messages.at(-1)]) {
-      assert.ok(entry);
-      assert.equal(entry.origin?.view, 'queue');
-      assert.equal(entry.origin?.runLabel, 'PL00000001');
-    }
+    assertOrigins(fixture.controller.snapshot().messages, reply);
 
     const reloadedHistory = await createAssistantHistory(fixture.baseClient, { getItem: () => null, removeItem() {} }, fixture.server.profileId, new AbortController().signal);
     const reloaded = reloadedHistory.read(fixture.id);
@@ -147,6 +150,7 @@ it('refuses when readback fails, recovers when readback proves the earlier messa
     async assistantChangeTurn(operation) {
       sent.push(operation);
       if (dropNextMutation) throw new TypeError('lost mutation response');
+      assert.ok(operation.operation === 'enqueue');
       try {
         server.repository.changeQueue(operation, server.now(), PREFERENCE);
         return { state: 'updated' };
@@ -200,6 +204,7 @@ it('refuses the new send when the delayed original lands first after an absent r
         assert.ok(delayedOriginal?.operation === 'enqueue');
         server.repository.changeQueue(delayedOriginal, server.now(), PREFERENCE);
       }
+      assert.ok(operation.operation === 'enqueue');
       try {
         server.repository.changeQueue(operation, server.now(), PREFERENCE);
         return { state: 'updated' };
@@ -226,6 +231,32 @@ it('refuses the new send when the delayed original lands first after an absent r
 
 const receivedNotice = 'Your earlier message was received. Send again only if you want to send it a second time.';
 
+type Prior = 'queued' | 'refused' | 'edited' | 'proposal';
+
+function settlePrior(fixture: Awaited<ReturnType<typeof queueController>>, prior: Prior, first: Extract<AssistantTurnOperation, { operation: 'enqueue' }>, now: string): void {
+  const { repository } = fixture.server;
+  if (prior === 'edited') {
+    const queue = repository.queueView(fixture.id, now);
+    assert.ok(queue);
+    repository.changeQueue({ operation: 'edit', conversationId: fixture.id, expectedQueueRevision: queue.revision,
+      messageId: first.request.messageId, message: 'Check logs instead' }, now);
+  }
+  if (prior === 'refused' || prior === 'proposal') {
+    const accepted = acceptInServer(fixture.server, fixture.id, first);
+    if (prior === 'refused') repository.settle(accepted, { delivery: 'refused', code: 'ASSISTANT_USAGE_LIMIT', usage: USAGE }, now);
+    else repository.settle(accepted, proposalReply('Review the next dry run'), now);
+  }
+}
+
+function assertPrior(before: AssistantState, prior: Prior): void {
+  if (prior === 'refused') assert.equal(before.messages.at(-1)?.text, ASSISTANT_FAILURES.ASSISTANT_USAGE_LIMIT);
+  if (prior === 'proposal') {
+    assert.equal(before.messages.at(-1)?.text, 'Review the next dry run');
+    assert.equal(before.messages.at(-1)?.parts?.[0]?.kind, 'plan');
+  }
+  if (prior === 'edited') assert.equal(before.turnQueue?.items[0]?.message, 'Check logs instead');
+}
+
 it.each([
   { change: 'nothing', next: { view: 'run-logs', subjectRef: 'run_alpha_1' }, mode: 'ask', prior: 'queued' },
   { change: 'another screen', next: { view: 'explorer', subjectRef: 'run_alpha_1' }, mode: 'ask', prior: 'queued' },
@@ -245,6 +276,7 @@ it.each([
     },
     async assistantChangeTurn(operation) {
       sent.push(operation);
+      assert.ok(operation.operation === 'enqueue');
       server.repository.changeQueue(operation, server.now(), PREFERENCE);
       if (failReads) throw new TypeError('lost mutation response');
       return { state: 'updated' };
@@ -269,27 +301,12 @@ it.each([
     await assert.rejects(() => fixture.controller.enqueue(message, 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
     const first = sent[0];
     assert.ok(first?.operation === 'enqueue');
-    if (prior === 'edited') {
-      const queue = repository.queueView(fixture.id, now);
-      assert.ok(queue);
-      repository.changeQueue({ operation: 'edit', conversationId: fixture.id, expectedQueueRevision: queue.revision,
-        messageId: first.request.messageId, message: 'Check logs instead' }, now);
-    }
-    if (prior === 'refused' || prior === 'proposal') {
-      const accepted = acceptInServer(fixture.server, fixture.id, first);
-      if (prior === 'refused') repository.settle(accepted, { delivery: 'refused', code: 'ASSISTANT_USAGE_LIMIT', usage: USAGE }, now);
-      else repository.settle(accepted, proposalReply('Review the next dry run'), now);
-    }
+    settlePrior(fixture, prior, first, now);
     failReads = false;
     fixture.controller.bind({ authority: 'selected', ...next });
     await fixture.controller.refreshQueue(new AbortController().signal);
     const before = fixture.controller.snapshot();
-    if (prior === 'refused') assert.equal(before.messages.at(-1)?.text, ASSISTANT_FAILURES.ASSISTANT_USAGE_LIMIT);
-    if (prior === 'proposal') {
-      assert.equal(before.messages.at(-1)?.text, 'Review the next dry run');
-      assert.equal(before.messages.at(-1)?.parts?.[0]?.kind, 'plan');
-    }
-    if (prior === 'edited') assert.equal(before.turnQueue?.items[0]?.message, 'Check logs instead');
+    assertPrior(before, prior);
     await assert.rejects(() => fixture.controller.enqueue(message, mode, []), { message: receivedNotice, code: 'ASSISTANT_EARLIER_MESSAGE_RECEIVED' });
     assert.equal(fixture.controller.snapshot().draft, message);
     assert.equal(sent.length, 1);
@@ -327,6 +344,7 @@ it.each(['text', 'attachments', 'same attachments'] as const)('reconciles a land
     },
     async assistantChangeTurn(operation) {
       sent.push(operation);
+      assert.ok(operation.operation === 'enqueue');
       server.repository.changeQueue(operation, server.now(), PREFERENCE);
       if (failReads) throw new TypeError('lost mutation response');
       return { state: 'updated' };

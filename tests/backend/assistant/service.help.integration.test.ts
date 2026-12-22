@@ -5,6 +5,7 @@ import { createAssistantM1Service, type AssistantM1ServiceOptions } from "../../
 import { workflowsPlugin } from "../../../src/backend/assistant/plugins/workflows/index.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { AssistantInferenceResultSchema, AssistantM1RequestSchema } from "../../../src/models/dashboard/assistant.js";
+import { manualClock } from "../../../src/rules/time/clock.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
 
 function helpTurn() {
@@ -15,7 +16,7 @@ function helpTurn() {
   const catalog = { models: [{ slug: model, displayName: "Synthetic" }] };
   const infer = vi.fn<AssistantM1ServiceOptions["account"]["inferAssistant"]>();
   const service = createAssistantM1Service({
-    history: () => storage.history, atomic: storage.outer, clock: { now: () => new Date(now) }, actorId: "local-operator",
+    history: () => storage.history, atomic: storage.outer, clock: manualClock(new Date(now)), actorId: "local-operator",
     owner: () => ({ profileId: storage.profileId(), epoch: storage.epoch() }),
     selectedModel: () => ({ preference: { slug: model, effort: "medium" }, assertCurrent() {} }),
     facts, runReferenceLabel: () => assert.fail(), debugEvents: { emit() {} },

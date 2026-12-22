@@ -65,7 +65,9 @@ it('keeps direct turns running and failed turns retryable across screen and sele
   assert.equal(c.snapshot().messages[0]?.origin?.runLabel, 'PL00000001');
   assert.equal(c.snapshot().messages[1]?.origin?.view, 'run-logs');
   assert.equal(c.snapshot().messages[1]?.origin?.runLabel, 'PL00000001');
-  assert.equal('runLabel' in (requests[0] as Record<string, unknown>), false);
+  const first = requests[0];
+  assert.ok(first);
+  assert.equal('runLabel' in first, false);
 
   c.action({ type: 'edit', value: 'Try again later' });
   c.action({ type: 'send' });

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { ASSISTANT_TOOL_NAMESPACE, assistantToolRegistry, createAssistantPlugins } from "../../../../src/backend/assistant/plugins/registry.js";
 import { createAssistantTypedProposals } from "../../../../src/backend/assistant/typed-proposals.js";
 import { sessionsPlugin } from "../../../../src/backend/assistant/plugins/sessions/index.js";
 import { assistantChainPlugin } from "../../../../src/backend/assistant/chains.js";
 import { requireOperatorSource } from "../../../../src/backend/assistant/applied-edits.js";
+import type { AssistantChangeContext } from "../../../../src/backend/assistant/plugins/plugin.js";
+import { createAssistantReferenceTable } from "../../../../src/backend/assistant/references.js";
+import { AssistantAcceptedTurnSchema } from "../../../../src/models/dashboard/assistant.js";
 import { EGRESS_DECISION_LEAVES } from "../../../architecture/logs/helpers/assistant-tool-egress.js";
 import { surfaceLeaves } from "../../../architecture/logs/helpers/redaction-surface-audit/schema-leaves.js";
 
@@ -75,7 +79,16 @@ it("emits unions as anyOf and never as oneOf, and offers the model no approval a
 });
 
 it("accepts a typed value only when the operator message holds it verbatim", () => {
-  const context = { operatorText: "Set the note to Synthetic Value" } as never;
+  const conversationId = randomUUID();
+  const context: AssistantChangeContext = {
+    signal: new AbortController().signal, references: createAssistantReferenceTable(1),
+    actorId: "local-operator", conversationId, operatorText: "Set the note to Synthetic Value", editReads: new Map(),
+    assertCurrent: unused, assertRetainedCurrent: unused,
+    acceptedTurn: AssistantAcceptedTurnSchema.parse({
+      conversationId, messageId: randomUUID(), profileId: randomUUID(), epoch: 1,
+      acceptedAt: "2026-01-01T12:00:00.000Z", ordinal: 1, acceptedRevision: 2, proposalAnswer: null,
+    }),
+  };
   assert.doesNotThrow(() => requireOperatorSource(context, "Synthetic Value"));
   assert.throws(() => requireOperatorSource(context, "Synthetic Values"), /ASSISTANT_VALUE_NEEDS_SOURCE/u);
 });

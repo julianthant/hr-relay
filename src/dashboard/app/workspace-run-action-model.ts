@@ -67,7 +67,10 @@ function useNavigationAction(
       if (navigate.runId !== undefined) selectRun(navigate.runId);
       return;
     }
-    if (rerunInOneClick && !setAside) { toast({ tone: "info", title: "Still queuing the last rerun" }); return; }
+    if (rerunInOneClick && !setAside) {
+      toast({ tone: "info", title: "Still queuing the last rerun" });
+      return;
+    }
     const row = rowOf(served, target.runId);
     openRerun({ ...RerunValuesRequestSchema.parse({ runId: target.runId, expectedVersion: navigate.expectedVersion }),
       ...(row === undefined ? {} : { label: row.title, traceId: String(row.traceId) }) }, undefined, row?.status === "done");

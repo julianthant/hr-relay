@@ -48,7 +48,7 @@ function rank(query: readonly string[], entry: { match: HelpMatch; terms: string
   if (weights.filter(weight => weight > 0).length < minimumMatches) return 0;
   const phrase = ` ${query.join(" ")} `;
   const exact = [[...title], words(entry.terms), detailWords].some(tokens => ` ${tokens.join(" ")} `.includes(phrase));
-  return weights.reduce((total, weight) => total + weight, 0) + (exact && query.length > 1 ? 4 : 0);
+  return weights.reduce<number>((total, weight) => total + weight, 0) + (exact && query.length > 1 ? 4 : 0);
 }
 
 type SearchResult = z.infer<typeof HelpSearchResult>;
