@@ -8,6 +8,7 @@ import { afterEach, describe, it } from "vitest";
 import { restoreDashboardTakeoverFocus } from "../../../../src/dashboard/app/dashboard-app-model.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { DASHBOARD_MAIN_REGION_ID, SETTINGS_GEAR_ID, SETTINGS_KEYBOARD_SECTION_ID, SETTINGS_UI_CATALOG_SECTION_ID, buildSettingsNav, resolveSettingsSection } from "../../../../src/dashboard/surfaces/settings/settings-model.js";
 import { SettingsPage } from "../../../../src/dashboard/surfaces/settings/settings.js";
 import { SETTINGS_WORKFLOW_CAPABILITIES_SECTION_ID } from "../../../../src/models/dashboard/settings.js";
@@ -33,7 +34,7 @@ afterEach(() => {
   host = undefined;
 });
 
-async function mountFailedRead(section: string): Promise<HTMLElement> {
+async function mountFailedRead(section: string, access: "installed" | "unavailable" = "installed"): Promise<HTMLElement> {
   const container = document.createElement("div");
   host = container;
   document.body.append(container);
@@ -49,7 +50,7 @@ async function mountFailedRead(section: string): Promise<HTMLElement> {
   });
   await act(async () => {
     root = createRoot(container);
-    root.render(element);
+    root.render(createElement(DashboardAccessContext.Provider, { value: access }, element));
     await new Promise(resolve => setTimeout(resolve, 0));
   });
   return container;
@@ -115,6 +116,15 @@ describe("canonical Settings navigation", () => {
     assert.ok(page.textContent?.includes("Couldn't load settings."), page.textContent ?? "");
     assert.ok([...page.querySelectorAll("button")].some(button => button.textContent === "Retry"));
     assert.ok(![...page.querySelectorAll("button")].some(button => button.textContent?.includes("Try again")));
+  });
+
+  it("keeps the General title and its access notice when the environment is unavailable and the read fails", async () => {
+    const page = await mountFailedRead("general", "unavailable");
+    const notice = page.querySelector(".ds-page-heading #settings-access-notice");
+    assert.match(notice?.textContent ?? "", /Dashboard environment is unavailable\./u);
+    assert.equal(page.querySelector("#dashboard-settings-content")?.getAttribute("aria-describedby"), notice?.id);
+    assert.equal(page.querySelector(".ds-page-heading-title")?.textContent, "General");
+    assert.match(page.textContent ?? "", /Couldn't load settings\./u);
   });
 
   it("reports a credential read failure instead of leaving its loading spinner", async () => {

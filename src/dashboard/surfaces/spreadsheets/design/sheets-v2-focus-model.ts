@@ -158,6 +158,10 @@ export function useSheetView() {
 
 type ClearedPicker = { key: string; trigger: HTMLButtonElement; popup: HTMLElement | null; heading: HTMLElement };
 
+export function panelTabIndex(hasControls: boolean | undefined) {
+  return hasControls ? undefined : 0;
+}
+
 export function mappingPickerFinalFocus(trigger: HTMLButtonElement | null, popup: HTMLElement | null, interaction: string) {
   if (!trigger?.isConnected) return false;
   const { activeElement, body, documentElement } = trigger.ownerDocument;

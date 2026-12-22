@@ -13,14 +13,16 @@ describe("CRM onboarding selector-backed driver", () => {
       findDocumentRecord: async () => ({ state: "unused" }),
       readIdocs: async () => ({ state: "unused" }),
       readOnboardingDates: async () => ({ state: "unused" }),
+      readOathWitness: async () => ({ state: "unused" }),
     };
     assert.equal(CrmOnboardingDriverSchema.safeParse(valid).success, true);
-    for (const method of ["findDocumentRecord", "readIdocs"]) {
+    for (const method of ["findDocumentRecord", "readIdocs", "readOathWitness"]) {
       const missing = Object.fromEntries(Object.entries(valid).filter(([key]) => key !== method));
       assert.equal(CrmOnboardingDriverSchema.safeParse(missing).success, false);
     }
     assert.equal(CrmOnboardingDriverSchema.safeParse({ ...valid, page: {} }).success, false);
     assert.equal(CrmOnboardingDriverSchema.safeParse({ ...valid, readOnboardingRecord: "raw" }).success, false);
     assert.equal(CrmOnboardingDriverSchema.safeParse({ ...valid, readHireData: "raw" }).success, false);
+    assert.equal(CrmOnboardingDriverSchema.safeParse({ ...valid, readOathWitness: "raw" }).success, false);
   });
 });

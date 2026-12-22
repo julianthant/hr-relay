@@ -848,6 +848,10 @@ version's promoted revision. Stores with the published schema 59 or 60 receive a
 An early layout containing `workbook_run_versions` at schema 59 or 60 fails native schema admission
 with `authority-native-schema-shape-mismatch`.
 
+Opening an imported history archive older than archive format 3 deletes its notifications whose
+publication event carries the retired `integrity-check` concern. One unreadable notice still refuses
+the whole notification list.
+
 Schema 62 deletes stored notification-health rows whose concern is `integrity-check` and
 notifications whose publication event carries that concern. Stopped upgrade and backup inspection
 validate the published predecessor records before cleanup. The dashboard health pass skips the
