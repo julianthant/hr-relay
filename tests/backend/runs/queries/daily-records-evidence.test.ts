@@ -98,6 +98,17 @@ it("gives verified-recovery to every write whose proof source is recovery-probe"
     .toMatchObject([{ outcome: "verified-recovery", action: { system: "ucpath", completion: "save-verify", at: endedAt } }]);
 });
 
+it("shows a write settled by the operator's Saved answer as unknown in Records and its export", () => {
+  const { run, evidence } = dailyRecordsEvidenceFixture(false);
+  const [saved] = evidence.receipt.actions;
+  if (saved?.proved === undefined) throw new Error("missing saved OnBase action");
+  const receipt = RunEvidenceReceiptSchema.parse({ ...evidence.receipt, result: "operator-confirmed", confidence: "partial",
+    actions: [{ ...saved, writeState: "operator-confirmed", proved: { ...saved.proved, proofSource: "operator-attestation" } }] });
+  const rows = dailyRecordRows(run, { ...evidence, receipt });
+  expect(rows).toMatchObject([{ outcome: "unknown", action: { system: "onbase", completion: "upload-verify", at: saved.proved.recordedAt } }]);
+  expect(dailyRecordsExportRows(rows)).toMatchObject([{ outcome: "unknown" }]);
+});
+
 it("refuses mismatched OnBase evidence without exposing raw identifiers or digests", () => {
   const { run, evidence } = dailyRecordsEvidenceFixture(false);
   expect(() => dailyRecordRows(run, { ...evidence, receipt: { ...evidence.receipt, attempt: PositiveIntSchema.parse(2) } }))
