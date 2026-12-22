@@ -1,5 +1,5 @@
 import { ASSISTANT_UNKNOWN_NOTICE, assistantHistoryState, assistantSetupCommand } from "../assistant/assistant-model.js";
-import { AssistantReplyParts } from "../assistant/assistant-reply-parts.js";
+import { AssistantReplyParts, ThreadNotice } from "../assistant/assistant-reply-parts.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Paperclip, Plus, X } from "lucide-react";
@@ -49,10 +49,10 @@ function turnNotices(served: Served, historyNotice: string | false | undefined, 
   return <>
     {lastMessage?.role === 'assistant' && lastMessage.code !== undefined && lastMessage.code !== 'ASSISTANT_CANCELLED' && <FailureNotice sentence={lastMessage.text} />}
     {turn.state === 'failed' && <FailureNotice sentence="Reply unavailable." action={retry} />}
-    {turn.state === 'unknown' && <p className="hub-footer-status" role="alert">{ASSISTANT_UNKNOWN_NOTICE}</p>}
+    {turn.state === 'unknown' && <ThreadNotice role="alert">{ASSISTANT_UNKNOWN_NOTICE}</ThreadNotice>}
     {turn.state === 'cancelled' && <p className="hub-caption" role="status">Reply cancelled. Your request is kept; send it again when ready.</p>}
-    {historyNotice && <p role="status" className="hub-caption">{historyNotice}</p>}
-    {error ? <p role="alert" className="hub-footer-status">{error}</p> : null}
+    {historyNotice && <ThreadNotice role="status">{historyNotice}</ThreadNotice>}
+    {error ? <ThreadNotice role="alert">{error}</ThreadNotice> : null}
   </>;
 }
 

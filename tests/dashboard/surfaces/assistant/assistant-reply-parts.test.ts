@@ -155,3 +155,13 @@ it("marks a refusal and leaves it outside the proposal frame", async () => {
   assert.equal(view.host.querySelectorAll(".reply-refusal svg").length, 1);
   assert.equal(view.host.querySelector(".reply-proposal") === null, true);
 });
+
+it.each(["done", "partial", "failed", "interrupted", "cancelled"] as const)("marks a run that ended as %s with its own outcome", async state => {
+  const view = await draw([SESSION], { state });
+  assert.equal(view.host.querySelector(".reply-session-mark")?.getAttribute("data-outcome"), state);
+});
+
+it("shows no outcome mark while a run is live", async () => {
+  const view = await draw([SESSION], { state: "running" });
+  assert.equal(view.host.querySelector(".reply-session-mark") === null, true);
+});
