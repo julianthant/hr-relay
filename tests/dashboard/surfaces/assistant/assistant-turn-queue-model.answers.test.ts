@@ -174,3 +174,31 @@ it.each(['held spreadsheet save', 'history refresh before queue read'])('keeps a
     server.close();
   }
 });
+
+
+it('refuses a duplicate worksheet check after autosave when the original send landed', async () => {
+  const server = assistantHistoryServer();
+  const sent: Enqueue[] = [];
+  let failReads = false;
+  const client = answerClient(server, sent, () => failReads);
+  const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+  const id = history.chats.selectedId?.();
+  assert.ok(id);
+  const controller = createAssistantController(client, { authority: 'selected' }, historyFor(history, id));
+  try {
+    await controller.refreshQueue(new AbortController().signal);
+    const worksheet = { kind: 'sheet' as const, libraryId: 'roster', sheetId: 'sheet', version: 1, rowIds: ['row'] };
+    const context = { revision: controller.displayedRevision(), spreadsheets: [], worksheet };
+    const message = 'Check this sheet for Emergency Contact documents on file';
+    failReads = true;
+    await assert.rejects(() => controller.enqueue(message, 'ask', [], context), { message: ASSISTANT_UNKNOWN_NOTICE });
+    failReads = false;
+    const saved = { ...context, worksheet: { ...worksheet, version: 2 } };
+    await assert.rejects(() => controller.enqueue(message, 'ask', [], saved), { code: 'ASSISTANT_EARLIER_MESSAGE_RECEIVED' });
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].request.worksheet, worksheet);
+  } finally {
+    controller.retire();
+    server.close();
+  }
+});

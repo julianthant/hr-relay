@@ -9,6 +9,7 @@ import {
   NOTICE_BY_KIND, NOTICE_BY_TONE, POPOVER_DONE, POPOVER_FAILED, POPOVER_FEW, POPOVER_GONE, POPOVER_LONG_NOTICES, POPOVER_MANY, notificationsReady,
 } from "../../../../fixtures/dashboard/sessions-notifications-story-fixtures.js";
 import { SHELL_STORY_COUNTS_IDLE, SHELL_STORY_WORKFLOWS } from "../../../../fixtures/dashboard/shell-story-fixtures.js";
+import { DashboardAccessContext } from "../../../../../../src/dashboard/state/client-context-model.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -103,6 +104,8 @@ const COMBINATION = {
   "cleared-empty": popover("Everything cleared: the empty panel", notificationsReady(POPOVER_FAILED, POPOVER_DONE), { play: async page => { await page.getByRole("button", { name: "Clear all" }).click(); await filterAtRest(page); } }),
   unread: popover("Only unread notifications", POPOVER_MANY, {}, { show: "unread" }),
   "all-read": popover("Unread chosen with everything read", notificationsReady(NOTICE_BY_TONE.positive), {}, { show: "unread" }),
+  "read-only": popover("A read-only dashboard: Clear all is off", POPOVER_FEW, {
+    render: () => <DashboardAccessContext value="sample"><PopoverScene state={POPOVER_FEW} /></DashboardAccessContext> }),
   gone: popover("A notice whose run was deleted", notificationsReady(POPOVER_GONE)),
   "open-failed": popover("A run failed to open from Notifications", POPOVER_FEW, {}, { openError: "Couldn't open this run" }),
   "history-gap": popover("Notification history is incomplete", POPOVER_FEW, {}, { notice: "Some earlier notifications could not be loaded." }),

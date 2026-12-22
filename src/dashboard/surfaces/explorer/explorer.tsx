@@ -47,7 +47,9 @@ export function WorkflowExplorer({ catalog, client, startingWorkflow }: { catalo
   const generation = known?.generation ?? 0;
   if (known?.resource !== resource) setKnown({ resource, workflows: wire, generation: generation + 1 });
   else if (wire !== known.workflows) setKnown({ resource, workflows: wire, generation });
-  if (workflowId === undefined) return <EmptyState title="Workflow unavailable" description="No workflow is registered to inspect." />;
+  if (workflowId === undefined) return <ExplorerPage workflows={workflows} onWorkflow={setWorkflowId}>
+    <EmptyState title="No workflows to show" />
+  </ExplorerPage>;
   return <ExplorerPage workflowId={workflowId} workflows={workflows} onWorkflow={setWorkflowId}>
     <ExplorerDefinition id={JSON.stringify([generation, workflowId, version])} read={read} onWorkflow={setWorkflowId} />
   </ExplorerPage>;

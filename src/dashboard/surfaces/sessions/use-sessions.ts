@@ -5,6 +5,7 @@ import { useSessionAddFeedback, useSessionPreviewCommands } from "./session-prev
 import type { SessionCommandBinding, SessionPreviewCommandPort } from "./session-preview-contract.js";
 import { sessionsFromDay, sessionsUnavailable, type SessionsViewState } from "./sessions-view-model.js";
 import { DashboardAccessContext } from "../../state/client-context-model.js";
+import { READ_ONLY_REASONS } from "../../state/dashboard-access-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type SessionsHarness = (catalog: readonly WorkflowCatalogEntry[]) => Readonly<{ initial: SessionsViewState; port: SessionPreviewCommandPort }>;
@@ -39,7 +40,7 @@ export function useSessions({ catalog, harness, binding }: { catalog: readonly W
     if (shownDay !== undefined) {
       const sessions = sessionsFromDay(shownDay, catalog, binding.now());
       if (sessions.state !== "ready") return sessions;
-      const readOnlyReason = access === "installed" ? undefined : access === "sample" ? "Sample dashboard is read-only." : "Dashboard environment is unavailable.";
+      const readOnlyReason = access === "installed" ? undefined : READ_ONLY_REASONS[access];
       return { ...sessions, ...(stale ? { stale: true } : {}), ...(readOnlyReason === undefined ? {} : { readOnlyReason }) };
     }
     return day?.state === "failed" ? sessionsUnavailable(day.error) : { state: "loading" };

@@ -271,13 +271,13 @@ describe("mounted Intake shares retained executor attempts", () => {
         workflowLabel: "Fixture workflow", actorId: "stale-prop-actor", supportsDryRun: true,
         sessionId: session.intakeSessionId, onClose: () => undefined, onEnqueued: () => undefined,
       }) }) }) }));
-    const validate = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Validate");
+    const validate = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Check rows");
     assert.ok(validate);
     await act(async () => { validate.click(); });
     assert.equal(sent.length, 1);
     assert.equal(sent[0].requestedBy, ACTOR);
     assert.equal(sent[0].requestedAt, FIXTURE_BOOTSTRAP.serverClock.now);
-    assert.ok([...document.querySelectorAll("button")].some(button => button.textContent?.trim() === "Re-validate"));
+    assert.ok([...document.querySelectorAll("button")].some(button => button.textContent?.trim() === "Check rows again"));
     assert.ok(!document.body.textContent?.includes("Recover exact command"));
   });
 

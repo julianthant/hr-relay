@@ -59,7 +59,6 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
   </div></header>
   <div className="hub-history"><div className="hub-history-bar"><SearchInput aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)} />
     <SegmentedChoice hideLabel label="History" value={tab} options={HISTORY_TABS} onChange={setTab} /></div>
-    {reason !== undefined && <p className="hub-caption" role="status">{reason}</p>}
     {tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
       {model.error && <p role="alert" className="hub-caption">{model.error}</p>}
       {chatGroups(model, query, reason === undefined ? edit : undefined, onLeave)}

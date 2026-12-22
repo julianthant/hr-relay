@@ -127,7 +127,8 @@ it("distinguishes a loading or unavailable inbox from an empty inbox", async () 
   assert.deepEqual(view.groups(), []);
   await view.rerender({ state: "unavailable", reason: "offline" });
   assert(view.host.querySelector('button[aria-label="Notifications unavailable"]'));
-  assert(document.body.textContent?.includes("Notifications unavailable. offline"));
+  assert.equal(document.querySelector('.notice-popover-scroll [role="alert"]')?.textContent, "Notifications unavailable");
+  assert(document.querySelector(".notice-popover-scroll")?.textContent?.includes("offline"));
   assert.deepEqual(view.groups(), []);
   await view.rerender({ state: "ready", items: [], pinned: [] });
   assert(view.host.querySelector('button[aria-label="Notifications, 0 unread"]'));
