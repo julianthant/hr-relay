@@ -4,7 +4,7 @@ import { it } from "vitest";
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../../../src/models/config/person-preferences.js";
 import { ASSISTANT_MODEL_COMMAND } from "../../../../../src/models/dashboard/assistant.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
-import { DECISION_CATALOG, MARK_READ_BACK_FAILED } from "../../../../../src/backend/runs/decisions/decision-catalog.js";
+import { DECISION_CATALOG, MARK_READ_BACK_FAILED, SAVED_STAYS_PARKED_HINT } from "../../../../../src/backend/runs/decisions/decision-catalog.js";
 import { parkedWriteDecision } from "../../../../../src/backend/runs/queries/run-detail/parked-write-decision.js";
 import { AssistantWorkflowFactSchema } from "../../../../../src/backend/assistant/plugins/workflows/facts.js";
 import { helpTopics } from "../../../../../src/backend/assistant/plugins/workflows/help-corpus.js";
@@ -133,7 +133,8 @@ it("quotes the served write decisions, approvals, shortcuts and catalog text", (
   const { detail: write } = topic("Unknown write");
   const again = DECISION_CATALOG["write-unknown"].options.find(option => option.id === "check-again");
   assert.ok(again);
-  for (const label of [parkedWriteDecision(parked, []).title, DECISION_CATALOG["write-unknown"].title, again.label, MARK_READ_BACK_FAILED.label]) assert.ok(write.includes(label), label);
+  const quoted = [parkedWriteDecision(parked, []).title, DECISION_CATALOG["write-unknown"].title, again.label, MARK_READ_BACK_FAILED.label, SAVED_STAYS_PARKED_HINT];
+  for (const label of quoted) assert.ok(write.includes(label), label);
   assert.match(parkedWriteDecision({ ...parked, readBack: true }, []).title, /read-back failed/u);
   for (const [id, prefix] of [["saved", "Saved"], ["not-saved", "Not saved"]] as const) {
     assert.ok(write.includes(`the ${prefix} choice`));
