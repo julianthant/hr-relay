@@ -8,7 +8,7 @@ import type { SelectionDownload, DashboardClient } from "../../../client/index.j
 import { observeResource } from "../../../state/async-resource.js";
 
 type RecordsFailure = { kind: "future" } | { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "empty" } | { kind: "other" };
-type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
+export type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
 
@@ -58,7 +58,7 @@ export function canExportRecords(snapshot: Snapshot, scope: ExportChoice["scope"
   return value.totals.records > 0 && (scope === "range" || value.selection.from === value.selection.to);
 }
 
-export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undefined) {
+export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undefined, settled: (result: Snapshot) => void) {
   let snapshot: Snapshot = { loading: query !== undefined };
   let notify: (() => void) | undefined;
   let cancelRead: (() => void) | undefined;
@@ -67,6 +67,10 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
   const publish = (next: Snapshot) => {
     snapshot = next;
     notify?.();
+  };
+  const settleRead = (next: Snapshot) => {
+    publish(next);
+    settled(next);
   };
   const read = () => {
     if (!query || !notify) return;
@@ -77,8 +81,8 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
     controller = request;
     publish({ value: snapshot.value, loading: true });
     cancelRead = observeResource(() => owner.client.dailyRecords(query, request.signal),
-      value => publish({ loading: false, value }),
-      error => publish({ loading: false, failure: recordsFailure(error), value: snapshot.value }));
+      value => settleRead({ loading: false, value }),
+      error => settleRead({ loading: false, failure: recordsFailure(error), value: snapshot.value }));
   };
   const download = (choice: ExportChoice) => {
     const value = snapshot.value;
