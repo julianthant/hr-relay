@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import nativeFs, { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -138,7 +139,9 @@ it.each(["operation", "head-value"] as const)("refuses changed %s evidence befor
 
 it("preserves the login-free profile and backup while a write is unresolved", async () => {
   const { f, operation, root, backup, journal, hasKey } = await loginFreeInstallation();
-  insertUnresolvedWrite(root);
+  const database = new DatabaseSync(join(root, "state.db"));
+  try { insertUnresolvedWrite(database); }
+  finally { database.close(); }
   assert.throws(() => f.runtime.storage.settlement.deleteLoggedOutAccount(operation),
     error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-unresolved-write");
   assert.equal(hasKey(), true);

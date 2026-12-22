@@ -5,6 +5,8 @@ import { readyPublicSignUp } from "../../../support/helpers/backend/public-profi
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
 import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
+import { DashboardShutdownCompletedWithErrors } from "../../../../src/backend/app/composition/runtime-composition.js";
+import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import nativeFs, { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -143,9 +145,13 @@ async function routeFixture(mode: "shared" | "exclusive" = "exclusive", shutdown
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation,
     repoRoot: f.workspace, backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
     ...(shutdownBackup && { shutdownBackup }) });
-  onTestFinished(() => application.stop());
+  let stopping = false;
+  onTestFinished(async () => { if (!stopping) await application.stop(); });
   const base = `http://127.0.0.1:${application.port}`;
-  return { f, base, stop: () => application.stop() };
+  return { f, base, stop() {
+    stopping = true;
+    return application.stop();
+  } };
 }
 
 it.each(["before-drain", "before-plan", "after-plan"] as const)("recovers the erase handoff boundary %s", async boundary => {
@@ -192,11 +198,12 @@ it.each(["before-drain", "before-plan", "after-plan"] as const)("recovers the er
   }
   const keyring = FakeKeyringEntry.snapshot(), head = join(f.machine.stateRoot, "machine", "credential-keys", `${active.profileId}.json`);
   assert.ok(existsSync(head) && existsSync(f.retained));
-  await stop();
   if (boundary === "after-plan") {
+    await assert.rejects(stop(), DashboardShutdownCompletedWithErrors);
     await f.restart();
     assert.deepEqual([journal, head, f.retained].map(path => existsSync(path)), [false, false, false]);
   } else {
+    await stop();
     await assert.rejects(f.restart(), AccountDeletionIntentUnresolvedError);
     assert.deepEqual(readFileSync(journal), bytes);
     assert.equal(existsSync(stage), false);
@@ -321,7 +328,9 @@ it("refuses deletion before effects when a shared installation upgrade backup re
 it("keeps UNKNOWN write evidence and credentials instead of deleting an unresolved account", async () => {
   const f = await fixture();
   try {
-    insertUnresolvedWrite(f.root);
+    const database = new DatabaseSync(join(f.root, "state.db"));
+    try { insertUnresolvedWrite(database); }
+    finally { database.close(); }
     const head = join(f.machine.stateRoot, "machine", "credential-keys", `${f.active.profileId}.json`), before = readFileSync(head);
     assert.throws(() => f.runtime.storage.settlement.deleteLoggedOutAccount(f.operationId), error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-unresolved-write");
     assert.deepEqual(readFileSync(head), before); assert.equal(existsSync(f.retained), true);

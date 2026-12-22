@@ -15,7 +15,7 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../sourc
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import { createReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
 import { hasPendingShutdownBackupRetirement, resumeShutdownBackupRetirement } from "./clean-shutdown-backups.js";
-import { assertMaintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
+import { assertMaintenanceCustodyAvailable, maintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
 import { assertStoppedProfileResourcesClosed } from "./profile-custody.js";
 import { prepareStoppedBackupClosure, type ProfileBrowserClosure } from "./profile-inventory.js";
 
@@ -25,35 +25,62 @@ export type ShutdownBackup = (workspace: string, lifetime: RuntimeLifetimeLock, 
 
 const pendingShutdownBackupPath = (workspace: string) => join(workspace, rebuildRuntimeIsolation.stateRoot, "shutdown-backup.pending.json");
 
-export function writePendingShutdownBackup(workspace: string, people: readonly string[]): void {
+const PendingShutdownBackupSchema = z.strictObject({ people: z.array(z.uuid()).min(1), stopping: z.literal(true).optional() });
+
+export function writePendingShutdownBackup(workspace: string, people: readonly string[], stopping?: true): void {
   const path = pendingShutdownBackupPath(workspace), directory = dirname(path), stage = `${path}.stage`;
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   rmSync(stage, { force: true });
-  writePrivateStage(stage, Buffer.from(JSON.stringify({ people })));
+  writePrivateStage(stage, Buffer.from(JSON.stringify({ people, stopping })));
   renameSync(stage, path);
   fsyncPath(directory);
 }
 
-export function addPendingShutdownBackup(workspace: string, people: readonly string[]): void {
-  writePendingShutdownBackup(workspace, [...new Set([...readPendingShutdownBackup(workspace) ?? [], ...people])]);
+export function addPendingShutdownBackup(workspace: string, people: readonly string[], stopping?: true): void {
+  writePendingShutdownBackup(workspace, [...new Set([...readPendingShutdownBackup(workspace) ?? [], ...people])], hasPendingShutdownBackup(workspace) ? undefined : stopping);
 }
 
 export function hasPendingShutdownBackup(workspace: string): boolean {
-  return readPendingShutdownBackup(workspace) !== undefined;
+  const record = pendingShutdownBackupRecord(workspace);
+  return record !== undefined && record.stopping === undefined;
 }
 
-export function readPendingShutdownBackup(workspace: string): ReadonlySet<string> | undefined {
+function pendingShutdownBackupRecord(workspace: string): z.infer<typeof PendingShutdownBackupSchema> | undefined {
   const path = pendingShutdownBackupPath(workspace);
   const status = lstatMaybe(path);
   if (status === undefined) return undefined;
   if (!status.isFile()) throw new Error("Invalid pending shutdown backup record type.");
-  return new Set(z.strictObject({ people: z.array(z.uuid()).min(1) }).parse(JSON.parse(readFileSync(path, "utf8"))).people);
+  return PendingShutdownBackupSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+}
+
+export function readPendingShutdownBackup(workspace: string): ReadonlySet<string> | undefined {
+  const record = pendingShutdownBackupRecord(workspace);
+  return record === undefined ? undefined : new Set(record.people);
 }
 
 export function removePendingShutdownBackup(workspace: string): void {
   rmSync(pendingShutdownBackupPath(workspace), { force: true });
   fsyncPath(dirname(pendingShutdownBackupPath(workspace)));
 }
+
+function settlePendingShutdownBackup(workspace: string, settled: ReadonlySet<string>): void {
+  const noted = readPendingShutdownBackup(workspace);
+  if (noted === undefined) return;
+  const remaining = [...noted].filter(person => !settled.has(person));
+  if (remaining.length === 0) removePendingShutdownBackup(workspace);
+  else writePendingShutdownBackup(workspace, remaining);
+}
+
+function dropUnregisteredPeople(workspace: string, registered: ReadonlySet<string>): void {
+  const record = pendingShutdownBackupRecord(workspace);
+  if (record === undefined) return;
+  const remaining = record.people.filter(person => registered.has(person));
+  if (remaining.length === record.people.length) return;
+  if (remaining.length === 0) removePendingShutdownBackup(workspace);
+  else writePendingShutdownBackup(workspace, remaining, record.stopping);
+}
+
+const registeredPeople = (machine: RuntimeAdmission): ReadonlySet<string> => new Set(machine.readProfileRegistry().profiles.map(profile => profile.profileId));
 
 export class AutomaticShutdownBackupError extends Error {
   readonly code = "STORAGE_AUTOMATIC_BACKUP_FAILED";
@@ -141,7 +168,8 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
         const operation = machine.machine.maintenanceOperation(); operation.consume();
         const ready = shutdownBackupPeople(machine, lifetime).filter(profile => only === undefined || only.has(profile.profileId));
         if (ready.length !== 0) assertMaintenanceCustodyAvailable("backup");
-        const verified = new Set<string>();
+        const registered = registeredPeople(machine);
+        const settled = new Set([...only ?? []].filter(person => !registered.has(person)));
         for (const row of ready) {
           if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", row.profileId))) {
             const repair = machine.profiles.admitStoppedProfileRepair(row.profileId, operation); owned.push(repair);
@@ -152,9 +180,9 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
           await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(() =>
             backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure: profileBrowserClosure,
               receipt: { machine, profileId: row.profileId, build: startupBuild() } })), join(admission.stateRoot, "state.db"));
-          verified.add(row.profileId);
+          settled.add(row.profileId);
         }
-        return verified;
+        return settled;
       });
     } catch (error) {
       if (error instanceof StorageMaintenanceCustodyUnavailableError && error.constructor === StorageMaintenanceCustodyUnavailableError && error.cause === undefined && !hasUnprovedSourceClosure(error)) throw error;
@@ -162,11 +190,23 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
     }
   }
 
-  return { backupRegisteredPeopleAtCleanShutdown, shutdownBackupPeople, withStoppedMachineStorage };
+  function noteShutdownBackup(workspace: string, machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock): void {
+    if (!maintenanceCustodyAvailable()) return;
+    dropUnregisteredPeople(workspace, registeredPeople(machine));
+    const people = shutdownBackupPeople(machine, lifetime).map(profile => profile.profileId);
+    if (people.length > 0) addPendingShutdownBackup(workspace, people, true);
+  }
+
+  const backupNotedPeopleAtCleanShutdown: ShutdownBackup = async (workspace, lifetime, clock) => {
+    settlePendingShutdownBackup(workspace, await backupRegisteredPeopleAtCleanShutdown(workspace, lifetime, clock));
+  };
+
+  return { backupRegisteredPeopleAtCleanShutdown, backupNotedPeopleAtCleanShutdown, noteShutdownBackup, shutdownBackupPeople, withStoppedMachineStorage };
 }
 
 export function createShutdownBackupLaunch(options: LaunchOptions) {
-  const { backupRegisteredPeopleAtCleanShutdown, shutdownBackupPeople, withStoppedMachineStorage } = registeredBackup(options);
+  const { backupRegisteredPeopleAtCleanShutdown, backupNotedPeopleAtCleanShutdown, noteShutdownBackup,
+    shutdownBackupPeople, withStoppedMachineStorage } = registeredBackup(options);
   function detachedShutdownBackup(launch: Readonly<{ command: string; prefixArgs: readonly string[]; environment: NodeJS.ProcessEnv; cwd: string }>,
     spawnProcess: typeof spawn = spawn): ShutdownBackup {
     return async (workspace, lifetime) => {
@@ -193,5 +233,5 @@ export function createShutdownBackupLaunch(options: LaunchOptions) {
     };
   }
 
-  return { backupRegisteredPeopleAtCleanShutdown, detachedShutdownBackup };
+  return { backupRegisteredPeopleAtCleanShutdown, backupNotedPeopleAtCleanShutdown, detachedShutdownBackup, noteShutdownBackup };
 }

@@ -24,7 +24,7 @@ const refresh = (phase: "waiting" | "settled") => ({ delegationRefresh: RunDeleg
   commandId: UUID_1, nodeId: "lookup-members", phase, retryCommandIds: [UUID_7] }) });
 
 it.each([
-  { from: "queued", allowed: ["queued", "claimed", "terminal"] },
+  { from: "queued", allowed: ["queued", "claimed", "parked-write", "terminal"] },
   { from: "claimed", allowed: ["claimed", "validating", "queued", "parked-write", "terminal"] },
   { from: "validating", allowed: ["validating", "running", "queued", "parked-write", "terminal"] },
   { from: "running", allowed: ["running", "queued", "parked-gate", "parked-write", "terminal"] },

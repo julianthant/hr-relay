@@ -3,7 +3,7 @@ import { composeHistoricalRuntime } from "./historical-runtime.js";
 import { BOUND_FIXTURE_SIGN_IN } from "../fixture-onboarding.js";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { fixturePerson } from "./historical-profile.js";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { WRITE_INTENT_ATTEMPTING } from "../../fixtures/phase1c-contract-fixtures.js";
 import assert from "node:assert/strict";
 import nativeFs, { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -101,12 +101,9 @@ export function interruptDirectorySync(directory: string, when: () => boolean, f
   };
 }
 
-export function insertUnresolvedWrite(root: string) {
-  const database = new DatabaseSync(join(root, "state.db"));
-  try {
-    const intent = WRITE_INTENT_ATTEMPTING;
-    database.prepare("INSERT INTO write_intents (id,system,idempotency_key,idempotency_key_digest,status,generation,run_id,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-      .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status, intent.generation,
-        intent.runId, JSON.stringify(intent), intent.createdAt, intent.updatedAt);
-  } finally { database.close(); }
+export function insertUnresolvedWrite(database: Pick<DatabaseSync, "prepare">) {
+  const intent = WRITE_INTENT_ATTEMPTING;
+  database.prepare("INSERT INTO write_intents (id,system,idempotency_key,idempotency_key_digest,status,generation,run_id,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status, intent.generation,
+      intent.runId, JSON.stringify(intent), intent.createdAt, intent.updatedAt);
 }

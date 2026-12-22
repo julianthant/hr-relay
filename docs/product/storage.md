@@ -14,7 +14,7 @@ Relay does not repeat the erase request.
 
 If Relay stops before the erasure begins, the next start finishes it. If it cannot, my workspace opens
 unchanged with a notice that says why my account was not deleted and whether the Assistant connection ended.
-The notice stays until I dismiss it. Stopped runs stay stopped until I resume them.
+The notice stays until I dismiss it. A backup missed at the last quit is still made. Stopped runs stay stopped until I resume them.
 I keep the original store and any recovery evidence intact until Relay confirms the outcome.
 Removing a local key does not remove the device from Duo.
 

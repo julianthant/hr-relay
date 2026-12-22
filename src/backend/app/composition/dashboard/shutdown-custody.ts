@@ -10,7 +10,7 @@ import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-
 import type { DashboardHttpListener } from "../../../transports/http/http-server.js";
 import { type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import type { AccountDeletionCommit, ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
-import { backupRegisteredPeopleAtCleanShutdown } from "../shutdown-backup.js";
+import { backupNotedPeopleAtCleanShutdown, noteShutdownBackup } from "../shutdown-backup.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import type { DashboardComposeInput, DashboardStopFailure } from "./runtime-contracts.js";
 import { type DashboardRuntime,type StartupCleanup,type StartupCustody } from "./runtime-contracts.js";
@@ -183,7 +183,7 @@ function recordFailures({ machine, clock }: ApplicationResources, stepFailures: 
 }
 
 async function backupOnStop({ input, installation, clock }: ApplicationResources) {
-  try { await (input.shutdownBackup ?? backupRegisteredPeopleAtCleanShutdown)(installation.workspace, input.lifetimeLock, clock); }
+  try { await (input.shutdownBackup ?? backupNotedPeopleAtCleanShutdown)(installation.workspace, input.lifetimeLock, clock); }
   catch (error) {
     if (error instanceof StorageMaintenanceCustodyUnavailableError && error.constructor
       === StorageMaintenanceCustodyUnavailableError && error.cause === undefined && !hasUnprovedSourceClosure(error)) throw error;
@@ -192,15 +192,17 @@ async function backupOnStop({ input, installation, clock }: ApplicationResources
 }
 
 export function composeApplicationStop(resources: ApplicationResources): () => Promise<void> {
-  const { profileRuntime, listener, machine, clock, retainedCustodyFailures, beginTransition, readSelectedRuntime } = resources;
+  const { input, installation, profileRuntime, listener, machine, clock, retainedCustodyFailures, beginTransition, readSelectedRuntime } = resources;
   let stopping: Promise<void> | undefined;
   return (): Promise<void> => {
     if (stopping !== undefined) return stopping;
+    const failures: unknown[] = [], stepFailures: DashboardStopFailure[] = [];
+    try { noteShutdownBackup(installation.workspace, machine, input.lifetimeLock); }
+    catch (cause) { stepFailures.push({ step: "backup-note", cause }); }
     beginTransition();
     const phase = (name: "closing transport" | "stopping workers" | "closing store" | "backing up" | "done"): void => {
       process.stdout.write(`${JSON.stringify({ ts: clock.now().toISOString(), level: "info", message: "dashboard shutdown", phase: name })}\n`);
     };
-    const failures: unknown[] = [], stepFailures: DashboardStopFailure[] = [];
     phase("closing transport");
     try { profileRuntime?.logout.beginClose("shutdown"); } catch (error) { failures.push(error); }
     stopping = (async () => {

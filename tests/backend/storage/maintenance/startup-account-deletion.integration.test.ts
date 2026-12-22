@@ -3,28 +3,36 @@ import nativeFs, { existsSync, rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { beforeEach, it, onTestFinished, vi } from "vitest";
+import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
+import { DashboardShutdownCompletedWithErrors } from "../../../../src/backend/app/composition/runtime-composition.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ChatGptCredentialRecordSchema, createChatGptCredentialRepository } from "../../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
 import { readAccountDeletionNotice } from "../../../../src/backend/storage/maintenance/interrupted-account-deletion.js";
+import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { composeDashboardApplication, publicProfileShellFixture } from "../../../support/helpers/backend/public-profile-shell.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
-const planning = vi.hoisted(() => ({ failure: undefined as Error | undefined, attempts: 0 }));
+const planning = vi.hoisted(() => ({ failure: undefined as Error | undefined, once: false, attempts: 0 }));
 vi.mock("../../../../src/backend/storage/maintenance/process-closure.js", async load => ({
   ...await load<typeof import("../../../../src/backend/storage/maintenance/process-closure.js")>(),
   proveProfileRootsUnused() {
     planning.attempts += 1;
-    if (planning.failure !== undefined) throw planning.failure;
+    const { failure } = planning;
+    if (planning.once) planning.failure = undefined;
+    if (failure !== undefined) throw failure;
   },
 }));
-beforeEach(() => { Object.assign(planning, { failure: undefined, attempts: 0 }); });
+beforeEach(() => { Object.assign(planning, { failure: undefined, once: false, attempts: 0 }); });
 
 const diskFull = () => Object.assign(new Error("synthetic full disk"), { code: "ENOSPC" });
+
+type Initialize = (...input: Parameters<typeof initializeRegisteredPersonStores>) => Promise<unknown>;
 
 async function deletionFixture() {
   const initial = await publicProfileShellFixture(), { root } = initial;
@@ -32,8 +40,9 @@ async function deletionFixture() {
   let machine: typeof initial.machine | undefined = initial.machine;
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   const stop = async () => {
-    await app?.stop();
+    const running = app;
     app = undefined;
+    await running?.stop();
     machine?.release();
     machine = undefined;
     await lifetime?.close();
@@ -45,7 +54,7 @@ async function deletionFixture() {
   });
   const control = join(root, ".tracker", "control");
   return {
-    control, journal: join(control, "account-deletion.json"),
+    root, stop, control, journal: join(control, "account-deletion.json"),
     get machine() {
       assert.ok(machine);
       return machine;
@@ -57,10 +66,10 @@ async function deletionFixture() {
         shutdownBackup: async () => {} });
       return `http://127.0.0.1:${app.port}`;
     },
-    async restart() {
+    async restart(initialize: Initialize = initializeRegisteredPersonStores) {
       await stop();
       lifetime = await RuntimeLifetimeLock.acquire(0);
-      await initializeRegisteredPersonStores(root, lifetime, { primaryDisplay: null });
+      await initialize(root, lifetime, { primaryDisplay: null });
       machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
     },
   };
@@ -105,6 +114,7 @@ async function stopDeletion(f: Fixture, phase: "intent" | "plan") {
     assert.notEqual((await erase(base, original)).status, 200);
   });
   assert.ok(existsSync(f.journal));
+  if (phase === "plan") await assert.rejects(f.stop(), DashboardShutdownCompletedWithErrors);
   return original.active;
 }
 
@@ -158,6 +168,32 @@ it("opens the workspace with a lasting notice when planning keeps failing", asyn
   const again = await erase(base, await openWorkspace(base));
   assert.deepEqual(await again.json(), { state: "signed-out", signUpRequired: true });
   assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
+});
+
+async function restartAfterKilledStop(f: Fixture, profileId: string) {
+  await f.stop();
+  assert.deepEqual(readPendingShutdownBackup(f.root), new Set([profileId]));
+  const backup = vi.spyOn(AuthorityBackupService.prototype, "request");
+  onTestFinished(() => { backup.mockRestore(); });
+  await f.restart((root, lifetime, facts) => initializeDashboard(root, () => lifetime, () => Promise.resolve(facts)));
+  assert.equal(readPendingShutdownBackup(f.root), undefined);
+  return backup.mock.calls.map(([request]) => request.trigger);
+}
+
+it("finishes a requested deletion after a killed stop without a backup of the deleted person", async () => {
+  const f = await deletionFixture(), active = await stopDeletion(f, "intent");
+  assert.deepEqual(await restartAfterKilledStop(f, active.profileId), []);
+  assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
+  assert.equal(existsSync(f.journal), false);
+  assert.equal(existsSync(join(f.machine.stateRoot, "profiles", active.profileId)), false);
+});
+
+it("makes up the backup after a killed stop when the requested deletion is withdrawn", async () => {
+  const f = await deletionFixture(), active = await stopDeletion(f, "intent");
+  Object.assign(planning, { failure: diskFull(), once: true });
+  assert.deepEqual(await restartAfterKilledStop(f, active.profileId), ["graceful-drain"]);
+  assertWithdrawn(f, active.profileId);
+  assert.equal(readAccountDeletionNotice(f.control)?.reason, "storage-full");
 });
 
 it("finishes an interrupted withdrawal and never returns to the deletion", async () => {
