@@ -1,16 +1,33 @@
 import { z } from "zod";
 import { taskId,TaskIdSchema } from "../../../rules/identity/ids.js";
+import { savedObservationSource, type SavedRecordIdentity } from "../../task/write-safety.js";
+import { UcpathReadContactsWithOtherPhones } from "./read-contacts-with-other-phones.js";
 import { defineTaskContract } from "../../task/task-contract.js";
-import { emergencyContactIdempotencyKey,proofExample,subject,writeScenarios } from "./contact-contract.js";
+import { emergencyContactIdempotencyKey, proofExample, subject, UcpathContactComparisonSchema, UcpathContactReadOutputSchema, writeScenarios } from "./contact-contract.js";
 import {
 contactEffectIdentity, UcpathContactEffectProofSchema,
-UcpathContactWriteTargetSchema, UCPATH_CONTACT_REFUSAL_CODES
+UcpathContactPlanSchema, UcpathContactWriteTargetSchema, UCPATH_CONTACT_REFUSAL_CODES, type UcpathContactSet
 } from "./emergency-contacts.js";
+function identifyContacts(set: UcpathContactSet): SavedRecordIdentity[] {
+  return set.observation === "persisted" ? set.rows.flatMap<SavedRecordIdentity>(row => row.kind === "contact"
+    ? [["ucpath", "emergency-contact", set.emplId, contactEffectIdentity(row.effect)]] : []) : [];
+}
+
 export const UcpathSaveEmergencyContact = defineTaskContract({
   id: taskId("ucpath/save-emergency-contact"), title: "Save Emergency Contact", effect: "commit",
   input: UcpathContactWriteTargetSchema, output: z.strictObject({ proof: UcpathContactEffectProofSchema }),
   errorCodes: ["CONTACT_SAVE_UNAVAILABLE", "saved-effect-mismatch", ...UCPATH_CONTACT_REFUSAL_CODES], subject: { ...subject, requiredAt: "after-prepare-before-fence" }, scenarios: writeScenarios,
   writeSafety: {
+    savedRecovery: { membership: "complete-and-stable",
+      identify: ({ emplId, effect }: z.output<typeof UcpathContactEffectProofSchema>): SavedRecordIdentity =>
+        ["ucpath", "emergency-contact", emplId, contactEffectIdentity(effect)],
+      observations: [
+        savedObservationSource(UcpathContactReadOutputSchema, output => identifyContacts(output.contacts)),
+        savedObservationSource(UcpathReadContactsWithOtherPhones.output, output => identifyContacts(output.contacts)),
+        savedObservationSource(UcpathContactComparisonSchema, output => identifyContacts(output.contacts)),
+        savedObservationSource(UcpathContactPlanSchema, output => identifyContacts(output.before)),
+        savedObservationSource(UcpathContactEffectProofSchema, proof => identifyContacts(proof.contacts)),
+      ] },
     completion: { kind: "save-verify", verify: { taskId: TaskIdSchema.parse("ucpath/verify-emergency-contact-plan"), effect: "read" },
       proofSchema: UcpathContactEffectProofSchema, proofFromOutput: (output: { proof: z.output<typeof UcpathContactEffectProofSchema> }) => output.proof,
       effectIdentity: ({ emplId, effect, contacts }: z.output<typeof UcpathContactEffectProofSchema>) => ({

@@ -52,7 +52,8 @@ it("keeps the second partial open pinned across a delayed refusal, stale release
   const second = host.readModel.open(key, b.signal);
   a.abort();
   await first;
-  expect(deliver().failed).toContainEqual({ key, state: "refused", ...unavailable });
+  const detail: unknown = expect.stringMatching(/^Error/u);
+  expect(deliver().failed).toContainEqual({ key, state: "refused", ...unavailable, cause: { detail } });
   expect(replica.step()).toBe(false);
   expect(deliver().views).toContainEqual(expect.objectContaining({ key, pinned: true, partial: true }));
   await expect(second).resolves.toBe('"recovered"');

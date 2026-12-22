@@ -60,7 +60,7 @@ export function DecisionCard({ title, context, state, confirm = {}, answered, pr
 }
 
 export function DecisionChoice({ label, options, value, onChange, disabled }: {
-  label: string; options: readonly DecisionChoiceOption[]; value: string; onChange: (value: string) => void; disabled?: boolean;
+  label: string; options: readonly DecisionChoiceOption[]; value: string | undefined; onChange: (value: string) => void; disabled?: boolean;
 }) {
   const selected = options.find(option => option.value === value);
   return <div className="flex w-80 max-w-full flex-col gap-1 self-start">

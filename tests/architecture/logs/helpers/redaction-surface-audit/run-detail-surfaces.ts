@@ -101,7 +101,7 @@ export const runDetailCatalog: {
       ...([
         ["wire/run-detail", "decision."], ["wire/run-detail", "gate.decision."], ["wire/run-detail-section", "payload.decision."],
         ["wire/run-detail-section", "payload.value.decision."], ["wire/run-detail-section", "payload.referenceChoices[].resolution.decision."],
-        ["wire/run-detail-section", "payload.operations[].resolution.decision."], ["wire/run-detail", "settledSaveDecision."],
+        ["wire/run-detail-section", "payload.operations[].resolution.decision."], ["wire/run-detail", "settledSaveDecisions[].decision."],
       ] as const).flatMap(([surface, prefix]) => DECISION_LEAF_ORIGINS.map(([path, origin]) => ({ surface, path: `${prefix}${path}`, origin }))),
       ...([
         ["wire/run-detail", "gate.answer."], ["wire/run-detail-section", "payload.referenceChoices[].resolution.answer."],

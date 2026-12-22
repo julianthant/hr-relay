@@ -1,9 +1,11 @@
 import type { AnyCommitTaskContract } from "../../models/task/task-contract.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence, type ParkedWriteResolutionBinding, type WriteIntentRecord } from "./write-safety.js";
-import { CommandAuditRecordSchema } from "../commands/commands.js";
+import { CommandAuditRecordSchema, type CommandRequest } from "../commands/commands.js";
 import { parseCommand } from "../commands/parse-command.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../identity/ids.js";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
+
+export const SAVED_BUILD_CHANGED_MESSAGE = "Saved cannot confirm a write parked by an earlier Relay build.";
 
 export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInput: unknown, commandInput: unknown, auditInput: unknown) {
   const intent = WriteIntentRecordSchema.parse(intentInput);
@@ -33,6 +35,10 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
   if (auditMismatch() || targetMismatch() || attemptMismatch()) throw new Error("parked-write-recheck-binding-mismatch");
   authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
   return { intent, attempt, command, audit };
+}
+
+export function confirmsSavedWrite(command: CommandRequest): boolean {
+  return command.family === "run" && command.type === "recheck-write" && command.payload.operatorConfirmedSaved === true;
 }
 
 export function isFreshParkedWriteAbsence(intent: Extract<WriteIntentRecord, { status: "parked" }>, evidence: AbsentEvidence, resolvedAt: string): boolean {
@@ -126,4 +132,19 @@ export function authenticateAuditedParkedWriteResolution(attempt: unknown, comma
 
 export function acceptsRecheckTransactionId(completion: AnyCommitTaskContract["writeSafety"]["completion"]): boolean {
   return completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
+}
+
+export function savedAnswerFenceRefusal({ writeSafety, intent, probePolicy, sourceBound }: Readonly<{
+  writeSafety: AnyCommitTaskContract["writeSafety"];
+  intent: Extract<WriteIntentRecord, { status: "parked" }>;
+  probePolicy: string;
+  sourceBound: boolean;
+}>): string | undefined {
+  if (writeSafety.attemptAttribution === undefined && writeSafety.savedRecovery === undefined
+    && !acceptsRecheckTransactionId(writeSafety.completion)) return "Relay cannot confirm this write from its read.";
+  if (intent.occurrence !== undefined) return "This is an authorized repeat, so the record could be from an earlier write.";
+  if (sourceBound) return "This run is a source-bound repeat, so the record could be from an earlier write.";
+  if (intent.generation !== 1) return "The write was fenced again after an earlier attempt.";
+  if (probePolicy !== "always") return "The original attempt could start without a complete pre-write read.";
+  return undefined;
 }

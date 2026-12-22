@@ -1,7 +1,8 @@
 import { publicWriteTarget } from "../../commands/write-command-target.js";
+import { currentBuildId } from "../../../runtime/build-id.js";
 import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
 import { evaluateWriteResolutionBinding, requireParkedWriteCheckTarget } from "../../../runtime/writes/write-resolution-binding.js";
-import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/parked-resolution.js";
+import { acceptsRecheckTransactionId, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { retainedUcpathFindings } from "./ucpath-findings.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { ParkedWriteCheckTargetSchema, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
@@ -10,6 +11,7 @@ import { readStoredRunTimeline } from "../stored-run-read.js";
 import { hasProtectedTransactionInput, publicTransactionKeyDigest } from "../../../../models/write-safety/protected-input.js";
 import { ParkedWriteDetailWireSchema } from "../../../../models/dashboard/run-detail.js";
 import type { WriteBindingProof, WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import type { RuntimeFlowNode } from "../../../../models/workflow/graph.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redaction.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
@@ -91,20 +93,32 @@ function parkedEvent({ deps, authority, intent, runId, lifecycle, readBack }: Pa
   return { nativeEvent, native };
 }
 
+type TransactionNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
+
+function savedStaysParked(authority: RunRecord, intent: Extract<WriteIntentRecord, { status: "parked" }>,
+  transactions: readonly TransactionNode[]) {
+  return !transactions.some(node => intent.bindingProof.afterPrepareSpanPath === `${authority.envelope.traceId}/${node.id}/prepare`
+    && savedAnswerFenceRefusal({ writeSafety: node.commit.uses.writeSafety, intent, probePolicy: node.probePolicy,
+      sourceBound: authority.envelope.sourceBound !== undefined }) === undefined);
+}
+
 export function readParkedWrite(deps: RunDetailQueryDeps, authority: RunRecord) {
   const source = parkedAttempt(deps, authority);
   const { intent } = source;
   const event = parkedEvent(source);
   const descriptor = deps.canonical?.descriptors.resolve(authority.envelope.workflow);
   const workflowAvailable = (deps.canonical === undefined ? deps.descriptors.resolve(authority.envelope.workflow) : descriptor) !== undefined;
-  const contracts = descriptor === undefined ? [] : descriptorRuntimeNodes(descriptor).flatMap(node =>
-    node.kind === "transaction" && node.commit.uses.id === intent.taskId ? [node.commit.uses.writeSafety] : []);
+  const transactions = descriptor === undefined ? [] : descriptorRuntimeNodes(descriptor).filter((node): node is TransactionNode =>
+    node.kind === "transaction" && node.commit.uses.id === intent.taskId);
+  const contracts = transactions.map(node => node.commit.uses.writeSafety);
   const acceptsTransactionId = descriptor !== undefined
     && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint
     && contracts.some(contract => acceptsRecheckTransactionId(contract.completion));
   const absence = contracts.map(contract => contract.idempotency.recoveryAbsence).find(policy => policy.kind === "unprovable");
-  return { ...source, ...event, descriptor, workflowAvailable, acceptsTransactionId, absence };
+  const cannotSettle = authority.envelope.buildId !== currentBuildId() || descriptor?.version !== authority.envelope.descriptorVersion
+    || descriptor?.contractFingerprint !== authority.envelope.contractFingerprint || savedStaysParked(authority, intent, transactions);
+  return { ...source, ...event, descriptor, workflowAvailable, acceptsTransactionId, absence, savedStaysParked: cannotSettle };
 }
 
 export type ParkedWrite = ReturnType<typeof readParkedWrite>;
@@ -143,12 +157,12 @@ export function parkedCheck({ deps, authority, intent, repositories, native, des
   return check;
 }
 
-export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent }: ParkedWrite) {
+export function parkedPermissions({ absence, readBack, descriptor, repositories, authority, intent, savedStaysParked }: ParkedWrite) {
   const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
   const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint;
-  return { canFileAgain: absence === undefined && canFileAgain, canMarkFailed, readBack };
+  return { canFileAgain: absence === undefined && canFileAgain, canMarkFailed, readBack, savedStaysParked };
 }
 
 export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof parkedCheck>,

@@ -137,7 +137,7 @@ it("serves the held check with exact worker and occurrence bindings and retains 
   assert.notEqual(payload.check.target.occurrenceKeyDigest, payload.idempotencyKeyDigest);
   assert.deepEqual(payload.decision?.options.map(option => option.send), [
     { via: "action", actionKey: "check-parked-write" },
-    { via: "action", actionKey: "recheck-write" },
+    { via: "action", actionKey: "confirm-write-saved" },
     { via: "action", actionKey: "resolve-write-absent" },
   ]);
   const held = payload.actions.find(action => action.key === "check-parked-write");
@@ -150,17 +150,19 @@ it("serves the held check with exact worker and occurrence bindings and retains 
 it.each(["run", "worker", "intent"] as const)("withdraws the held check when the %s is stale", stale => {
   const payload = parkedSection({ stale });
   assert.deepEqual(payload.check, { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" });
-  assert.deepEqual(payload.actions.map(action => action.key), ["recheck-write", "resolve-write-absent"]);
+  assert.deepEqual(payload.actions.map(action => action.key), ["recheck-write", "confirm-write-saved", "resolve-write-absent"]);
   assert.deepEqual(payload.decision?.options.map(option => option.id), ["saved", "not-saved"]);
 });
 
 it("binds read-back and confirmed absence to separate actions after a failed read-back", () => {
   const payload = parkedSection({ readBack: true, stale: "worker" });
-  assert.deepEqual(payload.actions.map(action => action.key), ["recheck-write", "read-back-check-again", "resolve-write-absent", "fail-read-back"]);
+  assert.deepEqual(payload.actions.map(action => action.key), [
+    "recheck-write", "confirm-write-saved", "read-back-check-again", "resolve-write-absent", "fail-read-back",
+  ]);
   assert.equal(payload.decision?.title, "Termination saved, but the read-back failed");
   assert.deepEqual(payload.decision?.options.map(option => [option.label, option.send]), [
     ["Check again", { via: "action", actionKey: "read-back-check-again" }],
-    ["Checked by hand, continue", { via: "action", actionKey: "recheck-write" }],
+    ["Checked by hand, continue", { via: "action", actionKey: "confirm-write-saved" }],
     ["Withdrawn in UCPath, file again", { via: "action", actionKey: "resolve-write-absent" }],
     ["Mark as failed", { via: "action", actionKey: "fail-read-back" }],
   ]);
