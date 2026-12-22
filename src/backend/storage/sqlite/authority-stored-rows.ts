@@ -20,7 +20,7 @@ import { readAppSettings, readSettingsRecordConversion } from "./settings-storag
 import { DEBUG_EVENTS_MIGRATION, debugEventFromRow, predecessorTimelineEventFromRow, timelineEventFromRow } from "./timeline-repository.js";
 import { PredecessorAssistantAppliedEditRowSchema } from "./assistant-applied-edits.js";
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
-import { validateWorkbookLibrary } from "./workbook-library-repository.js";
+import { validateWorkbookLibrary, type WorkbookCheckScope } from "./workbook-library-repository.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -330,10 +330,10 @@ export function validateAuthorityRecordSchemas(database: DatabaseSync, validateS
 }
 
 export function validateAuthorityFamilies(context: StoredRowContext, workbookPayloads = true, families: ReadonlySet<AuthorityFamily> = ALL_AUTHORITY_FAMILIES,
-  payloadDigests?: ReadonlySet<string>): number {
+  scope?: WorkbookCheckScope): number {
   const { database, expectedSchemaVersion, convertPreferences } = context;
   let validated = 0;
-  if (families.has("workbook") && workbookPayloads && expectedSchemaVersion >= 4) validated += validateWorkbookLibrary(database, { version: expectedSchemaVersion, payloadDigests });
+  if (families.has("workbook") && workbookPayloads && expectedSchemaVersion >= 4) validated += validateWorkbookLibrary(database, { version: expectedSchemaVersion, scope });
   if (families.has("assistant-preference") && expectedSchemaVersion >= ASSISTANT_EFFORT_SCALE_VERSION) createAssistantModelPreferenceRepository({ database, read: work => work(), mutate: () => { throw new Error("assistant-preference-readonly"); } }).get();
   if (families.has("settings")) try{readAppSettings(database, convertPreferences);}catch(error){throw new Error(`authority table settings failed native record validation: ${errorMessage(error)}`,{cause:error});}
   return validated;

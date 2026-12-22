@@ -503,6 +503,7 @@
   {"code":"WORKBOOK_REFERENCE_MISSING","text":"Add the reference spreadsheet this run looks people up in. One picked only as a check does not count.","parameterKeys":[]},
   {"code":"WORKBOOK_REVISION_UNAVAILABLE","text":"This saved workbook version cannot be rebuilt.","parameterKeys":[]},
   {"code":"WORKBOOK_ROW_CHOICE_UNAVAILABLE","text":"No matching row is in this run’s worksheets. Review the workbook first.","parameterKeys":[]},
+  {"code":"WORKBOOK_RUN_OUTDATED","text":"This run was started under an earlier version. Cancel it and start it again.","parameterKeys":[]},
   {"code":"WORKBOOK_STORAGE_CORRUPT","text":"The saved workbook or its history is corrupt.","parameterKeys":[]},
   {"code":"WORKBOOK_STORAGE_FAILED","text":"The workbook library could not save.","parameterKeys":[]},
   {"code":"WORKBOOK_SYNC_CONTEXT_CHANGED","text":"The profile, settings or credentials changed during Sync. Start Sync again.","parameterKeys":[]},

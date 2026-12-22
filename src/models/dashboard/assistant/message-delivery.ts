@@ -75,7 +75,7 @@ export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSche
   sessions: z.array(AssistantSessionViewSchema).max(ASSISTANT_MESSAGES_MAX),
   chain: AssistantChainProgressSchema.optional(),
   turnQueue: AssistantTurnQueueSchema.optional(),
-  crossCheck: z.strictObject({ messageId: z.uuid(), label: z.literal("Cross-check · Separations tracker"), completed: z.number().int().nonnegative(),
+  crossCheck: z.strictObject({ messageId: z.uuid(), label: z.enum(["Cross-check · Separations tracker", "Worksheet check · Emergency Contact"]), completed: z.number().int().nonnegative(),
     total: z.number().int().min(1).max(200), stopping: z.boolean(),
   }).refine(progress => progress.completed <= progress.total).optional(),
 });
