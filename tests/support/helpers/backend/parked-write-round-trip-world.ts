@@ -38,9 +38,9 @@ interface RoundTrip {
   readonly clock: TestClock;
   readonly world: WriteFixtureWorld;
   readonly kernel: CommandKernel;
-  readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions) => void;
+  readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions, dryRun?: boolean) => void;
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
-  readonly resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport>;
+  readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>) => Promise<WorkerLoopReport>;
   readonly restart: () => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly spans: RecordingEmitter["events"];
 }
@@ -178,8 +178,9 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
 
 function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
   executionDescriptor: typeof writeFixtureDescriptor) {
-  return (gateSources?: GateSourceRuntime) => runWorkerLoop({
+  return (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>) => runWorkerLoop({
       ...(gateSources && { gateSources }),
+      ...(flushDiagnostics === undefined ? {} : { flushDiagnostics }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
       workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
       workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
@@ -221,8 +222,8 @@ export function createParkedWriteRoundTripTestWorld() {
     commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
     const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
     const { profile, database, clock, active, world, kernel, recorded } = prepared;
-    const enqueue = (runId?: string, attempt = 1, stepOmissions?: StepOmissions) => {
-      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId }));
+    const enqueue = (runId?: string, attempt = 1, stepOmissions?: StepOmissions, dryRun = false) => {
+      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, dryRun }));
       const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
         ...(stepOmissions === undefined ? {} : { stepOmissions }),
         ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,

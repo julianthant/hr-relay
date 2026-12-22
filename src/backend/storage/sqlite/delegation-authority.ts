@@ -20,7 +20,7 @@ import { CancellationSourceSchema, CanonicalCreateRunRequestSchema, CanonicalReq
 import { finishedEmergencyContactFilingClaim } from "./emergency-contact-filing-retry.js";
 import { authenticateOperatorSource, childTerminalSettlement, readChildTerminalSettlement, manualRetryEvidence, readAppliedDelegationResume, resolveDelegationRetry } from "./delegation-retry-lineage.js";
 import { invocationJournalForObservation, readCurrentDelegationManifests, retainedDelegationManifestsFrom } from "./delegation-current-manifests.js";
-
+import { hasWriteAnswerAfterStop } from "./write-answer-authority.js";
 type OriginalDelegationMember = { entry: DelegationManifest["children"][number]; original: RunRecord; dependency: DependencyRecord };
 type OriginalDelegationProof = { parent: RunRecord; invocation: z.infer<typeof DelegationInvocationRequestSchema>; children: OriginalDelegationMember[] };
 type DelegationGroupProof = { parent: RunRecord; invocation: OriginalDelegationProof["invocation"];
@@ -309,7 +309,7 @@ function authenticateHome(repositories: AuthorityRepositories, candidate: RunRec
     const selected = findDelegationGroupForChild(repositories, parent.envelope.runId, member.envelope.runId,
       manifest => groupForProjection(repositories, manifest));
     if (index === 0 && !selected.group.children.some(entry => entry.child.envelope.runId === member.envelope.runId)) throw new Error("delegation-dispatch-membership-unavailable");
-    if (parent.cancelRequested === true && selected.manifest.policy.cascadeCancel !== "independent"
+    if (parent.cancelRequested === true && selected.manifest.policy.cascadeCancel !== "independent" && !hasWriteAnswerAfterStop(repositories, candidate)
       && (member.cancelRequested !== true || runClaim(member) !== undefined
         && !repositories.writeIntents.listByRun(member.envelope.runId).some(intent => (intent.status === "attempting" || intent.status === "committed" || intent.status === "parked")
           && intent.runAttempt === member.envelope.attempt))) return false;

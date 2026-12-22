@@ -100,6 +100,7 @@ type CommandAuditRepository = Readonly<{
   findByCommand(commandId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
   findSettingsHistory(commandId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
   parkedWriteChecks(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
+  appliedWriteAnswers(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
   parkedWriteSelections(runId: string, writeAttemptId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
 }>;
 
@@ -182,6 +183,7 @@ type WriteIntentRepository = Readonly<{
   get(writeIntentId: string): z.infer<typeof WriteIntentRecordSchema> | undefined;
   findByPermanentKey(system: unknown, idempotencyKey: unknown): z.infer<typeof WriteIntentRecordSchema> | undefined;
   listByRun(runId: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
+  listParked(): readonly z.infer<typeof WriteIntentRecordSchema>[];
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;
 }>;
 

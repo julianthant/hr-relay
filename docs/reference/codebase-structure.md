@@ -58,6 +58,9 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 
 `src/backend/runtime/writes/recovery-activity.ts` owns retained-run recovery read activity, action notes and required captures. `src/models/run/recovery-activity.ts` owns its exact operation identity and task-compatible note path.
 
+`src/backend/storage/sqlite/write-answer-authority.ts` authenticates a parked write answer against its
+run, attempt and command journals for cascade admission and startup repair.
+
 `src/backend/systems/ucpath/driver/transaction-findings-operation.ts` owns the shared Smart HR result-list/detail read and its complete-only operational projection. `src/models/ui/ucpath-transaction-findings.ts` owns findings, displayed Requested time and population accounting. The driver’s private `transaction-search.ts` checks how the search settled and captures timeout diagnostics. The UCPath UI registry keeps candidate findings recipes outside its verified registry until live match counts and visibility are confirmed.
 
 `src/backend/runs/queries/run-detail/ucpath-findings.ts` verifies retained registered-task findings, their held-check acknowledgement and closed recovery activity for a parked termination. `runtime/writes/recovery-activity.ts` runs that read within the existing bounded session/capture owner. `src/models/dashboard/ucpath-findings.ts` owns the wire shape; `src/dashboard/surfaces/run-detail/logs/ucpath-found-model.ts` maps it into the existing table. Pending selector provenance grants no resolution authority.

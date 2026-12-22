@@ -5,6 +5,7 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import { delegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
 import { finishedEmergencyContactFilingClaim } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
+import { hasWriteAnswerAfterStop } from "../../storage/sqlite/write-answer-authority.js";
 import type { RuntimeConfigClaimToken } from "../../../models/config/runtime-generation.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 export function runRuntimeMatches(repositories:Pick<AuthorityRepositories,"runtimeConfig"|"settingsCurrent">,token:RuntimeConfigClaimToken):boolean {
@@ -71,7 +72,7 @@ function eligibleLineage(repositories: AuthorityRepositories, candidate: RunReco
     const link = delegationGroupForChild(repositories,parent.envelope.runId,child.envelope.runId);
     const { manifest, group } = link;
     if (child === candidate && !group.children.some(member => member.child.envelope.runId === child.envelope.runId)) throw new Error("delegation-dispatch-membership-unavailable");
-    if (parent.cancelRequested === true && manifest.policy.cascadeCancel !== "independent"
+    if (parent.cancelRequested === true && manifest.policy.cascadeCancel !== "independent" && !hasWriteAnswerAfterStop(repositories, candidate)
       && (child.cancelRequested !== true || runClaim(child) !== undefined)) return false;
     assertDispatchDefinition(parent, child, link, resolveDescriptor);
   }

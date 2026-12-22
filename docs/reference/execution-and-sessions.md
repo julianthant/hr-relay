@@ -173,6 +173,11 @@ controller custody. A crashed run with an unresolved submission retains its inte
 and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. Other interrupted runs record a
 structured crash failure, or settle an admitted cancellation when write state permits it.
 
+Startup returns a stopped queued save to waiting for an answer when its intent, attempt and
+command journals prove that the run queued an answer and has not claimed it. An unproved queued
+answer or a cancelled run with an unresolved save raises `RUN_STOPPED_WRITE_RECOVERY_UNPROVED`
+with a link to the affected run.
+
 Startup also releases held session leases and cancels pristine, unpaused, never-claimed queued
 runs from earlier local calendar days. This cancellation records `RUN_STALE_QUEUE_CANCELLED`.
 Recovery mutations and their notification writes use the same authority transaction. Failure

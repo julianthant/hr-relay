@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it, vi } from "vitest";
 import * as buildId from "../../../../src/backend/runtime/build-id.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { settledSaveDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
+import { reconcileStartupCrash } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { savedObservationSource, type SavedRecordIdentity } from "../../../../src/models/task/write-safety.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { observationLeafPaths } from "../../../../src/models/events/data-observation-origin.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { FingerprintSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { deriveIdempotencyKeyDigest, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { savedAnswerFenceRefusal } from "../../../../src/rules/write-safety/parked-resolution.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -296,4 +300,136 @@ describe("the operator's Saved answer", () => {
     assert.deepEqual(decision.answer?.actor, { kind: "person", name: "Operator" });
     assert.equal(decision.options[0]?.hint, "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.");
   });
+});
+
+describe("an unresolved write after a stop", () => {
+  it.each(["Check again", "Saved", "Not saved"] as const)("claims and acts on %s after the original save was stopped", async answer => {
+    let stopId: string | undefined;
+    const { h, original } = await parkedWorld(undefined, true, "always-rerun", owner => {
+      owner.world.afterCommitClickBeforeTaskSettlement = async () => {
+        const run = owner.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+        assert.ok(run);
+        const commandId = randomUUID();
+        const stop = owner.kernel.execute({ commandId, requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator", source: "dashboard",
+          family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: run.version } });
+        assert.equal(stop.state, "applied");
+        stopId = commandId;
+        throw new Error("Save response lost");
+      };
+      return owner.park(false);
+    });
+    assert.ok(stopId);
+    assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+    const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(run?.lifecycle.state === "parked-write" && run.cancelRequested === true);
+    const command = resolutionCommand(answer === "Not saved" ? "resolve-write-absent" : "recheck-write", {
+      runId: run.envelope.runId, expectedVersion: run.version, writeIntentId: original.writeIntentId, intentGeneration: original.generation,
+    }, {});
+    const request = answer === "Check again" ? { ...command, payload: { occurrenceKeyDigest: original.idempotencyKeyDigest } } : command;
+    assert.equal(h.kernel.execute(request).state, "applied");
+    h.world.events.length = 0;
+    h.world.probeResults.push({ state: "present", proof: receipt });
+
+    const report = await h.resume();
+
+    assert.equal(report.outcomes[0]?.state, answer === "Saved" ? "done" : "parked-write");
+    assert.equal(h.database.authority.runs.get(run.envelope.runId)?.cancelRequested, undefined);
+    assert.equal(h.database.authority.runs.get(run.envelope.runId)?.cancelSummary, undefined);
+    assert.equal(h.database.authority.commands.get(stopId)?.type, "cancel");
+    assert.equal(h.world.events.filter(event => event === "probe").length, 1);
+    assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
+    assert.equal(h.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, 1);
+    const result = parkedIntent(h.database);
+    assert.equal(result.status, answer === "Saved" ? "committed" : "parked");
+    if (result.status === "parked") assert.equal(result.recheck, undefined);
+  });
+
+  it("returns a recheck to waiting for an answer when sign-out interrupts validation", async () => {
+    const { h, original, request, assertHeld } = await parkedWorld();
+    const profileId = h.profile.admission.profileBinding.profileId;
+    const activity = composeProfileActivity({ admission: h.profile.admission, database: h.database, clock: h.clock,
+      lifecycle: testRunService(h.database, h.clock), supervisor: { snapshot: () => [], stopAll: async () => [] } });
+    let draining: Promise<void> | undefined;
+    const signOutDuringValidation = async () => {
+      const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+      if (draining !== undefined || run?.lifecycle.state !== "validating") return;
+      activity.requestCancellation(profileId);
+      draining = activity.awaitCancellation();
+    };
+    request();
+    h.world.probeResults.push({ state: "present", proof: receipt });
+
+    const report = await h.resume(undefined, signOutDuringValidation);
+
+    assert.ok(draining);
+    await draining;
+    const held = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.equal(held?.lifecycle.state, "parked-write");
+    assert.match(held?.cancelSummary ?? "", /RUN_LOGOUT_CANCELLED/u);
+    assert.equal(report.outcomes[0]?.state, "parked-write");
+    assert.equal(h.world.probeResults.length, 1);
+    assert.equal(assertHeld().writeIntentId, original.writeIntentId);
+    request();
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.cancelSummary, undefined);
+    assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
+  });
+});
+
+function restoreFormerStop({ profile }: World["h"], runId: string): void {
+  using seed = new DatabaseSync(profile.path);
+  const stopped = seed.prepare("UPDATE runs SET lifecycle_json=json_set(lifecycle_json,'$.cancelRequested',json('true')) WHERE id=?");
+  assert.equal(stopped.run(runId).changes, 1);
+}
+
+it("skips a queued cancellation blocked by a parked write and runs the next item", async () => {
+  const { h, original, request } = await parkedWorld();
+  request();
+  restoreFormerStop(h, original.runId);
+  const next = "f0000000-0000-4000-8000-000000000001";
+  h.enqueue(next, 2, undefined, true);
+
+  const report = await h.resume();
+
+  assert.deepEqual(report.outcomes.map(outcome => outcome.runId), [next]);
+  assert.equal(h.database.authority.runs.get(next)?.lifecycle.state, "terminal");
+  assert.equal(h.database.authority.runs.get(original.runId)?.lifecycle.state, "queued");
+  assert.equal(parkedIntent(h.database).status, "parked");
+  assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
+});
+
+it.each(["proved", "unproved", "already cancelled"] as const)("reconciles a previously stopped answer at startup with %s records", async proof => {
+  const { h, original, request, assertHeld } = await parkedWorld();
+  request();
+  restoreFormerStop(h, original.runId);
+  const { database, profile: { machine, admission, lifetime: lock }, clock } = h;
+  const run = database.authority.runs.get(original.runId);
+  assert.ok(run?.lifecycle.state === "queued" && run.cancelRequested === true);
+  if (proof === "unproved") {
+    assert.equal(database.authority.runs.advanceRevision({ runId: original.runId, expectedVersion: run.version, now: WRITE_FIXTURE_NOW }).state, "applied");
+  } else if (proof === "already cancelled") {
+    assert.equal(database.authority.runs.transition({ runId: original.runId, expectedVersion: run.version, now: WRITE_FIXTURE_NOW,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: WRITE_FIXTURE_NOW } }).state, "applied");
+  }
+  const lifecycle = testRunService(database, clock);
+  const recover = () => reconcileStartupCrash({ database, machine, admission, lock, clock, lifecycle });
+  recover();
+  const state = database.authority.runs.get(original.runId);
+  const notices = database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID);
+  recover();
+  assert.deepEqual(database.authority.runs.get(original.runId), state);
+  assert.deepEqual(database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), notices);
+  if (proof !== "proved") {
+    assert.equal(state?.lifecycle.state, proof === "already cancelled" ? "terminal" : "queued");
+    assert.equal(parkedIntent(database).status, "parked");
+    assert.ok(notices.some(note => note.title === "RUN_STOPPED_WRITE_RECOVERY_UNPROVED"
+      && note.links.some(link => link.kind === "run" && link.runId === original.runId)));
+    return;
+  }
+  assert.equal(state?.lifecycle.state, "parked-write");
+  assert.equal(assertHeld().writeIntentId, original.writeIntentId);
+  request();
+  h.world.probeResults.push({ state: "present", proof: receipt });
+  assert.equal((await h.resume()).outcomes[0]?.state, "done");
+  assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
 });

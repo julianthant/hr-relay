@@ -152,8 +152,8 @@ export class RunRecordService extends RunDelegation {
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
       const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
-      const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit, claim: prepare => repositories.runs.claimEligible(claim, prepare,
-        run => delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor)) });
+      const outcome = claimSettlingCancellations(this, repositories, { now: claim.now, admit, claim: (prepare, eligible) => repositories.runs.claimEligible(claim, prepare,
+        run => eligible(run) && delegatedCandidateEligible(repositories, run, workflow, this.dependencies.resolveDescriptor)) });
       if (outcome.state === "refused") return outcome;
       if (outcome.state === "idle") return refused({ reason: "none-eligible" });
       if (outcome.state === "deferred") return refused({ reason: "none-eligible", notBefore: outcome.nextEligibleAt });
@@ -336,7 +336,7 @@ export class RunRecordService extends RunDelegation {
     if (isWriteResolution && current.run.lifecycle.state === "parked-write") {
       verifyResolution(repositories, request, current.run.lifecycle, id => repositories.commandAudits.get(id));
     }
-    const refusal = transitionRefusal(request, current.run);
+    const refusal = transitionRefusal(repositories, request, current.run);
     if (refusal !== undefined) return refusal;
     if (request.lifecycle.state === "terminal") {
       const dependencyRefusal = terminalDependencyRefusal(repositories, request.runId, request.lifecycle.outcome === "cancelled" ? "cancel" : "join", this.dependencies.clock.now().toISOString());
