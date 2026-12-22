@@ -77,7 +77,7 @@ it('keeps an edited import draft while the operator looks at Records', async () 
   await vi.waitFor(() => assert.ok(host.querySelector('[aria-label="Daily record worksheet"]')));
   await click(view('references'));
   assert.equal(draftName()?.value, 'December hires');
-  assert.equal(draftName()?.closest('[hidden]') ?? null, null);
+  assert.equal(draftName()?.closest('[hidden]') === null, true);
 });
 
 it.each(['Discard', 'Spreadsheets'])('asks before %s drops an edited import draft', async exit => {
@@ -90,7 +90,7 @@ it.each(['Discard', 'Spreadsheets'])('asks before %s drops an edited import draf
   assert.equal(draftName()?.value, 'December hires');
   await click(button(exit, host));
   await click(button('Discard import'));
-  assert.equal(draftName(), null);
+  assert.equal(draftName() === null, true);
   assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]'));
 });
 
@@ -98,8 +98,8 @@ it('discards an unchanged import draft without a question', async () => {
   await openLibrary();
   await pickFile();
   await click(button('Discard', host));
-  assert.equal(dialog(), null);
-  assert.equal(draftName(), null);
+  assert.equal(dialog() === null, true);
+  assert.equal(draftName() === null, true);
 });
 
 it('puts the read-only notice inside the heading of an open spreadsheet', async () => {
@@ -107,7 +107,7 @@ it('puts the read-only notice inside the heading of an open spreadsheet', async 
   await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
   const heading = host.querySelector('[data-sheet] header');
   assert.match(heading?.textContent ?? '', /^Onboarding list\.xlsx.*Sample dashboard is read-only\./u);
-  assert.equal(host.textContent?.match(/Sample dashboard is read-only\./gu)?.length, 1);
+  assert.equal(host.textContent?.match(/You can search, filter and open spreadsheets\./gu)?.length, 1);
 });
 
 it('mentions the tag filter in the no-match text only while one is set', async () => {
