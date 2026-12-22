@@ -4,6 +4,7 @@ import { ASSISTANT_TOOL_NAMESPACE, assistantToolRegistry, createAssistantPlugins
 import { createAssistantTypedProposals } from "../../../../src/backend/assistant/typed-proposals.js";
 import { sessionsPlugin } from "../../../../src/backend/assistant/plugins/sessions/index.js";
 import { assistantChainPlugin } from "../../../../src/backend/assistant/chains.js";
+import { requireOperatorSource } from "../../../../src/backend/assistant/applied-edits.js";
 import { EGRESS_DECISION_LEAVES } from "../../../architecture/logs/helpers/assistant-tool-egress.js";
 import { surfaceLeaves } from "../../../architecture/logs/helpers/redaction-surface-audit/schema-leaves.js";
 
@@ -56,4 +57,24 @@ it("declares privacy origins for exactly the free-text, open JSON and approved l
         `${tool.name} ${path}`);
     }
   }
+});
+
+it("requires a leaf-specific egress decision for every captured HR value", () => {
+  for (const tool of assistantToolRegistry(plugins(true)).tools) {
+    for (const { path, origin } of tool.privacy) {
+      if (origin === "captured-hr-value") assert.ok(EGRESS_DECISION_LEAVES.has(`egress/assistant-tool/${tool.name}|${path}`), `${tool.name} ${path}`);
+    }
+  }
+});
+
+it("emits unions as anyOf and never as oneOf, and offers the model no approval argument", () => {
+  const schemas = JSON.stringify(assistantToolRegistry([...plugins(true), sessionsPlugin(), assistantChainPlugin()]).namespace.tools.map(tool => tool.parameters));
+  assert.match(schemas, /"anyOf"/u);
+  assert.doesNotMatch(schemas, /"oneOf"|approvalMode/u);
+});
+
+it("accepts a typed value only when the operator message holds it verbatim", () => {
+  const context = { operatorText: "Set the note to Synthetic Value" } as never;
+  assert.doesNotThrow(() => requireOperatorSource(context, "Synthetic Value"));
+  assert.throws(() => requireOperatorSource(context, "Synthetic Values"), /ASSISTANT_VALUE_NEEDS_SOURCE/u);
 });
