@@ -18,7 +18,7 @@ type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
   | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-refused";
 
 type AccountAction = "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
-type Notice = "restart-required" | "opened-for-check" | "setting-unavailable";
+type Notice = "read-only-failed-read" | "restart-required" | "opened-for-check" | "setting-unavailable";
 
 interface Scene {
   readonly host?: Omit<SettingsHostProps, "server" | "section">;
@@ -203,6 +203,8 @@ const DUO_KEYS = {
 } satisfies Record<DuoKeysStory, Story>;
 
 const NOTICE = {
+  "read-only-failed-read": scene("General unreadable while the environment is unavailable", { host: { access: "unavailable" }, server: { read: "fail" },
+    story: { ready: "#settings-access-notice" } }),
   "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Saved settings apply after Relay restarts/' } }),
   "opened-for-check": scene("Opened from a Run dialog's Fix button", { host: { backToRun: true, searchTarget: "protected.ucpathPassword" }, section: "account", story: { ready: 'text=/change the highlighted setting/' } }),
   "setting-unavailable": scene("A search target that is not on the page", { host: { searchTarget: "nothing.here" }, play: loaded, story: { ready: 'text=/Setting unavailable/' } }),
