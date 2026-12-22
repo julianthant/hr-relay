@@ -1,5 +1,5 @@
 import { composeDashboardApplication, historicalDraft } from "../../../../support/helpers/backend/public-profile-shell.js";
-import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
+import * as processClosure from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -114,7 +114,16 @@ it("serves the original local startup report at Finish and replays it without ch
     const foreign = await ready.post("/api/v1/profile/onboarding/complete", { operationId: ready.draft.operationId }, "relay-profile-onboarding=foreign");
     assert.deepEqual(await foreign.json(), { state: "refused", code: "PROFILE_SESSION_STALE" });
     assert.equal(reports.length, 1);
-    using _query = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementation(command => ({ pid: 0, output: [], stderr: "", status: 0, signal: null,
+    const proveUnused = processClosure.proveProfileRootsUnused;
+    using _platform = vi.spyOn(processClosure, "proveProfileRootsUnused").mockImplementation(roots => {
+      const platform = Object.getOwnPropertyDescriptor(process, "platform");
+      assert.ok(platform);
+      try {
+        Object.defineProperty(process, "platform", { value: "darwin" });
+        proveUnused(roots);
+      } finally { Object.defineProperty(process, "platform", platform); }
+    });
+    using _query = vi.spyOn(processClosure.profileProcessQuery, "spawnSync").mockImplementation(command => ({ pid: 0, output: [], stderr: "", status: 0, signal: null,
       stdout: command === "/bin/ps" ? " 1 synthetic-proof\n" : "p1\nfcwd\ntDIR\nn/synthetic-other-root\n" }));
     const erased = await ready.post("/api/v1/profile/delete-account", { confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch }, sessionCredential);
     assert.equal(erased.status, 200);

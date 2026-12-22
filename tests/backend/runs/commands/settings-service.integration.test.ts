@@ -14,6 +14,7 @@ import { seedInitialSettingsRuntimeConfig } from "../../../support/fixtures/oper
 import { settingsSetOperations } from "../../../support/fixtures/settings-operation-fixtures.js";
 import { createSyntheticProfileSession,openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
+import { createCredentialStore as createAdmittedCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 async function fixture() {
@@ -85,7 +86,11 @@ describe("native settings domain invariants", () => {
     const reopened = openSession().openInstallationPerson({ at: "2026-10-01T12:05:00.000Z" });
     assert.equal(reopened.state, "active");
     assert.equal(reopened.profileId, active.profileId);
-    assert.deepEqual(store.read(), before);
+    assert.throws(() => store.read(), { code: "CREDENTIAL_UNAVAILABLE" });
+    const owner = machine.profiles.admitProfile(reopened.profileId);
+    try {
+      assert.deepEqual(createAdmittedCredentialStore({ admission: owner, stateRoot: owner.stateRoot }).read(), before);
+    } finally { owner.release(); }
   });
 
   it("still applies protected Settings writes for the SharePoint roster URL", async () => {
