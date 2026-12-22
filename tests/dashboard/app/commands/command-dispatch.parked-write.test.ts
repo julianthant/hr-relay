@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { composeCommandRequest, verifyShellCommandEffect } from "../../../../src/dashboard/app/commands/command-dispatch.js";
+import { ActionDescriptorWireSchema, actionsAt } from "../../../../src/models/dashboard/actions.js";
 import { ParkedWriteDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { CommandRequestSchema, CommandResultSchema, DashboardCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { FIXTURE_PARKED_WRITE } from "../../../support/fixtures/dashboard/run-detail/gates-park.js";
@@ -27,6 +28,15 @@ describe("parked-write command composition and projection", () => {
       assert.deepEqual("payload" in request && request.payload, { occurrenceKeyDigest, ...(transactionId === undefined ? {} : { transactionId: "T123456" }) });
     });
   }
+  it("uses served placement and refuses an unserved parked write action or missing target", () => {
+    const action = descriptor("recheck-write");
+    const served = [{ ...action, placement: ["banner"] as const }, { ...descriptor("resolve-write-absent"), placement: ["menu"] as const }];
+    const parsed = served.map(value => ActionDescriptorWireSchema.parse(value));
+    assert.deepEqual(actionsAt(parsed, "banner"), [parsed[0]]);
+    assert.deepEqual(actionsAt(parsed, "footer"), []);
+    assert.equal(ActionDescriptorWireSchema.safeParse({ ...action, writeTarget: undefined }).success, false);
+    assert.equal(composeCommandRequest({ ...action, key: "unserved" }, target, context).state, "refused");
+  });
   it("marks only the served Saved action, so Check again never carries the answer", () => {
     const check = descriptor("recheck-write");
     const requestOf = (action: typeof check) => {

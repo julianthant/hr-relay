@@ -116,6 +116,16 @@ describe("the operator's Saved answer", () => {
     assert.equal(h.world.events.some(event => event.startsWith("commit-click")), false);
   });
 
+  it("refuses an unproved retry settlement without changing the parked intent", async () => {
+    const { h, original } = await parkedWorld();
+    const request = { writeIntentId: original.writeIntentId, generation: original.generation, expectedVersion: original.version, now: WRITE_FIXTURE_NOW };
+    const intents = h.database.authority.writeIntents;
+    for (const state of ["unknown", "safe-to-retry", "operator-confirmed-absent"]) {
+      assert.throws(() => intents.settleRetryable({ ...request, settlement: { state, writeIntentId: original.writeIntentId, generation: original.generation } }));
+      assert.deepEqual(intents.get(original.writeIntentId), original);
+    }
+  });
+
   it("leaves a contract without Saved opt-in parked before a fresh read", async () => {
     const { h, request, assertHeld } = await parkedWorld(undefined, false);
     request();
