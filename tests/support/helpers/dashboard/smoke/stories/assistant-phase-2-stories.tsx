@@ -42,8 +42,8 @@ const PLAN = {
 };
 
 const CHAIN = {
-  "a-meta": scene("step 2 of 4 in the chip's meta", [say(plain("Running the plan.")), session("Separations dry run", "Step 2 of 4 · Check the end date")],
-    view("running", "Separations dry run", "Step 2 of 4 · Check the end date")),
+  "a-meta": scene("step 2 of 4 in the chip's meta", [say(plain("Running the plan.")), session("Separations dry run", "Step 2 of 4")],
+    view("running", "Separations dry run", "Step 2 of 4")),
 };
 
 const STOPPED = {
@@ -58,14 +58,14 @@ const ordered = (first: AssistantPlanStepState, second: AssistantPlanStepState, 
   { runs: [plain("Dry run Separations")], state: second },
   { runs: [plain("Look up people")], state: third },
 ] });
-const dryRunMeta = "Step 2 of 3 · Dry run Separations";
+const dryRunMeta = "Step 2 of 3";
 const ORDERED = {
   plan: scene("read completed and one dry run awaiting yes", [ordered("done", "waiting-for-yes", "pending"),
     say(plain("Reply yes to approve these steps."))], undefined, { proposal: { from: 0, state: "open" } }),
   progress: scene("the second step is running", [ordered("done", "running", "pending"), session("Dry run Separations", dryRunMeta)],
     view("running", "Dry run Separations", dryRunMeta), { operator: "yes" }),
   stopped: scene("the second step stopped and the third was skipped", [ordered("done", "failed", "skipped"),
-    say(plain("Step 2 Dry run Separations: Stopped."))]),
+    say(plain("Stopped."))]),
   retry: scene("retry finishes the remaining lookup", [ordered("done", "done", "done"), say(plain("1 found."))], undefined, { operator: "retry" }),
 };
 

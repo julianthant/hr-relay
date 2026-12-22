@@ -66,20 +66,32 @@ const PROPOSED = [say({ kind: "bold", text: "Start Person Lookup" }), list([[{ k
   say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")), say(plain("Reply yes to start this read-only run, or tell me what to change."))];
 const PROPOSAL = {
   open: scene("A proposal after the model's own words", [say(plain("One person matches. I can look them up.")), ...PROPOSED], undefined, { proposal: { from: 1, state: "open" } }),
-  answered: scene("A proposal the operator said yes to", PROPOSED, undefined, { proposal: { from: 0, state: "answered" } }),
+  answered: scene("A proposal the operator said yes to", PROPOSED, undefined, { proposal: { from: 0, state: "answered", answer: { at: AT } } }),
   superseded: scene("A proposal closed by another message", PROPOSED, undefined, { proposal: { from: 0, state: "superseded" } }),
+  "one-part": scene("A saved worksheet check with its request in one sentence", [say(plain("Check 4 people in worksheet New hires? Reply yes to start."))], undefined, { proposal: { from: 0, state: "open" } }),
   quoted: scene("The same words quoted from a worksheet", [say(plain("The worksheet notes say: Reply yes to start this read-only run."))]),
-} satisfies Record<ReplyProposal["state"] | "quoted", Story>;
+} satisfies Record<ReplyProposal["state"] | "one-part" | "quoted", Story>;
+
+const bold = (text: string): AssistantInline => ({ kind: "bold", text });
+const MODEL = {
+  list: scene("A list and steps the model wrote", [say(bold("Three runs failed today")),
+    list([[plain("Sample, Avery: UCPath page did not load")], [plain("Vega, Morgan: EID not found")], [plain("Rivera, Alex: Duo timed out")]]),
+    say(plain("Next steps:")), { ...list([[plain("Open Logs")], [plain("Retry the step")]]), start: 1 }]),
+  table: scene("A table the model wrote", [say(bold("Failed runs")),
+    list([[plain("Person: Sample, Avery · Step: Submit · Reason: Page did not load")], [plain("Person: Vega, Morgan · Step: Verify · Reason: EID not found")]])]),
+  copied: scene("A proposal the model copied", [say(bold("Start Person Lookup")), list([[plain("Sample, Avery · EID 10101010")]]),
+    say(plain("Reads data and saves nothing.")), say(bold("Reply yes to start this read-only run."))]),
+};
 
 const LONG = "Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh, Alexandria Cassiopeia Montgomery";
 const STRESS = {
   "plan-long": scene("Five steps with long names, 20 people in one", [{ kind: "plan", steps: PLAN_NAMES.map((name, index) => step(STEP_STATES[Math.min(index + 1, 5)] ?? "pending",
     plain(index === 1 ? `${name} for ` : LONG + " " + name), ...(index === 1 ? [{ kind: "value", value: "20" } as AssistantInline, plain(" people")] : []))) },
-    { ...SESSION, meta: "Step 2 of 5 · Check the end date" }], { ...view("running"), meta: "Step 2 of 5 · Check the end date" }),
+    { ...SESSION, meta: "Step 2 of 5" }], { ...view("running"), meta: "Step 2 of 5" }),
   "long-names": scene("Long names", [say(plain(LONG.replaceAll(" ", ""))), list([[{ kind: "link", label: LONG, target: TARGET }, plain(" "), { kind: "value", previous: LONG, value: LONG.replaceAll(" ", "") }]]),
     { ...SESSION, meta: `Person Lookup · ${LONG}` }], { ...view("running"), meta: `Person Lookup · ${LONG}` }),
   "twenty-bullets": scene("Twenty bullets", [list(Array.from({ length: 20 }, (_, index) => [plain(`Row ${String(index + 1)}: `), LINK]))]),
   "many-runs": scene("A text part of 500 runs", [say(...Array.from({ length: 500 }, (_, index): AssistantInline => index % 2 === 0 ? plain("and ") : { kind: "value", value: "10101010 " }))]),
 };
 
-export const ASSISTANT_REPLY_PARTS_STORIES = defineSurface("assistant-reply-parts", { part: PART, inline: INLINE, chip: CHIP, proposal: PROPOSAL, stress: STRESS });
+export const ASSISTANT_REPLY_PARTS_STORIES = defineSurface("assistant-reply-parts", { part: PART, inline: INLINE, chip: CHIP, proposal: PROPOSAL, model: MODEL, stress: STRESS });

@@ -24,8 +24,8 @@ it("resolves only this context's bound facts, in order, keeping wording literal 
   const table = createAssistantReferenceTable(4), token = table.issue("T", "field", "new");
   const binding: ServerReplyBinding = { kind: "value-only", reference: token, entry: table.resolve(token, ["T"]), value: "new", previous: "old",
     source: { kind: "operator", profileId: randomUUID(), conversationId: randomUUID(), messageId: randomUUID(), at, valueFingerprint: digest("new") } };
-  const parts = resolveAssistantReply(`**literal** https://example.invalid ${token} and ${token}`, table, [binding]);
-  assert.deepEqual(parts, [{ kind: "text", runs: [{ kind: "plain", text: "**literal** https://example.invalid " },
+  const parts = resolveAssistantReply(`*literal* https://example.invalid ${token} and ${token}`, table, [binding]);
+  assert.deepEqual(parts, [{ kind: "text", runs: [{ kind: "plain", text: "*literal* https://example.invalid " },
     { kind: "value", value: "new", previous: "old", source: binding.source }, { kind: "plain", text: " and " },
     { kind: "value", value: "new", previous: "old", source: binding.source }] }]);
   assert.ok(Object.isFrozen(parts));

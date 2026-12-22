@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { restoredState } from "../../../../src/dashboard/surfaces/assistant/assistant-transcript-model.js";
-import { AssistantM1ConversationWireSchema } from "../../../../src/models/dashboard/assistant.js";
+import { AssistantM1ConversationWireSchema, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
 import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 
 const T = "2026-11-09T12:00:00.000Z";
@@ -17,10 +17,34 @@ it("carries each served proposal state to its own reply and leaves an unmarked r
     assert.ok(storage.history.settle(accepted, { delivery: "answered", usage, reply: { id, kind: "answer", parts, modelText: "x" } }, T));
     return id;
   };
-  const unmarked = reply(), marked = (["open", "answered", "superseded"] as const).map((state, from) => ({ messageId: reply(), from, state }));
+  const unmarked = reply(), marked = (["open", "answered", "superseded"] as const).map((state, from) => ({ messageId: reply(), from, state,
+    ...(state === "answered" ? { answer: { messageId: randomUUID(), at: T } } : {}) }));
   const view = AssistantM1ConversationWireSchema.parse({ ...storage.history.conversation(chat, T), sessions: [], proposals: marked });
   const shown = new Map(restoredState(view)?.messages.map(message => [message.id, message.proposal]));
   assert.equal(shown.get(unmarked), undefined);
-  assert.deepEqual(marked.map(({ messageId }) => shown.get(messageId)), marked.map(({ from, state }) => ({ from, state })));
+  assert.deepEqual(marked.map(({ messageId }) => shown.get(messageId)), view.proposals);
+  storage.database.close();
+});
+
+it("says who said yes once: on the frame when there is one, otherwise above the result", () => {
+  const storage = assistantM1HistoryFixture({ now: T, acceptedAt: T }), chat = storage.create();
+  const turn = (text: string, extra: (acceptedMessageId: string) => AssistantReplyPart[]) => {
+    const accepted = storage.history.accept({ ...storage.input(chat, text), proposalAnswer: null });
+    if (accepted.state !== "accepted") assert.fail();
+    const id = randomUUID(), yes = accepted.acceptedTurn.messageId;
+    const parts: AssistantReplyPart[] = [...extra(yes), { kind: "text", runs: [{ kind: "plain", text: "Said." }] }];
+    assert.ok(storage.history.settle(accepted, { delivery: "answered", usage, reply: { id, kind: "answer", parts, modelText: "x" } }, T));
+    return { id, yes };
+  };
+  const proposal = turn("Start it", () => []);
+  const result = turn("yes", acceptedMessageId => [{ kind: "answered", at: T, attribution: { kind: "assistant", requestedBy: "local-operator",
+    profileId: storage.profileId(), conversationId: chat, acceptedMessageId, binding: { kind: "session", actionId: randomUUID() } } }]);
+  const shown = (proposals: readonly unknown[]) => restoredState(AssistantM1ConversationWireSchema.parse({ ...storage.history.conversation(chat, T), sessions: [], proposals }))
+    ?.messages.find(message => message.id === result.id);
+  const kinds = (proposals: readonly unknown[]) => shown(proposals)?.parts?.map(part => part.kind);
+  const answered = { messageId: proposal.id, from: 0, state: "answered", answer: { messageId: result.yes, at: T } };
+  assert.deepEqual(kinds([]), ["answered", "text"]);
+  assert.deepEqual(kinds([answered]), ["text"]);
+  assert.equal(shown([answered, { messageId: result.id, from: 1, state: "open" }])?.proposal?.from, 0);
   storage.database.close();
 });

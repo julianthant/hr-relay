@@ -63,11 +63,12 @@ function checkProposalMarks({ messages }: Pick<AssistantM1ConversationView, "mes
   const proposing = new Set(recorded.flatMap(({ modelText, messageId }, index) =>
     messageId !== undefined && modelText === CHECK_MODEL_TEXT && recorded[index + 1]?.modelText === PROPOSED_MODEL_TEXT ? [messageId] : []));
   const said = messages.filter(message => message.payload.recording.kind !== "run-watch");
-  return said.flatMap(({ id, payload: { recording } }, index) => {
+  return said.flatMap(({ id, payload: { recording } }, index): AssistantProposalMark[] => {
     if (recording.kind !== "reply" || !proposing.has(recording.acceptedMessageId)) return [];
     const next = said.at(index + 1);
-    const state = next === undefined ? id === openReplyId ? "open" : "superseded" : next.role === "operator" && saysYes(next.payload.parts) ? "answered" : "superseded";
-    return [{ messageId: id, from: 0, state }];
+    const mark = { messageId: id, from: 0 };
+    if (next === undefined) return [{ ...mark, state: id === openReplyId ? "open" : "superseded" }];
+    return [next.role === "operator" && saysYes(next.payload.parts) ? { ...mark, state: "answered", answer: { messageId: next.id, at: next.createdAt } } : { ...mark, state: "superseded" }];
   });
 }
 

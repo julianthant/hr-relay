@@ -171,12 +171,28 @@ it("keeps the model's words and a started run outside the frame", async () => {
 });
 
 it.each([
-  { state: "answered", label: "Answered yes" }, { state: "superseded", label: "Closed without a yes" },
-] as const)("shows an $state proposal as closed and asks for nothing", async ({ state, label }) => {
-  const view = await draw(PROPOSAL, undefined, undefined, { from: 0, state });
-  assert.equal(view.host.querySelector(".reply-proposal-confirm")?.textContent, label);
+  { proposal: { from: 0, state: "answered", answer: { at: AT } }, label: /^You replied yes · \d{1,2}:31 [AP]M$/u },
+  { proposal: { from: 0, state: "superseded" }, label: /^Closed without a yes$/u },
+] as const)("shows an $proposal.state proposal as closed and asks for nothing", async ({ proposal, label }) => {
+  const view = await draw(PROPOSAL, undefined, undefined, proposal);
+  assert.match(view.host.querySelector(".reply-proposal-confirm")?.textContent ?? "", label);
   assert.equal(view.host.querySelector(".lucide-hourglass") === null, true);
   assert.doesNotMatch(view.host.textContent ?? "", /Reply yes to/u);
+});
+
+it("gives a proposal saved in one part its waiting row while open and its closed row after", async () => {
+  const saved = line("Check 4 people? Reply yes to start.");
+  const open = await draw([saved], undefined, undefined, { from: 0, state: "open" });
+  assert.equal(open.host.querySelector(".reply-proposal-confirm")?.textContent, "Check 4 people? Reply yes to start.");
+  assert.equal(open.host.querySelectorAll(".lucide-hourglass").length, 1);
+  await act(async () => root?.unmount());
+  const closed = await draw([saved], undefined, undefined, { from: 0, state: "superseded" });
+  assert.equal(closed.host.querySelector(".reply-proposal-confirm")?.textContent, "Closed without a yes");
+});
+
+it("numbers the steps the model numbered", async () => {
+  const view = await draw([{ kind: "bullets", start: 4, items: [[{ kind: "plain", text: "Open Logs" }]] }]);
+  assert.equal(view.host.querySelector("ol.reply-bullets")?.getAttribute("start"), "4");
 });
 
 it("marks a refusal and leaves it outside the proposal frame", async () => {

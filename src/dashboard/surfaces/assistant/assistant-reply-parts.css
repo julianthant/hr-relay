@@ -1,6 +1,7 @@
 .reply-text,.reply-bullets,.reply-plan,.reply-session,.reply-answered{overflow-wrap:anywhere}
 .reply-text{margin:0}
 .reply-bullets{margin:4px 0;padding-left:20px;list-style:disc}
+ol.reply-bullets{list-style:decimal}
 .reply-bullets li+li,.reply-step+.reply-step{margin-top:4px}
 .reply-bullets li::marker{color:var(--ui-muted)}
 .reply-refusal,.reply-proposal-confirm{display:flex;align-items:flex-start;gap:8px}
@@ -8,7 +9,8 @@
 .reply-refusal svg{color:var(--ui-danger)}
 .reply-proposal{overflow:hidden;border:1px solid var(--ui-stroke);border-radius:12px;background:var(--ui-table)}
 .reply-proposal-said{display:flex;flex-direction:column;gap:4px;padding:12px 14px}
-.reply-proposal-confirm{padding:10px 14px;border-top:1px solid var(--ui-stroke);font-weight:500}
+.reply-proposal-confirm{padding:10px 14px;font-weight:500}
+.reply-proposal-said+.reply-proposal-confirm{border-top:1px solid var(--ui-stroke)}
 .reply-proposal-confirm svg,.reply-proposal:not([data-state=open]) .reply-proposal-confirm{color:var(--ui-muted)}
 .reply-plan{margin:4px 0;padding:0;list-style:none;counter-reset:step}
 .reply-step{display:flex;align-items:flex-start;gap:6px;counter-increment:step}

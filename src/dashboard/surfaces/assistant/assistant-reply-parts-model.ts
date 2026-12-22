@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { AssistantProposalMark, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
+import type { AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import type { QueueStatusSchema } from "../../../models/dashboard/projection.js";
 
 export type SessionChipState = "running" | "stopping" | "finished" | "failed";
@@ -23,7 +23,7 @@ export function isRefusal(part: SaidPart): boolean {
   return part.kind === "text" && part.runs[0]?.kind === "failure";
 }
 
-export type ReplyProposal = Pick<AssistantProposalMark, "from" | "state">;
+export type ReplyProposal = Readonly<{ from: number }> & (Readonly<{ state: "open" | "superseded" }> | Readonly<{ state: "answered"; answer: Readonly<{ at: string }> }>);
 
 const isSaid = (part: AssistantReplyPart): part is SaidPart => part.kind === "text" || part.kind === "bullets" || part.kind === "plan";
 
@@ -32,6 +32,7 @@ export function splitProposal(parts: readonly AssistantReplyPart[], proposal: Re
   if (proposal === undefined) return { before: parts, said: [] };
   const own = parts.slice(proposal.from), said = own.filter(isSaid), last = said.at(-1);
   const before = [...parts.slice(0, proposal.from), ...own.filter(part => !isSaid(part))];
+  if (proposal.state === "open" && said.length === 1 && last?.kind === "text") return { before, said: [], request: last };
   return said.length > 1 && last?.kind === "text" ? { before, said: said.slice(0, -1), request: last } : { before, said };
 }
 
@@ -50,5 +51,5 @@ type Inline = Extract<AssistantReplyPart, { kind: "text" }>["runs"][number];
 const inlineText = (run: Inline) => run.kind === "value" ? run.value : run.kind === "link" ? run.label : run.text;
 export function replyText(parts: readonly AssistantReplyPart[]): string {
   return parts.flatMap(part => part.kind === "text" ? [part.runs.map(inlineText).join("")]
-    : part.kind === "bullets" ? part.items.map(runs => runs.map(inlineText).join("")) : part.kind === "plan" ? part.steps.map(step => step.runs.map(inlineText).join("")) : part.kind === "session" ? [part.label] : []).join("\n");
+    : part.kind === "bullets" ? part.items.map((runs, item) => (part.start === undefined ? "" : `${String(part.start + item)}. `) + runs.map(inlineText).join("")) : part.kind === "plan" ? part.steps.map(step => step.runs.map(inlineText).join("")) : part.kind === "session" ? [part.label] : []).join("\n");
 }
