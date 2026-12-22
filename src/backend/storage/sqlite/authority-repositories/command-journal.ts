@@ -217,20 +217,17 @@ function parkedWriteChecks(connection: CommandConnection, runId: string) {
     .map(row => connection.parseNativeRow("command_audits", row, CommandAuditRecordSchema));
 }
 
-function parkedWriteSelections(connection: CommandConnection, runId: string, writeAttemptId: string) {
+function readAppliedParkedWriteAudits(connection: CommandConnection, runId: string, writeAttemptId: string | null) {
   return connection.prepare(`SELECT * FROM command_audits
-          WHERE json_extract(payload_json,'$.request.type')='recheck-write' AND json_extract(payload_json,'$.request.source')='run-detail'
-            AND json_extract(payload_json,'$.result.state')='applied' AND json_type(payload_json,'$.request.payload.transactionId')='text'
-            AND json_extract(payload_json,'$.request.target.runId')=? AND json_extract(payload_json,'$.request.target.writeAttemptId')=? ORDER BY id`)
-    .all(RunIdSchema.parse(runId), WriteAttemptIdSchema.parse(writeAttemptId)).map(row => connection.parseNativeRow("command_audits", row, CommandAuditRecordSchema));
-}
-
-function appliedWriteAnswers(connection: CommandConnection, runId: string) {
-  return connection.prepare(`SELECT * FROM command_audits
-          WHERE json_extract(payload_json,'$.writeResolution.status')='parked'
-            AND json_extract(payload_json,'$.result.state')='applied'
-            AND json_extract(payload_json,'$.request.target.runId')=? ORDER BY created_at DESC, id`)
-    .all(RunIdSchema.parse(runId)).map(row => connection.parseNativeRow("command_audits", row, CommandAuditRecordSchema));
+          WHERE json_extract(payload_json,'$.request.target.runId')=?
+            AND json_extract(payload_json,'$.result.state')='applied' AND (
+              (? IS NULL AND json_extract(payload_json,'$.writeResolution.status')='parked')
+              OR (json_extract(payload_json,'$.request.target.writeAttemptId')=?
+                AND json_extract(payload_json,'$.request.type')='recheck-write'
+                AND json_extract(payload_json,'$.request.source')='run-detail'
+                AND json_type(payload_json,'$.request.payload.transactionId')='text')
+            ) ORDER BY id`)
+    .all(RunIdSchema.parse(runId), writeAttemptId, writeAttemptId).map(row => connection.parseNativeRow("command_audits", row, CommandAuditRecordSchema));
 }
 
 export function createCommandJournalRepositories(connection: CommandConnection): CommandJournalRepositories {
@@ -255,8 +252,8 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       insert: (input: unknown) => insertAudit(connection, input),
       get: (auditId: string) => connection.readRecord("command_audits", auditId, CommandAuditRecordSchema),
       parkedWriteChecks: (runId: string) => parkedWriteChecks(connection, runId),
-      appliedWriteAnswers: (runId: string) => appliedWriteAnswers(connection, runId),
-      parkedWriteSelections: (runId: string, writeAttemptId: string) => parkedWriteSelections(connection, runId, writeAttemptId),
+      appliedWriteAnswers: (runId: string) => readAppliedParkedWriteAudits(connection, runId, null),
+      parkedWriteSelections: (runId: string, writeAttemptId: string) => readAppliedParkedWriteAudits(connection, runId, WriteAttemptIdSchema.parse(writeAttemptId)),
       findSettingsHistory: (id: string) => readAudit(connection, id, () => "historical settings command has ambiguous audits"),
       findByCommand: (id: string) => findAuditByCommand(connection, id),
     }),

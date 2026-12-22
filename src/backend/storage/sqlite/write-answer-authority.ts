@@ -10,6 +10,14 @@ import type { AuthorityRepositories } from "./authority-repositories.js";
 type Parked = Extract<WriteIntentRecord, { status: "parked" }>;
 type Audit = z.infer<typeof CommandAuditRecordSchema>;
 
+function answerTransition(repositories: AuthorityRepositories, run: RunRecord, commandId: string, expectedRunVersion: number) {
+  const audit = repositories.lifecycleJournal.findAuditByCommand(commandId);
+  if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.request.operation !== "transition"
+    || audit.result.kind !== "run" || audit.result.runId !== run.envelope.runId || audit.result.appliedVersion !== expectedRunVersion + 1
+    || audit.result.appliedVersion > run.version) return;
+  return { request: audit.request.request, version: audit.result.appliedVersion };
+}
+
 function matchesRun(run: RunRecord, intent: Parked): boolean {
   const { runId, workflow, itemId, attempt, startAt, traceId } = run.envelope;
   return !run.envelope.dryRun && intent.runId === runId && intent.workflowId === workflow && intent.itemId === itemId
@@ -22,19 +30,17 @@ function writeAnswerVersion(repositories: AuthorityRepositories, run: RunRecord,
   const { runId, startAt } = run.envelope;
   const { commandId: answerId, expectedRunVersion } = intent.recheck;
   const commandId = lifecycleCommandId("write-recheck", answerId);
-  const applied = repositories.lifecycleJournal.findAuditByCommand(commandId);
-  if (applied === undefined || !("kind" in applied) || applied.kind !== "run-lifecycle" || applied.request.operation !== "transition"
-    || applied.result.kind !== "run" || applied.result.runId !== runId || applied.result.appliedVersion !== expectedRunVersion + 1
-    || applied.result.appliedVersion > run.version) return;
+  const applied = answerTransition(repositories, run, commandId, expectedRunVersion);
+  if (applied === undefined) return;
   const request = { commandId, runId, startAt, expectedVersion: expectedRunVersion, lifecycle: { state: "queued" },
     writeResolution: { kind: "recheck", commandId: answerId, writeIntentId: intent.writeIntentId, generation: intent.generation,
       writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest } };
-  if (canonicalJsonStringify(applied.request.request) !== canonicalJsonStringify(request)) return;
+  if (canonicalJsonStringify(applied.request) !== canonicalJsonStringify(request)) return;
   const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
   const answer = repositories.commands.get(answerId);
   if (attempt === undefined || answer === undefined) return;
   authenticateParkedWriteRecheck(intent, attempt, answer, audit);
-  return applied.result.appliedVersion;
+  return applied.version;
 }
 
 export function hasWriteAnswerAfterStop(repositories: AuthorityRepositories, run: RunRecord): boolean {

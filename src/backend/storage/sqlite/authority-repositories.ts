@@ -174,7 +174,6 @@ type WriteIntentRepository = Readonly<{
   listAttemptingByItem(input: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
   recordObservedPresent(input: unknown): PermanentWriteResolution;
   fenceAttempt(input: unknown): PermanentWriteResolution;
-
   refenceRetryable(input: unknown): PermanentWriteResolution;
   requestRecheck(input: unknown): WriteIntentRecord;
   parkRecheck(input: unknown): WriteIntentRecord;
@@ -186,7 +185,6 @@ type WriteIntentRepository = Readonly<{
   listParked(): readonly z.infer<typeof WriteIntentRecordSchema>[];
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;
 }>;
-
 export type PendingLogoutServices = Readonly<{
   browserClosure: ProfileBrowserClosure;
   recover(database: AuthorityDatabase, operation: LogoutOperation, lifetime: RuntimeLifetimeLock): void;

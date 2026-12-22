@@ -381,7 +381,9 @@ recovery probe therefore parks for:
 An unreadable OnBase repeat still holds Saved unless its original import identifies a different employee.
 
 An audited answer to a parked save supersedes an earlier Stop on that run. A parent can finish
-cancelling after the answered child settles. If sign-out stops a recheck before the read settles,
+cancelling after the answered child settles. A member under a stopped cascade
+keeps the save receipt and ends cancelled when it reaches a new delegation. The stopped batch
+opens no new OnBase filing. If sign-out stops a recheck before the read settles,
 Relay returns the save to its waiting state for another answer.
 
 The hire read does not check the pay rate or compare the transaction action with the hire mode.

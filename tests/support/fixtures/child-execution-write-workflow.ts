@@ -83,6 +83,16 @@ export const childPrerequisiteRoot = compileWorkflow(defineWorkflow({ ...crashCo
     }) };
   } }));
 
+export const childSaveAndFileBatch = compileWorkflow(defineWorkflow({ ...crashCommon,
+  id: "fixture-child-save-and-file-batch", code: "fcb", input: Plan1Input, canonicalInput: Plan1CanonicalInput,
+  identity: { matchKey: value => value.emplId }, steps: ({ delegate, result }) => {
+    const member = delegate({ id: "member", target: { id: childPrerequisiteRoot.descriptor.id, input: Plan1Input, result: Plan1Output },
+      edgeId: "member", cardinality: "one", await: "terminal", join: "one",
+      policy: { cascadeCancel: "cascade", onChildFailed: "fail-parent", afterChildRetry: "resume-parent", visibility: "inline" } }, [],
+    { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    return { steps: [[{ key: "member", label: "Save and file" }, [member]]], result: result(Plan1Input, [], ({ input }) => input) };
+  } }));
+
 export const childReadPreviewRoot = compileWorkflow(defineWorkflow({ ...crashCommon,
   id: "fixture-child-read-preview-root", code: "fcrp", input: Plan1Input, canonicalInput: Plan1CanonicalInput,
   identity: { matchKey: value => value.emplId }, steps: ({ delegate, task, transaction, result }) => {

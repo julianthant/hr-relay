@@ -64,6 +64,19 @@ function claimAncestry(repositories: AuthorityRepositories, candidate: RunRecord
   return { current, ancestry };
 }
 
+export function hasStoppedCascadeAncestor(repositories: AuthorityRepositories, candidate: RunRecord): boolean {
+  const { ancestry } = claimAncestry(repositories, candidate);
+  for (const [index, child] of ancestry.slice(0, -1).entries()) {
+    const parent = ancestry[index + 1];
+    if (parent === undefined) throw new Error("delegation-parent-unavailable");
+    const edge = repositories.dependencies.lifecycleEdgeForChild(parent.envelope.runId, child.envelope.runId);
+    if (edge === undefined) throw new Error("delegation-cascade-edge-unavailable");
+    if (edge.policy.cascadeCancel === "independent") return false;
+    if (parent.cancelRequested === true || (parent.lifecycle.state === "terminal" && parent.lifecycle.outcome === "cancelled")) return true;
+  }
+  return false;
+}
+
 function eligibleLineage(repositories: AuthorityRepositories, candidate: RunRecord, ancestry: RunRecord[],
   resolveDescriptor: (workflow: string) => AnyWorkflowDescriptor | undefined): boolean {
   for (const [index, child] of ancestry.slice(0, -1).entries()) {
