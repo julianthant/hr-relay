@@ -1,6 +1,6 @@
 import { requestOathResolution, staleOathResolutionDescriptor } from "../../support/helpers/backend/oath-signature-recovery.js";
 import { afterEach, expect, it } from "vitest";
-import { createOathSignatureWorld, oathCompiled } from "../../support/helpers/backend/oath-signature-world.js";
+import { createOathSignatureWorld, oathCompiled, type OathWorldOptions } from "../../support/helpers/backend/oath-signature-world.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { OathSignatureResultSchema } from "../../../src/models/workflows/oath-signature/result.js";
 import { buildApprovedOathSignerInput } from "../../../src/models/workflows/oath-signature/input.js";
@@ -97,6 +97,57 @@ it.each(["before", "after"] as const)("rechecks a lost Save response without ano
   expect(f.database.authority.writeIntents.listByRun(f.runId)).toHaveLength(1);
   expect(f.database.authority.runResults.get(f.runId)).toBeUndefined();
 });
+
+it("keeps an uncertain employee slot fenced against a competing date", async () => {
+  const f = await world.run({ failSave: "before" });
+  const competing = await f.again({ emplId: OATH_TARGET.emplId, signatureDate: "2026-11-02" });
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(competing.run?.lifecycle).not.toMatchObject({ state: "terminal", outcome: "done" });
+  expect(f.intents[0]?.status).toBe("parked");
+});
+
+it("reuses a verified exact persisted date without repeating Save", async () => {
+  const f = await world.run();
+  const rerun = await f.again();
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(rerun.run?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+});
+
+it("refuses a current conflicting date despite a historical verified Save", async () => {
+  const options: OathWorldOptions = { input: OATH_TARGET };
+  const f = await world.run(options);
+  expect(f.failures).toEqual([]);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(f.intents).toHaveLength(1);
+  expect(f.intents[0]?.status).toBe("committed");
+  expect(OathSignatureResultSchema.parse(f.result?.result.value)).toMatchObject({ disposition: "committed", signatureDate: OATH_TARGET.signatureDate });
+  const receipt = createReceiptService({ database: f.database, runReader: f.execution.lifecycle, descriptors: [oathCompiled.descriptor] }).ensureReceipt(f.runId);
+  expect(receipt.result).toBe("verified-done");
+  expect(receipt.verification.find(row => row.obligation === "node.signature-save")?.verdict).toBe("verified");
+
+  options.externalDate = "2026-11-02";
+  const before = f.events.length;
+  const rerun = await f.again();
+  if (rerun.run === undefined) throw new Error("Expected a fresh signer run");
+  expect(rerun.run.envelope.runId).not.toBe(f.runId);
+  expect(f.events.slice(before)).toEqual(["crm", "employment", "profile-read"]);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+  expect(f.database.authority.evidenceReceipts.findByRun(f.runId)).toEqual(receipt);
+  expect(f.database.authority.writeIntents.listByRun(f.runId)).toEqual(f.intents);
+  expect(f.database.authority.writeIntents.listByRun(rerun.run.envelope.runId)).toEqual([]);
+  expect(rerun.run.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+  expect(f.database.authority.failures.listByRun(rerun.run.envelope.runId).map(failure => failure.code)).toContain("OATH_DATE_CONFLICT");
+});
+
+it.each([{ dates: [] }, { dates: [OATH_TARGET.signatureDate] }])("refuses a different date against a completed employee slot: %j", async ({ dates }) => {
+  const f = await world.run({ dates });
+  const before = f.events.filter(event => event === "save").length;
+  const competing = await f.again({ emplId: OATH_TARGET.emplId, signatureDate: "2026-11-02" });
+  expect(competing.run?.lifecycle).not.toMatchObject({ state: "terminal", outcome: "done" });
+  expect(f.events.filter(event => event === "save")).toHaveLength(before);
+  expect(f.database.authority.writeIntents.listByRun(f.runId)).toEqual(f.intents);
+});
+
 it("keeps the original date on recheck after a changed CRM witness and a fresh executor", async () => {
   const options = { failSave: "wrong-date" as const, witness: CrmOathWitnessSchema.parse({
     state: "signed", emplId: OATH_TARGET.emplId, displayedName: OATH_TARGET.expectedName,
