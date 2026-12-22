@@ -206,7 +206,7 @@ const NOTICE = {
   sample: scene("Account in a sample", { host: { access: "sample" }, section: "account", story: { ready: '[aria-label="Read-only"]' } }),
   "read-only-failed-read": scene("General unreadable while the environment is unavailable", { host: { access: "unavailable" }, server: { read: "fail" },
     story: { ready: "#settings-access-notice" } }),
-  "environment-loading": scene("General while the environment is still being read", { host: { access: "loading" }, story: { ready: '[data-settings-path="paths.downloadsDir"]' } }),
+  "environment-loading": scene("Account while the environment is still being read", { host: { access: "loading" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
   "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Saved settings apply after Relay restarts/' } }),
   "opened-for-check": scene("Opened from a Run dialog's Fix button", { host: { backToRun: true, searchTarget: "protected.ucpathPassword" }, section: "account", story: { ready: 'text=/change the highlighted setting/' } }),
   "setting-unavailable": scene("A search target that is not on the page", { host: { searchTarget: "nothing.here" }, play: loaded, story: { ready: 'text=/Setting unavailable/' } }),
