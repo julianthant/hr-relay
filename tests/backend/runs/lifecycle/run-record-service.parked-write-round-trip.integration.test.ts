@@ -3,7 +3,7 @@ import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-r
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
-import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 
@@ -93,5 +93,21 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.equal(result.state, "rejected");
     assert.deepEqual(harness.database.authority.writeIntents.get(intent.writeIntentId), intent);
     assert.deepEqual(harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID), parked);
+  });
+
+  it("still fences one retry for another contract after Not saved", async () => {
+    const harness = await roundTrip();
+    await harness.park();
+    const intent = parkedIntent(harness.database);
+    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(parked);
+    assert.equal(harness.kernel.execute(resolutionCommand("resolve-write-absent", { runId: WRITE_FIXTURE_RUN_ID,
+      expectedVersion: parked.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {})).state, "applied");
+    harness.world.events.length = 0;
+    delete harness.world.commitThrows;
+    harness.world.probeResults.push(absentProbeEvidence(harness.clock.now().toISOString()));
+    assert.equal((await harness.resume()).outcomes[0]?.state, "done");
+    assert.equal(harness.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+    assert.equal(harness.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 2);
   });
 });

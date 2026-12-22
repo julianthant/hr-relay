@@ -73,7 +73,7 @@ The current SQL tables are `write_intents` and `write_attempts`. `migrations.ts`
 | `observed-present` | External work discovered without this automation crossing a fence; no attempt or confirmed submission history is created |
 | `attempting` | A durable fence exists for the current generation; an active owner blocks another fence, and a lost owner requires recovery |
 | `committed` | Validated proof and durable settlement exist; ordinary execution reuses them without another click |
-| `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation |
+| `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation, except that operator-confirmed absence cannot authorize another hire or I-9 profile fence |
 | `parked` | An attempted write needs operator resolution; ordinary execution refuses another fence |
 
 The row's `version` supports compare-and-swap. Re-fencing `retryable` increments both generation and version and creates a distinct attempt. It does not delete history. A workflow attempt ordinal and an intent generation are different identities.
@@ -303,6 +303,8 @@ The check retains its actual registered task callback across task deadlines and 
 - `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. The worker runs the read-only probe before prepare, staging, fencing, or clicking. Valid present proof settles the intent with `proofSource: "recovery-probe"`, writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
 - `resolve-write-absent` records the operator and confirmation instant and marks the intent `retryable`. It does not click. The next attempt must prepare, observe, and fence again.
 
+For `ucpath/create-hire` and `i9/create-profile`, Relay refuses `resolve-write-absent` and retains the parked write. A parked intent or a retryable intent with operator-confirmed absence for either contract blocks a new fence for both contracts on the same workflow and item, even if corrected details change the write key. The queued-retry and fence refusals both show the unresolved-write reason and tell the operator to search UCPath and I-9 under the old and new details and file by hand only after confirming absence. In this version, Relay keeps refusing new hire and profile submissions for the item, even after a manual filing. Saved for a hire usually ends the run as failed before Relay checks UCPath and leaves the write parked, because an explicit resume cannot cross the earlier I-9 transaction. A run that was recovered, or paused and resumed, carries a continuation and can still complete the check.
+
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 
 `requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence` in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck settlement also requires the current running worker claim. The original parked browser attempt remains immutable. The recheck request audit and settled intent authenticate confirmation history and canonical receipts through the recovery-probe proof source.
@@ -311,7 +313,7 @@ A lost or crashed recheck claim returns claimed, validating, or running executio
 
 `requireWriteResolutionBinding` checks the consumed semantic surface. Exact contract-closure identity is sufficient. When the closure changes, the module checks workflow identity, descriptor version, transaction node, canonical-input schema, re-derived permanent key, and retained binding identity. Missing evidence, schema failure, and key drift remain distinct refusal categories. There is no force or waiver arm. Settling an intent does not re-plan its run onto a changed descriptor.
 
-`command-kernel.ts` refuses generic retry for parked writes and rejects cancellation over any `attempting` or `parked` intent in the entire cancellation cascade. Resolution must precede cancellation. Confirmed absence resumes to queued, so subsequent cancellation remains subject to the ordinary queue race.
+`command-kernel.ts` refuses generic retry for parked writes and rejects cancellation over any `attempting` or `parked` intent in the entire cancellation cascade. Resolution must precede cancellation. Where permitted, confirmed absence resumes to queued, so subsequent cancellation remains subject to the ordinary queue race.
 
 ## 6. Settlement, history, and evidence receipts
 

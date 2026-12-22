@@ -153,7 +153,7 @@ export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
 }
 
 export interface EntryValidationFailureInput {
-  readonly code?: "RUN_CONTINUATION_REFUSED";
+  readonly code?: "RUN_CONTINUATION_REFUSED" | "ONBOARDING_UNRESOLVED_WRITE";
   readonly run: unknown;
   readonly failureId: unknown;
   readonly problems: readonly string[];
