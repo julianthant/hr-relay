@@ -32,7 +32,10 @@ const group = {
           id: "employee-id", label: "Employee ID", inputField: "emplId", example: ONBASE_EXAMPLE_INPUT.ucpathId,
           source: { origin: "Run input", detail: "The employee ID entered or read from a mapped roster row.", chain: [] },
         },
-        { id: "comparison-mode", operatorField: "Comparison mode", source: retrievalSource },
+        {
+          id: "comparison-mode", operatorField: "Comparison mode",
+          source: { origin: "Run input", detail: "Exact page when a page digest is supplied. Otherwise document presence.", chain: [] },
+        },
         { id: "outcome", operatorField: "Outcome", source: retrievalSource },
         { id: "unavailable-reason", operatorField: "Proof unavailable reason", source: retrievalSource },
         { id: "matching-documents", operatorField: "Matching documents", source: retrievalSource },

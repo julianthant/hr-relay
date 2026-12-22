@@ -375,7 +375,7 @@ Its task implementations live in `tasks/read-source-page.ts`, `stage-import.ts`,
 The corresponding contract files live under `src/models/systems/onbase/` with those same task names;
 `import-document.ts` owns their shared import schemas, policy, examples and saved-document validation.
 
-`src/workflows/onbase-lookup/` registers a standalone operator read workflow with a retained lookup step proof for Emergency Contact documents.
+`src/workflows/onbase-lookup/` registers an operator read workflow with a retained lookup step proof for Emergency Contact documents.
 It accepts one employee ID per run, including mapped worksheet intake via the canonical Employee ID
 field. Run can attach an optional mapped roster worksheet for the employee ID reference check.
 A programmatic start can supply a SHA-256 for exact-page comparison. Presence search matches the
