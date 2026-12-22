@@ -62,8 +62,12 @@ it("guards loopback/origin/media before body or inference and bounds request byt
 });
 
 it("admits the longest message with a full worksheet scope and refuses one row more", async () => {
-  const app: DashboardApp = new Hono(); let calls = 0;
-  registerAssistantRoutes(app, { async respond() { calls++; return NO_REPLY; } });
+  const app: DashboardApp = new Hono();
+  let calls = 0;
+  registerAssistantRoutes(app, { async respond() {
+    calls++;
+    return NO_REPLY;
+  } });
   const headers = { host: "127.0.0.1:3938", origin: "http://127.0.0.1:3938", "content-type": "application/json" };
   const ask = (rows: number) => app.request("http://127.0.0.1:3938/api/v1/assistant/respond", { method: "POST", headers, body: JSON.stringify({
     conversationId: "11111111-1111-4111-8111-111111111111", expectedRevision: 1, messageId: "22222222-2222-4222-8222-222222222222", message: "é".repeat(4000),

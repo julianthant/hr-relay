@@ -46,7 +46,10 @@ async function waitForCheck(runs: Pick<CheckRuns<unknown>, "read" | "observe">, 
         signal.addEventListener("abort", wake, { once: true });
         if (signal.aborted || runs.read(runId)?.version !== current.version) wake();
       });
-    } finally { detach(); signal.removeEventListener("abort", wake); }
+    } finally {
+      detach();
+      signal.removeEventListener("abort", wake);
+    }
   }
 }
 

@@ -33,7 +33,8 @@ function fixtureRoster({ context, clock }: ServedAssistantFixture, sheets: reado
     hidden: [], columnBindings: fields.map((fieldId, column) => ({ id: randomUUID(), sourceColumn: column, sourceHeader: headers[column], fieldId, basis: 'header' })),
     rows: [row(headers), ...data.map(values => row(values))],
   })) });
-  const entry = library.catalog().find(candidate => candidate.libraryId === workbook.libraryId); assert.ok(entry);
+  const entry = library.catalog().find(candidate => candidate.libraryId === workbook.libraryId);
+  assert.ok(entry);
   library.localLibraryAction(entry.libraryId, { operationId: randomUUID(), expectedRevision: entry.state.revision, expectedVersion: entry.version,
     change: { kind: 'metadata', metadata: { typeId: type.id, sharePoint: null } } }, clock.now().toISOString());
   const expected = library.read(entry.libraryId), journal = library.journal(entry.libraryId);
@@ -63,15 +64,32 @@ function presenceSource(admittedWorkflow: string) {
   const records = new Map<string, RunRecord>(), listeners = new Map<string, () => void>();
   const results = new Map<string, 'found' | 'not-found' | 'uncertain'>(), cancelled: string[] = [], waves: string[][] = [];
   const settle = (id: string, outcome: 'done' | 'failed' | 'cancelled') => {
-    const run = records.get(id); assert.ok(run);
+    const run = records.get(id);
+    assert.ok(run);
     records.set(id, { ...run, version: PositiveIntSchema.parse(run.version + 1), lifecycle: { state: 'terminal', outcome, endedAt: run.updatedAt } });
     listeners.get(id)?.();
   };
   const source: NonNullable<WorksheetCheckPorts['presence']> = { workflowId: LOOKUP, entry: value => value,
-    admittedEid(run) { const input = LookupInput.safeParse(run.input.parsed.value); return input.success ? input.data.emplId : undefined; },
-    runs: { read: id => records.get(id), result(id) { const state = results.get(id); return state === undefined ? null : { state }; },
-      observe(id, listener) { listeners.set(id, listener); return () => { listeners.delete(id); }; },
-      async cancel(run) { cancelled.push(run.envelope.runId); settle(run.envelope.runId, 'cancelled'); return true; } } };
+    admittedEid(run) {
+      const input = LookupInput.safeParse(run.input.parsed.value);
+      return input.success ? input.data.emplId : undefined;
+    },
+    runs: {
+      read: id => records.get(id),
+      result(id) {
+        const state = results.get(id);
+        return state === undefined ? null : { state };
+      },
+      observe(id, listener) {
+        listeners.set(id, listener);
+        return () => { listeners.delete(id); };
+      },
+      async cancel(run) {
+        cancelled.push(run.envelope.runId);
+        settle(run.envelope.runId, 'cancelled');
+        return true;
+      },
+    } };
   const start = vi.fn(async (_turn: unknown, request: Readonly<{ workflowId: string; entries: readonly string[] }>, options: Readonly<{ approvalMode: string }>) => {
     assert.deepEqual([request.workflowId, options.approvalMode], [LOOKUP, 'ask']);
     const admitted = request.entries.map(emplId => lookupRun(emplId, admittedWorkflow));
@@ -93,7 +111,8 @@ it('answers a worksheet check from Relay filing records with only the workbook r
       assert.doesNotMatch(outbound, /1099000|Fixtureworker|Fixture roster/u);
       assert.equal(outbound.includes('"name":"start_session"'), true);
       assert.equal(outbound.includes('"name":"read_spreadsheets"'), false);
-      const reference = /\[\[S[1-9]\d*\.g[1-9]\d*\]\]/u.exec(outbound)?.[0]; assert.ok(reference);
+      const reference = /\[\[S[1-9]\d*\.g[1-9]\d*\]\]/u.exec(outbound)?.[0];
+      assert.ok(reference);
       calls++;
       const output = [{ type: 'function_call', namespace: 'relay', name: 'start_session', call_id: 'worksheet_check',
         arguments: JSON.stringify({ workflow: 'worksheet-check', entries: [reference] }), status: 'completed' }];

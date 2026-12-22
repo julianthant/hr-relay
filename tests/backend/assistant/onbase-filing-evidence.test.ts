@@ -72,7 +72,8 @@ it("counts only a confirmed normal Import with the exact source page", () => {
   assert.equal(evidenceOf(run, [intent], publication), "uncertain");
   const foreign = filingFor(EID), foreignPublication = publicationFor(foreign, committed(foreign));
   assert.equal(evidenceOf(run, [intent], foreignPublication, source), "failed");
-  assert.equal(evidenceOf(run, [intent], publication, { ...source, output: { ...source.output, value: { ...OnbaseTargetSchema.omit({ pageSha256: true }).parse(run.input.parsed.value), pageSha256: HASH_A } } }), "uncertain");
+  const changedPage = { ...OnbaseTargetSchema.omit({ pageSha256: true }).parse(run.input.parsed.value), pageSha256: HASH_A };
+  assert.equal(evidenceOf(run, [intent], publication, { ...source, output: { ...source.output, value: changedPage } }), "uncertain");
   assert.equal(evidenceOf(run, [intent], publicationFor(run, intent, "recovery-probe"), source), "uncertain");
   assert.equal(evidenceOf(run, [intent], publicationFor(run, intent, "normal-output", "receipt"), source), "failed");
   assert.equal(evidenceOf(run, [{ ...intent, runAttempt: intent.runAttempt + 1 }], publication, source), "failed");
