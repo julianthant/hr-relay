@@ -20,7 +20,7 @@
   {"code":"ASSISTANT_ATTACHMENT_STORAGE_LIMIT","text":"Chat attachments are full. Delete an old chat first.","parameterKeys":[]},
   {"code":"ASSISTANT_ATTACHMENT_TIMEOUT","text":"The file upload took too long. Attach it again.","parameterKeys":[]},
   {"code":"ASSISTANT_ATTACHMENT_TOO_LARGE","text":"This file is too large to attach.","parameterKeys":[]},
-  {"code":"ASSISTANT_ATTACHMENT_UNAVAILABLE","text":"An attached file is no longer available. Attach it again.","parameterKeys":[]},
+  {"code":"ASSISTANT_ATTACHMENT_UNAVAILABLE","text":"This file is no longer available. Attach it again.","parameterKeys":[]},
   {"code":"ASSISTANT_ATTACHMENT_UNSUPPORTED","text":"This file type can’t be attached. Use an image, PDF, text or spreadsheet.","parameterKeys":[]},
   {"code":"ASSISTANT_AUTHORITY_INVALID","text":"The assistant’s permission could not be read. Nothing was done.","parameterKeys":[]},
   {"code":"ASSISTANT_BINDING_STALE","text":"The approval no longer matches this action. Nothing was done.","parameterKeys":[]},

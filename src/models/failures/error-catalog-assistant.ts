@@ -31,7 +31,7 @@ export const ASSISTANT_ERRORS = Object.freeze({
   ASSISTANT_ATTACHMENT_TOO_LARGE: catalogEntry("This file is too large to attach.", EmptyParametersSchema),
   ASSISTANT_ATTACHMENT_BUSY: catalogEntry("Another file is still uploading. Try again when it finishes.", EmptyParametersSchema),
   ASSISTANT_ATTACHMENT_TIMEOUT: catalogEntry("The file upload took too long. Attach it again.", EmptyParametersSchema),
-  ASSISTANT_ATTACHMENT_UNAVAILABLE: catalogEntry("An attached file is no longer available. Attach it again.", EmptyParametersSchema),
+  ASSISTANT_ATTACHMENT_UNAVAILABLE: catalogEntry("This file is no longer available. Attach it again.", EmptyParametersSchema),
   ASSISTANT_ATTACHMENT_STORAGE_LIMIT: catalogEntry("Chat attachments are full. Delete an old chat first.", EmptyParametersSchema),
   ASSISTANT_CANCELLED: catalogEntry("The assistant request was cancelled.", EmptyParametersSchema),
   ASSISTANT_LIMIT: catalogEntry("That took the assistant too many steps. Ask for something smaller.", EmptyParametersSchema),
