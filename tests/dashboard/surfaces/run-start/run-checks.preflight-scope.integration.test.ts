@@ -41,7 +41,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const SAMPLE_REASON = "This sample dashboard is read-only. Open an installed Relay profile to check readiness and start a run.";
+const SAMPLE_REASON = "Synthetic sample reason.";
+const sampleTag = () => document.querySelector('[aria-label="Checks"] [aria-label="Read-only: sample dashboard"]')?.textContent;
 
 interface ChecksHarnessOptions {
   failingCheck?: "config.valid" | "secrets.ucpath-sso" | false;
@@ -142,7 +143,8 @@ async function settle() {
 it.each([false, true])("shows sample readiness without sending commands when OCR required = %s", async requiresOcr => {
   const h = checksHarness("emergency-contact", { sample: true });
   await mount(h.client, "emergency-contact", requiresOcr);
-  assert.ok(document.body.textContent?.includes(SAMPLE_REASON), document.body.textContent ?? "");
+  assert.equal(sampleTag(), "Read-only");
+  assert.equal(document.body.textContent?.includes(SAMPLE_REASON), false);
   assert.equal(checksUnavailable(), false);
   assert.ok(document.querySelector("[data-run-check-fix]") === null);
   assert.ok(document.querySelector('[aria-label="Check results"]') === null);
@@ -293,7 +295,7 @@ it("announces sample readiness through the status region that announced checking
   await act(async () => { pending.resolve(); });
   await settle();
   assert.ok(document.querySelector('[role="status"]') === status);
-  assert.equal(status.textContent, SAMPLE_REASON);
+  assert.equal(status.textContent, "Read-only");
   assert.equal(document.querySelectorAll('[role="status"]').length, 1);
 });
 
@@ -310,7 +312,7 @@ it("reads sample readiness instead of sending an earlier retry", async () => {
   sample = true;
   await act(async () => { recheck.click(); });
   await settle();
-  assert.ok(document.body.textContent?.includes(SAMPLE_REASON));
+  assert.equal(sampleTag(), "Read-only");
   assert.equal(checksUnavailable(), false);
   assert.deepEqual(h.requests.filter(request => request.startsWith("POST ")), []);
 });

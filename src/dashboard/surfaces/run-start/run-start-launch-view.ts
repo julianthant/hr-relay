@@ -1,6 +1,7 @@
 import { createElement, type ReactNode, type RefObject } from "react";
 import { ListChecks } from "lucide-react";
 import { dsIcon } from "../../ds/theme/tokens.js";
+import { READ_ONLY_REASONS } from "../../state/dashboard-access-model.js";
 import type { useRunChecks } from "./run-checks-model.js";
 import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-view.js";
 import { previewSubjectCount } from "./run-start-model.js";
@@ -61,7 +62,8 @@ export function runStartDerived({ lifecycle, checks, preview, openRows, typedOcr
     input: { ...lifecycle, typedInputRef, preview },
     stepsView: { ...lifecycle, ...gates, openRows, manualRows: draft.manualRows, copiedOmissions: draft.copiedOmissions },
   });
-  const notice = launchNotice(lifecycle, gates, dialogView.planRefusal, readiness.spreadsheetsError) ?? (checks.readOnlyReason === undefined ? null : { sentence: checks.readOnlyReason });
+  const unavailable = checks.readOnlyReason === READ_ONLY_REASONS.unavailable ? { sentence: checks.readOnlyReason } : null;
+  const notice = launchNotice(lifecycle, gates, dialogView.planRefusal, readiness.spreadsheetsError) ?? unavailable;
   const primaryInput: RunDialogPrimaryInput = { gates: gates.gates, authority: lifecycle.authority(), planRequest, prepare: target => lifecycle.launchService.prepareFinal(target) };
   return { gates, dialogView, notice, primaryInput, spreadsheetsReading: readiness.spreadsheetsReading };
 }
