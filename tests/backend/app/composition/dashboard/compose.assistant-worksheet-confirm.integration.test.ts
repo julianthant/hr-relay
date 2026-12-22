@@ -15,7 +15,7 @@ import { completedResponseStream } from "../../../../support/helpers/chatgpt-res
 const EID = String(10_990_000), MODEL = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
 const FILED = 'Check these rows for Emergency Contact documents filed by Relay', ON_FILE = 'Check these rows for Emergency Contact documents on file';
 const NOT_STARTED = 'Failed: The check did not start. Ask again to get a new proposal.';
-const unusedRuns: WorksheetCheckPorts['runs'] = { read: () => assert.fail(), result: () => assert.fail(), observe: () => assert.fail(), cancel: async () => assert.fail() };
+const unusedRuns = { read: () => assert.fail(), result: () => assert.fail(), observe: () => assert.fail(), cancel: async () => assert.fail() };
 
 function scriptModel({ transport }: ServedAssistantFixture, answerChecks = true) {
   const seen = { checks: 0, messages: 0 };
