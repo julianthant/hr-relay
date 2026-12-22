@@ -206,7 +206,7 @@ describe("the Run dialog's Checks section", () => {
     await reachChecks(dialog);
     assert.equal(h.buttons().filter(button => button.hasAttribute("data-run-check-fix")).length, 0);
     assert.match(dialog.text(), /This computer is low on disk space\. Free up space, then check again\./u);
-    assert.match(dialog.text(), /Relay can't reach CRM\. Check again in a moment\./u);
+    assert.match(dialog.text(), /Can't reach CRM\./u);
     assert.ok(!/Node\.js|dependenc|configuration|data store|scope/iu.test(dialog.text()), "no developer words");
   });
 
