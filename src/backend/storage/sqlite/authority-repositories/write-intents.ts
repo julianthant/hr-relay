@@ -203,12 +203,6 @@ function listWriteIntents(connection: WriteIntentConnection, where: string, valu
   return Object.freeze(rows.map((row) => connection.parseNativeRow("write_intents",row,WriteIntentRecordSchema)));
 }
 
-function listByRun(connection: WriteIntentConnection, runId: string) {
-  const rows = connection.prepare("SELECT * FROM write_intents WHERE json_extract(payload_json, '$.runId') = ? ORDER BY created_at, id")
-    .all(RunIdSchema.parse(runId));
-  return Object.freeze(rows.map(row => connection.parseNativeRow("write_intents", row, WriteIntentRecordSchema)));
-}
-
 function countDryRunEvidenceByRun(connection: WriteIntentConnection, runId: string) {
   const parsedRunId = RunIdSchema.parse(runId);
   const count = (sql: string): number => CountRowSchema.parse(
@@ -258,7 +252,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     listAttemptingByItem: (input: unknown) => listAttemptingByItem(connection, input),
     listBySystem: (system: string, settlement: "settled" | "unresolved") => listWriteIntents(connection, settlement === "settled"
       ? "system = ? AND status IN ('committed', 'observed-present')" : "system = ? AND status IN ('attempting', 'parked')", BrowserSystemIdSchema.parse(system)),
-    listByRun: (runId: string) => listByRun(connection, runId),
+    listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", RunIdSchema.parse(runId)),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });
 }
