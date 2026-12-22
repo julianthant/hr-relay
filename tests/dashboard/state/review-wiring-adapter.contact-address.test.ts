@@ -104,10 +104,10 @@ it("discards only the waiting record's draft, then saves the other record's edit
   assert.equal(world.commands.length, 0);
   const discard = button(host, "Discard local changes");
   discard.focus();
-  await act(async () => { discard.click(); await vi.advanceTimersByTimeAsync(1); });
-  assert.equal(document.activeElement === first.querySelector("[data-ocr-review-heading]"), true);
+  await act(async () => discard.click());
   assert.equal(addressMode(first).dataset.value, "explicit");
   await saveEdits();
+  assert.equal(document.activeElement === first.querySelector("[data-ocr-review-heading]"), true);
   assert.equal(world.commands.length, 1);
   const [request] = world.commands;
   assert.ok(request.family === "ocr-review" && request.type === "correct-ocr-record");
@@ -337,7 +337,10 @@ const MODE_SWITCHES = [
     send: (row: HTMLElement) => chooseAddressMode(row, "same-as-employee"), during: (row: HTMLElement) => chooseAddressMode(row, "explicit") },
   { edits: "the mode is switched away and back", shown: SEPARATE,
     send: (row: HTMLElement) => typeAddress(row, "address2", "Unit 3"),
-    during: async (row: HTMLElement) => { await chooseAddressMode(row, "same-as-employee"); await chooseAddressMode(row, "explicit"); } },
+    during: async (row: HTMLElement) => {
+      await chooseAddressMode(row, "same-as-employee");
+      await chooseAddressMode(row, "explicit");
+    } },
 ];
 
 function assertShown(row: HTMLElement, { kind, ...fields }: ShownAddress) {
