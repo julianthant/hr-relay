@@ -12,6 +12,6 @@ test("a browser in another language falls back to English labels", async ({ dash
   await page.getByRole("menuitem", { name: /^Date/ }).focus();
   await page.keyboard.press("ArrowRight");
   const calendar = page.getByRole("menu", { name: "Pick a date" });
-  await expect(calendar.getByRole("button", { name: /^Today, (lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche) / })).toBeVisible();
+  await expect(calendar.getByRole("button", { name: /(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche) .+ selected, Last available date$/ })).toBeVisible();
   await expect(page.locator('[aria-label=""]')).toHaveCount(0);
 });
