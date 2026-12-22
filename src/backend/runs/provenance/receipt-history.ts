@@ -188,12 +188,12 @@ function verifyNode(context: HistoricalNode) {
   if (asserted !== undefined && (read !== undefined || commit !== undefined
     || record.provenance.some(fact => fact.source !== "operator"))) throw new Error("receipt-assertion-conflict");
   if (asserted !== undefined) return verifyAssertion(context, asserted);
-  verifyObservations(context);
+  const confirmedAction = commit === undefined ? undefined : verifyCommit(context, commit);
+  verifyObservations(context, confirmedAction);
   if (read !== undefined) {
     verifyRead(read, record);
     actions.delete(read.id);
   }
-  if (commit !== undefined) verifyCommit(context, commit);
 }
 
 function verifyRead(read: RunEvidenceReceipt["actions"][number], record: RunCheckpointRecord) {
@@ -216,7 +216,7 @@ function verifyAssertion(input: HistoricalNode, asserted: NonNullable<RunCheckpo
   }
 }
 
-function verifyObservations(context: HistoricalNode) {
+function verifyObservations(context: HistoricalNode, confirmedAction: EvidenceEntryId | undefined) {
   const { fields, id, nodeId, observations, commit, read, record, receipt, replayed, protect } = context;
   let declaredUpstream: readonly EvidenceEntryId[] | undefined;
   for (const leaf of fields) {
@@ -225,11 +225,11 @@ function verifyObservations(context: HistoricalNode) {
     if (action === undefined || fact === undefined) throw new Error("receipt-checkpoint-action-missing");
     const superseded: Fact[] = [];
     const provenance = provenanceFor(record, commit === undefined ? leaf.path : `output.value.${leaf.path}`);
-    if (provenance?.source === "derived" && provenance.correctedAt === undefined) {
+    if (confirmedAction === undefined && provenance?.source === "derived" && provenance.correctedAt === undefined) {
       declaredUpstream = verifyUpstream(context, fact, factId, declaredUpstream);
     }
     const expected = observationFact({ composition: receipt.composition, factId, entryId: id, nodeId, taskId: action.taskId,
-      leaf, scope: { kind: "task-output", taskId: action.taskId }, provenance,
+      leaf, scope: { kind: "task-output", taskId: action.taskId }, provenance, confirmedAction,
       replayed,
       checkpointFingerprint: deriveCheckpointOutputDigest(record.output), writtenAt: record.writtenAt, upstream: declaredUpstream ?? [],
       mandatory: fact.mandatory, supersededFacts: superseded });
@@ -262,6 +262,7 @@ function verifyCommit(input: HistoricalNode, commit: RunEvidenceReceipt["actions
   }
   actions.delete(prepare.id);
   actions.delete(commit.id);
+  return operatorConfirmed ? commit.id : undefined;
 }
 
 export function checkHistoricalReceipt(input: HistoricalInput) {

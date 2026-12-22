@@ -148,6 +148,12 @@ it("reopens a later run's receipt with the completion kind of the write it reuse
     assert.equal(receiptWriteProof(reused).proofSource, "operator-attestation");
     assert.equal(reused.actions.find(action => action.proved !== undefined)?.writeState, "operator-confirmed");
     assert.equal(reused.result, "operator-confirmed");
+    assert.deepEqual(ensureRunEvidenceReceipt({
+      getRun: () => settled.run, getResult: () => result, getFailure: () => undefined,
+      listCheckpointsByRun: () => laterCheckpoints, listWritesByRun: () => [write], listGateResultsByRun: () => [],
+      readReusedWrite: () => ({ ...write, publication: attestedPublication }), findReceiptByRun: () => reused,
+      insertReceipt: candidate => ({ state: "existing", record: RunEvidenceReceiptSchema.parse(candidate) }),
+    }, revised, later.envelope.runId), { state: "existing", receipt: reused });
   } finally {
     await world.cleanup();
   }
