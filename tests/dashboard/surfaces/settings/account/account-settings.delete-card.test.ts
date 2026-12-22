@@ -25,7 +25,7 @@ describe("Settings > Account erasure", () => {
       createElement("span", { id: "reference" }, createElement(Button, { variant: "danger" }, "Erase Relay data"))));
     const section = host?.firstElementChild as HTMLElement;
     assert.equal(section.querySelector("h1, h2, h3, h4")?.textContent, "Local data");
-    assert.match(section.textContent ?? "", /Erase this workspace and open a blank dashboard/u);
+    assert.match(section.textContent ?? "", /^Local dataRuns, history and settingsErase Relay data$/u);
     const card = section.querySelector<HTMLElement>('[role="group"]') as HTMLElement;
     assert.equal(card.textContent, "Runs, history and settingsErase Relay data");
     const button = card.querySelector("button");
