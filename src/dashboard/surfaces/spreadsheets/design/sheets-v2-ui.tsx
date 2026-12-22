@@ -1,5 +1,5 @@
-import { forwardRef, useId, useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Loader2, LogOut, MoreHorizontal, Pin, Plus, Search, UserPlus, Users, type LucideIcon } from 'lucide-react';
+import { forwardRef, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Check, ChevronDown, ChevronRight, Loader2, LogOut, MoreHorizontal, Pin, Plus, Search, UserPlus, Users, type LucideIcon } from 'lucide-react';
 import { Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem } from '../../../ds/primitives/dropdown-menu-selection.js';
@@ -13,10 +13,6 @@ export type Look = keyof typeof VARIANT;
 export const V2Button = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof Button>, 'variant'> & { look?: Look }>(function V2Button({ look = 'soft', ...props }, ref) {
   return <Button ref={ref} variant={VARIANT[look]} {...props} />;
 });
-export const LibraryLink = ({ onClick, disabled }: { onClick: (event: MouseEvent<HTMLButtonElement>) => void; disabled?: boolean }) => <nav aria-label="Breadcrumb" className="mb-2">
-  <V2Button look="plain" size="sm" className="-ml-2" disabled={disabled} icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onClick}
-    onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Spreadsheets</V2Button>
-</nav>;
 const V2Icon = forwardRef<HTMLButtonElement, { label: string; children: ReactNode } & Omit<ComponentProps<typeof IconButton>, 'icon' | 'label' | 'children'>>(function V2Icon({ label, children, ...props }, ref) {
   return <IconButton ref={ref} label={label} icon={children} {...props} />;
 });
@@ -33,7 +29,7 @@ export function SheetToolbar({ query, onQuery, onCopy, saved }: { query: string;
 }
 
 export const Grey = ({ children, className = '' }: { children: ReactNode; className?: string }) => <span className={`${dsText.body} text-ui-muted ${className}`}>{children}</span>;
-export const UnmappedFields = ({ labels }: { labels: readonly string[] }) => labels.length > 0 && <Grey className="block px-2 py-1">Not mapped: {labels.join(', ')}</Grey>;
+const UnmappedFields = ({ labels }: { labels: readonly string[] }) => labels.length > 0 && <Grey className="block px-2 py-1">Not mapped: {labels.join(', ')}</Grey>;
 const WORKFLOW_ICONS: Readonly<Record<string, LucideIcon>> = { 'Person Lookup': Search, Separations: LogOut, Onboarding: UserPlus, 'Emergency Contact': Users };
 export const WorkflowIcon = ({ name }: { name: string }) => { const Icon = WORKFLOW_ICONS[name]; return Icon ? <Icon aria-hidden className={`${dsIcon.md} shrink-0`} /> : null; };
 export const Tag = ({ children, onRemove, workflow }: { children: string; onRemove?: () => void; workflow?: boolean }) => {
@@ -138,17 +134,6 @@ function WorksheetItem({ item, current, total, onPick }: { item: { name: string;
       <span className={`${dsIcon.md} inline-flex`}>{selected && <Check aria-hidden className={dsIcon.md} />}</span></span>
   </button></li>;
 }
-function keepPanelFocus(button: HTMLButtonElement | null) {
-  const heading = button?.closest('aside')?.querySelector<HTMLElement>('h3');
-  return () => { if (button !== null && document.activeElement === button) heading?.focus(); };
-}
-export const PanelNotice = ({ reason, repair }: MappingNotice) => reason && <div className="grid gap-1 px-1.5 pb-2">
-  <Grey className="ds-text-body">{reason}</Grey>
-  {repair && <V2Button ref={keepPanelFocus} look="plain" onClick={repair}>Set up column mapping</V2Button>}
-</div>;
-export const CopyAll = ({ count, busy, onCopy }: CopyControl) => count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2">
-  <V2Button look="plain" disabled={busy} onClick={onCopy}>Use for all {count} worksheets</V2Button>
-</div>;
 
 export function WorksheetPicker({ items, current, total, open, onOpen }: Pick<WorksheetControl, 'items' | 'current'> & { total: number; open: boolean; onOpen: (open: boolean) => void }) {
   const partial = items.some(item => item.name === current && item.matched < total);
@@ -156,12 +141,12 @@ export function WorksheetPicker({ items, current, total, open, onOpen }: Pick<Wo
     {partial && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{current}</Picker>;
 }
 
-export function WorksheetList({ items, current, onSelect, total, onClose }: WorksheetControl & { total: number; onClose: () => void }) {
+export function WorksheetList({ items, current, onSelect, total, onClose, className = '' }: WorksheetControl & { total: number; onClose: () => void; className?: string }) {
   const [query, setQuery] = useState('');
   const shown = items.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase()));
   return <div>
     <SearchInput aria-label="Find a worksheet" placeholder="Find a worksheet" {...searchProps(query, setQuery)} />
-    <ul aria-label="Worksheets" className="mt-1">{shown.map(item => <WorksheetItem key={item.name} item={item} current={current} total={total} onPick={() => {
+    <ul aria-label="Worksheets" className={`mt-1 ${className}`}>{shown.map(item => <WorksheetItem key={item.name} item={item} current={current} total={total} onPick={() => {
       onSelect(item.name);
       onClose();
     }} />)}</ul>
@@ -185,7 +170,7 @@ export function ReadOnlyColumns({ fields, existing, mapping, reason, worksheets 
         onClick={() => setOpen(!open)}>Columns <Grey className="tabular-nums">{matchedCount(fields, mapping)} of {total}</Grey></V2Button></h3>
       {reason && <Grey>{reason}</Grey>}
     </div>
-    {listing && worksheets && <div className="max-w-[304px]"><WorksheetList {...worksheets} total={total} onClose={() => setListing(false)} /></div>}
+    {listing && worksheets && <div className="max-w-[304px]"><WorksheetList {...worksheets} total={total} onClose={() => setListing(false)} className={MENU} /></div>}
     {open && <div id={names} className="sv2-card border border-ui-stroke p-2">
       <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-x-4">{[...fields, ...existing].filter(item => mapping[item.key]).map(item =>
         <div key={item.key} className={`${PANEL_ROW} gap-3`}><span>{item.label}</span><Grey className="truncate">{mapping[item.key]}</Grey></div>)}</div>

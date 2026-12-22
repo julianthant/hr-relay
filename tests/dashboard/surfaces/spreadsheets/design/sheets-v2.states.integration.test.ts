@@ -160,6 +160,19 @@ function workbookWithReservedColumns(rowCount: number): EditableWorkbook {
   return { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [sheet] };
 }
 
+it('keeps a long worksheet list of a read-only spreadsheet in a short scrolling list', async () => {
+  const sheets = Array.from({ length: 40 }, (_, index) => ({ ...workbookWithReservedColumns(1).sheets[0], id: `sheet-${index}`, name: `Sheet ${index + 1}` }));
+  const workbook = { ...workbookWithReservedColumns(1), sheets };
+  wiring.draft = { document: workbook, opened: { workbook } };
+  await render(undefined, 'sample');
+  await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
+  await click(host.querySelector('aside[aria-label="Columns"] button[aria-label="Worksheet"]'));
+  const list = host.querySelector('ul[aria-label="Worksheets"]');
+  assert.equal(list?.querySelectorAll('li').length, 40);
+  assert.ok(list.classList.contains('max-h-[280px]'));
+  assert.ok(list.classList.contains('overflow-y-auto'));
+});
+
 it.each([1, 40])('reserves existing mappings outside the workflow until explicitly cleared with %i preview rows', async rowCount => {
   const workbook = workbookWithReservedColumns(rowCount);
   const settling = Promise.withResolvers<{ state: 'confirmed' }>();
@@ -188,6 +201,7 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   const panel = host.querySelector('aside[aria-label="Columns"]');
   assert.ok(panel);
+  await click(panel.querySelector('h3 button'));
   for (const access of ['sample', 'unavailable'] as const) {
     await render(undefined, access);
     assert.match(panel.textContent ?? '', /NotesNotes/u);

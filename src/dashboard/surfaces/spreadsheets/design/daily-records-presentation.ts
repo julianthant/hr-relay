@@ -1,5 +1,5 @@
 import type { DsStatus } from "../../../ds/ui.js";
-import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, DAILY_RECORDS_EXPORT_EMPTY, DailyRecordSchema, type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
+import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { recordIdentityLabel, recordJobLabel, type DailyRecordsViewModel } from "./daily-records-model.js";
@@ -129,13 +129,4 @@ export function recordTitle(row: DailyRecord) {
     tone: named ? "text-ui-primary" : "text-ui-muted",
     job: row.job && !row.identityRestricted ? recordJobLabel(row) : "—",
   };
-}
-
-type RecordsFailureView = Exclude<NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>, { kind: "unreadable" }>;
-
-export function failureText({ kind }: RecordsFailureView, exporting: boolean): { sentence: string; action?: string } {
-  if (kind === "future") return { sentence: "Choose dates through today (Pacific)." };
-  if (kind === "empty") return { sentence: DAILY_RECORDS_EXPORT_EMPTY };
-  if (kind === "stale") return { sentence: "Records changed. Refresh the selection.", action: "Refresh selection" };
-  return exporting ? { sentence: "Couldn't download records.", action: "Refresh selection" } : { sentence: "Couldn't load records.", action: "Retry" };
 }

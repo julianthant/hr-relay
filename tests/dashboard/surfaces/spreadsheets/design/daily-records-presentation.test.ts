@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { evidenceNames, exportGroups, failureText, groupCount, recordEvidence } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
+import { evidenceNames, exportGroups, groupCount, recordEvidence } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
+import { failureText } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-read.js";
 import type { DailyRecord, DailyRecordsQuery } from "../../../../../src/models/dashboard/daily-records.js";
 import { dailyRecordsFixture } from "../../../../support/fixtures/dashboard/daily-records-fixture.js";
 

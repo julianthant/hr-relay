@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { sameDailyRecordsSelection } from "../../../client/index.js";
@@ -8,7 +8,7 @@ import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
 
-export function useDailyRecords() {
+export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
@@ -31,9 +31,15 @@ export function useDailyRecords() {
   const { today, settled, showToday, forget } = useRecordsToday({
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
-  onSettled.current = settled;
+  const turned = useRef<number>(undefined);
+  onSettled.current = result => {
+    if (turned.current !== undefined && turned.current === query.offset) section.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    turned.current = undefined;
+    settled(result);
+  };
   const page = (offset: number) => {
     if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
+      turned.current = offset;
       setPage(offset, snapshot.value.selectionDigest);
     }
   };
@@ -53,36 +59,19 @@ export function useDailyRecords() {
 
 export type DailyRecordsViewModel = ReturnType<typeof useDailyRecords>;
 
-export function usePagedRecords(section: RefObject<HTMLElement | null>): DailyRecordsViewModel {
-  const model = useDailyRecords();
-  const turned = useRef<number>(undefined);
-  const { query: { offset }, snapshot: { loading } } = model;
-  useLayoutEffect(() => {
-    if (loading || turned.current === undefined) return;
-    if (turned.current === offset) section.current?.scrollIntoView({ block: "start", behavior: "instant" });
-    turned.current = undefined;
-  }, [loading, offset, section]);
-  const page = (target: number) => {
-    turned.current = target;
-    model.page(target);
-  };
-  return { ...model, page };
-}
-
 export function useSidewaysScroll() {
-  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const [scrolls, setScrolls] = useState(false);
-  useLayoutEffect(() => {
-    const table = frame?.querySelector("table");
-    if (!frame || !table) return;
-    const measure = () => setScrolls(table.offsetWidth > frame.clientWidth);
+  const frame = useCallback((element: HTMLDivElement | null) => {
+    const table = element?.querySelector("table");
+    if (!element || !table) return undefined;
+    const measure = () => setScrolls(table.offsetWidth > element.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(frame);
+    observer.observe(element);
     observer.observe(table);
     return () => observer.disconnect();
-  }, [frame]);
-  return { scrolls, setFrame };
+  }, []);
+  return { scrolls, frame };
 }
 
 export function useUnreadableRun({ runId, workflow: id }: Extract<NonNullable<Snapshot["failure"]>, { kind: "unreadable" }>, metadata: DailyRecordsWire | undefined) {

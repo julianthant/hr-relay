@@ -1,5 +1,5 @@
-import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { Component, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { PageHeading, Skeleton } from '../../../ds/ui.js';
 import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
@@ -12,7 +12,7 @@ import { sameHeaderWorksheets, spreadsheetHeaderDiagnostics } from '../../../../
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
 import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
-import { LibraryLink, PinButton, SheetChips, SheetMenu, type MenuAction } from './sheets-v2-ui.js';
+import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
 
 type SheetDetailProps = {
   sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
@@ -30,6 +30,11 @@ function focusedMappingPicker(detail: HTMLElement): MappingFocus | null {
     .find(button => button === active || button.dataset.mappingField === popupId);
   return trigger ? { trigger, active } : null;
 }
+
+export const LibraryLink = ({ onClick, disabled }: { onClick: (event: MouseEvent<HTMLButtonElement>) => void; disabled?: boolean }) => <nav aria-label="Breadcrumb" className="mb-2">
+  <V2Button look="plain" size="sm" className="-ml-2" disabled={disabled} icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onClick}
+    onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Spreadsheets</V2Button>
+</nav>;
 
 export class SheetDetail extends Component<SheetDetailProps, object> {
   private detail: HTMLDivElement | null = null;

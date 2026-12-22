@@ -19,7 +19,7 @@ import {
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
-const scrolled = vi.fn();
+const scrolled = vi.fn<(label: string | null, options?: boolean | ScrollIntoViewOptions) => void>();
 
 function setupRecordsDom() {
   scrolled.mockReset();

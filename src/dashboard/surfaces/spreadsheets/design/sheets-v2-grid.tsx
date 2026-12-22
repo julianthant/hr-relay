@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type CSSProperties, type UIEventHandler } from 'react';
+import { useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
@@ -10,7 +10,7 @@ import { mappingPickerFinalFocus, panelTabIndex, useClearedMappingFocus } from '
 import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
 import { MENU, PANEL_ROW } from './sheets-v2-menu.js';
 import {
-  CopyAll, Grey, PanelNotice, ReadOnlyColumns, SheetToolbar, WorksheetList, WorksheetPicker, type CopyControl, type MappingNotice, type WorksheetControl,
+  Grey, ReadOnlyColumns, SheetToolbar, V2Button, WorksheetList, WorksheetPicker, type CopyControl, type MappingNotice, type WorksheetControl,
 } from './sheets-v2-ui.js';
 type Patch = Record<string, string | null>;
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -100,6 +100,14 @@ function gridViewportProps(windowed: boolean, saved: boolean, canMap: boolean, o
     className: `max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${focusable ? dsFocus : ''}`,
   };
 }
+function ColumnsLayout({ fields, mapping, notice, worksheets, panel, children }: {
+  fields: readonly Field[]; mapping: Mapping; notice?: MappingNotice; worksheets?: WorksheetControl; panel: ReactNode; children: ReactNode;
+}) {
+  return <>
+    {notice?.readOnly && <ReadOnlyColumns fields={fields} existing={additionalMappedFields(fields, Object.keys(mapping))} mapping={mapping} reason={notice.reason} worksheets={worksheets} />}
+    <div className={notice?.readOnly ? undefined : 'grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3'}>{children}{!notice?.readOnly && panel}</div>
+  </>;
+}
 export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnFields, onMap, worksheets, copy, notice, headerReview, saved = false }: {
   fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
   worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; saved?: boolean; columnFields?: readonly (string | null)[];
@@ -146,12 +154,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   }}>
     <SheetToolbar query={query} onQuery={updateQuery} onCopy={onMap && box ? () => void copyCells() : undefined} saved={saved} />
     {headerReview?.invalid && <p role="status" className="mb-2 ds-text-body text-[color:var(--warning)]">{headerReview.invalid}</p>}
-    {notice?.readOnly && <ReadOnlyColumns fields={fields} existing={additionalMappedFields(fields, Object.keys(mapping))} mapping={mapping} reason={notice.reason} worksheets={worksheets} />}
-    <div className={notice?.readOnly ? undefined : 'grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3'}>
-      <div ref={wrap} {...gridViewportProps(windowed, saved, Boolean(onMap), onScroll)}>
-        <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
-      </div>
-      {!notice?.readOnly && <ColumnsPanel fields={fields} dataset={dataset} bindings={{ mapping,
+    <ColumnsLayout fields={fields} mapping={mapping} notice={notice} worksheets={worksheets} panel={<ColumnsPanel fields={fields} dataset={dataset} bindings={{ mapping,
         used: new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null)) }} onMap={onMap && ((key, header) => {
         clear();
         toColumn(dataset.headers.indexOf(header ?? ''));
@@ -159,8 +162,11 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
       })} field={field} onField={key => {
         setField(key);
         toColumn(dataset.headers.indexOf(mapping[key] ?? ''));
-      }} worksheets={worksheets} copy={copy} notice={notice} competing={headerReview?.competing} />}
-    </div></section>;
+      }} worksheets={worksheets} copy={copy} notice={notice} competing={headerReview?.competing} />}>
+      <div ref={wrap} {...gridViewportProps(windowed, saved, Boolean(onMap), onScroll)}>
+        <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
+      </div>
+    </ColumnsLayout></section>;
 }
 function SpacerRow({ height, columns }: { height: number; columns: number }) {
   return height > 0 && <tr aria-hidden="true"><td colSpan={columns} className="p-0" style={{ height }} /></tr>;
@@ -197,6 +203,17 @@ function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing
         <DropdownMenuRadioItem closeOnClick value="">None</DropdownMenuRadioItem>
       </DropdownMenuRadioGroup></DropdownMenuGroup></DropdownMenuContent></DropdownMenu>;
 }
+function keepPanelFocus(button: HTMLButtonElement | null) {
+  const heading = button?.closest('aside')?.querySelector<HTMLElement>('h3');
+  return () => { if (button !== null && document.activeElement === button) heading?.focus(); };
+}
+const PanelNotice = ({ reason, repair }: MappingNotice) => reason && <div className="grid gap-1 px-1.5 pb-2">
+  <Grey className="ds-text-body">{reason}</Grey>
+  {repair && <V2Button ref={keepPanelFocus} look="plain" onClick={repair}>Set up column mapping</V2Button>}
+</div>;
+const CopyAll = ({ count, busy, onCopy }: CopyControl) => count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2">
+  <V2Button look="plain" disabled={busy} onClick={onCopy}>Use for all {count} worksheets</V2Button>
+</div>;
 function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, field, onField, worksheets, copy, notice, competing }: {
   fields: readonly Field[]; dataset: Dataset; bindings: { mapping: Mapping; used: ReadonlySet<string> }; onMap?: (key: string, header: string | null) => void;
   field?: string; onField: (key: string) => void; worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; competing?: ReadonlyMap<number, string> }) {

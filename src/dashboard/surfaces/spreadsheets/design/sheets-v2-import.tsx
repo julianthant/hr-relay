@@ -8,7 +8,7 @@ import { SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
 import { SpreadsheetDialog } from './sheets-v2-dialogs.js';
 import type { Field, ImportDraft } from './sheets-v2-model.js';
 import { withSheetMapping } from './sheets-v2-dataset-model.js';
-import { Grey, LibraryLink, Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
+import { Grey, Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
 import './sheets-v2.css';
 
 const Option = ({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note: string }) =>

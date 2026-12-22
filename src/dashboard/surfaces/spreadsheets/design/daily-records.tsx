@@ -12,10 +12,10 @@ import { searchPartitionDay } from "../../../../models/dashboard/search-calendar
 import { formatCalendarDate } from "../../../lib/date-format.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
-import { canExportRecords } from "./daily-records-read.js";
-import { groupRecordPage, usePagedRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
+import { canExportRecords, failureText } from "./daily-records-read.js";
+import { groupRecordPage, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
-  coverageLabel, datePresets, datesLabel, evidenceNames, exportGroups, failureText, FIRST_RECORD_DATE, groupCount, identityExceptions, outsideCoverage, recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups,
+  coverageLabel, datePresets, datesLabel, evidenceNames, exportGroups, FIRST_RECORD_DATE, groupCount, identityExceptions, outsideCoverage, recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups,
 } from "./daily-records-presentation.js";
 
 type OpenRun = (runId: string, day: string) => void;
@@ -117,7 +117,7 @@ function RecordRow({ row, name, columns, evidence }: { row: DailyRecord; name: s
           event.stopPropagation();
           setOpen(!open);
         }} /></td>
-      {!grouped && <td className={`min-w-[200px] !pl-0 break-words ${tone}`}>{identity}</td>}
+      {!grouped && <td className={`min-w-[200px] !pl-0 [overflow-wrap:anywhere] ${tone}`}>{identity}</td>}
       <td className={`whitespace-nowrap tabular-nums ${grouped ? "!pl-0" : ""}`}>{grouped && <span className="sr-only">{identity}, </span>}{job}</td>
       {workflow !== undefined && <td className="whitespace-nowrap">{workflow}</td>}
       {day && <td className="whitespace-nowrap tabular-nums">{formatCalendarDate(row.day)}</td>}
@@ -132,7 +132,7 @@ function GroupLine({ rows, count, span }: { rows: readonly DailyRecord[]; count:
   const [row] = rows;
   if (!row) return null;
   const { identity, tone } = recordTitle(row);
-  return <tr className="records-group"><th scope="rowgroup" colSpan={span} className="!h-9 break-words">
+  return <tr className="records-group"><th scope="rowgroup" colSpan={span} className="!h-9 [overflow-wrap:anywhere]">
     <span className={`text-body ${tone}`}>{identity}</span>
     <span className="ml-2 tabular-nums text-ui-muted">{count}</span>
   </th></tr>;
@@ -169,8 +169,8 @@ function RecordsPager({ model, value }: { model: DailyRecordsViewModel; value: R
 }
 
 function RecordsFrame({ children }: { children: ReactNode }) {
-  const { scrolls, setFrame } = useSidewaysScroll();
-  return <div ref={setFrame} {...scrolls && { tabIndex: 0, role: "region", "aria-label": "Record rows" }}
+  const { scrolls, frame } = useSidewaysScroll();
+  return <div ref={frame} {...scrolls && { tabIndex: 0, role: "region", "aria-label": "Record rows" }}
     className={`records-frame ds-table-list-frame ds-usage-table ${scrolls ? `max-h-[min(70vh,640px)] ${dsFocus}` : "!overflow-clip"}`}>
     <table aria-label="Daily record worksheet">{children}</table>
   </div>;
@@ -231,7 +231,7 @@ function RecordsFailure({ failure, metadata, exporting, retry }: {
 
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const section = useRef<HTMLElement>(null);
-  const model = usePagedRecords(section);
+  const model = useDailyRecords(section);
   const { snapshot, metadata, query, valid } = model;
   const retry = () => {
     section.current?.focus();
