@@ -1,6 +1,8 @@
+import { projectFailureForOperator } from "../../../src/models/trust/failure.js";
+import { createDeterministicI9Driver } from "../../../src/backend/systems/i9/driver/fake.js";
 import { RunWorkbookSelectedRowReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
 import { I9SignerOutputSchema } from "../../../src/models/systems/i9/read-section2-signer.js";
-import { EidSchema } from "../../../src/rules/identity/ids.js";
+import { EidSchema, WriteIntentIdSchema } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
@@ -129,7 +131,7 @@ describe("released onboarding write retry safety", () => {
           const message = /search the target system under the old and new details/iu;
           assert.throws(() => authority.writeIntents.refenceRetryable({ claim, expectedVersion: retryable.version, ...fence }), message);
           assert.throws(() => authority.writeIntents.fenceAttempt({ claim,
-            ...fenceRecords(context, run, 1, 1, randomUUID(), `${intent.idempotencyKey}|corrected`) }), message);
+            ...fenceRecords(context, run, 1, 1, WriteIntentIdSchema.parse(randomUUID()), `${intent.idempotencyKey}|corrected`) }), message);
         });
       } finally {
         const current = authority.runs.get(run.envelope.runId);
@@ -139,7 +141,12 @@ describe("released onboarding write retry safety", () => {
       }
       const resumed = (await h.rawExecution.execute(root, signal())).run;
       assert.ok(resumed?.lifecycle.state === "terminal" && resumed.lifecycle.outcome === "failed");
-      assert.match(authority.failures.get(resumed.lifecycle.failureId)?.summary ?? "", /search the target system under the old and new details/iu);
+      assert.ok(resumed.lifecycle.failureId);
+      const failure = authority.failures.get(resumed.lifecycle.failureId);
+      assert.ok(failure);
+      assert.match(failure.summary, /search the target system under the old and new details/iu);
+      assert.equal(failure.code, "ONBOARDING_UNRESOLVED_WRITE");
+      assert.match(projectFailureForOperator(failure, true).summary, /search the target system under the old and new details/iu);
       assert.deepEqual(authority.writeIntents.get(intent.writeIntentId), retryable);
       assert.deepEqual(authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
       assert.deepEqual([...h.calls, ...h.hire.events, ...h.i9.events], events);
@@ -151,10 +158,23 @@ describe("released onboarding write retry safety", () => {
     const { h, run, intent, authority, resolve, now } = context;
     assert.equal(resolve("recheck-write").state, "applied");
     const claim = claimRunning(context, run);
-    const fence = fenceRecords(context, run, 1, 1, randomUUID(), `${intent.idempotencyKey}|corrected`);
+    const fence = fenceRecords(context, run, 1, 1, WriteIntentIdSchema.parse(randomUUID()), `${intent.idempotencyKey}|corrected`);
+    const profile = authority.writeIntents.listByRun(run.envelope.runId).find(write => write.taskId === "i9/create-profile");
+    assert.ok(profile?.status === "committed");
+    const profileKey = profile.idempotencyKey.replace("|hire|", "|corrected|");
+    assert.notEqual(profileKey, profile.idempotencyKey);
+    const profileFence = fenceRecords(context, run, 1, 1, WriteIntentIdSchema.parse(randomUUID()), profileKey);
+    const bindingProof = { ...profile.bindingProof, proofId: randomUUID(), observedAt: now };
+    const bindingProofDigest = deriveWriteBindingProofDigest(bindingProof);
     try {
-      h.database.withAuthorityTransaction(() => assert.throws(() => authority.writeIntents.fenceAttempt({ claim, ...fence }),
-        /search the target system under the old and new details/iu));
+      h.database.withAuthorityTransaction(() => {
+        assert.throws(() => authority.writeIntents.fenceAttempt({ claim, ...fence }), /search the target system under the old and new details/iu);
+        assert.throws(() => authority.writeIntents.fenceAttempt({ claim,
+          intent: { ...profileFence.intent, system: "i9", taskId: profile.taskId, idempotencyKeyDigest: deriveIdempotencyKeyDigest("i9", profileKey), bindingProof, bindingProofDigest },
+          attempt: { ...profileFence.attempt, leaseId: bindingProof.leaseId, bindingProof, bindingProofDigest },
+        }), /search the target system under the old and new details/iu);
+      });
+      assert.equal(authority.writeIntents.get(profileFence.intent.writeIntentId), undefined);
       assert.equal(authority.writeIntents.get(fence.intent.writeIntentId), undefined);
       assert.equal(authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
     } finally {
@@ -165,6 +185,78 @@ describe("released onboarding write retry safety", () => {
     }
   });
 
+  it("does not save a second profile on a corrected-name start while the earlier hire is parked", async () => {
+    const { h, root, intent, authority, resolve } = await parkedOnboardingWrite("hire");
+    const profile = authority.writeIntents.listByRun(root.envelope.runId).find(write => write.taskId === "i9/create-profile");
+    assert.equal(profile?.status, "committed");
+    assert.equal(h.i9.profiles.length, 1);
+    assert.equal(resolve("recheck-write").state, "applied");
+    const { run } = await h.rawExecution.execute(root, signal());
+    assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+    assert.equal(authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+
+    h.edit(workbook => { workbook.sheets[0].rows[1].cells[1].value = "Corrected, Fixture"; });
+    const selection = { ...h.selection, versionId: h.library.libraryVersion(h.id).version.id, expectedVersion: h.library.read(h.id).version };
+    const next = h.start({ ...h.request, workbookReferences: [selection] });
+    assert.equal(next.envelope.itemId, root.envelope.itemId);
+    const scanHire = h.hire.scanHireTransactions.bind(h.hire);
+    h.hire.scanHireTransactions = async input => {
+      const scan = await scanHire(input);
+      return { ...scan, rows: scan.rows.filter(row => row.displayedName === `${input.employee.firstName} ${input.employee.lastName}`) };
+    };
+    const refused = await h.execution.execute(next, signal());
+    assert.ok(refused.run?.lifecycle.state === "terminal" && refused.run.lifecycle.outcome === "failed");
+    assert.ok(refused.run.lifecycle.failureId);
+    const failure = authority.failures.get(refused.run.lifecycle.failureId);
+    assert.ok(failure);
+    assert.equal(failure.nodeId, "i9-profile-save");
+    assert.match(failure.summary, /refusing to relabel a completed external write/u);
+    assert.equal(h.i9.events.filter(event => event === "commit:profile").length, 1);
+    assert.equal(h.i9.profiles.length, 1);
+    assert.deepEqual(authority.writeIntents.listByRun(next.envelope.runId), []);
+    assert.equal(authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+  });
+
+  it("closes a staged profile and settles the new run when the fence refuses a corrected-name retry", async () => {
+    const { h, root, intent, authority, resolve } = await parkedOnboardingWrite("profile");
+    legacy.queueAbsence = true;
+    try { assert.equal(resolve("resolve-write-absent").state, "applied"); }
+    finally { legacy.queueAbsence = false; }
+    const queued = await h.rawExecution.execute(root, signal());
+    assert.ok(queued.run?.lifecycle.state === "terminal" && queued.run.lifecycle.outcome === "failed");
+    const unresolved = authority.writeIntents.get(intent.writeIntentId);
+    assert.equal(unresolved?.status, "retryable");
+    h.edit(workbook => { workbook.sheets[0].rows[1].cells[1].value = "Corrected, Fixture"; });
+    const selection = { ...h.selection, versionId: h.library.libraryVersion(h.id).version.id, expectedVersion: h.library.read(h.id).version };
+    const next = h.start({ ...h.request, workbookReferences: [selection] });
+    assert.equal(next.envelope.itemId, root.envelope.itemId);
+    const missed = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: h.clock.now().toISOString() });
+    h.i9.probeProfile = async input => {
+      assert.equal(input.lastName, "Corrected");
+      assert.equal(input.ssn, null);
+      return missed.probeProfile(input);
+    };
+    const events = h.i9.events.length;
+    const traceStart = h.sessions.trace().length;
+    const refused = await h.execution.execute(next, signal());
+    assert.ok(refused.run?.lifecycle.state === "terminal" && refused.run.lifecycle.outcome === "failed");
+    assert.ok(refused.run.lifecycle.failureId);
+    const failure = authority.failures.get(refused.run.lifecycle.failureId);
+    assert.ok(failure);
+    assert.equal(failure.nodeId, "i9-profile-save");
+    assert.equal(failure.code, "ONBOARDING_UNRESOLVED_WRITE", failure.summary);
+    assert.match(projectFailureForOperator(failure, true).summary, /search the target system under the old and new details/iu);
+    assert.ok(h.i9.events.slice(events).includes("prepare:profile-readback"));
+    assert.equal(h.i9.events.filter(event => event === "commit:profile").length, 1);
+    assert.equal(h.i9.profiles.length, 1);
+    assert.deepEqual(authority.writeIntents.listByRun(next.envelope.runId), []);
+    assert.deepEqual(authority.writeIntents.get(intent.writeIntentId), unresolved);
+    const trace = h.sessions.trace().slice(traceStart);
+    const staged = trace.findLast(event => event.kind === "open" && event.system === "i9");
+    assert.ok(staged);
+    assert.ok(trace.some(event => event.kind === "close" && event.sessionId === staged.sessionId && event.reason === "poisoned"));
+  });
+
   it("allows a different item's hire fence while the first item's hire is parked", async () => {
     const context = await parkedOnboardingWrite("hire");
     const { h, run, intent, authority, now } = context;
@@ -172,7 +264,7 @@ describe("released onboarding write retry safety", () => {
       workbookReferences: [{ ...h.selection, sheetId: "archive" }] });
     assert.notEqual(another.envelope.itemId, run.envelope.itemId);
     const claim = claimRunning(context, another);
-    const fence = fenceRecords(context, another, 1, 1, randomUUID(), "ucpath:hire|other@example.test|2027-01-01|00000001");
+    const fence = fenceRecords(context, another, 1, 1, WriteIntentIdSchema.parse(randomUUID()), "ucpath:hire|other@example.test|2027-01-01|00000001");
     const rollback = new Error("Roll back the synthetic fence");
     try {
       assert.throws(() => h.database.withAuthorityTransaction(() => {
@@ -194,6 +286,7 @@ describe("released onboarding write retry safety", () => {
     const events = [...h.calls, ...h.hire.events, ...h.i9.events];
     const { run } = await h.rawExecution.execute(root, signal());
     assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+    assert.ok(run.lifecycle.failureId);
     const failure = authority.failures.get(run.lifecycle.failureId);
     assert.match(failure?.summary ?? "", /cannot resume across transaction node "i9-profile-save"/u);
     assert.equal(authority.writeIntents.get(intent.writeIntentId)?.status, "parked");

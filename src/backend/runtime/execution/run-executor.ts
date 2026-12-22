@@ -547,7 +547,7 @@ export async function executeClaimedRun(
     const retryRefusal = !envelope.dryRun && envelope.startAt !== undefined ? deps.authority.withAuthorityTransaction?.(repositories =>
       repositories.writeIntents.listByRun(runId).map(queuedOperatorAbsenceRetryRefusal).find(message => message !== undefined)) : undefined;
     if (retryRefusal !== undefined) return await terminalizeAsFailure(buildEntryValidationFailureRecord({
-      run: getRun(), failureId: deps.ids.uuid(), problems: [retryRefusal], occurredAt: instant(),
+      code: "ONBOARDING_UNRESOLVED_WRITE", run: getRun(), failureId: deps.ids.uuid(), problems: [retryRefusal], occurredAt: instant(),
     }));
     const accounting = deps.authority.withAuthorityTransaction?.(repositories => {
       const current = getRun();

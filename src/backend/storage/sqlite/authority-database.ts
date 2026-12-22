@@ -7056,10 +7056,12 @@ export class AuthorityDatabase implements Disposable {
       SELECT * FROM write_intents WHERE status IN ('parked', 'retryable')
         AND json_extract(payload_json, '$.workflowId') = ?
         AND json_extract(payload_json, '$.itemId') = ?
-        AND json_extract(payload_json, '$.taskId') = ?
-    `).all(intent.workflowId, intent.itemId, intent.taskId);
+    `).all(intent.workflowId, intent.itemId);
     if (rows.map(row => this.#parseNativeRow("write_intents", row, WriteIntentRecordSchema))
-      .some(prior => prior.status === "parked" || queuedOperatorAbsenceRetryRefusal(prior) !== undefined)) throw new Error(refusal);
+      .some(prior => operatorAbsenceRetryRefusal(prior.taskId) !== undefined
+        && (prior.status === "parked" || queuedOperatorAbsenceRetryRefusal(prior) !== undefined))) {
+      throw Object.assign(new Error(refusal), { code: "ONBOARDING_UNRESOLVED_WRITE" });
+    }
   }
 
   #assertBusinessWriteAdmission(intent: WriteIntentRecord): void {

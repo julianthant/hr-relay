@@ -353,6 +353,8 @@ function parkedWriteProofContract(
 }
 
 
+const HIRE_RECHECK_OUTCOME = "The run will end as failed and the write will stay parked.";
+
 function parkedWriteActions(
   authority: RunRecord,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
@@ -365,7 +367,8 @@ function parkedWriteActions(
       key: "recheck-write",
       label: "Check again",
       detail: refusal === undefined ? "Read the target system again. A verified transaction continues the run; uncertainty keeps the write parked."
-        : "Request a read-only check. Relay may stop before the check runs.",
+        : intent.taskId === "ucpath/create-hire" ? HIRE_RECHECK_OUTCOME
+          : "Request a read-only check. Relay may stop before the check runs.",
       intent: "warning",
       icon: "resolve",
       placement: ["banner", "footer"],
@@ -375,7 +378,8 @@ function parkedWriteActions(
       confirm: {
         title: "Check the target system again",
         body: refusal === undefined ? `Relay reads ${intent.system} again and submits nothing. If it finds this write, the run continues to its next step.`
-          : "Relay submits nothing. It may stop before the check runs.",
+          : intent.taskId === "ucpath/create-hire" ? `Relay submits nothing. ${HIRE_RECHECK_OUTCOME}`
+            : "Relay submits nothing. It may stop before the check runs.",
         confirmLabel: "Check again",
         tone: "neutral",
       },
@@ -852,15 +856,17 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   // A task no longer registered keeps both typed resolutions in the catalog's general wording.
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const refusal = operatorAbsenceRetryRefusal(parked.taskId);
+  const text = record === undefined ? undefined : parkedWriteText(record, parked.readBack, parked.recordId);
   const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
   return projectDecision(parked.parkedCode === "unknown" ? "write-unknown" : "write-parked", [
     ...sending("check-again", find("check-parked-write"), record === undefined ? {} : { hint: `Reads ${record.check} again; files nothing.` }),
     ...sending("saved", find("recheck-write"), record === undefined ? {} : { label: `Saved in ${record.system}`,
-      hint: refusal !== undefined ? "Requests a read-only check. Relay may stop before it runs."
+      hint: refusal !== undefined ? parked.taskId === "ucpath/create-hire" ? HIRE_RECHECK_OUTCOME
+        : "Requests a read-only check. Relay may stop before it runs."
         : transaction === undefined ? `Relay checks ${record.system}, then the run continues.` : "Relay checks this number, then the run continues." }, transaction),
     ...sending("not-saved", find("resolve-write-absent"), record === undefined ? {} : { label: `Not saved, ${record.again}`, hint: record.againHint }),
-  ], { ...(record === undefined ? {} : parkedWriteText(record, parked.readBack, parked.recordId)),
-    ...(refusal === undefined ? {} : { context: refusal, recommend: false as const }),
+  ], { ...text,
+    ...(refusal === undefined ? {} : { context: parked.readBack && text !== undefined ? `${text.context} ${refusal}` : refusal, recommend: false as const }),
     // After a failed read-back the frame preselects the read that files nothing.
     ...(refusal === undefined && parked.readBack ? { recommend: "check-again" } : {}) });
 }

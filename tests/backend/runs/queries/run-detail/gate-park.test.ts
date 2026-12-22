@@ -46,7 +46,14 @@ it("serves typed-ID support from the exact runtime completion contract for each 
     assert.equal(response.payload.acceptsTransactionId, node.commit.uses.id === "ucpath/create-termination", node.commit.uses.id);
     const restricted = taskId === "ucpath/create-hire" || taskId === "i9/create-profile";
     assert.equal(response.payload.actions.some(action => action.key === "resolve-write-absent"), !restricted, taskId);
+    assert.ok(response.payload.decision);
     assert.equal(response.payload.decision.options.some(option => option.id === "not-saved"), !restricted, taskId);
+    if (taskId === "ucpath/create-hire") {
+      const saved = response.payload.actions.find(action => action.key === "recheck-write");
+      assert.ok(saved?.kind === "command");
+      assert.match(saved.detail ?? "", /run will end as failed and the write will stay parked/u);
+      assert.match(saved.confirm?.body ?? "", /run will end as failed and the write will stay parked/u);
+    }
     const mismatched = { ...deps, canonical: { ...deps.canonical!, descriptors: { resolve: () => undefined } } };
     const unavailable = buildGateParkSection(mismatched, run.envelope.runId, "parked-write");
     assert.ok(unavailable.section === "parked-write"); assert.equal(unavailable.payload.acceptsTransactionId, false);
