@@ -229,6 +229,8 @@ and a run can project zero, one or several selected records. Coverage spans reta
 history through today. The selected range alone supplies Records and distinct-people totals. Some runs lack retained person or write
 evidence.
 
+The seeded dashboard serves this read from its sample runs and mounts no export route.
+
 The route serves at most 100 rows per page. Omit unused filters and pagination options.
 Reuse the authenticated `selectionDigest` with `nextOffset` to read more pages.
 Refresh the visible selection if its digest is overtaken.

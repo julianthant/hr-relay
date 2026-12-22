@@ -10,6 +10,7 @@ import { createTransactionHistory } from "../../../storage/sqlite/transaction-hi
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
 import type { DashboardApp } from "../../../transports/http/routes/api.js";
 import { registerActivityRoutes } from "../../../transports/http/routes/activity.js";
+import { registerDailyRecordsReadRoute } from "../../../transports/http/routes/daily-records-reads.js";
 import { registerNotificationRoutes } from "../../../transports/http/routes/notifications.js";
 import { registerPreflightReadRoutes } from "../../../transports/http/routes/preflight-reads.js";
 import { registerQueueReadRoutes } from "../../../transports/http/routes/queue-reads.js";
@@ -92,6 +93,7 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
   registerTrustRoutes(app, { runDetail });
   registerNotificationRoutes(app, { notifications });
   registerShellReadRoutes(app, routes);
+  registerDailyRecordsReadRoute(app, routes.dailyRecords);
   registerShellEventRoute(app, { hub });
   registerPreflightReadRoutes(app, { preflight });
   registerActivityRoutes(app, { activityPopulation, activity: reports });
