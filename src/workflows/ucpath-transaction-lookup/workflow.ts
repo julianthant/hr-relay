@@ -37,7 +37,8 @@ const group = {
         { value: false, text: "This search does not name Check in UCPath" },
       ] } },
     ...([
-      ["scannedRowCount", "Rows scanned"], ["appliedFilters", "Applied filters"], ["excludedByFilter", "Rows excluded by filter"],
+      ["scannedRowCount", "Rows scanned"], ["appliedFilters", "Applied filters"],
+      ["excludedByFilter.filter", "Excluded filter"], ["excludedByFilter.excludedCount", "Rows excluded by filter"],
       ["rows.transactionId", "Transaction number"],
       ["rows.approvalStatus", "Approval status"], ["rows.action", "Action"], ["rows.startDate", "Start date"], ["rows.submittedAt", "Requested"],
     ] as const).map(([fieldPath, label]) => ({

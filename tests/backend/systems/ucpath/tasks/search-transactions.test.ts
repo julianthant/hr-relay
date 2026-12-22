@@ -79,6 +79,16 @@ it.each([
   });
 });
 
+it("counts a row with an impossible start date under each applied date filter", async () => {
+  const unread = { ...finding, transactionId: "T12345678", approvalStatus: "Approved" as const, startDate: "02/30/2026" };
+  assert.deepEqual(await search(complete([finding, unread]), {
+    status: "Pending", from: "2026-07-01", through: "2026-07-31",
+  }), { ...example, scannedRowCount: 2, appliedFilters: ["status", "from", "through"],
+    excludedByFilter: [
+      { filter: "status", excludedCount: 1 }, { filter: "from", excludedCount: 1 }, { filter: "through", excludedCount: 1 },
+    ] });
+});
+
 it("counts each date bound separately when both exclude rows", async () => {
   const later = { ...finding, transactionId: "T12345678", startDate: "08/01/2026" };
   assert.deepEqual(await search(complete([finding, later]), { from: "2026-07-15", through: "2026-07-31" }), {

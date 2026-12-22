@@ -23,10 +23,6 @@ function actionMatches(filter: string, action: string) {
     || filter.toLowerCase() === action.toLowerCase();
 }
 
-function withinDateRange(input: Input, date: string) {
-  return (input.from === undefined || date >= input.from) && (input.through === undefined || date <= input.through);
-}
-
 function excludedBy(filter: Filter, input: Input, row: Row) {
   if (filter === "transactionNumber") return input.transactionNumber !== row.transactionId;
   if (filter === "status") return input.status !== row.approvalStatus;
@@ -35,6 +31,11 @@ function excludedBy(filter: Filter, input: Input, row: Row) {
   if (date === undefined) return false;
   if (filter === "from") return input.from !== undefined && date < input.from;
   return input.through !== undefined && date > input.through;
+}
+
+function countedExclusion(filter: Filter, input: Input, row: Row) {
+  if ((filter === "from" || filter === "through") && parseUsDateFact(row.startDate) === undefined) return true;
+  return excludedBy(filter, input, row);
 }
 
 function matches(input: Input, row: Row) {
@@ -46,7 +47,7 @@ function scopeOf(input: Input, rows: readonly Row[]) {
   return {
     scannedRowCount: rows.length, appliedFilters: applied,
     excludedByFilter: applied.map(filter => ({
-      filter, excludedCount: rows.filter(row => excludedBy(filter, input, row)).length,
+      filter, excludedCount: rows.filter(row => countedExclusion(filter, input, row)).length,
     })),
   };
 }
@@ -72,10 +73,8 @@ export function lookupSearchTransactions(input: Input, scan: Scan): Result {
   if (unmatchedAction(input, scan.rows)) return unknown(input, scan, "action-label-unmatched");
   const rows: Extract<Result, { state: "matched" }>["rows"] = [];
   for (const { transactionId, approvalStatus, action, startDate, submittedAt } of scan.rows.filter(row => matches(input, row))) {
-    if (input.from !== undefined || input.through !== undefined) {
-      const date = parseUsDateFact(startDate);
-      if (date === undefined) return unknown(input, scan, "invalid-start-date");
-      if (!withinDateRange(input, date)) continue;
+    if ((input.from !== undefined || input.through !== undefined) && parseUsDateFact(startDate) === undefined) {
+      return unknown(input, scan, "invalid-start-date");
     }
     rows.push({ transactionId, approvalStatus, action, startDate, submittedAt });
   }

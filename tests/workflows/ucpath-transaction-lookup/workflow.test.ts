@@ -96,6 +96,50 @@ it("projects the typed terminal result to operator Logs without the employee nam
   assert.ok(!JSON.stringify(event).includes("Synthetic Person"));
 });
 
+it("projects each filter's exclusion count to operator Logs", async () => {
+  const descriptor = DESCRIPTORS.find(candidate => candidate.id === "ucpath-transaction-lookup");
+  assert.ok(descriptor);
+  const example = UcpathSearchTransactions.example;
+  assert.equal(example.state, "matched");
+  const [row] = example.rows;
+  assert.ok(row);
+  const at = example.observedAt;
+  const canonicalInput = UcpathSearchTransactions.input.parse({
+    source: "smart-hr", emplId: example.emplId, status: "Pending", from: "2026-07-01",
+  });
+  const execution = { workflowId: descriptor.id, runId: "22222222-2222-4222-8222-222222222222",
+    attempt: 1, traceId: "utl-080000-2222", nodeId: "search-transactions", taskId: UcpathSearchTransactions.id };
+  const spanPath = "utl-080000-2222/search-transactions#1.1";
+  const collector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution,
+    observationSpanPath: spanPath, upstreamEvidence: { checkpoints: [] }, clock: manualClock(new Date(at)), onRecord() {} });
+  const other = { ...row, transactionId: "T12345678", approvalStatus: "Approved" as const, startDate: "06/01/2026" };
+  const driver = createDeterministicUcpathSmartHrDriver({
+    scan: { state: "read", emplId: example.emplId, observedAt: at, scannedRowCount: 0, rows: [] },
+    findings: { state: "read", emplId: example.emplId, observedAt: at, source: "ss-smart-hr-list-and-detail",
+      scannedRowCount: 2, completeness: { state: "complete", reportedRowCount: 2 },
+      rows: [row, other].map(entry => ({ ...entry, emplId: example.emplId, displayedName: "Synthetic Person", detailVerified: true })) },
+  });
+  const actual = await searchTransactionsTask.impl.run({ input: canonicalInput, ctx: {
+    driver, recordData: collector.recordData, captureScreenshot: async () => {},
+    signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} },
+    fail(_code, message): never { throw new Error(message); },
+  } });
+  assert.equal(actual.state, "matched");
+  const event = SpanEventWireSchema.parse({
+    t: "data.observed", ts: at, observedAt: at, pid: 1, workflow: descriptor.id, runId: execution.runId,
+    attempt: execution.attempt, traceId: execution.traceId, spanPath, nodeId: execution.nodeId,
+    taskId: execution.taskId, points: redactObservedDataPoints(execution.taskId, collector.finalizeRead(actual).points),
+  });
+  assert.equal(event.t, "data.observed");
+  const origin = dataOriginViewsOf({ descriptor }).find(view => view.nodeId === event.nodeId && view.taskId === event.taskId);
+  assert.ok(origin);
+  const fields = projectObservedOperatorFields(event, origin.operatorFields).map(({ label, value }) => [label, value]);
+  assert.deepEqual(fields.filter(([label]) => label === "Applied filters"), [["Applied filters", "status"], ["Applied filters", "from"]]);
+  assert.deepEqual(fields.filter(([label]) => label === "Excluded filter"), [["Excluded filter", "status"], ["Excluded filter", "from"]]);
+  assert.deepEqual(fields.filter(([label]) => label === "Rows excluded by filter"),
+    [["Rows excluded by filter", "1"], ["Rows excluded by filter", "1"]]);
+});
+
 it.each([
   ["10000001 P1234567", /UCPath transaction receipt/u],
   ["10000001 | status=Pending | status=Approved", /Use each of status, action, from, and through at most once with a value/u],
