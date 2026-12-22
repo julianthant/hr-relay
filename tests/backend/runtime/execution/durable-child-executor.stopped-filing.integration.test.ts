@@ -78,7 +78,7 @@ async function parkedSave({ descriptor }: Pick<typeof childSaveAndFileBatch, "de
     return execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId,
       runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } });
   };
-  const assertCancelled = (id?: string) => {
+  const assertCancelled = (id = root.envelope.runId) => {
     const { lifecycle } = current(id);
     assert.ok(lifecycle.state === "terminal" && lifecycle.outcome === "cancelled", JSON.stringify(lifecycle));
   };
