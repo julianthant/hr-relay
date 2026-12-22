@@ -10,6 +10,7 @@ import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { OathSignatureCanonicalInput } from "../../src/models/workflows/oath-signature/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
+import { onbaseLookupWorkflow } from "../../src/workflows/onbase-lookup/workflow.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
 import { ucpathTransactionLookupWorkflow } from "../../src/workflows/ucpath-transaction-lookup/workflow.js";
 import { deriveStableUuid } from "../../src/rules/identity/identifiers.js";
@@ -157,6 +158,7 @@ const seedInputs = new Map<string, unknown>([
   ["oath-signature", canonicalInputSamples(OathSignatureCanonicalInput)[0]],
   [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
   [ucpathTransactionLookupWorkflow.id, canonicalInputSamples(ucpathTransactionLookupWorkflow.canonicalInput)[0]],
+  [onbaseLookupWorkflow.id, canonicalInputSamples(onbaseLookupWorkflow.canonicalInput)[0]],
 ]);
 
 function seedInput(workflow: AnyWorkflowDescriptor, raw = seedInputs.get(workflow.id)): RunRecord["input"] {

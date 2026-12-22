@@ -88,6 +88,17 @@ function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean): { se
   return { sentence: "Relay can't run this now. Try later.", goesToQueue: false };
 }
 
+export function submittedPreviewEntries(preview: RunInputPreview): RunInputPreview["entries"] {
+  const refused = preview.refusedIndexes;
+  if (refused === undefined) return preview.entries;
+  const skipped = new Set(refused);
+  return preview.entries.filter(entry => !skipped.has(entry.index)).map((entry, index) => ({ index, sourceText: entry.sourceText }));
+}
+
+export function previewSubjectCount(preview: RunInputPreview): number {
+  return preview.refusedIndexes === undefined ? preview.entries.length : preview.submissions.length;
+}
+
 export function planRefusalNotice(refused: StartPlanWire["refused"], sources?: RunInputPreview["entries"], rerun = false): { sentence: string; goesToQueue: boolean } | null {
   const entry = refused[0];
   if (entry === undefined) return null;
