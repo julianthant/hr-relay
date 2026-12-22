@@ -1,9 +1,7 @@
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
-import { CRM_DOC_DOWNLOAD_SCRIPT, crmDocEmail, EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT, PERSON_LOOKUP_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
-import { readdirSync } from "node:fs";
+import { EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT, PERSON_LOOKUP_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
 import { join } from "node:path";
-import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
 import type { SeededServer } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import readXlsxFile from "read-excel-file/node";
 import { SEEDED_PREFERENCE_WRITE } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
@@ -26,50 +24,6 @@ export async function lookupPerson({ dashboard, seeded, page, failures }: TraceF
   expect(position).toMatchObject({ at: "settled", outcome: { state: "done" } });
   await expect(row).toContainText("Done");
   expect(seeded.scripted.writes()).toHaveLength(0);
-}
-
-const crmDocFiles = (directory: string): string[] => { try { return readdirSync(directory, { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".zip")); } catch { return []; } };
-
-async function openHiddenRun(page: TraceFixtures["page"], baseUrl: string, day: string, runId: string): Promise<void> {
-  const url = new URL("/", baseUrl);
-  url.searchParams.set("day", day);
-  url.searchParams.set("run", runId);
-  await page.goto(url.toString());
-}
-
-export async function downloadDocuments({ dashboard, seeded, page, failures }: TraceFixtures) {
-  const request = seededRequestOver(seeded.baseUrl);
-  const status = async (runId: string) => RunDetailWireSchema.parse(await request(`/api/v1/runs/${runId}`)).header.status;
-  failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
-  const roster = seeded.scripted.rosterReference([[crmDocEmail("10000001"), "Legal", "Fixture"]]);
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000001", { reference: roster, script: CRM_DOC_DOWNLOAD_SCRIPT });
-  await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
-  await dashboard.expectRunOpen(runId);
-  const run = await seeded.scripted.drive(runId);
-  expect(run.position).toEqual({ at: "step", nodeId: "document-records" });
-  await expect.poll(() => status(runId), { message: "the held run is running" }).toBe("running");
-  expect(await run.advance()).toEqual({ at: "step", nodeId: "document-pdfs" });
-  expect(crmDocFiles(seeded.scripted.documentsDirectory())).toHaveLength(0);
-  expect(await run.advance()).toMatchObject({ at: "settled", outcome: { state: "done" } });
-  await expect.poll(() => status(runId), { message: "the finished run is done" }).toBe("done");
-  await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
-  expect(seeded.scripted.writes()).toHaveLength(0);
-  expect(crmDocFiles(seeded.scripted.documentsDirectory())).toEqual(["July 6/July 6.zip"]);
-}
-
-export async function failDownload({ dashboard, seeded, page, failures }: TraceFixtures) {
-  const request = seededRequestOver(seeded.baseUrl);
-  failures.allow(SEEDED_PREFERENCE_WRITE, "Choosing a workflow saves a preference; the seeded backend wires no settings executor.");
-  const roster = seeded.scripted.rosterReference([[crmDocEmail("10000002"), "Legal", "Fixture"]]);
-  const runId = await startScriptedRun(request, SEEDED_NOW, "10000002", { reference: roster, script: CRM_DOC_DOWNLOAD_SCRIPT });
-  await openHiddenRun(page, seeded.baseUrl, seeded.day, runId);
-  await dashboard.expectRunOpen(runId);
-  const run = await seeded.scripted.drive(runId);
-  expect(await run.advance()).toEqual({ at: "step", nodeId: "document-pdfs" });
-  expect(await run.fail()).toMatchObject({ at: "settled" });
-  await expect(dashboard.runPanel.getByText("Failed", { exact: true }).first()).toBeVisible();
-  expect(seeded.scripted.writes()).toHaveLength(0);
-  expect(crmDocFiles(seeded.scripted.documentsDirectory())).toHaveLength(0);
 }
 
 async function startEmergencyContact(seeded: SeededServer, failures: TraceFixtures["failures"], people: string) {

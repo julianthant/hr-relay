@@ -63,7 +63,8 @@ export function scriptStorage(deps: ExecutorDeps) {
   const artifacts = createContentAddressedArtifactWriter({ admission });
   const artifactProjector = createArtifactSinkProjector({ authority: database.authority, clock,
     withAuthorityTransaction: work => database.withAuthorityTransaction(work), lockDir: join(stateRoot, "scratch", "artifact-sinks"),
-    sinks: { "documents-file": createNamedFileOutputSink({ artifacts, documentsDirectory: () => documentsDirectory }),
+    sinks: { "documents-file": createNamedFileOutputSink({ artifacts, documentsDirectory: () => documentsDirectory,
+        scopeToRun: row => database.authority.runs.get(row.sourceRunId)?.envelope.workflow === "crm-doc-download" }),
       "xlsx-retention": createXlsxRetentionSink({ artifacts, workbookPath: () => join(documentsDirectory, "i9-check-tracker.xlsx"), view: i9CheckTrackerTable }) } });
   const artifactReader = createServerVerifiedArtifactReader({ admission });
   const ids = sequentialIdFactory("9");

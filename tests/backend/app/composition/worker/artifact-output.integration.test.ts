@@ -1,9 +1,10 @@
 import { NamedFileArtifactOutputSchema } from "../../../../../src/models/artifacts/artifacts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync,mkdtempSync,readFileSync,realpathSync,rmSync,statSync } from "node:fs";
+import { existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,statSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
 import JSZip from "jszip";
 import { it } from "vitest";
 import { composeWorkerArtifactProjector } from "../../../../../src/backend/app/composition/worker/artifact-output.js";
@@ -14,10 +15,13 @@ import type { RuntimeAdmission } from "../../../../../src/backend/storage/admiss
 import { createCredentialStore } from "../../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { ArtifactOutboxStorageRecordSchema } from "../../../../../src/models/artifacts/generated-artifact.js";
+import { deriveArtifactProjectionRows } from "../../../../../src/models/workflow/artifact-projection.js";
+import { ReadCrmWorksheetArchives } from "../../../../../src/models/workflows/crm-doc-download/read-worksheet-archives.js";
 import { executeClaimedRun } from "../../../../../src/backend/runtime/execution/run-executor.js";
 import { createContentAddressedArtifactWriter } from "../../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { TraceIdSchema } from "../../../../../src/rules/identity/ids.js";
+import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
 import { fixtureArtifactCollection } from "../../../../support/fixtures/backend/artifact-collection.js";
 import { defineTaskStoreRegistry, defineWorkflowStore } from "../../../../../src/workflow-kit/task-registry.js";
 import { defineTask } from "../../../../../src/workflow-kit/task.js";
@@ -25,6 +29,7 @@ import { namedFileOutputContract as contract,namedFileOutputDescriptor as descri
 import { testRunLifecycle, testWorkerPorts } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { QUEUED_RUN, sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { foundationFixture } from "../../../../support/helpers/database-foundation/fixtures.js";
+import { crmDocDownloadModule } from "../../../../support/helpers/registered-workflows.js";
 import { createRunRecordServiceTestWorld } from "../../../../support/helpers/backend/run-record-service-world.js";
 import { happySessionHarness, ManualScheduler, recordingEmitter, recordingLogger, sessionManagerFor } from "../../../../support/helpers/phase1f-executor-harness.js";
 
@@ -83,6 +88,75 @@ it.each(["single", "collection"] as const)("publishes a task's %s output through
     assert.deepEqual(await artifactProjector.projectOutbox([update.record.outboxId]), { projected: 0 });
     for (const output of observed) { assert.equal(statSync(output.path).ino, output.inode); assert.deepEqual(readFileSync(output.path), output.bytes); }
     assert.throws(() => f.db.authority.artifactOutbox.insert({ ...update.record, outboxId: randomUUID(), projectedAt: undefined, state: "pending" }), /already-registered/u);
+  } finally { await f.dispose(); }
+});
+
+it.each(["empty root", "prior archive"] as const)("publishes two CRM runs on the same worksheet with %s", async initial => {
+  const f = await foundationFixture();
+  try {
+    const crm = crmDocDownloadModule.descriptor;
+    const artifacts = createContentAddressedArtifactWriter({ admission: f.profile.admission }); await artifacts.ready;
+    const projector = composeWorkerArtifactProjector({ admission: f.profile.admission, database: f.db, artifacts, clock: f.clock });
+    const directory = f.snapshot.config.paths.onboardingDocsDir, relativePath = "July 6/July 6.zip";
+    const legacyPath = join(directory, relativePath);
+    const legacyZip = new JSZip(); legacyZip.file("Previous fixture/Signed Offer Letter.pdf", "%PDF-1.7 previous fixture");
+    const legacyBytes = await legacyZip.generateAsync({ type: "nodebuffer" });
+    if (initial === "prior archive") {
+      mkdirSync(join(directory, "July 6"), { recursive: true });
+      writeFileSync(legacyPath, legacyBytes, { flag: "wx" });
+    }
+    const archives = [];
+    for (const [index, person] of ["Synthetic One", "Synthetic Two"].entries()) {
+      const runId = randomUUID(), outboxId = randomUUID(), sinkId = `documents-file-${runId}`;
+      const traceId = TraceIdSchema.parse(`cd-170000-222${index}`);
+      const people = index === 0 ? "one@example.test" : "two@example.test";
+      f.db.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId, itemId: runId, traceId, workflow: crm.id,
+        descriptorVersion: crm.version, contractFingerprint: crm.contractFingerprint, configFingerprint: f.snapshot.fingerprint,
+        configSnapshotId: f.snapshot.configSnapshotId, resolvedInstance: {} }, input: { raw: { people }, parsed: {
+        schemaHash: deriveSchemaHash(crm.canonicalInput, "output"), value: crm.canonicalInput.parse({ people: [{ kind: "email", value: people }] }), protectedBindings: [] }, ingressSchemaHash: "a".repeat(64) } });
+      const zip = new JSZip(), member = `${person}/Signed Offer Letter.pdf`, pdf = `%PDF-1.7 ${person}`;
+      zip.file(member, pdf, { createFolders: false });
+      const bytes = await zip.generateAsync({ type: "nodebuffer" });
+      const artifact = await artifacts.put(bytes, { mediaType: "application/zip" });
+      const collection = await fixtureArtifactCollection(artifacts, [{ relativePath, artifact }]);
+      const sourceNodeId = "worksheet-archives";
+      const [projection, ...extraProjections] = deriveArtifactProjectionRows({ specs: crm.artifactProjections ?? [],
+        nodeId: sourceNodeId, outputValue: { collection }, runId });
+      assert.ok(projection);
+      assert.deepEqual(extraProjections, []);
+      assert.equal(projection.sinkId, sinkId);
+      const { value, ...identity } = projection;
+      const outbox = ArtifactOutboxStorageRecordSchema.parse({ ...identity, outboxId, artifactId: randomUUID(),
+        sourceRunId: runId, sourceNodeId, state: "pending",
+        payload: { schemaHash: deriveSchemaHash(ReadCrmWorksheetArchives.output, "output"), value }, createdAt: f.clock.now().toISOString() });
+      f.db.authority.artifactOutbox.insert(outbox);
+      assert.deepEqual(await projector.projectOutbox([outboxId]), { projected: 1 });
+      archives.push({ runId, sinkId, outbox, member, pdf, bytes, collection, artifact });
+    }
+    for (const archive of archives) {
+      const path = join(directory, archive.runId, relativePath), inode = statSync(path).ino;
+      assert.deepEqual(await projector.projectOutbox([archive.outbox.outboxId]), { projected: 0 });
+      const retained = readFileSync(path);
+      assert.equal(statSync(path).ino, inode);
+      assert.deepEqual(retained, archive.bytes);
+      const zip = await JSZip.loadAsync(retained);
+      assert.deepEqual(Object.keys(zip.files), [archive.member]);
+      assert.equal(await zip.file(archive.member)?.async("string"), archive.pdf);
+      const generated = f.db.authority.generatedArtifacts.get(`sink:${archive.sinkId}`);
+      assert.ok(generated);
+      assert.equal(generated.state, "ready");
+      const projectedAt = f.clock.now().toISOString();
+      assert.deepEqual(generated.head, { sinkId: archive.sinkId, lastOutboxId: archive.outbox.outboxId,
+        generation: 1, contentSha256: archive.collection.artifact.sha256, projectedAt });
+      assert.deepEqual(generated.updates, [{ sequence: 1, record: { ...archive.outbox, state: "projected", projectedAt } }]);
+      assert.deepEqual(generated.versions, [{ state: "verified", artifact: archive.collection.artifact }]);
+      const manifest = await buffer(await artifacts.open(archive.collection.artifact));
+      assert.equal(manifest.toString("utf8"), canonicalJsonStringify({ files: archive.collection.files }));
+      assert.deepEqual(await buffer(await artifacts.open(archive.artifact)), retained);
+    }
+    if (initial === "prior archive") assert.deepEqual(readFileSync(legacyPath), legacyBytes);
+    else assert.equal(existsSync(legacyPath), false);
+    assert.deepEqual(f.db.authority.artifactOutbox.listPending(), []);
   } finally { await f.dispose(); }
 });
 

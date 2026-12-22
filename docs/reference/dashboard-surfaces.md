@@ -74,8 +74,8 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
-OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
+Separations, Onboarding, Work-Study, Emergency Contact, I-9 Check and CRM Document Download are `served`.
+UCPath Check is `assistant-only`. OCR, I-9 Lookup and OnBase are `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the
@@ -83,6 +83,7 @@ rows rather than a second browser status authority.
 
 The public catalog includes only registered workflows marked `served`. Explicit fixtures retain
 their mock definitions.
+CRM Document Download starts one typed batch with captured roster references, then publishes retained worksheet archives. Its transaction-free workflow does not offer a dry run.
 I-9 Check launches through its served PDF input. Its graph has no transaction dry-run support. Ordinary execution publishes local results and a tracker.
 A catalog label is presentation; backend admission still requires registered capability.
 
