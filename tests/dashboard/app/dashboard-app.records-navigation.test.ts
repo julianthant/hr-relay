@@ -9,6 +9,7 @@ import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { runDisplayId } from "../../../src/dashboard/surfaces/shared/status/run-display-model.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
+import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import type { DailyRecordsQuery } from "../../../src/models/dashboard/daily-records.js";
 import { dailyRecordsFixture, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_UNREADABLE } from "../../support/fixtures/dashboard/daily-records-fixture.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
@@ -24,7 +25,7 @@ const view = () => parseViewRoute(params().get("view"));
 
 function recordsTransport() {
   const profile = DEFAULT_DASHBOARD_PROFILE;
-  const serverClock = { ...profile.bootstrap.serverClock, now: "2026-12-22T07:50:00.000Z" };
+  const serverClock = { ...profile.bootstrap.serverClock, now: IsoInstantSchema.parse("2026-12-22T07:50:00.000Z") };
   const { app } = createFixtureBff({ profile: { ...profile, bootstrap: { ...profile.bootstrap, serverClock } } });
   return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
 }
@@ -121,7 +122,7 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
   }
 });
 
-it("keeps the default Records dates when first opening Logs", async () => {
+it.each(["references", "records"] as const)("keeps default Records dates after opening from %s and visiting Logs", async spreadsheetsView => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
   const host = document.body.appendChild(document.createElement("div"));
@@ -130,15 +131,18 @@ it("keeps the default Records dates when first opening Logs", async () => {
   window.history.pushState(null, "", "/");
   const historyLength = window.history.length;
   const monotonic = vi.spyOn(performance, "now").mockReturnValue(0);
-  const root = await mountSpreadsheets({ spreadsheetsView: "references" }, { ...transport, dailyRecords }, host);
+  const root = await mountSpreadsheets({ spreadsheetsView }, { ...transport, dailyRecords }, host);
   try {
-    const records = host.querySelector<HTMLInputElement>('input[type="radio"][value="records"]');
-    if (!records) throw new Error("Missing Records view switch");
-    await act(async () => records.click());
+    if (spreadsheetsView === "references") {
+      const records = host.querySelector<HTMLInputElement>('input[type="radio"][value="records"]');
+      if (!records) throw new Error("Missing Records view switch");
+      await act(async () => records.click());
+    }
+    const recordsHistoryLength = historyLength + Number(spreadsheetsView === "references");
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalled());
     const defaultQuery = dailyRecords.mock.lastCall?.[0];
     expect(defaultQuery).toEqual({ month: "2026-12", from: "2026-12-21", to: "2026-12-21" });
-    expect(window.history.length).toBe(historyLength + 1);
+    expect(window.history.length).toBe(recordsHistoryLength);
     expect.soft(view()?.dailyRecords).toEqual(defaultQuery);
     await act(async () => {
       monotonic.mockReturnValue(15 * 60_000);
@@ -146,7 +150,7 @@ it("keeps the default Records dates when first opening Logs", async () => {
     });
     await clickButton(host, "Open Logs");
     expect(params().get("run")).toBe(RECORD_RUN);
-    expect(window.history.length).toBe(historyLength + 2);
+    expect(window.history.length).toBe(recordsHistoryLength + 1);
     expect(view()?.dailyRecords).toEqual(defaultQuery);
     await act(async () => {
       const returned = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));

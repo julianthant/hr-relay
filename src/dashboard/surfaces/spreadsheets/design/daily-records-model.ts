@@ -1,4 +1,4 @@
-import { useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   DAILY_RECORDS_EXPORT_EMPTY, DailyRecordsQuerySchema,
   type DailyRecord, type DailyRecordsExportRequest, type DailyRecordsQuery, type DailyRecordsWire,
@@ -112,13 +112,17 @@ export function useDailyRecords() {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const { query, today, change, page: setPage } = useRecordsQuery();
+  const { query, today, change, page: setPage, saveDefault } = useRecordsQuery();
   const parsed = DailyRecordsQuerySchema.safeParse(query);
   const future = query.to > today || query.from > today;
   const valid = parsed.success && !future;
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined), [owner, query, valid]);
-  const snapshot = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const subscribe = useCallback((listener: () => void) => {
+    saveDefault();
+    return store.subscribe(listener);
+  }, [saveDefault, store]);
+  const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
   const catalog = useRef<{ storeOwner: unknown; value: DailyRecordsWire } | undefined>(undefined);
   if (catalog.current?.storeOwner !== owner) catalog.current = undefined;
   if (snapshot.value) catalog.current = { storeOwner: owner, value: snapshot.value };
