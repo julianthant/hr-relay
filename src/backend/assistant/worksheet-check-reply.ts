@@ -90,7 +90,7 @@ const STOPPED: Readonly<Record<CheckStage, string>> = {
   lookups: "The check stopped before it finished. Some lookups may have run. See Sessions.",
 };
 const STATED_CAUSES: ReadonlySet<AssistantFailureCode> = new Set(["ASSISTANT_USAGE_LIMIT", "ASSISTANT_PLAN_DISABLED", "ASSISTANT_ACCOUNT_EXPIRED",
-  "ASSISTANT_MODEL_UNAVAILABLE", "CHATGPT_RESOURCE_CLOSURE_UNPROVED"]);
+  "ASSISTANT_MODEL_UNAVAILABLE", "CHATGPT_RESOURCE_CLOSURE_UNPROVED", "ASSISTANT_CHAT_FULL", "ASSISTANT_ATTACHMENT_TOO_LARGE"]);
 export function stoppedCheckReply(stage: CheckStage, reason: AssistantFailureCode, detail?: string): CrossCheckReply {
   const cause = detail ?? (STATED_CAUSES.has(reason) ? ASSISTANT_FAILURES[reason] : undefined);
   const text = cause === undefined ? STOPPED[stage] : `${STOPPED[stage]} ${cause}`;

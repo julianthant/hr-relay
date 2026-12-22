@@ -165,6 +165,8 @@ it.each([
   ['waiting', 'ASSISTANT_RESPONSE_FAILED', undefined, 'The check did not start. Ask again to get a new proposal.'],
   ['waiting', 'ASSISTANT_ACCOUNT_EXPIRED', undefined, 'The check did not start. Ask again to get a new proposal. Reconnect ChatGPT to use the assistant.'],
   ['waiting', 'ASSISTANT_USAGE_LIMIT', 'Try again at noon.', 'The check did not start. Ask again to get a new proposal. Try again at noon.'],
+  ['waiting', 'ASSISTANT_CHAT_FULL', undefined, 'The check did not start. Ask again to get a new proposal. This chat is too long. Start a new chat.'],
+  ['waiting', 'ASSISTANT_ATTACHMENT_TOO_LARGE', undefined, 'The check did not start. Ask again to get a new proposal. This file is too large to attach.'],
   ['checking', 'ASSISTANT_UNAVAILABLE', undefined, 'The check stopped before it finished. Ask again to get a new proposal.'],
   ['lookups', 'ASSISTANT_CANCELLED', undefined, 'The check stopped before it finished. Some lookups may have run. See Sessions.'],
 ] as const)('says what a %s check did after %s with detail %s', (stage, reason, detail, text) => {
