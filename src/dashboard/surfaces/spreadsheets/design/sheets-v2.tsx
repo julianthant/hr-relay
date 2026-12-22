@@ -42,6 +42,18 @@ function renderDiscardConfirmation(open: Sheet | undefined, discard: Discard, re
     }} />;
 }
 
+function tableHeading(title: string, tableCount: number): string {
+  if (title === 'Pinned') return title;
+  return tableCount > 1 ? 'Other spreadsheets' : 'All spreadsheets';
+}
+
+function SpreadsheetsTop({ records, notice, views, action }: { records: boolean; notice: ReactNode; views: ReactNode; action: ReactNode }) {
+  return <PageTop>
+    {records ? <PageHeading {...RECORDS_HEADING} /> : <PageHeading {...REFERENCES_HEADING} actions={action} notice={notice} />}
+    {views}
+  </PageTop>;
+}
+
 function References({ onOpenRun, records, views }: { records: boolean; views: ReactNode; onOpenRun?: (runId: string, partitionDay: string) => void }) {
   const { openId, setOpenId, wiring, focus, access } = useSheetView();
   const { adapter, catalogLoading, catalogError, openFailure, draft } = wiring;
@@ -74,15 +86,11 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   const verifiedEmpty = !catalogLoading && !catalogError && sheets.length === 0;
   const notice = access.notice && <Banner tone="info" title={access.notice.title}>{access.notice.description}</Banner>;
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
-  const copy = records ? RECORDS_HEADING : REFERENCES_HEADING;
   const browsing = !open && !importDraft;
-  return <>
-    {(records || browsing) && <PageTop>
-      <PageHeading {...copy} actions={records || verifiedEmpty ? undefined : importMenu} notice={records ? undefined : notice} />
-      {views}
-    </PageTop>}
-    <section hidden={records} inert={records} ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1}
-    aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
+  return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1}
+    aria-label={records ? undefined : "Spreadsheets"} className="hub-sheets-library settings-compact-page min-w-0">
+    {(records || browsing) && <SpreadsheetsTop records={records} notice={notice} views={views} action={!verifiedEmpty && importMenu} />}
+    <div hidden={records} inert={records}>
     {!browsing && notice && <div className="mb-3">{notice}</div>}
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
       focus.leave();
@@ -107,15 +115,16 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
         <SheetCatalogStatus error={catalogError} loading={catalogLoading} empty={sheets.length === 0} retry={() => void adapter.refreshCatalog()} importMenu={importMenu} />
         {!catalogLoading && sheets.length > 0 && <div className="ds-table-list"><div className="ds-toolbar-row mb-2 flex items-center gap-2"><SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="min-w-0 flex-1" />
             <TagFilter {...tagFilter} /></div>
-          {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title} heading={table.title === 'Pinned' ? undefined : tables.length > 1 ? 'Other spreadsheets' : 'All spreadsheets'} sheets={table.items} actions={rows} fold={table.fold} />)
+          {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title}
+            heading={tableHeading(table.title, tables.length)} sheets={table.items} actions={rows} fold={table.fold} />)
             : <EmptyState title="No spreadsheets match." description="Try another name, or clear the tag filter." />}
         </div>}</div>
     </div>}
     {dialog && <SheetDialog {...dialog} />}
     {renderDiscardConfirmation(open, discard, focus.columnSave)}
     {sharePoint && <SharePointImport {...sharePoint} />}
-    </section>
-  </>;
+    </div>
+  </section>;
 }
 
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
