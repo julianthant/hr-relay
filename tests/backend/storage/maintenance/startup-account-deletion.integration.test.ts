@@ -22,6 +22,7 @@ import { composeDashboardApplication, publicProfileShellFixture } from "../../..
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
 const planning = vi.hoisted(() => ({ failure: undefined as Error | undefined, once: false, attempts: 0 }));
+const recording = vi.hoisted(() => ({ failure: undefined as Error | undefined }));
 const logout = vi.hoisted(() => ({ failure: undefined as Error | undefined }));
 vi.mock("../../../../src/backend/storage/maintenance/process-closure.js", async load => ({
   ...await load<typeof import("../../../../src/backend/storage/maintenance/process-closure.js")>(),
@@ -39,7 +40,15 @@ vi.mock("../../../../src/backend/runs/lifecycle/startup-crash-recovery.js", asyn
     actual.reconcileStoppedLogout(...input);
   } };
 });
+vi.mock("../../../../src/backend/storage/maintenance/interrupted-account-deletion.js", async load => {
+  const actual = await load<typeof import("../../../../src/backend/storage/maintenance/interrupted-account-deletion.js")>();
+  return { ...actual, accountDeletionRecorded(workspace: string) {
+    if (recording.failure !== undefined) throw recording.failure;
+    return actual.accountDeletionRecorded(workspace);
+  } };
+});
 beforeEach(() => {
+  recording.failure = undefined;
   Object.assign(planning, { failure: undefined, once: false, attempts: 0 });
   logout.failure = undefined;
 });
@@ -149,6 +158,16 @@ it.each(["intent", "plan"] as const)("finishes a confirmed deletion that stopped
     assert.equal(readAccountDeletionNotice(f.control), undefined);
   }
   assert.notEqual((await openWorkspace(await f.open())).active.profileId, active.profileId);
+});
+
+it("answers with the original refusal when the check for a recorded deletion fails", async () => {
+  const f = await deletionFixture(), base = await f.open(), original = await openWorkspace(base);
+  recording.failure = new Error("synthetic unreadable control folder");
+  await stoppingAfterRename(f.journal, 1, async () => {
+    const response = await erase(base, original);
+    assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
+  });
+  assert.ok(existsSync(f.journal));
 });
 
 it("finishes at restart after planning failed once", async () => {

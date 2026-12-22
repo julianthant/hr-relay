@@ -65,9 +65,15 @@ function refuseDeletion<T>(step: () => T): T {
   catch (cause) { throw new ProfileSessionRefusedError("PROFILE_ACCOUNT_DELETION_REFUSED", { cause }); }
 }
 
+function deletionRecorded(machine: ProfileContext["machine"], failure: Error): boolean {
+  try {
+    const installation = machine.readInstallationContext();
+    return installation !== undefined && accountDeletionRecorded(installation.workspace);
+  } catch { throw failure; }
+}
+
 function answerRecordedFailure({ machine, publicFailure }: ProfileContext, c: Context, error: unknown) {
-  const installation = machine.readInstallationContext();
-  if (!(error instanceof Error) || installation === undefined || !accountDeletionRecorded(installation.workspace)) throw error;
+  if (!(error instanceof Error) || !deletionRecorded(machine, error)) throw error;
   const failure = publicFailure(error);
   return c.json(PublicProfileStateSchema.parse({ ...failure.body, deletionRecorded: true }), failure.status);
 }

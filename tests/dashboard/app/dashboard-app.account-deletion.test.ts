@@ -163,7 +163,7 @@ it.each([
   assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
-    "Relay finishes the deletion at the next start. Quit Relay completely, then reopen it."));
+    "Relay tries to finish the deletion at the next start. Quit Relay completely, then reopen it."));
   assert.equal(button("Erase Relay data").disabled, true);
   assert.equal(requests.length, 1);
 });

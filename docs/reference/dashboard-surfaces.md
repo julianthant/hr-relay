@@ -651,8 +651,8 @@ the session and triggers one fresh workspace read. Refused, nonfinal and lost re
 without automatic retry or an erasure claim. While held, the same client cannot reopen workspace authority
 or read protected Duo keys. Incomplete closure or an erasure refusal requiring restart tells the
 operator to quit Relay completely and reopen it. When a refused, failed or pending reply carries
-`deletionRecorded`, the message says that Relay finishes the deletion at the next start. Reload
-checks the workspace through the ordinary startup read.
+`deletionRecorded`, the message says that Relay tries to finish the deletion at the next start.
+Reload checks the workspace through the ordinary startup read.
 The confirmation returns focus to the status or refusal when the erase button is disabled.
 When startup withdraws an unfinished erasure, the workspace shows a notice above every page until the
 operator dismisses it. `app/deletion-notice-model.ts` owns its text.

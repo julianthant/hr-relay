@@ -52,7 +52,7 @@ function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onEr
   if (accountDeletion.state === "idle") return <DeleteAccountControl presentation={{ state: "ready", onConfirm: () => { void deleteAccount(onErased); } }} />;
   if (accountDeletion.state === "deleting") return <DeleteAccountControl presentation={{ state: "deleting" }} />;
   if (accountDeletion.recorded) {
-    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `Relay finishes the deletion at the next start. ${REOPEN_RELAY}` }} />;
+    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `Relay tries to finish the deletion at the next start. ${REOPEN_RELAY}` }} />;
   }
   const restart = accountDeletion.state === "refused" ? startupNeedsRestart(accountDeletion.code) : accountDeletion.reason === "incomplete";
   const message = accountDeletion.state === "refused"
