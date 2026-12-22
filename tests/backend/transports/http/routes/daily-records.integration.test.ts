@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { Hono } from "hono";
 import readXlsxFile from "read-excel-file/node";
 import { expect, it } from "vitest";
@@ -139,5 +140,52 @@ it.each([
     }));
     const visible = await getRecords(app, { ...query, month: day.slice(0, 7), from: day, to: day });
     expect(visible.rows.map(({ runId, day }) => [runId, day])).toEqual([[lastId, day], [startId, day]]);
+  } finally { await f.dispose(); }
+});
+
+it.each(["schema", "parent-trace"] as const)("names a run with stored %s damage through the real read lane", async damage => {
+  const f = await foundationFixture();
+  try {
+    const at = "2026-08-03T19:00:00.000Z";
+    const parentId = enqueue(f, 5600, at);
+    const runId = enqueue(f, 5601, at);
+    const child = f.db.authority.runs.get(runId);
+    if (child === undefined) throw new Error("missing fixture run");
+    const lanes = createComposedDashboardReadHost({ admission: f.profile.admission, database: f.db, clock: f.clock, lanes: ["navigation", "search"] });
+    try {
+      const app: DashboardApp = new Hono();
+      registerDailyRecordsRoute(app, composeShellLaneReads(lanes, new Uint8Array(32).fill(5)).dailyRecords);
+      app.onError((error, c) => {
+        const failure = failureStatus(error);
+        return c.json(failure.body, failure.status);
+      });
+      const visible = await getRecords(app);
+      using raw = new DatabaseSync(f.path);
+      const envelope = damage === "schema" ? { ...child.envelope, invalidFixtureField: true }
+        : { ...child.envelope, parent: { runId: parentId, tracePrefix: "pl-235900-9999", edgeId: "members" } };
+      const original = raw.prepare("SELECT envelope_json, parent_id FROM runs WHERE id=?").get(runId);
+      if (original === undefined) throw new Error("missing stored fixture run");
+      const trigger = raw.prepare("SELECT sql FROM sqlite_schema WHERE name='runs_identity'").get()?.sql;
+      if (typeof trigger !== "string") throw new Error("missing runs identity guard");
+      raw.exec("DROP TRIGGER runs_identity");
+      try {
+        expect(raw.prepare("UPDATE runs SET envelope_json=?,parent_id=? WHERE id=?")
+          .run(JSON.stringify(envelope), damage === "parent-trace" ? parentId : null, runId).changes).toBe(1);
+        raw.exec(trigger);
+        const url = `/api/v1/records/daily?${new URLSearchParams(query)}`;
+        const response = await app.request(url);
+        expect(response.status).toBe(500);
+        expect(await response.json()).toMatchObject({ code: "DAILY_RECORDS_RUN_UNREADABLE",
+          message: `Daily records could not read run ${runId} (person-lookup). Open that run's Logs.` });
+        const download = await postExport(app, { selection: { ...query, selectionDigest: visible.selectionDigest }, scope: "day", format: "csv" });
+        expect(download.status).toBe(500);
+        expect(await download.json()).toMatchObject({ code: "DAILY_RECORDS_RUN_UNREADABLE",
+          message: `Daily records could not read run ${runId} (person-lookup). Open that run's Logs.` });
+      } finally {
+        raw.exec("DROP TRIGGER IF EXISTS runs_identity");
+        raw.prepare("UPDATE runs SET envelope_json=?,parent_id=? WHERE id=?").run(original.envelope_json, original.parent_id, runId);
+        raw.exec(trigger);
+      }
+    } finally { await lanes.close(); }
   } finally { await f.dispose(); }
 });

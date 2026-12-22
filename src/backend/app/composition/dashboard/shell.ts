@@ -75,7 +75,7 @@ export const searchDocumentRead = defineLaneRead(import.meta.url, "search-xlsx-s
 });
 
 const dailyRecordsLaneRead = defineLaneRead(import.meta.url, "daily-records", {
-  lane: "search", priority: "background", sourceProof: "per-read", cache: false,
+  lane: "search", priority: "background", sourceProof: "per-read", cache: false, nameRunFailures: true,
   args: z.strictObject({ query: DailyRecordsQuerySchema, personKey: FingerprintSchema, labels: z.record(z.string(), z.string()) }),
   *chunks({ history, nowMs, start }, { query, personKey, labels }) {
     const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
@@ -85,7 +85,7 @@ const dailyRecordsLaneRead = defineLaneRead(import.meta.url, "daily-records", {
 });
 
 const dailyRecordsExportLaneRead = defineLaneRead(import.meta.url, "daily-records-export", {
-  lane: "search", priority: "background", sourceProof: "per-read", cache: false,
+  lane: "search", priority: "background", sourceProof: "per-read", cache: false, nameRunFailures: true,
   args: z.strictObject({ request: DailyRecordsExportRequestSchema, personKey: FingerprintSchema }),
   *chunks({ history, nowMs, start }, { request, personKey }) {
     const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });

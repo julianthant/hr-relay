@@ -184,7 +184,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
       else reply = { kind: "read", ids, ...result };
     }
     catch (error) {
-      reply = { kind: "read-failed", ids, causeCode: ReadLaneReadError.causeCode(error), message: error instanceof Error && error.message !== "" ? error.message : "read-lane-read-failed",
+      reply = { kind: "read-failed", ids, ...ReadLaneReadError.failure(error, definition.nameRunFailures),
         ...(error instanceof AuthoritySnapshotChangedError ? { code: error.code } : {}) };
     }
     if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);

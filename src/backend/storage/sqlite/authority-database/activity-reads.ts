@@ -1,6 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { isQueueTopLevel } from "../../../../models/dashboard/queue-parent.js";
 import type { PredecessorRunRecord, RunRecord } from "../../../../models/run/record.js";
 import { RunResultRecordSchema, terminalEvidenceResult } from "../../../../models/run/result.js";
 import { RunEvidenceReceiptSchema } from "../../../../models/trust/evidence.js";
@@ -19,7 +18,7 @@ import { runRecordFromRow } from "../run-record-row.js";
 import type { readFailurePatternPage as readNativeFailurePatternPage } from "../run-search-index.js";
 import { CURRENT_RUN_SETTLEMENT_SQL, type readRunSettlementRow } from "../run-settlement-row.js";
 import { runStateFactFromRow } from "../run-state-facts.js";
-import { dailyRecordsGroupSql, type createRunSummaries } from "../run-summaries.js";
+import type { createRunSummaries } from "../run-summaries.js";
 import type { ArtifactOutboxStorageRecord } from "../storage-records.js";
 
 export type ApplicationActivity = Readonly<{
@@ -53,8 +52,6 @@ export type ActivityReadConnection = Readonly<{
   failurePage(through: string, after?: Parameters<typeof readNativeFailurePatternPage>[3]): ReturnType<typeof readNativeFailurePatternPage>;
   readSettlement(id: string): ReturnType<typeof readRunSettlementRow>;
 }>;
-
-export type ActivityPage = Readonly<{ workflow: string; limit: number; after?: readonly [string, string]; dailyGroup?: { workflow: string | null; edges: string } }>;
 
 export type ActivityEvidenceSelection = { terminal: readonly string[]; people: readonly string[]; failures: readonly string[]; untitled: readonly string[] };
 
@@ -168,64 +165,6 @@ export function activityRunWorkflows(connection: Pick<ActivityReadConnection, "a
   return connection.authorityReadSnapshot(() => {
     connection.validateSources();
     return connection.workflows();
-  });
-}
-
-function readActivityPageRows(connection: Pick<ActivityReadConnection, "prepare" | "runIndex">, from: string, to: string, page?: ActivityPage) {
-  const { after, dailyGroup } = page ?? {};
-  const group = dailyGroup === undefined ? "" : `AND (${dailyRecordsGroupSql}) ${dailyGroup.workflow === null ? "<>''" : "IN (?, '!')"}`;
-  const groupArgs = dailyGroup === undefined ? [] : [dailyGroup.edges, ...(dailyGroup.workflow === null ? [] : [dailyGroup.workflow])];
-  return (page === undefined
-    ? connection.prepare(`SELECT * FROM runs ${connection.runIndex("runs_day_idx")}
-            WHERE local_day BETWEEN ? AND ? ORDER BY workflow,local_day,id`).all(from, to)
-    : connection.prepare(`SELECT r.* FROM runs AS r ${connection.runIndex("runs_workflow_day_idx")}
-            WHERE workflow=? AND local_day<=? AND ${after === undefined ? "local_day>=?" : "(local_day,id)>(?,?)"}
-            ${group} ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], ...groupArgs, page.limit))
-    .map(row => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) }));
-}
-
-function unresolvedActivityParents(
-  connection: Pick<ActivityReadConnection, "readRun" | "retainedManifests">,
-  runs: ReturnType<typeof readActivityPageRows>,
-) {
-  const bindings = new Map<string, { traceId: string; manifests: readonly DelegationManifest[] }>();
-  return runs.flatMap(({ run: { envelope } }) => {
-    const parent = envelope.parent;
-    if (parent === undefined) return [];
-    let binding = bindings.get(parent.runId);
-    if (binding === undefined) {
-      const owner = connection.readRun(parent.runId);
-      if (owner === undefined) throw new Error("activity-run-parent-unavailable");
-      binding = { traceId: owner.envelope.traceId, manifests: connection.retainedManifests(parent.runId) };
-      bindings.set(parent.runId, binding);
-    }
-    if (binding.traceId !== parent.tracePrefix) throw new Error("activity-run-parent-trace-mismatch");
-    const edge = binding.manifests.filter(manifest => manifest.edgeId === parent.edgeId);
-    const admitted = edge.some(manifest => manifest.children.some(child => child.childRunId === envelope.runId && child.childItemId === envelope.itemId));
-    return admitted && edge.every(manifest => manifest.policy.visibility !== "linked") ? [] : [envelope];
-  });
-}
-
-export function readActivityRuns(
-  connection: Pick<ActivityReadConnection, "state" | "authorityReadSnapshot" | "validateSources" | "prepare" | "runIndex" | "readRun" | "retainedManifests" | "readParents" | "waitState">,
-  from: string, to: string, page?: ActivityPage,
-) {
-  return connection.authorityReadSnapshot(() => {
-    connection.validateSources();
-    const prior = connection.state.runPage;
-    connection.state.runPage = page !== undefined;
-    try {
-      const runs = readActivityPageRows(connection, from, to, page);
-      const unresolved = unresolvedActivityParents(connection, runs);
-      const parents = connection.readParents(unresolved);
-      for (const { runId } of unresolved) if (!parents.has(runId)) throw new Error("activity-run-parent-unavailable");
-      return runs.map(({ run, localDay }) => {
-        const parent = parents.get(run.envelope.runId);
-        const topLevel = run.envelope.parent === undefined || (parent !== undefined && isQueueTopLevel({ parent }));
-        const delegationWait = run.lifecycle.state === "queued" && topLevel ? connection.waitState(run) : null;
-        return { run, localDay, topLevel, delegationWait };
-      });
-    } finally { connection.state.runPage = prior; }
   });
 }
 
