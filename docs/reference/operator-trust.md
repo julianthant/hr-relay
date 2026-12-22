@@ -288,7 +288,8 @@ The receipt schema enforces these combinations:
 
 | Result | Required evidence |
 | --- | --- |
-| `verified-done` | `verified` confidence, no unresolved mandatory facts or unknown/ambiguous mandatory verification, no warnings, and no failure |
+| `verified-done` | `verified` confidence, independent verification with no operator attestation, no unresolved mandatory facts or unknown/ambiguous mandatory verification, no warnings, and no failure |
+| `operator-confirmed` | `partial` confidence and a write action proved by operator attestation |
 | `done-with-warnings` | At least one warning, no load-bearing warning, and no unresolved mandatory facts or unknown/ambiguous mandatory verification |
 | `failed` | A failure identity |
 | `cancelled`, `partial` | No failure identity |
@@ -392,6 +393,7 @@ The event-to-inbox mapping is:
 | `repeating-failure` | `repeating` | `ping` |
 | `storage-degraded` | `storage` | `ping` |
 | `verified-done` | `verified-done` | `inbox` |
+| `operator-confirmed` | `operator-confirmed` | `inbox` |
 | `backfill-gap` | `backfill-gap` | `ping` |
 
 `src/backend/runs/notifications/inbox.ts` creates or folds the row and records its publication
@@ -425,6 +427,7 @@ gate parks, write parks, repeating failures and qualifying stored receipts.
 
 A verified-done notification requires a non-dry-run terminal `done` run and a
 `verified-done` receipt with `verified` confidence.
+An operator-confirmed notification requires a non-dry-run terminal `done` run whose receipt records a write proved by operator attestation.
 
 Repeating failures group retained live failures by workflow, node or task, and code. The third
 distinct failure crosses the threshold; later distinct failures fold it. The reader does not include

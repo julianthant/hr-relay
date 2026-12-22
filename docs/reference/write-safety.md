@@ -376,7 +376,11 @@ recovery probe therefore parks for:
 | `i9/create-profile` | Stays parked because search completeness and stable membership are unproved. |
 | `i9/create-remote-record` | Stays parked because membership and remote mode are unproved. |
 | `kuali/save-separation-finalization` | Exact action document, employee and finalization fields. |
-| `onbase/upload-import` | Complete stable document census, employee, document ID and matching PDF digest. |
+| `onbase/upload-import` | Complete stable document census, employee, document ID and matching PDF digest. Another unresolved import for the same employee and page keeps the write parked. |
+
+The hire read does not check the pay rate or compare the transaction action with the hire mode.
+When an exact termination number settles, the receipt still treats it as an independent read-back.
+The earlier-observation checkpoint scan runs inside the settlement transaction, so more retained history can lengthen the write lock.
 
 ### Stop during reuse
 
