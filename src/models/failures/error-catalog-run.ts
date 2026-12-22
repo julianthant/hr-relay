@@ -7,7 +7,7 @@ export const RUN_ERRORS = Object.freeze({
   RUN_INTERRUPTED_BY_CRASH: catalogEntry("A crash ended this run. Rerun it to try again.", EmptyParametersSchema),
   RUN_READ_BACK_FAILED: catalogEntry("The run ended after the read-back failed. The write remains unresolved.", EmptyParametersSchema),
   RUN_CRASH_WRITE_UNRESOLVED: catalogEntry("A crash interrupted this run mid-write. The write stays held.", EmptyParametersSchema),
-  RUN_CRASH_BEFORE_SAVE: catalogEntry("A crash stopped Relay before the new save started. Answer again to check it.", EmptyParametersSchema),
+  RUN_CRASH_BEFORE_SAVE: catalogEntry("Relay stopped before the new save started. Answer again to check it.", EmptyParametersSchema),
   RUN_STOPPED_WRITE_RECOVERY_UNPROVED: catalogEntry(
     "A stopped run still has a save with an unknown result. Relay could not restore the answer controls. The save remains blocked.",
     EmptyParametersSchema,

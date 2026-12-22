@@ -126,7 +126,7 @@ describe.each(recoveries)("a proved absence that never reached its new save, rec
 
   it("says that the new save never started", async () => {
     const { h } = await endAfterProvedAbsence(at);
-    const text = "A crash stopped Relay before the new save started. Answer again to check it.";
+    const text = "Relay stopped before the new save started. Answer again to check it.";
     const { lifecycle } = storedRun(h);
     assert.ok(lifecycle.state === "parked-write", `the run is ${lifecycle.state}`);
     assert.equal(lifecycle.message, `RUN_CRASH_BEFORE_SAVE: ${text}`);
