@@ -121,6 +121,7 @@ export {
   AssistantDeliverySchema,
   type AssistantM1Request,
   AssistantM1RequestSchema,
+  type AssistantScreen,
   type AssistantTurnOperation,
   type AssistantTurnOperationResult,
   AssistantTurnOperationResultSchema,

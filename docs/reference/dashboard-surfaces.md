@@ -549,6 +549,34 @@ Chat titles, drafts and settled replies use the profile-scoped history service. 
 
 The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
 
+Dashboard help uses the existing `describe_workflow` read tool. A served workflow ID returns exact
+facts. An argument beginning with `help:` followed by a space searches the operator help compiled into this build and
+the admitted facts for served workflows. Matches name a dashboard location or help heading.
+An ambiguous or missing match supplies a follow-up question. The search reads only compiled
+operator topics, public readiness error messages and served workflow facts. Every view has a local
+origin. Run Checks, Logs, Queue, Spreadsheets, Explorer and Analytics each have a closed screen
+identifier, and only those six identifiers travel with a send, including queued requests. Records,
+Intake, the Run dialog and "another view" are local names, and a send from them carries no screen
+identifier. From a drawn modal Run dialog, Ask Assistant in Checks or the Open assistant shortcut
+sets the dialog aside while preserving its draft and stage, opens and focuses the Assistant, and
+restores the dialog and focus on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
+set aside resumes the kept dialog with a notice. Changing screens, days or the selected run never
+cancels or aborts an in-progress turn, chain, proposal or queued message. Each question and its
+answer display a local origin label when the view or the run differs from the current one. The view
+name, the label and its run reference stay in the browser, and reloaded messages without a recorded
+origin show no screen claim. An unknown queued send reads back
+before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
+When the earlier message is present and the text, message attachments and spreadsheet identities
+match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
+change. Spreadsheets are saved to the library. Reusing uploaded message attachments is refused.
+A refused or unknown send keeps the draft and its file list. A successful queued send clears the
+unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
+the text or files is preserved, including text changed back to its original value. Other chats
+retain their own drafts.
+A typed yes uses the displayed conversation revision captured before spreadsheet registration.
+The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and
+proposals use their separate action checks.
+
 The operator writes free text. When a served Queue run is selected, the assistant receives it as an opaque run reference and can read it with the read tools. Answers show real names and IDs in place of references; the model never receives them.
 
 ## Settings
@@ -923,7 +951,8 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
 - The operator's message goes to ChatGPT after `references.ts` masks it: Employee IDs become `[[E<n>.g<generation>]]`
   references; SSNs, email addresses, phone numbers and runs of 10 or more digits become fixed `[redacted …]` markers
   that no tool resolves; typed `[[`/`]]` brackets are neutralized. Names and dates pass as typed (operator decision D1).
-- The developer prompt states the untrusted-data, reference and confirm-only rules and lists the served workflows.
+- The developer prompt states the untrusted-data, reference and confirm-only rules, directs dashboard help questions
+  to `describe_workflow` and lists the served workflows.
 - Model calls offer the plugin tools from `src/backend/assistant/plugins/` in one strict `relay` namespace.
   A Separations tracker cross-check or an Emergency Contact worksheet check binds to the named library workbook and
   offers only `start_session`.

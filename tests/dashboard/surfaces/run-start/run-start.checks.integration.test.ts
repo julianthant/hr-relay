@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { RunAssistantContext, type RunAssistant, type RunDialogShown } from "../../../../src/dashboard/surfaces/run-start/run-assistant-model.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-start.js";
@@ -44,6 +45,39 @@ describe("the Run dialog's Checks section", () => {
     const { reads, client } = served(h.readiness([PASSING]));
     await h.openDialog(client);
     assert.deepEqual(reads, [{ workflowId: h.WORKFLOW_ID }]);
+  });
+
+  it("reports what the dialog draws and hands off focus to Assistant and back through the Checks action", async () => {
+    const { client } = served(h.readiness([PASSING]));
+    const shown: RunDialogShown[] = [];
+    let asked = 0, focused = 0, returning = false, closedFocus = 0;
+    const assistant: RunAssistant = {
+      ask: () => { asked += 1; },
+      focus: undefined,
+      returning: () => {
+        const next = returning;
+        returning = false;
+        return next;
+      },
+      report: next => { shown.push(next); },
+    };
+    const dialog = await h.openDialog(client, undefined, undefined, node => createElement(RunAssistantContext.Provider, { value: assistant }, node));
+    assert.equal(fixButton("Ask Assistant") === undefined, true, "Input stage has no Ask Assistant button");
+    assert.equal(shown.at(-1), "drawn");
+    await reachChecks(dialog);
+    assert.equal(shown.at(-1), "checks");
+    const askButton = fixButton("Ask Assistant");
+    assert.ok(askButton);
+    await dialog.press("Ask Assistant");
+    assert.equal(asked, 1);
+    const asideAssistant: RunAssistant = { ...assistant, focus: () => { focused += 1; } };
+    Object.assign(assistant, asideAssistant);
+    await dialog.rerender({ hidden: true, onCloseAutoFocus: () => { closedFocus += 1; } });
+    await vi.waitFor(() => assert.equal(focused, 1, "hiding for Assistant focuses Assistant even on the same render"));
+    assert.equal(closedFocus, 0);
+    returning = true;
+    await dialog.rerender({ hidden: false, onCloseAutoFocus: () => { closedFocus += 1; } });
+    await vi.waitFor(() => assert.equal(document.activeElement === fixButton("Ask Assistant"), true, "returning from Assistant restores focus to Ask Assistant"));
   });
 
   it("lists only the checks that are not ready, problems first, in readable words and no check ids", async () => {
