@@ -67,6 +67,17 @@ describe("workflow descriptor registry", () => {
     }
   });
 
+  it("runs every child-only workflow only as another workflow's delegated child", () => {
+    const children = CHILD_ONLY_WORKFLOW_MODULES.map(module => module.descriptor);
+    const registry = createWorkflowDescriptorRegistry(DESCRIPTORS, children);
+    const delegated = new Set([...DESCRIPTORS, ...children].flatMap(descriptor => descriptorRuntimeNodes(descriptor)
+      .flatMap(node => node.kind === "child-run" ? [String(node.target.id)] : [])));
+    for (const { id } of children) {
+      expect(registry.resolve(id)).toBeUndefined();
+      expect(delegated).toContain(String(id));
+    }
+  });
+
   it("resolves OnBase only as the Emergency Contact member's child and never lists it", () => {
     const children = CHILD_ONLY_WORKFLOW_MODULES.map(module => module.descriptor);
     const registry = createWorkflowDescriptorRegistry(DESCRIPTORS, children);
