@@ -54,7 +54,7 @@ export function ActivityReport({ range, onRange, client, today = "", useReport =
   const badRange = { state: "unavailable" as const, reason: "That date range is not valid. Pick a period above." };
   if (resolved.refusal && parseActivityRange("", today).refusal) {
     return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section">
-      <PageHeading title="Analytics" description="Report unavailable" />
+      <PageHeading title="Analytics" />
       <p role="alert" className="text-body text-ui-danger">That date range is not valid.</p>
     </section>;
   }

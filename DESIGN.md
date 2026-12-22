@@ -404,7 +404,7 @@ The Baton mark appears only in the setup title: the 24 px accent symbol, then "R
 
 ### Page top
 
-Start a data page with `PageHeading`: the title, a one-line description and the page's one main action, then any page notice. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
+Start a data page with `PageHeading`: the title and the page's one main action, then any page notice. Add a one-line description only when the operator needs it to act. The toolbar and content follow. A page notice sits below the title, so titles start at the same height on every page. Do not repeat the page title as a section title. When the page is empty, its main action moves into the empty state.
 
 ### Settings and setup
 

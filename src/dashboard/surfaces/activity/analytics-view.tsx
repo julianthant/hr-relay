@@ -38,7 +38,7 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
 }) {
   const quick = QUICK.find(option => { const candidate = quickRange(option.value, today); return candidate.from === range.from && candidate.to === range.to; })?.value;
   return <>
-    <PageHeading title="Analytics" description="Run results and typical run time over a period." actions={exportButton} />
+    <PageHeading title="Analytics" actions={exportButton} />
     <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-center gap-x-3 gap-y-2">
       <SegmentedChoice hideLabel label="Report period" value={(quick ?? "") as Quick} options={QUICK} onChange={value => onRange(quickRange(value, today))} />
       {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to && <span className="flex items-center gap-2"><span className="flex items-center gap-1">

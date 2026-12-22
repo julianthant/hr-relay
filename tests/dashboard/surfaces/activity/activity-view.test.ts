@@ -140,9 +140,9 @@ it('says one plain sentence for an empty period and keeps the period control', a
   assert.match(document.querySelector('[class*="min-h-[60vh]"]')?.textContent ?? '', /No runs in this period/);
 });
 
-it('says typical run time in the Analytics description and shows Needs attention in amber', async () => {
+it('heads Analytics with its title alone and shows Needs attention in amber', async () => {
   await render();
-  assert.match(document.body.textContent, /Run results and typical run time over a period\./);
+  assert.equal(document.querySelector('.ds-page-heading-copy')?.textContent, 'Analytics');
   assert.doesNotMatch(document.body.textContent, /time saved/);
   const attention = [...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith('Needs attention'));
   assert(attention);

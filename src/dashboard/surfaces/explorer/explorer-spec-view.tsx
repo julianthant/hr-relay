@@ -67,7 +67,7 @@ export function ExplorerPage({ workflowId, workflows, onWorkflow, children }: {
   workflowId?: string; workflows: readonly ExplorerWorkflowOption[]; onWorkflow: (id: string) => void; children: ReactNode;
 }) {
   return <section aria-label="Workflow explorer preview" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section ui-theme-scope text-ui-primary">
-    <PageHeading title="Explorer" description="Browse workflows, their steps and field sources." className="settings-heading-actions" actions={workflowId !== undefined &&
+    <PageHeading title="Explorer" className="settings-heading-actions" actions={workflowId !== undefined &&
       <Select aria-label="Explorer workflow" className="settings-heading-select" value={workflowId} onChange={event => { if (event.target.value !== workflowId) onWorkflow(event.target.value); }}>
         {workflows.map(workflow => <option key={workflow.id} value={workflow.id}>{`${"\u2003".repeat(workflow.depth ?? 0)}${workflow.title}`}</option>)}
       </Select>
