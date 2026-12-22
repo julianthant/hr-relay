@@ -45,11 +45,12 @@ function unattributedCommit(afterRead: () => void = () => undefined, optedIn = t
     } } });
 }
 
-async function parkedWorld(afterRead?: () => void, optedIn = true, replay: "checkpoint" | "always-rerun" = "always-rerun") {
+async function parkedWorld(afterRead?: () => void, optedIn = true, replay: "checkpoint" | "always-rerun" = "always-rerun",
+  park = (h: Awaited<ReturnType<typeof roundTrip>>) => h.park()) {
   const commit = unattributedCommit(afterRead, optedIn);
   const { descriptor } = prerequisiteWriteFixture(replay, () => String(WRITE_FIXTURE_EID), commit);
   const h = await roundTrip(descriptor, undefined, descriptor, commit);
-  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  assert.equal((await park(h)).outcomes[0]?.state, "parked-write");
   const original = parkedIntent(h.database);
   assert.ok(original.status === "parked");
   const request = (saved = true) => {
@@ -160,13 +161,19 @@ describe("the operator's Saved answer", () => {
   });
 
   it("reads nothing when the original input cannot be confirmed", async () => {
-    const { h, original, request, assertHeld } = await parkedWorld(undefined, true, "checkpoint");
-    const checkpoints = h.database.authority.runCheckpoints;
-    const earlier = checkpoints.listByItem(original.workflowId, original.itemId).find(({ nodeId }) => nodeId === "eligible");
-    assert.ok(earlier);
+    const { h, request, assertHeld } = await parkedWorld(undefined, true, "checkpoint", owner => {
+      owner.world.afterCommitClickBeforeTaskSettlement = async () => {
+        const original = parkedIntent(owner.database);
+        const checkpoints = owner.database.authority.runCheckpoints;
+        const earlier = checkpoints.listByItem(original.workflowId, original.itemId).find(({ nodeId }) => nodeId === "eligible");
+        assert.ok(earlier);
+        assert.equal(checkpoints.insert({ ...earlier, claimGeneration: earlier.claimGeneration + 1,
+          output: { ...earlier.output, value: { eid: OTHER_EID } } }).state, "inserted");
+        throw new Error("Save response lost");
+      };
+      return owner.park(false);
+    });
     request();
-    assert.equal(checkpoints.insert({ ...earlier, claimGeneration: earlier.claimGeneration + 1,
-      output: { ...earlier.output, value: { eid: OTHER_EID } } }).state, "inserted");
     h.world.probeResults.push({ state: "present", proof: receipt });
     assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
     assert.equal(h.world.probeResults.length, 1);
