@@ -1,5 +1,6 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import { useContext, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "../../lib/class-names.js";
+import { PageNoticeContext } from "./page-notice-model.js";
 import { dsBorder, dsRadius, dsSize, dsSurface, dsText } from "../theme/tokens.js";
 
 export function ActionBar({ children, className }: { children: ReactNode; className?: string }) {
@@ -24,6 +25,7 @@ export function DsBodyScope({
 
 export function PageHeading({
   title,
+  notice,
   description,
   actions,
   actionAlignment = "title",
@@ -31,12 +33,15 @@ export function PageHeading({
   className,
 }: {
   title: ReactNode;
+  notice?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   actionAlignment?: "content" | "title";
   as?: "h1" | "h2";
   className?: string;
 }) {
+  const pageNotice = useContext(PageNoticeContext);
+  const shownNotice = notice ?? pageNotice;
   return (
     <header className={cn("ds-page-heading", actionAlignment === "title" && "ds-page-heading--title-actions", className)}>
       <div className="ds-page-heading-copy min-w-0">
@@ -48,6 +53,7 @@ export function PageHeading({
         )}
       </div>
       {actions && <div className="ds-page-heading-actions flex shrink-0 items-center gap-[var(--ds-space-snug)]">{actions}</div>}
+      {shownNotice && <div className="ds-page-heading-notice">{shownNotice}</div>}
     </header>
   );
 }
