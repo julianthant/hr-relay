@@ -40,7 +40,10 @@ export function ActivityReport({ range, onRange, client, today = "", useReport =
     else setSelection(next);
   }, [navigation, selection, setSelection, wire.exportReady]);
   const onExport = (format: "csv" | "xlsx") => {
-    if (format !== "csv") { setNotice({ scope, text: EXPORT_RETRY }); return; }
+    if (format !== "csv") {
+      setNotice({ scope, text: EXPORT_RETRY });
+      return;
+    }
     setNotice(undefined);
     return wire.exportCsv().then(download => {
       const url = URL.createObjectURL(new Blob([download.bytes], { type: download.mediaType }));

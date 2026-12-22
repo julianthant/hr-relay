@@ -1,5 +1,5 @@
-import { vi } from "vitest";
 // @vitest-environment jsdom
+import { vi } from "vitest";
 import { default as assert_m0,default as assert_m1 } from 'node:assert/strict';
 import { act as act_m0,createElement as createElement_m0,createElement as createElement_m1 } from 'react';
 import { createRoot as createRoot_m0 } from 'react-dom/client';

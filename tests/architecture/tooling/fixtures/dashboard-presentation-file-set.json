@@ -148,6 +148,7 @@
   "src/dashboard/surfaces/settings/navigation/settings-search-disclosure.tsx",
   "src/dashboard/surfaces/settings/providers/protected-pencil-row.tsx",
   "src/dashboard/surfaces/settings/providers/settings-protected-field.tsx",
+  "src/dashboard/surfaces/settings/reference-settings.css",
   "src/dashboard/surfaces/settings/settings-data.css",
   "src/dashboard/surfaces/settings/settings-loading.tsx",
   "src/dashboard/surfaces/settings/settings-panels.tsx",

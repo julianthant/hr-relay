@@ -31,7 +31,8 @@ it('exports CSV exactly once while pending and retains refusal feedback', async 
   assert.equal(button().getAttribute('aria-disabled'), 'true');
   assert.equal(button().getAttribute('aria-busy'), 'true');
   await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
-  await act(async () => reject()); assert.match(document.body.textContent, /Couldn't export the report\./);
+  await act(async () => reject());
+  assert.match(document.body.textContent, /Couldn't export the report\./);
   assert.equal(button().hasAttribute('aria-disabled'), false);
 });
 it('ignores a late refusal from a replaced report and disables missing authority', async () => {
@@ -39,7 +40,8 @@ it('ignores a late refusal from a replaced report and disables missing authority
   await render(data, () => new Promise<void>((_, fail) => { reject = () => fail(new Error('late')); }));
   await act(async () => button().click());
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
-  await act(async () => reject()); assert.doesNotMatch(document.body.textContent, /Couldn't export the report\./);
+  await act(async () => reject());
+  assert.doesNotMatch(document.body.textContent, /Couldn't export the report\./);
   for (const report of [{ state: 'loading' }, { state: 'unavailable', reason: 'Unavailable' }, data] as const) {
     await render(report);
     assert.equal(button().getAttribute('aria-disabled'), 'true');
