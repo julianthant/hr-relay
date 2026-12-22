@@ -108,7 +108,8 @@ async function measureShell(deps: Measurement, workspace: string, bootOnly: bool
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   let readingState = false, authorityReady = false;
   try {
-    if (fixtureKeys && admission.readProfileRegistry().activeProfileId === null) throw new Error("profile-startup-fixture-selection-lost");
+    const beforeBoot = admission.readProfileRegistry();
+    if (fixtureKeys && beforeBoot.activeProfileId === null) throw new Error("profile-startup-fixture-selection-lost");
     app = await composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot, lifetimeLock: lifetime,
       backendPortOverride: 0, frontendPortOverride: 0, loopDelay: false, env: {}, shutdownBackup: async () => {},
       onInitialPreflight: report => {
@@ -120,10 +121,12 @@ async function measureShell(deps: Measurement, workspace: string, bootOnly: bool
     const origin = `http://127.0.0.1:${String(app.port)}`;
     const registry = admission.readProfileRegistry(), profileId = registry.activeProfileId;
     if (profileId === null) throw new Error("profile-startup-resumable-selection-required");
+    if (registry.sessionGeneration !== beforeBoot.sessionGeneration) throw new Error("profile-startup-opened-before-state-read");
     readingState = true;
     const stateResponse = await localhostFetch(origin + "/api/v1/profile/state");
     const state = PublicProfileStateSchema.parse(await stateResponse.json());
     if (!stateResponse.ok || state.state !== "active" || state.profileId !== profileId) throw new Error("profile-startup-shell-not-ready");
+    if (state.epoch !== beforeBoot.sessionGeneration + 1) throw new Error("profile-startup-session-generation-unproved");
     if (!stateResponse.headers.has("x-relay-session")) throw new Error("profile-startup-credential-not-issued");
     if (!authorityReady) throw new Error("profile-startup-authority-preflight-unproved");
     record("launch to shell ready", performance.now());
