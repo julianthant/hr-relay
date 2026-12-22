@@ -536,5 +536,6 @@
   {"code":"WORKER_TARGET_STALE","text":"The worker changed since this loaded. Refresh and try again.","parameterKeys":[]},
   {"code":"WRITE_BUILD_CHANGED","text":"Relay was updated after approval. Retry the run to approve it again.","parameterKeys":[]},
   {"code":"WRITE_COMMITTED_EFFECT_ABSENT","text":"The earlier Save is gone from UCPath. Check it, then rerun.","parameterKeys":[]},
+  {"code":"WRITE_NOT_STARTED","text":"The new save could not start. Nothing was saved again.","parameterKeys":[]},
   {"code":"WRITE_RECOVERY_ACTIVITY_UNAVAILABLE","text":"The recovery check could not be recorded. The write stays held.","parameterKeys":[]}
 ]

@@ -86,7 +86,7 @@ describe("Not saved on an Onboarding save behind earlier saves", () => {
     assert.equal(held.lifecycle.writeIntentId, writeIntentId);
     const intent = h.database.authority.writeIntents.get(writeIntentId);
     assert.ok(intent?.status === "parked" && intent.recheck === undefined && intent.generation === 1);
-    assert.equal(intent.message, "Relay could not check the earlier results of this run, so nothing was saved again. Try again.");
+    assert.equal(intent.message, "Relay could not check the earlier results of this run, so nothing was saved again in UCPath. Try again.");
     assert.deepEqual(commits(h), before);
     assert.equal(h.hire.events.filter(event => event === "probe:hire").length, probes);
     delete options.crmReadFails;

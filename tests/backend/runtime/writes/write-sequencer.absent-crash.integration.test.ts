@@ -4,15 +4,14 @@ import { randomUUID } from "node:crypto";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { reconcileExitedWorker, reconcileStartupCrash, reconcileStoppedLogout } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
-import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { reconcileExitedWorker, reconcileStoppedLogout } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
-import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
+import { crashInput, startAfterCrash } from "../../../support/helpers/backend/startup-crash.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
@@ -35,10 +34,8 @@ function signOut({ database, clock, profile }: World) {
 
 function recover(h: World, at: typeof recoveries[number]) {
   if (at === "a sign-out") return signOut(h);
-  const lifecycle = new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("f"), publishQueued: () => {} });
-  const input = { machine: h.profile.machine, admission: h.profile.admission, database: h.database, clock: h.clock, lifecycle, lock: h.profile.lifetime };
-  if (at === "the next start") reconcileStartupCrash(input);
-  else reconcileExitedWorker({ ...input, workerId: WRITE_FIXTURE_WORKER_ID });
+  if (at === "the next start") startAfterCrash(h);
+  else reconcileExitedWorker({ ...crashInput(h), workerId: WRITE_FIXTURE_WORKER_ID });
 }
 
 function storedRun(h: World) {
@@ -61,7 +58,19 @@ function answer(h: World, type: "recheck-write" | "resolve-write-absent") {
 
 const submissions = (h: World) => h.world.events.filter(event => event.startsWith("commit-click:")).length;
 
-async function endAfterProvedAbsence(at: typeof recoveries[number], beforeEnd?: (h: World) => void) {
+function storeAbsence(h: World) {
+  const { recheck, writeIntentId, generation, currentAttemptId, version, idempotencyKeyDigest, bindingProofDigest, runId, runAttempt } = waitingSave(h);
+  const run = storedRun(h), claim = runClaim(run);
+  assert.ok(recheck);
+  const resolvedAt = h.clock.now().toISOString();
+  h.database.writes.settleResolvedParkedAbsence({ writeIntentId, generation, expectedIntentVersion: version, observedRunVersion: run.version, claim,
+    settlement: { state: "operator-confirmed-absent", writeIntentId, generation, operator: LOCAL_OPERATOR_ACTOR_ID, confirmedAt: resolvedAt,
+      evidence: absentProbeEvidence(resolvedAt).evidence },
+    resolution: { commandId: recheck.commandId, auditId: recheck.auditId, expectedRunVersion: recheck.expectedRunVersion, writeIntentId,
+      writeAttemptId: currentAttemptId, generation, bindingProofDigest, idempotencyKeyDigest, runId, runAttempt, decision: "absent", resolvedAt } });
+}
+
+async function endAfterProvedAbsence(at: typeof recoveries[number], beforeEnd = storeAbsence) {
   const h = await roundTrip();
   await h.park();
   delete h.world.commitThrows;
@@ -74,7 +83,7 @@ async function endAfterProvedAbsence(at: typeof recoveries[number], beforeEnd?: 
     delete h.world.onPrepare;
     ended += 1;
     assert.equal(parkedIntent(h.database).generation, original.generation);
-    beforeEnd?.(h);
+    beforeEnd(h);
     try { recover(h, at); } catch (error) { refusal = error; }
     throw new Error("the worker process ended");
   };
@@ -151,12 +160,30 @@ describe.each(recoveries)("a proved absence that never reached its new save, rec
 
   it("ends as cancelled when a stop was already requested", async () => {
     const { h } = await endAfterProvedAbsence(at, world => {
+      storeAbsence(world);
       assert.equal(world.database.authority.runs.requestCancellation({ runId: WRITE_FIXTURE_RUN_ID,
         expectedVersion: storedRun(world).version, now: world.clock.now().toISOString() }).state, "applied");
     });
     const { lifecycle } = storedRun(h);
     assert.ok(lifecycle.state === "terminal", `the run is ${lifecycle.state}`);
     assert.equal(lifecycle.outcome, "cancelled");
+  });
+});
+
+describe.each(recoveries)("a crash between the look-up and the new save, recovered at %s", at => {
+  it("leaves the save waiting, and a second Not saved saves once", async () => {
+    const { h, original } = await endAfterProvedAbsence(at, world => { assert.ok(waitingSave(world).recheck); });
+    const { lifecycle } = storedRun(h), intent = waitingSave(h);
+    assert.ok(lifecycle.state === "parked-write", `the run is ${lifecycle.state}`);
+    assert.equal(lifecycle.writeIntentId, original.writeIntentId);
+    assert.equal(intent.generation, original.generation);
+    assert.equal(intent.currentAttemptId, original.currentAttemptId);
+    assert.equal(intent.recheck, undefined);
+    assert.deepEqual(parkedSection(h).decision?.options.map(option => option.id), ["saved", "not-saved"]);
+    answer(h, "resolve-write-absent");
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    assert.equal(submissions(h), 1);
   });
 });
 
@@ -183,11 +210,15 @@ describe("withdrawing a proved absence outside crash recovery", () => {
     await closed.close();
     const states: string[] = [], errors: unknown[] = [];
     h.world.onPrepare = () => {
-      states.push(parkedIntent(h.database).status);
-      for (const lock of [{} as never, closed]) {
-        try { withdraw(h, lock); } catch (error) { errors.push(error); }
-      }
-      states.push(parkedIntent(h.database).status);
+      assert.throws(() => h.database.withAuthorityTransaction(() => {
+        storeAbsence(h);
+        states.push(parkedIntent(h.database).status);
+        for (const lock of [{} as never, closed]) {
+          try { withdraw(h, lock); } catch (error) { errors.push(error); }
+        }
+        states.push(parkedIntent(h.database).status);
+        throw new Error("undo the stored absence");
+      }), /undo the stored absence/u);
     };
     await saveAfterAbsence(h);
     assert.deepEqual(states, ["retryable", "retryable"]);

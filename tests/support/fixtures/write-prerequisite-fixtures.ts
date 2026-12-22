@@ -72,7 +72,7 @@ export function prerequisiteWriteFixture(replay: "checkpoint" | "always-rerun", 
   return { commit, descriptor };
 }
 
-export function saveAfterReadFixture(readEid: () => string) {
+export function saveAfterReadFixture(readEid: () => string, readBy: "commit" | "prepare" = "commit") {
   const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = WriteFixtureCommit;
   const commit = defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
     writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, key: () => `${WRITE_FIXTURE_EID}|fixture-submit` } } });
@@ -81,7 +81,9 @@ export function saveAfterReadFixture(readEid: () => string) {
   const descriptor = defineWorkflowDescriptor({ ...descriptorMetadata({}, WriteFixtureCanonicalInput), flow: flow(WriteFixtureInput)
     .transaction("draft", { ...options, dependsOn: [], commit: { uses: WriteFixtureSaveCommit, bind: ({ input: { eid } }) => ({ eid }) } })
     .step("confirmed", eligibilityRead, { dependsOn: ["draft"], replay: "checkpoint", bind: () => ({ eid: EidSchema.parse(readEid()) }) })
-    .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["confirmed"], commit: { uses: commit, bind: ({ outputs }) => ({ eid: outputs.confirmed.eid }) } })
+    .transaction(WRITE_FIXTURE_NODE_ID, { ...options, dependsOn: ["confirmed"],
+      prepare: { uses: WriteFixturePrepare, bind: ({ input: { eid }, outputs }) => ({ eid: readBy === "prepare" ? outputs.confirmed.eid : eid }) },
+      commit: { uses: commit, bind: ({ input: { eid }, outputs }) => ({ eid: readBy === "commit" ? outputs.confirmed.eid : eid }) } })
     .build({ schema: commit.output, dependsOn: [WRITE_FIXTURE_NODE_ID], derive: ({ outputs }) => outputs[WRITE_FIXTURE_NODE_ID].output }) });
   return { commit, descriptor };
 }

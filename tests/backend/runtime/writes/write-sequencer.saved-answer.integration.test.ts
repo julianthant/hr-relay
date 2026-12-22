@@ -374,7 +374,7 @@ describe("an unresolved write after a stop", () => {
     assert.deepEqual(h.world.events, []);
   });
 
-  it("settles Not saved after Stop as retryable on proved absence before any new fence", async () => {
+  it("keeps Not saved waiting when Stop comes again before the new fence", async () => {
     const stopId = randomUUID();
     const { h, original } = await parkedWorld(undefined, true, "always-rerun", parkWithStop(stopId));
     const run = h.database.authority.runs.get(original.runId);
@@ -387,11 +387,11 @@ describe("an unresolved write after a stop", () => {
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
     h.world.onPrepare = () => stopWrite(h);
 
-    assert.equal((await h.resume()).outcomes[0]?.state, "abandoned");
-    const settled = parkedIntent(h.database);
-    assert.ok(settled.status === "retryable" && settled.settlement.state === "operator-confirmed-absent");
-    assert.equal(settled.resolution?.commandId, command.commandId);
-    assert.equal(settled.generation, original.generation);
+    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+    const held = parkedIntent(h.database);
+    assert.ok(held.status === "parked" && held.recheck === undefined);
+    assert.equal(held.currentAttemptId, original.currentAttemptId);
+    assert.equal(held.generation, original.generation);
     assert.equal(h.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, 1);
     assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
   });

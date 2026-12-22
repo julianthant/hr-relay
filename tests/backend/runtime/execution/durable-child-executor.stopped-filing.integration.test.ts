@@ -154,7 +154,7 @@ it("saves nothing again when the batch is stopped between the settled absence an
   const f = await parkedSave(childSaveAndFileBatch, false);
   f.answer(false);
   f.driver.onPrepare = () => {
-    assert.equal(f.database.authority.writeIntents.get(f.intent.writeIntentId)?.status, "retryable");
+    assert.equal(f.database.authority.writeIntents.get(f.intent.writeIntentId)?.status, "parked");
     f.stop();
   };
 
