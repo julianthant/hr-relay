@@ -1,8 +1,9 @@
+import { createServedClock } from "../../../../../../src/dashboard/state/served-clock.js";
 import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { dailyRecordsFixture } from "../../../../fixtures/dashboard/daily-records-fixture.js";
+import { dailyRecordsFixture, RECORDS_STALE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
 import { SpreadsheetsHost } from "./spreadsheets-story-host.js";
 
 interface Scene {
@@ -117,28 +118,49 @@ const IMPORT = {
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";
-type RecordsState = "loading" | "loaded" | "empty" | "failed";
-function recordsScene(state: RecordsState, ready: string): Story {
+type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "paged" | "stale" | "export-failed";
+
+const showRecords = async (page: Page): Promise<void> => {
+  await page.getByRole("radio", { name: "References" }).press("ArrowRight");
+  await page.getByRole("region", { name: "Daily records" }).waitFor();
+};
+
+const chooseWorkbook = async (page: Page): Promise<void> => {
+  await page.getByRole("button", { name: "All workflows Workflow workbook" }).press("Enter");
+  await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
+};
+
+function recordsScene(state: RecordsState, ready: string, advance?: (page: Page) => Promise<void>): Story {
   return {
     title: `Daily records · ${state}`,
     render: () => {
       const server = sheetsStoryServer();
-      return <SpreadsheetsHost server={{ ...server, client: { ...server.client, dailyRecords: async query => {
+      return <SpreadsheetsHost clock={createServedClock("2026-12-21T20:00:00Z")} theme={state === "light" ? "light" : undefined}
+        server={{ ...server, client: { ...server.client, dailyRecords: async query => {
         if (state === "loading") return new Promise<never>(() => {});
-        if (state === "failed") throw new Error("Synthetic records refusal");
-        const wire = dailyRecordsFixture(query);
-        return state === "empty" ? { ...wire, rows: [], workflows: wire.workflows.map(workflow => ({ ...workflow, days: [] })), nextOffset: null, totals: { records: 0, distinctPeople: 0, unidentified: 0 } } : wire;
+        if (state === "failed") throw new Error("Synthetic records read refusal");
+        if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
+        return dailyRecordsFixture(query, state === "empty" || state === "no-match" ? state : "records");
+      }, exportDailyRecords: async () => {
+        throw new Error("Synthetic download refusal");
       } } }} />;
     },
-    play: async page => { await page.getByText("Records", { exact: true }).click(); },
+    play: advance === undefined ? showRecords : then(showRecords, advance, still),
     ready,
   };
 }
 const RECORDS = {
-  loading: recordsScene("loading", 'text="Loading records…"'),
+  loading: { ...recordsScene("loading", 'text="Loading records…"'), slowFetch: { region: '[aria-label="Daily records"]' } },
   loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
-  empty: recordsScene("empty", 'text="No records match this selection."'),
-  failed: recordsScene("failed", "text=\"Couldn't load records.\""),
+  light: recordsScene("light", '[aria-label="Daily record worksheet"]'),
+  empty: recordsScene("empty", 'text="No retained records yet."'),
+  "no-match": recordsScene("no-match", 'text="No records match this selection."'),
+  failed: recordsScene("failed", "text=/Couldn't load records/"),
+  paged: recordsScene("paged", "text=/101–101 of 101/", click("Next page")),
+  stale: recordsScene("stale", 'text="Records changed."', click("Next page")),
+  "export-failed": recordsScene("export-failed", "text=/Couldn't download records/", then(
+    async page => page.getByRole("table", { name: "Daily record worksheet" }).waitFor(), chooseWorkbook, click("Export day"),
+  )),
 } satisfies Record<RecordsState, Story>;
 
 const KNOWN_BREAKS = {

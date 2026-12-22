@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, ChoicePicker, FailureNotice, Input, PageHeading, Table, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
-import { DailyRecordOutcomeSchema, DAILY_RECORDS_PAGE_SIZE, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
+import { DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { PACIFIC_TIME_ZONE, searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { formatCalendarDate, formatDayTime } from "../../../lib/date-format.js";
-import { monthDays, recordIdentityLabel, useDailyRecords, type DailyRecordsViewModel } from "./daily-records-model.js";
+import { groupRecordPage, monthDays, recordIdentityLabel, recordJobLabel, recordWorksheets, useDailyRecords, type DailyRecordsViewModel } from "./daily-records-model.js";
 
 type OpenRun = (runId: string, day: string) => void;
 
@@ -17,40 +17,34 @@ function RecordFilters({ model }: { model: DailyRecordsViewModel }) {
     value: workflow.workflowId, label: workflow.label,
   }))];
   if (query.workflow && !selected) workflowOptions.push({ value: query.workflow, label: query.workflow });
-  const days = monthDays(query.month);
-  const { value, loading, failed } = model.snapshot;
-  const currentWorkbook = !loading && !failed && value?.month === query.month
-    ? value.workflows.find(workflow => workflow.workflowId === query.workflow) : undefined;
-  const sheets = days.map(day => {
-    const count = currentWorkbook?.days.find(sheet => sheet.day === day)?.records;
-    const label = formatCalendarDate(day);
-    return { value: day, label: count === undefined ? label : `${label} (${count} retained ${count === 1 ? "run" : "runs"})` };
-  });
-  const sheet = query.from === query.to && days.includes(query.from) ? query.from : "";
+  const today = metadata?.today;
+  const { sheet, sheets } = recordWorksheets(model);
   return <div className="flex flex-col gap-3">
     <div className="flex flex-wrap items-end gap-2">
       <ChoicePicker label="Workflow workbook" value={query.workflow ?? ""} options={workflowOptions}
         onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
       <label className="flex flex-col gap-1 text-caption">Worksheet month
-        <Input type="month" value={query.month} onChange={event => {
+        <Input type="month" max={today?.slice(0, 7)} value={query.month} onChange={event => {
           const month = event.target.value;
           const day = monthDays(month)[0];
           change({ month, ...(day ? { from: day, to: day } : {}) });
         }} />
       </label>
       <ChoicePicker label="Daily worksheet" value={sheet} options={sheet ? sheets : [{ value: "", label: "Date range" }, ...sheets]}
-        onChange={value => { if (value) change({ from: value, to: value }); }} />
+        onChange={value => {
+          if (value) change({ from: value, to: value });
+        }} />
     </div>
     <div className="flex flex-wrap items-end gap-2">
       <label className="flex flex-col gap-1 text-caption">From (Pacific)
-        <Input type="date" value={query.from} onChange={event => change({ from: event.target.value, month: event.target.value.slice(0, 7) })} />
+        <Input type="date" max={today} value={query.from} onChange={event => change({ from: event.target.value, month: event.target.value.slice(0, 7) })} />
       </label>
       <label className="flex flex-col gap-1 text-caption">To (Pacific)
-        <Input type="date" value={query.to} onChange={event => change({ to: event.target.value })} />
+        <Input type="date" max={today} value={query.to} onChange={event => change({ to: event.target.value })} />
       </label>
-      <ChoicePicker label="Outcome" value={query.outcome ?? ""} options={[{ value: "", label: "All outcomes" },
-        ...DailyRecordOutcomeSchema.options.map(value => ({ value, label: value.replaceAll("-", " ") }))]}
-        onChange={value => change({ outcome: value === "" ? undefined : DailyRecordOutcomeSchema.parse(value) })} />
+      <ChoicePicker label="Result" value={query.outcome ?? ""} options={[{ value: "", label: "All results" },
+        ...DailyRecordSchema.shape.outcome.options.map(value => ({ value, label: value.replaceAll("-", " ") }))]}
+        onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
       {metadata && <Button size="sm" onClick={() => change({ month: metadata.today.slice(0, 7), from: metadata.today, to: metadata.today })}>Today (Pacific)</Button>}
     </div>
   </div>;
@@ -64,10 +58,11 @@ function RecordEvidence({ row, onOpenRun, stale }: { row: DailyRecord; onOpenRun
     {open && <dl className="grid gap-1 text-body break-words">
       <dt>Run</dt><dd className="break-all">{row.runId}</dd>
       {row.parentRunId && <><dt>Parent run</dt><dd className="break-all">{row.parentRunId}</dd></>}
+      {row.retryOfRunId && <><dt>Retry of run</dt><dd className="break-all">{row.retryOfRunId}</dd></>}
       <dt>Item</dt><dd className="break-all">{row.itemId}</dd>
       <dt>Identity</dt><dd>{recordIdentityLabel(row)}</dd>
-      <dt>Job</dt><dd>{row.job ?? "Unavailable"}</dd>
-      <dt>Document</dt><dd>{row.document ?? "Unavailable"}</dd>
+      <dt>Job</dt><dd>{recordJobLabel(row)}</dd>
+      <dt>Document</dt><dd>{row.identityRestricted ? "Unavailable" : row.document ?? "Unavailable"}</dd>
       <dt>Queued (Pacific)</dt><dd>{timestamp(row.queuedAt)}</dd>
       <dt>Finished (Pacific)</dt><dd>{timestamp(row.finishedAt)}</dd>
       <dt>Action evidence</dt><dd>{row.action ? `${row.action.system} · ${row.action.completion} · ${timestamp(row.action.at)}` : "Unavailable"}</dd>
@@ -78,67 +73,116 @@ function RecordEvidence({ row, onOpenRun, stale }: { row: DailyRecord; onOpenRun
   </div>;
 }
 
-function RecordsGrid({ model, onOpenRun }: { model: DailyRecordsViewModel; onOpenRun?: OpenRun }) {
-  const { value, loading, failed } = model.snapshot;
-  if (!value) return null;
-  const { totals, rows, offset, nextOffset, coverage } = value;
-  const stale = loading || failed === true;
-  return <div className="flex flex-col gap-2">
+function RecordTotals({ value, stale }: { value: NonNullable<DailyRecordsViewModel["snapshot"]["value"]>; stale: boolean }) {
+  const { totals, rows, offset, coverage } = value;
+  return <>
     <div role="status" className="text-body text-ui-secondary">
       {stale && "Previous result · "}{totals.records} {totals.records === 1 ? "record" : "records"} ·{" "}
-      {totals.distinctPeople} distinct {totals.distinctPeople === 1 ? "person" : "people"} · {totals.unidentified} unidentified
+      {totals.distinctPeople} distinct {totals.distinctPeople === 1 ? "person" : "people"}
+      <div>
+        {totals.identified} identified · {totals.unidentified} unidentified · {totals.restricted} restricted ·{" "}
+        {totals.olderFormat} with older evidence · {totals.notVerified} with unverified identity
+      </div>
+      {rows.length > 0 && <div>{offset + 1}–{offset + rows.length} of {totals.records} · Grouped by workflow and person on this page</div>}
     </div>
     <p className="text-caption text-ui-muted">{coverage.firstDay && coverage.lastDay
-      ? `Coverage: ${formatCalendarDate(coverage.firstDay)}–${formatCalendarDate(coverage.lastDay)} (Pacific)`
-      : "No history coverage reported."}</p>
-    {rows.length === 0 ? <p className="text-body text-ui-muted">No records match this selection.</p>
-      : <div role="region" aria-label="Record worksheet cells" tabIndex={0} className={`max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${dsFocus}`}>
-        <Table label="Daily record worksheet"><THead><TR><TH>Day (Pacific)</TH><TH>Workflow</TH><TH>Person</TH><TH>Outcome</TH><TH>Attempt and evidence</TH></TR></THead>
-          <TBody>{rows.map(row => <TR key={row.id}>
-            <TD>{formatCalendarDate(row.day)}</TD>
-            <TD>{value.workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? row.workflowId}</TD>
-            <TD className="break-words">{recordIdentityLabel(row)}</TD>
-            <TD>{row.outcome.replaceAll("-", " ")}</TD>
-            <TD><RecordEvidence row={row} onOpenRun={onOpenRun} stale={stale} /></TD>
-          </TR>)}</TBody>
-        </Table>
-      </div>}
-    <div className="flex items-center gap-2 text-body">
-      <span>{rows.length ? `${offset + 1}–${offset + rows.length} of ${totals.records}` : "0 records on this page"}</span>
-      <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={stale || offset === 0} onClick={() => { if (!stale && offset > 0) model.page(Math.max(0, offset - DAILY_RECORDS_PAGE_SIZE)); }}>Previous page</Button>
-      <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={stale || nextOffset === null} onClick={() => { if (!stale && nextOffset !== null) model.page(nextOffset); }}>Next page</Button>
-    </div>
+      ? `Coverage ${formatCalendarDate(coverage.firstDay)}–${formatCalendarDate(coverage.lastDay)} (Pacific)`
+      : "No retained records yet."}</p>
+  </>;
+}
+
+function RecordsGrid({ model, onOpenRun }: { model: DailyRecordsViewModel; onOpenRun?: OpenRun }) {
+  const { value, loading, failure, exportFailure } = model.snapshot;
+  if (!value) return null;
+  const { rows, offset, nextOffset, coverage } = value;
+  const stale = loading || Boolean(failure) || exportFailure?.kind === "stale";
+  const first = Math.max(0, offset - DAILY_RECORDS_PAGE_SIZE);
+  return <div className="flex min-w-0 flex-col gap-2">
+    <RecordTotals value={value} stale={stale} />
+    {rows.length === 0 && coverage.firstDay && <p className="text-body text-ui-muted">No records match this selection.</p>}
+    {rows.length > 0 && <div role="region" aria-label="Record worksheet cells" tabIndex={0}
+      className={`max-h-[min(70vh,640px)] min-w-0 overflow-auto sv2-card border border-ui-stroke ${dsFocus}`}>
+      <Table label="Daily record worksheet">
+        <THead><TR><TH>Day (Pacific)</TH><TH>Workflow</TH><TH>Person</TH><TH>Job</TH><TH>Result</TH><TH>Attempt and evidence</TH></TR></THead>
+        <TBody>{groupRecordPage(rows).map(row => <TR key={row.id}>
+          <TD>{formatCalendarDate(row.day)}</TD>
+          <TD>{value.workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? row.workflowId}</TD>
+          <TD className="[overflow-wrap:anywhere]">{recordIdentityLabel(row)}</TD>
+          <TD>{row.job && !row.identityRestricted ? recordJobLabel(row) : "—"}</TD>
+          <TD>{row.outcome.replaceAll("-", " ")}</TD>
+          <TD><RecordEvidence row={row} onOpenRun={onOpenRun} stale={stale} /></TD>
+        </TR>)}</TBody>
+      </Table>
+    </div>}
+    {rows.length > 0 && <div className="flex flex-wrap items-center gap-2 text-body">
+      <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={stale || offset === 0} onClick={() => {
+        if (!stale && offset > 0) model.page(first);
+      }}>Previous page</Button>
+      <Button size="sm" className="aria-disabled:opacity-45" aria-disabled={stale || nextOffset === null} onClick={() => {
+        if (!stale && nextOffset !== null) model.page(nextOffset);
+      }}>Next page</Button>
+    </div>}
   </div>;
 }
 
-function RecordExports({ model }: { model: DailyRecordsViewModel }) {
+function RecordsFailure({ failure, exporting, retry }: {
+  failure: NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>; exporting?: boolean; retry: () => void;
+}) {
+  if (failure.kind === "unreadable") {
+    return <div role="alert" className="sv2-card border border-ui-stroke p-3 text-body text-ui-secondary [overflow-wrap:anywhere]">
+      Couldn’t {exporting ? "export" : "load"} records for run {failure.runId} ({failure.workflow}). Open that run’s Logs.
+    </div>;
+  }
+  if (failure.kind === "stale") {
+    return <FailureNotice sentence="Records changed. Refresh the selection." action={{ label: "Refresh selection", onClick: retry }} />;
+  }
+  return <FailureNotice sentence={exporting ? "Couldn't download records." : "Couldn't load records."}
+    action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
+}
+
+function RecordExports({ model, retry }: { model: DailyRecordsViewModel; retry: () => void }) {
   const [format, setFormat] = useState<"xlsx" | "csv">("xlsx");
   const { snapshot, query, readOnly } = model;
-  const disabled = Boolean(readOnly || !snapshot.value?.selection.workflow || snapshot.loading || snapshot.failed || snapshot.exporting);
+  const disabled = Boolean(readOnly || !snapshot.value?.selection.workflow || !snapshot.value.totals.records
+    || snapshot.loading || snapshot.failure || snapshot.exporting || snapshot.exportFailure?.kind === "stale");
+  const dayDisabled = disabled || query.from !== query.to;
+  const scope = !query.workflow ? "Choose a workflow to export."
+    : "Day and range include all matching pages. Workbook includes all retained dates for the selected workflow and result filter.";
   return <div className="flex flex-col gap-2">
     <div className="flex flex-wrap items-end gap-2">
       <ChoicePicker label="Export format" value={format} options={[{ value: "xlsx", label: "Excel (.xlsx)" }, { value: "csv", label: "CSV" }]}
         onChange={value => setFormat(value === "csv" ? "csv" : "xlsx")} />
-      <Button className="aria-disabled:opacity-45" aria-disabled={disabled || query.from !== query.to} onClick={() => { if (!disabled && query.from === query.to) void model.download({ scope: "day", format }); }}>Export day</Button>
-      <Button className="aria-disabled:opacity-45" aria-disabled={disabled} onClick={() => { if (!disabled) void model.download({ scope: "range", format }); }}>Export range</Button>
-      <Button className="aria-disabled:opacity-45" aria-disabled={disabled} onClick={() => { if (!disabled) void model.download({ scope: "workbook", format }); }}>Export workbook</Button>
+      <Button className="aria-disabled:opacity-45" aria-disabled={dayDisabled} onClick={() => {
+        if (!dayDisabled) model.download({ scope: "day", format });
+      }}>Export day</Button>
+      <Button className="aria-disabled:opacity-45" aria-disabled={disabled} onClick={() => {
+        if (!disabled) model.download({ scope: "range", format });
+      }}>Export range</Button>
+      <Button className="aria-disabled:opacity-45" aria-disabled={disabled} onClick={() => {
+        if (!disabled) model.download({ scope: "workbook", format });
+      }}>Export workbook</Button>
     </div>
-    <p className="text-caption text-ui-muted">{readOnly ?? (!query.workflow ? "Choose a workflow to export." : "Workbook includes all dates for the selected workflow and outcome.")}</p>
+    <p className="text-caption text-ui-muted">{readOnly ?? scope}</p>
     {snapshot.exporting && <p role="status" className="text-body">Preparing download…</p>}
-    {snapshot.exportFailed && <FailureNotice sentence="Couldn't download records. Refresh the selection and try again." action={{ label: "Refresh selection", onClick: model.retry }} />}
+    {snapshot.exportFailure && <RecordsFailure failure={snapshot.exportFailure} exporting retry={retry} />}
   </div>;
 }
 
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const model = useDailyRecords();
-  return <section aria-label="Daily records" className="hub-sheets-library settings-compact-page min-w-0">
+  const section = useRef<HTMLElement>(null);
+  const retry = () => {
+    section.current?.focus();
+    model.retry();
+  };
+  return <section ref={section} tabIndex={-1} aria-label="Daily records" className="hub-sheets-library settings-compact-page min-w-0">
     <PageHeading title="Records" description="Read-only workflow records by Pacific day." />
     <div className="flex flex-col gap-4">
       <RecordFilters model={model} />
-      <RecordExports model={model} />
+      <RecordExports model={model} retry={retry} />
       {!model.valid && <FailureNotice sentence="Select up to 31 consecutive days in order." />}
       {model.snapshot.loading && <p role="status" className="text-body text-ui-muted">Loading records…</p>}
-      {model.snapshot.failed && <FailureNotice sentence="Couldn't load records." action={{ label: "Retry", onClick: model.retry }} />}
+      {model.snapshot.failure && <RecordsFailure failure={model.snapshot.failure} retry={retry} />}
       <RecordsGrid model={model} onOpenRun={onOpenRun} />
     </div>
   </section>;

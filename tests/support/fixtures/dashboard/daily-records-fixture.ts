@@ -1,26 +1,50 @@
+import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
 import { DailyRecordsWireSchema, type DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 
 export const RECORD_WORKFLOW = WorkflowIdSchema.parse("person-lookup");
 export const RECORD_RUN = "00000000-0000-4000-8000-000000000011";
 export const RECORD_DIGEST = "a".repeat(64);
+export const RECORD_TOTALS = { records: 101, distinctPeople: 2, identified: 97, unidentified: 1, restricted: 1, olderFormat: 1, notVerified: 1 };
+const EMPTY_TOTALS = { records: 0, distinctPeople: 0, identified: 0, unidentified: 0, restricted: 0, olderFormat: 0, notVerified: 0 };
+const COVERED = { firstDay: "2026-12-01", lastDay: "2026-12-21" };
 
-export function dailyRecordsFixture(query: DailyRecordsQuery) {
+export const RECORDS_STALE = new DashboardClientError({
+  kind: "http", code: "DASHBOARD_SNAPSHOT_OVERTAKEN", status: 503, message: "The dashboard selection changed.", retryable: true,
+});
+
+export const RECORDS_UNREADABLE = new DashboardClientError({
+  kind: "http", code: "DAILY_RECORDS_RUN_UNREADABLE", status: 500,
+  message: `Daily records could not read run ${RECORD_RUN} (${RECORD_WORKFLOW}). Open that run's Logs.`,
+});
+
+function recordRow(query: DailyRecordsQuery, number: number) {
+  return {
+    id: `record-${number}`, workflowId: RECORD_WORKFLOW, day: query.from,
+    runId: RECORD_RUN, parentRunId: null, itemId: "00000000-0000-4000-8000-000000000012", attempt: number + 1,
+    person: number >= 97 ? null : { key: (number === 1 ? "c" : "b").repeat(64), label: number === 1 ? null : "Synthetic person" },
+    ...(number === 97 ? { unavailableReason: "older-evidence-format" } : {}),
+    ...(number === 98 ? { unavailableReason: "identity-not-verified" } : {}),
+    ...(number === 99 ? { identityRestricted: true } : {}),
+    job: number >= 97 ? null : { kind: number === 1 ? "employment-record-number" : "position-number", number: number === 1 ? "02" : "001234" },
+    document: number >= 97 ? null : "Emergency Contact · page 1", outcome: query.outcome ?? "completed",
+    ...(number === 0 ? { retryOfRunId: "00000000-0000-4000-8000-000000000013" } : {}),
+    action: null, queuedAt: "2026-12-21T07:30:00.000Z", finishedAt: null,
+    link: { runId: RECORD_RUN, section: "logs", ...(number === 0 ? { partitionDay: "2026-12-18" } : {}) },
+  };
+}
+
+export function dailyRecordsFixture(query: DailyRecordsQuery, population: "records" | "empty" | "no-match" = "records") {
   const { month, offset = 0, selectionDigest: _digest, ...selection } = query;
-  const total = query.outcome === "failed" ? 1 : 101;
+  const totals = population !== "records" ? EMPTY_TOTALS
+    : query.outcome === "failed" ? { ...EMPTY_TOTALS, records: 1, distinctPeople: 1, identified: 1 } : RECORD_TOTALS;
+  const workflows = population === "empty" ? [] : [{
+    workflowId: RECORD_WORKFLOW, label: "Person Lookup", days: [{ day: query.from, records: 1 }],
+  }];
   return DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: "2026-12-21", month,
-    coverage: { firstDay: "2026-12-01", lastDay: "2026-12-21" },
-    workflows: [{ workflowId: RECORD_WORKFLOW, label: "Person Lookup", days: [{ day: query.from, records: 1 }] }],
-    selection, selectionDigest: RECORD_DIGEST, totals: { records: total, distinctPeople: 1, unidentified: total === 101 ? 2 : 0 },
-    offset, nextOffset: total > offset + 100 ? offset + 100 : null,
-    rows: Array.from({ length: Math.min(100, total - offset) }, (_, index) => ({
-      id: `record-${offset + index}`, workflowId: RECORD_WORKFLOW, day: query.from,
-      runId: RECORD_RUN, parentRunId: null, itemId: "00000000-0000-4000-8000-000000000012", attempt: offset + index + 1,
-      person: offset + index >= 99 ? null : { key: "b".repeat(64), label: index === 1 ? null : "Synthetic person" },
-      ...(offset + index === 99 ? { identityRestricted: true } : {}),
-      job: "Synthetic job", document: "Synthetic document", outcome: query.outcome ?? "completed",
-      action: null, queuedAt: "2026-12-21T07:30:00.000Z", finishedAt: null, link: { runId: RECORD_RUN, section: "logs", ...(index === 0 && offset === 0 ? { partitionDay: "2026-12-18" } : {}) },
-    })),
+    coverage: population === "empty" ? { firstDay: null, lastDay: null } : COVERED,
+    workflows, selection, selectionDigest: RECORD_DIGEST, totals, offset, nextOffset: totals.records > offset + 100 ? offset + 100 : null,
+    rows: Array.from({ length: Math.min(100, totals.records - offset) }, (_, index) => recordRow(query, offset + index)),
   });
 }
