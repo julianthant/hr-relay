@@ -31,6 +31,7 @@
   {"code":"ASSISTANT_CONTEXT_UNAVAILABLE","text":"Workflow details did not load, so there was no reply. Send again.","parameterKeys":[]},
   {"code":"ASSISTANT_CONVERSATION_BUSY","text":"This chat is still waiting for a reply.","parameterKeys":[]},
   {"code":"ASSISTANT_CONVERSATION_STALE","text":"This chat changed elsewhere and was reloaded.","parameterKeys":[]},
+  {"code":"ASSISTANT_EARLIER_MESSAGE_RECEIVED","text":"Your earlier message was received. Send again only if you want to send it a second time.","parameterKeys":[]},
   {"code":"ASSISTANT_EDIT_REFUSED","text":"Relay could not apply this edit.","parameterKeys":[]},
   {"code":"ASSISTANT_EDIT_STALE","text":"This changed since I read it. Ask again to use the current value.","parameterKeys":[]},
   {"code":"ASSISTANT_EFFECT_UNDERSTATED","text":"This does more than the assistant described. Nothing was done.","parameterKeys":[]},
