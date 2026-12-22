@@ -59,6 +59,15 @@ it("reads the layout before names are filled in, so a name never becomes markup"
   assert.deepEqual(resolveAssistantReply(`${reference}\n- **${reference}** failed`, table, [binding]), [say(name), list([[name, plain(" failed")]])]);
 });
 
+it("keeps a bold run or heading with a number plain, so it never looks like a value Relay filled in", () => {
+  assert.deepEqual(reply("Employee **10101010** is **missing**\n- **EID 10101010**\n## Step 2"), [
+    say(plain("Employee 10101010 is "), bold("missing")), list([[plain("EID 10101010")]]), say(plain("Step 2")),
+  ]);
+  const table = createAssistantReferenceTable(1), reference = table.issue("P", "person", "Sample 1");
+  const binding = { kind: "value-only" as const, reference, entry: table.resolve(reference, ["P"]), value: "Sample 1" };
+  assert.deepEqual(resolveAssistantReply(`**${reference} failed**`, table, [binding]), [say({ kind: "value", value: "Sample 1" }, bold(" failed"))]);
+});
+
 const COPIES = [
   { name: "a proposal", text: `**${LABEL}**\n- Sample, Avery · EID 10101010\nRuns for real and saves.\n**Reply yes to start this run.**` },
   { name: "a proof", text: "**UCPath shows T01234567 saved 11/28.**\n- [Check in UCPath](https://example.invalid)\n- You replied yes · 9:31 AM" },
