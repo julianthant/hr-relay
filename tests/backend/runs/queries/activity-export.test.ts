@@ -39,7 +39,6 @@ describe("the Activity report's CSV export", () => {
     }
 
     assert.ok(rows.indexOf("How this report is counted") < rows.indexOf("Totals"));
-    // The error rate is the tile's own derivation, not a second rounding.
     assert.ok(rows.includes("Error rate %,50"));
   });
 

@@ -63,7 +63,6 @@ export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: An
   return bySubject;
 }
 
-/** A start planner refusal can also come from an active dry run. */
 export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string, conflict: ActiveStartConflict): ProposalDuplicate | undefined {
   const run = guard.runs(descriptor.id).find(run => run.envelope.itemId === conflict.itemId && run.envelope.runId === conflict.runId
     && (run.lifecycle.state !== "terminal" || isRealDuplicate(run)) && runSubject(descriptor, run) === subject);
