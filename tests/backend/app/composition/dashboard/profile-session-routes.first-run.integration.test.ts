@@ -123,6 +123,7 @@ it("serves the original local startup report at Finish and replays it without ch
         proveUnused(roots);
       } finally { Object.defineProperty(process, "platform", platform); }
     });
+    using _host = vi.spyOn(processClosure.profileProcessQuery, "supported").mockReturnValue(true);
     using _query = vi.spyOn(processClosure.profileProcessQuery, "spawnSync").mockImplementation(command => ({ pid: 0, output: [], stderr: "", status: 0, signal: null,
       stdout: command === "/bin/ps" ? " 1 synthetic-proof\n" : "p1\nfcwd\ntDIR\nn/synthetic-other-root\n" }));
     const erased = await ready.post("/api/v1/profile/delete-account", { confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch }, sessionCredential);

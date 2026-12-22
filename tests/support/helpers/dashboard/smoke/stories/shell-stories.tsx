@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { EmptyState, FailureNotice, Notice, PageHeading, Panel, PanelBody, ReadOnlyTag, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
 import { PageTagContext } from "../../../../../../src/dashboard/ds/primitives/page-notice-model.js";
 import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -47,7 +48,7 @@ const BANNER = {
     render: () => <StoryFrame><LateNotice sticky tone="warning" title="Person Lookup has no worker. Open Sessions." /></StoryFrame> },
 } satisfies Record<Banner, Story>;
 
-type QueueSlot = "failed" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
+type QueueSlot = "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
 const slot = (title: string, body: () => React.ReactNode, extra: Partial<Story> = {}): Story => ({ title,
   render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column">
     <h1 className="sr-only">Person Lookup queue</h1>{body()}</div><div className="dashboard-log-column" /></div></main></StoryFrame>, ...extra });
@@ -55,9 +56,11 @@ const emptyPanel = (title: string, description: string) => <Panel className="min
 const QUEUE_SLOT = {
   failed: slot("The queue could not be loaded", () => <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
     <FailureNotice sentence="Couldn't load the queue." action={{ label: "Retry", onClick: noop }} /></PanelBody></Panel>, { ready: 'text="Couldn\'t load the queue."' }),
+  "deletion-withdrawn": slot("An account deletion that did not finish", () => <Panel className="min-h-0"><PanelBody className="p-[var(--ds-space-page)]">
+    <FailureNotice {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} /></PanelBody></Panel>, { ready: 'text="Account not deleted: disk full."' }),
   loading: slot("The queue loading", () => <QueueSkeleton />, { slowFetch: { region: '[aria-label="Queue"]' } }),
   "invalid-date": slot("A date that is not a date", () => emptyPanel("Choose a valid date", "Enter a date as month, day and year.")),
-  "no-workflows": slot("A server with no workflows", () => emptyPanel("No workflows available", "This server serves no workflows. Check Settings for availability.")),
+  "no-workflows": slot("A server with no workflows", () => emptyPanel("No workflows available", "Check Settings.")),
   "workflow-unavailable": slot("A workflow this build does not serve", () => emptyPanel("Workflow unavailable", "Workflow person-lookup is not served by this build.")),
 } satisfies Record<QueueSlot, Story>;
 

@@ -145,7 +145,7 @@ export function CancelSignupDialog({ cancellation: { open, trigger, recovery, di
   };
   return <Dialog open={open} onOpenChange={next => { if (!next) dismiss(); }}>
     <DialogContent size="sm" title="Cancel setup?"
-      description="Your unfinished profile and entered credentials are removed from this computer. Devices already added stay in Duo." onCloseAutoFocus={event => {
+      description="Removes your unfinished profile and credentials from this computer. Devices stay in Duo." onCloseAutoFocus={event => {
         event.preventDefault();
         (recovery.current ?? (trigger.current?.isConnected && !trigger.current.hasAttribute("disabled") ? trigger.current : heading.current))?.focus();
       }}>

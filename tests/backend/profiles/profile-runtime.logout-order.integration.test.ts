@@ -180,6 +180,37 @@ it("commits the logout hold and run pause before stopping supervision and settli
   }
 });
 
+it.each([
+  { revocation: "not-needed", signedIn: false, recorded: "not-needed" },
+  { revocation: "not-needed", signedIn: true, recorded: "local" },
+  { revocation: "unconfirmed", signedIn: true, recorded: "unconfirmed" },
+] as const)("records an Assistant disconnect as $recorded for the deletion", async ({ revocation, signedIn, recorded }) => {
+  const createAccount = accountService.createChatGptAccountService;
+  vi.spyOn(accountService, "createChatGptAccountService").mockImplementation(input => ({
+    ...createAccount(input),
+    async signOut(prepareBoundary) {
+      const commit = await prepareBoundary?.();
+      commit?.(revocation, signedIn);
+      return { state: "signed-out", remoteRevocation: revocation };
+    },
+  }));
+  const profile = await createBoundProfileFixture({ sharedMachine: true }), commits: string[] = [];
+  const runtime = runtimeFor(profile.machine, []);
+  try {
+    const active = runtime.storage.session.openInstallationPerson(signIn);
+    assert.equal(active.state, "active");
+    runtime.storage.selectedContext(active.token);
+    await runtime.logout.drainForLogout(active.token, { async close() {}, commit(assistant) {
+      commits.push(assistant);
+      return () => {};
+    } });
+    assert.deepEqual(commits, [recorded]);
+  } finally {
+    try { await runtime.logout.close("shutdown"); }
+    finally { await profile.close(); }
+  }
+});
+
 it("commits cold logout settlement before publishing completion and releasing stopped custody", async () => {
   const profile = await createBoundProfileFixture(), effects: string[] = [];
   const clock = manualClock(new Date(signIn.at));

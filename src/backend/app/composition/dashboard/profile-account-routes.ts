@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { z } from "zod";
+import { DismissAccountDeletionNoticeSchema } from "../../../../models/profiles/account-deletion-notice.js";
 import {
   CancelProfileOnboardingDuoRequestSchema,
   CompleteProfileOnboardingRequestSchema,
@@ -27,6 +28,7 @@ type Session = Pick<ProfileRuntimeStorage["session"],
 
 interface ProfileAccountRouteDeps {
   readonly session: Session;
+  readonly dismissDeletionNotice: (profileId: string, noticeId: string) => void;
   readonly current: (request: Request) => Readonly<{ token: string; profileId: string; epoch: number }>;
   readonly clock: Pick<Clock, "now">;
   readonly publicFailure: (error: Error) => void;
@@ -97,6 +99,12 @@ export function registerProfileAccountRoutes(app: DashboardApp, deps: ProfileAcc
     const request = ProfileDetailsChangeRequestSchema.parse(await c.req.json());
     const result = session.changeDetails(current(c.req.raw).token, request);
     return c.json(ProfileDetailsChangeResultSchema.parse(result.state === "changed" ? result : { state: "refused", code: result.code }));
+  });
+  app.post("/api/v1/profile/account/deletion-notice/dismiss", async c => {
+    const { profileId } = current(c.req.raw);
+    const request = DismissAccountDeletionNoticeSchema.parse(await c.req.json());
+    deps.dismissDeletionNotice(profileId, request.noticeId);
+    return c.json(request);
   });
   app.get("/api/v1/profile/account/duo-keys", c => {
     const { token, profileId, epoch } = current(c.req.raw);

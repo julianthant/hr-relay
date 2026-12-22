@@ -9,6 +9,7 @@ import { composeDashboardApplication } from "../../../../../src/backend/app/comp
 import { startRebuildRuntime } from "../../../../../src/backend/app/composition/runtime-composition.js";
 import * as fileIdentity from "../../../../../src/backend/storage/file-identity.js";
 import { appendLocalDebug, readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
+import { profileProcessQuery } from "../../../../../src/backend/storage/maintenance/process-closure.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
 import { ProfileRegistryDocumentSchema } from "../../../../../src/models/profiles/profile.js";
@@ -92,6 +93,7 @@ it.each(["Pause all and quit", "SIGINT during erasure"] as const)("%s closes and
       const interrupt = await signal.promise;
       const registryPath = join(f.machine.stateRoot, "machine", "profiles.json");
       const activeEpoch = f.machine.readProfileRegistry().sessionGeneration;
+      using _host = vi.spyOn(profileProcessQuery, "supported").mockReturnValue(true);
       const logout = fetch(`${origin}/api/v1/profile/delete-account`, { method: "POST", headers,
         body: JSON.stringify({ confirmed: true, expectedProfileId: registry.activeProfileId, expectedEpoch: activeEpoch }) });
       await Promise.race([enteredDrain.promise, logout.then(response => { throw new Error(`logout returned before drain: ${response.status}`); })]);

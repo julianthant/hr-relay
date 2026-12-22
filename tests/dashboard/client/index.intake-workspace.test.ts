@@ -275,7 +275,7 @@ it("restores a retained lost reply in the remounted intake workspace and checks 
   await h.render();
 
   const announcement = h.host.querySelector('[data-intake-problem] [role="status"]');
-  assert.match(announcement?.textContent ?? "", /It may or may not have been saved/u);
+  assert.match(announcement?.textContent ?? "", /May or may not be saved/u);
   assert.doesNotMatch(h.host.textContent ?? "", /Synthetic private delivery detail/u);
   assert.equal(h.button("Check rows again").disabled, true);
   await flush(() => h.button("Check rows again").click());
@@ -307,7 +307,7 @@ it("keeps the unknown intake result through a failed session read and its retry"
   await flush(() => h.button("Check rows again").click());
   await h.render(true, 1);
   assert.match(h.host.textContent ?? "", /Could not read the latest session/u);
-  assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
+  assert.match(h.host.textContent ?? "", /May or may not be saved/u);
   assert.doesNotMatch(h.host.textContent ?? "", /Synthetic private read detail/u);
   const check = h.button("Check what happened");
   assert.equal(check.disabled, false);
@@ -316,7 +316,7 @@ it("keeps the unknown intake result through a failed session read and its retry"
   await flush(() => retry.click());
   assert.equal(document.activeElement?.matches("[data-intake-status]"), true);
   assert.match(h.host.textContent ?? "", /Reading the latest session/u);
-  assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
+  assert.match(h.host.textContent ?? "", /May or may not be saved/u);
   assert.equal(check.isConnected && check.disabled, true);
   assert.equal(h.button("Check rows again").disabled, true);
   await flush(() => {
@@ -333,7 +333,7 @@ it("keeps the unknown intake result through a failed session read and its retry"
   assert.equal(h.readUrls.length, 3);
   assert.ok(h.readUrls.every(url => url === h.readUrls[0]));
   await flush(() => check.click());
-  assert.match(h.host.textContent ?? "", /It may or may not have been saved/u);
+  assert.match(h.host.textContent ?? "", /May or may not be saved/u);
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.readUrls.filter(url => url.includes("/commands/")).length, 1);
   const sent = IntakeCommandRequestSchema.parse(h.calls[0]);

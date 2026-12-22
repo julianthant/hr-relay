@@ -7,7 +7,6 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { fsyncPath } from "../private-path.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { sameDirectory, createPrivateLock, noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory, type DirectoryIdentity } from "./credential-safe-file.js";
-import { maxBytes } from "./canonical-credential-format.js";
 import { encode } from "./canonical-credential-crypto.js";
 import { credentialAccess } from "./canonical-credential-access.js";
 import { credentialWrites, type CredentialWrites } from "./canonical-credential-writes.js";
@@ -18,7 +17,6 @@ import { type CanonicalCredentialKind, type CanonicalCredentialRecord, Canonical
 
 export { type CanonicalCredentialRecord, CanonicalCredentialError, CredentialMaintenanceHold } from "./canonical-credential-errors.js";
 export { CanonicalCredentialPublicationSourceSchema, CanonicalCredentialHeadSchema } from "./canonical-credential-format.js";
-export const MAX_CANONICAL_CREDENTIAL_BYTES = maxBytes;
 export { CanonicalCredentialOperationSchema, canonicalCredentialHeadReading } from "./canonical-credential-paths.js";
 export * from "./canonical-credential-startup.js";
 export * from "./canonical-credential-snapshots.js";
@@ -52,6 +50,23 @@ export function settleRetiredFirstDuo(machine: RuntimeAdmission, operation: DuoR
     if (publish) owner.commitDuoReenrol(intent);
     return owner.inspectDuoReenrolCommit(intent);
   } finally { admission.release(); }
+}
+
+export async function withRetiredCredentials<T>(machine: RuntimeAdmission, profileId: string,
+  work: (owner: ReturnType<typeof canonicalCredentialOwner>) => Promise<T>): Promise<T> {
+  const assertRetired = () => {
+    machine.assertWritable();
+    machine.checks.assertExclusive();
+    machine.lifetime.assertRuntimeAvailable();
+    const registry = machine.readProfileRegistry();
+    if (registry.activeProfileId !== null && registry.activeProfileId !== profileId
+      || machine.machine.readProfileOperations().some(row => row.kind === "logout" && row.phase !== "complete")
+      || !registry.profiles.some(row => row.profileId === profileId && row.lifecycle === "ready" && row.credentialState === "saved")) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
+  };
+  assertRetired();
+  const admission = machine.profiles.admitProfile(profileId);
+  try { return await work(canonicalCredentialOwner(admission, { beforeReplace: assertRetired }, assertRetired)); }
+  finally { admission.release(); }
 }
 
 export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission) {

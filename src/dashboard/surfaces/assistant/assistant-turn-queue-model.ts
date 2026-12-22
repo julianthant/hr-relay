@@ -15,7 +15,7 @@ class AssistantTurnDeliveryUnknown extends Error {
   constructor() { super(ASSISTANT_UNKNOWN_NOTICE); }
 }
 
-const progressOf = ({ chain, sessions, crossCheck }: AssistantM1ConversationWire) => JSON.stringify([chain, sessions, crossCheck]);
+const progressOf = ({ chain, sessions, crossCheck, proposals }: AssistantM1ConversationWire) => JSON.stringify([chain, sessions, crossCheck, proposals]);
 
 function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: AssistantM1ConversationWire): boolean {
   return last?.revision !== view.revision || last.turnQueue?.revision !== view.turnQueue?.revision || progressOf(last) !== progressOf(view);

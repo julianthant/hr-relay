@@ -45,9 +45,9 @@ export function createMachine(self: RuntimeAdmission): AdmissionMachine {
       assertMachineRuntime(self);
       lease().assertProfileAccountDeletionArchiveClear(profileId, epoch);
     },
-    prepareProfileAccountDeletion: (profileId, epoch) => {
+    prepareProfileAccountDeletion: (profileId, epoch, assistant) => {
       assertMachineRuntime(self);
-      return lease().prepareProfileAccountDeletion(profileId, epoch);
+      return lease().prepareProfileAccountDeletion(profileId, epoch, assistant);
     },
     deleteProfileAccount: (profileId, epoch, attempt) => {
       assertMachineRuntime(self);

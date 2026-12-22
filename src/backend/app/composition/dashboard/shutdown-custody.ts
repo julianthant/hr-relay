@@ -9,7 +9,7 @@ import { AuthoritySourceClosureUnprovedError,assertSourceClosuresProved,hasUnpro
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { DashboardHttpListener } from "../../../transports/http/http-server.js";
 import { type DashboardHttpServer } from "../../../transports/http/http-server.js";
-import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
+import type { AccountDeletionCommit, ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { backupNotedPeopleAtCleanShutdown, noteShutdownBackup } from "../shutdown-backup.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import type { DashboardComposeInput, DashboardStopFailure } from "./runtime-contracts.js";
@@ -125,7 +125,7 @@ export function composeDashboardShutdown(input: ShutdownInput): DashboardRuntime
     port: server.port,
     notificationStatus: notificationObserver.status,
     noteWriter,
-    async drainForLogout(commit?: () => void): Promise<void> {
+    async drainForLogout(commit?: AccountDeletionCommit): Promise<void> {
       await profile.runtime.logout.drainForLogout(profile.token, commit === undefined ? undefined : { close: input.stopLogWriter, commit });
       if (commit === undefined) await input.stopLogWriter();
     },

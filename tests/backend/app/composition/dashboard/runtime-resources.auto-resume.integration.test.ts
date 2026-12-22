@@ -14,7 +14,7 @@ import { createBoundProfileFixture } from "../../../../support/helpers/admission
 import { runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
-it("resumes shutdown and sign-out pauses when the signed-in dashboard starts", async () => {
+it("resumes only shutdown pauses when the signed-in dashboard starts", async () => {
   const f = await createBoundProfileFixture();
   const clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
@@ -44,7 +44,7 @@ it("resumes shutdown and sign-out pauses when the signed-in dashboard starts", a
     for (const previous of paused) {
       const { runId } = previous.envelope;
       const current = database.authority.runs.get(runId); assert.ok(current);
-      if (previous.pause?.origin === "operator") {
+      if (previous.pause?.origin !== "shutdown") {
         assert.deepEqual(current, previous);
         assert.equal(database.authority.lifecycleJournal.findRunResume(runId), undefined);
       } else {

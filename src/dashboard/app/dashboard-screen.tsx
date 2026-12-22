@@ -1,7 +1,7 @@
 import { TriangleAlert } from "lucide-react";
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
-import { Button, EmptyState } from "../ds/ui.js";
+import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
 import { REOPEN_RELAY, startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
 import { DeleteAccountControl } from "../surfaces/settings/general/ui-settings-records-general-paths.js";
@@ -10,6 +10,7 @@ import { OnboardingSetup } from "../surfaces/shell/onboarding-setup.js";
 import { Onboarding } from "../surfaces/shell/onboarding.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { accountPageOf, dashboardScreen, onboardingStep, type DashboardSession } from "./dashboard-session-model.js";
+import { deletionNoticeText } from "./deletion-notice-model.js";
 import { LoadedApp } from "./loaded-app.js";
 import { ViewNavigationProvider } from "./navigation/view-navigation.js";
 import type { WorkspaceInput } from "./workspace-input.js";
@@ -50,19 +51,37 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
 function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onErased }: { publicProfile: DashboardSession["publicProfile"]; onErased: () => void }) {
   if (accountDeletion.state === "idle") return <DeleteAccountControl presentation={{ state: "ready", onConfirm: () => { void deleteAccount(onErased); } }} />;
   if (accountDeletion.state === "deleting") return <DeleteAccountControl presentation={{ state: "deleting" }} />;
+  if (accountDeletion.recorded === true) {
+    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `Relay tries to finish the deletion at the next start. ${REOPEN_RELAY}` }} />;
+  }
+  if (accountDeletion.recorded === "unknown") {
+    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: startupProblem("PROFILE_ACCOUNT_DELETION_REFUSED") }} />;
+  }
   const restart = accountDeletion.state === "refused" ? startupNeedsRestart(accountDeletion.code) : accountDeletion.reason === "incomplete";
   const message = accountDeletion.state === "refused"
-    ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? startupProblem(accountDeletion.code) : operatorFailureSentence(accountDeletion.code)
+    ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? `Account not deleted. ${REOPEN_RELAY}` : operatorFailureSentence(accountDeletion.code)
     : accountDeletion.reason === "pending" ? "Data erasure is still pending."
       : accountDeletion.reason === "incomplete" ? `Workspace closure is incomplete. ${REOPEN_RELAY}`
         : "Relay couldn’t confirm data erasure.";
-  const readback = restart ? "Reload is only for checking the workspace after Relay reopens." : "Reload Relay to check the workspace.";
-  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `${message} ${readback}` }} />;
+  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: restart ? message : `${message} Reload Relay to check the workspace.` }} />;
+}
+
+function DeletionNotice({ session: { active, client, publicProfile } }: { session: DashboardSession }) {
+  const [failed, setFailed] = useState(false);
+  if (active?.deletionNotice === undefined) return null;
+  const { deletionNotice, ...current } = active;
+  const dismiss = () => {
+    client.dismissAccountDeletionNotice(deletionNotice.noticeId).then(() => publicProfile.settleProfile(current), () => setFailed(true));
+  };
+  return <div className="flex flex-col gap-2 px-[var(--ds-space-base)] pt-[var(--ds-space-base)]">
+    <FailureNotice {...deletionNoticeText(deletionNotice)} onDismiss={dismiss} />
+    {failed && <FailureNotice sentence="Relay couldn’t dismiss the notice." detail="Try again." />}
+  </div>;
 }
 
 function profileOf(session: DashboardSession, onErased: () => void, ownsAccountRoute: () => boolean): WorkspaceInput["profile"] {
   const { active, publicProfile, target } = session;
-  return { target, accountPage: accountPageOf(session, ownsAccountRoute),
+  return { target, accountPage: accountPageOf(session, ownsAccountRoute), deletionNotice: <DeletionNotice session={session} />,
     deleteAccount: active !== undefined ? <DeleteAccount key={`${active.profileId}:${active.epoch}`} publicProfile={publicProfile} onErased={onErased} /> : undefined };
 }
 
@@ -82,7 +101,7 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
   const duoSetup = <OnboardingSetup key={draft && `${draft.profileId}:${draft.operationId}`} page="fast" port={port} />;
   switch (keepLaunch ? "workspace" : screen) {
     case "invalid-link":
-      return <EmptyState title="Invalid navigation link" description="The view parameters are invalid. Open the dashboard to recover." action={<Button onClick={openDashboard}>Open dashboard</Button>} />;
+      return <EmptyState title="Invalid navigation link" description="This link is not valid." action={<Button onClick={openDashboard}>Open dashboard</Button>} />;
     case "duo-reenrol": case "duo-setup":
       return duoSetup;
     case "startup":

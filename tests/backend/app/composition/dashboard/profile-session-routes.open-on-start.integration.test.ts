@@ -258,6 +258,8 @@ it("opens one empty workspace for concurrent cold reads and refuses erase withou
       body: JSON.stringify({ confirmed: true, expectedProfileId: state.profileId, expectedEpoch: state.epoch }) });
     assert.deepEqual(await erased.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
     assert.equal(f.machine.readProfileRegistry().profiles[0]?.profileId, state.profileId);
+    assert.equal(f.machine.readProfileRegistry().activeProfileId, state.profileId);
+    assert.equal(existsSync(join(f.root, ".tracker", "control", "account-deletion.json")), false);
     assert.equal(census.mock.calls.length, 0);
   } finally {
     await app.stop();
@@ -428,6 +430,7 @@ it("treats every removed login route as unknown and requires current authority f
     const erased = await world.post("delete-account", confirmation, current);
     assert.deepEqual([erased.status, await erased.json()], [409, { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED" }]);
     assert.equal(world.machine().readProfileRegistry().profiles[0]?.profileId, state.profileId);
+    assert.deepEqual(world.machine().readProfileRegistry(), before);
     assert.equal(census.mock.calls.length, 0);
   } finally { await world.close(); }
 });

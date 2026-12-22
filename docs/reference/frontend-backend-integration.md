@@ -755,6 +755,8 @@ Only an HTTP 200 signed-out acknowledgment without pending logout or resume clea
 credential and triggers one uncredentialed state read for a fresh workspace. Refused, nonfinal
 and lost replies keep erasure locked across Settings navigation. The dashboard waits for an
 independent recovery check without automatically opening a workspace or resending the command.
+When startup withdraws an unfinished erasure, the active profile state carries `deletionNotice` with
+the reason and Assistant result. Dismissing it posts its `noticeId` and removes the stored notice.
 
 `POST /api/v1/profile/account/details`
 `{name?: {firstName, lastName}, initials?, timekeeperName?, timekeeperInitials?}` changes the current
@@ -887,4 +889,4 @@ In a staging or development checkout, `npm run backend` starts the BFF and `npm 
 
 `src/backend/storage/sqlite/assistant-history.ts` stores accepted-turn metadata, structured replies and per-call usage. It binds live settlement to the accepted-turn identity and database profile. After-commit hooks publish capability changes only after the authority transaction commits. Interrupted delivery remains unknown. Imported text remains display-only.
 
-`src/backend/storage/sqlite/assistant-proposals.ts` stores rendered proposal bindings, answer claims, row results and session claims. It binds a typed answer to the rendered message and digest, holds each effect to one claim, and preserves unknown settlement. The current schema registers the history and proposal stores and their conversions under `src/backend/storage/sqlite/migrations.ts`.
+`src/backend/storage/sqlite/assistant-proposals.ts` stores rendered proposal bindings, answer claims, row results and session claims. It binds a typed answer to the rendered message and digest, holds each effect to one claim, and preserves unknown settlement. The conversation read derives its `proposals` marks from these records: the reply, the first part that belongs to the proposal, and whether it is open, answered or superseded. An answered mark also names the answering message and its time. A worksheet check has no proposal record, so `src/backend/assistant/worksheet-check-plan.ts` derives its mark from the saved request and reply; it is open only while the running service still holds it. The dashboard frames a proposal only from that mark, never from wording. The current schema registers the history and proposal stores and their conversions under `src/backend/storage/sqlite/migrations.ts`.

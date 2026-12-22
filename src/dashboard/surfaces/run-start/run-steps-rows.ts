@@ -17,8 +17,13 @@ type ServedRowFacts = Readonly<{
 const LOCK_NOTE: Readonly<Record<StartRowLockReason, string>> = {
   "form-action": "Form action · required",
   approval: "Approval required",
-  "bound-read": "Required read · a later step uses what it finds",
-  "guard-read": "Required read · it guards a live step",
+  "bound-read": "Required",
+  "guard-read": "Required",
+};
+
+export const LOCK_REASON: Partial<Record<StartRowLockReason, string>> = {
+  "bound-read": "A later step uses what it finds",
+  "guard-read": "It guards a live step",
 };
 
 function systemNote(systems: readonly BrowserSystemId[] | undefined): string | undefined {

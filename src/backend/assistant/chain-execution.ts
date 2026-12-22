@@ -229,7 +229,7 @@ async function review(flow: Flow, steps: readonly Step[]) {
   if (drafts.length === 0) return undefined;
   const waiting = new Set(drafts.map(draft => draft.stepId));
   flow.chain = { ...flow.chain, state: "waiting-for-yes", steps: flow.chain.steps.map(step => waiting.has(step.id) ? { ...step, state: "waiting-for-yes" } : step) };
-  if (!drafts.some(({ draft }) => draft.reply !== undefined)) draftParts.push(plain("Reply yes to approve these steps."));
+  draftParts.push(drafts.flatMap(({ draft }) => draft.reply?.slice(-1) ?? [])[0] ?? plain("Reply yes to approve these steps."));
   return answer(drafts);
 }
 
