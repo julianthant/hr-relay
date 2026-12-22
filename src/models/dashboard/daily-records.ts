@@ -29,6 +29,7 @@ export const DAILY_RECORD_ACTION_LABELS = Object.freeze({
 } satisfies Record<z.infer<typeof WriteCompletionKindSchema>, string>);
 
 export const DAILY_RECORDS_EXPORT_EMPTY = "No retained daily records match this selection.";
+export const DAILY_RECORDS_FUTURE = "Daily records are available through today.";
 export function emergencyContactPageLabel(page: number | null | undefined) {
   return page == null ? null : `Emergency Contact · page ${String(page)}`;
 }

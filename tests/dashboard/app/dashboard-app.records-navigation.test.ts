@@ -4,14 +4,13 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { parseViewRoute } from "../../../src/dashboard/app/navigation/view-route-model.js";
-import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { runDisplayId } from "../../../src/dashboard/surfaces/shared/status/run-display-model.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import type { DailyRecordsQuery } from "../../../src/models/dashboard/daily-records.js";
-import { dailyRecordsFixture, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_UNREADABLE } from "../../support/fixtures/dashboard/daily-records-fixture.js";
+import { dailyRecordsFixture, RECORDS_FUTURE, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_UNREADABLE } from "../../support/fixtures/dashboard/daily-records-fixture.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { DEFAULT_DASHBOARD_PROFILE } from "../../support/helpers/dashboard/mock-world/fixture-profile.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
@@ -259,9 +258,7 @@ it("keeps a pending download, the second page and a date draft when Settings sea
 it.each(["linked", "typed"] as const)("explains a %s future Records date without offering Retry", async input => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
-    if (query.to > "2026-12-21") throw new DashboardClientError({
-      kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: "Daily records are available through today.",
-    });
+    if (query.to > "2026-12-21") throw RECORDS_FUTURE;
     return dailyRecordsFixture(query);
   });
   const host = document.body.appendChild(document.createElement("div"));
@@ -278,7 +275,7 @@ it.each(["linked", "typed"] as const)("explains a %s future Records date without
     const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]');
     await vi.waitFor(() => expect(alert()?.textContent).toBe("Choose dates through today (Pacific)."));
     expect(alert()?.querySelector("button")).toBeNull();
-    expect(dailyRecords).toHaveBeenCalledTimes(input === "linked" ? 0 : 1);
+    expect(dailyRecords).toHaveBeenCalledTimes(input === "linked" ? 1 : 2);
     await clickButton(host, "Today (Pacific)");
     await vi.waitFor(() => expect(dailyRecords.mock.lastCall?.[0]).toMatchObject({ from: "2026-12-21", to: "2026-12-21" }));
     expect(alert()).toBeNull();

@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { DAILY_RECORDS_EXPORT_EMPTY, DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE, DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsSelectionSchema, DailyRecordsWireSchema,
+import { DAILY_RECORDS_EXPORT_EMPTY, DAILY_RECORDS_FUTURE, DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE, DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsSelectionSchema, DailyRecordsWireSchema,
   type DailyRecord, type DailyRecordsExportRequest, type DailyRecordsExportRow, type DailyRecordsQuery, type DailyRecordsWire } from "../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/queue-fields.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
@@ -80,16 +80,15 @@ function workflowLabel({ labels, records }: Pick<ReaderDeps, "labels" | "records
   return Object.hasOwn(labels, id) ? labels[id] : records.resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL;
 }
 
-const dailyRecordsFuture = "Daily records are available through today.";
 const dailyRecordsExportLimit = `This export exceeds the daily records limit of ${DAILY_RECORDS_MAX_ROWS.toLocaleString("en-US")} source runs or rows. Select a shorter date range.`;
 
 export const dailyRecordsRefusalMessages: readonly string[] = [
-  dailyRecordsFuture, dailyRecordsRangeLimit, dailyRecordsExportLimit, DAILY_RECORDS_EXPORT_EMPTY,
+  DAILY_RECORDS_FUTURE, dailyRecordsRangeLimit, dailyRecordsExportLimit, DAILY_RECORDS_EXPORT_EMPTY,
 ];
 
 function dailyRecordsSnapshot({ database, clock, personKey, sourceIdentity, records }: SnapshotDeps, query: DailyRecordsQuery) {
   const today = searchPartitionDay(clock.now());
-  if (query.to > today) throw new SectionUnavailableError(dailyRecordsFuture);
+  if (query.to > today) throw new SectionUnavailableError(DAILY_RECORDS_FUTURE);
   const keyOf = (eid: string) => FingerprintSchema.parse(createHmac("sha256", personKey).update(sourceIdentity).update("\0").update(eid).digest("hex"));
   return { today, keyOf, records, sourceIdentity, personKey, generation: database.getMeta().authorityGeneration };
 }

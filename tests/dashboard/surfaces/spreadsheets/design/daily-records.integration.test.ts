@@ -14,7 +14,7 @@ import type { DailyRecordsExportRequest } from '../../../../../src/dashboard/cli
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../../src/models/dashboard/queue-fields.js";
 import { DashboardClientError } from "../../../../../src/dashboard/client/errors.js";
 import {
-  dailyRecordsFixture, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_STALE, RECORDS_UNREADABLE, RECORDS_UNREADABLE_RUN,
+  dailyRecordsFixture, RECORDS_FUTURE, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_STALE, RECORDS_UNREADABLE, RECORDS_UNREADABLE_RUN,
 } from '../../../../support/fixtures/dashboard/daily-records-fixture.js';
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
@@ -427,29 +427,64 @@ it("uses the unavailable label for a row whose workflow is missing from the serv
   }
 });
 
-it("accepts the server's day when the dashboard clock is one day behind", async () => {
+function typeDate(input: HTMLInputElement | undefined, value: string) {
+  assert.ok(input);
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+it.each(["typed", "today"] as const)("reads the server's new day when the dashboard clock stopped a day behind, %s", async action => {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const { client } = sheetsStoryServer();
-  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
+  let serverDay = "2026-12-20";
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
+    if (query.to > serverDay) throw RECORDS_FUTURE;
+    return { ...dailyRecordsFixture(query), today: serverDay };
+  });
   const clock = createServedClock("2026-12-20T20:00:00Z");
-  const dates = () => [...host.querySelectorAll<HTMLInputElement>('input[type="date"]')];
+  const press = () => act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Today (Pacific)")?.click());
   setupRecordsDom();
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
       children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
     })));
-    assert.equal(dailyRecords.mock.lastCall?.[0].to, "2026-12-20");
-    await vi.waitFor(() => assert.deepEqual(dates().map(input => input.max), ["2026-12-21", "2026-12-21"]));
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(dates()[1], "2026-12-21");
-      dates()[1]?.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    serverDay = "2026-12-21";
+    if (action === "typed") {
+      await act(async () => typeDate(host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1], "2026-12-21"));
+      assert.equal(dailyRecords.mock.calls.length, 2);
+    } else {
+      await press();
+      assert.equal(dailyRecords.mock.calls.length, 2);
+      await press();
+      assert.equal(dailyRecords.mock.calls.length, 3);
+      assert.equal(dailyRecords.mock.lastCall?.[0].from, "2026-12-21");
+    }
     assert.equal(dailyRecords.mock.lastCall?.[0].to, "2026-12-21");
-    assert.doesNotMatch(host.textContent ?? "", /Choose dates through today/u);
-    await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Today (Pacific)")?.click());
-    assert.equal(dailyRecords.mock.lastCall?.[0].from, "2026-12-21");
-    assert.equal(dailyRecords.mock.lastCall?.[0].to, "2026-12-21");
+    assert.ok(host.querySelector('[role="alert"]') === null);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows the plain date message without Retry when the dashboard clock is ahead of the server", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const { client } = sheetsStoryServer();
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
+    if (query.to > "2026-12-21") throw RECORDS_FUTURE;
+    return dailyRecordsFixture(query);
+  });
+  const clock = createServedClock("2026-12-22T20:00:00Z");
+  setupRecordsDom();
+  try {
+    await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
+      children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
+    })));
+    await vi.waitFor(() => assert.equal(host.querySelector('[role="alert"]')?.textContent, "Choose dates through today (Pacific)."));
+    assert.equal(host.querySelector('[role="alert"] button'), null);
   } finally {
     await act(async () => root.unmount());
     host.remove();

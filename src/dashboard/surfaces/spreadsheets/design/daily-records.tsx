@@ -11,12 +11,13 @@ import { formatCalendarDate, formatDayTime } from "../../../lib/date-format.js";
 import { runDisplayId } from "../../shared/status/run-display-model.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
-import { canExportRecords, groupRecordPage, monthDays, recordIdentityLabel, recordJobLabel, recordWorksheets, useDailyRecords, type DailyRecordsViewModel } from "./daily-records-model.js";
+import { canExportRecords } from "./daily-records-read.js";
+import { groupRecordPage, monthDays, recordIdentityLabel, recordJobLabel, recordWorksheets, useDailyRecords, type DailyRecordsViewModel } from "./daily-records-model.js";
 
 type OpenRun = (runId: string, day: string) => void;
 
 function RecordFilters({ model }: { model: DailyRecordsViewModel }) {
-  const { query, metadata, today, change } = model;
+  const { query, metadata, change } = model;
   const bootstrap = useDashboardCommandBinding()?.authority.epoch.bootstrap.workflows;
   const workflows = metadata?.workflows ?? [];
   const workflowOptions = [{ value: "", label: "All workflows" }, ...workflows.map(workflow => ({
@@ -33,7 +34,7 @@ function RecordFilters({ model }: { model: DailyRecordsViewModel }) {
       <ChoicePicker label="Workflow workbook" value={query.workflow ?? ""} options={workflowOptions}
         onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
       <Field label="Worksheet month">
-        <Input type="month" max={today.slice(0, 7)} value={query.month} onChange={event => {
+        <Input type="month" value={query.month} onChange={event => {
           const month = event.target.value;
           const day = monthDays(month)[0];
           change({ month, ...(day ? { from: day, to: day } : {}) });
@@ -46,15 +47,15 @@ function RecordFilters({ model }: { model: DailyRecordsViewModel }) {
     </div>
     <div className="flex flex-wrap items-end gap-2">
       <Field label="From (Pacific)">
-        <Input type="date" max={today} value={query.from} onChange={event => change({ from: event.target.value, month: event.target.value.slice(0, 7) })} />
+        <Input type="date" value={query.from} onChange={event => change({ from: event.target.value, month: event.target.value.slice(0, 7) })} />
       </Field>
       <Field label="To (Pacific)">
-        <Input type="date" max={today} value={query.to} onChange={event => change({ to: event.target.value })} />
+        <Input type="date" value={query.to} onChange={event => change({ to: event.target.value })} />
       </Field>
       <ChoicePicker label="Result" value={query.outcome ?? ""} options={[{ value: "", label: "All results" },
         ...DailyRecordSchema.shape.outcome.options.map(value => ({ value, label: DAILY_RECORD_RESULT_LABELS[value] }))]}
         onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
-      <Button size="sm" onClick={() => change({ month: today.slice(0, 7), from: today, to: today })}>Today (Pacific)</Button>
+      <Button size="sm" onClick={model.showToday}>Today (Pacific)</Button>
     </div>
   </div>;
 }
@@ -158,6 +159,7 @@ function RecordsFailure({ failure, metadata, exporting, retry }: {
 }) {
   if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} metadata={metadata} exporting={exporting} retry={retry} />;
   const action = exporting ? "Refresh selection" : "Retry";
+  if (failure.kind === "future") return <FailureNotice sentence="Choose dates through today (Pacific)." />;
   if (failure.kind === "empty") return <FailureNotice sentence={DAILY_RECORDS_EXPORT_EMPTY} />;
   if (failure.kind === "stale") {
     return <FailureNotice sentence="Records changed. Refresh the selection." action={{ label: "Refresh selection", onClick: retry }} />;
@@ -200,8 +202,7 @@ export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const model = useDailyRecords();
   const section = useRef<HTMLElement>(null);
   const { month, from, to } = model.query;
-  const invalid = model.future ? "Choose dates through today (Pacific)."
-    : month && from && to ? "Select up to 31 consecutive days in order." : "Choose a month and dates.";
+  const invalid = month && from && to ? "Select up to 31 consecutive days in order." : "Choose a month and dates.";
   const retry = () => {
     section.current?.focus();
     model.retry();
