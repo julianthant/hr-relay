@@ -12,8 +12,6 @@ import { writeFixtureDriverDeclaration, type WriteFixtureWorld } from "./write-s
 
 const protectedDocumentSession = defineWorkerSessionProvider("ucpath");
 
-/* ── protected-document variant: the permanent key derives from a protected input ── */
-
 const ProtectedDocumentInput = z.strictObject({ eid: EidSchema, documentNumber: z.string().min(1) });
 
 export function protectedDocumentFixtureKey(documentNumber: string): string {

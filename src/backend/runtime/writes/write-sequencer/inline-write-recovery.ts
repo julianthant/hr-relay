@@ -55,9 +55,9 @@ type ConfirmedAbsence = Readonly<{
 function provesOriginalAttempt(input: InlineRecoveryInput, proof: unknown): boolean {
   const { commitContract, commitInput, intent } = input;
   const transactionId = intent.status === "parked" ? intent.recheck?.transactionId : undefined;
-  if (transactionId !== undefined) return z.looseObject({ transactionId: z.literal(transactionId) }).safeParse(proof).success;
+  if (transactionId !== undefined && !z.looseObject({ transactionId: z.literal(transactionId) }).safeParse(proof).success) return false;
   const attribution = commitContract.writeSafety.attemptAttribution;
-  if (attribution === undefined) return false;
+  if (attribution === undefined) return transactionId !== undefined;
   const attempt = { writeAttemptId: intent.currentAttemptId, generation: intent.generation, fencedAt: intent.fencedAt,
     bindingProofDigest: intent.bindingProofDigest };
   return Reflect.apply(attribution, undefined, [{ input: commitInput, proof, attempt }]) === true;
@@ -182,7 +182,14 @@ function bindAttemptingRead(
     || !matchesOriginalAttempt(intent, attempt)) {
     throw new Error("write-recovery-original-attempt-mismatch");
   }
-  const retained = rebuildCommitInput(repositories, context.descriptor, context.node, { run, intent });
+  return bindOriginalInput(repositories, input, run);
+}
+
+function bindOriginalInput(
+  repositories: RecoveryDeps["authority"]["authority"], input: InlineRecoveryInput, run: WriteSequencerContext["run"],
+) {
+  const { context, intent } = input;
+  const retained = rebuildCommitInput(repositories, context.descriptor, context.node, { run, intent, originalAttempt: true });
   if (canonicalJsonStringify(retained) !== canonicalJsonStringify(input.commitInput)) {
     throw new Error("write-recovery-original-input-mismatch");
   }
@@ -207,7 +214,8 @@ async function readOriginalAttempt(
   const recheck = intent.status === "parked" ? intent.recheck : undefined;
   if (recheckKeyDigest !== undefined && recheckKeyDigest !== intent.idempotencyKeyDigest) throw new Error("parked-write-recheck-target-drift");
   const run = requireReadOwner(repositories, input);
-  const boundInput = intent.status === "attempting" ? bindAttemptingRead(repositories, input, run) : commitInput;
+  const boundInput = intent.status === "attempting" ? bindAttemptingRead(repositories, input, run)
+    : absenceOperator === undefined ? commitInput : bindOriginalInput(repositories, input, run);
   const verdict = await probe.runLiveProbe({ context, commitContract, commitInput: boundInput,
     ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });
   requireReadOwner(repositories, input);

@@ -323,7 +323,10 @@ Recovery settles a write only when one of these holds:
 - The contract declares `writeSafety.attemptAttribution` and it returns `true` for the input, proof
   and original attempt. Declare it only when the target system returns evidence unique to the attempt.
   Matching values, times or a sole match are not attribution.
-- The operator's audited recheck names one transaction ID and the verifier returns that same ID.
+- The contract declares no attribution, the operator's audited recheck names one transaction ID and the
+  verifier returns that same ID.
+
+When a contract declares attribution and the recheck names an ID, both must hold.
 
 A recheck without a transaction ID is a request to read again. "Check again" and "Saved" can send the
 same command, so it proves nothing about the attempt. A present result under `resolve-write-absent`
@@ -372,7 +375,7 @@ The check retains its actual registered task callback across task deadlines and 
 `createWriteResolutionExecutor` provides two arms:
 
 - `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. Attributed present proof settles the intent with `proofSource: "recovery-probe"`, writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
-- When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Proof attributed to the original attempt settles the original generation. An unattributed match keeps it parked. Fresh absence for the exact key permits the current build to prepare, observe and fence a new generation. An inconclusive read keeps the write parked.
+- When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Proof attributed to the original attempt settles the original generation. An unattributed match keeps it parked. Before the read, the worker rebuilds the commit input from the checkpoints the original attempt had recorded at its fence and compares it with the current input. A substituted, missing or changed prerequisite keeps the write parked without a read. An `always-rerun` prerequisite may run again, but its original output must still produce the same commit input. Fresh absence for the exact key permits the current build to prepare, observe and fence a new generation. An inconclusive read keeps the write parked.
 
 A commit with `writeSafety.idempotency.recoveryAbsence.kind` set to `unprovable` can use an empty form
 to start its first attempt. Once a write has been attempted, the same form cannot prove that it failed.
