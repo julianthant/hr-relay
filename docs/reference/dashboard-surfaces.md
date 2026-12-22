@@ -665,13 +665,19 @@ Origin-wide browser preferences are never read or adopted.
 Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a separate read-only view in Spreadsheets. Choose a workflow workbook, a Pacific
 calendar month and a daily worksheet or a range of up to 31 days. Day labels show retained source run
-counts for navigation. The worksheet separately shows the served, filtered totals for records, distinct
-people and unidentified records, and pages through attempts. Rows distinguish restricted identities,
-unidentified people and identified people whose labels are unavailable. Expand a row for evidence or
-open Logs at the served run partition. Selection changes invalidate paging and downloads.
-The three export controls download the chosen day, range or all dates for the selected workflow and
-outcome. Exports require a current selection and installed dashboard access. Switching back to
-References retains its open workbook, search and filters. OCR Records remains in run review.
+counts for navigation. Each page groups rows by workflow and opaque person key. The selection totals
+show distinct people separately from the five record counts, which add up to the total number of
+records. Rows explain restricted, unidentified and unverified identities, older evidence, and
+identified people whose labels are unavailable. Jobs show their kind and number. Expand a row for
+attempt and retry evidence or open Logs at the served run partition.
+
+Selection changes invalidate paging and downloads. A stale digest keeps the previous results marked
+and disables paging, Logs navigation and exports until the operator refreshes. An unreadable run
+failure names the run and workflow and directs the operator to Logs. Excel and CSV day or range
+exports include every matching page. Workbook exports include all dates for the selected workflow
+and outcome. Exports require an installed dashboard and verify the attachment against the current
+selection digest before saving. Switching back to References retains its open workbook, search and
+filters. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.

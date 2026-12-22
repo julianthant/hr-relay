@@ -20,11 +20,20 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 ## Records
 
 Records in Settings → Spreadsheets opens workflow workbooks with a worksheet for each Pacific day.
-The worksheet picker shows retained source runs for each day in the selected workflow. Select a
-workflow, day or date range and outcome to see the matching record, distinct-person and unidentified
-counts. Rows mark restricted identities explicitly. Page through the records, expand the evidence or
-open the run in Logs. Export the selected day, range or all dates in the selected workflow workbook
-as Excel or CSV. Records is read-only.
+Choose a workflow, day or date range and outcome. The worksheet picker shows retained source runs
+for each day. The results show the number of distinct people separately from the record count.
+The record counts add up across identified, unidentified, restricted, older evidence and unverified
+identity. The worksheet explains why a person's name is unavailable. When a job is available,
+Records shows the position number or employment record number with its leading zeros.
+
+Rows are grouped by workflow and person within each page. Expand a row for evidence or open the run
+in Logs. If Relay names an unreadable run when loading or exporting, open that run's Logs to
+investigate. If Records changes while you page or export, refresh the selection to see the current
+results before trying again.
+
+Choose Excel or CSV, then export the day, inclusive date range or workbook. Day and range include
+all matching pages. Workbook includes all retained dates for that workflow and outcome. Records is
+read-only. Employee names and job numbers appear in Records and its downloads.
 
 ## Intake
 
