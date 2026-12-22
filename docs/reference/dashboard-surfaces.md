@@ -333,7 +333,7 @@ When every check passes it announces All checks passed, and the visible row says
 When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
 once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
 inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control
-receives focus. Closing Settings keeps the draft in the mounted workspace and reads readiness
+receives focus. After a page reload at review, only the failed check’s button opens Account. Closing Settings keeps the draft in the mounted workspace and reads readiness
 again. Even a one-click rerun now waits for an explicit launch. If setup is still missing, use
 the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
 confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.

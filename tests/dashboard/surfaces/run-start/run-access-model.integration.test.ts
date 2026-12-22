@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement, useState, type ReactElement } from "react";
 import { afterEach, it, vi } from "vitest";
+import type { AppRouteState } from "../../../../src/dashboard/app/navigation/url-state.js";
+import { ViewNavigationProvider } from "../../../../src/dashboard/app/navigation/view-navigation.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { createSettingsQueries } from "../../../../src/dashboard/client/queries/settings-queries.js";
 import { createDashboardTransport } from "../../../../src/dashboard/client/transport.js";
@@ -94,6 +96,60 @@ it.each(["untouched", "input", "close"] as const)("keeps keyboard landing after 
   assert.deepEqual([planned.mock.calls, executed.mock.calls, h.closed], [[], [], []]);
   await dialog.press("1 Input");
   assert.equal(dialog.typedInput().value, h.TYPED);
+});
+
+it("keeps moved focus and the review open through a later background readiness read", async () => {
+  const open = vi.fn();
+  const report = h.readiness([duo]);
+  const refreshed = Promise.withResolvers<typeof report>();
+  let readiness = Promise.resolve(report);
+  const readPreflight = vi.fn(() => readiness);
+  const emptyKeys = () => ({ read: async () => ({ revision: 2, keys: [] }) });
+  const props = { settingsFix: { duoKeys: emptyKeys(), open } };
+  const dialog = await h.openDialog(h.stubClient({ readPreflight }));
+  await dialog.rerender(props);
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  await settleAll();
+  assert.deepEqual(open.mock.calls, [["account", "security.duo"]]);
+  await dialog.rerender({ ...props, hidden: true });
+  await dialog.rerender(props);
+  await settleAll();
+  const fix = () => document.querySelector('[data-run-check-fix="browser.duo-key"]');
+  assert.ok(fix());
+  assert.equal(document.activeElement === fix(), true, "completed return lands on review");
+  const option = h.buttons().find(button => h.buttonName(button) === "1 Input");
+  assert.ok(option);
+  option.focus();
+  const reads = readPreflight.mock.calls.length;
+  readiness = refreshed.promise;
+  await dialog.rerender({ settingsFix: { duoKeys: emptyKeys(), open } });
+  assert.equal(readPreflight.mock.calls.length, reads + 1);
+  assert.match(dialog.text(), /Checking/u);
+  await act(async () => refreshed.resolve(report));
+  await settleAll();
+  assert.ok(fix());
+  assert.equal(document.activeElement === option, true, "background read keeps operator focus");
+  assert.equal(open.mock.calls.length, 1);
+});
+
+function RestoredReview({ children }: { readonly children?: ReactElement }) {
+  const [route, setRoute] = useState<AppRouteState>({ start: true, view: { launchServed: h.WORKFLOW_ID, launchStage: "Start", launchCustomize: false } });
+  return createElement(ViewNavigationProvider, { route, setRoute, children });
+}
+
+it("waits for the operator to open Account after a reload restores the review", async () => {
+  const open = vi.fn();
+  const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => h.readiness([duo]) }), undefined, undefined,
+    element => createElement(RestoredReview, null, element));
+  await dialog.rerender({ settingsFix: { duoNotSetUp: true, open } });
+  await settleAll();
+  assert.equal(dialog.stage(), "Start");
+  const fix = document.querySelector<HTMLButtonElement>('[data-run-check-fix="browser.duo-key"]');
+  assert.ok(fix);
+  assert.deepEqual(open.mock.calls, []);
+  await act(async () => fix.click());
+  assert.deepEqual(open.mock.calls, [["account", "security.duo"]]);
 });
 
 it.each([false, true])("keeps saved synthetic credentials out of launcher responses, rerun = %s", async rerun => {

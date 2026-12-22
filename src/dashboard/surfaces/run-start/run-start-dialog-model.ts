@@ -75,11 +75,17 @@ function focusReview(check: string) {
   (fix ?? row ?? document.querySelector<HTMLElement>(".launch-dialog"))?.focus();
 }
 
+function restoredReview(restored: RefObject<boolean>, open: boolean, { currentStage }: Lifecycle): boolean {
+  if (!open || currentStage !== "Start") restored.current = false;
+  return restored.current;
+}
+
 function useRunCheckNavigation(checks: Checks, props: RunStartDialogProps, lifecycle: Lifecycle) {
   const { open, hidden, settingsFix, rerun } = props;
   const { workflowId, installed, view, send } = lifecycle;
   const ready = open && !hidden && installed && checks.readOnlyReason === undefined && checks.state.state !== "checking";
   const visit = useRef<{ workflowId: string; source: RunStartRerun["source"] | undefined; check: string; returning: boolean } | null>(null);
+  const restored = useRef(open && lifecycle.currentStage === "Start");
   const fixCheck = (item: RunCheckRow) => {
     if (!ready || item.fix === undefined || settingsFix === undefined) return;
     visit.current = { workflowId, source: rerun?.source, check: item.check, returning: false };
@@ -88,7 +94,7 @@ function useRunCheckNavigation(checks: Checks, props: RunStartDialogProps, lifec
     settingsFix.open(item.fix.section, item.fix.target);
   };
   useEffect(() => {
-    const prior = visit.current;
+    const prior = visit.current, awaitsOperator = restoredReview(restored, open, lifecycle);
     if (!open || prior?.workflowId !== workflowId || prior?.source !== rerun?.source) visit.current = null;
     if (hidden && visit.current) visit.current.returning = true;
     if (!ready) return;
@@ -98,7 +104,7 @@ function useRunCheckNavigation(checks: Checks, props: RunStartDialogProps, lifec
       focusReview(visit.current.check);
       return;
     }
-    if (!canOpenAccount(lifecycle, rerun)) return;
+    if (awaitsOperator || !canOpenAccount(lifecycle, rerun)) return;
     const missing = firstRunSetup(checks.state);
     if (missing !== undefined) fixCheck(missing);
   });
