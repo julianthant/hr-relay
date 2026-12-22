@@ -1,12 +1,14 @@
-import type { AssistantM1ConversationWire, AssistantScreen, AssistantTurnOperation } from '../../../models/dashboard/assistant.js';
+import type { AssistantM1ConversationWire, AssistantTurnOperation } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from './assistant-model.js';
+import { subjectRunId, type AssistantOrigin } from './assistant-origin-model.js';
 import { restoredState } from './assistant-transcript-model.js';
 import { announceEdit, announceMissingSource, publish, withChain, type Binding, type ControllerContext } from './assistant-controller-state.js';
 
 type Enqueue = Extract<AssistantTurnOperation, { operation: 'enqueue' }>;
 type ApprovalMode = NonNullable<Enqueue['request']['approvalMode']>;
 type Change = (operation: AssistantTurnOperation) => Promise<void>;
+type Revisions = Readonly<{ conversation?: number; queue?: number }>;
 
 class AssistantTurnDeliveryUnknown extends Error {
   constructor() { super(ASSISTANT_UNKNOWN_NOTICE); }
@@ -18,26 +20,24 @@ function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: A
   return last?.revision !== view.revision || last.turnQueue?.revision !== view.turnQueue?.revision || progressOf(last) !== progressOf(view);
 }
 
-function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire): void {
-  const restored = restoredState(view);
-  if (restored === undefined) return;
-  const { draft, turn } = ctx.state;
-  publish(ctx, { ...restored, messages: withChain(restored.messages, view), draft, turn });
-}
-
 type QueueTracking = Readonly<{
   pending: Set<string>;
-  sentScreens: Map<string, AssistantScreen | undefined>;
-  cancelled: Set<string>;
+  origins: Map<string, AssistantOrigin>;
   unresolved: { current: Enqueue | undefined };
 }>;
+
+function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire, origins: ReadonlyMap<string, AssistantOrigin>): void {
+  const restored = restoredState(view, origins);
+  if (restored === undefined) return;
+  const { draft, turn } = ctx.state, activeId = view.turnQueue?.activeId;
+  const origin = activeId == null ? undefined : origins.get(activeId);
+  publish(ctx, { ...restored, messages: withChain(restored.messages, view, origin), draft, turn });
+}
 
 function settleReplies(tracking: QueueTracking, view: AssistantM1ConversationWire, conversationId: string, owner: Binding): void {
   for (const { payload } of view.messages) {
     const record = payload.recording;
     if (record.kind !== 'reply' || !tracking.pending.delete(record.acceptedMessageId)) continue;
-    tracking.sentScreens.delete(record.acceptedMessageId);
-    tracking.cancelled.delete(record.acceptedMessageId);
     if (record.navigation !== undefined) owner.onNavigation?.(record.navigation, conversationId);
     const edit = payload.parts.find(part => 'editId' in part && part.editId !== undefined);
     if (edit && 'editId' in edit) announceEdit(owner, edit.editId);
@@ -47,10 +47,7 @@ function settleReplies(tracking: QueueTracking, view: AssistantM1ConversationWir
 function settleRefusals(tracking: QueueTracking, view: AssistantM1ConversationWire, owner: Binding): void {
   for (const { id, code, delivery } of view.messages) {
     if (delivery !== 'refused' && delivery !== 'delivery-unknown') continue;
-    if (!tracking.pending.delete(id)) continue;
-    tracking.sentScreens.delete(id);
-    tracking.cancelled.delete(id);
-    if (code === 'ASSISTANT_VALUE_NEEDS_SOURCE') announceMissingSource(owner);
+    if (tracking.pending.delete(id) && code === 'ASSISTANT_VALUE_NEEDS_SOURCE') announceMissingSource(owner);
   }
 }
 
@@ -72,71 +69,79 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
 }
 
 const sendKey = ({ message, approvalMode, subjectRef, attachments = [] }: Pick<Enqueue['request'], 'message' | 'approvalMode' | 'subjectRef' | 'attachments'>): string =>
-  JSON.stringify([message, approvalMode, subjectRef, attachments]);
+  JSON.stringify([message, approvalMode, subjectRunId(subjectRef), attachments]);
 
-function newEnqueue(ctx: ControllerContext, request: Pick<Enqueue['request'], 'message' | 'approvalMode' | 'attachments' | 'screen'>, servedRevision: number | undefined): Enqueue {
-  const { history, conversationId, binding: { subjectRef }, state: { turnQueue } } = ctx;
+function newEnqueue(ctx: ControllerContext, request: Pick<Enqueue['request'], 'message' | 'approvalMode' | 'attachments' | 'screen' | 'subjectRef'>, revisions: Revisions): Enqueue {
+  const { history, conversationId, state: { turnQueue } } = ctx;
   if (turnQueue === undefined || history === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
-  return { operation: 'enqueue', expectedQueueRevision: turnQueue.revision, request: {
-    conversationId, expectedRevision: servedRevision ?? history.revision(), messageId: crypto.randomUUID(), ...request,
-    ...(subjectRef === undefined ? {} : { subjectRef }),
+  return { operation: 'enqueue', expectedQueueRevision: revisions.queue ?? turnQueue.revision, request: {
+    conversationId, expectedRevision: revisions.conversation ?? history.revision(), messageId: crypto.randomUUID(), ...request,
   } };
 }
 
 type ServedQueue = Readonly<{ revision: () => number | undefined; refresh: () => Promise<AssistantM1ConversationWire | undefined> }>;
 
+async function resolveUnresolved(
+  previous: Enqueue,
+  sameRequest: boolean,
+  served: ServedQueue,
+  onClear: (settled: boolean) => void,
+): Promise<Readonly<{ done: boolean; revisions?: Revisions }>> {
+  const view = await served.refresh().catch(() => { throw new AssistantTurnDeliveryUnknown(); });
+  if (view?.turnQueue === undefined) throw new AssistantTurnDeliveryUnknown();
+  const settled = readbackSettled(previous, view);
+  onClear(settled);
+  if (settled && sameRequest) return { done: true };
+  return { done: false, revisions: { conversation: view.revision, queue: view.turnQueue.revision } };
+}
+
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
-  const { pending, sentScreens, unresolved } = tracking;
+  const { pending, origins, unresolved } = tracking;
   return async (message: string, approvalMode: ApprovalMode, attachments: string[]): Promise<void> => {
-    const { screen, binding: { subjectRef } } = ctx;
-    const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(attachments.length === 0 ? {} : { attachments }) };
+    const { screen, subjectRef, origin } = ctx;
+    const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }) };
     const previous = unresolved.current;
-    const sameRequest = previous !== undefined && sendKey(previous.request) === sendKey({ ...request, subjectRef });
+    const sameRequest = previous !== undefined && sendKey(previous.request) === sendKey(request);
+    let revisions: Revisions = { conversation: served.revision() };
+    let repeated = sameRequest ? previous : undefined;
     if (previous !== undefined && (!sameRequest || previous.request.screen !== screen)) {
-      await readBackChange(previous, served.refresh());
-      unresolved.current = undefined;
-      if (sameRequest) return;
+      const resolved = await resolveUnresolved(previous, sameRequest, served, settled => {
+        unresolved.current = undefined;
+        if (settled) return;
+        pending.delete(previous.request.messageId);
+        origins.delete(previous.request.messageId);
+      });
+      if (resolved.done) return;
+      revisions = resolved.revisions ?? revisions;
+      repeated = undefined;
     }
-    const repeated = sameRequest ? previous : undefined;
-    const submitted = repeated ?? newEnqueue(ctx, request, served.revision());
+    const submitted = repeated ?? newEnqueue(ctx, request, revisions);
     const { messageId } = submitted.request;
-    const clear = () => {
-      unresolved.current = undefined;
-      pending.delete(messageId);
-      sentScreens.delete(messageId);
-    };
     unresolved.current = submitted;
     if (repeated === undefined) {
       pending.add(messageId);
-      sentScreens.set(messageId, submitted.request.screen);
+      if (origin !== undefined) origins.set(messageId, origin);
     }
     try {
       await change(submitted);
       unresolved.current = undefined;
     } catch (error) {
-      if (!(error instanceof AssistantTurnDeliveryUnknown)) clear();
+      if (!(error instanceof AssistantTurnDeliveryUnknown)) {
+        unresolved.current = undefined;
+        pending.delete(messageId);
+        origins.delete(messageId);
+      }
       throw error;
     }
   };
 }
 
-function cancelStaleActive(ctx: ControllerContext, tracking: QueueTracking, stopTurn: (messageId: string) => Promise<void>): void {
-  const activeId = ctx.state.turnQueue?.activeId;
-  if (activeId == null || ctx.state.crossCheck !== undefined || tracking.cancelled.has(activeId)) return;
-  if (!tracking.sentScreens.has(activeId) || tracking.sentScreens.get(activeId) === ctx.screen) return;
-  tracking.cancelled.add(activeId);
-  void stopTurn(activeId).catch(() => {});
-}
-
 export function createTurnQueue(ctx: ControllerContext) {
   const { client, history } = ctx;
-  const tracking: QueueTracking = { pending: new Set(), sentScreens: new Map(), cancelled: new Set(), unresolved: { current: undefined } };
+  const tracking: QueueTracking = { pending: new Set(), origins: new Map(), unresolved: { current: undefined } };
   let shown: AssistantM1ConversationWire | undefined;
   const target = (messageId: string) => ({ conversationId: ctx.conversationId, messageId });
   const revised = (messageId: string) => ({ ...target(messageId), expectedQueueRevision: ctx.state.turnQueue?.revision ?? 0 });
-  const stopTurn = (messageId: string) => change({ ...target(messageId), operation: 'stop' });
-  const cancelStale = () => cancelStaleActive(ctx, tracking, stopTurn);
-  ctx.onScreenChange = cancelStale;
   async function refreshQueue(signal: AbortSignal, owner = ctx.binding): Promise<AssistantM1ConversationWire | undefined> {
     if (ctx.retired || client.assistantConversation === undefined || history?.observe === undefined) return undefined;
     const view = await client.assistantConversation(ctx.conversationId, signal);
@@ -144,12 +149,11 @@ export function createTurnQueue(ctx: ControllerContext) {
     if (tracking.unresolved.current !== undefined && readbackSettled(tracking.unresolved.current, view)) tracking.unresolved.current = undefined;
     if (ctx.outstanding !== undefined) return view;
     if (queueViewChanged(shown, view)) {
-      restoreQueueView(ctx, view);
+      restoreQueueView(ctx, view, tracking.origins);
       shown = view;
     }
     settleReplies(tracking, view, ctx.conversationId, owner);
     settleRefusals(tracking, view, owner);
-    cancelStale();
     return view;
   }
   async function change(operation: AssistantTurnOperation): Promise<void> {
@@ -168,8 +172,8 @@ export function createTurnQueue(ctx: ControllerContext) {
     editQueued: (messageId: string, message: string) => change({ ...revised(messageId), operation: 'edit', message }),
     removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => {
       tracking.pending.delete(messageId);
-      tracking.sentScreens.delete(messageId);
+      tracking.origins.delete(messageId);
     }),
-    stopTurn,
+    stopTurn: (messageId: string) => change({ ...target(messageId), operation: 'stop' }),
   };
 }

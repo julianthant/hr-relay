@@ -118,7 +118,7 @@ function preferenceControls() {
   let reads = 0, lostResponse = false, gate: Promise<void> | undefined, answer = 'Done';
   let reader: (signal?: AbortSignal) => Promise<AssistantModelPreferenceView> = async () => view;
   const client = {
-    async assistantRespond(input: AssistantM1Request): Promise<AssistantM1RespondEnvelope> { replies.push(input); return scriptedEnvelope(input, { state: 'answered', text: answer }); },
+    async assistantRespond(input: AssistantM1Request, signal?: AbortSignal): Promise<AssistantM1RespondEnvelope> { replies.push(input); signals.push(signal); await gate; return scriptedEnvelope(input, { state: 'answered', text: answer }); },
     async assistantModelPreference(signal?: AbortSignal) { reads++; signals.push(signal); return reader(signal); },
     async executeCommand(input: unknown): Promise<CommandResult> {
       const command = AssistantModelPreferenceCommandRequestSchema.parse(input); sent.push(command);
@@ -140,6 +140,7 @@ function preferenceControls() {
     get view() { return view; }, get reads() { return reads; },
     setReader(value: typeof reader) { reader = value; }, setGate(value: Promise<void>) { gate = value; },
     loseResponse() { lostResponse = true; }, changeScope() { currentScope = { ...scope, authority: {} }; },
+    setScope(value: CommandExecutionScope) { currentScope = value; },
     answer(value: string) { answer = value; },
   };
 }
@@ -220,6 +221,21 @@ it('preserves an in-flight read when only the outer command binding container ch
   f.setReader(async () => f.view); held.resolve(f.view);
   await vi.waitFor(() => assert.equal(f.feedback.length, 1));
   assert.equal(f.sent.length, 1); assert.equal(f.feedback[0]?.kind, "confirmed");
+});
+
+it('keeps a direct turn running when another day is opened and saves the next choice in the current day scope', async () => {
+  const f = preferenceControls(), held = Promise.withResolvers<void>(); f.setGate(held.promise);
+  sendControl(f.c, 'Why did this stop?');
+  const scope = { ...f.scope, dayRequest: {} };
+  f.setScope(scope);
+  f.c.bind({ ...f.binding, commands: { ...f.commands, scope } });
+  assert.equal(f.signals[0]?.aborted, false);
+  assert.equal(f.c.snapshot().turn.state, 'waiting');
+  held.resolve();
+  await vi.waitFor(() => assert.equal(f.c.snapshot().turn.state, 'idle'));
+  assert.equal(f.c.snapshot().messages.at(-1)?.text, 'Done');
+  await f.c.choose({ slug: f.view.preference.slug, effort: 'max' });
+  assert.equal(f.feedback[0]?.kind, 'confirmed');
 });
 
 it('does not infer or choose a local default when the preference query is not wired', async () => {
@@ -359,36 +375,5 @@ it('captures the current screen on each direct send', async () => {
   c.action({ type: 'edit', value: 'Check again' }); c.action({ type: 'send' });
   await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'idle'));
   assert.deepEqual(requests.map(request => request.screen), ['run-checks', 'run-logs', undefined]);
-  c.retire();
-});
-
-it('cancels an in-progress direct answer on screen change so it is never presented for the new screen', async () => {
-  const reply = pending();
-  let signal: AbortSignal | undefined;
-  let calls = 0;
-  const c = createAssistantController(resultClient({ async assistantRespond(_request, abort) {
-    calls++;
-    signal = abort;
-    if (calls === 1) return reply.promise;
-    throw new Error('synthetic transport failure');
-  } }), { authority: 'a', screen: 'run-checks' });
-  c.action({ type: 'edit', value: 'Check again' });
-  c.action({ type: 'send' });
-  assert.equal(c.snapshot().turn.state, 'waiting');
-  c.bind({ authority: 'a', screen: 'run-logs' });
-  assert.equal(signal?.aborted, true);
-  assert.equal(c.snapshot().turn.state, 'unknown');
-  reply.settle({ state: 'answered', text: 'Open Checks.' });
-  await reply.promise;
-  await Promise.resolve();
-  assert.equal(c.snapshot().messages.some(message => message.text === 'Open Checks.'), false);
-  c.action({ type: 'new-chat' });
-  c.action({ type: 'edit', value: 'Check again' });
-  c.action({ type: 'send' });
-  await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'failed'));
-  c.bind({ authority: 'a', screen: 'queue' });
-  assert.equal(c.snapshot().turn.state, 'cancelled');
-  c.action({ type: 'retry' });
-  assert.equal(calls, 2);
   c.retire();
 });

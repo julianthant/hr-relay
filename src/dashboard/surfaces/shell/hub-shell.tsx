@@ -15,7 +15,7 @@ import type { AssistantDataTarget, AssistantScreen } from '../../../models/dashb
 
 const EMPTY_CHAT = { id: 'empty-chat', title: 'New chat', minutes: 0, group: 'Today' } as const;
 export type HubShellProps = {
-  authority?: unknown; subjectRef?: string; screen?: AssistantScreen; onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: (target: AssistantDataTarget) => void;
+  authority?: unknown; subjectRef?: string; runLabel?: string; screen?: AssistantScreen; onOpenSettings?: (section?: string, target?: string) => void; onOpenTarget?: (target: AssistantDataTarget) => void;
   runAside?: HubRunAside; settingsOpen: boolean; chatsPort?: HubChatsPort; commands?: DashboardCommandBinding;
 };
 

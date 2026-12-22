@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
+import { useWorkspaceLaunch } from "../../../src/dashboard/app/workspace-navigation-model.js";
 import { useRunAside } from "../../../src/dashboard/app/workspace-run-aside-model.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { ToastProvider, TooltipProvider } from "../../../src/dashboard/ds/ui.js";
@@ -60,7 +61,7 @@ async function mountModalAssistant() {
   function Harness() {
     const [open, setOpen] = useState(true);
     const aside = useRunAside(open, fixtures.WORKFLOW_ID);
-    const runAside = useMemo(() => !open ? undefined : { active: aside.active, open: aside.ask, resume: aside.resume }, [open, aside.active, aside.ask, aside.resume]);
+    const runAside = useMemo(() => !(aside.active || aside.drawn) ? undefined : { active: aside.active, open: aside.ask, resume: aside.resume }, [aside.drawn, aside.active, aside.ask, aside.resume]);
     latestScreen = open && aside.active && aside.checks ? "run-checks" : undefined;
     return createElement(PersonPreferencesContext.Provider, { value: preferences },
       createElement(ChatGptAccountContext.Provider, { value: { ...preview, mode: "live" as const } },
@@ -154,4 +155,57 @@ it("keeps Assistant reachable from Checks by button and keyboard, returns focus,
   await flush();
   assert.equal(m.dialog(), null);
   assert.equal(m.closeCount(), 1);
+});
+
+it("resumes a set-aside run with a clear notice when a different Start or Rerun is requested, and never sets aside a one-click Rerun", async () => {
+  const notices: string[] = [];
+  let launch!: ReturnType<typeof useWorkspaceLaunch>;
+  const epoch = {};
+  function LaunchHarness() {
+    const [route, setRoute] = useState({ start: false });
+    launch = useWorkspaceLaunch({ route, setRoute, onPopstateRef: { current: undefined }, nativeHistory: false }, epoch, "person-lookup",
+      input => { notices.push(input.title); });
+    return null;
+  }
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root?.render(createElement(LaunchHarness)));
+
+  await act(async () => launch.openStartFor("person-lookup"));
+  assert.equal(launch.controller.open, true);
+  await act(async () => launch.aside.ask());
+  assert.equal(launch.aside.active, false, "a dialog that is not drawn cannot be set aside");
+  const draw = () => act(async () => launch.aside.assistant.report("drawn"));
+  await draw();
+  await act(async () => launch.aside.ask());
+  assert.equal(launch.aside.active, true);
+
+  await act(async () => launch.openStartFor("person-lookup"));
+  assert.equal(launch.aside.active, false);
+  assert.deepEqual(notices, [], "resuming the same workflow needs no conflict notice");
+
+  await act(async () => launch.aside.ask());
+  await act(async () => launch.openStartFor("separations"));
+  assert.equal(launch.aside.active, false);
+  assert.deepEqual(notices, ["Finish or close the run you started first."]);
+
+  await act(async () => launch.aside.ask());
+  await act(async () => launch.controller.openRerun({ runId: "00000000-0000-4000-8000-000000000001", expectedVersion: 1 }));
+  assert.equal(launch.aside.active, false);
+  assert.equal(notices.length, 2);
+
+  await act(async () => { launch.aside.assistant.report("none"); launch.controller.setOpen(false); });
+  await act(async () => launch.controller.openRerun({ runId: "00000000-0000-4000-8000-000000000002", expectedVersion: 1 }, undefined, true));
+  assert.equal(launch.controller.open, true);
+  assert.equal(launch.controller.rerunInOneClick, true);
+  await act(async () => launch.aside.ask());
+  assert.equal(launch.aside.active, false, "a one-click Rerun without a dialog is never set aside");
+  assert.equal(launch.controller.rerunInOneClick, true, "the shortcut does not disturb the one-click start");
+
+  await draw();
+  await act(async () => launch.aside.ask());
+  assert.equal(launch.aside.active, true, "a one-click Rerun that had to draw its dialog can be set aside");
+  await act(async () => launch.openStartFor("person-lookup"));
+  assert.equal(launch.aside.active, false);
+  assert.equal(notices.length, 3);
 });

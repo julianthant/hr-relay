@@ -9,7 +9,7 @@ import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, Em
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import "./launch-presentation.css";
-import { RunAssistantContext } from "./run-assistant-model.js";
+import { RunAssistantContext, useRunDialogReport } from "./run-assistant-model.js";
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
@@ -104,7 +104,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
   const { lifecycle, checks, fixCheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
   const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps, send, authority } = lifecycle;
   const launchRefusal = unavailableReason(catalog, workflowId);
-  assistant?.reportChecks(props.open && !launchRefusal && dialogView.showChecks);
+  useRunDialogReport(assistant, drawn, launchRefusal === undefined && dialogView.showChecks);
   return (
     <Dialog open={drawn} onOpenChange={closeAndReset}>
       <DialogContent

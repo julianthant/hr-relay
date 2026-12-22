@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
-import { it, vi } from 'vitest';
-import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, type AssistantScreen, type AssistantTurnOperation } from '../../../../src/models/dashboard/assistant.js';
+import { it } from 'vitest';
+import {
+  ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, type AssistantM1ConversationWire, type AssistantScreen, type AssistantTurnOperation,
+} from '../../../../src/models/dashboard/assistant.js';
 import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { createAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 
+const PREFERENCE = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } as const;
+
 async function queueController(
-  screen: AssistantScreen | undefined,
+  binding: Readonly<{ screen?: AssistantScreen; subjectRef?: string; runLabel?: string }>,
   overrides: (server: ReturnType<typeof assistantHistoryServer>) => Partial<Pick<AssistantQueries, 'assistantConversation' | 'assistantChangeTurn'>>,
 ) {
   const server = assistantHistoryServer();
@@ -23,7 +27,7 @@ async function queueController(
   const history = await createAssistantHistory(baseClient, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
   const id = history.chats.selectedId?.();
   assert.ok(id);
-  const controller = createAssistantController(baseClient, { authority: 'selected', screen }, {
+  const controller = createAssistantController(baseClient, { authority: 'selected', ...binding }, {
     conversationId: id,
     read: () => history.read(id),
     retain: state => history.retain(id, state),
@@ -35,48 +39,179 @@ async function queueController(
     observe: history.observe,
     unsaved: () => history.unsaved(),
   });
-  return { server, id, controller };
+  return { server, id, controller, baseClient };
 }
 
-it('stops an active queued turn when the operator moves to another screen', async () => {
+function settleInServer(
+  server: ReturnType<typeof assistantHistoryServer>,
+  conversationId: string,
+  operation: Extract<AssistantTurnOperation, { operation: 'enqueue' }>,
+  replyText: string,
+): void {
+  const accepted = server.repository.accept({
+    conversationId, expectedRevision: server.repository.read(conversationId, server.now())!.revision,
+    messageId: operation.request.messageId, text: operation.request.message, modelText: operation.request.message,
+    subjectRef: operation.request.subjectRef ?? null, attachments: [], proposalAnswer: null, now: server.now(), queued: true,
+  });
+  assert.equal(accepted.state, 'accepted');
+  const usage = { state: 'measured' as const, callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 };
+  server.repository.settle(accepted, {
+    delivery: 'answered', usage,
+    reply: { id: crypto.randomUUID(), kind: 'answer', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: replyText }] }], modelText: replyText },
+  }, server.now());
+}
+
+it.each([
+  { label: 'typed yes approval', message: 'yes', chain: false, reply: 'Started approved dry run.' },
+  { label: 'running chain', message: 'Check and prepare separation', chain: true, reply: 'Chain finished.' },
+  { label: 'queued message', message: 'Why did this run stop?', chain: false, reply: 'Stopped at review.' },
+])('never stops a $label on screen change and retains origin labels until reload', async ({ message, chain, reply }) => {
   const operations: AssistantTurnOperation[] = [];
   let activeId: string | null = null;
-  const fixture = await queueController('run-checks', server => ({
-    async assistantConversation(id) {
+  const fixture = await queueController({ screen: 'queue', subjectRef: 'run_alpha_1', runLabel: 'PL00000001' }, server => ({
+    async assistantConversation(id): Promise<AssistantM1ConversationWire> {
       const base = await server.client.assistantConversation(id);
       const queue = server.repository.queueView(id, server.now());
       assert.ok(queue);
-      return { ...base, turnQueue: { ...queue, activeId } };
+      return {
+        ...base, turnQueue: { ...queue, activeId },
+        ...(chain && activeId !== null ? { chain: { id: 'chain-1', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: 'Step 1 running' }] }] } } : {}),
+      };
     },
     async assistantChangeTurn(operation) {
       operations.push(operation);
-      if (operation.operation === 'enqueue') activeId = operation.request.messageId;
+      if (operation.operation === 'enqueue') {
+        server.repository.changeQueue(operation, server.now(), PREFERENCE);
+        activeId = operation.request.messageId;
+      }
       return { state: 'updated' };
     },
   }));
   try {
-    await fixture.controller.enqueue('Check again', 'ask', []);
-    assert.equal(fixture.controller.snapshot().turnQueue?.activeId, activeId);
-    fixture.controller.bind({ authority: 'selected', screen: 'run-checks' });
-    assert.equal(operations.filter(op => op.operation === 'stop').length, 0);
-    fixture.controller.bind({ authority: 'selected', screen: 'run-logs' });
-    await vi.waitFor(() => assert.equal(operations.filter(op => op.operation === 'stop').length, 1));
-    const stop = operations.find(op => op.operation === 'stop');
-    assert.deepEqual(stop, { operation: 'stop', conversationId: fixture.id, messageId: activeId });
-    fixture.controller.bind({ authority: 'selected', screen: 'queue' });
-    await Promise.resolve();
-    assert.equal(operations.filter(op => op.operation === 'stop').length, 1);
+    await fixture.controller.enqueue(message, 'ask', []);
+    const enqueued = operations[0];
+    assert.ok(enqueued && enqueued.operation === 'enqueue');
+    assert.equal(fixture.controller.snapshot().queuedOrigins?.[enqueued.request.messageId]?.screen, 'queue');
+
+    fixture.controller.bind({ authority: 'selected', screen: 'run-logs', subjectRef: 'run_beta_1', runLabel: 'PL00000002' });
+    fixture.controller.bind({ authority: 'selected', screen: 'explorer', subjectRef: undefined, runLabel: undefined });
+    await fixture.controller.refreshQueue(new AbortController().signal);
+    assert.equal(fixture.controller.snapshot().turnQueue?.activeId, enqueued.request.messageId, 'the turn stays active on the new screen');
+    if (chain) assert.equal(fixture.controller.snapshot().messages.at(-1)?.origin?.screen, 'queue');
+
+    activeId = null;
+    settleInServer(fixture.server, fixture.id, enqueued, reply);
+    await fixture.controller.refreshQueue(new AbortController().signal);
+    assert.deepEqual(operations.map(({ operation }) => operation), ['enqueue'], 'changing screens sends no other queue operation');
+    const messages = fixture.controller.snapshot().messages;
+    assert.equal(messages.at(-1)?.text, reply);
+    assert.equal(messages[0]?.origin?.screen, 'queue');
+    assert.equal(messages[0]?.origin?.runLabel, 'PL00000001');
+    assert.equal(messages.at(-1)?.origin?.screen, 'queue');
+    assert.equal(messages.at(-1)?.origin?.runLabel, 'PL00000001');
+
+    const reloadedHistory = await createAssistantHistory(fixture.baseClient, { getItem: () => null, removeItem() {} }, fixture.server.profileId, new AbortController().signal);
+    const reloaded = reloadedHistory.read(fixture.id);
+    assert.ok(reloaded);
+    assert.equal(reloaded.messages.every(entry => entry.origin === undefined), true, 'reloaded messages carry no screen claim');
   } finally {
     fixture.controller.retire();
     fixture.server.close();
   }
 });
 
-it('says the outcome is unknown and never resends or duplicates when screen or request changes after an unknown enqueue', async () => {
-  const preference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } as const;
+it('refuses when readback fails, recovers when readback proves the earlier message absent, and prevents double send in either arrival order', async () => {
   const sent: AssistantTurnOperation[] = [];
-  let failReads = false;
-  const fixture = await queueController('run-checks', server => ({
+  let failReads = true;
+  let dropNextMutation = true;
+  const fixture = await queueController({ screen: 'run-checks' }, server => ({
+    async assistantConversation(id) {
+      if (failReads) throw new TypeError('readback unavailable');
+      return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
+    },
+    async assistantChangeTurn(operation) {
+      sent.push(operation);
+      if (dropNextMutation) throw new TypeError('lost mutation response');
+      try {
+        server.repository.changeQueue(operation, server.now(), PREFERENCE);
+        return { state: 'updated' };
+      } catch {
+        return { state: 'refused', code: 'ASSISTANT_CONVERSATION_STALE' };
+      }
+    },
+  }));
+  try {
+    await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
+    assert.equal(sent.length, 1);
+
+    fixture.controller.bind({ authority: 'selected', screen: 'run-logs' });
+    await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
+    assert.equal(sent.length, 1, 'failed readback keeps refusing without resending');
+
+    failReads = false;
+    dropNextMutation = false;
+    await fixture.controller.enqueue('Check logs instead', 'ask', []);
+    assert.equal(sent.length, 2, 'absent readback clears unresolved and sends the new message with the read revision');
+    const first = sent[0], second = sent[1];
+    assert.ok(first?.operation === 'enqueue' && second?.operation === 'enqueue');
+    assert.equal(second.expectedQueueRevision, 0);
+    assert.equal(fixture.controller.snapshot().turnQueue?.items.length, 1);
+    assert.equal(fixture.controller.snapshot().turnQueue?.items[0]?.messageId, second.request.messageId);
+
+    assert.throws(() => fixture.server.repository.changeQueue(first, fixture.server.now(), PREFERENCE), /ASSISTANT_CONVERSATION_STALE/u,
+      'arrival order 1: late original is refused after new send lands first');
+    assert.equal(fixture.server.repository.queueView(fixture.id, fixture.server.now())?.items.length, 1);
+  } finally {
+    fixture.controller.retire();
+    fixture.server.close();
+  }
+
+  const order2Sent: AssistantTurnOperation[] = [];
+  let order2FailReads = true;
+  let order2Drop = true;
+  const order2 = await queueController({ screen: 'run-checks' }, server => ({
+    async assistantConversation(id) {
+      if (order2FailReads) throw new TypeError('readback unavailable');
+      return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
+    },
+    async assistantChangeTurn(operation) {
+      order2Sent.push(operation);
+      if (order2Drop) throw new TypeError('lost mutation response');
+      if (order2Sent.length === 2) {
+        const delayedOriginal = order2Sent[0];
+        assert.ok(delayedOriginal?.operation === 'enqueue');
+        server.repository.changeQueue(delayedOriginal, server.now(), PREFERENCE);
+      }
+      try {
+        server.repository.changeQueue(operation, server.now(), PREFERENCE);
+        return { state: 'updated' };
+      } catch {
+        return { state: 'refused', code: 'ASSISTANT_CONVERSATION_STALE' };
+      }
+    },
+  }));
+  try {
+    await assert.rejects(() => order2.controller.enqueue('First send', 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
+    order2FailReads = false;
+    order2Drop = false;
+    order2.controller.bind({ authority: 'selected', screen: 'run-logs' });
+    await assert.rejects(() => order2.controller.enqueue('Second send', 'ask', []), /stale|reload|out of date/iu);
+    const items = order2.server.repository.queueView(order2.id, order2.server.now())?.items ?? [];
+    assert.equal(items.length, 1, 'arrival order 2: late original landing first refuses the new send so only one message exists');
+    assert.equal(items[0]?.message, 'First send');
+  } finally {
+    order2.controller.retire();
+    order2.server.close();
+  }
+});
+
+it.each([
+  { change: 'another screen', next: { screen: 'explorer', subjectRef: 'run_alpha_1' } },
+  { change: 'a newer revision of the same run', next: { screen: 'explorer', subjectRef: 'run_alpha_2' } },
+] as const)('reconciles a landed enqueue on retry after $change without sending a second copy', async ({ next }) => {
+  const sent: AssistantTurnOperation[] = [];
+  let failReads = true;
+  const fixture = await queueController({ screen: 'run-logs', subjectRef: 'run_alpha_1' }, server => ({
     async assistantConversation(id) {
       if (failReads) throw new TypeError('readback unavailable');
       return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
@@ -87,29 +222,15 @@ it('says the outcome is unknown and never resends or duplicates when screen or r
     },
   }));
   try {
-    failReads = true;
     await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
-    assert.equal(sent.length, 1);
-
-    fixture.controller.bind({ authority: 'selected', screen: 'run-logs' });
-    await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
-    assert.equal(sent.length, 1, 'never resends on another screen while readback fails');
-
-    failReads = false;
-    await assert.rejects(() => fixture.controller.enqueue('Check again', 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
-    assert.equal(sent.length, 1, 'never resends when readback still cannot prove the earlier send settled');
-
-    await assert.rejects(() => fixture.controller.enqueue('Different question', 'ask', []), { message: ASSISTANT_UNKNOWN_NOTICE });
-    assert.equal(sent.length, 1, 'never drops an unresolved unknown enqueue for another send');
-
     const first = sent[0];
-    assert.ok(first && first.operation === 'enqueue');
-    fixture.server.repository.changeQueue(first, fixture.server.now(), preference);
-
+    assert.ok(first?.operation === 'enqueue');
+    fixture.server.repository.changeQueue(first, fixture.server.now(), PREFERENCE);
+    failReads = false;
+    fixture.controller.bind({ authority: 'selected', ...next });
     await fixture.controller.enqueue('Check again', 'ask', []);
-    assert.equal(sent.length, 1, 'reconciling a landed enqueue across screens never repeats it as a second send');
+    assert.equal(sent.length, 1);
     assert.equal(fixture.controller.snapshot().turnQueue?.items.length, 1);
-    assert.equal(fixture.controller.snapshot().turnQueue?.items[0]?.messageId, first.request.messageId);
   } finally {
     fixture.controller.retire();
     fixture.server.close();

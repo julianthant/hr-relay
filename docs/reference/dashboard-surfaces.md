@@ -554,13 +554,17 @@ facts. An argument beginning with `help:` followed by a space searches the opera
 the admitted facts for served workflows. Matches name a dashboard location or help heading.
 An ambiguous or missing match supplies a follow-up question. The search reads only compiled
 operator topics, public readiness error messages and served workflow facts. A closed optional screen
-identifier from the visible surface travels with each send, including queued requests. From the
+identifier from the visible surface travels with each send, including queued requests. From a drawn
 modal Run dialog, Ask Assistant in Checks or the Open assistant shortcut sets the dialog aside while
 preserving its draft and stage, opens and focuses the Assistant, and restores the dialog and focus
-on Escape, Close, the shortcut or Back to run. Changing screens cancels an in-progress answer so it
-cannot settle for the new screen, and an unknown queued send never resends or duplicates across
-changed screens or requests. The help tool uses the screen identifier to disambiguate close matches.
-Navigation, sessions and proposals use their separate action checks.
+on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
+set aside resumes the kept dialog with a notice. Changing screens, days or the selected run never
+cancels or aborts an in-progress turn, chain, proposal or queued message; instead, each question and
+its answer display a local origin label when their screen or run differs from the current view, and
+reloaded answers without a session origin show no screen claim. An unknown queued send reads back
+before a later send so absent sends recover cleanly with the read revision while failed readbacks
+remain unknown and no send duplicates. The help tool uses the screen identifier to disambiguate
+close matches. Navigation, sessions and proposals use their separate action checks.
 
 The operator writes free text. When a served Queue run is selected, the assistant receives it as an opaque run reference and can read it with the read tools. Answers show real names and IDs in place of references; the model never receives them.
 

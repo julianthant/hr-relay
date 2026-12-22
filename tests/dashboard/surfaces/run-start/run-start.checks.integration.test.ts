@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { RunAssistantContext, type RunAssistant } from "../../../../src/dashboard/surfaces/run-start/run-assistant-model.js";
+import { RunAssistantContext, type RunAssistant, type RunDialogShown } from "../../../../src/dashboard/surfaces/run-start/run-assistant-model.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-start.js";
@@ -47,20 +47,21 @@ describe("the Run dialog's Checks section", () => {
     assert.deepEqual(reads, [{ workflowId: h.WORKFLOW_ID }]);
   });
 
-  it("reports Checks visibility and hands off focus to Assistant and back through the Checks action", async () => {
+  it("reports what the dialog draws and hands off focus to Assistant and back through the Checks action", async () => {
     const { client } = served(h.readiness([PASSING]));
-    const checksReports: boolean[] = [];
+    const shown: RunDialogShown[] = [];
     let asked = 0, focused = 0, returning = false, closedFocus = 0;
     const assistant: RunAssistant = {
       ask: () => { asked += 1; },
       focus: undefined,
       returning: () => { const next = returning; returning = false; return next; },
-      reportChecks: visible => { checksReports.push(visible); },
+      report: next => { shown.push(next); },
     };
     const dialog = await h.openDialog(client, undefined, undefined, node => createElement(RunAssistantContext.Provider, { value: assistant }, node));
-    assert.equal(checksReports.at(-1), false);
+    assert.equal(fixButton("Ask Assistant"), undefined, "Input stage has no Ask Assistant button");
+    assert.equal(shown.at(-1), "drawn");
     await reachChecks(dialog);
-    assert.equal(checksReports.at(-1), true);
+    assert.equal(shown.at(-1), "checks");
     const askButton = fixButton("Ask Assistant");
     assert.ok(askButton);
     await dialog.press("Ask Assistant");

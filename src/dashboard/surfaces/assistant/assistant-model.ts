@@ -1,6 +1,8 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
-import type { AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantScreen, AssistantSessionView, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
+import type { AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantScreen, AssistantSessionView, AssistantTurnQueue } from '../../../models/dashboard/assistant.js';
+import type { AssistantOrigin } from './assistant-origin-model.js';
+
 export type AssistantHistoryState = 'loading' | 'failed' | 'notice' | 'ready';
 export function assistantHistoryState(loading: boolean, notice: string | undefined): AssistantHistoryState {
   if (loading) return 'loading';
@@ -24,12 +26,13 @@ export interface AssistantMessage {
   readonly sources?: readonly AssistantSource[];
   readonly code?: AssistantFailureCode;
   readonly attachments?: readonly { readonly id: string; readonly name: string }[];
+  readonly origin?: AssistantOrigin;
 }
 
 export type AssistantTurn =
   | { readonly state: 'idle' }
   | { readonly state: 'waiting' | 'failed' | 'cancelled' | 'unknown'; readonly requestId: number; readonly prompt: string; readonly staged?: readonly string[]; readonly approvalMode?: AssistantApprovalMode;
-      readonly messageId?: string; readonly screen?: AssistantScreen };
+      readonly messageId?: string; readonly screen?: AssistantScreen; readonly subjectRef?: string; readonly origin?: AssistantOrigin };
 
 export interface AssistantState {
   readonly draft: string;
@@ -39,13 +42,15 @@ export interface AssistantState {
   readonly restored?: boolean;
   readonly sessions?: readonly AssistantSessionView[];
   readonly turnQueue?: AssistantTurnQueue;
+  readonly queuedOrigins?: Readonly<Record<string, AssistantOrigin>>;
   readonly crossCheck?: AssistantM1ConversationWire["crossCheck"];
 }
 
 export type AssistantAction =
   | { readonly type: 'edit'; readonly value: string }
   | { readonly type: 'send'; readonly attachments?: readonly { readonly id: string; readonly name: string }[]; readonly staged?: readonly string[];
-      readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode; readonly screen?: AssistantScreen }
+      readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode; readonly screen?: AssistantScreen;
+      readonly subjectRef?: string; readonly origin?: AssistantOrigin }
   | { readonly type: 'retry' | 'cancel' | 'new-chat' }
   | { readonly type: 'settle'; readonly requestId: number; readonly message: AssistantMessage }
   | { readonly type: 'fail' | 'uncertain'; readonly requestId: number };
@@ -69,14 +74,19 @@ function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type
   const turn = state.turn;
   if (!state.draft.trim() || turn.state === 'waiting' || turn.state === 'unknown') return state;
   const requestId = state.sequence + 1;
-  const { attachments, staged, messageId, approvalMode, screen } = action;
+  const { attachments, staged, messageId, approvalMode, screen, subjectRef, origin } = action;
   return {
     ...state, sequence: requestId,
-    messages: [...state.messages, { id: `operator-${requestId}`, role: 'operator', text: state.draft, ...(attachments?.length ? { attachments } : {}) }],
+    messages: [...state.messages, {
+      id: `operator-${requestId}`, role: 'operator', text: state.draft,
+      ...(attachments?.length ? { attachments } : {}),
+      ...(origin === undefined ? {} : { origin }),
+    }],
     turn: {
       state: 'waiting', requestId, prompt: state.draft, ...(staged?.length ? { staged } : {}),
       ...(messageId === undefined ? {} : { messageId }), ...(approvalMode === undefined ? {} : { approvalMode }),
-      ...(screen === undefined ? {} : { screen }),
+      ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }),
+      ...(origin === undefined ? {} : { origin }),
     },
   };
 }
@@ -92,9 +102,11 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
       return sendTurn(state, action);
     case 'retry':
       return retryTurn(state);
-    case 'settle':
+    case 'settle': {
       if (!awaitsReply(turn, action.requestId)) return state;
-      return { ...state, messages: [...state.messages, action.message], turn: { state: 'idle' } };
+      const message = action.message.origin !== undefined || turn.origin === undefined ? action.message : { ...action.message, origin: turn.origin };
+      return { ...state, messages: [...state.messages, message], turn: { state: 'idle' } };
+    }
     case 'uncertain':
       return awaitsReply(turn, action.requestId) ? { ...state, turn: { ...turn, state: 'unknown' } } : state;
     case 'fail':

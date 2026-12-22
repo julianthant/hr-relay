@@ -1,4 +1,5 @@
 import { ASSISTANT_UNKNOWN_NOTICE, assistantHistoryState, assistantSetupCommand } from "../assistant/assistant-model.js";
+import { originLabel, type AssistantOrigin } from "../assistant/assistant-origin-model.js";
 import { AssistantReplyParts } from "../assistant/assistant-reply-parts.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, type ComponentProps, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
@@ -27,15 +28,28 @@ type Message = Served["state"]["messages"][number];
 type Sessions = ReadonlyMap<string, NonNullable<Served["state"]["sessions"]>[number]>;
 type OpenTarget = (target: AssistantDataTarget) => void;
 
-function transcriptMessage(message: Message, sessions: Sessions, onOpen: OpenTarget, onStop: ComponentProps<typeof AssistantReplyParts>["onStop"]) {
-  if (message.role === 'operator') return <div className="hub-message operator">{message.text}<AssistantAttachments files={message.attachments} /></div>;
-  if (message.code !== undefined) return message.code === 'ASSISTANT_CANCELLED' ? <AssistantReply><span className="hub-caption">{message.text}</span></AssistantReply> : null;
-  if (message.parts === undefined) return <AssistantReply><AssistantText text={message.text} /></AssistantReply>;
-  return <AssistantReplyParts parts={message.parts} sessions={sessions} onOpen={onOpen} onStop={onStop} />;
+function OriginNote({ label }: { label: string | undefined }) {
+  return label === undefined ? null : <span className="hub-caption block" data-assistant-origin="">{label}</span>;
 }
 
-function queuedMessages({ queue, state }: Served, model: Model, panel: RefObject<HTMLElement | null>) {
+function transcriptMessage(
+  message: Message,
+  sessions: Sessions,
+  actions: Readonly<{ onOpen: OpenTarget; onStop: ComponentProps<typeof AssistantReplyParts>["onStop"] }>,
+  currentOrigin: AssistantOrigin | undefined,
+) {
+  const origin = originLabel(message.origin, currentOrigin);
+  if (message.role === 'operator') {
+    return <div className="hub-message operator"><OriginNote label={origin} />{message.text}<AssistantAttachments files={message.attachments} /></div>;
+  }
+  if (message.code !== undefined) return message.code === 'ASSISTANT_CANCELLED' ? <AssistantReply><OriginNote label={origin} /><span className="hub-caption">{message.text}</span></AssistantReply> : null;
+  if (message.parts === undefined) return <><OriginNote label={origin} /><AssistantText text={message.text} /></>;
+  return <><OriginNote label={origin} /><AssistantReplyParts parts={message.parts} sessions={sessions} onOpen={actions.onOpen} onStop={actions.onStop} /></>;
+}
+
+function queuedMessages({ queue, state, currentOrigin }: Served, model: Model, panel: RefObject<HTMLElement | null>) {
   return queue && state.turnQueue?.items.map(item => <QueuedAssistantMessage key={item.messageId} item={item} disabled={model.busy}
+    origin={originLabel(state.queuedOrigins?.[item.messageId], currentOrigin)}
     onEdit={message => model.changeQueue(() => queue.editQueued(item.messageId, message))}
     onRemove={() => { void model.changeQueue(() => queue.removeQueued(item.messageId)).then(removed => {
       if (removed) panel.current?.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.focus();
@@ -128,7 +142,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     return <>
       {historyFailed && <FailureNotice sentence="Couldn't load chat history." action={{ label: 'Reload', onClick: () => window.location.reload() }} />}
       {!historyFailed && messages.length === 0 && !turnQueue?.items.length ? <div className="hub-empty"><strong>How can I help?</strong>Ask about a record or describe what you want to do.</div> : null}
-      {messages.map(message => <Fragment key={message.id}>{transcriptMessage(message, sessions, onOpen, onStop)}</Fragment>)}
+      {messages.map(message => <Fragment key={message.id}>{transcriptMessage(message, sessions, { onOpen, onStop }, served.currentOrigin)}</Fragment>)}
       {conversation.files.filter(file => file.status !== 'Attached').map(file => <AssistantFileChip key={file.id} file={file} />)}
       {progress()}
       {queuedMessages(served, model, panel)}

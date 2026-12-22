@@ -59,17 +59,17 @@ export function useCommandConfirmation({ commandScope: { scope, currentScope }, 
   return { command, rename, setCommand, setRename, confirmDecision, confirmCommand, confirmRename };
 }
 
-function useNavigationAction(served: WorkspaceDay["served"], selectRun: WorkspaceNavigation["selectRun"], { openRerun, rerunInOneClick }: WorkspaceLaunch["controller"], toast: ShowToast) {
+function useNavigationAction(served: WorkspaceDay["served"], selectRun: WorkspaceNavigation["selectRun"], { controller: { openRerun, rerunInOneClick }, aside: { active: setAside } }: WorkspaceLaunch, toast: ShowToast) {
   return useCallback(({ navigate }: NavigationAction, target: ActionTarget): void => {
     if (navigate.kind !== "rerun") {
       if (navigate.runId !== undefined) selectRun(navigate.runId);
       return;
     }
-    if (rerunInOneClick) { toast({ tone: "info", title: "Still queuing the last rerun" }); return; }
+    if (rerunInOneClick && !setAside) { toast({ tone: "info", title: "Still queuing the last rerun" }); return; }
     const row = rowOf(served, target.runId);
     openRerun({ ...RerunValuesRequestSchema.parse({ runId: target.runId, expectedVersion: navigate.expectedVersion }),
       ...(row === undefined ? {} : { label: row.title, traceId: String(row.traceId) }) }, undefined, row?.status === "done");
-  }, [served, selectRun, openRerun, rerunInOneClick, toast]);
+  }, [served, selectRun, openRerun, rerunInOneClick, setAside, toast]);
 }
 
 function useConfirmRequest({ commandScope, dayView: { served, clock }, rows, workflow, toast }: RunActionInput, { setCommand, setRename }: ReturnType<typeof useCommandConfirmation>) {
@@ -133,7 +133,7 @@ function useTitleRename(served: WorkspaceDay["served"], dispatch: WorkspaceComma
 export function useRunActions(input: RunActionInput, confirmation: ReturnType<typeof useCommandConfirmation>) {
   const { commandScope, commands: { dispatch, execute }, dayView: { served, clock }, rows: { selectedRow }, toast } = input;
   const { readOnlyReason } = commandScope.scope;
-  const navigate = useNavigationAction(served, input.navigation.selectRun, input.launch.controller, toast);
+  const navigate = useNavigationAction(served, input.navigation.selectRun, input.launch, toast);
   const requestConfirmation = useConfirmRequest(input, confirmation);
   const setBatchGrouping = useBatchGrouping(commandScope, execute, clock, toast);
   const renameTitle = useTitleRename(served, dispatch, toast);

@@ -3,16 +3,14 @@ import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } f
 import type { AssistantQueries } from '../../client/index.js';
 import type { AssistantRunWatchEvent, AssistantModelCatalog } from '../../../models/dashboard/assistant.js';
 import { TERMINAL_QUEUE_STATUSES } from '../../../models/dashboard/projection.js';
-import type { AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
-import { sessionRunIds, type AssistantAction } from './assistant-model.js';
+import { sessionRunIds } from './assistant-model.js';
+import { originFor } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
-import {
-  abortTurn, bindController, createControllerContext, historyFor, refreshProgress, refreshSessions, retire, subscribe,
-  type AssistantControllerHistory, type Binding,
-} from './assistant-controller-state.js';
-import { createTurnQueue } from './assistant-turn-queue-model.js';
-import { choosePreference, controllerActions, stageAttachment, stopSession } from './assistant-controller-commands.js';
-import { controllerAction, type ProgressTimer } from './assistant-respond-model.js';
+import { historyFor, type AssistantControllerHistory, type Binding } from './assistant-controller-state.js';
+import { buildAssistantController } from './assistant-controller-factory.js';
+import type { createTurnQueue } from './assistant-turn-queue-model.js';
+import { controllerActions } from './assistant-controller-commands.js';
+import type { ProgressTimer } from './assistant-respond-model.js';
 import { accountPresentation, useAccountAccess, type AccountAccess } from './assistant-account-model.js';
 
 const SESSION_POLL_MS = 500;
@@ -20,24 +18,7 @@ const PROGRESS_POLL_MS = 500;
 const WATCH_POLL_MS = 15_000;
 const progressTimer: ProgressTimer = run => setTimeout(run, PROGRESS_POLL_MS);
 export function createAssistantController(client: AssistantQueries, initialBinding: Binding, history?: AssistantControllerHistory) {
-  const ctx = createControllerContext(client, initialBinding, history);
-  return Object.freeze({
-    snapshot: () => ctx.state,
-    subscribe: (listener: () => void) => subscribe(ctx, listener),
-    abort: () => abortTurn(ctx),
-    ...createTurnQueue(ctx),
-    restoreProgress(signal: AbortSignal) {
-      const owner = ctx.binding;
-      return refreshProgress(ctx, signal, () => !ctx.retired && ctx.binding === owner && ctx.outstanding === undefined);
-    },
-    refreshSessions: (signal?: AbortSignal) => refreshSessions(ctx, signal),
-    retire: () => retire(ctx),
-    stop: (stop: Parameters<typeof stopSession>[1]) => stopSession(ctx, stop),
-    stage: (file: Parameters<typeof stageAttachment>[1]) => stageAttachment(ctx, file),
-    choose: (preference: AssistantModelPreference) => choosePreference(ctx, preference),
-    bind: (next: Binding) => bindController(ctx, next),
-    action: (action: AssistantAction) => controllerAction(ctx, action, progressTimer),
-  });
+  return buildAssistantController(client, initialBinding, progressTimer, history);
 }
 type Controller = ReturnType<typeof createAssistantController>;
 const WATCH_LINES = { finished: 'Open the chat for the run.', failed: 'Open the chat for the run.', 'needs-you': 'It waits for you. Open the chat for the run.' } as const;
@@ -159,21 +140,23 @@ function useModelCatalog(client: AssistantQueries, readModels: boolean, accountA
 function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["snapshot"]>, writable: boolean): boolean {
   return writable && state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
 }
-type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "screen" | "preferenceChanged" | "toast" | "onNavigation"> & {
+type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "screen" | "runLabel" | "preferenceChanged" | "toast" | "onNavigation"> & {
   shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean;
 }>;
 
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
-  const { subjectRef, screen, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
+  const { subjectRef, screen, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
   const access = useAccountAccess();
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
   const liveHistory = writable ? history : undefined;
+  const { actorId, client: commandClient, authority: commandAuthority, readOnlyReason: commandReadOnly } = commands?.scope ?? {};
   const authorityKey = useMemo(() => ({
-    authority, account: accountBinding, shellMounted, scope: commands?.scope, executor: commands?.executor, feedback: commands?.feedback,
-  }), [authority, accountBinding, shellMounted, commands?.scope, commands?.executor, commands?.feedback]);
-  const binding = useMemo<Binding>(() => ({ authority: authorityKey, subjectRef, screen, commands, preferenceChanged, toast, onNavigation }),
-    [authorityKey, subjectRef, screen, commands, preferenceChanged, toast, onNavigation]);
+    authority, account: accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
+  }), [authority, accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
+  const binding = useMemo<Binding>(() => ({ authority: authorityKey, subjectRef, screen, runLabel, commands, preferenceChanged, toast, onNavigation }),
+    [authorityKey, subjectRef, screen, runLabel, commands, preferenceChanged, toast, onNavigation]);
+  const currentOrigin = useMemo(() => originFor(screen, subjectRef, runLabel), [screen, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   useControllerBinding(controller, controllers, binding, accountPort);
   useControllerLifecycle(controller, controllers, liveHistory, writable);
@@ -187,7 +170,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const account = accountPresentation(access);
   const models = useModelCatalog(servedClient, readModels, account.accountAvailable, access);
   return {
-    state, canCompose: account.accountAvailable, models, authorityKey, ...controllerActions(controller, access),
+    state, currentOrigin, canCompose: account.accountAvailable, models, authorityKey, ...controllerActions(controller, access),
     forgetSession: (id: string) => {
       controllers.get(id)?.retire();
       controllers.delete(id);

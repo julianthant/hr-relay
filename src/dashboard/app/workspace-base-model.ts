@@ -23,7 +23,7 @@ export function useWorkspaceBase({ profile, preferences, workflowComposition, bo
   const dayView = useWorkspaceDay(epoch, route, catalog);
   const rows = useWorkspaceRows(epoch, route, catalog, dayView);
   const workflow = useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast });
-  const launch = useWorkspaceLaunch(routing, epoch, rows.activeWorkflowId);
+  const launch = useWorkspaceLaunch(routing, epoch, rows.activeWorkflowId, toast);
   const routeRef = useRef(route);
   routeRef.current = route;
   const commandScope = useWorkspaceScope({ actorId: boot.actor.id, dayView, toast,

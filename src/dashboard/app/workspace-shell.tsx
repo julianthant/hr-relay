@@ -4,6 +4,7 @@ import { dsLayer } from "../ds/theme/tokens.js";
 import { SessionRailControls } from "../surfaces/sessions/session-rail-controls.js";
 import { DASHBOARD_LOGS_REGION_ID, DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
+import { runDisplayId } from "../surfaces/shared/status/run-display-model.js";
 import { HubShell } from "../surfaces/shell/hub-shell.js";
 import { WorkspaceRail } from "../surfaces/shell/workspace-rail.js";
 import { servesWorkflowRuns, storedRunWorkflowSource } from "./workflow-sources.js";
@@ -59,7 +60,7 @@ function screenOf(workspace: Workspace): AssistantScreen | undefined {
   if (takeover === "activity") return "analytics";
   if (takeover === "explore") return "explorer";
   if (takeover !== "none") return undefined;
-  if (launch.controller.open) return launch.aside.active && launch.aside.checks ? "run-checks" : undefined;
+  if (launch.aside.active || launch.aside.drawn) return launch.aside.active && launch.aside.checks ? "run-checks" : undefined;
   if (route.run !== undefined && rows.logRow !== undefined && dayView.valid) return route.section === "review" ? undefined : "run-logs";
   return dayView.valid && route.run === undefined ? "queue" : undefined;
 }
@@ -67,14 +68,15 @@ function screenOf(workspace: Workspace): AssistantScreen | undefined {
 export function WorkspaceAssistant({ workspace }: { workspace: Workspace }) {
   const { rows: { selectedRow, activeWorkflowId }, catalog, commandScope, navigation, takeover, route, launch } = workspace;
   const { aside } = launch;
-  const runOpen = launch.controller.open;
-  const runAside = useMemo(() => !runOpen ? undefined : {
+  const runDrawn = aside.active || aside.drawn;
+  const runAside = useMemo(() => !runDrawn ? undefined : {
     active: aside.active, open: aside.ask, resume: aside.resume,
-  }, [runOpen, aside.active, aside.ask, aside.resume]);
-  const subjectRef = selectedRow === undefined || !servesWorkflowRuns(storedRunWorkflowSource(selectedRow, catalog.composition.sources)) ? undefined
-    : `run_${selectedRow.runId}_${selectedRow.rowRevision}`;
+  }, [runDrawn, aside.active, aside.ask, aside.resume]);
+  const servedSelected = selectedRow !== undefined && servesWorkflowRuns(storedRunWorkflowSource(selectedRow, catalog.composition.sources));
+  const subjectRef = servedSelected ? `run_${selectedRow.runId}_${selectedRow.rowRevision}` : undefined;
+  const runLabel = servedSelected ? runDisplayId(selectedRow.runId, selectedRow.traceId) : undefined;
   return <PanelBoundary resetKey={`${activeWorkflowId}:${workspace.assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
-    <HubShell subjectRef={subjectRef} screen={screenOf(workspace)} commands={commandScope.binding} authority={commandScope.epoch} onOpenSettings={navigation.openSettings}
+    <HubShell subjectRef={subjectRef} runLabel={runLabel} screen={screenOf(workspace)} commands={commandScope.binding} authority={commandScope.epoch} onOpenSettings={navigation.openSettings}
       runAside={runAside}
       onOpenTarget={workspace.openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} />
   </PanelBoundary>;
