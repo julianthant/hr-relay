@@ -48,9 +48,9 @@ const CHAIN = {
 
 const STOPPED = {
   "a-chip-and-line": scene("failed chip, then one line on what is left", [
-    session("Separations dry run", "Stopped at step 3 of 4"),
+    session("Separations dry run", "Step 3 of 4"),
     say(FAILED, plain(": filling the separation form for "), link(WHO[1]), plain(". Steps 1 and 2 finished and saved nothing. Step 4 did not run. Want me to try step 3 again?"))],
-    view("failed", "Separations dry run", "Stopped at step 3 of 4")),
+    view("failed", "Separations dry run", "Step 3 of 4")),
 };
 
 const ordered = (first: AssistantPlanStepState, second: AssistantPlanStepState, third: AssistantPlanStepState) => ({ kind: "plan", steps: [
@@ -65,7 +65,9 @@ const ORDERED = {
   progress: scene("the second step is running", [ordered("done", "running", "pending"), session("Dry run Separations", dryRunMeta)],
     view("running", "Dry run Separations", dryRunMeta), { operator: "yes" }),
   stopped: scene("the second step stopped and the third was skipped", [ordered("done", "failed", "skipped"),
-    say(plain("Stopped."))]),
+    say(plain("Run failed."))]),
+  failed: scene("the run of the second step has failed and the plan has not closed yet", [ordered("done", "running", "pending"), session("Dry run Separations", dryRunMeta)],
+    view("failed", "Dry run Separations", dryRunMeta)),
   retry: scene("retry finishes the remaining lookup", [ordered("done", "done", "done"), say(plain("1 found."))], undefined, { operator: "retry" }),
 };
 

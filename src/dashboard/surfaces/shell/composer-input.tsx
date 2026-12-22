@@ -29,10 +29,10 @@ function handleEnter(event: KeyboardEvent<HTMLTextAreaElement>, sendShortcut: Pa
 
 function attachmentRow({ id, name, stage }: AssistantFile, retry: (() => void) | undefined, attaching: boolean, remove: () => void) {
   return <div key={id} className="hub-attachment" data-stage={stage?.state}><Paperclip aria-hidden /><span>{name}</span>
-    {stage?.state === 'spreadsheet' && <small className="hub-caption">Added to Spreadsheets only. Not sent to the assistant.</small>}
-    {stage?.state === 'failed' && <><small className="hub-attachment-failure" role="alert">{stage.message}</small>
-      {retry && <Button variant="secondary" type="button" disabled={attaching} onClick={retry}>Retry</Button>}</>}
-    <button className="hub-icon" type="button" aria-label={`Remove attachment ${name}`} onClick={remove}><X aria-hidden /></button></div>;
+    {stage?.state === 'failed' && retry && <Button size="sm" variant="secondary" type="button" disabled={attaching} onClick={retry}>Retry</Button>}
+    <button className="hub-icon" type="button" aria-label={`Remove attachment ${name}`} onClick={remove}><X aria-hidden /></button>
+    {stage?.state === 'spreadsheet' && <small className="hub-caption">Added to Spreadsheets only.</small>}
+    {stage?.state === 'failed' && <small className="hub-attachment-failure" role="alert">{stage.message}</small>}</div>;
 }
 
 export function CapturedRows({ preview }: { preview: boolean }) {
@@ -141,6 +141,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
     {stop ? <Square aria-hidden fill="currentColor" /> : <ArrowUp aria-hidden />}
   </InputGroupButton>;
   return <div className="hub-composer-wrap">
+    {error ? <FailureNotice className="hub-composer-error mb-2" sentence={error} whole /> : null}
     <InputGroup aria-label="Message composer" onSubmit={event => { event.preventDefault(); send(); }}>
       <CapturedRows preview={preview} />{files.map(attachment)}
       <label className="hub-sr-only" htmlFor={id}>Message Relay</label>
@@ -152,6 +153,5 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, previ
       const file = event.target.files?.[0]; event.target.value = '';
       if (file) void attach(() => onAttachFile ? onAttachFile(file) : readAssistantAttachment(file), file);
     }} />
-    {error ? <FailureNotice className="hub-composer-error mt-2" sentence={error} /> : null}
   </div>;
 }

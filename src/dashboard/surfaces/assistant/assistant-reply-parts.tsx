@@ -1,10 +1,10 @@
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { Ban, Check, Circle, CircleAlert, Hourglass, X } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantM1ConversationWire, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { AssistantReply } from "../shell/assistant-thread.js";
-import { isRefusal, replyBlocks, SESSION_CHIP_STATE, SESSION_STATUS_LABEL, splitProposal, type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
+import { isRefusal, replyBlocks, SESSION_CHIP_STATE, sessionStatus, splitProposal, type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
 import "./assistant-reply-parts.css";
 
 interface ReplyActions {
@@ -27,6 +27,8 @@ function Runs({ runs, onOpen }: { runs: readonly AssistantInline[]; onOpen: Repl
   return <>{runs.map((run, index) => <Run key={index} run={run} onOpen={onOpen} />)}</>;
 }
 
+const SESSION_MARK: Partial<Record<AssistantSessionView["state"], typeof Check>> = { done: Check, partial: CircleAlert, failed: X, interrupted: X, cancelled: Ban };
+
 const STEP_STATE = {
   pending: { icon: Circle, label: "Not started" }, running: { icon: null, label: "Running" }, done: { icon: Check, label: "Done" },
   failed: { icon: X, label: "Failed" }, skipped: { icon: Ban, label: "Skipped" }, "waiting-for-yes": { icon: Hourglass, label: "Waiting for your yes" },
@@ -42,13 +44,20 @@ function PlanSteps({ part, onOpen }: { part: Extract<AssistantReplyPart, { kind:
   })}</ol>;
 }
 
-function SessionChip({ label, status, state, stop }: { label: string; status: string; state: string | undefined; stop?: (() => void) | undefined }) {
+function SessionChip({ label, status, state, outcome, stop }: {
+  label: string; status: string; state: string | undefined; outcome?: AssistantSessionView["state"] | undefined; stop?: (() => void) | undefined;
+}) {
   const id = useId();
+  const Mark = outcome && SESSION_MARK[outcome];
   return <div className="reply-session" data-state={state}>
-    {state === "running" || state === "stopping" ? <span className="reply-spinner" aria-hidden /> : null}
+    {state === "running" || state === "stopping" ? <span className="reply-spinner" aria-hidden /> : Mark ? <Mark className="reply-session-mark" data-outcome={outcome} aria-hidden /> : null}
     <span className="reply-session-copy" role="status"><span id={`${id}-label`}>{label}</span><small id={`${id}-meta`}>{status}</small></span>
     {stop ? <button type="button" className="reply-stop" aria-describedby={`${id}-label ${id}-meta`} onClick={stop}>Stop</button> : null}
   </div>;
+}
+
+export function ThreadNotice({ role, children }: { role: "alert" | "status"; children: ReactNode }) {
+  return <p role={role} className="reply-text reply-refusal"><CircleAlert aria-hidden /><span>{children}</span></p>;
 }
 
 function Said({ part, onOpen }: { part: SaidPart; onOpen: ReplyActions["onOpen"] }) {
@@ -92,8 +101,8 @@ export function AssistantReplyParts({ parts, proposal, sessions, crossCheck, onO
       case "session": {
         const view = sessions?.get(block.runId), stop = view?.stop;
         return <AssistantReply key={index}><SessionChip label={view?.label ?? block.label}
-          state={view === undefined ? undefined : SESSION_CHIP_STATE[view.state]}
-          status={view === undefined ? block.meta : view.meta === view.state ? SESSION_STATUS_LABEL[view.state] : view.meta}
+          state={view === undefined ? undefined : SESSION_CHIP_STATE[view.state]} outcome={view?.state}
+          status={view === undefined ? block.meta : sessionStatus(view)}
           stop={stop && writable ? () => onStop(stop) : undefined} /></AssistantReply>;
       }
       case "answered": return block.attribution.kind === "assistant"
