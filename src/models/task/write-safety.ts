@@ -3,7 +3,7 @@ import { NegativeSettlementPolicySchema, probeVerdictSchema } from "../../rules/
 import type { JsonValue } from "../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../failures/error-catalog.js";
-import { BrowserSystemIdSchema, TaskIdSchema } from "../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, NodeIdSchema, TaskIdSchema, type NodeId } from "../../rules/identity/ids.js";
 
 type IsAny<Value> = 0 extends (1 & Value) ? true : false;
 export type CanonicalJsonSchema<Schema extends z.ZodType> =
@@ -97,6 +97,13 @@ export interface WriteSafety<
     membership: "complete-and-stable";
     identify: (proof: z.output<Proof>) => SavedRecordIdentity;
     observations?: readonly SavedObservationSource[];
+    competingWrite?: Readonly<{
+      sourceNode: NodeId;
+      businessKeyPrefix: (proof: z.output<Proof>) => string;
+      matches: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
+      missingSource: string;
+      conflict: string;
+    }>;
   }>;
   readonly currentPresence?: Readonly<{
     scope: "every-reuse" | "prior-run";
@@ -151,6 +158,10 @@ export const WriteSafetyRuntimeSchema = z.strictObject({
     membership: z.literal("complete-and-stable"),
     identify: RuntimeFunctionSchema,
     observations: z.array(z.strictObject({ schema: RuntimeZodTypeSchema, identify: RuntimeFunctionSchema })).readonly().optional(),
+    competingWrite: z.strictObject({
+      sourceNode: NodeIdSchema, businessKeyPrefix: RuntimeFunctionSchema, matches: RuntimeFunctionSchema,
+      missingSource: z.string().min(1), conflict: z.string().min(1),
+    }).optional(),
   }).optional(),
   currentPresence: z.strictObject({
     scope: z.enum(["every-reuse", "prior-run"]),

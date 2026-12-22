@@ -1,11 +1,9 @@
 import { z } from "zod";
-import { onbaseImportKey, OnbaseSavedDocumentSchema, OnbaseTargetSchema } from "../../../../models/systems/onbase/import-document.js";
-import { OnbaseCommitImport } from "../../../../models/systems/onbase/upload-import.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { SavedRecordIdentitySchema, savedObservationSource } from "../../../../models/task/write-safety.js";
 import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../../../../models/validation/schema-bound-value.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../../rules/validation/canonical-json.js";
-import { deriveIdempotencyKeyDigest, probeVerdictSchema, TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, probeVerdictSchema, TransactionOutcomeSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { WriteSequencerRepositories } from "../write-sequencer.js";
 
 type SavedAnswerProof = Readonly<{ commitContract: AnyCommitTaskContract; intent: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>; proof: JsonValue }>;
@@ -40,23 +38,30 @@ function recordReaders(saved: SavedAnswerProof) {
 
 type SavedRepositories = Pick<WriteSequencerRepositories, "runCheckpoints" | "writeIntents">;
 
-function requireDistinctOnbaseImport({ runCheckpoints, writeIntents }: SavedRepositories, saved: SavedAnswerProof) {
-  if (saved.commitContract.id !== OnbaseCommitImport.id) return;
-  const proof = OnbaseSavedDocumentSchema.parse(saved.proof);
-  const targetSchemaHash = deriveSchemaHash(OnbaseTargetSchema, "output");
-  for (const other of writeIntents.listBySystem("onbase", "unresolved")) {
-    if (other.status !== "attempting" && other.status !== "parked") throw new Error("onbase-intent-not-unresolved");
-    if (other.writeIntentId === saved.intent.writeIntentId || other.taskId !== OnbaseCommitImport.id) continue;
-    if (other.occurrence === undefined && !other.idempotencyKey.startsWith(`onbase:${proof.ucpathId}|emergency-contact|`)) continue;
+function requireDistinctUnresolvedWrite({ runCheckpoints, writeIntents }: SavedRepositories, saved: SavedAnswerProof) {
+  const { commitContract, intent } = saved;
+  const { completion, idempotency, savedRecovery } = commitContract.writeSafety;
+  const policy = savedRecovery?.competingWrite;
+  if (policy === undefined) return;
+  const proof = completion.proofSchema.parse(saved.proof);
+  const targetSchemaHash = deriveSchemaHash(commitContract.input, "output");
+  const keyPrefix = z.string().min(1).parse(Reflect.apply(policy.businessKeyPrefix, undefined, [proof]));
+  for (const other of writeIntents.listBySystem(intent.system, "unresolved")) {
+    if (other.status !== "attempting" && other.status !== "parked") throw new Error("competing-intent-not-unresolved");
+    if (other.writeIntentId === intent.writeIntentId || other.taskId !== commitContract.id) continue;
+    if (other.occurrence === undefined && !other.idempotencyKey.startsWith(keyPrefix)) continue;
     const businessKeyDigest = other.occurrence?.businessKeyDigest ?? other.idempotencyKeyDigest;
     const targets = runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
-      .filter(row => row.nodeId === "source-page" && row.output.schemaHash === targetSchemaHash
+      .filter(row => row.nodeId === policy.sourceNode && row.output.schemaHash === targetSchemaHash
         && Date.parse(row.writtenAt) <= Date.parse(other.fencedAt))
-      .map(row => OnbaseTargetSchema.parse(row.output.value))
-      .filter(target => deriveIdempotencyKeyDigest("onbase", onbaseImportKey(target)) === businessKeyDigest);
-    if (targets.length === 0) throw new SavedAnswerRefusedError("Relay could not identify the PDF page of another unresolved OnBase import.");
-    if (targets.some(target => target.ucpathId === proof.ucpathId && target.pageSha256 === proof.pageSha256)) {
-      throw new SavedAnswerRefusedError("Another unresolved OnBase import matches this employee and PDF page.");
+      .map(row => commitContract.input.parse(row.output.value))
+      .filter(target => {
+        const key = IdempotencyKeySchema.parse(Reflect.apply(idempotency.key, undefined, [target]));
+        return deriveIdempotencyKeyDigest(intent.system, key) === businessKeyDigest;
+      });
+    if (targets.length === 0) throw new SavedAnswerRefusedError(policy.missingSource);
+    if (targets.some(target => z.boolean().parse(Reflect.apply(policy.matches, undefined, [target, proof])))) {
+      throw new SavedAnswerRefusedError(policy.conflict);
     }
   }
 }
@@ -64,7 +69,7 @@ function requireDistinctOnbaseImport({ runCheckpoints, writeIntents }: SavedRepo
 export function requireUnclaimedRecord(repositories: SavedRepositories, saved: SavedAnswerProof): void {
   const { intent } = saved;
   const { matches, matchesProof, sources } = recordReaders(saved);
-  requireDistinctOnbaseImport(repositories, saved);
+  requireDistinctUnresolvedWrite(repositories, saved);
   const owned = repositories.writeIntents.listBySystem(intent.system, "settled").some(other => {
     if (other.writeIntentId === intent.writeIntentId) return false;
     return other.status === "committed" ? matchesProof(other.completionProof)
