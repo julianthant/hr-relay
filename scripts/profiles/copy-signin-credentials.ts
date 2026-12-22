@@ -4,8 +4,6 @@ import { z } from "zod";
 import { noSymlinkAncestry, readPrivateFile } from "../../src/backend/storage/configuration/credential-safe-file.js";
 
 const SignInCredentialsSchema = z.strictObject({
-  RELAY_EMAIL: z.string().min(1),
-  RELAY_PASSWORD: z.string().min(1),
   UCPATH_USERNAME: z.string().min(1),
   UCPATH_PASSWORD: z.string().min(1),
 });

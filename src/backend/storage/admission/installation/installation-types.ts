@@ -5,12 +5,13 @@ import type { StoppedBackupClosure } from "../../maintenance/profile-inventory.j
 import type { AuthorityDatabase } from "../../sqlite/authority-database.js";
 import type { StartupLogoutConversion } from "../../sqlite/authority-upgrades.js";
 import type { RuntimeAdmission, StartupRegistrationProof } from "../admission.js";
-import type { RuntimeLocator } from "../installation.js";
+import type { RuntimeLocator, StoppedProfileControlUpgradeAdmission } from "../installation.js";
 import type { ProfilePublicationRead } from "./machine-registry.js";
 import type { CanonicalCredentialPublicationSourceSchema, CanonicalCredentialRestoreSnapshotSchema } from "../../configuration/canonical-credential-store.js";
 import type { PrivateFileLock } from "../../configuration/credential-safe-file.js";
 import type { OfflineMaintenanceOperation, RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../lifetime-lock.js";
 import type { AuthorityRestoreInput, AuthorityRestoreVerifier, ProfileRestoreContext } from "./authority-restore-evidence.js";
+import type { AccountDeletionAttempt } from "./account-deletion-intent.js";
 
 export type InstallationMode = "shared" | "exclusive";
 
@@ -46,7 +47,9 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   readFlatStartCleanIntent(): FlatStartCleanIntent | undefined;
   prepareFlatStartClean(restore: OfflineMaintenanceOperation, timing: FlatStartCleanIntent["timing"]): void;
   startCleanFlatStore(restore: OfflineMaintenanceOperation, backup: RuntimeAdmission, closure: StoppedBackupClosure): Promise<void>;
-  deleteProfileAccount(profileId: string, epoch: number): void;
+  assertProfileAccountDeletionArchiveClear(profileId: string, confirmedEpoch: number): void;
+  prepareProfileAccountDeletion(profileId: string, confirmedEpoch: number): AccountDeletionAttempt;
+  deleteProfileAccount(profileId: string, epoch: number, attempt?: AccountDeletionAttempt): void;
   abortUnpublishedProfile(operation: z.infer<typeof SignUpOperationSchema>, head?: z.infer<typeof CanonicalCredentialPublicationSourceSchema.shape.head>): boolean;
   reclassifyIncompleteProfile(profile: RuntimeAdmission): void;
   resumeIncompleteProfileDraft(profileId: string, restore: OfflineMaintenanceOperation): boolean;
@@ -72,3 +75,9 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   readInstallationContext(): Readonly<{ workspace: string; locator: RuntimeLocator }>;
   release(): void }>;
 export type ExclusiveInstallationLease = InstallationLease & AuthorityRestoreMethods;
+
+export type StoppedControlInspection = Pick<InstallationLease, "assertHeld" | "release" | "retainSourceClosure" | "readInstallationContext" | "assertFixedProcessLockRoot"> & Readonly<{
+  locator: RuntimeLocator;
+  operation: OfflineMaintenanceOperation;
+  beginUpgrade(held: OfflineMaintenanceOperation): StoppedProfileControlUpgradeAdmission;
+}>;

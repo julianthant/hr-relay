@@ -23,7 +23,7 @@ type CancelOutcome = "closed" | "uncertain" | "reject";
 function rig(cancelOutcome: CancelOutcome) {
   const operationId = randomUUID();
   let operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId, profileId: randomUUID(),
-    commandId: randomUUID(), writeId: randomUUID(), emailKey: "a".repeat(64), firstName: "Synthetic", lastName: "Operator",
+    commandId: randomUUID(), writeId: randomUUID(), firstName: "Synthetic", lastName: "Operator",
     createdAt: "2026-11-03T08:00:00.000Z", commandFingerprint: "b".repeat(64), phase: "applying",
     credentials: { operationId: randomUUID(), keyId: randomUUID(), generation: 1, phase: "ready" },
     onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });

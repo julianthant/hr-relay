@@ -45,7 +45,7 @@ it("removes the seeded log probe store while preserving a concurrent peer", asyn
       expect(seededStores()).toEqual([basename(owned)]);
       expect(count(nativeStatePath(owned), "SELECT count(*) AS count FROM runs WHERE state='terminal' AND dry_run=1")).toBe(1);
       expect(count(nativeStatePath(owned), "SELECT count(*) AS count FROM runs WHERE outcome='interrupted' AND dry_run=1")).toBe(1);
-    }, { signin: true, logPush: true });
+    }, { checkpoint: true, logPush: true });
     expect(seededStores()).toEqual([]);
     expect(existsSync(peer)).toBe(true);
   } finally { rmSync(peer, { recursive: true, force: true }); }
@@ -92,8 +92,9 @@ it.each([
 it("adds one finished OCR review and its page only to the checkpoint's native store", async () => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
-    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(SIZE), "--checkpoint-signin"],
+    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(SIZE), "--checkpoint-ocr"],
       { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
+    expect(existsSync(join(directory, ".relay-bench-signin"))).toBe(false);
     const state = findFile(directory, "state.db");
     expect(count(state, "SELECT count(*) AS count FROM runs")).toBe(SIZE.runs + 2);
     for (const workflow of ["ocr", "ocr-page"]) {
@@ -112,7 +113,7 @@ it("keeps the native store valid for startup after adding the log probe dry run"
       const targets = database.prepare("SELECT outcome FROM runs WHERE outcome='interrupted' AND dry_run=1").all();
       expect(targets).toEqual([{ outcome: "interrupted" }]);
     } finally { database.close(); }
-  }, { signin: true, logPush: true });
+  }, { checkpoint: true, logPush: true });
 }, 180_000);
 
 it("refreshes planner statistics so the completion check looks up each run's result by run ID", async () => {
@@ -131,7 +132,7 @@ it("refreshes planner statistics so the completion check looks up each run's res
       expect(invariantViolations(database)).toEqual([]);
       expect(count(nativeStatePath(directory), "SELECT count(*) AS count FROM runs")).toBe(size.runs + 2);
     } finally { database.close(); }
-  }, { signin: true });
+  }, { checkpoint: true });
 }, 180_000);
 
 it("sizes 20x archive and native pools with 25 paused runs", () => {

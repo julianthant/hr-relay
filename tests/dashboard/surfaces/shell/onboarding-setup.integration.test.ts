@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { ProfileOnboardingStateSchema } from "../../../../src/models/profiles/public-profile.js";
 import type { ServedOnboardingPort } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 import { OnboardingSetup } from "../../../../src/dashboard/surfaces/shell/onboarding-setup.js";
@@ -14,11 +14,16 @@ const draft = (browser: object) => ProfileOnboardingStateSchema.parse({ state: "
 
 async function mount(onboarding: ReturnType<typeof draft>, over: Partial<ServedOnboardingPort> = {}) {
   const never = () => Promise.reject(new Error("unused"));
-  const port: ServedOnboardingPort = { reenrol: true, onboarding, validate: () => ({}), complete: never, cancel: never, cancelDuo: never, showBrowser: never, reopenBrowser: never, openPortal: never, start: never, confirmDuo: never, resume: never, submit: never, ...over };
+  const port: ServedOnboardingPort = { reenrol: true, onboarding, complete: never, cancel: never,
+    cancelDuo: never,
+    showBrowser: never, reopenBrowser: never,
+    openPortal: never, start: never, confirmDuo: never,
+    ...over };
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-  await act(async () => root.render(createElement(OnboardingSetup, { page: "fast", port })));
+  const read = (next: ReturnType<typeof draft>) => act(async () => root.render(createElement(OnboardingSetup, { page: "fast", port: { ...port, onboarding: next } })));
+  await read(port.onboarding ?? onboarding);
   const button = (name: string) => [...host.querySelectorAll("button")].find(item => item.textContent === name);
-  return { host, button, async close() { await act(async () => root.unmount()); host.remove(); } };
+  return { host, button, read, async close() { await act(async () => root.unmount()); host.remove(); } };
 }
 
 it.each([
@@ -66,4 +71,63 @@ it("shows a stop-refused failure once when Reopen is refused with the same failu
     assert.equal(f.host.querySelectorAll("[role=alert]").length, 1);
     assert.ok(f.button("Reopen"));
   } finally { await f.close(); }
+});
+
+it.each(["owned", "moved", "stale", "passive"])("settles Reopen with %s focus ownership", async ownership => {
+  const opened = draft({ state: "open", generation: 2 });
+  const late = Promise.withResolvers<typeof opened>();
+  let requests = 0;
+  const f = await mount(draft({ state: "closed", generation: 1 }), { firstSetup: true, reopenBrowser: () => {
+    requests++;
+    return late.promise;
+  } });
+  try {
+    const reopen = f.button("Reopen"), cancel = f.button("Cancel setup");
+    assert.ok(reopen && cancel);
+    reopen.focus();
+    if (ownership !== "passive") await act(async () => reopen.click());
+    if (ownership === "moved") cancel.focus();
+    await f.read(ownership === "stale" ? { ...opened, operationId: opened.profileId } : opened);
+    await act(async () => late.resolve(opened));
+    const portal = f.button("Open Duo");
+    assert.ok(portal);
+    assert.equal(portal.disabled, false);
+    assert.equal(f.button("Reopen") === undefined, true);
+    assert.equal(requests, ownership === "passive" ? 0 : 1);
+    assert.equal(document.activeElement === portal, ownership === "owned");
+    if (ownership === "moved") assert.equal(document.activeElement === cancel, true);
+  } finally {
+    late.resolve(opened);
+    await f.close();
+  }
+});
+
+it.each(["open", "refused"])("releases Reopen focus ownership on unmount before a late %s settlement", async outcome => {
+  const opened = draft({ state: "open", generation: 2 });
+  const late = Promise.withResolvers<typeof opened>();
+  const f = await mount(draft({ state: "closed", generation: 1 }), { reopenBrowser: () => late.promise });
+  const listeners = vi.spyOn(document, "addEventListener");
+  let mounted = true;
+  try {
+    const reopen = f.button("Reopen");
+    assert.ok(reopen);
+    reopen.focus();
+    await act(async () => reopen.click());
+    assert.equal(f.button("Reopening…")?.disabled, true);
+    const options = listeners.mock.calls.find(([event, , options]) => event === "focusin" && typeof options === "object" && options?.signal)?.[2];
+    assert.ok(typeof options === "object" && options?.signal);
+    assert.equal(options.signal.aborted, false);
+    await f.close();
+    mounted = false;
+    assert.equal(options.signal.aborted, true);
+    await act(async () => {
+      if (outcome === "open") late.resolve(opened);
+      else late.reject(Object.assign(new Error("refused"), { code: "DUO_SETUP_STOP_FAILED" }));
+    });
+    assert.equal(f.host.childElementCount, 0);
+  } finally {
+    listeners.mockRestore();
+    if (mounted) await f.close();
+    late.resolve(opened);
+  }
 });

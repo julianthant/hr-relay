@@ -34,7 +34,7 @@ const compare = (rows: NonNullable<LogDecision["comparison"]>) => <Table label="
 const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecision["answered"]> }) => {
   const { at, actor, evidence } = decision.answered;
   return { ...answeredOutcome(decision), time: formatTime(at),
-    by: actor.kind === "person" ? actor.name : `assistant on behalf of ${actor.onBehalfOf.name}`,
+    by: actor.kind === "person" ? actor.name : actor.onBehalfOf.name === undefined ? "assistant" : `assistant on behalf of ${actor.onBehalfOf.name}`,
     evidenceHref: evidence && routeToSearch({ day: evidence.day, run: evidence.runId, section: "logs", start: false }),
   };
 };
@@ -70,7 +70,8 @@ function ServedDecision({ decision, served, onAnswer, onCancel }: { decision: Lo
       confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
       {decisionBody(decision)}
-      {choices.length > 1 && option !== undefined && served.choiceLabel !== undefined && <DecisionChoice label={served.choiceLabel} value={option.id} disabled={disabled} onChange={select}
+      {choices.length > 0 && (choices.length > 1 || option === undefined) && served.choiceLabel !== undefined && <DecisionChoice
+        label={served.choiceLabel} value={option?.id} disabled={disabled} onChange={select}
         options={choices.map(candidate => ({ value: candidate.id, label: candidate.label, hint: candidate.hint }))} />}
       {option !== undefined && optionInput(option, answer, setAnswer, disabled)}
     </DecisionCard>);

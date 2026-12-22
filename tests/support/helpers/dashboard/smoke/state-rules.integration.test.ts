@@ -149,16 +149,16 @@ it("runs diagnostics after focus and before queue and title geometry checks", ()
 });
 
 it("leaves a normal sign-in scene action unanswered", async () => {
-  const pending = sceneStubPort({ step: "login" }).cancel();
+  const pending = sceneStubPort({ step: "duo" }).cancel();
   assert.equal(await Promise.race([pending.then(() => "answered"), new Promise(resolve => setImmediate(resolve, "pending"))]), "pending");
 });
 
-it("requires the exact refusal text for a wrong-password scene", () => {
-  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/problem/wrong-password").ready, 'text="Wrong email or password"');
+it("requires a visible cause for a startup refusal", () => {
+  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/problem/browser-closure-unproved").ready, '[data-start-failure-cause]');
 });
 
 it("resets focus after dialog dismissal restores its trigger", async () => {
-  await page.setContent('<button>Cancel sign-up</button><div role="dialog" hidden><button>Cancel sign-up</button></div>');
+  await page.setContent('<button>Cancel setup</button><div role="dialog" hidden><button>Cancel setup</button></div>');
   await page.evaluate(() => {
     const [trigger, confirm] = document.querySelectorAll("button");
     const dialog = document.querySelector("div");
@@ -179,7 +179,44 @@ it("resets focus after dialog dismissal restores its trigger", async () => {
   assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
 });
 
+it("reproduces the closing dialog restoring Duo setup heading focus after the cancelling story's reset", async () => {
+  await page.setContent(`${ring}<h2 tabindex="-1">Set up Duo</h2><button>Cancel setup</button><div role="dialog" hidden><button>Cancel setup</button></div>`);
+  await page.evaluate(() => {
+    const [trigger, confirm] = document.querySelectorAll("button");
+    const heading = document.querySelector("h2"), dialog = document.querySelector("div");
+    if (!heading || !dialog) throw new Error("missing scene");
+    trigger.onclick = () => { dialog.hidden = false; };
+    confirm.onclick = () => {
+      dialog.hidden = true;
+      trigger.textContent = "Cancelling…";
+      trigger.disabled = true;
+      window.setTimeout(() => { heading.focus(); }, 30);
+    };
+  });
+  const story = storyOf(SIGN_IN_STORIES, "sign-in/action/cancelling");
+  assert.ok(story.play);
+  await story.play(page);
+  assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+  const heading = page.getByRole("heading", { name: "Set up Duo", exact: true });
+  await heading.focus();
+  assert.equal(await heading.evaluate(element => element === document.activeElement), true);
+  assert.deepEqual(await focus(), []);
+  assert.equal(await page.getByRole("button", { name: "Cancelling…", exact: true }).isDisabled(), true);
+});
+
 it("uses a scene control until a finished-state message is declared", () => {
-  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/step/login").ready, 'button:has-text("Log in")');
-  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/action/logging-in").ready, 'text="Logging in…"');
+  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/step/duo").ready, '[aria-label="Duo methods"]');
+  assert.equal(storyOf(SIGN_IN_STORIES, "sign-in/action/finishing").ready, 'text="Finishing…"');
+});
+
+it("advances the setup story clock by the declared milliseconds", async () => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    window.setTimeout(() => { document.title = "advanced"; }, 10000);
+  });
+  const story = storyOf(SIGN_IN_STORIES, "sign-in/action/opening-slow");
+  assert.ok(story.play);
+  assert.equal(story.clock, true);
+  await story.play(page);
+  assert.equal(await page.title(), "advanced");
 });

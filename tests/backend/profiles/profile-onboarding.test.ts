@@ -46,7 +46,7 @@ it("requires served completion facts for the security key before Ready", () => {
 for (const path of ["provider", "scope-loss"] as const) it(`persists and logs only safe cause tags for an Unknown ${path} attempt`, async () => {
   const operationId = randomUUID(), profileId = randomUUID();
   let operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId, profileId,
-    commandId: randomUUID(), writeId: randomUUID(), emailKey: "a".repeat(64), firstName: "Synthetic", lastName: "Operator",
+    commandId: randomUUID(), writeId: randomUUID(), firstName: "Synthetic", lastName: "Operator",
     createdAt: "2026-11-03T08:00:00.000Z", commandFingerprint: "b".repeat(64), phase: "applying",
     credentials: { operationId: randomUUID(), keyId: randomUUID(), generation: 1, phase: "ready" },
     onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });
@@ -95,7 +95,7 @@ for (const path of ["provider", "scope-loss"] as const) it(`persists and logs on
 it("starting the key again closes an unfinished attempt instead of refusing", async () => {
   const operationId = randomUUID(), profileId = randomUUID();
   let operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId, profileId,
-    commandId: randomUUID(), writeId: randomUUID(), emailKey: "a".repeat(64), firstName: "Synthetic", lastName: "Operator",
+    commandId: randomUUID(), writeId: randomUUID(), firstName: "Synthetic", lastName: "Operator",
     createdAt: "2026-11-03T08:00:00.000Z", commandFingerprint: "b".repeat(64), phase: "applying",
     credentials: { operationId: randomUUID(), keyId: randomUUID(), generation: 1, phase: "ready" },
     onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });
@@ -123,7 +123,7 @@ it("starting the key again closes an unfinished attempt instead of refusing", as
 it("reopens the exact browser generation after a drain failure without aborting the draft", async () => {
   const operationId = randomUUID(), profileId = randomUUID();
   let operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId, profileId,
-    commandId: randomUUID(), writeId: randomUUID(), emailKey: "a".repeat(64), firstName: "Synthetic", lastName: "Operator",
+    commandId: randomUUID(), writeId: randomUUID(), firstName: "Synthetic", lastName: "Operator",
     createdAt: "2026-11-03T08:00:00.000Z", commandFingerprint: "b".repeat(64), phase: "applying",
     credentials: { operationId: randomUUID(), keyId: randomUUID(), generation: 1, phase: "ready" },
     onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });
@@ -165,7 +165,7 @@ it("reopens the exact browser generation after a drain failure without aborting 
 for (const foreign of [false, true]) it(`settles only recovered attempt custody before Cancel and retains Unknown history (foreign=${foreign})`, async () => {
   const operationId = randomUUID(), profileId = randomUUID();
   let operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId, profileId,
-    commandId: randomUUID(), writeId: randomUUID(), emailKey: "a".repeat(64), firstName: "Synthetic", lastName: "Operator",
+    commandId: randomUUID(), writeId: randomUUID(), firstName: "Synthetic", lastName: "Operator",
     createdAt: "2026-11-03T08:00:00.000Z", commandFingerprint: "b".repeat(64), phase: "applying",
     credentials: { operationId: randomUUID(), keyId: randomUUID(), generation: 1, phase: "ready" },
     onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });
@@ -196,7 +196,7 @@ for (const foreign of [false, true]) it(`settles only recovered attempt custody 
 for (const foreign of [false, true]) it(`a Show failure caught after proved Reopen stays bound to its retired resource (foreign=${foreign})`, async () => {
   const operationId = randomUUID(), profileId = randomUUID();
   let operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId, profileId,
-    commandId: randomUUID(), writeId: randomUUID(), emailKey: "a".repeat(64), firstName: "Synthetic", lastName: "Operator",
+    commandId: randomUUID(), writeId: randomUUID(), firstName: "Synthetic", lastName: "Operator",
     createdAt: "2026-11-03T08:00:00.000Z", commandFingerprint: "b".repeat(64), phase: "applying",
     credentials: { operationId: randomUUID(), keyId: randomUUID(), generation: 1, phase: "ready" },
     onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });
@@ -225,7 +225,7 @@ for (const foreign of [false, true]) it(`a Show failure caught after proved Reop
 for (const phase of ["prelaunch", "clean-setup", "old-unproved", "new-unproved", "foreign"] as const) it(`settles exact old Unknown custody independently of replacement opening: ${phase}`, async () => {
   const operationId = randomUUID(), profileId = randomUUID();
   let operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId, profileId,
-    commandId: randomUUID(), writeId: randomUUID(), emailKey: "a".repeat(64), firstName: "Synthetic", lastName: "Operator",
+    commandId: randomUUID(), writeId: randomUUID(), firstName: "Synthetic", lastName: "Operator",
     createdAt: "2026-11-03T08:00:00.000Z", commandFingerprint: "b".repeat(64), phase: "applying",
     credentials: { operationId: randomUUID(), keyId: randomUUID(), generation: 1, phase: "ready" },
     onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });
@@ -315,7 +315,7 @@ it("closes the idle setup browser before a queued provider callback", async () =
 for (const fault of ["none", "stale-draft", "provider-stop"] as const) it(`awaits provider shutdown and preserves ${fault} closure evidence`, async () => {
   const operationId = randomUUID();
   const operation = SignUpOperationSchema.parse({ schemaVersion: 2, kind: "sign-up", operationId, profileId: randomUUID(),
-    commandId: randomUUID(), writeId: randomUUID(), emailKey: "a".repeat(64), firstName: "Synthetic", lastName: "Operator",
+    commandId: randomUUID(), writeId: randomUUID(), firstName: "Synthetic", lastName: "Operator",
     createdAt: "2026-11-03T08:00:00.000Z", commandFingerprint: "b".repeat(64), phase: "applying",
     credentials: { operationId: randomUUID(), keyId: randomUUID(), generation: 1, phase: "ready" },
     onboarding: { accountId: randomUUID(), generation: 1, attempts: [] } });

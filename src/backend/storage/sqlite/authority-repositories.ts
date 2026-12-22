@@ -1,3 +1,4 @@
+import type { createTimelineRepository } from "./timeline-repository.js";
 import type { createWorkerSlotRepository } from "./worker-slots.js";
 import type { createRunStateFacts, RunAdmissionFact, RunStepFact } from "./run-state-facts.js";
 import type { RunClaimToken } from "../../../models/run/worker.js";
@@ -7,7 +8,7 @@ import type { ActiveRuntimeConfigRecord, RuntimeConfigClaimToken } from "../../.
 import type { SettingsCurrentRecord } from "../../../models/config/settings-current.js";
 import type { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
 import type { ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
-import type { TimelineEventRecord, TimelineRepository } from "../../../models/events/timeline.js";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { IntakePlanManifestSchema } from "../../../models/intake/manifest.js";
 import type { IntakeSessionSchema } from "../../../models/intake/session.js";
 import type { NotificationCollectionOperation, NotificationCollectionTarget, NotificationRecord, NotificationRecordOutcome } from "../../../models/notifications/notifications.js";
@@ -57,7 +58,6 @@ import type { ArtifactOutboxStorageRecord, ArtifactSinkHeadRecord, DiagnosticAtt
 import type { AtomicWriteCommitStorageStep, PermanentWriteResolution } from "./write-commit-contracts.js";
 import type { AuthorityDatabase } from "./authority-database.js";
 export const ImmutableInsertDispositionSchema = z.enum(["inserted", "existing"]);
-
 export const DiagnosticPurgeDispositionSchema = z.enum(["purged", "absent"]);
 
 export type ImmutableInsertResult<RecordValue> = Readonly<{
@@ -169,7 +169,7 @@ type WriteIntentRepository = Readonly<{
   getPublication(id:string): ConfirmationPublication | undefined;
   authenticatedDeletion(runId:string, publication:ConfirmationPublication): boolean;
   listByBusinessKey(system: unknown, digest: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
-
+  listBySystem(system: string, settlement: "settled" | "unresolved"): readonly z.infer<typeof WriteIntentRecordSchema>[];
   listAttemptingByItem(input: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
   recordObservedPresent(input: unknown): PermanentWriteResolution;
   fenceAttempt(input: unknown): PermanentWriteResolution;
@@ -212,6 +212,7 @@ export interface AuthorityLifecycleHooks {
 export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs: number }>) => void;
 
 type RunCheckpointRepository = Readonly<{
+  listObservationsBefore(schemaHashes: readonly string[], fencedAt: string): readonly RunCheckpointRecord[];
   insert(input: unknown): ImmutableInsertResult<RunCheckpointRecord>;
   get(key: { workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId?: string }): RunCheckpointRecord | undefined;
   latest(workflowId: string, itemId: string, nodeId: string, runId?: string): RunCheckpointRecord | undefined;
@@ -224,7 +225,6 @@ type RunCheckpointRepository = Readonly<{
   listByRunAttempt(workflowId: string, itemId: string, runId: string, attempt: number): readonly RunCheckpointRecord[];
   listByItem(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
 }>;
-
 
 
 type DeletedRunRepository = Readonly<{
@@ -435,7 +435,7 @@ export type AuthorityRepositories = Readonly<{
   assistantChains: AssistantChainRepository;
   assistantRunWatches: RunWatchStore;
   assistantAppliedEdits: import("./assistant-applied-edits.js").AssistantAppliedEditRepository;
-  timelineEvents: TimelineRepository;
+  timelineEvents: ReturnType<typeof createTimelineRepository>;
   runStateFacts: ReturnType<typeof createRunStateFacts> & {
     changes(after?: number): { position: number; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
     admit(runId: string, fact: RunAdmissionFact): void;

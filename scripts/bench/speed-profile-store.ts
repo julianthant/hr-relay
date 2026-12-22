@@ -81,8 +81,8 @@ export async function logTarget(store: CheckpointStore) {
   } finally { database.close(); }
 }
 
-export function settingsSamples(store: Pick<CheckpointStore, "workspace" | "signin">) {
+export function settingsSamples(store: Pick<CheckpointStore, "workspace" | "seeded">) {
   const entry = fileURLToPath(new URL("./speed-profile-settings.ts", import.meta.url));
-  const output = runSpeedSettings(entry, store.workspace, store.signin !== undefined);
+  const output = runSpeedSettings(entry, store.workspace, store.seeded !== undefined);
   return z.array(z.number().nonnegative()).length(20).parse(JSON.parse(output));
 }

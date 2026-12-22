@@ -142,14 +142,14 @@ function PlanSection({ view }: { view: RunDialogView }) {
   </section>;
 }
 
-export function RunStartSections({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
+export function RunStartSections({ view, actions, reportRef }: { view: RunDialogView; actions: SectionActions; reportRef?: ComponentProps<typeof DialogBody>["ref"] }) {
   const { input, stepsView, currentStage, isRerun, steps, checks, onLastStage, warning, plan, showInput, showSteps, showChecks } = view;
   const { update, fixCheck, recheck } = actions;
   const { workflow, sending } = input;
   const stepLabel = stepLabelOf(steps);
   const lastStageFacts = [...typedDateFacts(view), ...referenceFacts(view), ...launchFieldFacts(view)];
   return (
-    <DialogBody key={currentStage} className="launch-content @container">
+    <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
       <div className="launch-sections">
         {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}

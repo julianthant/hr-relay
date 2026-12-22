@@ -314,8 +314,8 @@ describe("expected refusals", () => {
     for (const [method, path, status, body, reported] of [
       ["POST", "/api/v1/profile/duo/reenrol/commit", 409, refused("PROFILE_DUO_REENROL_BUSY", counts), 0],
       ["POST", "/api/v1/profile/duo/reenrol/commit", 409, refused("PROFILE_TRANSITION_BLOCKED"), 0],
-      ["POST", "/api/v1/profile/logout", 409, refused("PROFILE_LOGOUT_BLOCKED", counts), 0],
-      ["POST", "/api/v1/profile/logout", 200, refused("PROFILE_LOGOUT_BLOCKED"), 0],
+      ["POST", "/api/v1/profile/delete-account", 409, refused("PROFILE_LOGOUT_BLOCKED", counts), 0],
+      ["POST", "/api/v1/profile/delete-account", 200, refused("PROFILE_LOGOUT_BLOCKED"), 0],
       ["GET", "/api/v1/profile/state", 409, refused("PROFILE_LOGOUT_BLOCKED", counts), 0],
       ["GET", "/api/v1/profile/state", 409, refused("PROFILE_SESSION_STALE"), 1],
       ["POST", "/api/v1/profile/duo/reenrol/read", 409, refused("PROFILE_SESSION_STALE"), 1],

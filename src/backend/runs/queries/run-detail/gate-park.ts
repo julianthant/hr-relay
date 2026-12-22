@@ -1,7 +1,7 @@
-import { publicWriteTarget } from "../../commands/write-command-target.js";
+import { publicWriteCommand, publicWriteTarget } from "../../commands/write-command-target.js";
 import { SectionUnavailableError } from "../../commands/refusals.js";
 import type { IdentityGateAnswerResolution } from "../../commands/operator-command-ingress.js";
-import type { CommandRequest, IdentityGateAnswerRequest, ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
+import type { CommandRequest, IdentityGateAnswerRequest, ParkedWriteCheckTarget, SavedWriteAnswerRequest } from "../../../../rules/commands/commands.js";
 import { parseCommand } from "../../../../rules/commands/parse-command.js";
 import { IdentityApprovalResultSchema, type IdentityApprovalResult } from "../../../../rules/separations/identity-approval.js";
 import { readStoredParkedWriteChecks } from "../stored-run-read.js";
@@ -13,12 +13,12 @@ import { requireTrustRun } from "../../trust/run-reader.js";
 import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { ActionDescriptorWireSchema } from "../../../../models/dashboard/actions.js";
-import { MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT } from "../../decisions/decision-catalog.js";
+import { MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, SAVED_ANSWER_HINT, SAVED_STAYS_PARKED_HINT } from "../../decisions/decision-catalog.js";
 
 import { identityDetail, identityReviewReason } from "./identity-gate-detail.js";
 import { identityGateRef, identityOptionRef, readIdentityGate, type IdentityGateFacts } from "./identity-gate-evidence.js";
 import { readParkedWrite, parkedCheck, parkedPermissions, parkedDetail, type ParkedWrite } from "./parked-write.js";
-import { READ_BACK_CHECK_KEY } from "./parked-write-decision.js";
+import { READ_BACK_CHECK_KEY, SAVED_ANSWER_KEY } from "./parked-write-decision.js";
 
 export { hireReviewDecision } from "./hire-review.js";
 export { resolveGateArmAnswer } from "./reference-review.js";
@@ -144,7 +144,7 @@ function latestCheck(context: ParkedWrite) {
   return latest;
 }
 
-function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord): unknown {
+function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord) {
   const context = readParkedWrite(deps, authority);
   const check = parkedCheck(context);
   const latest = latestCheck(context);
@@ -158,7 +158,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
 function parkedWriteActions(
   authority: RunRecord,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
-  { canFileAgain, canMarkFailed, needsQueuedCheck }: { canFileAgain: boolean; canMarkFailed: boolean; needsQueuedCheck: boolean },
+  { canFileAgain, canMarkFailed, needsQueuedCheck, savedStaysParked }: { canFileAgain: boolean; canMarkFailed: boolean; needsQueuedCheck: boolean; savedStaysParked: boolean },
 ): unknown[] {
   const writeTarget = publicWriteTarget({ writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
     writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest, occurrenceKeyDigest: intent.idempotencyKeyDigest });
@@ -182,6 +182,10 @@ function parkedWriteActions(
   };
   return [
     recheck,
+    { ...recheck, key: SAVED_ANSWER_KEY, label: "Saved", detail: savedStaysParked ? SAVED_STAYS_PARKED_HINT : SAVED_ANSWER_HINT, placement: ["review"], confirmsSaved: true,
+      confirm: { title: "Confirm the write saved", body: savedStaysParked ? `Submits nothing. ${SAVED_STAYS_PARKED_HINT}`
+          : `Relay reads ${intent.system}; submits nothing. It records your confirmation only if one record matches.`,
+        confirmLabel: "It saved", tone: "neutral" } },
     ...(needsQueuedCheck ? [{ ...recheck, key: READ_BACK_CHECK_KEY, placement: ["review"] }] : []),
     ...resolutionActions(authority, intent, writeTarget, { canFileAgain, canMarkFailed }),
   ];
@@ -232,10 +236,10 @@ function parkedWriteActionsWithCheck(
   authority: RunRecord,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
   check: { state: "available"; target: ParkedWriteCheckTarget } | { state: "unavailable"; code: "PARKED_CHECK_UNAVAILABLE" },
-  { canFileAgain, canMarkFailed, readBack }: ReturnType<typeof parkedPermissions>,
+  { canFileAgain, canMarkFailed, readBack, savedStaysParked }: ReturnType<typeof parkedPermissions>,
 ): unknown[] {
   const serveHeldCheck = intent.taskId === "ucpath/create-termination" && check.state === "available";
-  return [...parkedWriteActions(authority, intent, { canFileAgain, canMarkFailed, needsQueuedCheck: readBack && !serveHeldCheck }), ...(!serveHeldCheck ? [] : [{
+  return [...parkedWriteActions(authority, intent, { canFileAgain, canMarkFailed, savedStaysParked, needsQueuedCheck: readBack && !serveHeldCheck }), ...(!serveHeldCheck ? [] : [{
       key: "check-parked-write", label: "Check again", detail: "Files nothing.",
       intent: "warning", icon: "resolve", placement: ["review"], kind: "command", command: "check-parked-write",
       expectedVersion: authority.version, checkTarget: check.target,
@@ -244,6 +248,34 @@ function parkedWriteActionsWithCheck(
       confirm: { title: "Read UCPath transaction findings", body: "Submits nothing; the write stays parked.",
         confirmLabel: "Check again", tone: "neutral" },
     }])];
+}
+
+function matchesSavedWriteChoice(panel: ReturnType<typeof buildParkedWritePayload>, answer: SavedWriteAnswerRequest): boolean {
+  const { payload, target: { runId: _runId, expectedVersion, ...target } } = answer;
+  const option = panel.decision?.options.find(candidate => candidate.id === payload.choice);
+  if (option?.send.via !== "action") return false;
+  const key = option.send.actionKey;
+  const action = panel.actions.find(candidate => candidate.key === key);
+  return action?.kind === "command" && action.command === "recheck-write" && action.confirmsSaved === true && action.writeTarget !== undefined
+    && action.expectedVersion === expectedVersion
+    && canonicalJsonStringify(action.writeTarget) === canonicalJsonStringify({ ...target, occurrenceKeyDigest: payload.occurrenceKeyDigest })
+    && (payload.transactionId === undefined || panel.acceptsTransactionId);
+}
+
+export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps, answer: SavedWriteAnswerRequest,
+  journaled: CommandRequest | undefined): IdentityGateAnswerResolution {
+  const stale = { state: "refused", code: "invalid-state", message: "The Saved choice changed. Reload before answering." } as const;
+  const { choice: _choice, ...payload } = answer.payload;
+  const request = parseCommand({ ...answer, type: "recheck-write", payload: { ...payload, operatorConfirmedSaved: true } });
+  if (journaled !== undefined) {
+    const served = publicWriteCommand(journaled);
+    return canonicalJsonStringify({ ...served, requestedAt: request.requestedAt }) === canonicalJsonStringify(request)
+      ? { state: "accepted", request: served }
+      : { state: "refused", code: "command-divergent", message: "This command was already used for a different answer." };
+  }
+  const authority = requireTrustRun(deps.runReader, answer.target.runId);
+  if (authority.lifecycle.state !== "parked-write" || authority.version !== answer.target.expectedVersion) return stale;
+  return matchesSavedWriteChoice(buildParkedWritePayload(deps, authority), answer) ? { state: "accepted", request } : stale;
 }
 
 export type GateParkSection = "parked-write" | "identity-gate";
