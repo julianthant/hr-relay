@@ -459,7 +459,8 @@ reporting a failed installation check or a transport error. Sample bootstrap omi
 preflight report because no installation checks were observed. Installed bootstrap retains its observed
 report. Start and Rerun read readiness before requesting preparation or an OCR connection check,
 including when a previous check offered retry. The workspace-bound Settings launch view serves
-runtime status and protected-setting presence only. Account editing reads its own document. Missing readiness with deferred preparation holds
+runtime status and protected-setting presence only. The backend authenticates and decrypts the protected record to
+learn presence, then discards its values; a record it cannot verify is served as `unknown`. Account editing reads its own document. Missing readiness with deferred preparation holds
 the OCR connection check until preparation starts. Both commands require a confirmed installed
 environment, even when the readiness read returns an installed report. The typed sample response
 displays its reason. An unknown workflow still fails the read.
