@@ -133,7 +133,7 @@ function modelTools(ctx: ActiveTurn, ready: Ready, setup: { sessionParts: Assist
     return { status: proposal.failure !== undefined ? "blocked" : proposal.rows.length === 0 ? "all-skipped" : "awaiting-yes", count: proposal.rows.length };
   };
   const workflowLabel = (id: string) => facts.facts.find(entry => entry.id === id)?.label ?? id;
-  const context = { signal, references: table, actorId: options.actorId, conversationId, operatorText: masked, assertCurrent: assertAuthority,
+  const context = { signal, references: table, actorId: options.actorId, conversationId, operatorText: masked, screen: ctx.request.screen, assertCurrent: assertAuthority,
     acceptedTurn: acceptance.acceptedTurn, editReads: new Map<string, string>(), ...(selectedRun === undefined ? {} : { selectedRunId: selectedRun.runId }),
     assertRetainedCurrent: () => { assertOwner(); modelCurrent(); if (!options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError(); } };
   return { tools: { ...ready, ...selection, ctx, sessionParts, assertAuthority, input, outcomes, callIds, unrecovered, startedLinks,

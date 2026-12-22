@@ -113,11 +113,12 @@ Natural keys remain private authority data. Public projections use digest refere
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
 | `ucpath/save-emergency-contact` | `ucpath:emergency-contact\|<employee-and-effect-sha256>` | `ucpath/match-emergency-contact-plan` | `ucpath/verify-emergency-contact-plan` | `operator-only` |
+| `ucpath/save-oath-signature` | `ucpath:oath-signature\|<emplId>` | `ucpath/match-oath-signature` | `ucpath/verify-oath-signature` | `unprovable` |
 | `onbase/upload-import` | `onbase:<ucpathId>\|emergency-contact\|<document.sha256>\|<sourcePage>` | `onbase/match-import` | `onbase/verify-import` | `operator-only` |
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
+These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,save-oath-signature,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
@@ -139,8 +140,12 @@ The PayPath Save-path anchors also need live proof.
 
 Emergency Contact declares the full ordered demotion/addition plan under the OCR release. Its
 probe checks the complete persisted protected set, and its key validates the raw desired contact
-against the plan. The permanent key uses one SHA-256 digest of the employee and canonical
-desired-effect identity. Original and freshly read stable content must agree; observation timestamps do
+against the plan, including the exact approved address choice, both address lines and country.
+A missing country or a plan that substitutes an inferred country refuses binding. The permanent key uses one SHA-256 digest of the employee and canonical
+desired-effect identity. A separate address explicitly approved as United States retains the
+existing key for the released US-address effect, so an unresolved historical Save still blocks
+the equivalent effect. The key projection leaves the approved target, plan and proof intact.
+Original and freshly read stable content must agree; observation timestamps do
 not become transaction identity. The member authenticates the approved OCR record and native child
 lineage before acquiring contacts.
 
@@ -373,6 +378,7 @@ recovery probe therefore parks for:
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
 | `ucpath/delete-pending-terminations` | Stays parked because absence of selected rows is set evidence. |
 | `ucpath/save-emergency-contact` | Complete persisted contact set, employee and matching contact effect. An indistinguishable prior effect keeps it parked. |
+| `ucpath/save-oath-signature` | Stays parked because the contract does not declare Saved eligibility. |
 | `i9/create-profile` | Stays parked because search completeness and stable membership are unproved. |
 | `i9/create-remote-record` | Stays parked because membership and remote mode are unproved. |
 | `kuali/save-separation-finalization` | Exact action document, employee and finalization fields. |

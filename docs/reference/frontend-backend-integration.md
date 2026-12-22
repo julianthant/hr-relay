@@ -218,6 +218,82 @@ bind the exact run and section revision. `StartPlanWire` binds descriptor/config
 accepted options, selected steps, and a plan token. A displayed preview does not certify these
 backend paths are connected to that preview.
 
+### Daily records
+
+`GET /api/v1/records/daily` accepts a worksheet `month` and inclusive Pacific `from` and
+`to` dates spanning up to 31 days. Optional `workflow` and `outcome` filters apply to the
+record selection. Label worksheet day counts as **retained source runs**. The navigation field
+`workflows[].days[].records` counts indexed runs by their displayed workflow and their own
+Pacific enqueue date, before selection filters. It includes batch owners and eligible members,
+and a run can project zero, one or several selected records. Coverage spans retained run
+history through today. The selected range alone supplies Records and distinct-people totals. Some runs lack retained person or write
+evidence.
+
+The dashboard client calls the read and the export through
+`src/dashboard/client/queries/daily-records-queries.ts` and refuses a response that does not match
+the requested selection.
+
+The route serves at most 100 rows per page. Omit unused filters and pagination options.
+Reuse the authenticated `selectionDigest` with `nextOffset` to read more pages.
+Refresh the visible selection if its digest is overtaken.
+The profile admission applies to every read. The response includes opaque keys for counting
+resolved people and links to retained Logs. Treat row `id` as opaque. A cross-run retry
+has `retryOfRunId` and appears on its own Pacific enqueue day. Rows with a withheld
+identity carry `identityRestricted: true` and a null person. An unresolved person
+also has a null person. When older retained evidence cannot supply the person or OCR
+records after an upgrade, the row carries `unavailableReason: "older-evidence-format"`
+with a null person. A typed or corrected Employee ID requires a lookup before the
+row can identify a person. Unverified identities carry `unavailableReason: "identity-not-verified"`
+and a null person. Emergency Contact person labels come from the document or the operator's
+correction. Totals count `identified`, `unidentified`, `restricted`, `olderFormat`
+and `notVerified` as exclusive buckets that add up to `records`. `distinctPeople` counts
+opaque keys of identified rows. The nullable `job` object has `kind` (`position-number` or
+`employment-record-number`) and `number` (a digit string). Both export formats use separate
+`Job kind` and `Job number` columns. Unreadable current evidence fails the day, range, month or
+export with `DAILY_RECORDS_RUN_UNREADABLE` and names the run's ID and workflow so the operator
+can open its Logs.
+A receipt can expose a `verified-submission`,
+a `verified-recovery` (for any write verified by a `recovery-probe`) or an
+`observed-existing` item. A write settled on the operator's word alone (`operator-attestation`)
+is `unknown` in Records and its exports, because Relay did not verify it independently. When
+Relay matches the record to its own attempt after a Saved answer, the write shows as `verified-recovery`.
+For OnBase, an upload carries completion kind `upload-verify` from the same run and attempt's Import action.
+OCR records discarded in review or unselected at approval are `rejected`. An unfinished OCR
+record without a final outcome is `unknown` once its workflow has ended. A completed
+OnBase run with missing filing evidence also carries `unknown`.
+
+`POST /api/v1/records/daily/export` accepts same-origin loopback JSON under the active
+profile admission. The envelope contains exactly `selection`, `scope` and `format`.
+Pass the visible selection's `month`, `from`, `to`, required `workflow`, optional
+`outcome` and `selectionDigest` inside `selection`. A change to the visible selection
+requires a fresh digest.
+
+- `scope: "day"` requires equal dates and exports that Pacific day.
+- `scope: "range"` exports the inclusive Pacific date range.
+- `scope: "workbook"` exports every retained matching day through today for the
+  selected workflow and outcome, across months.
+
+Both formats use the Records population under a bounded read snapshot and include
+every matching row in scope. XLSX uses one worksheet per matching Pacific day, named
+`YYYY-MM-DD`. CSV uses one table with a Pacific day column. Downloads use a fixed
+attachment name and `Cache-Control: no-store`. They include workflow identifiers as
+text, outcome, attempt, action facts and timestamps. The Employee column uses the bounded
+label from each visible Records row. Identity indicates when the label is unavailable or the
+subject is unidentified, restricted, in an older evidence format, or not verified by a lookup.
+Job preserves leading zeros. Document uses
+the same source-page label as the grid, such as “Emergency Contact · page 1”.
+Page numbers refer to the input PDF and can repeat across PDFs. When no approved
+page label is available, Document is blank. Exports omit employee keys, artifact
+references, run identifiers, tracking tokens, protected input and log content. CSV values pass through the
+spreadsheet formula escape and XLSX text cells use the string type.
+
+An empty visible selection or a read that exceeds the 5,000 source run or row limit
+returns a refusal without an attachment. An overtaken digest or a change during
+collection also refuses the download. A run that cannot be read fails the day, range,
+month or export and names that run's ID and workflow so the operator can open its Logs.
+Export collection reads the workflow's
+indexed population separately from the monthly worksheet summary.
+
 ## Command outcomes and recovery
 
 OCR correction, discard and restore use the `ocr-review` command family with an exact run and
@@ -798,6 +874,7 @@ HTTP status, so a cancelled transfer is never logged as a delivered 500.
 The shared HTTP response observer records returned refusals, failures and uncertain outcomes, including HTTP 200 envelopes, and failures mapped by the thrown-error handler. It records the registered route template and approved codes, never body values. Asynchronous ChatGPT authorization, worker process/transfer faults and provider failures use the same writer at their terminal owner. A logging failure remains a named unavailable response or retained runtime failure. Asynchronous authorization retains its original completion separately from a diagnostic fault; completion readback shows the catalogued `LOGGING_UNAVAILABLE` error without an unobserved rejection or authorization retry.
 
 HTTP read and stream row refusals record outcomes and causes under shared correlation IDs. A common selector gives schema errors precedence anywhere in the cause chain and uses the first catalogued cause code otherwise, taken from each error's own code or its origin binding. Unknown codes use the fixed undescribed-refusal code. A generic read refusal keeps one row per cause. Other request failures code each row with its approved code or closed reason. Read lanes carry that diagnosis alongside their existing refusal classification. A malformed HTTP JSON response records a schema cause under the request's correlation ID. If a stream diagnostic append fails, the BFF records `LOGGING_UNAVAILABLE` under the same correlation ID in its emergency log. The stream still sends the refusal and keeps its retry policy.
+When the read model refuses a view or degrades, the stream cause event also carries a message. It names the error classes, stable codes, source locations and, for schema errors, the issue codes with known notification field names, or a fixed reason. Other path segments appear as `*`, and observed values never appear.
 
 The product client reports handled HTTP, network, binary, stream, schema and protocol failures through `/api/v1/debug/errors`, using the current surface, a value-free route, approved code and static reason. An unhandled `DashboardClientError` sends its first closed cause row; any other unhandled browser error sends `DASHBOARD_UNHANDLED_ERROR` with its message and stack. The server accepts a report only with `DASHBOARD_UNHANDLED_ERROR`, the fixed request-failure message and no stack, or a browser cause row whose name, code, reason and normalized frames match the closed vocabulary. The development mirror revalidates each payload before writing. Reports require an observed active profile session; signed-out, logout and stale-session paths send none. A caller cancellation before the JSON transport settles suppresses the report even when a client method wraps the cancellation. A JSON request reports an enclosing read deadline once as `read-deadline` when that deadline cancels the fetch or body read. A failure that settles before caller cancellation keeps its original classification. A complete response that fails its schema still reports once. Reporting never retries an operation or changes its result. Report delivery failures use the existing browser error channel with the catalogued `DASHBOARD_ERROR_REPORT_UNAVAILABLE` error; the app excludes that error from recursive reporting. The terminal-failures architecture guard protects request catches and the production terminal sinks; the secret-values guard also covers debug emissions and client reports.
 

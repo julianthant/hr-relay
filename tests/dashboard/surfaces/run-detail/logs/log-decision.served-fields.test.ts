@@ -37,6 +37,7 @@ it("prefills a served text input with the rejected value", async () => {
   const { host, done } = await render(served({ type: "correct-value", title: "Enter the EID" }, [{ id: "retry-with-value", label: "Enter EID", hint: "Start again.", send: { via: "start-plan" },
     input: { kind: "text", label: "Employee ID", pattern: "^10\\d{6}$", prefill: "1003187" } }]));
   try {
+    assert.equal(host.querySelector("h4")?.textContent, "Enter the EID");
     assert.equal(host.querySelector<HTMLInputElement>("input")?.value, "1003187");
     assert.equal([...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Enter EID")?.disabled, true, "the rejected value does not match the pattern");
   } finally { await done(); }

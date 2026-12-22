@@ -74,7 +74,7 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
+Search Smart HR Transactions, Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
 OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
@@ -122,7 +122,16 @@ source, and sheet targets show explicit unavailable states.
 Queue rows, worker cards, run summaries, search source rows and notification display use confirmed run state.
 The run-state facts store keeps the admission title and actor, claims and step executions. Queue day
 rebuilds and notification evidence checks read this store alongside lifecycle, checkpoints and gate results.
-Logs read the timeline independently.
+Queue and Logs credit a node when a native replay event for the displayed run and claim matches
+its stored checkpoint, or when the displayed run’s retained terminal dependencies record that
+replay. If a retained result is invalid, Queue shows a warning on that row and withholds its
+checklist. Run Detail refuses the run.
+Logs read the timeline independently. A step with passed and skipped substeps completes, and a
+step with only recorded skips is skipped. Logs retain each durable skip and any recorded reason.
+A node without execution evidence remains pending unless a review, authenticated replay, or retained
+terminal dependency record for the displayed run accounts for it. After a recorded step failure,
+Logs marks later categories and later members of the failed category with no recorded activity
+as Not reached. A parked write carries its separate confirmation state.
 
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The row and its open button announce Needs Duo or
@@ -246,7 +255,7 @@ when a later producer introduces paging.
 
 ## Logs and timeline
 
-When a live timeline is supplied and the workflow version or contract fingerprint differs from the retained run, Run Detail uses the current step names where recorded nodes have a current category. Removed nodes appear under Historical steps. A recorded reference check stays with its current source step when that source still exists. When the source was removed, the check appears under Historical steps in Run Detail and contributes to a Historical steps entry in Queue. Ambiguous recorded node IDs and missing live category keys refuse as `LOGS_IDENTITY_REFUSED`.
+When a live timeline is supplied and the workflow version or contract fingerprint differs from the retained run, Run Detail uses the current step names where recorded nodes have a current category. Removed nodes appear under Historical steps. A recorded reference check stays with its current source step when that source still exists. When the source was removed, the check appears under Historical steps in Run Detail and contributes to a Historical steps entry in Queue. Contiguous generated reference checks fold into one Check reference spreadsheets substep when every check has no not-run reason. A single check, a check that sits apart from the others, or a check in a group with a not-run reason keeps that name plus its source step label, or the owning step label when the check has no source. Ambiguous recorded node IDs and missing live category keys refuse as `LOGS_IDENTITY_REFUSED`.
 
 Notification subject display requires a unique declared category for each recorded node. Incompatibility withholds the subject while retaining the linked run’s registered workflow label. A missing run or workflow descriptor leaves the notification context unavailable. Matching version and fingerprint skip this structural evidence check. Notification subject projection still reads its declared checkpoint. Run Detail skips timeline reads when the fold has no task spans or gates, except that an older run with a live timeline reads it once for structural compatibility. Frozen action evidence and every write, gate-resolution, resume, rerun and checkpoint-replay fingerprint check remain exact.
 
@@ -568,6 +577,34 @@ Action admission checks the connected ChatGPT account and the active workspace.
 Chat titles, drafts and settled replies use the profile-scoped history service. Imported browser transcripts display historical text and carry no executable authority. Attached spreadsheets use the typed attachment route and expose structure to the model without sending cell values. Supported spreadsheet actions include import, updating named versions and download. An attached PDF can prepare a supported document workflow proposal for typed confirmation.
 
 The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
+
+Dashboard help uses the existing `describe_workflow` read tool. A served workflow ID returns exact
+facts. An argument beginning with `help:` followed by a space searches the operator help compiled into this build and
+the admitted facts for served workflows. Matches name a dashboard location or help heading.
+An ambiguous or missing match supplies a follow-up question. The search reads only compiled
+operator topics, public readiness error messages and served workflow facts. Every view has a local
+origin. Run Checks, Logs, Queue, Spreadsheets, Explorer and Analytics each have a closed screen
+identifier, and only those six identifiers travel with a send, including queued requests. Records,
+Intake, the Run dialog and "another view" are local names, and a send from them carries no screen
+identifier. From a drawn modal Run dialog, Ask Assistant in Checks or the Open assistant shortcut
+sets the dialog aside while preserving its draft and stage, opens and focuses the Assistant, and
+restores the dialog and focus on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
+set aside resumes the kept dialog with a notice. Changing screens, days or the selected run never
+cancels or aborts an in-progress turn, chain, proposal or queued message. Each question and its
+answer display a local origin label when the view or the run differs from the current one. The view
+name, the label and its run reference stay in the browser, and reloaded messages without a recorded
+origin show no screen claim. An unknown queued send reads back
+before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
+When the earlier message is present and the text, message attachments and spreadsheet identities
+match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
+change. Spreadsheets are saved to the library. Reusing uploaded message attachments is refused.
+A refused or unknown send keeps the draft and its file list. A successful queued send clears the
+unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
+the text or files is preserved, including text changed back to its original value. Other chats
+retain their own drafts.
+A typed yes uses the displayed conversation revision captured before spreadsheet registration.
+The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and
+proposals use their separate action checks.
 
 The operator writes free text. When a served Queue run is selected, the assistant receives it as an opaque run reference and can read it with the read tools. Answers show real names and IDs in place of references; the model never receives them.
 
@@ -916,8 +953,9 @@ run data is not deleted by that notice.
 UI catalog requests show UI catalog removed. Phone/mobile Capture Mode has no route or bundle.
 Diagnostic screenshots, OCR source PDFs, and spreadsheet intake remain distinct supported surfaces.
 
-`kit.html` is the design-system specimen, built alongside the dashboard. In a staging or development
-checkout, `npm run web` serves it at `/kit.html` on the Vite address. It renders actual primitives
+`kit.html` is the design-system specimen. The production build leaves it out, so the dashboard does
+not load components that only the specimen uses. In a staging or development checkout, `npm run web`
+serves it at `/kit.html` on the Vite address. It renders actual primitives
 without app/client/feature imports or registered workflow IDs as specimen values. It is not an
 operator service surface.
 
@@ -949,7 +987,8 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
 - The operator's message goes to ChatGPT after `references.ts` masks it: Employee IDs become `[[E<n>.g<generation>]]`
   references; SSNs, email addresses, phone numbers and runs of 10 or more digits become fixed `[redacted …]` markers
   that no tool resolves; typed `[[`/`]]` brackets are neutralized. Names and dates pass as typed (operator decision D1).
-- The developer prompt states the untrusted-data, reference and confirm-only rules and lists the served workflows.
+- The developer prompt states the untrusted-data, reference and confirm-only rules, directs dashboard help questions
+  to `describe_workflow` and lists the served workflows.
 - Model calls offer the plugin tools from `src/backend/assistant/plugins/` in one strict `relay` namespace.
   A Separations tracker cross-check binds to the named library workbook and offers only `start_session`.
   A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
