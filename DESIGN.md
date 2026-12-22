@@ -286,7 +286,8 @@ when it changes what the operator should do.
 
 - A failure of a list, page or panel is `FailureNotice`: one strip with a small triangle, the first
   sentence, which wraps and is never cut off (the full text is its hover title), at most one small
-  secondary button and an optional dismiss X. It has no red fill and no code
+  secondary button and an optional dismiss X. A refused file above the Assistant composer shows every
+  sentence, because the next one says which files work. It has no red fill and no code
   (`ds/primitives/failure-notice.tsx`).
 - A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
   the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover

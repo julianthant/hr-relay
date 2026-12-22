@@ -4,7 +4,7 @@ import { Ban, Check, Circle, CircleAlert, Hourglass, X } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantM1ConversationWire, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { AssistantReply } from "../shell/assistant-thread.js";
-import { isRefusal, replyBlocks, SESSION_CHIP_STATE, SESSION_STATUS_LABEL, splitProposal, type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
+import { isRefusal, replyBlocks, SESSION_CHIP_STATE, sessionStatus, splitProposal, type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
 import "./assistant-reply-parts.css";
 
 interface ReplyActions {
@@ -102,7 +102,7 @@ export function AssistantReplyParts({ parts, proposal, sessions, crossCheck, onO
         const view = sessions?.get(block.runId), stop = view?.stop;
         return <AssistantReply key={index}><SessionChip label={view?.label ?? block.label}
           state={view === undefined ? undefined : SESSION_CHIP_STATE[view.state]} outcome={view?.state}
-          status={view === undefined ? block.meta : view.meta === view.state ? SESSION_STATUS_LABEL[view.state] : view.meta}
+          status={view === undefined ? block.meta : sessionStatus(view)}
           stop={stop && writable ? () => onStop(stop) : undefined} /></AssistantReply>;
       }
       case "answered": return block.attribution.kind === "assistant"

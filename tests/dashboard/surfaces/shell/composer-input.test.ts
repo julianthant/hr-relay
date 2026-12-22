@@ -10,7 +10,7 @@ import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person
 import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from '../../../../src/dashboard/app/commands/command-executor.js';
 import { createAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { publishAssistantModelChoice } from '../../../../src/dashboard/surfaces/shell/assistant-approval-model.js';
-import { AssistantModelPreferenceViewSchema, type AssistantApprovalMode, type AssistantM1RespondEnvelope } from '../../../../src/models/dashboard/assistant.js';
+import { ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema, type AssistantApprovalMode, type AssistantM1RespondEnvelope } from '../../../../src/models/dashboard/assistant.js';
 import { AssistantModelPreferenceCommandRequestSchema, CommandResultSchema, type CommandResult } from '../../../../src/rules/commands/commands.js';
 import { LOCAL_OPERATOR_ACTOR_ID } from '../../../../src/rules/identity/ids.js';
 
@@ -67,6 +67,15 @@ async function mount(props: { preview: boolean; connected?: boolean; initialText
   }))));
   return host;
 }
+it('shows every sentence of an attachment refusal, so the working file types are visible', async () => {
+  const host = document.body.appendChild(document.createElement('div')), refusal = ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED;
+  mounted = createRoot(host);
+  await act(async () => mounted?.render(createElement(ComposerInput, { onSend: async () => true, onAttachFile: async () => { throw new Error(refusal); } })));
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+  Object.defineProperty(input, 'files', { value: [new File(['x'], 'notes.exe')] });
+  await act(async () => { input?.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(refusal);
+});
 const button = (host: HTMLElement, name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
 async function open(trigger: HTMLButtonElement) {
   await act(async () => { trigger.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); trigger.click(); });

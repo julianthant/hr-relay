@@ -1,6 +1,6 @@
 .reply-text,.reply-bullets,.reply-plan,.reply-session,.reply-answered{overflow-wrap:anywhere}
 .reply-text{margin:0}
-.hub-message>.reply-text+.reply-text,.hub-message>.reply-bullets+.reply-text{margin-top:8px}
+.hub-message>.reply-text+.reply-text,.hub-message>.reply-bullets+.reply-text,.hub-message>.reply-plan+.reply-text{margin-top:8px}
 .reply-bullets{margin:4px 0;padding-left:20px;list-style:disc}
 ol.reply-bullets{list-style:decimal}
 .reply-bullets li+li,.reply-step+.reply-step{margin-top:4px}

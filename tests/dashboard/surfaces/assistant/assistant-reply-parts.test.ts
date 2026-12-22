@@ -206,6 +206,12 @@ it.each(["done", "partial", "failed", "interrupted", "cancelled"] as const)("mar
   assert.equal(view.host.querySelector(".reply-session-mark")?.getAttribute("data-outcome"), state);
 });
 
+it.each([{ state: "done", label: "Done" }, { state: "partial", label: "Partially done" }, { state: "failed", label: "Failed" },
+  { state: "interrupted", label: "Interrupted" }, { state: "cancelled", label: "Stopped" }] as const)("says $label and the step in words when a planned run ends", async ({ state, label }) => {
+  const view = await draw([SESSION], { state, meta: "Step 2 of 3" });
+  assert.equal(view.host.querySelector(".reply-session small")?.textContent, `${label} · Step 2 of 3`);
+});
+
 it.each(Object.entries(WORKSHEET_SCOPE))('renders the captured %s worksheet in the composer', async (state, story) => {
   root = createRoot(document.body);
   await act(async () => root?.render(story.render()));
