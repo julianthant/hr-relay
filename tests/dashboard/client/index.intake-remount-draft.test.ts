@@ -390,7 +390,7 @@ it("returns focus to Mapping when Check reads an older validation snapshot after
   assert.equal(header.getAttribute("aria-expanded"), "true");
   const alternative = document.querySelector<HTMLElement>('[role="option"][data-value="0"]');
   assert.ok(alternative);
-  assert.match(alternative.textContent ?? "", /^row 1 — Onboarding roster/u);
+  assert.match(alternative.textContent ?? "", /^Row 1: Onboarding roster/u);
   await flush(() => alternative.click());
   assert.match(source.textContent ?? "", /Changing the layout discards the decisions made under the old one/u);
   assert.match(source.textContent ?? "", /1 correction and 0 exclusions/u);
