@@ -68,7 +68,7 @@ function seedSteps(context: ReturnType<typeof seedContext>) {
   const runtimeNodes = descriptorRuntimeNodes(workflow);
   const gate = runtimeNodes.find(node => node.kind === "gate" && node.resolvedBy === "operator");
   const spanless = new Set<string>(runtimeNodes.filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
-  const timelineNodes = projectRunTimeline(workflow.timeline).flatMap(category => category.nodes);
+  const timelineNodes = projectRunTimeline(workflow).flatMap(category => category.nodes);
   const steps = timelineNodes.filter(node => !spanless.has(node.id));
   const writeNode = live === undefined || state !== "needs-review" ? undefined
     : runtimeNodes.find(node => node.kind === "transaction" && node.commit.uses.id === parkedTaskId);

@@ -30,6 +30,7 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
     bulkAcceptances: deps.bulkCommandAcceptances,
     resolveIdentityGateAnswer: deps.resolveIdentityGateAnswer,
     resolveGateArmAnswer: deps.resolveGateArmAnswer,
+    ...(deps.resolveSavedWriteAnswer === undefined ? {} : { resolveSavedWriteAnswer: deps.resolveSavedWriteAnswer }),
   });
 
   app.post("/api/v1/commands", async (c) => {
@@ -53,7 +54,6 @@ export function registerCommandsRoutes(app: DashboardApp, deps: CommandsRouteDep
   });
 
 
-  // Outside /api/v1/commands/: a read must not cross the mutation ingress guard.
   app.get("/api/v1/worker-commands/:commandId", c => {
     const { commandId } = WorkerCommandPathSchema.parse(c.req.param());
     if (deps.workerCommandResult === undefined) throw new Error("worker-command-result-unavailable");

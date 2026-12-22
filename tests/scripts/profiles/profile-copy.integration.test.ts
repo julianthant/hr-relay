@@ -31,7 +31,7 @@ function workspace() {
   return path;
 }
 
-it("imports the newest production workbook library into the independently signed-up copy while the source stays open", async () => {
+it("imports the newest production workbook library into the isolated workspace while the source stays open", async () => {
   const source = await openCurrentWorld();
   const destinationWorkspace = workspace();
   const destination = await createBoundProfileFixture({ workspace: destinationWorkspace });

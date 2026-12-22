@@ -56,7 +56,8 @@ import { openBoundDatabaseFixture, createProfileFixtureSet } from "../../../supp
 import { COMPOSITION_EID, COMPOSITION_EFFECTIVE_DATE, TERMINATION_NODE, compositionNode } from "../../../support/helpers/separations-composition-fixtures.js";
 import { UcpathTerminationTargetSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
-import { parkedSaveFixture, seedTerminationDependencies } from "../../assistant/scenarios/save-decision-authority.js";
+import { parkedSaveFixture } from "../../assistant/scenarios/save-decision-authority.js";
+import { seedTerminationDependencies } from "../../../support/fixtures/integration/separations-run-fixtures.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());

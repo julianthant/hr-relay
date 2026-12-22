@@ -1,18 +1,19 @@
+import { sameAuthority } from '../../app/commands/command-attempt.js';
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
 import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
 import type {
-  AssistantDataTarget, AssistantM1ConversationWire, AssistantModelPreferenceView, AssistantReceipt, AssistantSessionView,
+  AssistantScreen, AssistantDataTarget, AssistantM1ConversationWire, AssistantModelPreferenceView, AssistantReceipt, AssistantSessionView,
 } from '../../../models/dashboard/assistant.js';
 import { assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState } from './assistant-model.js';
+import { originFor, sentScreen, type AssistantOrigin, type AssistantView } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
 import type { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type Binding = Readonly<{
-  authority: unknown;
-  subjectRef?: string;
+  authority: unknown; subjectRef?: string; view?: AssistantView; runLabel?: string;
   commands?: Pick<DashboardCommandBinding, 'executor' | 'scope' | 'feedback'>;
   toast?: ReturnType<typeof useToasts>["toast"];
   preferenceChanged?: (view: AssistantModelPreferenceView, saved: boolean) => void;
@@ -34,40 +35,29 @@ export interface AssistantControllerHistory {
 
 export function historyFor(history: AssistantHistory, chatId: string): AssistantControllerHistory {
   return {
-    conversationId: chatId,
-    read: () => history.read(chatId),
-    retain: state => history.retain(chatId, state),
-    revision: () => history.revision(chatId),
-    receipt: history.receipt,
-    local: text => history.local(chatId, text),
-    outcome: messageId => history.outcome(chatId, messageId),
-    refresh: () => history.refresh(chatId),
-    observe: history.observe,
-    unsaved: history.unsaved,
+    conversationId: chatId, read: () => history.read(chatId), retain: state => history.retain(chatId, state),
+    revision: () => history.revision(chatId), receipt: history.receipt, local: text => history.local(chatId, text),
+    outcome: messageId => history.outcome(chatId, messageId), refresh: () => history.refresh(chatId),
+    observe: history.observe, unsaved: history.unsaved,
   };
 }
 
 export type Outstanding = Readonly<{ requestId: number; messageId: string; abort: AbortController; binding: Binding }>;
 
 export interface ControllerContext {
-  readonly client: AssistantQueries;
-  readonly history?: AssistantControllerHistory;
-  readonly listeners: Set<() => void>;
-  state: AssistantState;
-  binding: Binding;
-  outstanding?: Outstanding;
-  retired: boolean;
-  chainPreview?: string;
-  conversationId: string;
-  sessionRead: number;
-  acceptedSessionRead: number;
+  readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
+  state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
+  outstanding?: Outstanding; retired: boolean; chainPreview?: string; conversationId: string;
+  sessionRead: number; acceptedSessionRead: number;
 }
 
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
 
 export function createControllerContext(client: AssistantQueries, binding: Binding, history?: AssistantControllerHistory): ControllerContext {
   return {
-    client, history, binding, state: history?.read() ?? emptyState(), conversationId: history?.conversationId ?? crypto.randomUUID(),
+    client, history, binding, commands: binding.commands, screen: sentScreen(binding.view), subjectRef: binding.subjectRef,
+    origin: originFor(binding.view, binding.subjectRef, binding.runLabel),
+    state: history?.read() ?? emptyState(), conversationId: history?.conversationId ?? crypto.randomUUID(),
     listeners: new Set(), retired: false, sessionRead: 0, acceptedSessionRead: 0,
   };
 }
@@ -96,12 +86,12 @@ export function announceMissingSource(binding: Binding): void {
   binding.toast?.({ tone: 'danger', title: 'Value needs a source' });
 }
 
-function chainMessage(chain: NonNullable<AssistantM1ConversationWire['chain']>): AssistantMessage {
-  return { id: `chain-${chain.id}`, role: 'assistant', text: replyText(chain.parts), parts: chain.parts };
+function chainMessage(chain: NonNullable<AssistantM1ConversationWire['chain']>, origin: AssistantOrigin | undefined): AssistantMessage {
+  return { id: `chain-${chain.id}`, role: 'assistant', text: replyText(chain.parts), parts: chain.parts, ...(origin === undefined ? {} : { origin }) };
 }
 
-export function withChain(messages: readonly AssistantMessage[], { chain }: AssistantM1ConversationWire): readonly AssistantMessage[] {
-  return chain === undefined ? messages : [...messages, chainMessage(chain)];
+export function withChain(messages: readonly AssistantMessage[], { chain }: AssistantM1ConversationWire, origin?: AssistantOrigin): readonly AssistantMessage[] {
+  return chain === undefined ? messages : [...messages, chainMessage(chain, origin)];
 }
 
 export function abortTurn(ctx: ControllerContext): void {
@@ -166,9 +156,9 @@ export async function refreshSessions(ctx: ControllerContext, signal?: AbortSign
 function applyProgress(ctx: ControllerContext, view: AssistantM1ConversationWire): void {
   const { chain, sessions, crossCheck } = view;
   if (chain === undefined && ctx.chainPreview === undefined && crossCheck === undefined && ctx.state.crossCheck === undefined) return;
-  const next = withoutChainPreview(ctx);
+  const next = withoutChainPreview(ctx), { turn } = next;
   ctx.chainPreview = chain && `chain-${chain.id}`;
-  publish(ctx, { ...next, messages: withChain(next.messages, view), sessions, crossCheck });
+  publish(ctx, { ...next, messages: withChain(next.messages, view, turn.state === 'idle' ? undefined : turn.origin), sessions, crossCheck });
 }
 
 export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: () => boolean): Promise<void> {
@@ -179,16 +169,24 @@ export async function refreshProgress(ctx: ControllerContext, signal: AbortSigna
   } catch { return; }
 }
 
+function sameCommandOwner(next: Binding['commands'], held: Binding['commands']): boolean {
+  if (next === undefined || held === undefined) return next === held;
+  return next.executor === held.executor && next.feedback === held.feedback
+    && next.scope.readOnlyReason === held.scope.readOnlyReason && sameAuthority(next.scope, held.scope);
+}
+
 function sameBinding(next: Binding, binding: Binding): boolean {
-  const { commands } = next;
-  const held = binding.commands;
-  return next.authority === binding.authority && next.subjectRef === binding.subjectRef && commands?.scope === held?.scope
-    && commands?.executor === held?.executor && commands?.feedback === held?.feedback && next.toast === binding.toast
+  return next.authority === binding.authority && sameCommandOwner(next.commands, binding.commands) && next.toast === binding.toast
     && next.preferenceChanged === binding.preferenceChanged && next.onNavigation === binding.onNavigation;
 }
 
 export function bindController(ctx: ControllerContext, next: Binding): void {
-  if (ctx.retired || sameBinding(next, ctx.binding)) return;
+  if (ctx.retired) return;
+  ctx.commands = next.commands;
+  ctx.screen = sentScreen(next.view);
+  ctx.subjectRef = next.subjectRef;
+  ctx.origin = originFor(next.view, next.subjectRef, next.runLabel);
+  if (sameBinding(next, ctx.binding)) return;
   ctx.binding = next;
   abortTurn(ctx);
   publish(ctx, assistantReducer(ctx.state, { type: 'cancel' }));

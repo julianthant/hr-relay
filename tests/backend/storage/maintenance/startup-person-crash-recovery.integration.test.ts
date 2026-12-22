@@ -148,7 +148,7 @@ const SealedSchema = z.strictObject({ receipt: z.object({ evidencePlan: z.strict
 
 it.each(["foreign-descriptors", "bad-seal", "claim-removed"] as const)("runs the full evidence-schema inspection when the plan claim is not the sealed one (%s)", async scenario => {
   const f = await profile();
-  const receipt = join(f.stateRoot, ".startup-inspection.json"), pepper = join(f.machine.stateRoot, "machine", "profile-pepper");
+  const receipt = join(f.stateRoot, ".startup-inspection.json"), pepper = join(f.machine.stateRoot, "machine", "authority-seal-key");
   await f.closeController();
   expect(await start(f, AT)).toEqual(FULL);
   const disk = SealedSchema.parse(JSON.parse(readFileSync(receipt, "utf8")));

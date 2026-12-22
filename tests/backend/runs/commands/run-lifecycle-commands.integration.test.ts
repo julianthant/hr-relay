@@ -194,7 +194,7 @@ async function openComposedDashboard() {
   const clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("fixture-sign-in-refused");
   const context = runtime.storage.selectedContext(active.token);

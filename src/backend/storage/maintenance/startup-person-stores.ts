@@ -40,11 +40,11 @@ async function resumeLogouts({ dependencies: { composeProfileRuntime }, workspac
   let logoutFailure: { error: unknown } | undefined;
   try {
     logoutRuntime = composeProfileRuntime({ admission: logoutMachine, hostFacts, clock });
-    for (const operation of logoutRuntime.storage.session.logoutOperations()) {
+    for (const operation of logoutRuntime.storage.settlement.logoutOperations()) {
       if (operation.phase === "complete" || isStartupHeld(standings, operation.profileId)) continue;
-      logoutRuntime.storage.session.resumeLogout(operation.operationId);
+      logoutRuntime.storage.settlement.resumeLogout(operation.operationId);
       await logoutRuntime.logout.awaitClosurePreparation(operation.profileId);
-      logoutRuntime.storage.session.resumeLogout(operation.operationId);
+      logoutRuntime.storage.settlement.resumeLogout(operation.operationId);
     }
   } catch (error) { logoutFailure = { error }; }
   if (logoutFailure !== undefined && hasUnprovedSourceClosure(logoutFailure.error)) throw retainAuthoritySourceClosure([logoutFailure.error], { admission: { logoutMachine, logoutRuntime } });

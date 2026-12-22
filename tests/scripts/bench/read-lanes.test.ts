@@ -392,8 +392,8 @@ it("keeps the admission copy when the backend fails to start and its shutdown is
 });
 
 it("does not retain the admission copy when the backend fails to start and stops cleanly", async () => {
-  const { events, retained, run } = workload(rowsFor([], []), { startupFailure: new Error("read-lanes-g4-admission-sign-in-refused") });
-  await expect(run()).rejects.toThrow("read-lanes-g4-admission-sign-in-refused");
+  const { events, retained, run } = workload(rowsFor([], []), { startupFailure: new Error("read-lanes-g4-admission-workspace-refused") });
+  await expect(run()).rejects.toThrow("read-lanes-g4-admission-workspace-refused");
   expect(events).toEqual(["admit copy-1", "backend start copy-1"]);
   expect(retained).toEqual([]);
 });

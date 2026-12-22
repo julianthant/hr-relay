@@ -5,34 +5,47 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { Onboarding } from "../../../../src/dashboard/surfaces/shell/onboarding.js";
-import { validateOnboarding, type ServedOnboardingPort, type OnboardingStep } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { type ServedOnboardingPort } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
-it("Ready only dispatches Finish and does not navigate on refusal or uncertain completion", async () => {
+async function verifyFinishFocus(step: "ready" | "duo") {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const method = { state: "complete" as const, ceremonyObserved: true, portalAccepted: true, operatorConfirmed: true, exactCredentialRequestObserved: false };
   const onboarding = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001",
     profileId: "00000000-0000-4000-8000-000000000002", step: "ready" as const, methods: { key: method } };
   let completed = 0, navigated = 0, uncertain = false;
   const unused = async (): Promise<never> => { throw new Error("unexpected call"); };
-  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), resume: async () => { throw new Error("not called"); }, showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding, validate: validateOnboarding,
-    submit: unused, cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused,
+  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding,
+    cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused,
     async complete() { completed++; if (uncertain) throw new Error("lost response"); return { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }; },
   };
-  const props = { port, step: "ready" as const, onStep() {}, onDashboard() { navigated++; } };
-  const finish = () => { const button = host.querySelector<HTMLButtonElement>("main button:not(ol button)"); assert.ok(button); return button; };
+  const props = { port, step, onCancelled() {}, onDashboard() { navigated++; } };
+  const finish = () => {
+    const label = step === "ready" ? "Go to dashboard" : "Finish setup";
+    const button = [...host.querySelectorAll("button")].find(control => control.textContent === label);
+    assert.ok(button);
+    return button;
+  };
   try {
     await act(async () => root.render(createElement(Onboarding, props)));
     assert.equal(completed, 0); assert.equal(navigated, 0); assert.equal(finish().disabled, false);
     await act(async () => finish().click());
     assert.equal(completed, 1); assert.equal(navigated, 0); assert.ok(host.querySelector('[role="alert"]')?.textContent);
     uncertain = true;
+    finish().focus();
     await act(async () => finish().click());
     assert.equal(completed, 2); assert.equal(navigated, 0); assert.equal(finish().disabled, true);
+    assert.equal(document.activeElement === host.querySelector('[role="alert"]'), true);
     await act(async () => finish().click()); assert.equal(completed, 2);
   } finally { await act(async () => root.unmount()); host.remove(); }
-});
+}
+
+it("Ready only dispatches Finish and does not navigate on refusal or uncertain completion", () => verifyFinishFocus("ready"));
+
+it("focuses recovery instructions after an uncertain Duo Finish without repeating it", () => verifyFinishFocus("duo"));
 
 it("Finish navigates only after the matching active completion settles", async () => {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
@@ -41,11 +54,13 @@ it("Finish navigates only after the matching active completion settles", async (
     profileId: "00000000-0000-4000-8000-000000000002", step: "ready" as const, methods: { key: method } };
   const reply = Promise.withResolvers<import("../../../../src/models/profiles/public-profile.js").PublicProfileState>();
   const unused = async (): Promise<never> => { throw new Error("unexpected call"); };
-  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), resume: async () => { throw new Error("not called"); }, showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding, validate: validateOnboarding,
-    submit: unused, cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused, complete: () => reply.promise };
+  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding,
+    cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused, complete: () => reply.promise };
   let navigated = 0;
   try {
-    await act(async () => root.render(createElement(Onboarding, { port, step: "ready", onStep() {}, onDashboard() { navigated++; } })));
+    await act(async () => root.render(createElement(Onboarding, { port, step: "ready", onCancelled() {}, onDashboard() { navigated++; } })));
     await act(async () => host.querySelector<HTMLButtonElement>("main button:not(ol button)")!.click());
     assert.equal(navigated, 0);
     await act(async () => { reply.resolve({ state: "active", profileId: onboarding.profileId, epoch: 1, duoState: "ready" }); });
@@ -60,10 +75,12 @@ it("a late Finish result cannot navigate a replacement draft", async () => {
     profileId: "00000000-0000-4000-8000-000000000002", step: "ready" as const, methods: { key: method } };
   const reply = Promise.withResolvers<import("../../../../src/models/profiles/public-profile.js").PublicProfileState>();
   const unused = async (): Promise<never> => { throw new Error("unexpected call"); };
-  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), resume: async () => { throw new Error("not called"); }, showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding: draft, validate: validateOnboarding,
-    submit: unused, cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused, complete: () => reply.promise };
+  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding: draft,
+    cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused, complete: () => reply.promise };
   let navigated = 0;
-  const props = { step: "ready" as const, onStep() {}, onDashboard() { navigated++; } };
+  const props = { step: "ready" as const, onCancelled() {}, onDashboard() { navigated++; } };
   try {
     await act(async () => root.render(createElement(Onboarding, { ...props, port })));
     await act(async () => host.querySelector<HTMLButtonElement>("main button:not(ol button)")!.click());
@@ -80,23 +97,29 @@ it("leaving a draft requires confirmed cancellation", async () => {
     profileId: "00000000-0000-4000-8000-000000000002", step: "duo" as const, methods: { key: method } };
   const unused = async (): Promise<never> => { throw new Error("unexpected call"); };
   let allow = false, cancelled = 0;
-  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), resume: async () => { throw new Error("not called"); }, showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding, validate: validateOnboarding,
-    submit: unused, complete: unused, cancelDuo: unused, start: unused, confirmDuo: unused,
+  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding,
+    complete: unused, cancelDuo: unused, start: unused, confirmDuo: unused,
     async cancel() { cancelled++; return allow ? { state: "signed-out" } : { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }; } };
-  const transitions: OnboardingStep[] = [];
-  const props = { port, step: "duo" as const, onStep(step: OnboardingStep) { transitions.push(step); }, onDashboard() { throw new Error("early dashboard"); } };
-  const details = () => { const button = [...host.querySelectorAll<HTMLButtonElement>("footer button")].find(button => button.textContent === "Cancel sign-up"); assert.ok(button); return button; };
+  let cancellations = 0;
+  const props = { port, step: "duo" as const, onCancelled() { cancellations++; }, onDashboard() { throw new Error("early dashboard"); } };
+  const details = () => { const button = [...host.querySelectorAll<HTMLButtonElement>("footer button")].find(button => button.textContent === "Cancel setup");
+    assert.ok(button); return button; };
   try {
     await act(async () => root.render(createElement(Onboarding, props)));
     await act(async () => details().click());
     assert.equal(cancelled, 0);
-    const confirm = () => { const button = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Cancel sign-up"); assert.ok(button); return button; };
+    const confirm = () => { const button = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Cancel setup");
+      assert.ok(button); return button; };
     await act(async () => confirm().click());
-    assert.equal(cancelled, 1); assert.deepEqual(transitions, []);
+    assert.equal(cancelled, 1);
+    assert.equal(cancellations, 0);
     allow = true;
     await act(async () => details().click());
     await act(async () => confirm().click());
-    assert.equal(cancelled, 2); assert.deepEqual(transitions, ["login"]);
+    assert.equal(cancelled, 2);
+    assert.equal(cancellations, 1);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -108,8 +131,10 @@ it("the served consent dialog closes when its displayed attempt is replaced", as
     profileId: "00000000-0000-4000-8000-000000000002", step: "duo" as const, methods: { key: { ...idle, state: "pending" as const, attemptId } } };
   const unused = async (): Promise<never> => { throw new Error("unexpected call"); };
   let confirmed = 0;
-  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), resume: async () => { throw new Error("not called"); }, showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding: draft, validate: validateOnboarding,
-    submit: unused, complete: unused, cancel: unused, cancelDuo: unused, start: unused,
+  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+    openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding: draft,
+    complete: unused, cancel: unused, cancelDuo: unused, start: unused,
     async confirmDuo() { confirmed++; return draft; } };
   try {
     await act(async () => root.render(createElement(OnboardingSetup, { page: "duo", port })));
@@ -128,10 +153,10 @@ it("unknown enrollment copy directs checking Duo before starting that method ove
   const onboarding = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001", profileId: "00000000-0000-4000-8000-000000000002", step: "duo" as const,
     methods: { key: { ...method, state: "unknown" as const, attemptId: "00000000-0000-4000-8000-000000000003" } } };
   const unavailable = async () => ({ state: "refused" as const, code: "PROFILE_AUTHORITY_UNAVAILABLE" as const });
-  const port: ServedOnboardingPort = { reopenBrowser: unavailable, resume: async () => { throw new Error("not called"); }, onboarding, unavailable: true, validate: validateOnboarding,
-    showBrowser: unavailable, openPortal: unavailable, complete: unavailable, cancel: unavailable, cancelDuo: unavailable, start: unavailable, confirmDuo: unavailable, submit: unavailable };
+  const port: ServedOnboardingPort = { reopenBrowser: unavailable, onboarding, unavailable: true,
+    showBrowser: unavailable, openPortal: unavailable, complete: unavailable, cancel: unavailable, cancelDuo: unavailable, start: unavailable, confirmDuo: unavailable };
   try {
-    await act(async () => root.render(createElement(Onboarding, { step: "duo", onStep() {}, onDashboard() {}, port })));
+    await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port })));
     assert.equal(host.querySelector("h1")?.textContent, "Set up Duo");
     assert.match(host.textContent ?? "", /Security keyNot confirmed/);
     assert.doesNotMatch(host.textContent ?? "", /outcome unknown|Needs review|may already have been added/);
@@ -139,7 +164,7 @@ it("unknown enrollment copy directs checking Duo before starting that method ove
     assert.doesNotMatch(host.textContent ?? "", /Security key is next|Start with a security key|then add a security key|Security key not added/);
     for (const state of ["pending", "unavailable"] as const) {
       const currentPort = { ...port, unavailable: false, onboarding: { ...onboarding, methods: { ...onboarding.methods, key: { ...onboarding.methods.key, state } } } };
-      await act(async () => root.render(createElement(Onboarding, { step: "duo", onStep() {}, onDashboard() {}, port: currentPort })));
+      await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port: currentPort })));
       assert.equal(host.querySelector("h1")?.textContent, "Set up Duo");
       assert.match(host.textContent ?? "", state === "pending" ? /Security keyPending/ : /Security keyUnavailable/);
       assert.doesNotMatch(host.textContent ?? "", /Start with a security key|Next, add a security key/);
@@ -154,11 +179,11 @@ it("both served setup pages keep method outcomes visible without offering anothe
   const unavailable = async () => ({ state: "refused" as const, code: "PROFILE_AUTHORITY_UNAVAILABLE" as const });
   async function checkPage(page: "fast" | "duo") {
     for (const [state, label] of [["idle", "Not started"], ["pending", "Waiting for Duo"], ["complete", "Added"], ["unknown", "Not confirmed"], ["unavailable", "Unavailable"]] as const) {
-      const port: ServedOnboardingPort = { reopenBrowser: unavailable, resume: async () => { throw new Error("not called"); }, validate: validateOnboarding,
+      const port: ServedOnboardingPort = { reopenBrowser: unavailable,
         onboarding: { browser: { state: "open" as const, generation: 1 }, state: "onboarding", operationId: "00000000-0000-4000-8000-000000000001", profileId: "00000000-0000-4000-8000-000000000002", step: "duo",
           methods: { key: { ...method, state, attemptId: "00000000-0000-4000-8000-000000000003" } } },
         showBrowser: unavailable, openPortal: unavailable, complete: unavailable, cancel: unavailable, cancelDuo: unavailable,
-        start: async () => { calls.push("start"); return unavailable(); }, confirmDuo: unavailable, submit: unavailable };
+        start: async () => { calls.push("start"); return unavailable(); }, confirmDuo: unavailable };
       await act(async () => root.render(createElement(OnboardingSetup, { page, port })));
       const row = host.querySelector(".method-list li"); assert.ok(row);
       assert.equal(row.querySelector(".method-status")?.textContent, label);
@@ -186,7 +211,11 @@ it("selects the security key card and blocks selection while it is pending or bu
   const draft = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001", profileId: "00000000-0000-4000-8000-000000000002", step: "duo" as const, methods: { key: idle } };
   const unused = async (): Promise<never> => { throw new Error("unexpected command"); };
   let settle!: (value: typeof draft) => void;
-  const port: ServedOnboardingPort = { reopenBrowser: unused, resume: async () => { throw new Error("not called"); }, onboarding: draft, validate: validateOnboarding, submit: unused, complete: unused, cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused, showBrowser: unused, openPortal: () => new Promise(resolve => { settle = resolve; }) };
+  const port: ServedOnboardingPort = { reopenBrowser: unused, onboarding: draft,
+    complete: unused, cancel: unused,
+    cancelDuo: unused, start: unused, confirmDuo: unused,
+    showBrowser: unused,
+    openPortal: () => new Promise(resolve => { settle = resolve; }) };
   const cards = () => [...host.querySelectorAll<HTMLButtonElement>(".method-head")];
   try {
     await act(async () => root.render(createElement(OnboardingSetup, { page: "fast", port })));
@@ -209,12 +238,15 @@ it("opening the setup browser spins the button and leaves the instruction in pla
   const draft = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001", profileId: "00000000-0000-4000-8000-000000000002", step: "duo" as const, methods: { key: idle } };
   const unused = async (): Promise<never> => { throw new Error("unexpected command"); };
   let settle!: (value: typeof draft) => void;
-  const port: ServedOnboardingPort = { reopenBrowser: () => new Promise(resolve => { settle = resolve; }), resume: async () => { throw new Error("not called"); }, onboarding: draft, validate: validateOnboarding, submit: unused, complete: unused, cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused, openPortal: unused,
+  const port: ServedOnboardingPort = { reopenBrowser: () => new Promise(resolve => { settle = resolve; }), onboarding: draft,
+    complete: unused, cancel: unused,
+    cancelDuo: unused, start: unused, confirmDuo: unused,
+    openPortal: unused,
     showBrowser: () => new Promise(resolve => { settle = resolve; }) };
   const instruction = () => host.querySelector("header p")?.textContent;
   const show = () => host.querySelector<HTMLButtonElement>(".actions button:last-child");
   try {
-    await act(async () => root.render(createElement(Onboarding, { step: "duo", onStep() {}, onDashboard() {}, port })));
+    await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port })));
     const before = instruction();
     assert.equal(before?.includes("Chromium window named"), false);
     assert.equal(host.querySelector(".window-state strong")?.textContent, "Setup window is open");
@@ -237,19 +269,19 @@ const duoDraft = (key: typeof idleMethod | (Omit<typeof idleMethod, "state"> & {
   browser, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001", profileId: "00000000-0000-4000-8000-000000000002",
   step: key.state === "complete" ? "ready" as const : "duo" as const, methods: { key } });
 const unusedCommand = async (): Promise<never> => { throw new Error("unexpected command"); };
-const duoPort = (onboarding: ReturnType<typeof duoDraft>, overrides: Partial<ServedOnboardingPort> = {}): ServedOnboardingPort => ({ onboarding, validate: validateOnboarding, submit: unusedCommand, complete: unusedCommand, cancel: unusedCommand,
-  cancelDuo: unusedCommand, start: unusedCommand, confirmDuo: unusedCommand, openPortal: unusedCommand, showBrowser: unusedCommand, reopenBrowser: unusedCommand, resume: unusedCommand, ...overrides });
+const duoPort = (onboarding: ReturnType<typeof duoDraft>, overrides: Partial<ServedOnboardingPort> = {}): ServedOnboardingPort => ({ onboarding, complete: unusedCommand, cancel: unusedCommand,
+  cancelDuo: unusedCommand, start: unusedCommand, confirmDuo: unusedCommand, openPortal: unusedCommand, showBrowser: unusedCommand, reopenBrowser: unusedCommand, ...overrides });
 
 it("a Duo attempt says what it waits for and adds Still waiting after ten seconds, per attempt, without inventing a timeout", async () => {
   vi.useFakeTimers();
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const pending = (attemptId: string) => ({ ...idleMethod, state: "pending" as const, attemptId });
-  const render = (attemptId: string) => act(async () => root.render(createElement(Onboarding, { step: "duo", onStep() {}, onDashboard() {}, port: duoPort(duoDraft(pending(attemptId))) })));
+  const render = (attemptId: string) => act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port: duoPort(duoDraft(pending(attemptId))) })));
   const line = () => host.querySelector(".window-state strong")?.textContent;
   try {
     await render("00000000-0000-4000-8000-000000000003");
     assert.equal(line(), "Waiting for Duo to add Security key");
-    assert.equal(host.querySelector<HTMLButtonElement>(".actions button")?.disabled, false, "Cancel sign-up stays available");
+    assert.equal(host.querySelector<HTMLButtonElement>(".actions button")?.disabled, false, "Cancel setup stays available");
     await act(async () => { vi.advanceTimersByTime(10_000); });
     assert.equal(line(), "Still waiting for Duo to add Security key");
     await act(async () => { vi.advanceTimersByTime(3_600_000); });
@@ -264,7 +296,7 @@ it("opening the setup window says so and adds Still opening after ten seconds", 
   vi.useFakeTimers();
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
-    await act(async () => root.render(createElement(Onboarding, { step: "duo", onStep() {}, onDashboard() {}, port: duoPort(duoDraft(idleMethod, { state: "opening", generation: 1 })) })));
+    await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port: duoPort(duoDraft(idleMethod, { state: "opening", generation: 1 })) })));
     assert.equal(host.querySelector(".window-state strong")?.textContent, "Opening setup window…");
     await act(async () => { vi.advanceTimersByTime(10_000); });
     assert.equal(host.querySelector(".window-state strong")?.textContent, "Still opening setup window…");
@@ -278,7 +310,8 @@ it("Finish setup on the served Duo screen shows its own pending state, and a pen
   let completes = 0, cancels = 0;
   const primary = () => host.querySelector<HTMLButtonElement>(".actions button:last-child");
   try {
-    await act(async () => root.render(createElement(Onboarding, { step: "duo", onStep() {}, onDashboard() {}, port: duoPort(draft, { complete: () => { completes++; return new Promise(() => undefined); } }) })));
+    await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {},
+      port: duoPort(draft, { complete: () => { completes++; return new Promise(() => undefined); } }) })));
     assert.equal(primary()?.textContent, "Finish setup");
     await act(async () => { primary()?.click(); primary()?.click(); });
     assert.equal(completes, 1);
@@ -286,10 +319,13 @@ it("Finish setup on the served Duo screen shows its own pending state, and a pen
     assert.equal(primary()?.getAttribute("aria-busy"), "true");
     await act(async () => root.unmount());
     const second = createRoot(host);
-    await act(async () => second.render(createElement(Onboarding, { step: "duo", onStep() {}, onDashboard() {}, port: duoPort(draft, { cancel: () => { cancels++; return new Promise(() => undefined); } }) })));
-    const cancel = [...host.querySelectorAll<HTMLButtonElement>(".actions button")].find(button => button.textContent === "Cancel sign-up"); assert.ok(cancel);
+    await act(async () => second.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {},
+      port: duoPort(draft, { cancel: () => { cancels++; return new Promise(() => undefined); } }) })));
+    const cancel = [...host.querySelectorAll<HTMLButtonElement>(".actions button")].find(button => button.textContent === "Cancel setup");
+    assert.ok(cancel);
     await act(async () => cancel.click());
-    const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Cancel sign-up"); assert.ok(confirm);
+    const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Cancel setup");
+    assert.ok(confirm);
     await act(async () => confirm.click());
     assert.equal(cancels, 1);
     assert.equal(primary()?.textContent, "Finish setup");

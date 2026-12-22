@@ -28,8 +28,12 @@ function addReceipt(result: NotificationObservation[], receipt: RunEvidenceRecei
     || receipt.descriptorFingerprint !== run.envelope.contractFingerprint
     || receipt.configFingerprint !== run.envelope.configFingerprint
   ) throw new Error("NOTIFICATION_RECEIPT_IDENTITY_MISMATCH");
-  if (run.envelope.dryRun || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done" || receipt.result !== "verified-done" || receipt.confidence !== "verified") return;
-  result.push(observation({ kind: "verified-done", runId: run.envelope.runId, workflowId: run.envelope.workflow }, receipt.receiptId, receipt.generatedAt));
+  if (run.envelope.dryRun || run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "done") return;
+  const attested = receipt.actions.some(action => action.proved?.proofSource === "operator-attestation");
+  const kind = attested ? "operator-confirmed"
+    : receipt.result === "verified-done" && receipt.confidence === "verified" ? "verified-done" : undefined;
+  if (kind === undefined) return;
+  result.push(observation({ kind, runId: run.envelope.runId, workflowId: run.envelope.workflow }, receipt.receiptId, receipt.generatedAt));
 }
 
 function addRun(result: NotificationObservation[], diagnostics: "NOTIFICATION_RECEIPT_MISSING"[], { run, receipt }: Candidate) {

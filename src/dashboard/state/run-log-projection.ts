@@ -39,7 +39,9 @@ function eventEntry(event: TimelineEvent, detail: RunDetailWire, time: string): 
     return { kind: "note", id, time, message: `${label} · ${word}`, state: event.state, ...(event.state === "failed" ? { tone: "danger" } : {}) };
   }
   const category = detail.timeline.steps?.find(step => step.key === event.categoryKey);
-  return { kind: "note", id, time, message: skippedMessage(event, category, word) };
+  const reason = event.notRun.state === "present" ? event.notRun.reason : undefined;
+  const message = skippedMessage(event, category, word);
+  return { kind: "note", id, time, message: reason === "condition-false" || reason === "branch-not-selected" ? `${label} · ${message}` : message };
 }
 
 function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
@@ -137,7 +139,18 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
   const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
   const { detail, sections } = snapshot;
   const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);
-  const timeline = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
+  const stages = categories.map(category => timelineStage(category, grouped.find(({ nodeId }) => categoryOf(nodeId) === category)?.step));
+  const lastReached = stages.findLastIndex(stage => stage.state !== "pending"
+    || stage.substeps.some(step => step.state !== "pending"));
+  const stoppedAtFailure = detail.header.status === "failed" && stages[lastReached]?.state === "failed";
+  const timeline = stages.map((stage, index) => {
+    if (detail.header.status !== "failed") return stage;
+    if (stoppedAtFailure && index > lastReached) return { ...stage, statusLabel: "Not reached" };
+    if (stage.state !== "failed") return stage;
+    const lastMember = stage.substeps.findLastIndex(step => step.state !== "pending");
+    return { ...stage, substeps: stage.substeps.map((step, position) => position > lastMember
+      ? { ...step, statusLabel: "Not reached" } : step) };
+  });
   const recorded = grouped.length > 0 ? grouped.map(placed => namedStep(placed, categoryOf)) : heldSteps(detail.heldBeforeStart);
   const ucpathFindings = ucpathFindingsOf(snapshot);
   return { steps: [...recorded, ...closingSteps(detail, recorded)], timeline, ...(ucpathFindings === undefined ? {} : { ucpathFindings }) };

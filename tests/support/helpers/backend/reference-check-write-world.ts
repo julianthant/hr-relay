@@ -59,6 +59,15 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   };
   const cancel = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
   const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
+  const answerSaved = (run: RunRecord) => {
+    const parked = current(run);
+    assert.ok(parked.lifecycle.state === "parked-write");
+    const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
+    assert.ok(intent?.status === "parked");
+    return command(run, { source: "dashboard", family: "run", type: "recheck-write", target: { runId: run.envelope.runId, expectedVersion: parked.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
+      payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, operatorConfirmedSaved: true } });
+  };
   const events = (run: RunRecord) => {
     using logs = bindFixtureLogFiles(database, h.authority.profile, true);
     return logs.reader.page({ runId: run.envelope.runId });
@@ -71,7 +80,7 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId) },
     projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
     canonical: { reader, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps;
-  return { current, continueAnyway, approveIdentity, cancel, retry, events, checkLines, nodeSpans, gateDeps };
+  return { current, continueAnyway, approveIdentity, cancel, retry, answerSaved, events, checkLines, nodeSpans, gateDeps };
 }
 
 async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>, descriptor: AnyWorkflowDescriptor,

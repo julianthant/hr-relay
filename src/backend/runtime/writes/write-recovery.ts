@@ -165,6 +165,17 @@ function requireResolutionTarget(
     intent: context.intent,
     repositories,
   });
+  const { command } = context;
+  if (command.type === "recheck-write") {
+    const completion = node.commit.uses.writeSafety.completion;
+    const acceptsId = completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
+    if (command.payload.transactionId !== undefined && !acceptsId) {
+      rejectCommandRequest(command, "invalid-value", "This write does not support checking one transaction ID");
+    }
+    if (command.payload.operatorConfirmedSaved === true && command.payload.transactionId === undefined && acceptsId) {
+      rejectCommandRequest(command, "invalid-value", "Enter the transaction number to confirm this save");
+    }
+  }
   return Object.freeze({ descriptor, node });
 }
 
@@ -236,11 +247,6 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       if (context.command.type !== "recheck-write") throw new Error("write-recheck-command-required");
       requireResolvableIntent(context);
       const { node } = requireResolutionTarget(deps, repositories, context, "recheck");
-      const completion = node.commit.uses.writeSafety.completion;
-      if (context.command.payload.transactionId !== undefined
-        && (completion.kind === "receipt" || completion.verify.taskId !== "ucpath/verify-termination")) {
-        rejectCommandRequest(context.command, "invalid-value", "This write does not support checking one transaction ID");
-      }
       return requestResolution(deps, repositories, context, node);
     },
 

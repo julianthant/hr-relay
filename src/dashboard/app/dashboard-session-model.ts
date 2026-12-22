@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { PROFILE_ONBOARDING_STATE, type PublicProfileState } from "../../models/profiles/public-profile.js";
+import { PROFILE_ONBOARDING_ROUTE_KEY, PROFILE_ONBOARDING_STATE, type PublicProfileState } from "../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../client/index.js";
 import type { ChatGptAccountQueries } from "../client/queries/chatgpt-account-queries.js";
 import { createPersonPreferences, type PersonPreferencesOwner } from "../state/person-preferences-model.js";
@@ -14,9 +14,8 @@ import { useDuoReenrol } from "../surfaces/shell/onboarding-reenrol-model.js";
 import { usePublicProfileSession } from "../surfaces/shell/onboarding-session-model.js";
 import { useRoute, type PopstateRouteHandler } from "./navigation/route-history-model.js";
 import type { AppRouteState } from "./navigation/url-state.js";
-import type { RouteSetter } from "./navigation/view-route-model.js";
 import { startupDeadlineClient, type StartupDeadline } from "./startup/first-screen.js";
-import { useStartupGate } from "./startup/startup-gate.js";
+import { startupFailureSentence } from "./startup/startup-gate.js";
 import type { WorkspaceNavigationInput } from "./workspace-input.js";
 
 type ActiveProfile = Extract<PublicProfileState, { state: "active" }>;
@@ -29,7 +28,7 @@ interface AccountOwner {
   readonly duoKeys: NonNullable<AccountPage["duoKeys"]>;
 }
 export type DashboardSession = ReturnType<typeof useDashboardSession>;
-type DashboardScreenName = "invalid-link" | "duo-reenrol" | "duo-setup" | "startup" | "sign-in" | "profile-onboarding" | "boot-failure" | "workspace";
+type DashboardScreenName = "invalid-link" | "duo-reenrol" | "duo-setup" | "startup" | "profile-onboarding" | "boot-failure" | "workspace";
 
 function useAccountOwner(client: DashboardClient, active: ActiveProfile | undefined) {
   const profileId = active?.profileId, epoch = active?.epoch;
@@ -57,38 +56,37 @@ export function useDashboardSession(client: DashboardClient) {
   const publicProfile = usePublicProfileSession(client, true);
   const profile = publicProfile.state;
   const active = profile?.state === "active" ? profile : undefined;
-  const duoReenrol = useDuoReenrol(client, active !== undefined);
-  const startup = useStartupGate(profile, publicProfile.failure, publicProfile.port);
-  const [signUpChosen, setSignUpChosen] = useState(false);
-  if (active !== undefined && signUpChosen) setSignUpChosen(false);
-  const bootstrap = useBootstrap(profile, active !== undefined);
+  const duoReenrol = useDuoReenrol(client, active !== undefined && publicProfile.accountDeletion.state === "idle", active, publicProfile.settleProfile);
+  const startupFailure = startupFailureSentence(profile, publicProfile.failure, publicProfile.refusal);
   const { target, owner } = useAccountOwner(client, active);
-  return { client, publicProfile, profile, active, duoReenrol, startup, signUpChosen, setSignUpChosen, bootstrap, target, owner,
+  const bootstrap = useBootstrap(target, active !== undefined);
+  return { client, publicProfile, profile, active, duoReenrol, startupFailure, bootstrap, target, owner,
     boot: bootstrap.state === "loaded" ? bootstrap.value : undefined };
 }
 
-function useOnboardingExit(profile: PublicProfileState | undefined, onboardingRoute: string | undefined, setRoute: RouteSetter): void {
-  const onboarded = useRef<string | undefined>(undefined);
+function useRetiredRouteCleanup(profile: PublicProfileState | undefined, [route, setRoute, , claimLaunch]: ReturnType<typeof useRoute>): void {
   useEffect(() => {
-    if (profile?.state === PROFILE_ONBOARDING_STATE) onboarded.current = profile.profileId;
-    else if (profile?.state === "active" && profile.duoState === "ready" && (onboarded.current === profile.profileId || onboardingRoute !== undefined)) {
-      onboarded.current = undefined;
-      setRoute({ start: false });
-    } else if (profile?.state === "signed-out") onboarded.current = undefined;
-  }, [profile, setRoute, onboardingRoute]);
+    if (profile?.state !== "active") return;
+    claimLaunch(`${profile.profileId}:${String(profile.epoch)}`);
+    if (route.viewInvalid || route.archiveBrowseInvalid) return;
+    const legacy = new URLSearchParams(window.location.search).get(PROFILE_ONBOARDING_ROUTE_KEY);
+    if (route.onboarding === undefined && route.onboardingSetup === undefined && legacy !== "login" && legacy !== "signup" && legacy !== "setup") return;
+    setRoute(current => ({ ...current, onboarding: undefined, onboardingSetup: undefined }), "replace");
+  }, [profile, route, setRoute, claimLaunch]);
 }
 
-export function useDashboardRouting({ profile }: DashboardSession): WorkspaceNavigationInput {
+export function useDashboardRouting({ profile }: Pick<DashboardSession, "profile">): WorkspaceNavigationInput {
   const onPopstateRef = useRef<PopstateRouteHandler | undefined>(undefined);
-  const [route, setRoute, nativeHistory] = useRoute(onPopstateRef);
-  useOnboardingExit(profile, route.onboarding, setRoute);
+  const routing = useRoute(onPopstateRef);
+  const [route, setRoute, nativeHistory] = routing;
+  useRetiredRouteCleanup(profile, routing);
   return { route, setRoute, onPopstateRef, nativeHistory };
 }
 
 export function useSessionPreferences({ client, active }: DashboardSession, preview: PersonPreferencesOwner | undefined): PersonPreferencesOwner {
   const access = useContext(DashboardAccessContext);
   const profileId = active?.profileId, epoch = active?.epoch;
-  const mode = active?.duoState !== "ready" ? "signed-out" : access === "installed" ? "person" : access;
+  const mode = active === undefined ? "signed-out" : access === "installed" ? "person" : access;
   const request = useMemo(() => ({ client, profileId, epoch, mode } as const), [client, profileId, epoch, mode]);
   const preferences = useMemo(() => preview ?? createPersonPreferences(request.mode), [request, preview]);
   const previous = useRef(preferences);
@@ -99,15 +97,9 @@ export function useSessionPreferences({ client, active }: DashboardSession, prev
   return preferences;
 }
 
-export function onboardingStep({ profile, signUpChosen }: DashboardSession, route: AppRouteState): OnboardingStep {
-  if (profile?.state === PROFILE_ONBOARDING_STATE || profile?.state === "active") return "duo";
-  const signedOut = profile?.state === "signed-out" ? profile : undefined;
-  if (signedOut?.resumable) return "login";
-  return route.onboarding === "signup" && signUpChosen || route.onboarding !== "login" && signedOut?.signUpRequired ? "signup" : "login";
-}
-
-function needsSignIn({ publicProfile, profile, active }: DashboardSession): boolean {
-  return publicProfile.failure || profile !== undefined && active?.duoState !== "ready";
+export function onboardingStep({ profile }: DashboardSession): OnboardingStep {
+  if (profile?.state !== PROFILE_ONBOARDING_STATE) throw new Error("PROFILE_ONBOARDING_DRAFT_REQUIRED");
+  return profile.step;
 }
 
 export function dashboardScreen(session: DashboardSession, route: AppRouteState): DashboardScreenName {
@@ -115,18 +107,18 @@ export function dashboardScreen(session: DashboardSession, route: AppRouteState)
   if (route.viewInvalid) return "invalid-link";
   if (session.duoReenrol.port !== undefined) return "duo-reenrol";
   if (route.onboardingSetup !== undefined && profile?.state === PROFILE_ONBOARDING_STATE) return "duo-setup";
-  if (session.startup.loading) return "startup";
-  if (needsSignIn(session)) return "sign-in";
-  if (route.onboarding !== undefined) return "profile-onboarding";
-  if (active !== undefined && session.owner === undefined || bootstrap.state === "loading") return "startup";
+  if (session.startupFailure !== undefined) return "boot-failure";
+  if (profile === undefined) return "startup";
+  if (active === undefined) return profile.state === PROFILE_ONBOARDING_STATE ? "profile-onboarding" : "boot-failure";
+  if (session.owner === undefined || bootstrap.state === "loading") return "startup";
   return bootstrap.state === "failed" ? "boot-failure" : "workspace";
 }
 
-export function accountPageOf({ client, active, owner, duoReenrol }: DashboardSession): AccountPage | undefined {
+export function accountPageOf({ client, active, owner, duoReenrol, publicProfile }: DashboardSession, ownsAccountRoute: () => boolean): AccountPage | undefined {
   if (active?.account === undefined) return undefined;
+  const available = publicProfile.accountDeletion.state === "idle";
   const readAccount = async (signal?: AbortSignal) => sameSessionAccount(await client.readProfileSession(signal), active);
-  return { values: active.account, duoKeys: owner?.duoKeys, onDuoSetup: active.duoState === "ready" ? duoReenrol.begin : undefined,
-    details: request => client.changeProfileDetails(request), readAccount,
-    login: { changePassword: request => client.changeProfilePassword(request), changeUsername: request => client.changeProfileUsername(request),
-      readUsername: async signal => (await readAccount(signal))?.username } };
+  return { values: active.account, returnFocus: duoReenrol.returnFocus, duoKeys: available ? owner?.duoKeys : undefined, duoNotSetUp: active.duoState === "not-set-up",
+    onDuoSetup: !available || active.duoState === "pending" ? undefined : (present, requestExit) => duoReenrol.begin(present, ownsAccountRoute, requestExit),
+    details: request => client.changeProfileDetails(request), readAccount: available ? readAccount : undefined };
 }
