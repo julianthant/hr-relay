@@ -210,7 +210,7 @@ export interface AuthorityLifecycleHooks {
   }>): void;
 }
 
-export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs: number }>) => void;
+export type SlowOperationHook = (operation: Readonly<{ name: string; durationMs: number; phase?: "failed" }>) => void;
 
 type RunCheckpointRepository = Readonly<{
   listObservationsBefore(schemaHashes: readonly string[], fencedAt: string): readonly RunCheckpointRecord[];
