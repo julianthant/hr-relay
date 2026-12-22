@@ -11,21 +11,19 @@ import { WorksheetCheckArguments } from "./plugins/sessions/index.js";
 import type { AssistantReferenceTable } from "./references.js";
 import { crossCheckNotice } from "./separations-cross-check-reply.js";
 import type { CrossCheckPorts } from "./separations-cross-check.js";
+import { namedCheckIntent, type CheckSource, type CheckFilter } from "./worksheet-check-intent.js";
 import { renderWorksheetCheck } from "./worksheet-check-reply.js";
 
 const ROW_LIMIT = 200;
-const REQUEST = /^(?:please\s+)?check\s+(?:the\s+)?(.+?)\s+for\s+emergency\s+contact\s+(?:documents?|files?|forms?|filings?)\s*(in\s+onbase|(?:filed|uploaded)\s+by\s+relay|)\s*[.!?]?$/iu;
-const FILTER = /^(.+?)\s+where\s+(.+?)\s+is\s+(.+)$/iu;
-const WORKSHEET = /^(.+?)\s+worksheet\s+(\d{1,3})$/iu;
 const SOURCE_QUESTION = "Do you want OnBase checked for each employee's Emergency Contact document, or Relay's own filing records? Ask again ending with \"in OnBase\" or \"filed by Relay\".";
 const PRESENCE_UNAVAILABLE = "Relay cannot check OnBase for Emergency Contact documents here. To check Relay's own filing records, ask again ending with \"filed by Relay\".";
 
-type Source = "relay-filing" | "onbase-presence";
+
 type Library = ReturnType<CrossCheckPorts["workbooks"]>;
 type Sheet = ReturnType<Library["read"]>["workbook"]["sheets"][number];
 type Snapshot = ReturnType<ReturnType<Library["createReferenceCapture"]>>;
 type Cell = Snapshot["rows"][number]["matches"][number]["values"][string];
-type Filter = Readonly<{ header: string; value: string }>;
+
 type Presence = Readonly<{
   workflowId: string;
   entry(eid: string): string;
@@ -34,26 +32,16 @@ type Presence = Readonly<{
 }>;
 type Subject = Readonly<{ eid: string; rows: readonly WorksheetSourceRow[] }>;
 type Subjects = Readonly<{ subjects: readonly Subject[]; invalid: readonly WorksheetSourceRow[]; sourceRows: number; worksheet: number }>;
-type Selection = Readonly<{ workbook: WorkbookLibraryEntry; sheet: Readonly<{ index: number; id: string }>; filter: Filter | undefined }>;
+type Selection = Readonly<{ workbook: WorkbookLibraryEntry; sheet: Readonly<{ index: number; id: string }>; filter: CheckFilter | undefined }>;
 
 export type WorksheetSourceRow = Readonly<{ position: string; sheetId: string; rowId: string }>;
 export type WorksheetCheckRow = Subject & Readonly<{ state: "found" | "not-found" | "uncertain" | "failed" | "unchecked"; run?: RunRecord }>;
-export type WorksheetCheckOutcome = Omit<Subjects, "subjects"> & Readonly<{ source: Source; rows: readonly WorksheetCheckRow[];
+export type WorksheetCheckOutcome = Omit<Subjects, "subjects"> & Readonly<{ source: CheckSource; rows: readonly WorksheetCheckRow[];
   stopped: boolean; startRefusal: AssistantFailureCode | undefined; stopUnconfirmed: number }>;
 export type WorksheetCheckPorts = CrossCheckPorts & Readonly<{
   filings?: (eids: ReadonlySet<string>) => ReadonlyMap<string, RelayFilingEvidence>;
   presence?: Presence;
 }>;
-
-function worksheetCheckIntent(text: string) {
-  const request = REQUEST.exec(text.trim());
-  if (request === null) return undefined;
-  const filtered = FILTER.exec(request[1]), target = filtered === null ? request[1] : filtered[1];
-  const numbered = WORKSHEET.exec(target), phrase = normalizeCheckText(request[2]);
-  const source: Source | undefined = phrase === "" ? undefined : phrase.startsWith("in") ? "onbase-presence" : "relay-filing";
-  return { title: normalizeCheckText(numbered === null ? target : numbered[1]), worksheet: numbered === null ? undefined : Number(numbered[2]), source,
-    filter: filtered === null ? undefined : { header: normalizeCheckText(filtered[2]), value: normalizeCheckText(filtered[3]) } };
-}
 
 function selectWorksheet(workbook: WorkbookLibraryEntry, requested: number | undefined) {
   const count = workbook.worksheets.length, index = (requested ?? 1) - 1;
@@ -140,14 +128,14 @@ async function checkPresence(source: Presence, { subjects, ...read }: Subjects, 
   } finally { turn.progress(undefined); }
 }
 
-function sourceCheck({ filings, presence }: WorksheetCheckPorts, source: Source | undefined): string | ((read: Subjects, turn: CheckTurn) => Promise<WorksheetCheckOutcome>) {
+function sourceCheck({ filings, presence }: WorksheetCheckPorts, source: CheckSource | undefined): string | ((read: Subjects, turn: CheckTurn) => Promise<WorksheetCheckOutcome>) {
   if (source === undefined) return SOURCE_QUESTION;
   if (source === "onbase-presence") return presence === undefined ? PRESENCE_UNAVAILABLE : (read: Subjects, turn: CheckTurn) => checkPresence(presence, read, turn);
   return filings === undefined ? "Relay's filing records are not available to check." : (read: Subjects) => Promise.resolve(checkFilings(filings, read));
 }
 
 export function prepareWorksheetCheck(ports: WorksheetCheckPorts | undefined, message: string, references: AssistantReferenceTable) {
-  const intent = ports === undefined ? undefined : worksheetCheckIntent(message);
+  const intent = ports === undefined ? undefined : namedCheckIntent(message);
   if (ports === undefined || intent === undefined) return undefined;
   const check = sourceCheck(ports, intent.source);
   if (typeof check === "string") return crossCheckNotice(check);
