@@ -44,6 +44,7 @@ export function seededDashboardApp(store: ReturnType<typeof openSeededStore>, po
   });
   app.onError((error, c) => {
     const { status, body } = failureStatus(error);
+    if (status >= 500) process.stderr.write(`${error.stack ?? String(error)}\n`);
     return c.json(body, status);
   });
   if (store.database !== undefined) mountSeededReads(app, store, cleanups);

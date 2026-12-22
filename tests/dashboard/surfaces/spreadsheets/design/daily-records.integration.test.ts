@@ -454,7 +454,7 @@ async function withServerDay(clockDay: string, firstServerDay: string, run: (pag
     })));
     await run({
       host,
-      reads: () => dailyRecords.mock.calls.map(([query]) => query.to),
+      reads: () => dailyRecords.mock.calls.map(([query]) => `${query.from}..${query.to}`),
       server: (day, broken = false) => {
         serverDay = day;
         failing = broken;
@@ -474,16 +474,16 @@ it.each(["2026-12-20", "2026-12-19"])("reaches the server's day in one press whe
   withServerDay(clockDay, clockDay, async ({ host, reads, server, press }) => {
     server("2026-12-21");
     await press();
-    assert.deepEqual(reads(), [clockDay, clockDay, "2026-12-21"]);
+    assert.deepEqual(reads(), [`${clockDay}..${clockDay}`, `${clockDay}..${clockDay}`, "2026-12-21..2026-12-21"]);
     await press();
-    assert.deepEqual(reads().slice(3), ["2026-12-21"]);
+    assert.deepEqual(reads().slice(3), ["2026-12-21..2026-12-21"]);
     assert.ok(alertText(host) === undefined);
   }));
 
 it("reaches the server's day in one press when the clock is behind", () =>
   withServerDay("2026-12-20", "2026-12-21", async ({ host, reads, press }) => {
     await press();
-    assert.deepEqual(reads(), ["2026-12-20", "2026-12-21"]);
+    assert.deepEqual(reads(), ["2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
     assert.ok(alertText(host) === undefined);
   }));
 
@@ -491,15 +491,15 @@ it("accepts typed input for the server's new day while the clock is stopped", ()
   withServerDay("2026-12-20", "2026-12-20", async ({ host, reads, server }) => {
     server("2026-12-21");
     await act(async () => typeDate(host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1], "2026-12-21"));
-    assert.deepEqual(reads(), ["2026-12-20", "2026-12-21"]);
+    assert.deepEqual(reads(), ["2026-12-20..2026-12-20", "2026-12-20..2026-12-21"]);
     assert.ok(alertText(host) === undefined);
   }));
 
 it("moves the default day and Today back to the server's day when the clock is ahead", () =>
   withServerDay("2026-12-22", "2026-12-21", async ({ host, reads, press }) => {
-    assert.deepEqual(reads(), ["2026-12-22", "2026-12-21"]);
+    assert.deepEqual(reads(), ["2026-12-22..2026-12-22", "2026-12-21..2026-12-21"]);
     await press();
-    assert.deepEqual(reads().slice(2), ["2026-12-21"]);
+    assert.deepEqual(reads().slice(2), ["2026-12-21..2026-12-21"]);
     assert.ok(alertText(host) === undefined);
     assert.deepEqual([...host.querySelectorAll<HTMLInputElement>('input[type="date"], input[type="month"]')].map(input => input.max),
       ["9999-12", "9999-12-31", "9999-12-31"]);
@@ -508,11 +508,11 @@ it("moves the default day and Today back to the server's day when the clock is a
 it("leaves a typed future date alone, then reaches the server's day in one press", () =>
   withServerDay("2026-12-22", "2026-12-21", async ({ host, reads, press }) => {
     await act(async () => typeDate(host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1], "2026-12-23"));
-    assert.deepEqual(reads().slice(2), ["2026-12-23"]);
+    assert.deepEqual(reads().slice(2), ["2026-12-21..2026-12-23"]);
     assert.equal(alertText(host), "Choose dates through today (Pacific).");
     assert.ok(host.querySelector('[role="alert"] button') === null);
     await press();
-    assert.deepEqual(reads().slice(3), ["2026-12-21"]);
+    assert.deepEqual(reads().slice(3), ["2026-12-21..2026-12-21"]);
     assert.ok(alertText(host) === undefined);
   }));
 
@@ -520,6 +520,6 @@ it("shows the normal failure when the follow-up read fails", () =>
   withServerDay("2026-12-20", "2026-12-20", async ({ host, reads, server, press }) => {
     server("2026-12-21", true);
     await press();
-    assert.deepEqual(reads(), ["2026-12-20", "2026-12-20", "2026-12-21"]);
+    assert.deepEqual(reads(), ["2026-12-20..2026-12-20", "2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
     assert.match(alertText(host) ?? "", /^Couldn't load records\./u);
   }));
