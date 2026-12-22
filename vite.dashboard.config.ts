@@ -80,7 +80,6 @@ return defineConfig({
     rolldownOptions: {
       input: {
         index: resolve(import.meta.dirname, "src/dashboard/index.html"),
-        kit: resolve(import.meta.dirname, "src/dashboard/kit.html"),
       },
     },
     manifest: true,

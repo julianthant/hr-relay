@@ -9,15 +9,15 @@ const SCRIPT_BUDGET_BYTES = 2_973_000;
 const STYLE_BUDGET_BYTES = 767_000;
 const IDLE_STYLE_WRITE_LIMIT = 20;
 
-function assetBytes(extension: string, exclude: RegExp): number {
+function assetBytes(extension: string, exclude?: RegExp): number {
   const assets = join(MOCK_DIST_DIR, "assets");
-  return readdirSync(assets).filter(name => name.endsWith(extension) && !exclude.test(name))
+  return readdirSync(assets).filter(name => name.endsWith(extension) && !exclude?.test(name))
     .reduce((total, name) => total + statSync(join(assets, name)).size, 0);
 }
 
 test("the dashboard's scripts and styles stay inside their size budgets", () => {
-  expect(assetBytes(".js", /worker|^kit-/u), "script bytes loaded by the dashboard").toBeLessThanOrEqual(SCRIPT_BUDGET_BYTES);
-  expect(assetBytes(".css", /^kit-/u), "stylesheet bytes loaded by the dashboard").toBeLessThanOrEqual(STYLE_BUDGET_BYTES);
+  expect(assetBytes(".js", /worker/u), "script bytes loaded by the dashboard").toBeLessThanOrEqual(SCRIPT_BUDGET_BYTES);
+  expect(assetBytes(".css"), "stylesheet bytes loaded by the dashboard").toBeLessThanOrEqual(STYLE_BUDGET_BYTES);
 });
 
 test("a cold load reaches the queue quickly", async ({ dashboard, page }) => {
