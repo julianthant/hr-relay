@@ -107,17 +107,26 @@ function readVersionWorkbook(database: DatabaseSync, libraryId: string, digest: 
   return { workbook: decodeEditableWorkbook(workbook.data), json: row.data.payload_json };
 }
 
-export function validateRunWorkbookVersions(database: DatabaseSync): number {
+export type RunWorkbookVersionScope = Readonly<{ ids: ReadonlySet<string>; digests: ReadonlySet<string> }>;
+
+const RUN_VERSION_FILTERS = deepFreeze({ ids: " WHERE id IN (SELECT value FROM json_each(?))",
+  digests: " WHERE json_extract(payload_json,'$.workbookDigest') IN (SELECT value FROM json_each(?))" });
+
+export function validateRunWorkbookVersions(database: DatabaseSync, scope?: RunWorkbookVersionScope): number {
   const Row = z.strictObject({ id: z.string(), payload_json: z.string(), retained: z.literal(1) });
+  const filters: readonly Readonly<{ filter: string; keys: readonly string[] }>[] = scope === undefined ? [{ filter: "", keys: [] }]
+    : (["ids", "digests"] as const).flatMap(kind => scope[kind].size === 0 ? [] : [{ filter: RUN_VERSION_FILTERS[kind], keys: [JSON.stringify([...scope[kind]])] }]);
   let count = 0;
-  for (const raw of database.prepare(`SELECT id,payload_json,EXISTS(SELECT 1 FROM workbook_payloads AS content
-    WHERE content.digest=json_extract(workbook_run_versions.payload_json,'$.workbookDigest')
-      AND json_extract(content.payload_json,'$.libraryId')=json_extract(workbook_run_versions.payload_json,'$.libraryId'))
-    AS retained FROM workbook_run_versions`).iterate()) {
-    const { id, payload_json } = Row.parse(raw);
-    const { libraryId, versionId } = RunWorkbookVersionSchema.parse(JSON.parse(payload_json));
-    if (id !== runWorkbookVersionId(libraryId, versionId)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-    count++;
+  for (const { filter, keys } of filters) {
+    for (const raw of database.prepare(`SELECT id,payload_json,EXISTS(SELECT 1 FROM workbook_payloads AS content
+      WHERE content.digest=json_extract(workbook_run_versions.payload_json,'$.workbookDigest')
+        AND json_extract(content.payload_json,'$.libraryId')=json_extract(workbook_run_versions.payload_json,'$.libraryId'))
+      AS retained FROM workbook_run_versions${filter}`).iterate(...keys)) {
+      const { id, payload_json } = Row.parse(raw);
+      const { libraryId, versionId } = RunWorkbookVersionSchema.parse(JSON.parse(payload_json));
+      if (id !== runWorkbookVersionId(libraryId, versionId)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+      count++;
+    }
   }
   return count;
 }

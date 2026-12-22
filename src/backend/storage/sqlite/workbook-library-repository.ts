@@ -13,7 +13,7 @@ import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, S
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { parseWorkbookRow, payloadJson, stored } from "./workbook-storage-shared.js";
-import { admitsRunReferenceAuthority, collectRunWorkbookVersions, readRunWorkbookVersion, validateRunWorkbookVersions } from "./workbook-library-upgrade.js";
+import { admitsRunReferenceAuthority, collectRunWorkbookVersions, readRunWorkbookVersion, validateRunWorkbookVersions, type RunWorkbookVersionScope } from "./workbook-library-upgrade.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { WORKBOOK_RUN_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
@@ -646,8 +646,8 @@ function workbookInspectionReaders(database: DatabaseSync) {
   };
 }
 
-export function validateWorkbookLibrary(database: DatabaseSync, options: Readonly<{ version?: number; payloadDigests?: ReadonlySet<string> }> = {}): number {
-  const { version = CURRENT_AUTHORITY_SCHEMA_VERSION, payloadDigests } = options;
+export function validateWorkbookLibrary(database: DatabaseSync, options: Readonly<{ version?: number; payloadDigests?: ReadonlySet<string>; runVersions?: RunWorkbookVersionScope }> = {}): number {
+  const { version = CURRENT_AUTHORITY_SCHEMA_VERSION, payloadDigests, runVersions } = options;
   const layout = { master: version >= 13, catalog: version >= 18, pinTags: version >= 30, syncStatus: version >= 36,
     payloads: version >= 38, current: version >= WORKBOOK_NO_VERSIONS_SCHEMA_VERSION };
   const read: PayloadReader = layout.payloads ? json => withWorkbook(database, json) : embeddedPayload;
@@ -679,7 +679,7 @@ export function validateWorkbookLibrary(database: DatabaseSync, options: Readonl
       count += validateWorkbookCatalogue(database, state, layout);
     }
   }
-  return count + (version >= WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION ? validateRunWorkbookVersions(database) : 0);
+  return count + (version >= WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION ? validateRunWorkbookVersions(database, runVersions) : 0);
 }
 
 function validatePreMasterHistory(database: DatabaseSync, records: SavedWorkbook[], readSaved: SavedWorkbookReader) {
