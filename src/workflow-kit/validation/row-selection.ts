@@ -62,10 +62,14 @@ function fieldIssue(declared: readonly string[], keyFieldId: string, reference: 
   return keyFieldId === reference.keyFieldId ? undefined : `its workbook key field must be "${reference.keyFieldId}", not "${keyFieldId}"`;
 }
 
+function referenceIssue({ workbookReference }: AnyWorkflowDescriptor, { id, mode }: RowSelectionRequirement["reference"]): string | undefined {
+  return workbookReference?.id === id && workbookReference.mode === mode ? undefined
+    : `it must declare the "${id}" workbook reference in "${mode}" mode`;
+}
+
 function sourceIssue(descriptor: AnyWorkflowDescriptor, { reference, tasks }: RowSelectionRequirement): string | undefined {
-  if (descriptor.workbookReference?.id !== reference.id || descriptor.workbookReference.mode !== reference.mode) {
-    return `it must declare the "${reference.id}" workbook reference in "${reference.mode}" mode`;
-  }
+  const source = referenceIssue(descriptor, reference);
+  if (source !== undefined || descriptor.workbookReference === undefined) return source;
   const fields = fieldIssue(descriptor.requiredWorkbookFields, descriptor.workbookReference.keyFieldId, reference);
   if (fields !== undefined) return fields;
   const nodes = descriptorRuntimeNodes(descriptor);
@@ -85,8 +89,10 @@ export function readsRosterSelection(canonicalInput: z.ZodType): boolean {
 }
 
 function assertCapturedRosterGate(descriptor: AnyWorkflowDescriptor): void {
-  if (descriptor.workbookReference?.id === OCR_ROSTER_TYPE_ID && readsRosterSelection(descriptor.canonicalInput)
-    && !descriptorRuntimeNodes(descriptor).some(node => node.kind === "gate" && node.id === WORKSHEET_ROW_CHOICE_GATE)) {
+  if (!readsRosterSelection(descriptor.canonicalInput)) return;
+  const issue = referenceIssue(descriptor, requirements.roster.reference);
+  if (issue !== undefined) throw new Error(`workflow ${descriptor.id} captures an employee roster: ${issue}`);
+  if (!descriptorRuntimeNodes(descriptor).some(node => node.kind === "gate" && node.id === WORKSHEET_ROW_CHOICE_GATE)) {
     throw new Error(`workflow ${descriptor.id} captures an employee roster but has no "${WORKSHEET_ROW_CHOICE_GATE}" gate for conflicting rows`);
   }
 }
