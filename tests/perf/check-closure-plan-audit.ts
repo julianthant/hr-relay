@@ -10,6 +10,7 @@ import { AuthorityTableNameSchema } from "../../src/models/config/authority.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { seedCheckClosureStore } from "../support/fixtures/storage/check-closure-store.js";
 import { dropGuardTriggers, logCursor } from "../support/fixtures/storage/raw-authority-writer.js";
+import { seedWorkbookRunVersion } from "../support/fixtures/storage/workbook-no-versions.js";
 import { traceSqliteStatements } from "./sqlite-statement-counter.js";
 import { commitPeerHealthSample, seedStorageReadFixture, type StorageReadFixture } from "./storage-read-fixture.js";
 
@@ -182,7 +183,10 @@ export async function auditScopedPlans(compareWholeStore = false): Promise<PlanA
   try {
     closure.closeDatabase();
     const stats = new DatabaseSync(closure.databasePath);
-    try { stats.exec("DELETE FROM sqlite_stat1"); } finally { stats.close(); }
+    try {
+      z.literal(1).parse(seedWorkbookRunVersion(stats));
+      stats.exec("DELETE FROM sqlite_stat1");
+    } finally { stats.close(); }
     auditStore(fixture.path, KINDS.filter(kind => kind.store === "runs"), { scans, routes, timings, compareWholeStore });
     auditStore(closure.databasePath, KINDS.filter(kind => kind.store === "closure"), { scans, routes, timings, compareWholeStore });
     auditBuilding(fixture, scans, routes, timings);
