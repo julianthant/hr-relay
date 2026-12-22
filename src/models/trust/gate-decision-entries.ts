@@ -3,17 +3,17 @@ import { WORKSHEET_ROW_CHOICE_GATE } from "../processing/workbooks/reference-cho
 
 export const gateDecisionEntries = deepFreeze([
   ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention"].map(workflowId => ({
-    workflowId, gateId: WORKSHEET_ROW_CHOICE_GATE, decisionPath: "decision", boundEvidencePath: "referenceDigest",
+    workflowId, rowSelection: "i9-retention", rowSelectionFromVersion: 2, gateId: WORKSHEET_ROW_CHOICE_GATE, decisionPath: "decision", boundEvidencePath: "referenceDigest",
     resolution: { source: "workbook-reference", boundNodeId: "read-reference", boundOutputPath: "referenceDigest" },
     arms: [{ value: "selected", outcome: "taken", summary: "an operator selected retained worksheet rows for the retention review", label: "Use the selected rows" }],
   })),
   ...["ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].map(workflowId => ({
-    workflowId, gateId: WORKSHEET_ROW_CHOICE_GATE, decisionPath: "decision", boundEvidencePath: "referenceDigest",
+    workflowId, rowSelection: "roster", gateId: WORKSHEET_ROW_CHOICE_GATE, decisionPath: "decision", boundEvidencePath: "referenceDigest",
     resolution: { source: "workbook-reference", boundInputPath: "roster.referenceDigest", inputCondition: { path: "rosterChoice", equals: "required" } },
     arms: [{ value: "selected", outcome: "taken", summary: "an operator selected retained worksheet rows for the employee roster", label: "Use the selected rows" }],
   })),
   ...["crm-doc-download", "crm-doc-download-reference", "crm-doc-download-package-worksheets"].map(workflowId => ({
-    workflowId, gateId: "document-row-choice", decisionPath: "decision", boundEvidencePath: "referenceDigest",
+    workflowId, rowSelection: "crm-documents", gateId: "document-row-choice", decisionPath: "decision", boundEvidencePath: "referenceDigest",
     resolution: { source: "workbook-reference", boundNodeId: "document-rows", boundOutputPath: "referenceDigest" },
     arms: [{ value: "selected", outcome: "taken", summary: "an operator selected retained worksheet rows for the CRM document batch",
       label: "Use the selected rows" }],

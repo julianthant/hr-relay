@@ -149,7 +149,8 @@ afterEach_m1(_afterEachFixture0);
     assert_m1.ok(document.querySelector('[aria-label="Sample dashboard is read-only."]'));
     await click(button("Sessions console"));
     const sessions = document.querySelector<HTMLElement>('[role="region"][aria-label="Sessions"]');
-    assert_m1.match(sessions?.textContent ?? "", /Sample dashboard is read-only/u);
+    assert_m1.doesNotMatch(sessions?.textContent ?? "", /Sample dashboard is read-only/u);
+    assert_m1.equal(document.querySelector('[aria-label="Queue header"] [aria-label="Read-only: sample dashboard"]')?.textContent, "Read-only");
     assert_m1.ok(sessions instanceof HTMLElement);
     for (const label of ["Remove worker", "Stop", "Pause"]) {
       const control: Element | null = sessions.querySelector(`button[aria-label="${label}"]`);
@@ -509,7 +510,7 @@ it_m1("passes the app client to a served Explorer read", async () => {
     }, workflows => servedWorkflowComposition(servedFixtureSources(workflows)));
     assert_m1.equal(calls, 1);
     assert_m1.ok(document.body.textContent?.includes("Search UCPath by employee ID or name and read the matching person records."), document.body.textContent ?? "");
-    assert_m1.ok(document.body.textContent?.includes("Anything not listed stops the run with a failure card."));
+    assert_m1.ok(document.body.textContent?.includes("If a run meets anything not listed here, it stops and shows a failure card."));
     assert_m1.equal(document.body.textContent?.includes("Separation filed and Kuali document verified"), false);
   } finally { await _afterEachFixture0(); }
 });

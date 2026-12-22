@@ -126,7 +126,7 @@ it.each([
       message: "authority-source-closure-unproved",
       errors: [
         { message: "witness-write-admission-release-unproved" },
-        { message: fault === "deadline" ? "witness-write-startup-timeout" : "witness-write-admission-exited" },
+        fault === "deadline" ? { message: "witness-write-startup-timeout" } : { message: "witness-write-admission-exited", cause: { code: "WITNESS_WRITE_EXIT_SIGNAL_SIGKILL" } },
         ...(expired ? [] : [{ message: "health-observation-stopped" }]),
         ...(fault === "exit" ? [sibling] : []),
       ],

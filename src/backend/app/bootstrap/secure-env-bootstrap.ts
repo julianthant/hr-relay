@@ -91,9 +91,9 @@ export async function completePendingShutdownBackup(deps: Readonly<{ read: () =>
     if (record === undefined) return;
     const people = new Set([...record].filter(person => deps.only?.has(person) ?? true));
     if (people.size === 0) return;
-    const verified = await deps.backup(people);
-    if (verified.size === 0) return;
-    const remaining = [...record].filter(person => !verified.has(person));
+    const settled = await deps.backup(people);
+    if (settled.size === 0) return;
+    const remaining = [...record].filter(person => !settled.has(person));
     if (remaining.length === 0) deps.remove(); else deps.write(remaining);
   } catch (error) { if (deps.warn === undefined || hasUnprovedSourceClosure(error)) throw error; deps.warn(error); }
 }

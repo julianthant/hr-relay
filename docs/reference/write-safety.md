@@ -99,7 +99,7 @@ The current SQL tables are `write_intents` and `write_attempts`. `migrations.ts`
 | `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation |
 | `parked` | An attempted write needs operator resolution; ordinary execution refuses another fence |
 
-The row's `version` supports compare-and-swap. Re-fencing `retryable` increments both generation and version and creates a distinct attempt. It does not delete history. A workflow attempt ordinal and an intent generation are different identities.
+The row's `version` supports compare-and-swap. Re-fencing `retryable` increments both generation and version and creates a distinct attempt. It does not delete history. A resolved intent can keep a `parked` attempt, because the operator's answer settles the intent and never rewrites the attempt. A workflow attempt ordinal and an intent generation are different identities.
 
 Natural keys remain private authority data. Public projections use digest references. `protected-input.ts` and `idempotencyKeyDigestReference` withhold protected-derived digests where required without changing permanent lookup identity. Diagnostic messages identify the contract, code, and evidence category rather than copying observed person values.
 
@@ -307,6 +307,8 @@ matches a complete digit token, so an ordinary longer identifier containing the 
 ## 4. Crash recovery and UNKNOWN refusal
 
 Controller crash reconciliation parks unfinished `attempting` intents for operator action before ordinary queue admission. [Execution and sessions](execution-and-sessions.md) describes that scheduling boundary.
+
+When a crash comes after a confirmed absence is stored and before the new fence, crash recovery withdraws it through `withdrawAbsence`: the intent returns to `parked` with its original attempt, and the run waits for a new answer. The withdrawal requires the held runtime lifetime lock and a `retryable` intent, so no command or worker can use it and it cannot follow a new fence. An attempt settled as `safe-to-retry` cannot return to `parked`, so its run ends failed and the intent stays `retryable`. A requested stop ends either run as cancelled. Recovery refuses a run that holds more than one intent neither committed nor observed present, unless a requested stop can end it as cancelled. None of these paths submits or records a save. Each park appends its own `write-parked` event, so one generation can hold several. The run page takes the latest one, and refuses the section unless its time matches the park of the run and every event is native and belongs to the same run, attempt, trace, workflow and node.
 
 Inline recovery of an attempting intent requires a current running claim and the original node, attempt and
 binding proof. It rebuilds the checker input from retained run evidence, refuses dependency
@@ -573,10 +575,18 @@ required keywords, document type and single-page upload queue. The write sequenc
 Import action; dry runs stop after preparation.
 
 `onbase/match-import` and `onbase/verify-import` require exact retrieval filters, a fresh complete
-result census, matching employee/document metadata and the downloaded PDF digest. A success
-banner cannot prove completion. Uncertain submission stays parked with operator-only negative
-recovery; no indexing delay authorizes another Import. Retrieval selectors and the probe-to-fence
-budget still require live operator acceptance before activation.
+result census, matching employee/document metadata and the downloaded PDF digest. Only an HTTP 200
+`application/pdf` response may support a found or absent page. An exact digest match proves the page.
+For a non-match, an unencoded body whose `Content-Length` equals its size is complete only when
+the body begins with `%PDF-`. An empty body or an error page served as `application/pdf` with a
+matching length stays unreadable. Trailing bytes after a `%PDF-` body stay accepted. When that
+length is unavailable, a complete PDF ends with `%%EOF` in its tail after any trailing whitespace or
+padding, and has `startxref` before that marker. Compare `Content-Length` to the body only when
+`Content-Encoding` is absent or `identity`, because a decoded body is longer than an encoded length.
+A truncated or encoded incomplete body stays unreadable. A success banner cannot prove completion.
+Uncertain submission stays parked with operator-only negative recovery; no indexing delay authorizes
+another Import. Retrieval selectors and the probe-to-fence budget still require live operator
+acceptance before activation.
 
 ## Verification ownership
 

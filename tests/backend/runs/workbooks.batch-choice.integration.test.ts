@@ -14,6 +14,7 @@ import { WorksheetRowChoiceSchema, WORKSHEET_ROW_CHOICE_GATE } from "../../../sr
 import { I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
 import { createI9CheckStartWorld } from "../../support/helpers/backend/i9-check-start-world.js";
+import { assertMismatchedRunRefusesRowChoices } from "../../support/helpers/backend/mismatched-row-choice.js";
 import { replaceOcrAuditRead, replaceOcrCommandRead } from "../../support/helpers/backend/ocr-proof-reads.js";
 import { assertContinuedWorksheetReceipt, rerunAfterWorksheetChoice } from "../../support/helpers/backend/worksheet-choice-continuation.js";
 
@@ -138,4 +139,14 @@ it("refuses an applied intermediate row choice even after a lost reply and final
   const evidence = { fencedAt: Date.parse(gate.resolvedAt), scope: { input: parked.input.parsed.value, outputs: {} } };
   authenticateRecheckGate(context, node, gate, evidence);
   assert.throws(() => authenticateRecheckGate(context, node, pending, evidence), /recheck-gate-approval-unproved/u);
+});
+
+it("offers and records no row when an I-9 run no longer matches its registered workflow", async () => {
+  const signal = new AbortController().signal;
+  const f = await world.fixture({ multiSheet: "two-conflicts", singlePdf: true });
+  await f.canonical.execute(f.run, signal);
+  f.approveNext();
+  const { run: parked } = await f.canonical.execute(f.run, signal);
+  assert.ok(parked);
+  assertMismatchedRunRefusesRowChoices({ database: f.database, kernel: f.canonical.kernel, clock: f.clock }, f.root.descriptor, parked);
 });

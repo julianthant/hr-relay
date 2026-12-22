@@ -38,8 +38,8 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
   };
   const resetAll = async () => { if (await commit(DEFAULT_SHORTCUT_PREFERENCES) === true) onSaved?.({ title: 'Shortcuts reset to defaults' }); };
   return <section className="settings-compact-page settings-keyboard-page">
-    <PageHeading title="Keyboard" description="Shortcuts for moving around and sending in Relay." actions={<Button variant="muted" disabled={readOnly} onClick={() => { void resetAll(); }}>Reset all to defaults</Button>} />
-    {readOnly && <p role="status">{person.readOnlyReason}</p>}
+    <PageHeading title="Keyboard" description="Shortcuts for moving around and sending in Relay."
+      actions={<Button variant="muted" disabled={readOnly} onClick={() => { void resetAll(); }}>Reset all to defaults</Button>} />
     <SearchInput aria-label="Search shortcuts" placeholder="Search shortcuts" value={query} onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} />
     {!editing && error && <FailureNotice sentence={error} />}
     <FormGroup label="Keyboard bindings">

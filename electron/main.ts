@@ -49,6 +49,11 @@ function showFailure(reason: string): void {
   window.show();
 }
 
+function showBackupNotice(line: string): void {
+  if (origin !== undefined || window === undefined || window.isDestroyed() || !line.startsWith("[dashboard] finishing the last quit-time backup")) return;
+  void window.loadURL(page("Relay is saving a backup", "The last quit did not finish its backup. Relay opens when the backup is done."));
+}
+
 function sidecar(): { node: string; root: string } {
   if (app.isPackaged) {
     const root = realpathSync(join(process.resourcesPath, "relay"));
@@ -101,6 +106,7 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
   const log = createWriteStream(bootLog, { mode: 0o600 });
   backend = child;
   child.stderr?.pipe(log, { end: false });
+  if (child.stderr) createInterface({ input: child.stderr }).on("line", showBackupNotice);
   let address: string | undefined;
   let ready = false;
   let receipt: z.infer<typeof DashboardStoppedSchema> | undefined;

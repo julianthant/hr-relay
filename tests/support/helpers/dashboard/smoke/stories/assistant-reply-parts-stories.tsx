@@ -1,4 +1,5 @@
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
+import type { ReactNode } from "react";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import type { SessionChipState } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../../../src/models/dashboard/assistant.js";
@@ -21,13 +22,13 @@ function view(state: AssistantSessionView["state"], label: string = SESSION.labe
   return { runId: ID, rowRevision: 1, label, meta: SESSION.meta, state, stop };
 }
 
-export function scene(title: string, authored: readonly unknown[], authoredSession?: unknown): Story {
+export function scene(title: string, authored: readonly unknown[], authoredSession?: unknown, footer?: ReactNode): Story {
   const parts = AssistantReplyPartsSchema.parse(authored), session = authoredSession === undefined ? undefined : AssistantSessionViewSchema.parse(authoredSession);
   return { title, ready: "#hub-panel-assistant", render: () => <StoryFrame>
     <div className="ml-auto flex min-h-0 w-[30rem] flex-1 flex-col">
       <section id="hub-panel-assistant" className="hub-assistant-panel" aria-label="Relay assistant"><div className="hub-panel-content"><div className="hub-thread-wrap"><div className="hub-transcript">
-        <AssistantReplyParts parts={parts} sessions={session && new Map([[ID, session]])} onOpen={noop} onStop={noop} />
-      </div></div></div></section>
+        <AssistantReplyParts parts={parts} sessions={session && new Map([[session.runId, session]])} onOpen={noop} onStop={noop} />
+      </div></div>{footer}</div></section>
     </div>
   </StoryFrame> };
 }

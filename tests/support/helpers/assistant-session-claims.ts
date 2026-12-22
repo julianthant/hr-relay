@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { AssistantSessionClaimSchema, AssistantSessionOutcomeSchema, type AssistantAcceptedTurn, type AssistantApprovalMode, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
 import { createAssistantSessionAuthorization, type AssistantSessionClaims, type AssistantSessionPorts } from "../../../src/backend/assistant/authorization.js";
+import configuredSources from "../../../config/dashboard-workflow-sources.json";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import type { StartPlanWire } from "../../../src/models/dashboard/start-plan.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
@@ -28,6 +30,7 @@ function inMemorySessionClaims(): AssistantSessionClaims & { all(): readonly Rea
   };
 }
 
+const workflowSources = WorkflowSourcePolicySchema.parse(configuredSources);
 const T = "2026-11-09T12:00:00.000Z", hex = (digit: string) => digit.repeat(64);
 type Owner = { readonly profileId: string; readonly epoch: number };
 
@@ -37,7 +40,7 @@ export function sessionAuthorizationFixture(options: Readonly<{ fullAccess?: boo
   const owner = { profileId: randomUUID(), epoch: 3 }, claims = inMemorySessionClaims(), submitted: { command: CommandRequest; attribution: unknown }[] = [];
   const plans: StartPlanWire[] = [], runs = new Map<string, unknown>(), at = options.at ?? T, { beforePrepare } = options;
   let fullAccess = options.fullAccess ?? false;
-  const ports: AssistantSessionPorts = { claims, descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: () => true,
+  const ports: AssistantSessionPorts = { claims, descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: id => servesWorkflowRuns(workflowSources[id]),
     plans: { ...(beforePrepare === undefined ? {} : { prepare: () => beforePrepare() }), plan(input) {
       const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[] };
       const plan = { wireVersion: 1, startPlanId: randomUUID(), workflowId: request.workflowId, expectedVersion: 1, expiresAt: at, dryRun: request.dryRun, priority: "normal",

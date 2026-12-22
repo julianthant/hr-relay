@@ -32,8 +32,8 @@ afterEach(runWorld.cleanup);
 it("withholds pending choices and retained row values from both workbook section reads", async () => {
   const f = await fixture(), parked = f.park(f.start());
   const reader = testRunService(f.database, f.clock);
-  let registered = true;
-  const descriptors = { resolve: (id: string) => registered && id === descriptor.id ? descriptor : undefined };
+  let registered = true, current = descriptor;
+  const descriptors = { resolve: (id: string) => registered && id === descriptor.id ? current : undefined };
   const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock,
     reader: { read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader),
       summaries: { ...composeQueueSummaries(f.database), activity: () => assert.fail("unexpected Activity read") } },
@@ -45,6 +45,13 @@ it("withholds pending choices and retained row values from both workbook section
   const runId = parked.envelope.runId;
   const readPanel = () => readRunPanel(deps, runId, new AbortController().signal);
   const readSection = () => readRunSection(deps, runId, "workbook-writes");
+
+  current = { ...descriptor, contractFingerprint: FingerprintSchema.parse("f".repeat(64)) };
+  const outdated = await readSection();
+  assert.ok(outdated.section === "workbook-writes");
+  assert.deepEqual(outdated.payload.referenceChoices?.map(choice => choice.resolution),
+    [{ state: "unavailable", code: "WORKBOOK_RUN_OUTDATED", candidates: [] }]);
+  current = descriptor;
 
   for (const state of ["available", "resolved"] as const) {
     registered = true;

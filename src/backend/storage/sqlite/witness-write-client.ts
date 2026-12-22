@@ -12,17 +12,29 @@ const Reply = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("request-admission") }),
   z.strictObject({ kind: z.literal("ready"), binding: ProfileDatabaseBindingSchema }),
   z.strictObject({ kind: z.literal("settled"), generation: z.int().positive() }),
+  z.strictObject({ kind: z.literal("failed"), causes: z.array(z.string().max(160).regex(/^[a-z0-9]+(?:-[a-z0-9]+)+$/u)).min(1).max(16) }),
 ]);
 
 type WriteOptions = { signal?: AbortSignal; onUnusedClosed?: () => void; onReady?: () => void };
 const tails = new WeakMap<RuntimeAdmission, Promise<void>>();
-const unknown = () => new Error("witness-write-outcome-unknown");
+const unknown = (cause?: Error) => new Error("witness-write-outcome-unknown", { cause });
+
+function tokenError(token: string, cause?: Error): Error {
+  return Object.assign(new Error(token, { cause }), { code: token.toUpperCase().replaceAll("-", "_") });
+}
+
+function exitCause(child: ChildProcess, causes: readonly string[]): Error {
+  const helper = causes.reduceRight<Error | undefined>((cause, token) => tokenError(token, cause), undefined);
+  return tokenError(child.signalCode === null ? `witness-write-exit-code-${String(child.exitCode)}`
+    : `witness-write-exit-signal-${child.signalCode.toLowerCase()}`, helper);
+}
 
 type Exchange = {
   phase: "starting" | "admitting" | "ready" | "sent";
   generation?: number;
   failure?: Error;
   timeout?: Error;
+  helperCauses: readonly string[];
 };
 
 function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchange, options: {
@@ -32,6 +44,10 @@ function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchan
     try {
       if (state.timeout !== undefined) return;
       const reply = Reply.parse(message);
+      if (reply.kind === "failed") {
+        state.helperCauses = reply.causes;
+        return;
+      }
       if (reply.kind === "request-admission") {
         if (state.failure !== undefined) return;
         if (state.phase !== "starting") throw unknown();
@@ -59,7 +75,7 @@ function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchan
 
 function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: object, { signal, onReady }: WriteOptions) {
   const ready = Promise.withResolvers<void>();
-  const state: Exchange = { phase: "starting" };
+  const state: Exchange = { phase: "starting", helperCauses: [] };
   const fail = (error: unknown) => {
     if (state.failure !== undefined) return;
     state.failure = error instanceof Error ? error : new Error("witness-write-channel-failed", { cause: error });
@@ -117,7 +133,7 @@ async function launch(admission: RuntimeAdmission, payload: object, entry: URL, 
 function finishExchange(child: ChildProcess, state: Exchange, lifetime: RuntimeLifetimeLock | undefined, options: WriteOptions) {
   const failures: unknown[] = [];
   if (state.phase === "admitting") {
-    failures.push(new Error("witness-write-admission-release-unproved"), state.timeout ?? new Error("witness-write-admission-exited"));
+    failures.push(new Error("witness-write-admission-release-unproved"), state.timeout ?? new Error("witness-write-admission-exited", { cause: exitCause(child, state.helperCauses) }));
     if (state.failure !== undefined) failures.push(state.failure);
   }
   if (lifetime !== undefined) {
@@ -130,7 +146,7 @@ function finishExchange(child: ChildProcess, state: Exchange, lifetime: RuntimeL
   }
   if (failures.length) throw retainAuthoritySourceClosure(failures, { nativeResource: child });
   if (state.failure !== undefined) throw state.failure;
-  if (child.exitCode !== 0 || state.generation === undefined) throw unknown();
+  if (child.exitCode !== 0 || state.generation === undefined) throw unknown(exitCause(child, state.helperCauses));
   return state.generation;
 }
 

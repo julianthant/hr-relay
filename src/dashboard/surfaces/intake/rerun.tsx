@@ -104,7 +104,7 @@ function ChangedInputRows({
 export function PriorImportComparison({ session, busy, onSelect }: { session: IntakeSessionWire; busy: boolean; onSelect: (id: string) => void }) {
   const [draft, setDraft] = useState("");
   if (session.state === "enqueued" || session.state === "discarded") return null;
-  return <div className="flex items-end gap-[var(--ds-space-base)]">
+  return <div className="mb-[var(--ds-space-cozy)] flex items-end gap-[var(--ds-space-base)]">
     <Field label="Earlier import manifest" className="min-w-0 flex-1"><Input value={draft} disabled={busy} onChange={event => setDraft(event.currentTarget.value)} /></Field>
     <Button variant="secondary" disabled={busy || draft.trim() === ""} onClick={() => onSelect(draft.trim())}>Compare import</Button>
   </div>;
@@ -116,7 +116,7 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
     return (
       <EmptyState
         title="No earlier import selected"
-        description="Enter an earlier manifest identity to compare this plan. The files may differ; the workflow must match."
+        description="Enter the manifest ID of an earlier import of this workflow."
       />
     );
   }
