@@ -120,6 +120,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/sign-in-refusal-probes.ts` | observed sign-in text that proves a refusal record copies none of it |
 | `fixtures/source-bound-read-fixtures.ts` | source bound read fixtures |
 | `fixtures/start-step-omission-fixtures.ts` | start step omission fixtures |
+| `fixtures/worksheet-check-phrasings.ts` | Reviewed worksheet check phrasings and the reading each must get, shared by the planner and Assistant composition suites |
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
 | `fixtures/workflow-layout-fixtures.ts` | Synthetic workflow trees, step helper imports and layout violations. |

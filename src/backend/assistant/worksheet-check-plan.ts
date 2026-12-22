@@ -41,10 +41,12 @@ function planRequest(message: string, worksheet: AssistantWorksheetScope | undef
   if (memory !== undefined && typeof request === "object" && request.kind === "answer") return { kind: "scoped", scope: memory.scope, details: request.details };
   const result = memory?.result, question = result === undefined ? undefined : checkFollowUp(message, result.outcome.source);
   if (result !== undefined && question !== undefined) return { kind: "follow-up", question, result };
-  if (request === undefined) return undefined;
   if (request === "unclear") return { kind: "notice", text: UNCLEAR_CHECK };
-  const { kind, details } = request;
-  const scope = kind === "follow-up" ? worksheet ?? memory?.scope : worksheet;
+  return request === undefined ? undefined : planScope(request.details, worksheet, request.kind === "follow-up" ? memory : undefined);
+}
+
+function planScope(details: ScopedCheckDetails, worksheet: AssistantWorksheetScope | undefined, memory: CheckMemory | undefined): CheckPlan | undefined {
+  const scope = worksheet ?? memory?.scope;
   if (scope === undefined) return details.document === undefined ? undefined : { kind: "notice", text: NO_SCOPE };
   return { kind: "scoped", scope, details };
 }

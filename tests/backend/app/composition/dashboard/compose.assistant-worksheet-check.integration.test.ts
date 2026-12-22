@@ -52,7 +52,7 @@ function prepare(ports: WorksheetCheckPorts, message: string, references: Return
   let memory: CheckMemory | undefined;
   const chat = { retain(next: CheckMemory) { memory = next; } };
   const proposal = prepareWorksheetCheck(ports, planWorksheetCheck(captureNamedCheck(ports.workbooks, request), undefined), references, chat);
-  if (proposal === undefined || !("rendered" in proposal)) return proposal;
+  if (proposal === undefined || !("modelText" in proposal) || proposal.rendered === undefined) return proposal;
   proposal.rendered("reply-1");
   return prepareWorksheetCheck(ports, planWorksheetCheck({ message: "yes" }, memory, true), references, chat);
 }
@@ -328,7 +328,7 @@ function checkChat(roster: ReturnType<typeof fixtureRoster>, fixture: ServedAssi
     const check = prepareWorksheetCheck(base, plan, references, { worksheet, retain(next) { memory = next; } });
     replies++;
     if (check === undefined || 'modelText' in check) {
-      if (check !== undefined && 'rendered' in check) check.rendered(`reply-${String(replies)}`);
+      check?.rendered?.(`reply-${String(replies)}`);
       return check;
     }
     return check.execute({ workflow: 'worksheet-check', entries: [references.issue('S', roster.libraryId, NAME)] }, turn);

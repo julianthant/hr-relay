@@ -7,7 +7,7 @@ import { AssistantToolRefusal } from "./plugins/plugin.js";
 import { WorksheetCheckArguments } from "./plugins/sessions/index.js";
 import type { AssistantReferenceTable } from "./references.js";
 import { crossCheckNotice } from "./separations-cross-check-reply.js";
-import type { CrossCheckPorts } from "./separations-cross-check.js";
+import type { CrossCheckPorts, CrossCheckReply } from "./separations-cross-check.js";
 import { exportWorksheetCheck } from "./worksheet-check-export.js";
 import { scopedCheckQuestion, type CheckSource, type ScopedCheckDetails } from "./worksheet-check-intent.js";
 import type { CheckMemory, CheckPlan } from "./worksheet-check-plan.js";
@@ -89,8 +89,10 @@ function proposalText(read: CheckSubjects, kind: AssistantWorksheetScope["kind"]
     + `for Emergency Contact documents ${source === "relay-filing" ? "filed by Relay" : "currently on file in OnBase"}? Reply yes to start.`;
 }
 
+type CheckReply = CrossCheckReply & Readonly<{ rendered?(replyId: string): void }>;
+type PreparedCheck = Readonly<{ prompt: string; execute(parameters: unknown, turn: CheckTurn): Promise<CrossCheckReply> }>;
 type ProposalReply = Readonly<{ capture: AssistantWorksheetScope | "named" | undefined; retain: CheckChat["retain"] }>;
-function proposeCheck(read: CheckSubjects, { scope, details }: Target, source: CheckSource, reply: ProposalReply) {
+function proposeCheck(read: CheckSubjects, { scope, details }: Target, source: CheckSource, reply: ProposalReply): CheckReply {
   if (read.subjects.length === 0) return crossCheckNotice(NO_EMPLOYEE_IDS);
   return { ...crossCheckNotice(proposalText(read, scope.kind, source)), modelText: PROPOSED_MODEL_TEXT,
     rendered(replyId: string) { reply.retain({ scope, details, pending: true, proposal: { replyId, capture: reply.capture } }); } };
@@ -98,7 +100,7 @@ function proposeCheck(read: CheckSubjects, { scope, details }: Target, source: C
 
 type CheckChat = Readonly<{ worksheet?: AssistantWorksheetScope | undefined; retain(memory: CheckMemory): void }>;
 export function prepareWorksheetCheck(ports: WorksheetCheckPorts | undefined, plan: CheckPlan | undefined, references: AssistantReferenceTable,
-  { worksheet, retain }: CheckChat) {
+  { worksheet, retain }: CheckChat): CheckReply | PreparedCheck | undefined {
   if (ports === undefined || plan === undefined) return undefined;
   if (plan.kind === "notice") return crossCheckNotice(plan.text);
   if (plan.kind === "follow-up") return answerFollowUp(ports, plan);
