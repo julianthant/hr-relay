@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "ae43a295e76a32d05226aed981bb9301907d18b4b4e83a7480b7bc4309bf3a32";
+const EXPECTED_DIGEST = "671a6d7b3840c0ceddf99c2eaeaa09e168a7757d9ee39a0a263ad29832705fcc";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4063);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4079);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -108,6 +108,15 @@ it("scopes approval evidence to the composed workflow", () => {
   assert.deepEqual(classification(scope, "decision"), diagnostic);
   assert.deepEqual(classification(scope, "eid"), identifier);
   assert.deepEqual(classification(scope, "evidenceDigest"), ["direct-identifier", "drop"]);
+});
+
+it("classifies every OnBase lookup input and result leaf including the step proof", () => {
+  for (const id of ["onbase-lookup", "onbase-lookup-lookup"]) {
+    assert.deepEqual(classification(`workflow-input:${id}`, "emplId"), identifier);
+    assert.deepEqual(classification(`workflow-input:${id}`, "pageSha256"), ["direct-identifier", "drop"]);
+    for (const field of ["state", "matches", "reason", "comparisonMode"]) assert.deepEqual(classification(`workflow-result:${id}`, field), diagnostic);
+  }
+  for (const field of ["state", "matches", "reason", "comparisonMode"]) assert.deepEqual(classification("task-output:onbase/read-documents", field), diagnostic);
 });
 
 it("protects Smart HR search identifiers and free-form action text at every evidence boundary", () => {

@@ -69,7 +69,7 @@ export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" |
   onSpan?: (event: Parameters<SpanEmitter["emit"]>[0]) => void;
   onTransactionSettled?: (run: RunRecord) => void;
   adoptExisting?: boolean; ids?: { readonly uuid: () => string }; documentBytes?: Uint8Array;
-  rosterSheets?: "agreeing" | "conflicting" | "unusable-name";
+  rosterSheets?: "agreeing" | "conflicting" | "two-conflicts" | "unusable-name";
   rerunAfterRosterChoice?: boolean;
   onHarness?: (harness: Awaited<ReturnType<World["executorHarness"]>>) => void;
 
@@ -166,7 +166,8 @@ async function reviewStorage({ database, clock, path, options }: OpenReview) {
   });
   const roster = options.adoptExisting === true ? undefined : workbooks.create({ name: "OCR roster", themes: [], hasFormulas: false,
     sheets: options.rosterSheets === undefined ? [rosterSheet("people", [])] : [
-      rosterSheet("people", [["10000001", options.rosterSheets === "unusable-name" ? true : "Example, Alex"]]),
+      rosterSheet("people", [["10000001", options.rosterSheets === "unusable-name" ? true : "Example, Alex"],
+        ...(options.rosterSheets === "two-conflicts" ? [["10000002", "Example, James"] as const] : [])]),
       rosterSheet("archive", [["10000001", options.rosterSheets === "agreeing" ? "Example, Alex" : "Example, Alexander"], ["10000002", "Example, Jamie"]]),
     ] });
   if (roster !== undefined) {

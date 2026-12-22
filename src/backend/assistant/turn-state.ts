@@ -15,6 +15,8 @@ import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, type AssistantProposalDraft } from "./plugins/plugin.js";
 import { assistantProposalParts, isIncludeAnyway, isTypedYes } from "./typed-proposals.js";
 import { isChainRetry, type AssistantChains } from "./chains.js";
+import { answersProposal, CHECK_MODEL_TEXT, createCheckMemory, planWorksheetCheck, PROPOSAL_ENDED, PROPOSED_MODEL_TEXT } from "./worksheet-check-plan.js";
+import type { CheckStage } from "./worksheet-check-reply.js";
 import type { AssistantM1ServiceOptions } from "./service.js";
 
 export class AssistantModelChangedError extends Error {}
@@ -34,7 +36,7 @@ export class AssistantInferenceFenceError extends ChatGptAccountError {
 }
 export type Turn = Readonly<{ reason: AssistantFailureCode; refusalText?: string }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
   | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
-      assertCurrent(): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
+      assertCurrent(): void; rendered?(replyId: string): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
       chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
 type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
 export const proposalTurn = (proposal: AssistantProposalDraft, assertCurrent: () => void, sessionParts: readonly AssistantReplyPart[] = []): Turn => ({
@@ -77,6 +79,7 @@ function failureCode(options: AssistantM1ServiceOptions, error: unknown, signal:
 export function serviceState(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
   const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
+  const checks = createCheckMemory();
   const draining = new Set<Promise<void>>();
   const liveAnswers = new Map<string, string>();
   const operatorStop = Symbol('assistant-stop-turn');
@@ -86,7 +89,7 @@ export function serviceState(options: AssistantM1ServiceOptions) {
   const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
     || options.chains !== undefined && isChainRetry(text);
   const failure = (error: unknown, signal: AbortSignal) => failureCode(options, error, signal);
-  return { options, references, live, crossChecks, draining, liveAnswers, operatorStop, atomic, skipped, now,
+  return { options, references, live, crossChecks, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
     answerCommand, failure, queueClosed: false, staging: false };
 }
 
@@ -111,6 +114,20 @@ function turnOwner(state: ServiceState, incoming: Incoming) {
   return { ...state, request, signal, controller, queued, conversationId, messageId, approvalMode, history, owner, assertOwner, original };
 }
 
+const latestMessage = ({ history, conversationId, now }: Pick<ReturnType<typeof turnOwner>, "history" | "conversationId" | "now">) =>
+  history.conversation(conversationId, now())?.messages.findLast(message => message.payload.recording.kind !== "run-watch");
+
+function plannedCheck(ctx: ReturnType<typeof turnOwner>) {
+  const { options, checks, conversationId, history, now, owner, queued, request } = ctx;
+  if (options.crossCheck === undefined) return undefined;
+  const memory = checks.read(conversationId, owner);
+  const answerable = memory?.proposal !== undefined && queued?.mayAnswer !== false && latestMessage(ctx)?.id === memory.proposal.replyId;
+  const plan = planWorksheetCheck(request, memory, answerable);
+  if (plan !== undefined || memory?.proposal !== undefined || !answersProposal(request.message)) return plan;
+  const latest = history.replay(conversationId, history.nextOrdinal(conversationId, now()), now()).at(-1);
+  return latest?.role === "assistant" && latest.modelText === PROPOSED_MODEL_TEXT ? { kind: "notice" as const, text: PROPOSAL_ENDED } : undefined;
+}
+
 function prepareRequest(ctx: ReturnType<typeof turnOwner>, incoming: Incoming) {
   const { queued, options, assertOwner, history, now, signal, references, conversationId, owner, request } = ctx;
   const selected = queued === undefined ? options.selectedModel() : { preference: queued.preference };
@@ -124,8 +141,9 @@ function prepareRequest(ctx: ReturnType<typeof turnOwner>, incoming: Incoming) {
   };
   assertCurrent();
   const table = references.table(conversationId, owner, history.nextOrdinal(conversationId, now()));
-  const masked = table.assemble(() => maskOperatorText(request.message, table));
-  return { ...ctx, selected, modelCurrent, assertRetained, assertCurrent, table, masked };
+  const check = plannedCheck(ctx);
+  const masked = check === undefined ? table.assemble(() => maskOperatorText(request.message, table)) : CHECK_MODEL_TEXT;
+  return { ...ctx, check, selected, modelCurrent, assertRetained, assertCurrent, table, masked };
 }
 
 function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
@@ -140,10 +158,10 @@ function answerIntent(ctx: ReturnType<typeof prepareRequest>) {
 }
 
 function bindAnswer(ctx: ReturnType<typeof prepareRequest>) {
-  const { history, conversationId, now, skipped, owner } = ctx;
+  const { conversationId, skipped, owner } = ctx;
   const intent = answerIntent(ctx);
   const { shown, typedYes, includeAnyway } = intent;
-  const latest = typedYes || includeAnyway ? history.conversation(conversationId, now())?.messages.findLast(message => message.payload.recording.kind !== "run-watch") : undefined;
+  const latest = typedYes || includeAnyway ? latestMessage(ctx) : undefined;
   const candidate = skipped.get(conversationId);
   const include = candidate !== undefined && candidate.replyId === latest?.id && candidate.epoch === owner.epoch ? candidate.include : undefined;
   const proposalAnswer = typedYes && shown !== undefined && latest?.id === shown.renderedMessageId
@@ -181,7 +199,7 @@ export function admitTurn(state: ServiceState, incoming: Incoming) {
   live.set(conversationId, { messageId, controller });
   skipped.delete(conversationId);
   const calls: (AssistantCallUsage | undefined)[] = [];
-  return { active: { ...ctx, ...answer, calls, acceptance, priorChain, effectful: false } };
+  return { active: { ...ctx, ...answer, calls, acceptance, priorChain, effectful: false, checkStage: "waiting" as CheckStage } };
 }
 
 export type ActiveTurn = NonNullable<ReturnType<typeof admitTurn>["active"]>;

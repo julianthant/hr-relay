@@ -30,9 +30,18 @@ export const AssistantAcceptedTurnSchema = z.strictObject({
 });
 export type AssistantAcceptedTurn = z.infer<typeof AssistantAcceptedTurnSchema>;
 
+export const ASSISTANT_WORKSHEET_ROWS_MAX = 200;
+const WorksheetSourceId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/u);
+export const AssistantWorksheetScopeSchema = z.strictObject({
+  kind: z.enum(["selected", "filtered", "sheet"]), libraryId: WorksheetSourceId, sheetId: WorksheetSourceId, version: z.number().int().positive(),
+  rowIds: z.array(WorksheetSourceId).min(1).max(ASSISTANT_WORKSHEET_ROWS_MAX).refine(ids => new Set(ids).size === ids.length),
+});
+export type AssistantWorksheetScope = z.infer<typeof AssistantWorksheetScopeSchema>;
+
 export const AssistantApprovalModeSchema = z.enum(["ask", "full-access"]);
 export type AssistantApprovalMode = z.infer<typeof AssistantApprovalModeSchema>;
-export const AssistantM1RequestSchema = AssistantRequestSchema.extend({ approvalMode: AssistantApprovalModeSchema.default("ask") });
+export const AssistantM1RequestSchema = AssistantRequestSchema.extend({ approvalMode: AssistantApprovalModeSchema.default("ask"),
+  worksheet: AssistantWorksheetScopeSchema.optional() });
 export type AssistantM1Request = z.input<typeof AssistantM1RequestSchema>;
 export const ASSISTANT_TURN_QUEUE_MAX = 8;
 const QueueRevision = z.number().int().nonnegative();

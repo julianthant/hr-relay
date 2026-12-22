@@ -352,6 +352,11 @@ operator as the source of the confirmation. Its rules are:
 - The read uses the commit input rebuilt from the original attempt. If the input cannot be rebuilt or
   differs, the write parks without a read. A delegated result must come from the run's authenticated
   delegation and must have settled before the fence.
+  A branch dependency takes the arm that the original attempt ran. The fenced write proves its own arm.
+  Otherwise exactly one arm must have a checkpoint from before the fence for the same run, attempt and
+  contract. Every other arm must have an unconditional step that has no stored result from this run or
+  an earlier one, because only such a step always records a checkpoint before the write. In all other
+  cases the write parks. Not saved never uses a branch dependency: the write stays parked without a read.
 - No match, several matches, or a partial, capped, conflicting or unreadable result parks.
 - The first fence for an always-probed contract establishes that the pre-write read found absence.
   The pre-write reader refuses ambiguous and unknown results and admission records a present result
@@ -552,10 +557,18 @@ required keywords, document type and single-page upload queue. The write sequenc
 Import action; dry runs stop after preparation.
 
 `onbase/match-import` and `onbase/verify-import` require exact retrieval filters, a fresh complete
-result census, matching employee/document metadata and the downloaded PDF digest. A success
-banner cannot prove completion. Uncertain submission stays parked with operator-only negative
-recovery; no indexing delay authorizes another Import. Retrieval selectors and the probe-to-fence
-budget still require live operator acceptance before activation.
+result census, matching employee/document metadata and the downloaded PDF digest. Only an HTTP 200
+`application/pdf` response may support a found or absent page. An exact digest match proves the page.
+For a non-match, an unencoded body whose `Content-Length` equals its size is complete only when
+the body begins with `%PDF-`. An empty body or an error page served as `application/pdf` with a
+matching length stays unreadable. Trailing bytes after a `%PDF-` body stay accepted. When that
+length is unavailable, a complete PDF ends with `%%EOF` in its tail after any trailing whitespace or
+padding, and has `startxref` before that marker. Compare `Content-Length` to the body only when
+`Content-Encoding` is absent or `identity`, because a decoded body is longer than an encoded length.
+A truncated or encoded incomplete body stays unreadable. A success banner cannot prove completion.
+Uncertain submission stays parked with operator-only negative recovery; no indexing delay authorizes
+another Import. Retrieval selectors and the probe-to-fence budget still require live operator
+acceptance before activation.
 
 ## Verification ownership
 

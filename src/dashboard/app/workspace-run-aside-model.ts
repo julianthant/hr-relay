@@ -1,11 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { RunAssistant, RunDialogShown } from "../surfaces/run-start/run-assistant-model.js";
-import { assistantOpen, focusAssistantPanel, useAssistantOpen } from "../surfaces/shell/assistant-launcher-model.js";
-
-function focusAssistant(): void {
-  const panel = document.getElementById("hub-shell-assistant");
-  if (panel !== null) focusAssistantPanel(panel);
-}
+import { assistantOpen, focusAssistant, useAssistantOpen } from "../surfaces/shell/assistant-launcher-model.js";
 
 export function useRunAside(runOpen: boolean, activeWorkflowId: string) {
   const assistantShown = useAssistantOpen();

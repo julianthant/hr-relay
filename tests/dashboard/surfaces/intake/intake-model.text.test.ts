@@ -17,11 +17,11 @@ describe("Intake stage text", () => {
   });
 
   it("explains why the header row is settled or still needs a choice", () => {
-    assert.equal(headerReasonSentence("preselected", 1), "Chosen by ranking, and changeable — every column below is read relative to it.");
-    assert.equal(headerReasonSentence("no-confident-candidate", 0), "You chose this row; every column below is read relative to it.");
-    assert.equal(headerReasonSentence("no-rows", null), "This sheet has no non-empty row to read headers from.");
-    assert.equal(headerReasonSentence("ambiguous-candidates", null), "Two rows rank the same, so nothing was chosen for you — pick the header row.");
-    assert.equal(headerReasonSentence("no-confident-candidate", null), "No row was confidently a header, so nothing was chosen for you — pick one.");
+    assert.equal(headerReasonSentence("preselected", 1), "Chosen by Relay.");
+    assert.equal(headerReasonSentence("no-confident-candidate", 0), "Chosen by you.");
+    assert.equal(headerReasonSentence("no-rows", null), "This sheet has no filled rows.");
+    assert.equal(headerReasonSentence("ambiguous-candidates", null), "Pick the row with the column names.");
+    assert.equal(headerReasonSentence("no-confident-candidate", null), "Pick the row with the column names.");
   });
 
   it("names columns using the header, a duplicate ordinal, or the blank placeholder", () => {
@@ -39,11 +39,11 @@ describe("Intake stage text", () => {
     const cell = validation.rejected.find((reject) => reject.kind === "cell-coercion");
     assert.ok(cell !== undefined);
     const { classification } = cell.raw;
-    assert.equal(rejectRawText(cell), "raw: 10-4567");
-    assert.equal(rejectRawText({ ...cell, raw: { state: "allowed", classification, transform: "allow", value: "" } }), "raw: (empty)");
-    assert.equal(rejectRawText({ ...cell, raw: { state: "allowed", classification, transform: "allow", value: { a: 1 } } }), "raw: (a structured value)");
-    assert.equal(rejectRawText({ ...cell, raw: { state: "redacted", classification, transform: "drop" } }), `raw: withheld (${classification})`);
-    assert.equal(rejectRawText({ ...cell, raw: { state: "transformed", classification, transform: "last4", value: "4567" } }), "raw: 4567 (last4)");
+    assert.equal(rejectRawText(cell), "In the file: 10-4567");
+    assert.equal(rejectRawText({ ...cell, raw: { state: "allowed", classification, transform: "allow", value: "" } }), "In the file: empty");
+    assert.equal(rejectRawText({ ...cell, raw: { state: "allowed", classification, transform: "allow", value: { a: 1 } } }), "In the file: a value with several parts");
+    assert.equal(rejectRawText({ ...cell, raw: { state: "redacted", classification, transform: "drop" } }), `In the file: hidden (${classification})`);
+    assert.equal(rejectRawText({ ...cell, raw: { state: "transformed", classification, transform: "last4", value: "4567" } }), "In the file: 4567 (last4)");
   });
 
   it("omits the raw-cell text for a rejection without a source cell", () => {

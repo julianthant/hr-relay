@@ -99,12 +99,19 @@ function settleAnswer(ctx: ControllerContext, { requestId, binding }: Outstandin
   if (hasSession(message)) void refreshSessions(ctx);
 }
 
-async function sendTurn(ctx: ControllerContext, request: Outstanding, { prompt: message, staged, approvalMode = 'ask', screen, subjectRef }: SentTurn): Promise<void> {
+function turnContext({ staged, screen, subjectRef, worksheet }: SentTurn) {
+  return {
+    ...(subjectRef === undefined ? {} : { subjectRef }), ...(screen === undefined ? {} : { screen }),
+    ...(staged?.length ? { attachments: [...staged] } : {}), ...(worksheet === undefined ? {} : { worksheet }),
+  };
+}
+
+async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: SentTurn): Promise<void> {
+  const { prompt: message, approvalMode = 'ask' } = turn;
   const { client, history, conversationId } = ctx;
   const { requestId, messageId } = request;
   const envelope = await client.assistantRespond({
-    conversationId, expectedRevision: history?.revision() ?? 1, messageId, approvalMode, message,
-    ...(subjectRef === undefined ? {} : { subjectRef }), ...(screen === undefined ? {} : { screen }), ...(staged?.length ? { attachments: [...staged] } : {}),
+    conversationId, expectedRevision: history?.revision() ?? 1, messageId, approvalMode, message, ...turnContext(turn),
   }, request.abort.signal);
   const { receipt } = envelope;
   if (receipt !== undefined) history?.receipt(receipt);

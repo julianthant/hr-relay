@@ -42,9 +42,9 @@ it("lists the main workflows only; sub-workflows and mock workflows are absent",
   const options = await openPicker(host);
   const listed = options.map(option => option.textContent?.trim());
   assert.deepEqual(listed.slice(0, 1), ["Person Lookup"]);
-  for (const name of ["Separations", "Onboarding", "Emergency Contact", "I-9 Check"]) assert.ok(listed.includes(name), name);
+  for (const name of ["Separations", "Onboarding", "Emergency Contact", "I-9 Check", "Oath Signature"]) assert.ok(listed.includes(name), name);
   for (const sub of ["OCR", "OCR Page", "I-9 Lookup", "Emergency Contact member", "OnBase Emergency Contact"]) assert.ok(!listed.includes(sub), sub);
-  for (const mock of ["Kronos Pay Rule", "Oath Signature", "CRM Document Download"]) assert.ok(!listed.includes(mock), mock);
+  for (const mock of ["Kronos Pay Rule", "CRM Document Download"]) assert.ok(!listed.includes(mock), mock);
   assert.ok(options.every(option => option.textContent === option.textContent?.trim()), "no indented entries");
 });
 
