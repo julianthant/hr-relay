@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, type RefObject } from "react";
+import { createContext, useContext, useEffect, useRef, type RefObject } from "react";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
 
@@ -45,17 +45,28 @@ function focusArrival(row: HTMLElement, destination: HTMLElement, label: string 
   };
 }
 
+function claimDuoReturn(returned: RefObject<string | undefined>, arrival: string, duoReturnFocus: RefObject<boolean> | undefined): boolean {
+  if (duoReturnFocus?.current) {
+    duoReturnFocus.current = false;
+    returned.current = arrival;
+  }
+  return returned.current === arrival;
+}
+
+function focusIsElsewhere(container: HTMLElement): boolean {
+  const active = document.activeElement;
+  return active !== document.body && active !== container.closest(".settings-takeover");
+}
+
 export function useSettingsSearchArrival(content: RefObject<HTMLDivElement | null>, { target, visit, section, label, hold = false, duoReturnFocus }: SettingsSearchArrival): void {
   const revealed = useContext(FirstScreenRevealedContext);
+  const returned = useRef<string | undefined>(undefined);
   useEffect(() => {
     const container = content.current;
     if (!revealed || container === null || target === undefined) return undefined;
-    const focusControl = hold && !duoReturnFocus?.current && (target.startsWith("protected.") || target === DUO_SECURITY_TARGET);
-    if (duoReturnFocus?.current) {
-      duoReturnFocus.current = false;
-      const active = document.activeElement;
-      if (active !== document.body && active !== container.closest(".settings-takeover")) return undefined;
-    }
+    const duoReturn = claimDuoReturn(returned, JSON.stringify([target, visit, section, label, hold]), duoReturnFocus);
+    if (duoReturn && focusIsElsewhere(container)) return undefined;
+    const focusControl = hold && !duoReturn && (target.startsWith("protected.") || target === DUO_SECURITY_TARGET);
     let destination: HTMLElement | undefined;
     let restore: (() => void) | undefined;
     let frame = 0;
