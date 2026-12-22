@@ -94,7 +94,7 @@ async function reviewContact(review: Locator, position: number, eid: string) {
   const mode = address.getByRole("combobox", { name: "Contact address mode", exact: true });
   await mode.click();
   await review.page().getByRole("option", { name: "Separate contact address", exact: true }).click();
-  await expect(mode).toHaveText("Separate contact address");
+  await expect(mode).toHaveAttribute("data-value", "explicit");
   for (const [label, value] of Object.entries(CONTACT_ADDRESS)) await enter(address.getByRole("textbox", { name: label, exact: true }), value);
 }
 
