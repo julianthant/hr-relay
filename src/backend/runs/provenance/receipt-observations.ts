@@ -190,6 +190,7 @@ interface ObservationFactInput {
   readonly leaf: EvidenceLeaf;
   readonly scope: EvidenceValueScope;
   readonly provenance?: FactProvenance;
+  readonly confirmedAction?: EvidenceEntryId | undefined;
   readonly replayed: boolean;
   readonly checkpointFingerprint: string;
   readonly writtenAt: string;
@@ -222,6 +223,9 @@ export function observationFact(input: ObservationFactInput): Fact {
   if (provenance.correctedAt !== undefined) {
     const supersedes = supersededObservation(input, provenance);
     return { ...base, source: { kind: "operator-correction", supersedes } };
+  }
+  if (input.confirmedAction !== undefined) {
+    return { ...base, source: { kind: "derived", evidence: [evidenceEntryRef(input.confirmedAction)] } };
   }
   if (provenance.source === "operator") {
     throw new Error(

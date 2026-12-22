@@ -149,6 +149,9 @@ fresh read cannot prove a previous write failed. Supply a nonblank reason for th
 The [write recovery rules](write-safety.md) still allow a first attempt and a positive receipt check.
 `unverifiableByPage` needs a reviewed task/reason and `operator-attestation` example.
 The reviewed policy has no entries, so that exception is unavailable.
+For a Saved answer without an exact transaction-number verifier, declare `savedRecovery` only when
+the read proves complete and stable membership. Its typed identity and observation schemas identify
+the external record and its subject across retained evidence.
 
 `defineTask` refuses unknown implementation keys, missing `run`, invalid sessions, a driver on a
 headless task, retry on a write task, and task-owned screenshots outside a browser read.

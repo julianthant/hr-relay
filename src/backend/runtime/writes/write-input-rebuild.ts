@@ -17,6 +17,7 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import { delegationEvidenceOutput } from "../../../models/run/result.js";
 import { projectTransactionOutcome, type RuntimeFlowNode, type RuntimeScope } from "../../../models/workflow/graph.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import { currentBuildId } from "../build-id.js";
@@ -79,6 +80,7 @@ function matchesRunConfirmation(
 }
 
 type RebuildRepositories = WriteBindingRepositories & {
+  readonly dependencies?: Pick<AuthorityRepositories["dependencies"], "evidence" | "cancellationOutcome">;
   readonly timelineEvents?: Pick<AuthorityRepositories["timelineEvents"], "page">;
 };
 
@@ -102,7 +104,7 @@ export function rebuildCommitInput(
 ): unknown {
   try {
     const attempt = originalAttemptForRebuild(descriptor, run, intent, originalAttempt);
-    const commitInput = rebuildCommitInputWithoutFence(repositories, descriptor, node, { run, attempt });
+    const commitInput = rebuildCommitInputWithoutFence(repositories, descriptor, node, { run, attempt, arm });
     const policy = node.commit.uses.writeSafety.idempotency;
     const deriveKey = (rule: typeof policy.key) =>
       IdempotencyKeySchema.parse(Reflect.apply(rule, undefined, [commitInput]));
@@ -133,14 +135,14 @@ function rebuildCommitInputWithoutFence(
   repositories: RebuildRepositories,
   descriptor: AnyWorkflowDescriptor,
   node: TransactionRuntimeNode,
-  { run, attempt }: { run: RunRecord; attempt: OriginalAttempt | undefined },
+  { run, attempt, arm }: { run: RunRecord; attempt: OriginalAttempt | undefined; arm: WriteResolutionArm },
 ): unknown {
   const input = JsonValueSchema.parse(descriptor.canonicalInput.parse(run.input.parsed.value));
   const nodesById = new Map(descriptorRuntimeNodes(descriptor).map(candidate => [String(candidate.id), candidate]));
 
   let recorded: AttemptHistory | undefined;
   const history = (original: OriginalAttempt) => recorded ??= readAttemptHistory(repositories, run, original);
-  const context = { repositories, descriptor, node, run, nodesById, input, attempt, history };
+  const context = { repositories, descriptor, node, run, nodesById, input, attempt, arm, history };
   const outputs: Record<string, JsonValue> = {};
   for (const dependency of node.dependsOn) {
     const value = dependencyOutput(context, String(dependency), false);
@@ -166,6 +168,7 @@ interface RebuildContext {
   nodesById: ReadonlyMap<string, RuntimeFlowNode>;
   input: JsonValue;
   attempt: OriginalAttempt | undefined;
+  arm: WriteResolutionArm;
   history: (original: OriginalAttempt) => AttemptHistory;
 }
 
@@ -201,12 +204,30 @@ function dependencyOutput(context: RebuildContext, id: string, conditionSource: 
   if (dependency.kind === "gate") {
     return gateOutput(context, dependency, id, conditionSource);
   }
+  if (dependency.kind === "child-run" && context.arm === "operator-confirmed-saved" && context.attempt?.status === "parked") {
+    return childOutput(context, dependency);
+  }
   throw new WriteCommitInputRebuildError("missing-evidence", `unsupported-dependency:${dependency.kind}:${id}`);
+}
+
+function childOutput(context: RebuildContext, node: Extract<RuntimeFlowNode, { kind: "child-run" }>): JsonValue {
+  const { repositories, run } = context;
+  const evidence = repositories.dependencies?.evidence(run.envelope.runId, node.id);
+  if (node.await !== "terminal" || evidence?.edgeId !== node.edgeId
+    || evidence.manifest.cardinality !== node.cardinality || evidence.manifest.join !== node.join
+    || canonicalJsonStringify(evidence.manifest.policy) !== canonicalJsonStringify(node.policy)
+    || evidence.manifest.inputSchemaHash !== deriveSchemaHash(node.target.input, "input")
+    || evidence.children.some(child => child.run.envelope.workflow !== node.target.id)) {
+    throw new WriteCommitInputRebuildError("missing-evidence", `original-attempt-delegation:${node.id}`);
+  }
+  requirePreFenceEvidence(context, evidence.manifest.createdAt);
+  for (const child of evidence.children) requirePreFenceEvidence(context, child.result.createdAt);
+  return JsonValueSchema.parse(delegationEvidenceOutput(evidence, node.target.result));
 }
 
 function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlowNode, { kind: "task" }>, id: string, conditionSource: boolean) {
   const { repositories, run, attempt } = context;
-  if (attempt?.status === "parked" && dependency.replay === "always-rerun") {
+  if (attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || dependency.replay === "always-rerun")) {
     const original = context.history(attempt).get(id)?.at(-1);
     return original === undefined ? undefined : repositories.runCheckpoints.get(original.checkpoint);
   }

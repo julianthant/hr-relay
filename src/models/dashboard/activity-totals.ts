@@ -4,6 +4,7 @@ import { ErrorCodeSchema, NodeIdSchema } from "../../rules/identity/ids.js";
 import { WorkflowCodeSchema } from "../workflow/presentation.js";
 
 export const ACTIVITY_SAMPLE_LIMIT = 5;
+export const ACTIVITY_CLEAN_COMPLETION_LABEL = "Read back or operator-confirmed";
 
 export const ActivityOutcomeSchema = z.enum([...RunOutcomeSchema.options, "partial"]);
 
