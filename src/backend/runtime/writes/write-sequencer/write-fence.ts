@@ -27,13 +27,7 @@ import { WorkerLogChannelError } from "../../../storage/events/log-mutations.js"
 import { RunAbandonedError, RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
-import type { WriteSequencerDependencies, WriteSequencerRepositories } from "./write-sequencer-ports.js";
-
-export type ProvedAbsence = Readonly<{
-  intent: Extract<WriteIntentRecord, { status: "parked" }>;
-  settlement: Readonly<Record<string, unknown>>;
-  resolution: Readonly<Record<string, unknown>>;
-}>;
+import { settleProvedAbsence, type ProvedAbsence, type WriteSequencerDependencies, type WriteSequencerRepositories } from "./write-sequencer-ports.js";
 
 type FenceDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids">;
 type StepSpanPath = ReturnType<typeof createTransactionTaskSteps>["transactionTaskSpanPath"];
@@ -62,15 +56,6 @@ export class FenceLostRaceError extends Error {
     this.name = "FenceLostRaceError";
     this.existing = existing;
   }
-}
-
-export function settleProvedAbsence(deps: Pick<FenceDeps, "authority">, context: WriteSequencerContext, absence: ProvedAbsence): void {
-  const { intent, settlement, resolution } = absence;
-  const run = deps.authority.authority.runs.get(context.run.envelope.runId);
-  if (run === undefined) throw new Error("parked-write-absence-run-missing");
-  const settled = deps.authority.writes.settleResolvedParkedAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
-    expectedIntentVersion: intent.version, observedRunVersion: run.version, claim: context.claim, settlement, resolution });
-  if (settled.status !== "retryable") throw new Error("parked-write-absence-settlement-required");
 }
 
 export function saveNotStarted(taskId: TaskId, error: unknown): unknown {
