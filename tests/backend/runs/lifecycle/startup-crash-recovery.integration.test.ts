@@ -8,6 +8,9 @@ import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/l
 import { reconcileStartupCrash, StartupCrashRecoveryRefusedError } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { requireLifecycleApplied, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
+import { WRITE_ATTEMPT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { writeFenceFixtureInput } from "../../../support/helpers/write-fence-fixture.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 
@@ -171,12 +174,31 @@ it.each(["attempting", "parked"] as const)("skips a settled system pause whose d
   assert.equal(f.database.authority.lifecycleJournal.findRunResume(runId), undefined);
 });
 
-it("refuses other unfinished write states and rolls back all cleanup", async () => {
+it("ends a run whose attempt was settled as safe to retry without claiming a save", async () => {
   const f = await world.interruptedFixture(), now = f.clock.now().toISOString();
   const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
   f.database.authority.writeIntents.settleRetryable({ writeIntentId: intent.writeIntentId, generation: intent.generation,
     expectedVersion: intent.version, now, settlement: { state: "operator-confirmed-absent", writeIntentId: intent.writeIntentId,
       generation: intent.generation, operator: "local-operator", confirmedAt: now } });
+  const settled = f.database.authority.writeIntents.get(intent.writeIntentId);
+  reconcileStartupCrash({ ...f, lifecycle: f.service });
+  const run = f.database.authority.runs.get(f.run.envelope.runId);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  const [failure] = f.database.authority.failures.listByRun(f.run.envelope.runId);
+  assert.equal(failure?.code, "RUN_INTERRUPTED_BY_CRASH");
+  assert.equal(failure.writeState, "not-attempted");
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), settled);
+});
+
+it("refuses other unfinished write states and rolls back all cleanup", async () => {
+  const f = await world.interruptedFixture();
+  const first = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
+  const writeIntentId = randomUUID(), writeAttemptId = randomUUID(), idempotencyKey = `${first.idempotencyKey}-second`;
+  const { bindingProof, bindingProofDigest, runId, runAttempt } = first;
+  f.database.authority.writeIntents.fenceAttempt(writeFenceFixtureInput(f.database, {
+    intent: { ...first, writeIntentId, currentAttemptId: writeAttemptId, idempotencyKey, idempotencyKeyDigest: deriveIdempotencyKeyDigest(first.system, idempotencyKey) },
+    attempt: { ...WRITE_ATTEMPT, writeIntentId, writeAttemptId, runId, runAttempt, bindingProof, bindingProofDigest } }));
+  assert.equal(f.database.authority.writeIntents.listByRun(runId).length, 2);
   const before = f.database.custody.readProfileResourceCustody();
   assert.throws(() => reconcileStartupCrash({ ...f, lifecycle: f.service }), StartupCrashRecoveryRefusedError);
   assert.deepEqual(f.database.custody.readProfileResourceCustody(), before);

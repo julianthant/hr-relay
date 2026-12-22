@@ -4,6 +4,7 @@ import { BrowserSystemIdSchema, ItemIdSchema, RunIdSchema, WorkflowIdSchema, Wri
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
 import { IdempotencyKeySchema, WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
+import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
 import { CountRowSchema } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import {
@@ -137,6 +138,22 @@ function parkRecheck(connection: WriteIntentConnection, input: unknown) {
   });
 }
 
+function withdrawAbsence(connection: WriteIntentConnection, input: unknown, lock: RuntimeLifetimeLock) {
+  if (!(lock instanceof RuntimeLifetimeLock)) throw new Error("crash-recovery-lock-required");
+  lock.assertHeld();
+  const request = WriteIntentParkRequestSchema.parse(input);
+  return connection.withAuthorityTransaction(() => {
+    const next = connection.writeRows.transitionWrite(request.writeIntentId, { generation: request.generation, version: request.expectedVersion },
+      { type: "withdraw-absence" });
+    if (next.intent.status !== "retryable") throw new Error("write-absence-withdrawal-retryable-intent-required");
+    const { settlement: _settlement, resolvedAt: _resolvedAt, resolution: _resolution, ...base } = next.intent;
+    const intent = WriteIntentRecordSchema.parse({ ...base, status: next.status, parkedCode: request.code, message: request.message,
+      authorityReason: request.authorityReason, version: base.version + 1, updatedAt: request.now });
+    connection.writeRows.replaceIntent(intent);
+    return intent;
+  });
+}
+
 function parkAttempt(connection: WriteIntentConnection, input: unknown) {
   const request = WriteIntentParkRequestSchema.parse(input);
   return connection.withAuthorityTransaction(() => {
@@ -242,6 +259,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     refenceRetryable: (input: unknown) => refenceRetryable(connection, input),
     requestRecheck: (input: unknown) => requestRecheck(connection, input),
     parkRecheck: (input: unknown) => parkRecheck(connection, input),
+    withdrawAbsence: (input: unknown, lock: RuntimeLifetimeLock) => withdrawAbsence(connection, input, lock),
     parkAttempt: (input: unknown) => parkAttempt(connection, input),
     settleRetryable: (input: unknown) => settleRetryable(connection, input),
     get: (writeIntentId: string) => connection.readRecord("write_intents", writeIntentId, WriteIntentRecordSchema),

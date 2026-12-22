@@ -177,6 +177,7 @@ type WriteIntentRepository = Readonly<{
   refenceRetryable(input: unknown): PermanentWriteResolution;
   requestRecheck(input: unknown): WriteIntentRecord;
   parkRecheck(input: unknown): WriteIntentRecord;
+  withdrawAbsence(input: unknown, lock: RuntimeLifetimeLock): WriteIntentRecord;
   parkAttempt(input: unknown): z.infer<typeof WriteIntentRecordSchema>;
   settleRetryable(input: unknown): z.infer<typeof WriteIntentRecordSchema>;
   get(writeIntentId: string): z.infer<typeof WriteIntentRecordSchema> | undefined;
@@ -281,7 +282,6 @@ export type RunRepository = Readonly<{
   updatePresentation(input: unknown): RunUpdateOutcome;
   requestCancellation(input: Readonly<{ runId: string; expectedVersion: number; now: string; errorSummary?: string; cancellationSource?: Readonly<{ commandId: string; rootRunId: string }> }>): RunUpdateOutcome;
   advanceRevision(input: Readonly<{ runId: string; expectedVersion: number; now: string }>): RunUpdateOutcome;
-
   setPause(input: unknown, accountingAuthorization?: object): RunUpdateOutcome;
   bumpPriority(input: unknown): RunUpdateOutcome;
 

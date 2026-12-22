@@ -170,7 +170,8 @@ startup reconciliation and the separate path for one exited worker.
 
 The `recover-crash` lifecycle operation checks run version, worker and claim generation under
 controller custody. A crashed run with an unresolved submission retains its intent and attempt
-and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. Other interrupted runs record a
+and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. So does a run whose save was confirmed
+absent but not started again. Other interrupted runs record a
 structured crash failure, or settle an admitted cancellation when write state permits it.
 
 Startup also releases held session leases and cancels pristine, unpaused, never-claimed queued

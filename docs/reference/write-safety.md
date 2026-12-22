@@ -99,7 +99,7 @@ The current SQL tables are `write_intents` and `write_attempts`. `migrations.ts`
 | `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation |
 | `parked` | An attempted write needs operator resolution; ordinary execution refuses another fence |
 
-The row's `version` supports compare-and-swap. Re-fencing `retryable` increments both generation and version and creates a distinct attempt. It does not delete history. A workflow attempt ordinal and an intent generation are different identities.
+The row's `version` supports compare-and-swap. Re-fencing `retryable` increments both generation and version and creates a distinct attempt. It does not delete history. A resolved intent can keep a `parked` attempt, because the operator's answer settles the intent and never rewrites the attempt. A workflow attempt ordinal and an intent generation are different identities.
 
 Natural keys remain private authority data. Public projections use digest references. `protected-input.ts` and `idempotencyKeyDigestReference` withhold protected-derived digests where required without changing permanent lookup identity. Diagnostic messages identify the contract, code, and evidence category rather than copying observed person values.
 
@@ -307,6 +307,8 @@ matches a complete digit token, so an ordinary longer identifier containing the 
 ## 4. Crash recovery and UNKNOWN refusal
 
 Controller crash reconciliation parks unfinished `attempting` intents for operator action before ordinary queue admission. [Execution and sessions](execution-and-sessions.md) describes that scheduling boundary.
+
+When a crash comes after a confirmed absence is stored and before the new fence, crash recovery withdraws it through `withdrawAbsence`: the intent returns to `parked` with its original attempt, and the run waits for a new answer. The withdrawal requires the held runtime lifetime lock and a `retryable` intent, so no command or worker can use it and it cannot follow a new fence. An attempt settled as `safe-to-retry` cannot return to `parked`, so its run ends failed and the intent stays `retryable`. A requested stop ends either run as cancelled. None of these paths submits or records a save.
 
 Inline recovery of an attempting intent requires a current running claim and the original node, attempt and
 binding proof. It rebuilds the checker input from retained run evidence, refuses dependency

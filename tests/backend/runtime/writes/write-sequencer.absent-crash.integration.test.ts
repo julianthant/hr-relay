@@ -3,6 +3,8 @@ import { afterEach, describe, it } from "vitest";
 import { reconcileExitedWorker, reconcileStartupCrash } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
@@ -115,5 +117,57 @@ describe.each(recoveries)("a proved absence that never reached its new save, rec
     const { lifecycle } = storedRun(h);
     assert.ok(lifecycle.state === "terminal", `the run is ${lifecycle.state}`);
     assert.equal(lifecycle.outcome, "cancelled");
+  });
+});
+
+describe("withdrawing a proved absence outside crash recovery", () => {
+  function withdraw(h: World, lock: RuntimeLifetimeLock, generation?: number) {
+    const intent = parkedIntent(h.database);
+    h.database.authority.writeIntents.withdrawAbsence({ writeIntentId: intent.writeIntentId, generation: generation ?? intent.generation,
+      expectedVersion: intent.version, code: "unknown", message: "synthetic withdrawal", now: h.clock.now().toISOString(),
+      authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "synthetic withdrawal") }, lock);
+  }
+
+  async function saveAfterAbsence(h: World) {
+    delete h.world.commitThrows;
+    answer(h, "resolve-write-absent");
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    assert.equal(submissions(h), 1);
+  }
+
+  it("is refused without the held lifetime lock", async () => {
+    const h = await roundTrip();
+    await h.park();
+    const closed = await RuntimeLifetimeLock.acquire(0);
+    await closed.close();
+    const states: string[] = [], errors: unknown[] = [];
+    h.world.onPrepare = () => {
+      states.push(parkedIntent(h.database).status);
+      for (const lock of [{} as never, closed]) {
+        try { withdraw(h, lock); } catch (error) { errors.push(error); }
+      }
+      states.push(parkedIntent(h.database).status);
+    };
+    await saveAfterAbsence(h);
+    assert.deepEqual(states, ["retryable", "retryable"]);
+    assert.equal(errors.length, 2);
+    assert.match(String(errors[0]), /crash-recovery-lock-required/u);
+  });
+
+  it("is refused once a new fence exists", async () => {
+    const h = await roundTrip();
+    await h.park();
+    const first = waitingSave(h).generation;
+    const errors: unknown[] = [];
+    h.world.onCommitClick = () => {
+      for (const generation of [first, first + 1]) {
+        try { withdraw(h, h.profile.lifetime, generation); } catch (error) { errors.push(error); }
+      }
+    };
+    await saveAfterAbsence(h);
+    assert.equal(errors.length, 2);
+    assert.match(String(errors[1]), /withdraw-absence is refused \(not-retryable\)/u);
+    assert.equal(parkedIntent(h.database).generation, first + 1);
   });
 });

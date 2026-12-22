@@ -18,6 +18,8 @@ import type { AuthorityRepositories, AuthorityTerminalizationHooks } from "../au
 type RecoveryRepository = {
   listIntents: AuthorityRepositories["writeIntents"]["listByRun"];
   parkRecheck: AuthorityRepositories["writeIntents"]["parkRecheck"];
+  withdrawAbsence: AuthorityRepositories["writeIntents"]["withdrawAbsence"];
+  getWriteAttempt: AuthorityRepositories["writeAttempts"]["get"];
   authenticateRetry(run: RunRecord): void;
   writeRunIds(envelope: RunRecord["envelope"]): readonly string[];
   exclusiveLeases: Pick<AuthorityRepositories["exclusiveSessionLeases"], "held" | "heldByWorker" | "release">;
@@ -86,6 +88,21 @@ export function releaseHeldSessionLeases(connection: LeaseReleaseConnection, loc
 
 type RecoveryRequest = z.infer<typeof CanonicalCrashRecoveryRequestSchema>;
 
+const interruptedWriteMessage = `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}`;
+
+function withdrawUnusedAbsence(
+  repositories: Pick<RecoveryRepository, "withdrawAbsence" | "getWriteAttempt">,
+  intents: ReturnType<RecoveryRepository["listIntents"]>, now: string, lock: RuntimeLifetimeLock,
+): ReturnType<RecoveryRepository["listIntents"]> {
+  const absent = intents.filter(intent => intent.status === "retryable");
+  const [intent] = absent;
+  if (absent.length !== 1 || intent?.status !== "retryable"
+    || repositories.getWriteAttempt(intent.currentAttemptId)?.outcome.state !== "parked") return [];
+  return [repositories.withdrawAbsence({ writeIntentId: intent.writeIntentId, generation: intent.generation,
+    expectedVersion: intent.version, code: "unknown", message: interruptedWriteMessage, now,
+    authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "absence-unused-before-crash") }, lock)];
+}
+
 function parkInterruptedWrite(
   port: Pick<CrashRecoveryConnection, "writeRun"> & Pick<RecoveryRepository, "parkRecheck">, current: RunRecord, now: string,
   unfinishedIntents: ReturnType<RecoveryRepository["listIntents"]>,
@@ -93,15 +110,14 @@ function parkInterruptedWrite(
   const unfinished = unfinishedIntents[0];
   if (unfinished === undefined) return undefined;
   if (unfinishedIntents.length !== 1 || unfinished.status !== "attempting" && unfinished.status !== "parked") throw new Error("crash-recovery-write-outcome-unproved");
-  const message = `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}`;
   if (unfinished.status === "parked" && unfinished.recheck !== undefined) {
     port.parkRecheck({ writeIntentId: unfinished.writeIntentId, generation: unfinished.generation,
-      expectedVersion: unfinished.version, commandId: unfinished.recheck.commandId, code: "unknown", message, now,
+      expectedVersion: unfinished.version, commandId: unfinished.recheck.commandId, code: "unknown", message: interruptedWriteMessage, now,
       authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-worker-crashed") });
   }
   const parked = RunRecordSchema.parse({ ...current, version: current.version + 1, updatedAt: now,
     lifecycle: { state: "parked-write", writeIntentId: unfinished.writeIntentId, intentGeneration: unfinished.generation,
-      parkedAt: now, code: "unknown", message } });
+      parkedAt: now, code: "unknown", message: interruptedWriteMessage } });
   port.writeRun(parked);
   return parked;
 }
@@ -150,7 +166,8 @@ export function recoverCrashedRun(connection: CrashRecoveryConnection, input: un
     assertRecoveryLock(lock);
     repositories.authenticateRetry(current);
     const intents = repositories.listIntents(request.runId);
-    const unfinishedIntents = intents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
+    const unresolved = intents.filter(intent => intent.status === "attempting" || intent.status === "parked");
+    const unfinishedIntents = unresolved.length > 0 ? unresolved : withdrawUnusedAbsence(repositories, intents, request.now, lock);
     const parked = parkInterruptedWrite({ writeRun: connection.writeRun, parkRecheck: repositories.parkRecheck }, current, request.now, unfinishedIntents);
     return parked ?? settleCrashedRun(connection, repositories, current, request);
   });
