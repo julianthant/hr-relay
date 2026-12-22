@@ -122,7 +122,7 @@ export const REJECT_KIND_LABEL: Record<RowReject["kind"], string> = {
 };
 
 export const REJECT_KIND_NEXT_STEP: Record<RowReject["kind"], string> = {
-  "unmapped-required": "Match a column to this field on Mapping, then validate again.",
+  "unmapped-required": "Match a column to this field on Mapping, then check the rows again.",
   "cell-coercion": "Fix the cell, or exclude the row with a reason.",
   "field-schema": "Fix the cell, or exclude the row with a reason.",
   "workflow-schema": "Exclude the row with a reason, or correct the file and upload it again.",

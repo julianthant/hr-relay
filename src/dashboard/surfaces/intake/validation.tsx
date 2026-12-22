@@ -63,7 +63,7 @@ function RejectRow({ reject, locked, correctionLocked, labelOf, opener, onEdit }
       <TD className="max-w-[420px]">
         <span className="flex items-start gap-[var(--ds-space-tight)]">
           <span className="min-w-0">{reject.reason}</span>
-          <IdentifierPopover label={`Show the reason code for row ${String(sourceRow)}`} title={`Row ${String(sourceRow)}`} facts={[{ key: "Reason code", value: reject.code }]} />
+          <span className="-my-1 flex"><IdentifierPopover label={`Show the reason code for row ${String(sourceRow)}, ${"field" in reject ? labelOf(reject.field) : REJECT_KIND_LABEL[reject.kind]}`} title={`Row ${String(sourceRow)}`} facts={[{ key: "Reason code", value: reject.code }]} /></span>
         </span>
         <span className={cn(dsText.meta, "block text-[color:var(--ds-fg-secondary)]")}>{REJECT_KIND_NEXT_STEP[reject.kind]}</span>
       </TD>
@@ -235,8 +235,8 @@ export function ValidationReview(props: ReviewProps) {
         title="Rows not checked yet"
         description={
           session.bindings.length === 0
-            ? "Match at least one column on Mapping, then press Validate to see which rows can run."
-            : "A mapping change clears the last check. Press Validate to check every row against the current mapping."
+            ? "Match at least one column on Mapping, then press Check rows to see which rows can run."
+            : "A mapping change clears the last check. Press Check rows to check every row against the current mapping."
         }
       />
     );

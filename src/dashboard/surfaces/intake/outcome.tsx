@@ -142,7 +142,7 @@ function RunActions({ session, busy, pending, blocked, validationBlocked, dryRun
       disabled={busy || validationBlocked || closed}
       onClick={onValidate}
     >
-      {validated ? "Re-validate" : "Validate"}
+      {validated ? "Check rows again" : "Check rows"}
     </Button>
     <ConfirmSwitch session={session} busy={busy} blocked={blocked} confirmation={confirmation} />
     <Button
