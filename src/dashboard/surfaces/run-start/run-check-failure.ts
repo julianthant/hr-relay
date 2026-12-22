@@ -10,7 +10,8 @@ function httpStatusFailure(cause: DashboardClientError): string | undefined {
 
 function clientFailure(cause: DashboardClientError): string | undefined {
   if (cause.code === "COMMAND_RESULT_IDENTITY_MISMATCH") return ERROR_CATALOG.COMMAND_RESULT_IDENTITY_MISMATCH.text;
-  if ((cause.kind === "schema" && cause.code === undefined) || (cause.kind === "http" && cause.status !== undefined && cause.status >= 200 && cause.status < 300)) return "Relay received an invalid readiness response.";
+  if ((cause.kind === "schema" && cause.code === undefined)
+    || (cause.kind === "http" && cause.status !== undefined && cause.status >= 200 && cause.status < 300)) return "Relay received an invalid readiness response.";
   if (cause.kind === "network") return "Relay lost the connection while checking readiness.";
   return httpStatusFailure(cause);
 }

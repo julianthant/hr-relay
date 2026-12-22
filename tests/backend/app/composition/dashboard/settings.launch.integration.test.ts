@@ -50,7 +50,10 @@ async function composedSettings(lane: boolean) {
     };
     return { editable: settings.editable, launch: () => read("/api/v1/settings/editable?view=launch"), editor: () => read("/api/v1/settings/editable") };
   };
-  return { admission, store, save, open, close: async () => { await lanes.close(); await fixture.close(); } };
+  return { admission, store, save, open, close: async () => {
+    await lanes.close();
+    await fixture.close();
+  } };
 }
 
 const presence = (username: boolean, password: boolean) => ({ state: "available", entries: [

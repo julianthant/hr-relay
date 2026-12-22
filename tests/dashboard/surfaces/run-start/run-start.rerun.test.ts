@@ -38,7 +38,8 @@ async function openOneClick(served: Partial<DashboardClient>, extra: Readonly<{ 
       const preview = RerunWarningRequestSchema.parse(request);
       previews.push(preview);
       return RerunWarningWireSchema.parse({ workflowId: workflow.workflowId, rerun: { source: preview.source, warningDigest: h.HASH,
-        warnings: warns ? [{ nodeId: workflow.steps[0].key, taskId: "ucpath/save-row", system: "ucpath", businessKeyDigest: h.HASH, writeIntentId: "d1000000-0000-4000-8000-000000000001", evidenceDigest: h.HASH }] : [] } });
+        warnings: warns ? [{ nodeId: workflow.steps[0].key, taskId: "ucpath/save-row", system: "ucpath", businessKeyDigest: h.HASH,
+          writeIntentId: "d1000000-0000-4000-8000-000000000001", evidenceDigest: h.HASH }] : [] } });
     },
     ...served,
   }), { workflows: [workflow], panelWorkflowId: workflow.workflowId, rerunSource: RUN_DIALOG_RERUN_SOURCE, rerunInOneClick }, workflowId => applied.push(workflowId));
@@ -85,18 +86,18 @@ function AccountRoundTrip({ launcher, account }: { launcher: DashboardClient; ac
     actorId: h.ACTOR_ID, hidden: destination !== undefined,
     settingsFix: { open: (section, target) => setDestination({ section, target }) },
   });
-  const settings = destination === undefined ? null : createElement(DashboardClientProvider, { client: account },
-    createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, children: createElement(SettingsPage, {
+  const settings = destination === undefined ? null : createElement(DashboardClientProvider, { client: account,
+    children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, children: createElement(SettingsPage, {
       navigation: { section: destination.section, searchTarget: destination.target, backToRun: true,
         onClose: () => setDestination(undefined), onSection: (section, target) => setDestination({ section, target }) },
       profile: { actorId: h.ACTOR_ID, profileName: "Synthetic Operator", descriptorFingerprint: h.HASH,
         accountPage: { values: {}, details: async () => { throw new Error("unexpected profile edit"); } } },
-    }) }));
-  return createElement(ToastProvider, null, createElement(DashboardClientProvider, { client: launcher },
-    createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, children: createElement("main", { id: "main" },
+    }) }) });
+  return createElement(ToastProvider, null, createElement(DashboardClientProvider, { client: launcher,
+    children: createElement(FixtureCommandBinding, { actorId: h.ACTOR_ID, children: createElement("main", { id: "main" },
       createElement("button", { onClick: () => controller.openRerun(RUN_DIALOG_RERUN_SOURCE, undefined, true) }, "Rerun source"),
       launch, settings,
-    ) })));
+    ) }) }));
 }
 
 function mountedButton(name: string) {
