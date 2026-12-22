@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Button, ChoicePicker, FailureNotice, Input, PageHeading, Table, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
+import { Button, ChoicePicker, FailureNotice, Field, Input, PageHeading, Table, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
@@ -23,25 +23,25 @@ function RecordFilters({ model }: { model: DailyRecordsViewModel }) {
     <div className="flex flex-wrap items-end gap-2">
       <ChoicePicker label="Workflow workbook" value={query.workflow ?? ""} options={workflowOptions}
         onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
-      <label className="flex flex-col gap-1 text-caption">Worksheet month
+      <Field label="Worksheet month">
         <Input type="month" max={today?.slice(0, 7)} value={query.month} onChange={event => {
           const month = event.target.value;
           const day = monthDays(month)[0];
           change({ month, ...(day ? { from: day, to: day } : {}) });
         }} />
-      </label>
+      </Field>
       <ChoicePicker label="Daily worksheet" value={sheet} options={sheet ? sheets : [{ value: "", label: "Date range" }, ...sheets]}
         onChange={value => {
           if (value) change({ from: value, to: value });
         }} />
     </div>
     <div className="flex flex-wrap items-end gap-2">
-      <label className="flex flex-col gap-1 text-caption">From (Pacific)
+      <Field label="From (Pacific)">
         <Input type="date" max={today} value={query.from} onChange={event => change({ from: event.target.value, month: event.target.value.slice(0, 7) })} />
-      </label>
-      <label className="flex flex-col gap-1 text-caption">To (Pacific)
+      </Field>
+      <Field label="To (Pacific)">
         <Input type="date" max={today} value={query.to} onChange={event => change({ to: event.target.value })} />
-      </label>
+      </Field>
       <ChoicePicker label="Result" value={query.outcome ?? ""} options={[{ value: "", label: "All results" },
         ...DailyRecordSchema.shape.outcome.options.map(value => ({ value, label: value.replaceAll("-", " ") }))]}
         onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
@@ -128,16 +128,20 @@ function RecordsGrid({ model, onOpenRun }: { model: DailyRecordsViewModel; onOpe
 function RecordsFailure({ failure, exporting, retry }: {
   failure: NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>; exporting?: boolean; retry: () => void;
 }) {
+  const action = exporting ? "Refresh selection" : "Retry";
   if (failure.kind === "unreadable") {
-    return <div role="alert" className="sv2-card border border-ui-stroke p-3 text-body text-ui-secondary [overflow-wrap:anywhere]">
-      Couldn’t {exporting ? "export" : "load"} records for run {failure.runId} ({failure.workflow}). Open that run’s Logs.
+    return <div role="alert" className="sv2-card flex items-center gap-2.5 border border-ui-stroke p-3 text-body text-ui-secondary">
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        Couldn’t {exporting ? "export" : "load"} records for run {failure.runId} ({failure.workflow}). Open that run’s Logs.
+      </span>
+      <Button size="sm" className="shrink-0" onClick={retry}>{action}</Button>
     </div>;
   }
   if (failure.kind === "stale") {
     return <FailureNotice sentence="Records changed. Refresh the selection." action={{ label: "Refresh selection", onClick: retry }} />;
   }
   return <FailureNotice sentence={exporting ? "Couldn't download records." : "Couldn't load records."}
-    action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
+    action={{ label: action, onClick: retry }} />;
 }
 
 function RecordExports({ model, retry }: { model: DailyRecordsViewModel; retry: () => void }) {

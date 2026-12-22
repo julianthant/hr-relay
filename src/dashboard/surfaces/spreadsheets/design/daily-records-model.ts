@@ -7,7 +7,7 @@ import { systemClock } from "../../../../rules/time/clock.js";
 import { sameDailyRecordsSelection, type SelectionDownload, type DashboardClient } from "../../../client/index.js";
 import { ServedClockContext } from "../../../state/served-clock.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
-import { formatCalendarDate, formatLocalDay } from "../../../lib/date-format.js";
+import { formatLocalDay, formatMonthDay } from "../../../lib/date-format.js";
 import { observeResource } from "../../../state/async-resource.js";
 
 type RecordsFailure = { kind: "stale" } | { kind: "unreadable"; runId: string; workflow: string } | { kind: "other" };
@@ -179,7 +179,7 @@ export function recordWorksheets({ query, metadata, snapshot }: DailyRecordsView
     ? value.workflows.find(workflow => workflow.workflowId === query.workflow) : undefined;
   const sheets = days.map(day => {
     const count = currentWorkbook?.days.find(sheet => sheet.day === day)?.records;
-    const label = formatCalendarDate(day);
+    const label = formatMonthDay(`${day}T00:00:00Z`, "UTC", "short");
     return { value: day, label: count === undefined ? label : `${label} (${count} retained ${count === 1 ? "run" : "runs"})` };
   });
   const sheet = query.from === query.to && days.includes(query.from) ? query.from : "";

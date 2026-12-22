@@ -28,7 +28,7 @@ Records shows the position number or employment record number with its leading z
 
 Rows are grouped by workflow and person within each page. Expand a row for evidence or open the run
 in Logs. If Relay names an unreadable run when loading or exporting, open that run's Logs to
-investigate. If Records changes while you page or export, refresh the selection to see the current
+investigate, then choose Retry, or Refresh selection after a failed export. If Records changes while you page or export, refresh the selection to see the current
 results before trying again.
 
 Choose Excel or CSV, then export the day, inclusive date range or workbook. Day and range include

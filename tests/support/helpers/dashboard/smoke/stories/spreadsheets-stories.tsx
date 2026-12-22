@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
-import { dailyRecordsFixture, RECORDS_STALE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
+import { dailyRecordsFixture, RECORDS_STALE, RECORDS_UNREADABLE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
 import { SpreadsheetsHost } from "./spreadsheets-story-host.js";
 
 interface Scene {
@@ -118,7 +118,7 @@ const IMPORT = {
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";
-type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "paged" | "stale" | "export-failed";
+type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed";
 
 const showRecords = async (page: Page): Promise<void> => {
   await page.getByRole("radio", { name: "References" }).press("ArrowRight");
@@ -139,6 +139,7 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
         server={{ ...server, client: { ...server.client, dailyRecords: async query => {
         if (state === "loading") return new Promise<never>(() => {});
         if (state === "failed") throw new Error("Synthetic records read refusal");
+        if (state === "unreadable") throw RECORDS_UNREADABLE;
         if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
         return dailyRecordsFixture(query, state === "empty" || state === "no-match" ? state : "records");
       }, exportDailyRecords: async () => {
@@ -156,6 +157,7 @@ const RECORDS = {
   empty: recordsScene("empty", 'text="No retained records yet."'),
   "no-match": recordsScene("no-match", 'text="No records match this selection."'),
   failed: recordsScene("failed", "text=/Couldn't load records/"),
+  unreadable: recordsScene("unreadable", "text=/Open that run’s Logs/"),
   paged: recordsScene("paged", "text=/101–101 of 101/", click("Next page")),
   stale: recordsScene("stale", 'text="Records changed."', click("Next page")),
   "export-failed": recordsScene("export-failed", "text=/Couldn't download records/", then(
