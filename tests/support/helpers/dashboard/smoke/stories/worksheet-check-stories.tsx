@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
-import { ComposerInput } from "../../../../../../src/dashboard/surfaces/shell/composer-input.js";
+import { InputGroup } from "../../../../../../src/dashboard/ds/ui.js";
+import { CapturedRows } from "../../../../../../src/dashboard/surfaces/shell/composer-input.js";
 import { worksheetCapture, type WorksheetCapture } from "../../../../../../src/dashboard/state/worksheet-capture.js";
 import type { Story } from "../story-catalogue.js";
 import { scene } from "./assistant-reply-parts-stories.js";
@@ -35,7 +36,7 @@ function Captured({ capture, children }: { capture: WorksheetCapture; children: 
 }
 
 function captured(title: string, capture: WorksheetCapture): Story {
-  const base = scene(title, [say("Which records should I use?")], undefined, <ComposerInput preview={false} onSend={async () => false} />);
+  const base = scene(title, [say("Which records should I use?")], undefined, <div className="hub-composer-wrap"><InputGroup aria-label="Message composer"><CapturedRows preview={false} /></InputGroup></div>);
   return { ...base, render: () => <Captured capture={capture}>{base.render()}</Captured>, ready: "[data-worksheet-scope]" };
 }
 
