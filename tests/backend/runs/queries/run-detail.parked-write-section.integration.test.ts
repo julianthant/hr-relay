@@ -182,7 +182,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
     assert.equal(payload.decision?.type, "write-unknown");
     assert.doesNotMatch(JSON.stringify(payload.decision), /retry/iu);
     assert.deepEqual(payload.decision?.options.map(({ id, send, recommended, input }) => [id, send, recommended, input]), [
-      ["saved", { via: "action", actionKey: "confirm-write-saved" }, true, undefined],
+      ["saved", { via: "action", actionKey: "confirm-write-saved" }, undefined, undefined],
       ["not-saved", { via: "action", actionKey: "resolve-write-absent" }, undefined, undefined],
     ]);
     assert.equal(payload.parkedMessage.includes(IDEMPOTENCY_KEY), false);

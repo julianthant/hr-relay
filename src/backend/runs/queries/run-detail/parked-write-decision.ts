@@ -21,23 +21,26 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
   const savedHint = savedChoiceHint(saved, record, transaction !== undefined);
+  const staysParked = savedHint.hint === SAVED_STAYS_PARKED_HINT;
+  const check = find("check-parked-write");
   if (parked.readBack) {
     const system = record?.system ?? parked.system;
     return projectDecision("read-back-failed", [
-      ...sending("check-again", find("check-parked-write") ?? actions.find(action => action.key === READ_BACK_CHECK_KEY), {}),
-      ...sending("saved", saved, savedHint, transaction),
+      ...sending("check-again", check ?? actions.find(action => action.key === READ_BACK_CHECK_KEY), {}),
+      ...sending("saved", saved, staysParked ? { label: "Saved", ...savedHint } : savedHint, transaction),
       ...sending("not-saved", find("resolve-write-absent"), system === undefined ? {} : { label: withdrawnFileAgainLabel(system) }),
       ...sending("mark-as-failed", find("fail-read-back"), {}),
     ], record === undefined ? {} : parkedWriteText(record, true, parked.recordId));
   }
   return projectDecision(parked.parkedCode === "unknown" ? "write-unknown" : "write-parked", [
-    ...sending("check-again", find("check-parked-write"), {}),
+    ...sending("check-again", check, {}),
     ...sending("saved", saved, {
       ...(record === undefined ? {} : { label: `Saved in ${record.system}` }),
       ...savedHint,
     }, transaction),
     ...sending("not-saved", find("resolve-write-absent"), record === undefined ? {} : { label: `Not saved, ${record.again}` }),
-  ], record === undefined ? {} : parkedWriteText(record, false, parked.recordId));
+  ], { ...(record === undefined ? {} : parkedWriteText(record, false, parked.recordId)),
+    ...(staysParked ? { recommend: check === undefined ? null : "check-again" } : {}) });
 }
 
 function parkedWriteText(record: ParkedWriteRecord, readBack: boolean, recordId: string | undefined) {

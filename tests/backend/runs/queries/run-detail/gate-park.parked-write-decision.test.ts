@@ -40,7 +40,7 @@ describe("parkedWriteDecision", () => {
     assert.deepEqual(decision.options.map(({ id, label, recommended }) => [id, label, recommended]), [
       ["saved", "Saved in Kuali", true], ["not-saved", "Not saved, save it again", undefined]]);
     assert.equal(decision.options[0]?.input, undefined, "Kuali issues no number; Relay re-reads the document");
-    assert.equal(decision.options[0]?.hint, "Relay checks for a matching record and records your confirmation.");
+    assert.equal(decision.options[0]?.hint, "Relay checks for a match and records confirmation.");
   });
 
   it("says that a PayPath Saved answer stays parked", () => {
@@ -49,6 +49,12 @@ describe("parkedWriteDecision", () => {
       const saved = parkedWriteDecision({ ...paypath, readBack }, [RECHECK, ABSENT]).options.find(({ id }) => id === "saved");
       assert.equal(saved?.hint, "Relay cannot confirm this one. It stays parked.");
     }
+  });
+
+  it.each([false, true])("recommends only Check again for a Saved choice that stays parked with Check again served=%s", held => {
+    const actions = [{ ...RECHECK, detail: "Relay cannot confirm this one. It stays parked." }, ABSENT, ...(held ? [HELD] : [])];
+    const decision = parkedWriteDecision(KUALI, actions);
+    assert.deepEqual(decision.options.filter(({ recommended }) => recommended).map(({ id }) => id), held ? ["check-again"] : []);
   });
 
   it("offers Check again first only as the held UCPath check, which files nothing", () => {
@@ -114,7 +120,7 @@ describe("parkedWriteDecision", () => {
     assert.equal(decision.title, "Did the write save?");
     assert.equal(decision.context, undefined);
     assert.deepEqual(decision.options.map(({ id, label, hint }) => [id, label, hint]), [
-      ["saved", "Saved", "Relay checks for a matching record and records your confirmation."],
+      ["saved", "Saved", "Relay checks for a match and records confirmation."],
       ["not-saved", "Not saved, write it again", undefined],
     ]);
   });

@@ -47,6 +47,11 @@ describe("served log decisions", () => {
     assert.deepEqual(cancel.send, { via: "row-action", actionKey: "cancel" }, "Cancel run sends its own descriptor");
     assert.ok(choiceOptions(served("review-candidates")).every(item => item.id !== cancel.id), "Cancel run is never a dropdown choice");
   });
+  it("leaves a parked write unselected when Relay serves no recommendation", () => {
+    const original = served("parked-kuali");
+    const options = original.options.map(({ recommended: _recommended, ...option }) => option);
+    assert.equal(recommendedOption({ ...original, options }), undefined);
+  });
   it("requires only the selected option's answer", () => {
     const saved = option("parked", "saved");
     for (const text of [undefined, " ", "SIM-042", "T"]) assert.equal(decisionAnswerValid(saved, text === undefined ? {} : { text }), false, String(text));

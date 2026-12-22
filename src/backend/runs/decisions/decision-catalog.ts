@@ -24,7 +24,7 @@ export type DecisionDeclaration = Readonly<{
 
 const cancelRun: DeclaredOption = { id: "cancel-run", label: "Cancel run", send: { via: "row-action", command: "cancel" } };
 const annotate = { via: "command", family: "failure-resolution", type: "annotate-failure" } as const;
-export const SAVED_ANSWER_HINT = "Relay checks for a matching record and records your confirmation.";
+export const SAVED_ANSWER_HINT = "Relay checks for a match and records confirmation.";
 export const SAVED_STAYS_PARKED_HINT = "Relay cannot confirm this one. It stays parked.";
 const checkAgain: DeclaredOption = { id: "check-again", label: "Check again", hint: "Files nothing.", send: { via: "action", command: "check-parked-write" } };
 const parkedWrite: readonly DeclaredOption[] = [
