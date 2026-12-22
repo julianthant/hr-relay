@@ -104,7 +104,7 @@ const COMBINATION = {
   "cleared-empty": popover("Everything cleared: the empty panel", notificationsReady(POPOVER_FAILED, POPOVER_DONE), { play: async page => { await page.getByRole("button", { name: "Clear all" }).click(); await filterAtRest(page); } }),
   unread: popover("Only unread notifications", POPOVER_MANY, {}, { show: "unread" }),
   "all-read": popover("Unread chosen with everything read", notificationsReady(NOTICE_BY_TONE.positive), {}, { show: "unread" }),
-  "read-only": popover("A read-only dashboard: its notice above the list", POPOVER_FEW, {
+  "read-only": popover("A read-only dashboard: Clear all is off", POPOVER_FEW, {
     render: () => <DashboardAccessContext value="sample"><PopoverScene state={POPOVER_FEW} /></DashboardAccessContext> }),
   gone: popover("A notice whose run was deleted", notificationsReady(POPOVER_GONE)),
   "open-failed": popover("A run failed to open from Notifications", POPOVER_FEW, {}, { openError: "Couldn't open this run" }),

@@ -1,7 +1,7 @@
 import type { IdleSessionCountdown } from './session-idle-model.js';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronDown, ChevronUp, UsersRound, X } from "lucide-react";
-import { Banner, BareButton, DelayedSpinner, IconButton, Skeleton } from "../../ds/ui.js";
+import { BareButton, DelayedSpinner, IconButton, Skeleton } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { SESSIONS_CONSOLE_ID } from "./sessions-context.js";
@@ -128,7 +128,6 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
     </header>
     <p role="status" className="sr-only">{announcement}</p>
     {!collapsed && <div id={`${SESSIONS_CONSOLE_ID}-body`} role="region" aria-label="Sessions" className="session-body">
-      {data.state === "ready" && data.readOnlyReason !== undefined && <Banner tone="info" shape="band" title={data.readOnlyReason} />}
       <div className="session-body-cards">
       {data.state === "ready" ? <WorkerStrip data={data} pendingAdd={pendingAdd} pendingAddLabel={pendingAddLabel} operations={operations} idleCountdowns={idleCountdowns} onControl={onWorkerControl} />
         : data.state === "loading" ? <SessionsSkeleton /> : <SessionsUnavailable reason={data.reason} />}

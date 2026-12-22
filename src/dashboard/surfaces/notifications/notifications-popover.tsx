@@ -1,6 +1,6 @@
 import { Bell, CheckCheck, Info, Mail, MailOpen, Trash2, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Banner, EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
+import { EmptyState, IconButton, Popover, PopoverContent, PopoverTrigger, SegmentedChoice, Skeleton, StatusIcon, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
@@ -152,7 +152,6 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
           }} disabled={reason !== undefined || clearable.length === 0} />
         </span>
       </header>
-      {reason !== undefined && <Banner tone="info" shape="band" title={reason} />}
       <div ref={scrollRef} className="notice-popover-scroll" onFocusCapture={event => {
         if (event.target instanceof HTMLElement) focusedRow.current = event.target;
       }}>

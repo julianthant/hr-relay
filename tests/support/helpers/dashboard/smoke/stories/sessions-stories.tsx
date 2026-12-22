@@ -99,7 +99,7 @@ const COMBINATION = {
   "one-row-light": bar("Five workers in one row, the next card peeking, light", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE), { theme: "light" }),
   "duo-setup-refused": bar("A worker stopped during Duo setup", ready(DUO_SETUP_REFUSED), { theme: "light" }, { ready: 'text="Duo isn\'t set up. Set it up in Settings."' }),
   stale: bar("Counts held from the last day while the next loads, controls locked", { state: "ready", workers: [SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.failed], stale: true }, {}, { ready: '[data-sessions-stale] [role="status"]' }),
-  "read-only": bar("A read-only dashboard: its notice above the cards, controls off", { state: "ready",
+  "read-only": bar("A read-only dashboard: controls off", { state: "ready",
     workers: [SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.failed], readOnlyReason: "Sample dashboard is read-only." }),
   wide: bar("A worker with five systems, a wide card with nicknames", ready(WIDE_WORKER)),
   "adding-empty": bar("A worker being added to an empty panel, shown as a Starting card", ready(), { operations: ADDING }, { ready: "li[aria-busy]" }),

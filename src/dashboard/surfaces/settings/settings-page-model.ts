@@ -11,13 +11,13 @@ import type { SettingsNavigation } from "./settings.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
 
-export function useSettingsAccessNotice(activeId: string | undefined) {
+const ACCESS_NOTICE_PAGES: ReadonlySet<string> = new Set(["general", "account", "keyboard"]);
+
+export function useSettingsAccess(activeId: string | undefined) {
   const access = useContext(DashboardAccessContext);
-  if (access === "installed" || activeId !== "general" && activeId !== "account") return { id: undefined } as const;
-  return { id: "settings-access-notice",
-    title: READ_ONLY_REASONS[access],
-    description: access === "sample" ? "Account, connection, machine and workflow settings cannot change in a sample."
-      : "Settings changes are available when the environment check succeeds. Retry the check if it fails." } as const;
+  const sample = access === "sample";
+  if (access !== "unavailable" || activeId === undefined || !ACCESS_NOTICE_PAGES.has(activeId)) return { sample, id: undefined } as const;
+  return { sample, id: "settings-access-notice", title: READ_ONLY_REASONS.unavailable } as const;
 }
 
 function useBeforeUnload(hasDirtyDraft: boolean): void {

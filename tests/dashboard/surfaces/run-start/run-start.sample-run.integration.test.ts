@@ -33,7 +33,8 @@ it("refuses a Rerun of a sample run with a toast and closes, never planning", as
   assert.deepEqual(planned, []);
 });
 
-const SAMPLE_REASON = "Sample dashboard is read-only. Open an installed Relay profile to start a run.";
+const SAMPLE_REASON = "Synthetic sample reason.";
+const sampleTag = () => document.querySelector('[aria-label="Checks"] [aria-label="Read-only: sample dashboard"]')?.textContent;
 
 it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s", async rerun => {
   const planned = vi.fn(async () => h.planResponse("5a000000-0000-4000-8000-000000000001"));
@@ -52,7 +53,8 @@ it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s"
     return dialog;
   };
   const dialog = await open();
-  assert.ok(dialog.text().includes(SAMPLE_REASON), dialog.text());
+  assert.equal(sampleTag(), "Read-only");
+  assert.equal(dialog.text().includes(SAMPLE_REASON), false);
   assert.equal(dialog.disabled("Start live run"), true);
   await dialog.press("Start live run");
   assert.equal(await dialog.enter({ on: document.body }), false);
@@ -67,7 +69,7 @@ it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s"
   }
   assert.equal(dry.disabled("Start dry run"), true);
   await dry.press("Start dry run");
-  assert.ok(dry.text().includes(SAMPLE_REASON), dry.text());
+  assert.equal(sampleTag(), "Read-only");
   assert.deepEqual([planned.mock.calls, executed.mock.calls, prepare.mock.calls], [[], [], []]);
   assert.equal(h.buttons().some(button => ["Check again", "Retry"].includes(h.buttonName(button))), false);
 });

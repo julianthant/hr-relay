@@ -1,4 +1,6 @@
-import { useDashboardReadOnlyReason } from "../state/client-context-model.js";
+import { useContext } from "react";
+import { DashboardAccessContext } from "../state/client-context-model.js";
+import { READ_ONLY_REASONS } from "../state/dashboard-access-model.js";
 import { Banner, Notice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
@@ -47,9 +49,9 @@ function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, 
 }
 
 function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
-  const reason = useDashboardReadOnlyReason();
+  const access = useContext(DashboardAccessContext);
   return <div className="flex min-h-0 flex-1 flex-col">
-    {reason !== undefined && <Banner tone="info" shape="band" title={reason} />}
+    {access === "unavailable" && <Banner tone="info" shape="band" title={READ_ONLY_REASONS.unavailable} />}
     <div className="relative min-h-0 min-w-0 flex-1">
       <div className="dashboard-panel-columns">
         <WorkspaceQueueColumn workspace={workspace} />

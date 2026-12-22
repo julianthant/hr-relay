@@ -1,6 +1,6 @@
 import { useContext, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "../../lib/class-names.js";
-import { PageNoticeContext } from "./page-notice-model.js";
+import { PageNoticeContext, PageTagContext } from "./page-notice-model.js";
 import { dsBorder, dsRadius, dsSize, dsSurface, dsText } from "../theme/tokens.js";
 
 export function ActionBar({ children, className }: { children: ReactNode; className?: string }) {
@@ -25,7 +25,6 @@ export function DsBodyScope({
 
 export function PageHeading({
   title,
-  notice,
   description,
   actions,
   actionAlignment = "title",
@@ -33,27 +32,25 @@ export function PageHeading({
   className,
 }: {
   title: ReactNode;
-  notice?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   actionAlignment?: "content" | "title";
   as?: "h1" | "h2";
   className?: string;
 }) {
-  const pageNotice = useContext(PageNoticeContext);
-  const shownNotice = notice ?? pageNotice;
+  const notice = useContext(PageNoticeContext);
+  const tag = useContext(PageTagContext);
+  const heading = <Heading className={cn("ds-page-heading-title", dsText.pageTitle, "text-[color:var(--ds-fg)]")}>{title}</Heading>;
   return (
     <header className={cn("ds-page-heading", actionAlignment === "title" && "ds-page-heading--title-actions", className)}>
       <div className="ds-page-heading-copy min-w-0">
-        <Heading className={cn("ds-page-heading-title", dsText.pageTitle, "text-[color:var(--ds-fg)]")}>
-          {title}
-        </Heading>
+        {tag ? <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-[var(--ds-space-base)]">{heading}{tag}</div> : heading}
         {description && (
           <p className={cn("ds-page-heading-description", dsText.meta)}>{description}</p>
         )}
       </div>
       {actions && <div className="ds-page-heading-actions flex shrink-0 items-center gap-[var(--ds-space-snug)]">{actions}</div>}
-      {shownNotice && <div className="ds-page-heading-notice">{shownNotice}</div>}
+      {notice && <div className="ds-page-heading-notice">{notice}</div>}
     </header>
   );
 }

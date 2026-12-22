@@ -149,7 +149,8 @@ afterEach_m1(_afterEachFixture0);
     assert_m1.ok(document.querySelector('[aria-label="Sample dashboard is read-only."]'));
     await click(button("Sessions console"));
     const sessions = document.querySelector<HTMLElement>('[role="region"][aria-label="Sessions"]');
-    assert_m1.match(sessions?.textContent ?? "", /Sample dashboard is read-only/u);
+    assert_m1.doesNotMatch(sessions?.textContent ?? "", /Sample dashboard is read-only/u);
+    assert_m1.equal(document.querySelector('[aria-label="Queue header"] [aria-label="Read-only: sample dashboard"]')?.textContent, "Read-only");
     assert_m1.ok(sessions instanceof HTMLElement);
     for (const label of ["Remove worker", "Stop", "Pause"]) {
       const control: Element | null = sessions.querySelector(`button[aria-label="${label}"]`);

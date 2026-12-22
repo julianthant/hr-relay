@@ -114,13 +114,20 @@ async function openSection(section = "Account", target = '[aria-label="Edit time
   await vi.waitFor(() => assert.ok(settingsContent().querySelector(target)));
 }
 
+function assertReadOnlyTag(title: string): void {
+  const tags = settingsContent().querySelectorAll<HTMLElement>('[aria-label="Read-only: sample dashboard"]');
+  assert.equal(tags.length, 1, "each page shows one tag");
+  const [tag] = tags;
+  assert.equal(tag?.textContent, "Read-only");
+  assert.equal(tag?.tabIndex, 0, "the tooltip opens from the keyboard");
+  assert.equal(tag?.previousElementSibling?.textContent, title, "the tag is beside the page title");
+  assert.doesNotMatch(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
+  assert.equal(settingsContent().querySelector("#settings-access-notice"), null);
+}
+
 it("keeps General and Account controls read-only from keyboard navigation in a sample", async () => {
   const { effects, popup } = await openSettings(async () => ({ ...INSTALLED, scenario: "everyday" }));
-  assert.equal(settingsContent().textContent?.match(/Sample dashboard is read-only/gu)?.length, 1);
-  assert.equal(settingsContent().getAttribute("aria-describedby"), "settings-access-notice");
-  const heading = settingsContent().querySelector(".ds-page-heading");
-  assert.ok(heading?.querySelector("#settings-access-notice"), "the notice belongs to the page heading");
-  assert.ok(settingsContent().textContent?.trimStart().startsWith("General"), "the title comes before the notice");
+  assertReadOnlyTag("General");
   const fullAccess = control('[data-settings-path="assistant.fullAccess"] input');
   assert.ok(fullAccess.matches(":disabled"));
   assert.match(fullAccess.closest(".ds-switch-row")?.textContent ?? "", /Full access/u);
@@ -133,7 +140,7 @@ it("keeps General and Account controls read-only from keyboard navigation in a s
   await activate(path);
   await activate(button("Connect"));
   await openSection();
-  assert.match(settingsContent().textContent ?? "", /Sample dashboard is read-only/u);
+  assertReadOnlyTag("Account");
   for (const removed of ["Edit name", "Edit initials", "Edit username", "Change Relay password"]) {
     assert.equal(settingsContent().querySelector(`[aria-label="${removed}"]`) === null, true);
   }

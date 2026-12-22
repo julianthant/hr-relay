@@ -83,7 +83,7 @@ it('disables sample keyboard changes and emits no saved notice', async () => {
   const saved: string[] = [];
   const { port, host, done } = await mountKeyboard(saved, createPersonPreferences('sample'));
   try {
-    expect(host.textContent).toContain('Sample dashboard is read-only.');
+    expect(host.textContent).not.toContain('Sample dashboard is read-only.');
     const edit = byLabel(host, 'Edit Search shortcut 1');
     const remove = byLabel(host, 'Remove Search shortcut 1');
     const send = byLabel(host, 'Send shortcut');

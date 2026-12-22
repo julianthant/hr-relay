@@ -27,10 +27,10 @@ export type RunChecksState =
   | Readonly<{ state: "checking" }>
   | Readonly<{ state: "ready"; rows: readonly RunCheckRow[] }>
   | Readonly<{ state: "unavailable"; message: string }>
-  | Readonly<{ state: "sample-read-only"; message: string }>;
+  | Readonly<{ state: "sample-read-only" }>;
 const RANK: Readonly<Record<RunCheckVerdict, number>> = { fail: 0, warning: 1, pass: 2 };
 export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true): RunChecksState {
-  if (wire.state !== "present") return { state: wire.code === "PREFLIGHT_SAMPLE_READ_ONLY" ? "sample-read-only" : "unavailable", message: wire.reason };
+  if (wire.state !== "present") return wire.code === "PREFLIGHT_SAMPLE_READ_ONLY" ? { state: "sample-read-only" } : { state: "unavailable", message: wire.reason };
   const rows = wire.report.results.map((result): RunCheckRow => {
     const copy = CHECK_COPY[result.check];
     if (copy === undefined) throw new Error(`Run check "${result.check}" has no readiness copy`);
