@@ -70,7 +70,7 @@ it('reconciles a lost queue receipt by message ID and reopens the queued draft w
   const load = async () => {
     const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
     const id = history.chats.selectedId?.(); assert.ok(id);
-    return createAssistantController(client, { authority: 'selected', screen: 'run-checks' }, { conversationId: id, read: () => history.read(id), retain: state => history.retain(id, state),
+    return createAssistantController(client, { authority: 'selected', view: 'run-checks' }, { conversationId: id, read: () => history.read(id), retain: state => history.retain(id, state),
       revision: () => history.revision(id), receipt: receipt => history.receipt(receipt), local: text => history.local(id, text), refresh: () => history.refresh(id),
       outcome: messageId => history.outcome(id, messageId), observe: history.observe, unsaved: () => history.unsaved() });
   };
@@ -365,10 +365,10 @@ it('captures the current screen on each direct send', async () => {
   const c = createAssistantController(resultClient({ async assistantRespond(request) {
     requests.push(request);
     return { state: 'answered', text: 'Help' };
-  } }), { authority: 'a', screen: 'run-checks' });
+  } }), { authority: 'a', view: 'run-checks' });
   c.action({ type: 'edit', value: 'Check again' }); c.action({ type: 'send' });
   await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'idle'));
-  c.bind({ authority: 'a', screen: 'run-logs' });
+  c.bind({ authority: 'a', view: 'run-logs' });
   c.action({ type: 'edit', value: 'Check again' }); c.action({ type: 'send' });
   await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'idle'));
   c.bind({ authority: 'a' });

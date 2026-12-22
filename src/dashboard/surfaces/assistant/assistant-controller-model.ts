@@ -140,12 +140,12 @@ function useModelCatalog(client: AssistantQueries, readModels: boolean, accountA
 function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["snapshot"]>, writable: boolean): boolean {
   return writable && state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
 }
-type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "screen" | "runLabel" | "preferenceChanged" | "toast" | "onNavigation"> & {
+type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" | "runLabel" | "preferenceChanged" | "toast" | "onNavigation"> & {
   shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean;
 }>;
 
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
-  const { subjectRef, screen, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
+  const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, readModels = true, toast, onNavigation } = options;
   const access = useAccountAccess();
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
@@ -154,9 +154,9 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const authorityKey = useMemo(() => ({
     authority, account: accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, executor: commands?.executor, feedback: commands?.feedback,
   }), [authority, accountBinding, shellMounted, actorId, commandClient, commandAuthority, commandReadOnly, commands?.executor, commands?.feedback]);
-  const binding = useMemo<Binding>(() => ({ authority: authorityKey, subjectRef, screen, runLabel, commands, preferenceChanged, toast, onNavigation }),
-    [authorityKey, subjectRef, screen, runLabel, commands, preferenceChanged, toast, onNavigation]);
-  const currentOrigin = useMemo(() => originFor(screen, subjectRef, runLabel), [screen, subjectRef, runLabel]);
+  const binding = useMemo<Binding>(() => ({ authority: authorityKey, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation }),
+    [authorityKey, subjectRef, view, runLabel, commands, preferenceChanged, toast, onNavigation]);
+  const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   useControllerBinding(controller, controllers, binding, accountPort);
   useControllerLifecycle(controller, controllers, liveHistory, writable);

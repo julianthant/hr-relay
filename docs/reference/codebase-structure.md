@@ -697,7 +697,7 @@ Task contract modules follow each task ID suffix: Emergency Contact uses `models
 `assistant/plugins/workflows/help-search.ts` ranks operator topics from its compiled
 `help-corpus.ts` and the currently served workflow facts. The workflow plugin returns dashboard
 locations or help headings through the existing `describe_workflow` tool. The dashboard shell passes
-closed screen metadata from its current surface, `app/workspace-run-aside-model.ts` coordinates
+closed screen metadata from its current surface, `app/workspace-assistant-view-model.ts` names the visible view, `app/workspace-run-aside-model.ts` coordinates
 setting a drawn modal Run dialog aside for Assistant and restoring it through `run-assistant-model.ts`,
 and `dashboard/surfaces/assistant/assistant-origin-model.ts` formats local screen and run origin
 labels when a question or reply differs from the current view.

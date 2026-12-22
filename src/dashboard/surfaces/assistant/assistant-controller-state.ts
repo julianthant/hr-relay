@@ -7,13 +7,13 @@ import type {
   AssistantScreen, AssistantDataTarget, AssistantM1ConversationWire, AssistantModelPreferenceView, AssistantReceipt, AssistantSessionView,
 } from '../../../models/dashboard/assistant.js';
 import { assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState } from './assistant-model.js';
-import { originFor, type AssistantOrigin } from './assistant-origin-model.js';
+import { originFor, sentScreen, type AssistantOrigin, type AssistantView } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
 import type { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type Binding = Readonly<{
-  authority: unknown; subjectRef?: string; screen?: AssistantScreen; runLabel?: string;
+  authority: unknown; subjectRef?: string; view?: AssistantView; runLabel?: string;
   commands?: Pick<DashboardCommandBinding, 'executor' | 'scope' | 'feedback'>;
   toast?: ReturnType<typeof useToasts>["toast"];
   preferenceChanged?: (view: AssistantModelPreferenceView, saved: boolean) => void;
@@ -46,7 +46,7 @@ export type Outstanding = Readonly<{ requestId: number; messageId: string; abort
 
 export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
-  state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin?: AssistantOrigin;
+  state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
   outstanding?: Outstanding; retired: boolean; chainPreview?: string; conversationId: string;
   sessionRead: number; acceptedSessionRead: number;
 }
@@ -55,8 +55,8 @@ const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0
 
 export function createControllerContext(client: AssistantQueries, binding: Binding, history?: AssistantControllerHistory): ControllerContext {
   return {
-    client, history, binding, commands: binding.commands, screen: binding.screen, subjectRef: binding.subjectRef,
-    origin: originFor(binding.screen, binding.subjectRef, binding.runLabel),
+    client, history, binding, commands: binding.commands, screen: sentScreen(binding.view), subjectRef: binding.subjectRef,
+    origin: originFor(binding.view, binding.subjectRef, binding.runLabel),
     state: history?.read() ?? emptyState(), conversationId: history?.conversationId ?? crypto.randomUUID(),
     listeners: new Set(), retired: false, sessionRead: 0, acceptedSessionRead: 0,
   };
@@ -183,9 +183,9 @@ function sameBinding(next: Binding, binding: Binding): boolean {
 export function bindController(ctx: ControllerContext, next: Binding): void {
   if (ctx.retired) return;
   ctx.commands = next.commands;
-  ctx.screen = next.screen;
+  ctx.screen = sentScreen(next.view);
   ctx.subjectRef = next.subjectRef;
-  ctx.origin = originFor(next.screen, next.subjectRef, next.runLabel);
+  ctx.origin = originFor(next.view, next.subjectRef, next.runLabel);
   if (sameBinding(next, ctx.binding)) return;
   ctx.binding = next;
   abortTurn(ctx);

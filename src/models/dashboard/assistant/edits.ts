@@ -32,7 +32,6 @@ export type AssistantAcceptedTurn = z.infer<typeof AssistantAcceptedTurnSchema>;
 
 export const AssistantApprovalModeSchema = z.enum(["ask", "full-access"]);
 export type AssistantApprovalMode = z.infer<typeof AssistantApprovalModeSchema>;
-
 export const AssistantM1RequestSchema = AssistantRequestSchema.extend({ approvalMode: AssistantApprovalModeSchema.default("ask") });
 export type AssistantM1Request = z.input<typeof AssistantM1RequestSchema>;
 export const ASSISTANT_TURN_QUEUE_MAX = 8;

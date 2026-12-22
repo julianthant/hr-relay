@@ -103,8 +103,7 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     const previous = unresolved.current;
     const sameRequest = previous !== undefined && sendKey(previous.request) === sendKey(request);
     let revisions: Revisions = { conversation: served.revision() };
-    let repeated = sameRequest ? previous : undefined;
-    if (previous !== undefined && (!sameRequest || previous.request.screen !== screen)) {
+    if (previous !== undefined) {
       const resolved = await resolveUnresolved(previous, sameRequest, served, settled => {
         unresolved.current = undefined;
         if (settled) return;
@@ -113,15 +112,12 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
       });
       if (resolved.done) return;
       revisions = resolved.revisions ?? revisions;
-      repeated = undefined;
     }
-    const submitted = repeated ?? newEnqueue(ctx, request, revisions);
+    const submitted = newEnqueue(ctx, request, revisions);
     const { messageId } = submitted.request;
     unresolved.current = submitted;
-    if (repeated === undefined) {
-      pending.add(messageId);
-      if (origin !== undefined) origins.set(messageId, origin);
-    }
+    pending.add(messageId);
+    origins.set(messageId, origin);
     try {
       await change(submitted);
       unresolved.current = undefined;

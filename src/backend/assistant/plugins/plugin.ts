@@ -28,12 +28,10 @@ export interface AssistantReadTool extends AssistantToolIdentity {
   readonly privacy: readonly Readonly<{ path: string; origin: AssistantToolLeafOrigin }>[];
   invoke(argumentsValue: unknown, context: AssistantToolContext): Promise<JsonValue>;
 }
-
 export interface AssistantSessionTool extends Omit<AssistantReadTool, "kind" | "invoke"> {
   readonly kind: "session";
   request(argumentsValue: unknown, context: AssistantToolContext): Readonly<{ workflowId: string; entries: readonly string[] }>;
 }
-
 export type AssistantProposalDraft = Readonly<{
   label: string;
   dryRun: boolean;
@@ -46,7 +44,6 @@ export type AssistantProposalDraft = Readonly<{
   failure?: AssistantReplyPart;
   include?(signal: AbortSignal, assertCurrent: () => void): Promise<AssistantProposalDraft>;
 }>;
-
 export interface AssistantProposalTool extends Omit<AssistantReadTool, "kind" | "invoke"> {
   readonly kind: "proposal";
   prepare(argumentsValue: unknown, context: AssistantToolContext): Promise<AssistantProposalDraft>;
@@ -56,7 +53,6 @@ export interface AssistantChangeContext extends AssistantToolContext {
   readonly selectedRunId?: string;
   readonly editReads: Map<string, string>;
 }
-
 export interface AssistantChangeTool extends Omit<AssistantReadTool, "kind" | "invoke"> {
   readonly kind: "change";
   change(argumentsValue: unknown, context: AssistantChangeContext): Promise<() => AssistantReplyPart>;
@@ -67,7 +63,6 @@ export interface AssistantPlugin {
   readonly domain: string;
   readonly tools: readonly AssistantTool[];
 }
-
 export class AssistantToolRefusal extends Error {
   constructor(readonly code: AssistantFailureCode) { super(code); this.name = "AssistantToolRefusal"; }
 }

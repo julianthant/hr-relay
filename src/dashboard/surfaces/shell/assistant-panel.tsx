@@ -36,7 +36,7 @@ function transcriptMessage(
   message: Message,
   sessions: Sessions,
   actions: Readonly<{ onOpen: OpenTarget; onStop: ComponentProps<typeof AssistantReplyParts>["onStop"] }>,
-  currentOrigin: AssistantOrigin | undefined,
+  currentOrigin: AssistantOrigin,
 ) {
   const origin = originLabel(message.origin, currentOrigin);
   if (message.role === 'operator') {

@@ -1,7 +1,10 @@
 import type { AssistantScreen } from '../../../models/dashboard/assistant.js';
 
+type LocalView = 'records' | 'intake' | 'run-dialog' | 'invalid-day' | 'unavailable-run' | 'other';
+export type AssistantView = AssistantScreen | LocalView;
+
 export interface AssistantOrigin {
-  readonly screen?: AssistantScreen;
+  readonly view: AssistantView;
   readonly runId?: string;
   readonly runLabel?: string;
 }
@@ -14,6 +17,24 @@ const SCREEN_LABELS: Readonly<Record<AssistantScreen, string>> = {
   explorer: 'Explorer',
   analytics: 'Analytics',
 };
+const UNNAMED_VIEW = 'another view';
+const VIEW_LABELS: Readonly<Record<AssistantView, string>> = {
+  ...SCREEN_LABELS,
+  records: 'Records',
+  intake: 'Intake',
+  'run-dialog': 'the Run dialog',
+  'invalid-day': UNNAMED_VIEW,
+  'unavailable-run': UNNAMED_VIEW,
+  other: UNNAMED_VIEW,
+};
+
+function isScreen(view: AssistantView): view is AssistantScreen {
+  return Object.hasOwn(SCREEN_LABELS, view);
+}
+
+export function sentScreen(view: AssistantView | undefined): AssistantScreen | undefined {
+  return view !== undefined && isScreen(view) ? view : undefined;
+}
 
 export function subjectRunId(subjectRef: string | undefined): string | undefined {
   if (subjectRef === undefined) return undefined;
@@ -21,29 +42,19 @@ export function subjectRunId(subjectRef: string | undefined): string | undefined
   return match?.[1] ?? subjectRef;
 }
 
-export function originFor(
-  screen: AssistantScreen | undefined,
-  subjectRef: string | undefined,
-  runLabel?: string,
-): AssistantOrigin | undefined {
+export function originFor(view: AssistantView = 'other', subjectRef?: string, runLabel?: string): AssistantOrigin {
   const runId = subjectRunId(subjectRef);
-  if (screen === undefined && runId === undefined) return undefined;
   return {
-    ...(screen === undefined ? {} : { screen }),
+    view,
     ...(runId === undefined ? {} : { runId }),
     ...(runLabel === undefined ? {} : { runLabel }),
   };
 }
 
-export function originLabel(origin: AssistantOrigin | undefined, current: AssistantOrigin | undefined): string | undefined {
+export function originLabel(origin: AssistantOrigin | undefined, current: AssistantOrigin): string | undefined {
   if (origin === undefined) return undefined;
-  const screenDiffers = origin.screen !== undefined && origin.screen !== current?.screen;
-  const runDiffers = origin.runId !== undefined && origin.runId !== current?.runId;
-  if (!screenDiffers && !runDiffers) return undefined;
-  const screenText = origin.screen === undefined ? undefined : SCREEN_LABELS[origin.screen];
-  const runText = runDiffers ? (origin.runLabel ?? origin.runId) : undefined;
-  if (screenText !== undefined && runText !== undefined) return `Asked from ${screenText} · ${runText}`;
-  if (screenText !== undefined) return `Asked from ${screenText}`;
-  if (runText !== undefined) return `Asked about ${runText}`;
-  return undefined;
+  const runDiffers = origin.runId !== undefined && origin.runId !== current.runId;
+  if (origin.view === current.view && !runDiffers) return undefined;
+  const label = `Asked from ${VIEW_LABELS[origin.view]}`;
+  return runDiffers ? `${label} · ${origin.runLabel ?? origin.runId}` : label;
 }

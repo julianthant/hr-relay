@@ -34,9 +34,10 @@ dialog, choosing Ask Assistant in Checks or pressing the Open assistant shortcut
 aside while keeping my run and opens the Assistant; closing the Assistant or choosing Back to run
 restores the dialog and focus. Changing screens never stops or cancels work in progress; instead,
 each question and its answer show a local origin label (such as Asked from Logs, including the
-run reference when another run is now selected) whenever it differs from the current view, and
-reloaded history without a recorded origin shows no screen claim. Only a fixed screen identifier
-travels with the send; Settings hides the Assistant except in Spreadsheets. Queued turns retain
+run reference when another run is now selected) whenever it differs from the current view. A view
+outside the six above is labeled Records, Intake, the Run dialog or another view, and that name stays
+in the browser. Reloaded history without a recorded origin shows no screen claim. Only a fixed
+screen identifier for those six travels with the send; Settings hides the Assistant except in Spreadsheets. Queued turns retain
 the identifier in their existing request metadata. An enqueue whose delivery outcome is unknown is
 verified by readback before any later send, never duplicated. The identifier is advisory help
 context, with no effect on run identity, permissions or actions. Readiness error help uses public

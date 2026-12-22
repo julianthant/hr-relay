@@ -85,7 +85,8 @@ const SURFACES = "src/dashboard/surfaces/";
 it.each([
   ["Queue", "queue/queue-header.tsx", ["Options", "Date", "Sort by", "Status", "Attention first"]],
   ["Run logs", "run-detail/logs/log-actions-menu.tsx", ["More actions"]],
-  ["Start or rerun", "run-start/run-start.tsx", ["Start run", "Rerun"]],
+  ["Start or rerun", "queue/queue-header.tsx", ["Start run"]],
+  ["Start or rerun", "run-start/run-start.tsx", ["Rerun"]],
   ["Run checks", "run-start/run-checks.tsx", ["Checks", "Check again", "Ask Assistant"]],
   ["Dry run", "run-start/run-start-sections.tsx", ["Dry run"]],
   ["Notifications", "notifications/notifications-popover.tsx", ["Notifications", "All", "Unread"]],

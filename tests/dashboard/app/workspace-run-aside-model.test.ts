@@ -69,7 +69,7 @@ async function mountModalAssistant() {
           createElement(TooltipProvider, null,
             createElement(ToastProvider, null,
               createElement(AssistantLauncher),
-              createElement(HubShell, { settingsOpen: false, screen: latestScreen, runAside }),
+              createElement(HubShell, { settingsOpen: false, view: latestScreen, runAside }),
               createElement(FixtureCommandBinding, { actorId: fixtures.ACTOR_ID },
                 createElement(RunAssistantContext.Provider, { value: aside.assistant },
                   createElement(RunStartDialog, {
