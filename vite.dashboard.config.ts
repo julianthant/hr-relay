@@ -57,6 +57,10 @@ return defineConfig({
       });
     },
   }, {
+    name: "hrauto-dashboard-specimen-dev-only",
+    apply: "build",
+    options: options => ({ ...options, input: resolve(import.meta.dirname, "src/dashboard/index.html") }),
+  }, {
     name: "hrauto-dashboard-english-library-labels",
     apply: "build",
     load: id => OTHER_LANGUAGE_LABELS.test(id) ? "export default undefined;" : null,

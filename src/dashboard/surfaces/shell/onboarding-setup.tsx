@@ -91,13 +91,13 @@ function MethodActions({ method, duo, setup, reopen, browserOpen, showReopen, ad
   </div>;
 }
 
-function focusRecovery(notice: HTMLParagraphElement | null): void {
+function focusRecovery(notice: HTMLSpanElement | null): void {
   notice?.focus();
 }
 
 function Notice({ failed, recovery, children }: { failed: boolean; recovery?: boolean | undefined; children: ReactNode }) {
-  return <p role={failed ? "alert" : "status"} className="setup-notice" data-tone={failed ? "failure" : "info"}
-    ref={recovery ? focusRecovery : undefined} tabIndex={recovery ? -1 : undefined}>{children}</p>;
+  return <p role={failed ? "alert" : "status"} className="setup-notice" data-tone={failed ? "failure" : "info"}>
+    {recovery ? <span ref={focusRecovery} tabIndex={-1}>{children}</span> : children}</p>;
 }
 
 type NoticesProps = {
