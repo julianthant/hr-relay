@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, it } from "vitest";
 import { availableSections } from "../../../src/backend/runs/queries/run-detail/availability.js";
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
 import type { AuthorityRepositories } from "../../../src/backend/storage/sqlite/authority-repositories.js";
+import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { NodeIdSchema, type RunId } from "../../../src/rules/identity/ids.js";
 import { createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
@@ -187,17 +188,25 @@ it.each([["without a Stop", false], ["under a stopped batch", true]] as const)(
     assertFiledOnce(runId);
   });
 
-it("Not saved on a Retry replacement without a Stop imports the page once more and settles the run", async () => {
+it("Not saved on a Retry replacement without a Stop starts the run, fails before a second Import, then Retry reads the page again and files once", async () => {
   const runId = await parkedFiling(false);
   const { writeIntentId } = parkedIntent(runId);
   assert.equal(answer(runId, "Not saved").state, "applied");
   const stepped = await f.raw.step(f.parentRun, signal());
-  assert.deepEqual(stepped.outcome, { state: "done", runId },
-    `${JSON.stringify(f.database.authority.failures.listByRun(runId))} after ${f.filing.imports()} Import`);
-  await finish(stepped, false);
-  const { writeIntents, writeAttempts } = f.database.authority;
-  assert.equal(writeIntents.get(writeIntentId)?.status, "committed");
-  assert.equal(writeAttempts.listByIntent(writeIntentId).length, 2);
+  assert.equal(stepped.run.envelope.runId, runId);
+  assert.equal(stepped.outcome.state, "failed");
+  const { authority } = f.database;
+  assert.deepEqual(authority.failures.listByRun(runId).map(({ code, nodeId, writeState }) => [code, nodeId, writeState]),
+    [["ONBASE_IMPORT_UNPROVED", "import-document", "not-attempted"]]);
+  assert.equal(authority.writeIntents.get(writeIntentId)?.status, "retryable");
+  assert.equal(authority.writeAttempts.listByIntent(writeIntentId).length, 1);
+  assert.equal(f.filing.imports(), 1);
+  assert.equal(aggregateMemberRetryAvailable(authority, f.canonical.lifecycle, f.current(runId), f.resolve), true);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", f.current(runId))).state, "applied");
+  const retried = await f.raw.step(f.parentRun, signal());
+  assert.equal(retried.run.envelope.retryOf, runId);
+  assert.equal(retried.outcome.state, "done", JSON.stringify(authority.failures.listByRun(retried.run.envelope.runId)));
+  await finish(retried, false);
   assert.equal(f.filing.imports(), 2);
 });
 
