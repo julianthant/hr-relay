@@ -19,6 +19,9 @@ describe("contract fingerprints", () => {
     const labeled = { ...read, title: "Read person" };
     assert.equal(taskImplFingerprint(labeled), taskImplFingerprint(read));
     assert.equal(workflowContractFingerprint(base), workflowContractFingerprint({ ...base, contracts: [labeled] }));
+    const sourced = { ...read, source: "src/workflows/fixture/read-person.ts" };
+    assert.equal(taskImplFingerprint(sourced), taskImplFingerprint(read));
+    assert.equal(workflowContractFingerprint(base), workflowContractFingerprint({ ...base, contracts: [sourced] }));
   });
 
   it("move with the version, a declared schema, the graph or a task contract", () => {

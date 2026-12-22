@@ -42,6 +42,15 @@ describe("a cancelled run's Logs ending", () => {
   it("draws as before without the cancellation field", () => {
     assert.equal(project().steps.some(step => step.title === "Run cancelled"), false);
   });
+  it("serves every planned step cancelled and records nothing else", () => {
+    const served = detail();
+    assert.deepEqual(served.timeline.events, []);
+    assert.equal(served.timeline.steps?.every(step => step.state === "cancelled"
+      && step.members.every(member => member.state === "cancelled")), true);
+    const { timeline } = project();
+    assert.equal(timeline.every(stage => stage.state === "cancelled"), true);
+    assert.deepEqual(timeline.flatMap(stage => stage.substeps.map(step => step.id)), ["crm-source"]);
+  });
 });
 
 describe("a run paused before its first claim", () => {
