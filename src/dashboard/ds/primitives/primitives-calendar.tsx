@@ -69,7 +69,7 @@ export function DateRangeMenu({ label, name, summary, value, range, shortcuts, o
   };
   return <I18nProvider locale="en-US"><Popover open={open} onOpenChange={next => !next && first.current ? choose(first.current, first.current) : setOpen(next)}>
     <PopoverTrigger asChild><Button className="ds-menu-trigger" aria-label={`${name}: ${summary}`} iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>{summary}</Button></PopoverTrigger>
-    <PopoverContent title={label} hideTitle hideClose className="ds-calendar-popover !w-auto">
+    <PopoverContent title={label} hideTitle hideClose className="ds-calendar-popover !w-auto" onEscapeKeyDown={() => { first.current = null; }}>
       <div className="flex">
         <ul className="m-0 mr-2 flex w-36 list-none flex-col border-r border-ui-stroke p-0 pr-2">{shortcuts.map(shortcut => <li key={shortcut.label}>
           <BareButton type="button" className={cn("ds-menu-item ds-date-shortcut", dsFocus)} aria-pressed={shortcut.active} disabled={shortcut.disabled} onClick={() => {

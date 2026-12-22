@@ -549,3 +549,13 @@ it("reads a range from two days and a single day from one", () =>
     assert.deepEqual(reads().slice(1), ["2026-12-14..2026-12-16", "2026-12-09..2026-12-09", "2026-12-11..2026-12-11"]);
     assert.equal(host.querySelector('[aria-label^="Dates:"]')?.textContent, "Dec 11, 2026");
   }));
+
+it("keeps the old dates when Escape follows the first day", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await openDates(host);
+    await chooseDay(9);
+    await act(async () => dayCell(9).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(host.querySelector('[aria-label^="Dates:"]')?.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
+    assert.equal(host.querySelector('[aria-label^="Dates:"]')?.textContent, "Today");
+  }));

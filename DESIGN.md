@@ -324,7 +324,7 @@ shows its data with no placeholder frame.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
-  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records shows its dates on one button: "Today", one day or one range. The button opens `DateRangeMenu`: a plain list of shortcuts with a check on the active one, beside one month at the queue calendar's size. One click on a shortcut selects and closes. Two days make a range; one day, chosen twice or left alone when the menu closes, is a single day. Days without records or after today are disabled, not explained.
+  picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records shows its dates on one button: "Today", one day or one range. The button opens `DateRangeMenu`: a plain list of shortcuts with a check on the active one, beside one month at the queue calendar's size. One click on a shortcut selects and closes. Two days make a range; one day, chosen twice or left alone when a click closes the menu, is a single day. Escape keeps the old dates. Days without records or after today are disabled, not explained.
 
 ### Time
 
