@@ -124,8 +124,11 @@ export const RunDetailWireSchema = z.strictObject({
   captures: RunCaptureAvailabilityWireSchema.optional(),
   omittedSteps: z.array(TimelineCategoryKeySchema).min(1).optional(),
   decision: RunDecisionWireSchema.optional(),
-  settledSaveDecision: RunDecisionWireSchema.refine(decision =>
-    (decision.type === "write-parked" || decision.type === "write-unknown") && decision.answer !== undefined).optional(),
+  settledSaveDecisions: z.array(z.strictObject({
+    id: z.uuid(), order: z.number().int().positive(),
+    decision: RunDecisionWireSchema.refine(decision =>
+      (decision.type === "write-parked" || decision.type === "write-unknown") && decision.answer !== undefined),
+  })).min(1).optional(),
   availableSections: z.array(RunDetailSectionSchema),
 }).superRefine((detail, context) => {
   if (detail.cancellation !== undefined && (detail.header.status !== "cancelled"

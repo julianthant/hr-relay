@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { decisionAnswerer, settledAssistantSaveDecision } from "../../../../src/backend/runs/decisions/decision-answer.js";
+import { decisionAnswerer, settledSaveDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
 import { RunDecisionWireSchema } from "../../../../src/models/dashboard/run-decision.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -29,7 +29,7 @@ function fixture(assistant: boolean) {
     outcome: { state: "parked", code: parked.parkedCode, message: parked.message, authorityReason: parked.authorityReason } });
   const command = CommandRequestSchema.parse({ commandId, requestedAt: NOW, requestedBy: "local-operator", source: assistant ? "assistant" : "run-detail",
     family: "run", type: "recheck-write", target: { runId, expectedVersion: 6, writeIntentId, writeAttemptId, intentGeneration: 1, bindingProofDigest },
-    payload: { occurrenceKeyDigest: idempotencyKeyDigest, transactionId: "T1234567", ...(assistant ? { assistantEvidence: check } : {}) } });
+    payload: { occurrenceKeyDigest: idempotencyKeyDigest, transactionId: "T1234567", ...(assistant ? { assistantEvidence: check } : { operatorConfirmedSaved: true }) } });
   const target = { family: "run", runId };
   const audit = CommandAuditRecordSchema.parse({ auditId, request: command, result: { commandId, state: "applied", affectedTargets: [target] },
     completedAt: NOW, versionChanges: [{ target, before: 6, after: 7 }], affectedDependencyIds: [], writeResolution: requested });
@@ -42,7 +42,8 @@ function fixture(assistant: boolean) {
       runId, runAttempt: attempt, expectedRunVersion: 6, decision: "present", resolvedAt: confirmedAt } });
   let current: WriteIntentRecord = requested;
   const repos = {
-    writeIntents: { listByRun: () => [current] }, writeAttempts: { get: () => started },
+    writeIntents: { listByRun: () => [current], getPublication: () => ({ timeline: { eventId: commandId } }) },
+    timelineEvents: { get: () => ({ cursor: 1 }) }, writeAttempts: { get: () => started },
     commands: { get: () => command }, commandAudits: { get: () => audit },
   };
   return { run, repos, check, confirmedAt, commit() { current = committed; } };
@@ -50,9 +51,9 @@ function fixture(assistant: boolean) {
 
 it("projects the assistant answer and the check run only after the audited verifier settlement", () => {
   const f = fixture(true);
-  assert.equal(settledAssistantSaveDecision(f.repos, f.run, () => "Fixture Operator"), undefined);
+  assert.deepEqual(settledSaveDecisions(f.repos, f.run, () => "Fixture Operator"), []);
   f.commit();
-  const decision = RunDecisionWireSchema.parse(settledAssistantSaveDecision(f.repos, f.run, () => "Fixture Operator"));
+  const decision = RunDecisionWireSchema.parse(settledSaveDecisions(f.repos, f.run, () => "Fixture Operator")[0]?.decision);
   assert.deepEqual(decision.answer, { optionId: "saved", label: "Saved in UCPath", at: f.confirmedAt,
     actor: { kind: "assistant", onBehalfOf: { name: "Fixture Operator" } }, evidence: { runId: f.check.runId, day: f.check.day } });
 });
@@ -60,7 +61,11 @@ it("projects the assistant answer and the check run only after the audited verif
 it("keeps a manual recheck's operator attribution without any assistant evidence", () => {
   const f = fixture(false);
   f.commit();
-  assert.equal(settledAssistantSaveDecision(f.repos, f.run, () => "Fixture Operator"), undefined);
+  const [settled] = settledSaveDecisions(f.repos, f.run, () => "Fixture Operator");
+  assert.ok(settled);
+  assert.equal(settled.id, f.repos.commands.get().commandId);
+  assert.equal(settled.decision.options[0]?.hint, "The operator answered Saved. Relay verified the selected transaction number.");
+  assert.equal(settled.decision.answer?.evidence, undefined);
   const command = f.repos.commands.get();
   const answer = decisionAnswerer(f.repos.commands, () => "Fixture Operator")(command.commandId, { id: "saved", label: "Saved in UCPath" }, f.confirmedAt);
   assert.deepEqual(answer.actor, { kind: "person", name: "Fixture Operator" });

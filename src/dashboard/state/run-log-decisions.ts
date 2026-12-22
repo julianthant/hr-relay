@@ -32,13 +32,11 @@ function parkedWriteStep(write: ParkedWriteDetailWire, detail: RunDetailWire): P
   return { step: { id, time, title: "Write parked", system: write.system, entries: [{ kind: "decision", id, time, decision }] }, order, nodeId };
 }
 
-function settledSaveStep(served: NonNullable<RunDetailWire["settledSaveDecision"]>, detail: RunDetailWire): PlacedStep[] {
+function settledSaveStep({ id, order, decision: served }: NonNullable<RunDetailWire["settledSaveDecisions"]>[number]): PlacedStep[] {
   const { answer, title, options } = served;
   if (answer === undefined) return [];
-  const id = `settled-save-${detail.runId}`, time = formatTimeWithSeconds(answer.at);
+  const time = formatTimeWithSeconds(answer.at);
   const message = options.find(option => option.id === answer.optionId)?.hint;
-  const order = Math.max(0, ...detail.timeline.events.flatMap(event => event.native !== undefined && Date.parse(event.at) <= Date.parse(answer.at)
-    ? [event.native.order] : []));
   const decision: LogDecision = { title, state: "resolved", ...(message === undefined ? {} : { message }), answered: answer };
   return [{ step: { id, time, title: "Save answered", entries: [{ kind: "decision", id, time, decision }] }, order }];
 }
@@ -90,7 +88,7 @@ function sectionSteps(section: RunDetailSectionResponse, detail: RunDetailWire):
 
 export function decisionSteps(detail: RunDetailWire, sections: readonly RunDetailSectionResponse[]): PlacedStep[] {
   return [...sections.flatMap(section => sectionSteps(section, detail)),
-    ...(detail.settledSaveDecision === undefined ? [] : settledSaveStep(detail.settledSaveDecision, detail))];
+    ...(detail.settledSaveDecisions ?? []).flatMap(settledSaveStep)];
 }
 
 export function decisionEventIds(detail: RunDetailWire, sections: readonly RunDetailSectionResponse[]): ReadonlySet<string> {

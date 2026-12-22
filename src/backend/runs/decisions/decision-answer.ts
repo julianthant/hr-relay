@@ -1,5 +1,6 @@
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { DecisionAnswerWireSchema, type DecisionAnswerWire, type RunDecisionWire } from "../../../models/dashboard/run-decision.js";
+import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { authenticateParkedWriteResolution, confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -21,54 +22,55 @@ export function decisionAnswerer(commands: Pick<AuthorityRepositories["commands"
   };
 }
 
-export function settledAssistantSaveDecision({ writeIntents, writeAttempts, commands, commandAudits }: Readonly<{
-  writeIntents: Pick<AuthorityRepositories["writeIntents"], "listByRun">;
-  writeAttempts: Pick<AuthorityRepositories["writeAttempts"], "get">;
+type SavedDecisionReads = Readonly<{
   commands: Pick<AuthorityRepositories["commands"], "get">;
   commandAudits: Pick<AuthorityRepositories["commandAudits"], "get">;
-}>, run: RunRecord, operatorName: () => string): RunDecisionWire | undefined {
-  const intent = writeIntents.listByRun(run.envelope.runId).find(candidate => candidate.status === "committed"
-    && candidate.taskId === "ucpath/create-termination" && candidate.runAttempt === run.envelope.attempt
-    && candidate.resolution?.decision === "present");
-  if (intent?.status !== "committed" || intent.resolution === undefined) return undefined;
-  const resolution = intent.resolution;
-  const command = commands.get(resolution.commandId);
-  if (command?.type !== "recheck-write" || command.source !== "assistant" || command.payload.assistantEvidence === undefined) return undefined;
-  const { audit } = authenticateParkedWriteResolution(intent, writeAttempts.get(intent.currentAttemptId), command, commandAudits.get(resolution.auditId));
-  const requested = audit.writeResolution;
-  if (requested?.status !== "parked") throw new Error("ASSISTANT_SAVE_DECISION_PARK_MISSING");
-  const option = { id: "saved", label: "Saved in UCPath", send: { via: "command", family: "run", type: "recheck-write" } } as const;
-  return { type: requested.parkedCode === "unknown" ? "write-unknown" : "write-parked", title: "Did the termination save in UCPath?",
-    options: [option], answer: decisionAnswerer(commands, operatorName)(command.commandId, option, resolution.resolvedAt) };
-}
-
-type SavedDecisionReads = Parameters<typeof settledAssistantSaveDecision>[0] & Readonly<{
-  writeIntents: Pick<AuthorityRepositories["writeIntents"], "getPublication">;
+  writeIntents: Pick<AuthorityRepositories["writeIntents"], "listByRun"> & {
+    getPublication(intentId: string): { timeline: { eventId: string } } | undefined;
+  };
+  writeAttempts: Pick<AuthorityRepositories["writeAttempts"], "get">;
+  timelineEvents: { get(eventId: string, runId: string): { cursor: number } | undefined };
 }>;
 
-export function settledOperatorSaveDecision(repositories: SavedDecisionReads, run: RunRecord, operatorName: () => string): RunDecisionWire | undefined {
-  const { writeIntents, writeAttempts, commands, commandAudits } = repositories;
-  const intent = writeIntents.listByRun(run.envelope.runId).findLast(candidate => candidate.status === "committed"
-    && candidate.runAttempt === run.envelope.attempt && candidate.resolution?.decision === "present"
-    && writeIntents.getPublication(candidate.writeIntentId)?.ledger.proofSource === "operator-attestation");
-  if (intent?.status !== "committed" || intent.resolution === undefined) return undefined;
-  const { commandId, auditId, resolvedAt } = intent.resolution;
-  const { audit, command } = authenticateParkedWriteResolution(intent, writeAttempts.get(intent.currentAttemptId),
-    commands.get(commandId), commandAudits.get(auditId));
-  const record = PARKED_WRITE_RECORDS[intent.taskId];
-  if (audit.writeResolution?.status !== "parked" || !confirmsSavedWrite(command)) throw new Error("OPERATOR_SAVE_DECISION_UNPROVED");
-  const option = { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`, hint: "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.",
+function answeredWrite(repositories: SavedDecisionReads, intent: Extract<WriteIntentRecord, { status: "committed" }>,
+  operatorName: () => string) {
+  const { resolution, writeIntentId, taskId } = intent;
+  if (resolution?.decision !== "present") return [];
+  const { writeIntents, writeAttempts, commands, commandAudits, timelineEvents } = repositories;
+  const command = commands.get(resolution.commandId);
+  if (command?.type !== "recheck-write") return [];
+  const exact = command.payload.transactionId !== undefined && taskId === "ucpath/create-termination";
+  if (!confirmsSavedWrite(command) && !exact) return [];
+  const { audit } = authenticateParkedWriteResolution(intent, writeAttempts.get(intent.currentAttemptId), command, commandAudits.get(resolution.auditId));
+  if (audit.writeResolution?.status !== "parked") throw new Error("SAVE_DECISION_PARK_MISSING");
+  const publication = writeIntents.getPublication(writeIntentId);
+  if (publication === undefined) throw new Error("SAVE_DECISION_PUBLICATION_MISSING");
+  const event = timelineEvents.get(publication.timeline.eventId, intent.runId);
+  if (event === undefined) throw new Error("SAVE_DECISION_ORDER_MISSING");
+  const record = PARKED_WRITE_RECORDS[taskId];
+  const option = { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`,
+    hint: exact ? "The operator answered Saved. Relay verified the selected transaction number."
+      : "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.",
     send: { via: "command", family: "run", type: "recheck-write" } } as const;
-  return { type: audit.writeResolution.parkedCode === "unknown" ? "write-unknown" : "write-parked",
-    title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`, options: [option],
-    answer: decisionAnswerer(commands, operatorName)(commandId, option, resolvedAt) };
+  const decision: RunDecisionWire = {
+    type: audit.writeResolution.parkedCode === "unknown" ? "write-unknown" : "write-parked",
+    title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`,
+    options: [option],
+    answer: decisionAnswerer(commands, operatorName)(command.commandId, option, resolution.resolvedAt),
+  };
+  return [{ id: publication.timeline.eventId, order: event.cursor, decision }];
+}
+
+export function settledSaveDecisions(repositories: SavedDecisionReads, run: RunRecord, operatorName: () => string) {
+  return repositories.writeIntents.listByRun(run.envelope.runId)
+    .flatMap(intent => intent.status === "committed" ? answeredWrite(repositories, intent, operatorName) : [])
+    .sort((left, right) => left.order - right.order);
 }
 
 export function runDetailDecisions({ canonical, operatorName }: Pick<RunDetailQueryDeps, "canonical" | "operatorName">,
   run: RunRecord, workflowAvailable: boolean, decision: RunDecisionWire | undefined) {
   const database = canonical?.database;
-  const settledSaveDecision = workflowAvailable && database !== undefined && operatorName !== undefined
-    ? database.withAuthorityReadSnapshot(() => settledOperatorSaveDecision(database.authority, run, operatorName)
-      ?? (run.envelope.workflow === "separations" ? settledAssistantSaveDecision(database.authority, run, operatorName) : undefined)) : undefined;
-  return { ...(decision === undefined ? {} : { decision }), ...(settledSaveDecision === undefined ? {} : { settledSaveDecision }) };
+  const settled = workflowAvailable && database !== undefined && operatorName !== undefined
+    ? database.withAuthorityReadSnapshot(() => settledSaveDecisions(database.authority, run, operatorName)) : [];
+  return { ...(decision === undefined ? {} : { decision }), ...(settled.length === 0 ? {} : { settledSaveDecisions: settled }) };
 }

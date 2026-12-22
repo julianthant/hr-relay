@@ -126,7 +126,10 @@ it("records the transaction as done outside Relay with no PayPath prepare or wri
   const settledSaveDecision = RunDecisionWireSchema.parse({ type: "write-unknown", title: "Did the hire save in UCPath?",
     options: [{ id: "saved", label: "Saved in UCPath", hint, send: { via: "command", family: "run", type: "recheck-write" } }],
     answer: { optionId: "saved", label: "Saved in UCPath", at: "2026-08-03T09:00:00.000Z", actor: { kind: "person", name: "Fixture Operator" } } });
-  const answered = projectRunLogs({ detail: { ...detail, settledSaveDecision }, logs: section.payload, sections: [], unavailableEvidence: [] },
+  const answered = projectRunLogs({
+    detail: { ...detail, settledSaveDecisions: [{ id: detail.runId, order: 1, decision: settledSaveDecision }] },
+    logs: section.payload, sections: [], unavailableEvidence: [],
+  },
     { artifactUrl: () => "unused" }).steps.flatMap(step => step.entries).flatMap(entry => entry.kind === "decision" ? [entry.decision] : []);
   const shown = answered.filter(decision => decision.answered !== undefined);
   assert.equal(shown.length, 1);
