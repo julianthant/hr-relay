@@ -111,6 +111,19 @@ describe("parkedWriteDecision", () => {
     }
   });
 
+  it.each([
+    ["a parked write", TERMINATION],
+    ["an unknown write", KUALI],
+    ["a failed read-back", { ...TERMINATION, readBack: true }],
+    ["an unregistered task", { ...TERMINATION, taskId: "ucpath/terminate-person", acceptsTransactionId: false }],
+  ])("promises no new save for %s once its batch is stopped", (_name, declared) => {
+    const notSaved = (batchStopped: boolean) => parkedWriteDecision({ ...declared, batchStopped }, [RECHECK, ABSENT]).options.find(({ id }) => id === "not-saved");
+    const stopped = notSaved(true);
+    assert.equal(stopped?.label, "Not saved");
+    assert.equal(stopped.hint, "Files nothing; the batch was stopped.");
+    assert.match(notSaved(false)?.label ?? "", /again$/u);
+  });
+
   it("omits an answer whose command is not served", () => {
     assert.deepEqual(parkedWriteDecision(TERMINATION, [ABSENT]).options.map(({ id }) => id), ["not-saved"]);
   });

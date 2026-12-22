@@ -26,6 +26,7 @@ const cancelRun: DeclaredOption = { id: "cancel-run", label: "Cancel run", send:
 const annotate = { via: "command", family: "failure-resolution", type: "annotate-failure" } as const;
 export const SAVED_ANSWER_HINT = "Relay checks for a match and records confirmation.";
 export const SAVED_STAYS_PARKED_HINT = "Relay cannot confirm this one. It stays parked.";
+export const BATCH_STOPPED_HINT = "Files nothing; the batch was stopped.";
 const checkAgain: DeclaredOption = { id: "check-again", label: "Check again", hint: "Files nothing.", send: { via: "action", command: "check-parked-write" } };
 const parkedWrite: readonly DeclaredOption[] = [
   checkAgain,
