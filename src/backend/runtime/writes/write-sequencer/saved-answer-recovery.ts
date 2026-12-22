@@ -38,6 +38,14 @@ function recordReaders(saved: SavedAnswerProof) {
 
 type SavedRepositories = Pick<WriteSequencerRepositories, "runCheckpoints" | "writeIntents">;
 
+function isOtherEmployeeRepeat(writeIntents: SavedRepositories["writeIntents"], other: SavedAnswerProof["intent"], prefix: string): boolean {
+  if (other.occurrence === undefined) return false;
+  const digest = other.occurrence.businessKeyDigest;
+  const original = writeIntents.listByBusinessKey(other.system, digest).find(candidate => candidate.idempotencyKeyDigest === digest
+    && candidate.taskId === other.taskId && !("occurrence" in candidate));
+  return original !== undefined && !original.idempotencyKey.startsWith(prefix);
+}
+
 function requireDistinctUnresolvedWrite({ runCheckpoints, writeIntents }: SavedRepositories, saved: SavedAnswerProof) {
   const { commitContract, intent } = saved;
   const { completion, idempotency, savedRecovery } = commitContract.writeSafety;
@@ -59,7 +67,7 @@ function requireDistinctUnresolvedWrite({ runCheckpoints, writeIntents }: SavedR
         const key = IdempotencyKeySchema.parse(Reflect.apply(idempotency.key, undefined, [target]));
         return deriveIdempotencyKeyDigest(intent.system, key) === businessKeyDigest;
       });
-    if (targets.length === 0) throw new SavedAnswerRefusedError(policy.missingSource);
+    if (targets.length === 0 && !isOtherEmployeeRepeat(writeIntents, other, keyPrefix)) throw new SavedAnswerRefusedError(policy.missingSource);
     if (targets.some(target => z.boolean().parse(Reflect.apply(policy.matches, undefined, [target, proof])))) {
       throw new SavedAnswerRefusedError(policy.conflict);
     }

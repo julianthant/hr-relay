@@ -37,7 +37,7 @@ export function docsDemoRefuses(request: Request): boolean {
   return request.method !== "GET" && request.method !== "HEAD";
 }
 
-export type DashboardStopFailure = Readonly<{ step: "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop" | "read-lane-force-terminated"; cause: unknown }>;
+export type DashboardStopFailure = Readonly<{ step: "backup-note" | "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop" | "read-lane-force-terminated"; cause: unknown }>;
 
 export interface DashboardRuntime {
   readonly shutdownRequested?: Promise<void>;

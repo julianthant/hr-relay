@@ -198,8 +198,9 @@ function requestResolution(deps: WriteResolutionDependencies, repositories: Auth
     ...(transactionId === undefined ? {} : { transactionId })
   };
   const requested = WriteIntentRecordSchema.parse({ ...intent, recheck, version: intent.version + 1, updatedAt: context.now });
+  const { cancelRequested: _stop, cancelSummary: _summary, ...resumingWrite } = context.run;
   const run = RunRecordSchema.parse({
-    ...context.run, envelope: { ...context.run.envelope, startAt: node.id },
+    ...resumingWrite, envelope: { ...resumingWrite.envelope, startAt: node.id },
     lifecycle: { state: "queued" }, version: context.run.version + 1, updatedAt: context.now
   });
   return {

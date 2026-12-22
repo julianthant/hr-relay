@@ -1,5 +1,6 @@
 import { RunContinuationRefusedError, captureRunContinuation, validateRunContinuation } from "./run-continuation.js";
-import { authenticateRunPriority } from "./delegation-root-authority.js";
+import { authenticateRunGateResume, authenticateRunPriority } from "./delegation-root-authority.js";
+import { provesWriteAnswer } from "./write-answer-authority.js";
 import type { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RunResultRecordSchema, readRunPreviewResult, terminalEvidenceResult } from "../../../models/run/result.js";
@@ -200,6 +201,13 @@ export function authenticateContinuationRetryOwner(repositories: AuthorityReposi
   return { current, source };
 }
 
+function provesReplacementStart(repositories: AuthorityRepositories, next: RunRecord): boolean {
+  if (next.envelope.startAt === undefined || provesWriteAnswer(repositories, next)) return true;
+  if (repositories.gateResults.listByRun(next.envelope.runId).length === 0) return false;
+  authenticateRunGateResume(repositories, next, LOCAL_OPERATOR_ACTOR_ID);
+  return true;
+}
+
 export function assertDelegationReplacement(repositories: AuthorityRepositories, original: RunRecord, previous: RunRecord, next: RunRecord): void {
   if (next.envelope.continuation !== undefined) validateRunContinuation(repositories, next.envelope);
   const origin = repositories.lifecycleJournal.findRunOrigin(next.envelope.runId);
@@ -212,7 +220,7 @@ export function assertDelegationReplacement(repositories: AuthorityRepositories,
   const fields = ["browserMode", "captureBrowserScreenshots", "stepOmissions"] as const;
   if (fields.some(field => canonicalJsonStringify(next.envelope[field] ?? null) !== canonicalJsonStringify(original.envelope[field] ?? null))
     || next.sessionId !== previous.sessionId || next.envelope.recovery !== undefined || next.envelope.sourceBound !== undefined
-    || next.envelope.startAt !== undefined || next.envelope.injected !== undefined || next.envelope.freshnessOverride !== undefined) throw new Error("delegation-retry-options-mismatch");
+    || !provesReplacementStart(repositories, next) || next.envelope.injected !== undefined || next.envelope.freshnessOverride !== undefined) throw new Error("delegation-retry-options-mismatch");
   if (next.envelope.runId === previous.envelope.runId || next.envelope.retryOf !== previous.envelope.runId
     || next.envelope.attempt <= previous.envelope.attempt || next.envelope.workflow !== original.envelope.workflow
     || next.envelope.shape !== original.envelope.shape

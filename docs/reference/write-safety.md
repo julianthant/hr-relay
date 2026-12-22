@@ -352,6 +352,11 @@ operator as the source of the confirmation. Its rules are:
 - The read uses the commit input rebuilt from the original attempt. If the input cannot be rebuilt or
   differs, the write parks without a read. A delegated result must come from the run's authenticated
   delegation and must have settled before the fence.
+  A branch dependency takes the arm that the original attempt ran. The fenced write proves its own arm.
+  Otherwise exactly one arm must have a checkpoint from before the fence for the same run, attempt and
+  contract. Every other arm must have an unconditional step that has no stored result from this run or
+  an earlier one, because only such a step always records a checkpoint before the write. In all other
+  cases the write parks. Not saved never uses a branch dependency: the write stays parked without a read.
 - No match, several matches, or a partial, capped, conflicting or unreadable result parks.
 - The first fence for an always-probed contract establishes that the pre-write read found absence.
   The pre-write reader refuses ambiguous and unknown results and admission records a present result
@@ -383,6 +388,22 @@ recovery probe therefore parks for:
 | `i9/create-remote-record` | Stays parked because membership and remote mode are unproved. |
 | `kuali/save-separation-finalization` | Exact action document, employee and finalization fields. |
 | `onbase/upload-import` | Complete stable document census, employee, document ID and matching PDF digest. Another unresolved import for the same employee and page keeps the write parked. |
+
+An unreadable OnBase repeat still holds Saved unless its original import identifies a different employee.
+
+An audited answer to a parked save supersedes an earlier Stop on that run. A parent can finish
+cancelling after the answered child settles. A member under a stopped cascade
+keeps the save receipt and ends cancelled when it reaches a new delegation. The stopped batch
+opens no new OnBase filing. Under a stopped cascade, **Not saved** settles the proved absence and
+submits nothing again: the intent stays `retryable` with its evidence and the run ends cancelled.
+Relay checks for the Stop after the absence settles and again inside the fence transaction. An
+`independent` delegation below the stopped run ends the cascade, so its writes may still be filed
+again. The operator's Retry of a finished filing is a new authorization and still files. If sign-out stops a recheck before the read settles,
+Relay returns the save to its waiting state for another answer.
+
+A Retry replacement of a delegated run can wait for an answer too. The answer sets the step where the
+run resumes. Relay accepts that step only when an applied save answer or gate answer for the same run
+proves it, and refuses the replacement otherwise.
 
 The hire read does not check the pay rate or compare the transaction action with the hire mode.
 When an exact termination number settles, the receipt still treats it as an independent read-back.
