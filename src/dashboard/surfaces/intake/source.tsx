@@ -11,12 +11,12 @@ import {
   SectionLabel,
   Select,
 } from "../../ds/ui.js";
-import { dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
+import { dsFg, dsGap, dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
 import { useDsEnterTransition } from "../../ds/primitives/enter-transition-model.js";
 import { formatTime } from "../../lib/date-format.js";
 import { cn } from "../../lib/class-names.js";
 import { plural, pluralize, shortHash } from "../shared/status/format.js";
-import { headerCandidateOptionLabel, headerReasonSentence, lockReason, sourceLabel } from "./intake-model.js";
+import { headerCandidateOptionLabel, headerReasonSentence, INTAKE_LAYOUT, lockReason, sourceLabel } from "./intake-model.js";
 
 function Arriving({ children }: { children: ReactNode }) {
   const entering = useDsEnterTransition();
@@ -37,10 +37,10 @@ type Selection = { sheet?: string; headerRowIndex?: number };
 
 function SourceFileLine({ session }: Readonly<{ session: IntakeSessionWire }>) {
   return (
-    <div className="flex flex-wrap items-center gap-[var(--ds-space-base)]">
-      <FileSpreadsheet aria-hidden className={cn(dsIcon.lg, "text-[color:var(--ds-fg-muted)]")} />
+    <div className={cn("flex flex-wrap items-center", dsGap.base)}>
+      <FileSpreadsheet aria-hidden className={cn(dsIcon.lg, dsFg.muted)} />
       <span className="flex min-w-0 flex-col">
-        <span className={cn(dsText.ui, "font-medium text-[color:var(--ds-fg)]")}>
+        <span className={cn(dsText.ui, "font-medium", dsFg.base)}>
           {sourceLabel(session)}
         </span>
         <MetaLine
@@ -63,7 +63,7 @@ function LayoutPickers({ session, locked, request }: Readonly<{ session: IntakeS
   const chosen = session.headerCandidates.find((candidate) => candidate.rowIndex === settled);
   const headerChoiceText = chosen === undefined ? "No header row chosen" : headerCandidateOptionLabel(chosen);
   return (
-    <div className="flex flex-wrap items-end gap-[var(--ds-space-base)]">
+    <div className={cn("flex flex-wrap items-end", dsGap.base)}>
       {session.sheets.length > 1 && (
         <Field label="Sheet" className="min-w-[var(--ds-w-session-card)]">
           {locked === undefined ? (
@@ -107,7 +107,7 @@ function DiscardBanner({ session, onKeep, onChange }: Readonly<{ session: Intake
       tone="warning"
       title="Changing the layout discards the decisions made under the old one"
       action={
-        <span className="flex gap-[var(--ds-space-tight)]">
+        <span className={cn("flex", dsGap.tight)}>
           <Button size="sm" variant="ghost" onClick={onKeep}>
             Keep this layout
           </Button>
@@ -147,7 +147,7 @@ export function SourceBand({
   };
 
   return (
-    <section aria-label="Source file" className="flex flex-col gap-[var(--ds-space-base)]">
+    <section aria-label="Source file" className={cn(INTAKE_LAYOUT.col, dsGap.base)}>
       <SectionLabel>Source file</SectionLabel>
       <SourceFileLine session={session} />
       <LayoutPickers session={session} locked={lockReason(session, busy)} request={request} />

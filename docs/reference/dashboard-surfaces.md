@@ -830,7 +830,20 @@ versions is required to unlock editing after reopening or reloading. At the same
 session facts must agree. A matching read refreshes fetched details such as row samples and suggestions.
 A failed read keeps the last verified session available for reference and keeps command dispatch locked.
 See the [Intake receipt contract](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out).
-A missing session reports its service error.
+
+After the workspace read and Check agree, the mounted Intake status region announces
+**Earlier update confirmed** for a verified save or **Earlier step accepted without a change**
+for an accepted no-op from an earlier receipt. When that receipt settles at an older revision,
+the workspace keeps the operator's stage selection and shows the latest session. With no explicit
+selection, the stage follows the latest session, including returning to Mapping when a later
+correction or exclusion clears validation. While validation is cleared, Mapping and Review show
+the latest saved corrections and exclusions, including corrected values, excluded row numbers
+and their reasons.
+
+When the pressed command control is disabled or removed, focus moves to the status region above
+the stage tabs. On success, focus returns to the control if it is usable or moves to the selected
+stage tab if the control disappeared. Focus stays where the operator moved it. Starting runs
+requires explicit review and the Start action. A missing session reports its service error.
 Successful enqueue closes the takeover to the dashboard; navigation alone is not enqueue evidence.
 
 ## Analytics

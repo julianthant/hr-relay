@@ -17,8 +17,9 @@ import {
   THead,
   TR,
 } from "../../ds/ui.js";
-import { dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { dsFg, dsGap, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
+import { INTAKE_LAYOUT } from "./intake-model.js";
 import { abbreviated, manifestIdentifierFacts, manifestRowDetailFacts, manifestStage, type ManifestStageRow } from "./intake-stage-model.js";
 import { useIntakeListPage, type IntakeListPageController } from "./intake-list-page-model.js";
 
@@ -31,11 +32,11 @@ export function EvidencePager<T>({
 }) {
   if (page.pageCount === 1) return null;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-[var(--ds-space-tight)]">
-      <span aria-live="polite" className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-muted)]")}>
+    <div className={cn("flex flex-wrap items-center justify-between", dsGap.tight)}>
+      <span aria-live="polite" className={cn(dsText.meta, dsText.nums, dsFg.muted)}>
         {`Showing ${String(page.firstItem)}–${String(page.lastItem)} of ${String(page.totalItems)}`}
       </span>
-      <div role="group" aria-label={`${label} pages`} className="flex gap-[var(--ds-space-tight)]">
+      <div role="group" aria-label={`${label} pages`} className={cn("flex", dsGap.tight)}>
         <Button
           size="sm"
           variant="secondary"
@@ -65,7 +66,7 @@ function ManifestRow({ row }: { row: ManifestStageRow }) {
       <TD numeric>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
       <TD numeric>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
       <TD className="max-w-[var(--ds-w-member-detail)]">
-        <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
+        <div className={cn(INTAKE_LAYOUT.row, dsGap.tight)}>
           <span className="min-w-0 flex-1 truncate" title={row.parsedInput}>{row.parsedInput}</span>
           <IdentifierPopover
             label={`Show full evidence for source row ${String(row.sourceRow)}`}
@@ -81,7 +82,7 @@ function ManifestRow({ row }: { row: ManifestStageRow }) {
 function ManifestRows({ manifestId, rows }: { manifestId: string; rows: readonly ManifestStageRow[] }) {
   const page = useIntakeListPage(`manifest:${manifestId}:source-rows`, rows);
   return (
-    <div className="flex min-w-0 flex-col gap-[var(--ds-space-tight)]">
+    <div className={cn("flex min-w-0 flex-col", dsGap.tight)}>
       <div className="max-w-full overflow-x-auto">
         <Table label="Source row dispositions">
           <THead>
@@ -115,11 +116,11 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
   }
   if (stage.kind === "reserved") {
     return (
-      <section className="flex flex-col gap-[var(--ds-space-cozy)]">
+      <section className={cn(INTAKE_LAYOUT.col, dsGap.cozy)}>
         <Banner tone="info" title="No runs started yet">
           Relay has set aside a plan ID for this session. Nothing runs until you confirm the plan and press Start.
         </Banner>
-        <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
+        <div className={cn(INTAKE_LAYOUT.start, dsGap.snug)}>
           <KeyValueList items={[{ key: "reserved plan id", value: stage.manifestId }]} className="min-w-0 flex-1" />
           <IdentifierPopover
             label="Show full reserved manifest identifier"
@@ -131,11 +132,11 @@ export function ManifestStageView({ session }: { session: IntakeSessionWire }) {
     );
   }
   return (
-    <section className="flex flex-col gap-[var(--ds-space-cozy)]">
+    <section className={cn(INTAKE_LAYOUT.col, dsGap.cozy)}>
       <Banner tone="success" title={`${String(stage.rows.filter((row) => row.disposition === "valid").length)} of ${String(stage.rows.length)} source rows will run`}>
         Each row below shows whether it runs, was rejected or was excluded. A rejected row you corrected counts once, as valid.
       </Banner>
-      <div className="flex min-w-0 items-start gap-[var(--ds-space-snug)]">
+      <div className={cn(INTAKE_LAYOUT.start, dsGap.snug)}>
         <KeyValueList items={stage.facts} className="min-w-0 flex-1" />
         <IdentifierPopover
           label="Show full manifest identifiers"
@@ -168,11 +169,11 @@ export function IdentifierPopover({
         />
       </PopoverTrigger>
       <PopoverContent title={title} width="lg" align="start">
-        <dl className="flex flex-col gap-[var(--ds-space-base)]">
+        <dl className={cn(INTAKE_LAYOUT.col, dsGap.base)}>
           {facts.map((fact) => (
-            <div key={fact.key} className="flex min-w-0 flex-col gap-[var(--ds-space-hair)]">
-              <dt className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>{fact.key}</dt>
-              <dd className={cn(dsText.body, dsText.nums, "min-w-0 break-words text-[color:var(--ds-fg)]")}>
+            <div key={fact.key} className={cn("flex min-w-0 flex-col", dsGap.hair)}>
+              <dt className={cn(dsText.meta, dsFg.muted)}>{fact.key}</dt>
+              <dd className={cn(dsText.body, dsText.nums, "min-w-0 break-words", dsFg.base)}>
                 {fact.value}
               </dd>
             </div>

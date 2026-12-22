@@ -14,8 +14,9 @@ import {
   Tabs,
   TakeoverFrame,
 } from "../../ds/ui.js";
-import { dsIcon } from "../../ds/theme/tokens.js";
+import { dsGap, dsIcon } from "../../ds/theme/tokens.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
+import type { IntakeRequest } from "./intake-command-model.js";
 import { intakeTab, type IntakeTab } from "./intake-model.js";
 import { rejectionReviewEligibility } from "./intake-review-model.js";
 import { ManifestStageView } from "./manifest.js";
@@ -23,7 +24,8 @@ import { MappingGrid } from "./mapping.js";
 import { IntakeCommandStatus, OutcomeBand } from "./outcome.js";
 import { PriorImportComparison, RerunStageView } from "./rerun.js";
 import { SourceBand } from "./source.js";
-import { ValidationReview } from "./validation.js";
+import { SavedRowDecisions, ValidationReview } from "./validation.js";
+import { editKey } from "./validation-editor-model.js";
 
 type Wiring = ReturnType<typeof useIntakeWiringAdapter>;
 type Session = Extract<Wiring["resource"], { state: "loaded" }>["session"];
@@ -77,13 +79,13 @@ function ReviewPanel({ session, wiring, review }: Readonly<{ session: Session; w
       issue(
         session,
         { type: "correct-intake-row", payload: { sourceRow, field, correctedValue } },
-        `fix:${String(sourceRow)}:${field}`,
+        editKey({ sourceRow, field }),
       )}
     onExclude={(sourceRow, reason) =>
       issue(
         session,
         { type: "exclude-intake-row", payload: { sourceRow, reason } },
-        `exclude:${String(sourceRow)}`,
+        editKey({ sourceRow }),
       )}
   />;
 }
@@ -112,7 +114,8 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
         Rerun diff
       </Tab>
     </TabList>
-    <TabPanel value="mapping">
+    <TabPanel value="mapping" className="space-y-[var(--ds-space-loose)]">
+      {session.validation.state === "none" && <SavedRowDecisions session={session} />}
       <MappingPanel session={session} wiring={wiring} />
     </TabPanel>
     <TabPanel value="review">
@@ -134,12 +137,12 @@ function StageTabs({ session, wiring, tab, setTab, review, onEnqueued }: StagePr
 }
 
 function SessionBody(props: StageProps) {
-  const { resource, session, busy, issue, problem, recovery, pending, reloading, reload } = props.wiring;
+  const { resource, session, busy, issue, problem, confirmation, recovery, pending, reloading, reload } = props.wiring;
   if (resource.state === "loading" && recovery === null && session === undefined && problem === null) {
     return <IntakeSkeleton />;
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
+    <div className={`flex min-h-0 flex-1 flex-col ${dsGap.loose}`}>
       {session !== undefined && (
         <SourceBand
           session={session}
@@ -152,6 +155,7 @@ function SessionBody(props: StageProps) {
       )}
       <IntakeCommandStatus
         problem={problem}
+        confirmation={confirmation}
         pending={pending}
         reloading={reloading || resource.state === "loading"}
         readFailed={resource.state === "failed"}
@@ -184,15 +188,19 @@ function IntakeSessionWorkspace({
 }) {
   const client = useDashboardClient();
   const [reviewedRejectionKey, setReviewedRejectionKey] = useState<string | undefined>(undefined);
-  const applied = useCallback((command: { type: string }) => {
-    if (command.type === "validate-intake") setTab("review");
-    if (command.type === "enqueue-intake-manifest") setTab("manifest");
+  const [selectedTab, setSelectedTab] = useState<IntakeTab | undefined>(undefined);
+  const [directStage, setDirectStage] = useState<{ tab: IntakeTab; version: number } | undefined>(undefined);
+  const applied = useCallback((command: IntakeRequest, version: number) => {
+    if (command.type === "validate-intake") setDirectStage({ tab: "review", version });
+    if (command.type === "enqueue-intake-manifest") setDirectStage({ tab: "manifest", version });
   }, []);
   const wiring = useIntakeWiringAdapter(client, sessionId, applied);
   const { resource, session, issue, pending, busy } = wiring;
   const [confirmedReview, setConfirmedReview] = useState<string | undefined>(undefined);
-  const [tab, setTab] = useState<IntakeTab | undefined>(undefined);
   const [dryRun, setDryRun] = useState(false);
+  const tab = directStage !== undefined && directStage.version === session?.expectedVersion
+    ? directStage.tab
+    : selectedTab;
   const rejectionReview = session === undefined ? undefined : rejectionReviewEligibility(session, reviewedRejectionKey);
   const review = { reviewed: rejectionReview?.kind === "required" && rejectionReview.reviewed, setKey: setReviewedRejectionKey };
 
@@ -204,13 +212,16 @@ function IntakeSessionWorkspace({
         meta={`mapping onto ${workflowLabel}`}
         subtitle="Choose the header row, match columns to fields, then fix or exclude rejected rows. Only rows that pass become runs."
         actions={
-          <span className="flex items-center gap-[var(--ds-space-tight)]">
+          <span className={`flex items-center ${dsGap.tight}`}>
             <IconButton size="sm" label="Close" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />
           </span>
         }
       />
-      <PanelBody className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)] overflow-y-auto p-[var(--ds-space-loose)]">
-        <SessionBody wiring={wiring} tab={tab} setTab={setTab} review={review} onEnqueued={onEnqueued} />
+      <PanelBody className={`flex min-h-0 flex-1 flex-col ${dsGap.loose} overflow-y-auto p-[var(--ds-space-loose)]`}>
+        <SessionBody wiring={wiring} tab={tab} setTab={next => {
+          setSelectedTab(next);
+          setDirectStage(undefined);
+        }} review={review} onEnqueued={onEnqueued} />
       </PanelBody>
       {resource.state === "loading" && session === undefined && <IntakeOutcomeSkeleton />}
       {session !== undefined && rejectionReview !== undefined && (

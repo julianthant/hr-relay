@@ -1,14 +1,86 @@
-import type { IntakeCommandResultWire } from "../../../models/dashboard/workbooks.js";
+import { IntakeCommandResultWireSchema, type IntakeCommandResultWire } from "../../../models/dashboard/workbooks.js";
 import { headerFingerprint } from "../../../models/intake/mapping.js";
 import { resolveInspectSelection } from "../../../models/intake/parse.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { CommandRequest, CommandResult, DashboardCommandRequest } from "../../../rules/commands/commands.js";
-import type { CommandExecutor, RetainedCommandAttempt } from "../../app/commands/command-executor.js";
+import { sameScope } from "../../app/commands/command-attempt.js";
+import { attemptUnresolved } from "../../app/commands/command-outcome.js";
+import type { CommandExecutionScope, CommandExecutor, RetainedCommandAttempt } from "../../app/commands/command-executor.js";
 import type { DashboardClient } from "../../client/index.js";
 
 type IntakeRequest = Extract<CommandRequest, { family: "intake" }>;
 export type IntakeReceipt = Extract<IntakeCommandResultWire, { state: "recorded" }>;
+export type IntakeConfirmation = "applied" | "accepted";
+
+export type IntakeAttemptView = Readonly<{ client: DashboardClient; sessionId: string; scope: CommandExecutionScope | undefined; executor: CommandExecutor | undefined }>;
+export interface IntakeAttemptEvidence { readonly before: IntakeSessionWire; readonly pendingKey: string; readonly zone: string }
+type ConfirmationEvidence = Readonly<{ confirmation: IntakeConfirmation; minimumVersion: number; earlier: boolean }>;
+type UnseenConfirmation = ConfirmationEvidence & Readonly<{ scope: CommandExecutionScope; commandId: string }>;
+const intakeEvidence = new WeakMap<CommandExecutor, Map<string, IntakeAttemptEvidence>>();
+const unseen = new WeakMap<CommandExecutor, WeakMap<object, Map<string, UnseenConfirmation>>>();
+
+export function rememberIntakeBasis(executor: CommandExecutor, commandId: string, basis: IntakeAttemptEvidence): void {
+  const evidence = intakeEvidence.get(executor) ?? new Map<string, IntakeAttemptEvidence>();
+  intakeEvidence.set(executor, evidence.set(commandId, basis));
+}
+
+export function intakeBasis(executor: CommandExecutor | undefined, commandId: string): IntakeAttemptEvidence | undefined {
+  return executor === undefined ? undefined : intakeEvidence.get(executor)?.get(commandId);
+}
+
+export function intakeConfirmationEvidence(readback: unknown, receipt: IntakeReceipt | undefined): ConfirmationEvidence | null {
+  const earlier = typeof readback === "object" && readback !== null && "earlierReceipt" in readback;
+  const recorded = earlier ? IntakeCommandResultWireSchema.parse(readback.earlierReceipt) : receipt;
+  if (recorded === undefined) return null;
+  if (recorded.state !== "recorded") throw new Error("Earlier Intake confirmation lacks a recorded receipt");
+  if (recorded.request.type === "enqueue-intake-manifest") return null;
+  const version = recorded.appliedVersion ?? recorded.noOpVersion;
+  return version === undefined ? null : {
+    confirmation: recorded.appliedVersion === null ? "accepted" : "applied", minimumVersion: version + (earlier ? 0 : 1), earlier,
+  };
+}
+
+export function keepIntakeConfirmation(
+  executor: CommandExecutor, scope: CommandExecutionScope, request: IntakeRequest, evidence: ConfirmationEvidence,
+): void {
+  const requests = unseen.get(executor) ?? new WeakMap<object, Map<string, UnseenConfirmation>>();
+  const sessions = requests.get(scope.dayRequest) ?? new Map<string, UnseenConfirmation>();
+  sessions.set(request.target.intakeSessionId, { scope, commandId: request.commandId, ...evidence });
+  requests.set(scope.dayRequest, sessions);
+  unseen.set(executor, requests);
+}
+
+export function takeIntakeConfirmation(view: IntakeAttemptView, version: number | "conflict"): IntakeConfirmation | null {
+  const { client, sessionId, scope, executor } = view;
+  if (scope?.client !== client || executor === undefined) return null;
+  const sessions = unseen.get(executor)?.get(scope.dayRequest);
+  if (sessions === undefined) return null;
+  const found = sessions.get(sessionId);
+  if (found === undefined || !sameScope(scope, found.scope)) return null;
+  if (version === "conflict") {
+    if (!found.earlier) sessions.delete(sessionId);
+    return null;
+  }
+  sessions.delete(sessionId);
+  const attempt = executor.retainedAttempts().findLast(entry => matchesIntakeView(entry, view));
+  return attempt?.request.commandId === found.commandId && attempt.outcome?.kind === "confirmed" && version >= found.minimumVersion
+    ? found.confirmation : null;
+}
+
+export function matchesIntakeView(attempt: RetainedCommandAttempt, { client, sessionId }: IntakeAttemptView): boolean {
+  return "family" in attempt.request && attempt.request.family === "intake" && attempt.scope.client === client
+    && attempt.request.target.intakeSessionId === sessionId;
+}
+
+export function retainedIntake(view: IntakeAttemptView) {
+  return view.executor?.retainedAttempts().find(attempt => matchesIntakeView(attempt, view) && attemptUnresolved(attempt));
+}
+
+export function openIntakeAttempt(view: IntakeAttemptView) {
+  const attempt = retainedIntake(view);
+  return Object.freeze({ ...view, openedAttempt: attempt?.state === "pending" ? attempt.request.commandId : undefined });
+}
 
 export const openSession = (session: IntakeSessionWire) => session.state === "mapping" || session.state === "validated";
 
@@ -64,12 +136,6 @@ export function receiptEvaluationHolds(receipt: IntakeReceipt, request: IntakeRe
   if (revision === undefined || (receipt.appliedVersion !== null && receipt.noOpVersion !== undefined)) return false;
   return revision === submitted ? changed === (receipt.appliedVersion !== null)
     : revision > submitted && (request.type !== "inspect-intake" || request.payload.comparisonManifestId === undefined);
-}
-
-export function earlierReceiptVersionHolds(receipt: IntakeReceipt, request: IntakeRequest, changed: boolean, servedVersion: number): boolean {
-  const settled = receipt.appliedVersion ?? receipt.noOpVersion;
-  return settled !== undefined && settled <= servedVersion && receiptEvaluationHolds(receipt, request, changed)
-    && (evaluatedRevision(receipt) !== request.target.expectedVersion || settled < servedVersion);
 }
 
 export function retainedSnapshotHolds(receipt: IntakeReceipt, request: IntakeRequest, before: IntakeSessionWire): boolean {

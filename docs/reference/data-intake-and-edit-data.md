@@ -328,42 +328,64 @@ The six intake commands target `{intakeSessionId, expectedVersion}`. `src/rules/
 | `validate-intake` | Runs validation and retains `validatedAt` and `readAt`, not a stored copy of rows or dispositions. |
 | `enqueue-intake-manifest` | Rechecks the reviewed plan, writes its manifest, and queues its valid rows. |
 
-The intake workspace keeps each reply distinct. A rejection, a confirmation request and a conflict come from Relay with the command's own id and save nothing. A conflict offers **Reload the session** to read the current version. When the original reply confirms a save and the session readback finds a newer version, the workspace reports that the step was saved and offers the same reload. After a conflict or superseded save, editing and submission stay disabled until a successful session read. If the read fails, the workspace keeps any previously read session and correction draft visible. **Retry reading the session** requests a fresh read, including when the first read fails. Both controls only read the session. A command the dashboard refused to send also saves nothing. A lost reply, or a reply whose id or effect does not match the command, may or may not have saved. **Check what happened** reads Relay's recorded result for that exact command and never sends it again. **Details** holds Relay's reason, the reason code and the latest session version. When the pressed control is disabled or removed, focus moves to the status region above the stage tabs. On success, focus returns to the control when it is usable again or moves to the selected stage tab when the control is gone. Focus stays where the operator moved it. A session created before plans were reserved cannot start runs, and its Manifest tab asks the operator to upload the file again.
+The intake workspace keeps each reply distinct. A rejection, a confirmation request and a conflict come from Relay with the command's own id and save nothing. A conflict offers **Reload the session** to read the current version. When the original reply confirms a save and the session readback finds a newer version, the workspace reports that the step was saved and offers the same reload. After a conflict or superseded save, editing and submission stay disabled until a successful session read. If the read fails, the workspace keeps any previously read session and correction draft visible. **Retry reading the session** requests a fresh read, including when the first read fails. Both controls only read the session. A command the dashboard refused to send also saves nothing. A lost reply, or a reply whose id or effect does not match the command, may or may not have saved. **Check what happened** reads Relay's recorded result for that exact command and never sends it again. **Details** holds Relay's reason, the reason code and the latest session version. A session created before plans were reserved cannot start runs, and its Manifest tab asks the operator to upload the file again.
 
 Issuing a command shows and announces **Waiting for Relay to answer…** until its result arrives.
 The same waiting status appears when reopening the workspace or refreshing its day while a command
 or receipt check is in flight. Editing, submission and **Check what happened**
 stay disabled until the attempt settles. After a day request change, the workspace rereads the
 session and shows any refusal from the same authority.
+
+After the in-flight attempt settles, **Check what happened** can read the original receipt when
+no session read is in progress.
 A failed read or a missing receipt leaves an unknown result unresolved and keeps editing and
 submission locked. The banner directs the operator to Check from the original dashboard session
 and to keep the step on hold and ask for help verifying it if the result stays unknown. A recorded
 refusal for the exact command resolves the hold and reports that nothing was saved. An exact
 receipt for a version conflict with no effects offers **Reload the session** and keeps edits
-disabled until the session read succeeds. For preparation commands that evaluate against current authority, Check
-can confirm a save whose audited `appliedVersion` is after the submitted revision and at or before
-the served revision. An explicit comparison or enqueue receipt for a save requires the submitted
+disabled until the session read succeeds.
+
+For preparation commands that evaluate against current authority, Check can confirm a save whose
+audited `appliedVersion` is after the submitted revision and at or before the served revision.
+An explicit comparison or enqueue receipt for a save requires the submitted
 revision plus one. Enqueue also requires exact manifest and Queue readback. Each audited run ID
 and each valid manifest item must appear exactly once among that manifest's Queue rows.
 
 When a receipt names the served revision, the served session must satisfy the command's typed
 postcondition. Mapping, correction, exclusion, validation, and enqueue require a settled served
-layout. A mapping must name a column in that layout. A correction or exclusion must name a row
-within the layout's row count, and a correction must show the requested value for a bound field.
-Every binding used in the retained or served layout must resolve to one source column and match
-the declared target's canonical field. A save was evaluated at `appliedVersion - 1`. A recorded
-no-op was evaluated at `noOpVersion`. When that evaluation revision equals the submitted revision,
-the submitted view must support admission and the recorded change or no-op. Check uses the retained layout, target,
+layout with a selected header row, a sheet in the served sheet list, and a header fingerprint that
+matches the served columns. A mapping must name a column in that layout. A correction or exclusion
+must name a row within the layout's row count, and a correction must show the requested value for
+that row and a declared, bound field. Validation must show a validated session with `readAt`,
+`validatedAt`, and `updatedAt` in agreement.
+
+A save was evaluated at `appliedVersion - 1`. A recorded no-op was evaluated at
+`noOpVersion`. When that evaluation revision equals the submitted revision, the submitted view
+must support admission and the recorded change or no-op. Check uses the retained layout, target,
 binding, and row facts for that revision as applicable to the command. If the audit identifies a
 different evaluation revision, Check uses the exact receipt and the applicable served readback.
-If an eligible preparation receipt proves an effect at an earlier revision, Check can adopt the
-latest session with later edits intact. If the served
-revision is unchanged, a no-op requires both the typed readback and unchanged durable records,
+
+Every binding in the served layout must resolve to one source column and match the declared
+target's canonical field. Check applies the same rule to the retained layout when the evaluation
+revision equals the submitted revision.
+
+When an eligible preparation receipt proves an earlier save or accepted no-op, Check shows
+**Earlier update confirmed** or **Earlier step accepted without a change** and keeps the latest
+session, including later edits and current validation. A receipt at the displayed revision follows
+the command's normal stage behavior. For an older receipt, the operator's stage selection stays in
+place. With no explicit selection, the stage follows the current session. If Check settles while the
+workspace is closed, reopening the same session under the same dashboard scope shows the
+confirmation once the current session loads, provided the command is still the latest attempt for
+that session.
+
+If the served revision is unchanged, a no-op requires typed readback and unchanged durable records,
 including timestamps such as `correctedAt`. A matching successful receipt with no audited version
 changes can settle only in that unchanged-revision case. Once the served revision advances past
 the submitted revision, no-op recovery requires an audited `noOpVersion` between those revisions,
-inclusive. Missing or incompatible evidence keeps the attempt locked.
+inclusive.
 
+A failed read, missing or incompatible evidence, or a newer session revision alone leaves the
+attempt unknown and keeps editing and submission disabled.
 If the active operator or dashboard authority has changed, Check explains that the result is
 still unknown and asks the operator to verify it through the original session or get help.
 
