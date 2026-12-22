@@ -3,13 +3,10 @@ import { it } from "vitest";
 import { deletionNoticeText } from "../../../src/dashboard/app/deletion-notice-model.js";
 
 it.each([
-  ["storage-full", "unconfirmed", /disk was too full.*may still be listed as connected in your ChatGPT account.*connected apps/u],
-  ["file-unavailable", "confirmed", /could not be read or changed.*connection has ended/u],
-  ["work-unfinished", "not-needed", /not settled.*Assistant was not connected/u],
-  ["check-failed", "not-needed", /check needed to continue it failed/u],
-] as const)("explains a withdrawn deletion for %s with a %s disconnect", (reason, assistant, detail) => {
-  const text = deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason, assistant });
-  assert.equal(text.sentence, "Your account was not deleted.");
-  assert.match(text.detail, detail);
-  assert.match(text.detail, /stay stopped until you resume them/u);
+  ["storage-full", "unconfirmed", { sentence: "Account not deleted: the disk was full.", detail: "ChatGPT may still show Relay connected. Check its settings." }],
+  ["file-unavailable", "confirmed", { sentence: "Account not deleted: a file was unavailable.", detail: "Sign in to the Assistant again." }],
+  ["work-unfinished", "not-needed", { sentence: "Account not deleted: work was unfinished." }],
+  ["check-failed", "not-needed", { sentence: "Account not deleted: a check failed." }],
+] as const)("explains a withdrawn deletion for %s with a %s disconnect", (reason, assistant, expected) => {
+  assert.deepEqual(deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason, assistant }), expected);
 });

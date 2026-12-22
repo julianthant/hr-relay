@@ -64,12 +64,13 @@ function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onEr
 function DeletionNotice({ session: { active, client, publicProfile } }: { session: DashboardSession }) {
   const [failed, setFailed] = useState(false);
   if (active?.deletionNotice === undefined) return null;
-  const { deletionNotice, ...current } = active, { sentence, detail } = deletionNoticeText(deletionNotice);
+  const { deletionNotice, ...current } = active;
   const dismiss = () => {
     client.dismissAccountDeletionNotice(deletionNotice.noticeId).then(() => publicProfile.settleProfile(current), () => setFailed(true));
   };
-  return <div className="px-[var(--ds-space-base)] pt-[var(--ds-space-base)]">
-    <FailureNotice sentence={sentence} detail={failed ? `${detail} Relay couldn’t dismiss this notice. Try again.` : detail} onDismiss={dismiss} />
+  return <div className="flex flex-col gap-2 px-[var(--ds-space-base)] pt-[var(--ds-space-base)]">
+    <FailureNotice {...deletionNoticeText(deletionNotice)} onDismiss={dismiss} />
+    {failed && <FailureNotice sentence="Relay couldn’t dismiss the notice. Try again." />}
   </div>;
 }
 

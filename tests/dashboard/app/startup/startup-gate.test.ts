@@ -94,7 +94,7 @@ it.each([
   ["PROFILE_SESSION_STALE", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
   ["PROFILE_AUTHORITY_CHANGED", "untrusted service details", "Workspace access changed. Reload Relay to reconnect."],
   ["PROFILE_RUNTIME_START_FAILED", "untrusted service details", "The workspace couldn’t start. Quit Relay completely, then reopen it."],
-  ["PROFILE_ACCOUNT_DELETION_REFUSED", "untrusted service details", "Relay couldn’t finish deleting the account or confirm what was removed, so the workspace stays closed. Quit Relay completely, then reopen it."],
+  ["PROFILE_ACCOUNT_DELETION_REFUSED", "untrusted service details", "Relay couldn’t finish or confirm the account deletion. Quit Relay completely, then reopen it."],
 ])("shows workspace recovery for %s with %s", async (code, message, expected) => {
   const app = await start({ "/api/v1/profile/state": () => Response.json({ state: "refused", code, message }) });
   try {

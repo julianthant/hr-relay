@@ -145,7 +145,7 @@ const DELETE = {
   unavailable: deleting("Erase Relay data not available", { state: "unavailable" }, 'text="Not available right now."'),
   ready: deleting("Erase Relay data ready", { state: "ready", onConfirm: () => undefined }, 'button:has-text("Erase Relay data")'),
   deleting: deleting("Erasing Relay data", { state: "deleting" }, 'text="Erasing Relay data…"'),
-  refused: deleting("Account deletion refused", { state: "refused", message: "Relay couldn’t finish deleting the account or confirm what was removed, so the workspace stays closed. Reload Relay to check the workspace." }, 'text="Relay couldn’t finish deleting the account or confirm what was removed, so the workspace stays closed. Reload Relay to check the workspace."'),
+  refused: deleting("Account deletion refused", { state: "refused", message: "Relay couldn’t finish or confirm the account deletion. Reload Relay to check the workspace." }, 'text="Relay couldn’t finish or confirm the account deletion. Reload Relay to check the workspace."'),
   uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Relay couldn’t confirm data erasure. Reload Relay to check the workspace." }, 'text="Relay couldn’t confirm data erasure. Reload Relay to check the workspace."'),
 } satisfies Record<DeleteAccountPresentation["state"], Story>;
 

@@ -7,7 +7,6 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { fsyncPath } from "../private-path.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { sameDirectory, createPrivateLock, noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory, type DirectoryIdentity } from "./credential-safe-file.js";
-import { maxBytes } from "./canonical-credential-format.js";
 import { encode } from "./canonical-credential-crypto.js";
 import { credentialAccess } from "./canonical-credential-access.js";
 import { credentialWrites, type CredentialWrites } from "./canonical-credential-writes.js";
@@ -18,7 +17,6 @@ import { type CanonicalCredentialKind, type CanonicalCredentialRecord, Canonical
 
 export { type CanonicalCredentialRecord, CanonicalCredentialError, CredentialMaintenanceHold } from "./canonical-credential-errors.js";
 export { CanonicalCredentialPublicationSourceSchema, CanonicalCredentialHeadSchema } from "./canonical-credential-format.js";
-export const MAX_CANONICAL_CREDENTIAL_BYTES = maxBytes;
 export { CanonicalCredentialOperationSchema, canonicalCredentialHeadReading } from "./canonical-credential-paths.js";
 export * from "./canonical-credential-startup.js";
 export * from "./canonical-credential-snapshots.js";
