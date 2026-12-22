@@ -116,7 +116,7 @@ it('offers column setup only with installed access and keeps the selected previe
   wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['email'] }] };
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
-  assert.match(host.querySelector('h1')?.textContent ?? '', /Read-only/u);
+  assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
   assert.match(host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '', /Not mapped: Email/u);
   assert.equal(button('Set up column mapping') === undefined, true);
   await render(undefined, 'unavailable');

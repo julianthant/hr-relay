@@ -284,7 +284,7 @@ it('keeps a sample library readable from the start without sending writes', asyn
   const workbookClone = vi.spyOn(served, 'workbookClone');
   await render(served, 'sample');
   await readyLibrary();
-  assert.match(host.querySelector('h1')?.textContent ?? '', /Read-only/u);
+  assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
   assert.equal(host.querySelector('input[type="file"], button[aria-label^="Pin "], button[aria-label^="Unpin "], button[aria-label^="Add a tag"], a[href]') === null, true);
   assert.equal(button('Import') === undefined, true);
   const search = host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]');

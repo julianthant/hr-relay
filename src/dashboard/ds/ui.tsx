@@ -14,7 +14,7 @@ export {
   IconButton,
   VisuallyHidden,
 } from "./primitives/primitives-core.js";
-export { Badge, CountBadge } from "./primitives/primitives-badge.js";
+export { Badge, CountBadge, ReadOnlyTag } from "./primitives/primitives-badge.js";
 export { Chip } from "./primitives/primitives-chip.js";
 export {
   Kbd,

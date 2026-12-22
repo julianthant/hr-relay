@@ -1,6 +1,6 @@
 import { forwardRef, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ArrowLeft, Check, ChevronDown, Loader2, LogOut, MoreHorizontal, Pin, Plus, Search, UserPlus, Users, type LucideIcon } from 'lucide-react';
-import { Badge, Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
+import { Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem } from '../../../ds/primitives/dropdown-menu-selection.js';
 import { askAssistant } from '../../shell/assistant-launcher-model.js';
@@ -12,8 +12,6 @@ export type Look = keyof typeof VARIANT;
 export const V2Button = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof Button>, 'variant'> & { look?: Look }>(function V2Button({ look = 'soft', ...props }, ref) {
   return <Button ref={ref} variant={VARIANT[look]} {...props} />;
 });
-export const PageTitle = ({ readOnly, children }: { readOnly?: boolean; children: string }) => readOnly
-  ? <span className="flex min-w-0 items-center gap-2.5"><span className="min-w-0 truncate">{children}</span><Badge>Read-only</Badge></span> : children;
 export const LibraryLink = ({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) => <nav aria-label="Breadcrumb" className="mb-2">
   <V2Button look="plain" size="sm" className="-ml-2" disabled={disabled} icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onClick}
     onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Spreadsheets</V2Button>

@@ -1,7 +1,8 @@
 import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { DailyRecords } from './daily-records.js';
 import { useRef, type ComponentProps, type ReactNode } from 'react';
-import { PageTitle } from './sheets-v2-ui.js';
+import { PageNoticeContext } from '../../../ds/primitives/page-notice-model.js';
+import { READ_ONLY_REASONS } from '../../../state/dashboard-access-model.js';
 import { Banner, ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput, SegmentedChoice } from '../../../ds/ui.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
@@ -45,12 +46,12 @@ function tableHeading(title: string, tableCount: number): string {
   return tableCount > 1 ? 'Other spreadsheets' : 'All spreadsheets';
 }
 
-function SpreadsheetsTop({ records, shown, readOnly, notice, views, action }: {
-  records: boolean; shown: 'library' | 'draft' | 'sheet'; readOnly: boolean; notice: ReactNode; views: ReactNode; action: ReactNode;
+function SpreadsheetsTop({ records, shown, views, action }: {
+  records: boolean; shown: 'library' | 'draft' | 'sheet'; views: ReactNode; action: ReactNode;
 }) {
   if (!records && shown !== 'library') return null;
   return <PageTop>
-    <PageHeading title={<PageTitle readOnly={readOnly}>Spreadsheets</PageTitle>} actions={records ? undefined : action} notice={records ? undefined : notice} />
+    <PageHeading title="Spreadsheets" actions={records ? undefined : action} />
     {views}
   </PageTop>;
 }
@@ -108,15 +109,15 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   };
   const open = sheets.find(sheet => sheet.id === openId);
 
-  const notice = access.unavailable && <Banner tone="info" title="Dashboard environment is unavailable.">Changes are off until the environment check succeeds.</Banner>;
+  const notice = access.unavailable && <Banner tone="info" title={READ_ONLY_REASONS.unavailable}>Changes are off until the environment check succeeds.</Banner>;
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
   const shown = open ? 'sheet' : importDraft ? 'draft' : 'library';
   const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
-  return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={shown === 'sheet'}
+  return <PageNoticeContext.Provider value={records ? undefined : notice}><section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={shown === 'sheet'}
     aria-label={records ? undefined : "Spreadsheets"} className="hub-sheets-library settings-compact-page min-w-0">
-    <SpreadsheetsTop records={records} shown={shown} readOnly={readOnly} notice={notice} views={views} action={libraryAction(status)} />
+    <SpreadsheetsTop records={records} shown={shown} views={views} action={libraryAction(status)} />
     <div hidden={records} inert={records}>
-    {open ? (<SheetDetail key={open.id} sheet={open} readOnly={readOnly} notice={notice} onBack={() => {
+    {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
       focus.leave();
       recovery.leave();
       back();
@@ -139,7 +140,7 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
     {renderDiscardConfirmation(open, discard, focus.columnSave)}
     {sharePoint && <SharePointImport {...sharePoint} />}
     </div>
-  </section>;
+  </section></PageNoticeContext.Provider>;
 }
 
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {

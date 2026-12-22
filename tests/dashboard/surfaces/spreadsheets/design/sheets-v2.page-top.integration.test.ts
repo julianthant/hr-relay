@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { act, createElement, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
-import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import { PageTagContext } from '../../../../../src/dashboard/ds/primitives/page-notice-model.js';
+import { ReadOnlyTag, ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { createServedClock, ServedClockContext } from '../../../../../src/dashboard/state/served-clock.js';
@@ -67,7 +68,8 @@ async function openLibrary(access: 'installed' | 'sample' = 'installed') {
   const page = createElement(ToastProvider, null, createElement(TooltipProvider, null, createElement(RouteHost, null, createElement(SheetsV2))));
   await act(async () => root?.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords: async query => dailyRecordsFixture(query) },
     children: createElement(ServedClockContext.Provider, { value: createServedClock('2026-12-21T20:00:00Z') },
-      createElement(DashboardAccessContext.Provider, { value: access }, page)) })));
+      createElement(DashboardAccessContext.Provider, { value: access },
+        createElement(PageTagContext.Provider, { value: access === 'sample' && createElement(ReadOnlyTag) }, page))) })));
   await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
 }
 
@@ -130,7 +132,7 @@ it('shows one Read-only tag beside the title of an open spreadsheet', async () =
   await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
   const heading = host.querySelector('[data-sheet] header');
   assert.match(heading?.textContent ?? '', /^Onboarding list\.xlsxRead-only/u);
-  assert.equal(host.querySelector('[data-sheet]')?.textContent?.match(/Read-only/gu)?.length, 1);
+  assert.equal(host.querySelectorAll('[aria-label="Read-only: sample dashboard"]').length, 1);
   assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
 });
 

@@ -12,10 +12,10 @@ import { sameHeaderWorksheets, spreadsheetHeaderDiagnostics } from '../../../../
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
 import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
-import { LibraryLink, PageTitle, PinButton, SheetChips, SheetMenu, type MenuAction } from './sheets-v2-ui.js';
+import { LibraryLink, PinButton, SheetChips, SheetMenu, type MenuAction } from './sheets-v2-ui.js';
 
 type SheetDetailProps = {
-  sheet: Sheet; readOnly?: boolean; notice?: ReactNode; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
+  sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
   focusRef: (element: HTMLElement | null) => void; mappingReadOnly: boolean;
 };
 
@@ -54,10 +54,10 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   }
 
   override render() {
-    const { sheet, readOnly, notice, onBack, onMenu, children } = this.props;
+    const { sheet, onBack, onMenu, children } = this.props;
     return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
       <LibraryLink onClick={onBack} />
-      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={<PageTitle readOnly={readOnly}>{sheet.name}</PageTitle>} notice={notice} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
         {sheet.sharePoint && onMenu
           ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>

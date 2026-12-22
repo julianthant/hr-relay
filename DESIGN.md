@@ -231,7 +231,7 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 
 | Family | Exports |
 | --- | --- |
-| Commands and short facts | `Button`, `BareButton`, `ButtonLink`, `IconButton`, `Badge`, `CountBadge`, `Chip`, `Kbd`, `Spinner`, `DelayedSpinner`, `Skeleton`, `Separator`, `VisuallyHidden`, `NavRow` |
+| Commands and short facts | `Button`, `BareButton`, `ButtonLink`, `IconButton`, `Badge`, `ReadOnlyTag`, `CountBadge`, `Chip`, `Kbd`, `Spinner`, `DelayedSpinner`, `Skeleton`, `Separator`, `VisuallyHidden`, `NavRow` |
 | Status | `StatusPill`, `StatusDot`, `StatusIcon`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
 | Frames | `Panel`, `PanelHeader`, `PanelToolbar`, `PanelBody`, `PanelBase`, `PanelFooter`, `CompareGrid`, `CompareCard`, `TakeoverFrame`, `FloatingSurface`. Use `variant="card"` on `Panel`, `PanelHeader`, `PanelBody` and `PanelFooter` for cards. |
 | Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
@@ -288,6 +288,13 @@ when it changes what the operator should do.
   sentence on one line (it truncates; the full text is its hover title), at most one small
   secondary button and an optional dismiss X. It has no red fill and no code
   (`ds/primitives/failure-notice.tsx`).
+- A sample dashboard shows one small `ReadOnlyTag` beside the page title: `PageHeading` in Settings,
+  the Queue header, and Checks in Start run. Its tooltip says "Sample dashboard" and opens on hover
+  and focus. Add no banner, second sentence or list of what is off. A disabled control keeps its own
+  reason.
+- A dashboard whose environment cannot be read says "Dashboard environment is unavailable." once per
+  page, in an info `Banner`: a band above Queue and Logs, a card below the title of General, Account,
+  Keyboard and Spreadsheets. Both reasons come from `READ_ONLY_REASONS` (`state/dashboard-access-model.ts`).
 - Never give `Banner` or `Notice` a danger tone, and keep their tone a literal
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).
 - Warnings and one-off results are toasts through `useToasts` or `Notice`: a title and at most one
@@ -586,7 +593,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Records has one toolbar row: workflow, dates, result and Export. Export is a menu that asks for a workflow first when none is chosen. Export items without matching records are disabled. One line counts records and people. When some records are not fully identified, one button beside the counts names each kind. State the retained dates when the selection reaches outside them. Group a person's records under one line with the name; use a Person column when nobody has more than one record. A row opens its evidence, Open Logs and Copy run ID. Show the attempt only after the first. An unreadable run alert shows the short ID and the workflow label when available, with Retry, or Refresh selection after an export. Explain future dates without a Retry action.
 - Spreadsheets: in the dark theme a workbook cell fill is drawn as an 18% tint with the normal text colour; the light theme draws it in full.
 - Spreadsheets Ask Relay: an open library sheet has one secondary Ask Relay button at the right end of the search row, after Copy when cells are selected. It opens the assistant in place and focuses the composer, which names the captured rows ("All 11 rows in", "3 selected rows in", "5 matching rows in", then the worksheet and workbook). Closing the assistant returns focus to the button. An import draft has no Ask Relay button. Sample and unavailable environments keep it, as they keep the launcher.
-- Spreadsheets access: sample and unavailable environments show a small Read-only tag beside the title. An unavailable environment also shows a notice below the title. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
+- Spreadsheets access: the page shows the shared Read-only tag or the unavailable notice, and nothing more. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
 - Spreadsheets navigation: focus moves to the Spreadsheets link on open. It is the first control and the only way back in the page. Held Enter cannot activate it, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. It restores the focused row and list position.
 - Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added. Discard and the Spreadsheets link drop an unchanged draft at once and ask first when its name, tags or columns changed. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
 - Spreadsheets tags and pins: Add tag on the draft page and + on every list row open one tag menu: search the library's tags, check to add, type to create. A list row shows a pin where Download was, filled when pinned; Download lives in ⋯.
