@@ -34,7 +34,7 @@ function RecordFilters({ model }: { model: DailyRecordsViewModel }) {
       <ChoicePicker label="Workflow workbook" value={query.workflow ?? ""} options={workflowOptions}
         onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
       <Field label="Worksheet month">
-        <Input type="month" value={query.month} onChange={event => {
+        <Input type="month" max="9999-12" value={query.month} onChange={event => {
           const month = event.target.value;
           const day = monthDays(month)[0];
           change({ month, ...(day ? { from: day, to: day } : {}) });
@@ -47,10 +47,10 @@ function RecordFilters({ model }: { model: DailyRecordsViewModel }) {
     </div>
     <div className="flex flex-wrap items-end gap-2">
       <Field label="From (Pacific)">
-        <Input type="date" value={query.from} onChange={event => change({ from: event.target.value, month: event.target.value.slice(0, 7) })} />
+        <Input type="date" max="9999-12-31" value={query.from} onChange={event => change({ from: event.target.value, month: event.target.value.slice(0, 7) })} />
       </Field>
       <Field label="To (Pacific)">
-        <Input type="date" value={query.to} onChange={event => change({ to: event.target.value })} />
+        <Input type="date" max="9999-12-31" value={query.to} onChange={event => change({ to: event.target.value })} />
       </Field>
       <ChoicePicker label="Result" value={query.outcome ?? ""} options={[{ value: "", label: "All results" },
         ...DailyRecordSchema.shape.outcome.options.map(value => ({ value, label: DAILY_RECORD_RESULT_LABELS[value] }))]}

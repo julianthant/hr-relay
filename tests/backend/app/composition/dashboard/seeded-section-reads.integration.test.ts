@@ -456,6 +456,10 @@ it("serves a day of sample Records with its workflows, rows and totals and no ex
     const refused = await fetch(`${base}/api/v1/records/daily/export`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     assert.equal(refused.status, 404);
     assert.equal(await refusalCode(refused), "ROUTE_NOT_FOUND");
+    const next = searchPartitionDay(new Date(Date.now() + 2 * 86_400_000));
+    const future = await fetch(`${base}/api/v1/records/daily?${String(new URLSearchParams({ month: next.slice(0, 7), from: next, to: next }))}`);
+    assert.equal(future.status, 409);
+    assert.equal(await refusalCode(future), "SECTION_UNAVAILABLE");
     assert.equal(await seeded.stop(), 0);
     assert.deepEqual(storeFiles(directory), before);
   }), 120_000);
