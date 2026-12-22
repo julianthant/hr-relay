@@ -41,7 +41,7 @@ function assertDestination(targetWorkspace: string, sourceWorkspace: string, pro
     throw new ProfileCopyRefusedError("destination-not-isolated", "Use the copy's dedicated data folder and lifetime lock.");
   }
   if (!existsSync(join(targetWorkspace, ".tracker", "control", "installation.json"))) {
-    throw new ProfileCopyRefusedError("destination-signup-required", "Start the copy, finish its own Duo signup, stop it, then rerun.");
+    throw new ProfileCopyRefusedError("destination-workspace-required", "Start the copy, open its dashboard, stop it, then rerun.");
   }
 }
 
@@ -73,7 +73,7 @@ export async function importProfileLibrary(options: ImportOptions, lock: Runtime
   const machine = acquireEntrypointAdmission(targetWorkspace, "exclusive", lock);
   try {
     const { activeProfileId } = machine.readProfileRegistry();
-    if (activeProfileId === null) throw new ProfileCopyRefusedError("destination-sign-in-required", "Sign in to the isolated profile and quit the dashboard without signing out.");
+    if (activeProfileId === null) throw new ProfileCopyRefusedError("destination-workspace-required", "Open the isolated dashboard, then stop it before importing.");
     const admission = machine.profiles.admitProfile(activeProfileId);
     try {
       const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
@@ -169,7 +169,7 @@ export async function runProfileCopy(options: ProfileCopyOptions): Promise<strin
       `source: ${ref} @ ${sha} in ${options.copyPath}`,
       `ports: backend ${String(ports.backendPort)}, frontend ${String(ports.frontendPort)}, lock ${String(ports.lockPort)}`,
       `data: ${options.targetWorkspace}`,
-      imported === undefined ? "workbooks: finish isolated Duo signup, stop the copy, then rerun with --source-person <production profile UUID>"
+      imported === undefined ? "workbooks: open the isolated dashboard, stop the copy, then rerun with --source-person <production profile UUID>"
         : `workbooks: ${String(imported.created)} created, ${String(imported.refreshed)} refreshed, ${String(imported.unchanged)} unchanged, ${String(imported.keptLocal)} kept local (backup generation ${String(imported.sourceBackup.authorityGeneration)})`,
       ...(imported === undefined ? [] : [`history: ${String(imported.history.runs)} runs, ${String(imported.history.timeline_events)} timeline events, ${String(imported.history.notifications)} notifications`]),
       `start: npm run dashboard   (in ${options.copyPath})`,

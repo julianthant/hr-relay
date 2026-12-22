@@ -5,7 +5,7 @@ import files, { type FileHandle } from "node:fs/promises";
 import { type OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
-import { acquireInstallation } from "../../../../src/backend/storage/admission/installation.js";
+import { acquireInstallation, type ExclusiveInstallationLease } from "../../../../src/backend/storage/admission/installation.js";
 import { createInstallationControlTestWorld } from "../../../support/helpers/backend/installation-control-world.js";
 import { assertRuntimeLifetimeHeld } from "../../../support/helpers/backend/runtime-lifetime.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
@@ -153,7 +153,7 @@ it("issues before first admission and requires the exact root and workspace thro
   const before = storageTree(f.workspace), foreignBefore = storageTree(foreign.workspace);
   const operation = f.lifetime.beginOfflineMaintenance(f.workspace);
   const otherRoot = await RuntimeLifetimeLock.acquire(0), otherOperation = otherRoot.beginOfflineMaintenance(f.workspace);
-  let lease: ReturnType<typeof acquireInstallation> | undefined;
+  let lease: ExclusiveInstallationLease | undefined;
   try {
     operation.assertHeld();
     assert.deepEqual(storageTree(f.workspace), before);

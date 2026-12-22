@@ -1,10 +1,10 @@
+import { composeHistoricalRuntime } from "../../../support/helpers/backend/historical-runtime.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it } from "vitest";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -23,10 +23,10 @@ it("lets a stopped repair claim a profile whose re-enrolment is uncommitted, and
   const lifetime = await runtimeLifetimeLock(), clock = manualClock(new Date(AT));
   const machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
   mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
-  const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock, hostFacts: { primaryDisplay: null } });
+  const runtime = composeHistoricalRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock, hostFacts: { primaryDisplay: null } });
   let opened: { operationId: string; profileId: string };
   try {
-    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Operator",
+    const active = await finishProfileOnboarding(runtime.storage.session, runtime.historical.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Operator",
       email: "repair@ucsd.edu", password: "synthetic-repair-password", createdAt: AT })));
     assert.ok(active.state === "active");
     opened = runtime.storage.session.beginDuoReenrol(active.token);

@@ -13,6 +13,7 @@ import { projectWorkbookCompatibility } from "../../../../src/models/dashboard/w
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
 import { CommandResultSchema, type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { RUN_DIALOG_REFERENCE_READS } from "../../../support/fixtures/dashboard/run-dialog-reference-fixtures.js";
+import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
 import { RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_REFERENCE_CATALOG, RUN_DIALOG_RERUN_SOURCE, runDialogRerunSnapshot } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { h, typed, servedIn, snapshot, settleAll, settleLong, planFor } from "./run-start.dialog-plan.js";
 
@@ -74,6 +75,54 @@ async function toLast(dialog: Opened, kind: Case) {
   await settleAll();
 }
 const startLabel = (kind: Case) => kind === "spreadsheet" ? "Start run" : "Start live run";
+
+it.each(["pdf", "spreadsheet"] as const)("retains the %s selection and options across Account review", async kind => {
+  const pending = Promise.withResolvers<typeof h.READY>();
+  const refreshed = Promise.withResolvers<typeof FIXTURE_CHATGPT_OCR_AVAILABLE>();
+  let provider = Promise.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE);
+  const plans: StartPlanRequest[] = [];
+  let readiness = pending.promise;
+  const dialog = await openFilled(kind, {
+    readPreflight: () => readiness,
+    checkChatGptAccount: (_signal, options) => {
+      assert.equal(options?.fresh, true);
+      return provider;
+    },
+    submitStartPlan: async request => {
+      plans.push(StartPlanRequestSchema.parse(request));
+      return planFor(request);
+    },
+    executeCommand: async () => h.APPLIED,
+  });
+  const fixes: unknown[] = [];
+  const props = { settingsFix: { duoNotSetUp: true, open: (section: string, target?: string) => fixes.push([section, target]) } };
+  await dialog.rerender(props);
+  await toStart(dialog, kind);
+  await dialog.chooseBrowserMode("headless");
+  await act(async () => pending.resolve(h.readiness([{ check: "browser.duo-key", status: "fail" }])));
+  assert.deepEqual(fixes, [["account", "security.duo"]]);
+  await dialog.rerender({ ...props, hidden: true });
+  readiness = Promise.resolve(h.READY);
+  provider = refreshed.promise;
+  await dialog.rerender({ settingsFix: { ...props.settingsFix, duoNotSetUp: false } });
+  assert.equal(dialog.stage(), "Start");
+  if (kind === "pdf") {
+    assert.equal(dialog.disabled(startLabel(kind)), true);
+    assert.equal(await dialog.enter({ on: document.body }), false);
+    await act(async () => refreshed.resolve(FIXTURE_CHATGPT_OCR_AVAILABLE));
+    await settleAll();
+    assert.equal(dialog.disabled(startLabel(kind)), false);
+  }
+  assert.equal(plans.length, 0);
+  await dialog.press(startLabel(kind));
+  await settleAll();
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0].browserMode, "headless");
+  if (kind === "pdf") {
+    assert.match(JSON.stringify(plans[0].submissions), /"fileName":"one\.pdf"/u);
+    assert.match(JSON.stringify(plans[0].submissions), /"form":"w4"/u);
+  } else assert.equal(plans[0].workbookReferences?.[0].sheetId, "first");
+});
 
 const PRIMARY = /^(Next|Start (live |dry )?run( again)?)$/u;
 const FOCUSABLE = 'a[href], button, input:not([type="hidden"]):not([hidden]), textarea, select, [tabindex]';

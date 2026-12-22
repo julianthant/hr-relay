@@ -22,9 +22,10 @@ const FACETS = {
   ],
   machine: [
     "abortUnpublishedProfile", "acquireOfflineMaintenance", "assertColdPendingLogout",
-    "assertFixedProcessLockRoot", "assertOfflineMaintenance", "beginOfflineMaintenance",
+    "assertFixedProcessLockRoot", "assertOfflineMaintenance", "assertProfileAccountDeletionArchiveClear",
+    "beginOfflineMaintenance",
     "beginProfileSignUp", "beginStoppedMachineControlUpgrade", "deleteProfileAccount",
-    "fixedLayoutBindings", "maintenanceOperation", "prepareFixedLayoutPublication",
+    "firstDuoOperation", "fixedLayoutBindings", "maintenanceOperation", "prepareFixedLayoutPublication", "prepareProfileAccountDeletion",
     "publishProfileOperation", "publishProfileRegistry", "readProfileOperations",
     "readStartupProfileIds", "requiresFlatStoreMigration", "withDashboardReadProof",
     "withDashboardRegistryProof",
@@ -76,7 +77,7 @@ const FACETS = {
 };
 const STATICS = [
   "acquireDashboard", "acquireInitial", "acquireMachine",
-  "acquireStoppedMachineControlMaintenance", "acquireWorker", "forFixedLayoutProfile",
+  "acquireStoppedMachineControlMaintenance", "acquireWorker", "convertStoppedMachineControl", "forFixedLayoutProfile",
   "forReadLane", "forStoppedControlInventory", "fromInstallationLease",
   "syntheticFixture", "syntheticRoots",
 ];

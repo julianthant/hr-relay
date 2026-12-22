@@ -30,8 +30,8 @@ function admitProfilePublication(machine: RuntimeAdmission, issue: IssueAdmissio
   const id = z.uuid().parse(operationId), file = readPrivateFile(join(recordOf(machine).stateRoot, "machine", "operations", `${id}.json`), { label: "lock", maxBytes: 1_048_576 });
   if (file === undefined) throw new Error("profile-publication-operation-required");
   const operation = SignUpOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
-  if (operation.operationId !== id || operation.phase !== "publishing" || operation.onboarding?.finish === undefined
-    || operation.onboarding.abort !== undefined || operation.credentials.phase !== "ready") throw new Error("profile-publication-operation-required");
+  if (operation.operationId !== id || operation.phase !== "publishing" || !operation.workspace && operation.onboarding?.finish === undefined
+    || operation.onboarding?.abort !== undefined || operation.credentials.phase !== "ready") throw new Error("profile-publication-operation-required");
   const access = captureProfileAccess(machine, operation.profileId);
   if (access.phase !== "setup") throw new Error("profile-publication-operation-required");
   return admitProfile(machine, issue, access, { publication: true });
@@ -94,7 +94,7 @@ function verifyStoppedClaim(machine: RuntimeAdmission, claim: ProfileAccess, sto
   }
   claim.verify("custody");
   const row = machine.readProfileRegistry().profiles.find(row => row.profileId === claim.profileId);
-  if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || row.registration.onboardingCompletion === undefined) throw new Error("profile-settings-upgrade-registration-changed");
+  if (row?.lifecycle !== "ready" || row.credentialState !== "saved" || (row.registration.onboardingCompletion === undefined && !row.registration.workspace)) throw new Error("profile-settings-upgrade-registration-changed");
 }
 
 function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: ProfileAccess, options: ProfileIssueOptions): OpenableAuthoritySchemaVersion | undefined {

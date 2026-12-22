@@ -55,6 +55,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/i9-check-start.ts` | admitted synthetic I-9 PDF pages, review snapshots and source coordinates |
 | `fixtures/advisory-prompt-fixtures.ts` | advisory prompt fixtures |
 | `fixtures/cross-date-search-corpus.ts` | cross date search corpus |
+| `fixtures/daily-records-evidence.ts` | Synthetic Daily Records receipts, checkpoints and retained run inputs. |
 | `fixtures/dashboard/diagnostic-jpeg-fixture.ts` | diagnostic jpeg fixture |
 | `fixtures/dashboard/fixture-activity.ts` | fixture activity |
 | `fixtures/dashboard/fixture-bootstrap.ts` | fixture bootstrap |
@@ -127,6 +128,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
 | `fixtures/workflow-layout-fixtures.ts` | Synthetic workflow trees, step helper imports and layout violations. |
+| `fixtures/write-prerequisite-fixtures.ts` | Write workflow prerequisites with checkpoint and always-rerun policies |
 | `fixtures/write-sequencer-contracts.ts` | Write task contracts and probe outcomes |
 | `fixtures/write-sequencer-descriptors.ts` | Write workflow variants and queued runs |
 | `fixtures/write-sequencer-fixtures.ts` | write sequencer fixtures |

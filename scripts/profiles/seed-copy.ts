@@ -184,6 +184,7 @@ function seedNotifications(runs: readonly ReturnType<typeof seedRun>[], profileI
     repeating: [{ kind: "run", runId: example("failed") }],
     storage: [{ kind: "storage", diagnosticFingerprint: seedDigest }],
     "verified-done": [{ kind: "run", runId: example("succeeded") }],
+    "operator-confirmed": [{ kind: "run", runId: example("succeeded") }],
     "backfill-gap": [],
     command: [{ kind: "command-result", commandId: deriveStableUuid(seedNamespace, `command/${profileId}`) }],
   } as const;
@@ -193,7 +194,7 @@ function seedNotifications(runs: readonly ReturnType<typeof seedRun>[], profileI
     const count = trigger === "repeating" ? 3 : 1;
     return NotificationRecordSchema.parse({
       notificationId: deriveStableUuid(seedNamespace, key), actorId: LOCAL_OPERATOR_ACTOR_ID, dedupeFingerprint: sha256Hex(key),
-      trigger, channel: trigger === "verified-done" ? "inbox" : "ping", status: "unread", snooze: { state: "not-snoozed" },
+      trigger, channel: trigger === "verified-done" || trigger === "operator-confirmed" ? "inbox" : "ping", status: "unread", snooze: { state: "not-snoozed" },
       title: `Synthetic ${notificationTitle(trigger)}`, summary: `Synthetic example for ${notificationTitle(trigger).toLowerCase()}.`, links: links[trigger],
       count, lastSeenAt: at, version: count, createdAt: at, updatedAt: at,
     });

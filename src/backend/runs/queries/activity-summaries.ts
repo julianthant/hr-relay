@@ -7,6 +7,7 @@ import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { ActivityReportWire, ActivityPopulationRun } from "../../../models/dashboard/activity.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { buildActivityReportChunks, type ActivityReportRow } from "./activity-analytics.js";
 import { createActivityDatePartReader } from "../../../rules/activity/activity-volume.js";
 import type { NodeId } from "../../../rules/identity/ids.js";
@@ -16,6 +17,7 @@ import { RunSubjectTitleSchema, serveRunProjection } from "../projections/served
 import { readStoredRunTitle, storedWorkflowView } from "./stored-run-read.js";
 
 type ActivityRun = ReturnType<AuthorityDatabase["dashboard"]["readActivityRuns"]>[number];
+type ActivityPageSelection = NonNullable<Parameters<AuthorityDatabase["dashboard"]["readActivityRuns"]>[2]>;
 type ActivitySummaryRun = Omit<ActivityPopulationRun, "shape"> & Pick<RunRecord["envelope"], "shape">;
 
 function shiftActivityDay(value:string,days:number):string {
@@ -49,16 +51,34 @@ function* activityRunPages(database: AuthorityDatabase, { from, to }: { from: st
     yield inRange(database.dashboard.readActivityRuns(lower, upper));
     return;
   }
-  for (const workflow of database.dashboard.activityRunWorkflows()) {
+  const workflows = database.dashboard.activityRunWorkflows();
+  for (const page of activityWorkflowPages(database, { from: lower, to: upper }, { workflows, limit })) yield inRange(page);
+}
+
+export function* activityWorkflowPages(database: AuthorityDatabase, { from, to }: { from: string; to: string },
+  { workflows, ...selection }: Omit<ActivityPageSelection, "workflow" | "after"> & { workflows: readonly string[] }): Generator<ActivityRun[], void, void> {
+  for (const workflow of workflows) {
     let after: readonly [string, string] | undefined;
     for (;;) {
-      const page = database.dashboard.readActivityRuns(lower, upper, { workflow, limit, ...(after === undefined ? {} : { after }) });
-      yield inRange(page);
+      const page = database.dashboard.readActivityRuns(from, to, { ...selection, workflow, ...(after === undefined ? {} : { after }) });
+      yield page;
       const last = page.at(-1);
-      if (last === undefined || page.length < limit) break;
+      if (last === undefined || page.length < selection.limit) break;
       after = [last.localDay, last.run.envelope.runId];
     }
   }
+}
+
+export function readRunActivityEvidence(database: AuthorityDatabase, { lifecycle, envelope: { runId } }: RunRecord) {
+  const terminal = lifecycle.state === "terminal" ? [runId] : [];
+  const failureId = lifecycle.state === "terminal" ? lifecycle.failureId : undefined;
+  const evidence = database.dashboard.readActivityEvidence({
+    terminal, people: terminal, failures: failureId === undefined ? [] : [failureId], untitled: [],
+  }, true);
+  return {
+    receipt: evidence.receipts.get(runId), result: evidence.people.get(runId),
+    failure: failureId === undefined ? undefined : evidence.failures.get(failureId),
+  };
 }
 
 function failureStep(nodeId: NodeId | undefined, descriptor: AnyWorkflowDescriptor | undefined): ActivityReportRow["failureStep"] {
@@ -119,9 +139,11 @@ function durationOf({ lifecycle, envelope: { runId, enqueuedAt } }: ActivityRun[
   return elapsed >= 0 ? elapsed : null;
 }
 
-function completionOf(warningCount: number | null, receiptResult: string | undefined): ActivityReportRow["completion"] {
-  return warningCount !== null && warningCount > 0 ? "warnings"
-    : warningCount === 0 && receiptResult === "verified-done" ? "readBack" : "warningsUnknown";
+function completionOf(receipt: RunEvidenceReceipt | undefined): ActivityReportRow["completion"] {
+  if (receipt === undefined) return "warningsUnknown";
+  if (receipt.warnings.length > 0) return "warnings";
+  const confirmed = receipt.result === "verified-done" || receipt.actions.some(action => action.proved?.proofSource === "operator-attestation");
+  return confirmed ? "readBack" : "warningsUnknown";
 }
 
 function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: SummaryContext): ActivityReportRow {
@@ -142,7 +164,7 @@ function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: Sum
       terminal: terminal !== undefined, durationMs, receiptResult: receipt?.result ?? null, warningCount,
       readback: receipt === undefined ? null : receipt.result === "verified-done" });
   }
-  const completion = completionOf(warningCount, receipt?.result);
+  const completion = completionOf(receipt);
   return { day: localDay, enqueuedAt, workflowId: availability.workflowId, runId, parentRunId, status, lifecycleState: lifecycle.state, durationMs, completion,
     ...(terminal === undefined ? {} : { terminal }), ...(step === undefined ? {} : { failureStep: step }) };
 }

@@ -22,7 +22,7 @@ afterEach(async () => {
 });
 
 const ACTIVE_PROFILE = { state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready",
-  account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL", lastSignedInAt: "2026-11-10T08:30:00-08:00" } };
+  account: { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL" } };
 
 async function mountWorkspace(): Promise<HTMLElement> {
   const { app } = createFixtureBff();

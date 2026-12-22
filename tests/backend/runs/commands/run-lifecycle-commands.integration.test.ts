@@ -194,7 +194,7 @@ async function openComposedDashboard() {
   const clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("fixture-sign-in-refused");
   const context = runtime.storage.selectedContext(active.token);
@@ -345,15 +345,15 @@ function approveOcrReview(
   ocrRun: RunRecord,
   readings: readonly { readonly corrected: ReturnType<typeof bindManualOcrPageReading>["extraction"]["record"] }[],
 ) {
-  const { context, clock, kernel } = env;
-  const { database } = context;
+  const { context: { database }, clock, kernel } = env;
   for (const [index, person] of PEOPLE.entries()) {
     const review = database.authority.ocrReviews.latest(ocrRun.envelope.runId); assert.ok(review);
     const record = review.records[index], fields = readings[index]?.corrected;
     assert.ok(record && fields);
     assert.equal(kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
       family: "ocr-review", type: "correct-ocr-record", target: { runId: ocrRun.envelope.runId, expectedRevision: index + 1 },
-      payload: { recordId: record.recordId, fields, assertedEid: person.emplId } }).state, "applied");
+      payload: { recordId: record.recordId, fields, assertedEid: person.emplId, contactAddress: { kind: "explicit",
+        fields: { address1: null, address2: null, city: null, state: null, postalCode: null, country: "United States" } } } }).state, "applied");
   }
   const review = database.authority.ocrReviews.latest(ocrRun.envelope.runId); assert.ok(review);
   const currentOcr = database.authority.runs.get(ocrRun.envelope.runId); assert.ok(currentOcr);
