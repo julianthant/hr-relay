@@ -236,7 +236,8 @@ The seeded dashboard serves this read from its sample runs and mounts no export 
 The dashboard client calls the read and the export through
 `src/dashboard/client/queries/daily-records-queries.ts` and refuses a response that does not match
 the requested selection. The shared `view` URL state holds the Spreadsheets view and Records
-filters. Personal data, selection digests and pagination stay outside the URL.
+filters. The month must match the first date. Records writes the default dates with a history
+replace. Personal data, selection digests and pagination stay outside the URL.
 
 The route serves at most 100 rows per page. Omit unused filters and pagination options.
 Reuse the authenticated `selectionDigest` with `nextOffset` to read more pages.
@@ -280,8 +281,8 @@ requires a fresh digest.
 Both formats use the Records population under a bounded read snapshot and include
 every matching row in scope. XLSX uses one worksheet per matching Pacific day, named
 `YYYY-MM-DD`. CSV uses one table with a Pacific day column. Downloads use a fixed
-attachment name and `Cache-Control: no-store`. They include workflow identifiers as
-text, the shared Result label, attempt, action facts and timestamps. The Employee column uses the bounded
+attachment name and `Cache-Control: no-store`. They include the served workflow name, shared
+result and action labels, attempt and timestamps. The Employee column uses the bounded
 label from each visible Records row. Identity indicates when the label is unavailable or the
 subject is unidentified, restricted, in an older evidence format, or not verified by a lookup.
 Job preserves leading zeros. Document uses

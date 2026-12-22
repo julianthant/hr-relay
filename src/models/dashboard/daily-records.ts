@@ -22,6 +22,12 @@ export const DAILY_RECORD_RESULT_LABELS: Readonly<Record<z.infer<typeof DailyRec
   "verified-recovery": "Submitted, confirmed later",
   unknown: "Not confirmed",
 });
+export const DAILY_RECORD_ACTION_LABELS = Object.freeze({
+  receipt: "Receipt confirmed",
+  "save-verify": "Saved and verified",
+  "upload-verify": "Uploaded and verified",
+} satisfies Record<z.infer<typeof WriteCompletionKindSchema>, string>);
+
 export const DAILY_RECORDS_EXPORT_EMPTY = "No retained daily records match this selection.";
 export function emergencyContactPageLabel(page: number | null | undefined) {
   return page == null ? null : `Emergency Contact · page ${String(page)}`;
@@ -43,7 +49,8 @@ export const DailyRecordsSelectionSchema = z.strictObject({
 export const DailyRecordsViewSchema = z.strictObject({
   month: CalendarMonthSchema,
   ...DailyRecordsSelectionSchema.shape,
-}).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage });
+}).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage })
+  .refine(({ month, from }) => month === from.slice(0, 7), { path: ["month"], message: "Use the month of the first date." });
 
 export const DailyRecordsQuerySchema = z.strictObject({
   month: CalendarMonthSchema,
@@ -99,8 +106,9 @@ export const DailyRecordSchema = z.strictObject({
 });
 
 const DailyRecordsExportRowSchema = DailyRecordSchema.pick({
-  day: true, workflowId: true, outcome: true, attempt: true, action: true, queuedAt: true, finishedAt: true,
+  day: true, outcome: true, attempt: true, action: true, queuedAt: true, finishedAt: true,
 }).extend({
+  workflowLabel: z.string().min(1),
   employee: DailyRecordSchema.shape.person.unwrap().shape.label,
   identity: z.enum(["identified", "label unavailable", "unidentified", "restricted", "older evidence format", "identity not verified"]),
   job: DailyRecordSchema.shape.job,

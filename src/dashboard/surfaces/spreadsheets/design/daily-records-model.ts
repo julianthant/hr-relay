@@ -112,9 +112,10 @@ export function useDailyRecords() {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const { query, change, page: setPage, remember } = useRecordsQuery();
+  const { query, today, change, page: setPage } = useRecordsQuery();
   const parsed = DailyRecordsQuerySchema.safeParse(query);
-  const valid = parsed.success;
+  const future = query.to > today || query.from > today;
+  const valid = parsed.success && !future;
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined), [owner, query, valid]);
   const snapshot = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
@@ -134,7 +135,7 @@ export function useDailyRecords() {
     if (query.selectionDigest !== undefined) change({});
     else store.read();
   };
-  return { query, valid, snapshot: presentation, metadata, change, page, retry, remember, download: store.download, readOnly };
+  return { query, today, valid, future, snapshot: presentation, metadata, change, page, retry, download: store.download, readOnly };
 }
 
 export type DailyRecordsViewModel = ReturnType<typeof useDailyRecords>;
@@ -174,9 +175,8 @@ export function monthDays(month: string): string[] {
   return Array.from({ length: count.getUTCDate() }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
 }
 
-export function recordWorksheets({ query, metadata, snapshot }: DailyRecordsViewModel) {
-  const today = metadata?.today;
-  const days = monthDays(query.month).filter(day => today === undefined || day <= today);
+export function recordWorksheets({ query, today, snapshot }: DailyRecordsViewModel) {
+  const days = monthDays(query.month).filter(day => day <= today);
   const { value, loading, failure } = snapshot;
   const currentWorkbook = !loading && !failure && value?.month === query.month
     ? value.workflows.find(workflow => workflow.workflowId === query.workflow) : undefined;

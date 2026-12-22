@@ -178,7 +178,7 @@ it("checks the digest before exporting a populated workbook from an empty day", 
     const request = DailyRecordsExportRequestSchema.parse({
       selection: { ...query, selectionDigest: selection.selectionDigest }, scope: "workbook", format: "csv",
     });
-    expect(reader.readExport?.(request)).toEqual(expect.arrayContaining([expect.objectContaining({ day: "2026-07-31", workflowId: query.workflow })]));
+    expect(reader.readExport?.(request)).toEqual(expect.arrayContaining([expect.objectContaining({ day: "2026-07-31", workflowLabel: "Person Lookup" })]));
     for (const scope of ["day", "range"] as const) {
       expect(() => reader.readExport?.({ ...request, scope })).toThrow("No retained daily records match this selection.");
     }

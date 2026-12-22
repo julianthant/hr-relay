@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { parseViewRoute } from "../../../src/dashboard/app/navigation/view-route-model.js";
+import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { runDisplayId } from "../../../src/dashboard/surfaces/shared/status/run-display-model.js";
@@ -11,6 +12,7 @@ import { createPersonPreferences } from "../../../src/dashboard/state/person-pre
 import type { DailyRecordsQuery } from "../../../src/models/dashboard/daily-records.js";
 import { dailyRecordsFixture, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_UNREADABLE } from "../../support/fixtures/dashboard/daily-records-fixture.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
+import { DEFAULT_DASHBOARD_PROFILE } from "../../support/helpers/dashboard/mock-world/fixture-profile.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
@@ -19,6 +21,21 @@ import { MeasurementFreeResizeObserver } from "../../support/helpers/settings-st
 const selection = { month: "2026-11", from: "2026-11-19", to: "2026-11-21", workflow: RECORD_WORKFLOW };
 const params = () => new URLSearchParams(window.location.search);
 const view = () => parseViewRoute(params().get("view"));
+
+function recordsTransport() {
+  const profile = DEFAULT_DASHBOARD_PROFILE;
+  const serverClock = { ...profile.bootstrap.serverClock, now: "2026-12-22T07:50:00.000Z" };
+  const { app } = createFixtureBff({ profile: { ...profile, bootstrap: { ...profile.bootstrap, serverClock } } });
+  return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+}
+
+async function editInput(input: HTMLInputElement | null, value: string) {
+  if (!input) throw new Error("Missing input");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 
 async function clickButton(host: ParentNode, label: string) {
   const control = [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label);
@@ -40,11 +57,11 @@ async function mountSpreadsheets(coordinates: object, client: ReturnType<typeof 
 it.each([
   { spreadsheet: 12 },
   { spreadsheetsView: "records", dailyRecords: { ...selection, from: "invalid" } },
+  { spreadsheetsView: "records", dailyRecords: { ...selection, month: "2026-08" } },
   { spreadsheetsView: "unknown", dailyRecords: selection },
   { spreadsheetsView: "records", dailyRecords: { ...selection, selectionDigest: RECORD_DIGEST } },
 ])("uses the same invalid-link screen for References and Records state %#", async coordinates => {
-  const { app } = createFixtureBff();
-  const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
   const host = document.body.appendChild(document.createElement("div"));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -64,8 +81,7 @@ it.each([
 });
 
 it("returns from Logs to the same Records filters with a fresh first page", async () => {
-  const { app } = createFixtureBff();
-  const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
   const host = document.body.appendChild(document.createElement("div"));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -106,28 +122,42 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
 });
 
 it("keeps the default Records dates when first opening Logs", async () => {
-  const { app } = createFixtureBff();
-  const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
   const host = document.body.appendChild(document.createElement("div"));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
-  const root = await mountSpreadsheets({ spreadsheetsView: "records" }, { ...transport, dailyRecords }, host);
+  window.history.pushState(null, "", "/");
+  const historyLength = window.history.length;
+  const monotonic = vi.spyOn(performance, "now").mockReturnValue(0);
+  const root = await mountSpreadsheets({ spreadsheetsView: "references" }, { ...transport, dailyRecords }, host);
   try {
+    const records = host.querySelector<HTMLInputElement>('input[type="radio"][value="records"]');
+    if (!records) throw new Error("Missing Records view switch");
+    await act(async () => records.click());
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalled());
     const defaultQuery = dailyRecords.mock.lastCall?.[0];
-    expect(defaultQuery?.from).toBe(defaultQuery?.to);
+    expect(defaultQuery).toEqual({ month: "2026-12", from: "2026-12-21", to: "2026-12-21" });
+    expect(window.history.length).toBe(historyLength);
+    expect.soft(view()?.dailyRecords).toEqual(defaultQuery);
+    await act(async () => {
+      monotonic.mockReturnValue(15 * 60_000);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
     await clickButton(host, "Open Logs");
     expect(params().get("run")).toBe(RECORD_RUN);
+    expect(window.history.length).toBe(historyLength + 1);
     expect(view()?.dailyRecords).toEqual(defaultQuery);
     await act(async () => {
       const returned = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
       window.history.back();
       await returned;
     });
+    expect.soft(view()?.dailyRecords).toEqual(defaultQuery);
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(2));
     expect(dailyRecords.mock.lastCall?.[0]).toEqual(defaultQuery);
   } finally {
+    monotonic.mockRestore();
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
@@ -136,20 +166,94 @@ it("keeps the default Records dates when first opening Logs", async () => {
 });
 
 it("uses the run footer ID and workflow label on an unreadable first read", async () => {
-  const { app } = createFixtureBff();
-  const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
-  const dailyRecords = vi.fn(async () => {
-    throw RECORDS_UNREADABLE;
-  });
+  const transport = recordsTransport();
+  const response = Promise.withResolvers<never>();
+  const dailyRecords = vi.fn(() => response.promise);
   const host = document.body.appendChild(document.createElement("div"));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host);
   try {
     const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]')?.textContent;
+    const picker = () => host.querySelector('[aria-label="Person Lookup Workflow workbook"]');
+    expect(host.textContent).toContain("Loading records…");
+    expect.soft(picker()).toBeTruthy();
+    await act(async () => response.reject(RECORDS_UNREADABLE));
     const short = runDisplayId(RECORD_RUN, "pl");
     await vi.waitFor(() => expect(alert()).toContain(`run ${short} (Person Lookup)`));
     expect(alert()).not.toContain(RECORD_RUN);
+    expect(picker()).toBeTruthy();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+it("keeps a pending download, the second page and a date draft when Settings search changes", async () => {
+  const transport = recordsTransport();
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
+  const download = Promise.withResolvers<{ filename: string; mediaType: string; bytes: ArrayBuffer }>();
+  const exportDailyRecords = vi.fn(() => download.promise);
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const host = document.body.appendChild(document.createElement("div"));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:fixture", revokeObjectURL: () => undefined }));
+  const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords, exportDailyRecords }, host);
+  try {
+    await vi.waitFor(() => expect(host.textContent).toContain("1–100 of 101"));
+    await clickButton(host, "Next page");
+    await vi.waitFor(() => expect(host.textContent).toContain("101–101 of 101"));
+    await clickButton(host, "Export range");
+    expect(host.textContent).toContain("Preparing download…");
+    const search = host.querySelector<HTMLInputElement>('[aria-label="Search settings"]');
+    await editInput(search, "display");
+    expect(view()?.settingsQuery).toBe("display");
+    expect.soft(dailyRecords).toHaveBeenCalledTimes(2);
+    expect.soft(host.textContent).toContain("101–101 of 101");
+    await act(async () => download.resolve({ filename: "daily-records.xlsx", bytes: new ArrayBuffer(1), mediaType: "application/octet-stream" }));
+    expect.soft(click).toHaveBeenCalledTimes(1);
+    const to = host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1];
+    await editInput(to, "2026-11-18");
+    await editInput(search, "date");
+    expect(view()?.settingsQuery).toBe("date");
+    expect(to?.value).toBe("2026-11-18");
+    expect(host.textContent).toContain("Select up to 31 consecutive days in order.");
+    expect(dailyRecords).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    click.mockRestore();
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+it.each(["linked", "typed"] as const)("explains a %s future Records date without offering Retry", async input => {
+  const transport = recordsTransport();
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
+    if (query.to > "2026-12-21") throw new DashboardClientError({
+      kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: "Daily records are available through today.",
+    });
+    return dailyRecordsFixture(query);
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
+  const dailySelection = input === "linked" ? { ...selection, month: "2026-12", from: "2026-12-21", to: "2026-12-22" }
+    : { ...selection, month: "2026-12", from: "2026-12-21", to: "2026-12-21" };
+  const root = await mountSpreadsheets({ spreadsheetsView: "records", dailyRecords: dailySelection }, { ...transport, dailyRecords }, host);
+  try {
+    if (input === "typed") {
+      await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
+      await editInput(host.querySelectorAll<HTMLInputElement>('input[type="date"]')[1], "2026-12-22");
+    }
+    const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]');
+    await vi.waitFor(() => expect(alert()?.textContent).toBe("Choose dates through today (Pacific)."));
+    expect(alert()?.querySelector("button")).toBeNull();
+    expect(dailyRecords).toHaveBeenCalledTimes(input === "linked" ? 0 : 1);
   } finally {
     await act(async () => root.unmount());
     host.remove();

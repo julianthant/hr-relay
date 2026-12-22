@@ -100,9 +100,9 @@ it("exports all matching retained days through the profile read host with no vis
       const sheets = await readXlsxFile(Buffer.from(await workbook.arrayBuffer()));
       expect(sheets.map(({ sheet }) => sheet)).toEqual(["2026-08-04", "2026-08-03", "2026-07-31"]);
       expect(sheets.map(({ data }) => data.length)).toEqual([2, 102, 3]);
-      expect(sheets[1]?.data[1]?.slice(0, 4)).toEqual(["2026-08-03", "person-lookup", "Pending", 1]);
+      expect(sheets[1]?.data[1]?.slice(0, 4)).toEqual(["2026-08-03", "Person Lookup", "Pending", 1]);
       expect(sheets[2]?.data.slice(1).map(row => row.slice(0, 3))).toEqual([
-        ["2026-07-31", "person-lookup", "Pending"], ["2026-07-31", "person-lookup", "Pending"],
+        ["2026-07-31", "Person Lookup", "Pending"], ["2026-07-31", "Person Lookup", "Pending"],
       ]);
 
       const emptyQuery = { ...query, from: "2025-08-03", to: "2025-08-03", month: "2025-08" };

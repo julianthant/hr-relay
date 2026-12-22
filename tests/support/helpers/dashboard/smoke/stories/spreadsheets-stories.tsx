@@ -118,11 +118,16 @@ const IMPORT = {
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";
-type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed";
+type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed" | "future-date";
 
 const showRecords = async (page: Page): Promise<void> => {
   await page.getByRole("radio", { name: "References" }).press("ArrowRight");
   await page.getByRole("region", { name: "Daily records" }).waitFor();
+};
+
+const chooseFailed = async (page: Page): Promise<void> => {
+  await click("All results Result")(page);
+  await page.getByRole("menuitemradio", { name: "Failed" }).press("Enter");
 };
 
 const chooseWorkbook = async (page: Page): Promise<void> => {
@@ -142,7 +147,8 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
         if (state === "failed") throw new Error("Synthetic records read refusal");
         if (state === "unreadable" && query.workflow !== undefined) throw RECORDS_UNREADABLE;
         if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
-        return dailyRecordsFixture(query, state === "empty" || state === "no-match" ? state : "records");
+        const population = state === "empty" || (state === "no-match" && query.outcome === "failed") ? state : "records";
+        return dailyRecordsFixture(query, population);
       }, exportDailyRecords: async () => {
         throw new Error("Synthetic download refusal");
       } } }} />;
@@ -156,7 +162,10 @@ const RECORDS = {
   loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
   light: recordsScene("light", '[aria-label="Daily record worksheet"]'),
   empty: recordsScene("empty", 'text="No retained records yet."'),
-  "no-match": recordsScene("no-match", 'text="Day and range exports require records in the selected dates."', chooseWorkbook),
+  "no-match": recordsScene("no-match", 'text="Day and range exports need records that match this selection."', then(chooseWorkbook, chooseFailed)),
+  "future-date": recordsScene("future-date", 'text="Choose dates through today (Pacific)."', async page => {
+    await page.getByLabel("To (Pacific)", { exact: true }).fill("2026-12-22");
+  }),
   failed: recordsScene("failed", "text=/Couldn't load records/"),
   unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),
   paged: recordsScene("paged", "text=/101–101 of 101/", click("Next page")),

@@ -664,15 +664,16 @@ Origin-wide browser preferences are never read or adopted.
 
 Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a separate read-only view in Spreadsheets. Choose a workflow workbook, Pacific calendar
-month and a daily worksheet or range of up to 31 days. The picker includes declared workflow
+month and a daily worksheet or range of up to 31 days through today. The picker includes declared workflow
 workbooks in every month. Day labels show retained source run counts for navigation. Each page
 groups rows by workflow and opaque person key. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for attempt and retry evidence or open Logs at the served run partition.
 
-The URL retains the selected view, workflow, month, dates and result for Back from Logs. Paging and
-download authority stay in memory. Selection changes invalidate paging and downloads. A stale digest
+The URL retains the selected view, workflow, month, dates and result for Back from Logs. Opening
+Records and saving its initial dates replace the current history entry. Paging and download authority stay in memory.
+Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A stale digest
 keeps the previous results marked and disables paging, Logs navigation and exports until the
 operator refreshes. An unreadable run failure displays the short run ID and the workflow label
 when available, directs the operator to Logs and offers Retry or Refresh selection after an export.

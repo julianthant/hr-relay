@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { DAILY_RECORDS_EXPORT_EMPTY, DAILY_RECORDS_MAX_ROWS, DAILY_RECORDS_PAGE_SIZE, DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsSelectionSchema, DailyRecordsWireSchema,
   type DailyRecord, type DailyRecordsExportRequest, type DailyRecordsExportRow, type DailyRecordsQuery, type DailyRecordsWire } from "../../../models/dashboard/daily-records.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/queue-fields.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { Clock } from "../../../rules/time/clock.js";
@@ -75,6 +76,10 @@ export function readDailyRecordsSelection(source: SelectionSource, query: DailyR
 type SnapshotDeps = { database: AuthorityDatabase; clock: Pick<Clock, "now">; personKey: string; sourceIdentity: string; records: WorkflowRecords };
 type ReaderDeps = SnapshotDeps & { labels: Readonly<Record<string, string>> };
 
+function workflowLabel({ labels, records }: Pick<ReaderDeps, "labels" | "records">, id: string) {
+  return Object.hasOwn(labels, id) ? labels[id] : records.resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL;
+}
+
 const dailyRecordsFuture = "Daily records are available through today.";
 const dailyRecordsExportLimit = `This export exceeds the daily records limit of ${DAILY_RECORDS_MAX_ROWS.toLocaleString("en-US")} source runs or rows. Select a shorter date range.`;
 
@@ -99,7 +104,7 @@ type SelectedSnapshot = {
 const selectedSnapshots = new WeakMap<AuthorityDatabase, SelectedSnapshot>();
 
 export function* readDailyRecords(deps: ReaderDeps, query: DailyRecordsQuery, chunked: boolean) {
-  const { database, labels } = deps;
+  const { database } = deps;
   const snapshot = dailyRecordsSnapshot(deps, query);
   const { today, records, sourceIdentity } = snapshot;
   const { month, from, to, workflow, outcome, selectionDigest } = query;
@@ -114,25 +119,25 @@ export function* readDailyRecords(deps: ReaderDeps, query: DailyRecordsQuery, ch
     selectedSnapshots.set(database, saved);
   }
   return readDailyRecordsSelection({ ...snapshot, coverage: saved.navigation.coverage, workbooks: records.workbooks,
-    label: id => Object.hasOwn(labels, id) ? labels[id] : records.resolve(id)?.label ?? "Unavailable workflow" }, query, saved.selected, saved.navigation.counts);
+    label: id => workflowLabel(deps, id) }, query, saved.selected, saved.navigation.counts);
 }
 
-function exportedRows(rows: readonly DailyRecord[]) {
+function exportedRows(deps: ReaderDeps, rows: readonly DailyRecord[]) {
   if (rows.length === 0) throw new SectionUnavailableError(DAILY_RECORDS_EXPORT_EMPTY);
-  return dailyRecordsExportRows(rows);
+  return dailyRecordsExportRows(rows, id => workflowLabel(deps, id));
 }
 
-export function* readDailyRecordsExportRows(deps: SnapshotDeps, { selection, scope }: DailyRecordsExportRequest, chunked: boolean) {
+export function* readDailyRecordsExportRows(deps: ReaderDeps, { selection, scope }: DailyRecordsExportRequest, chunked: boolean) {
   const snapshot = dailyRecordsSnapshot(deps, selection);
   const { from, to, workflow } = selection;
   try {
     const visible = checkedDailyRecordsSelection(snapshot, selection,
       yield* readDailyRecordRows(deps.database, { from, to, workflow }, snapshot, chunked)).rows;
-    if (scope !== "workbook") return exportedRows(visible);
+    if (scope !== "workbook") return exportedRows(deps, visible);
     const workbook = yield* readDailyRecordRows(deps.database,
       { from: "0000-01-01", to: snapshot.today, workflow }, snapshot, chunked);
     checkedDailyRecordsSelection(snapshot, selection, workbook.filter(row => row.day >= from && row.day <= to));
-    return exportedRows(selectDailyRecordRows(workbook, selection));
+    return exportedRows(deps, selectDailyRecordRows(workbook, selection));
   } catch (error) {
     if (error instanceof SectionUnavailableError && error.message === dailyRecordsRangeLimit) {
       throw new SectionUnavailableError(dailyRecordsExportLimit);

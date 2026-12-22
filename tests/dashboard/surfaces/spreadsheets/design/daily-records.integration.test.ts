@@ -11,6 +11,7 @@ import { runDisplayId } from "../../../../../src/dashboard/surfaces/shared/statu
 import { DailyRecords } from '../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records.js';
 import type { DailyRecordsQuery, DailyRecordsWire } from '../../../../../src/models/dashboard/daily-records.js';
 import type { DailyRecordsExportRequest } from '../../../../../src/dashboard/client/index.js';
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../../src/models/dashboard/queue-fields.js";
 import { DashboardClientError } from "../../../../../src/dashboard/client/errors.js";
 import {
   dailyRecordsFixture, RECORD_DIGEST, RECORD_RUN, RECORD_WORKFLOW, RECORDS_STALE, RECORDS_UNREADABLE, RECORDS_UNREADABLE_RUN,
@@ -357,11 +358,11 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
   }
 });
 
-it("offers workbook export from an empty date and explains cleared dates", async () => {
+it("offers workbook export when a result filter hides a populated date and explains cleared dates", async () => {
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   const { client } = sheetsStoryServer();
-  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, "no-match"));
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, query.outcome ? "no-match" : "records"));
   const exportDailyRecords = vi.fn(async (_request: DailyRecordsExportRequest) => {
     throw new DashboardClientError({
       kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: "No retained daily records match this selection.",
@@ -377,8 +378,10 @@ it("offers workbook export from an empty date and explains cleared dates", async
     })));
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="All workflows Workflow workbook"]')?.click());
     await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Person Lookup"]')?.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="All results Result"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Failed"]')?.click());
     assert.match(host.textContent ?? '', /0 records · 0 distinct identified people/u);
-    assert.match(host.textContent ?? '', /Day and range exports require records in the selected dates./u);
+    assert.match(host.textContent ?? '', /Day and range exports need records that match this selection./u);
     for (const label of ['Export day', 'Export range']) {
       assert.equal(button(label)?.getAttribute('aria-disabled'), 'true');
       await act(async () => button(label)?.click());
@@ -397,6 +400,26 @@ it("offers workbook export from an empty date and explains cleared dates", async
     });
     assert.match(host.textContent ?? '', /Choose a month and dates./u);
     assert.equal(button('Export workbook')?.getAttribute('aria-disabled'), 'true');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("uses the unavailable label for a row whose workflow is missing from the served month list", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const { client } = sheetsStoryServer();
+  const dailyRecords = async (query: DailyRecordsQuery) => ({ ...dailyRecordsFixture(query), workflows: [] });
+  const clock = createServedClock("2026-11-30T20:00:00Z");
+  setupRecordsDom();
+  try {
+    await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
+      children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
+    })));
+    const firstRow = host.querySelector("tbody tr");
+    assert.equal(firstRow?.querySelectorAll("td")[1]?.textContent, UNAVAILABLE_WORKFLOW_LABEL);
   } finally {
     await act(async () => root.unmount());
     host.remove();

@@ -21,7 +21,8 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 
 Records in Settings → Spreadsheets opens workflow workbooks with a worksheet for each Pacific day.
 Choose a workflow, day or date range and result. The workflow picker includes workbooks with no runs
-in the selected month. The worksheet picker shows retained source runs for each day.
+in the selected month. The worksheet picker shows retained source runs for each day. Choose dates
+through today in Pacific time.
 
 The first line shows the total number of records and the number of distinct identified people.
 The five counts below it break down the records by identified, unidentified, restricted, older
@@ -29,14 +30,15 @@ evidence and unverified identity. The worksheet explains why a person's name is 
 a job is available, Records shows the position number or employment record number with its leading zeros.
 
 Rows are grouped by workflow and person within each page. Expand a row for evidence or open the run
-in Logs. Back returns to the same Records filters. An unreadable-run alert gives the short run ID and
-the workflow label when available. Open the run's Logs to investigate, then choose Retry or
+in Logs. Back returns to the same Records filters, even if the Pacific date has changed. An
+unreadable-run alert gives the short run ID and the workflow label when available. Open the run's Logs to investigate, then choose Retry or
 Refresh selection after a failed export. If Records changes while you page or export, refresh the
 selection before trying again.
 
 Choose Excel or CSV, then export the day, inclusive date range or workbook. Day and range include
-all matching pages and require records in the selected dates. Workbook includes all retained dates
-for that workflow and result, even when the selected dates are empty. Records is read-only.
+all matching pages and need records that match the selected workflow, dates and result. Workbook
+includes all retained dates for that workflow and result, even when the selected dates are empty.
+Downloads use the same workflow names, result labels and action words as Records. Records is read-only.
 Employee names and job numbers appear in Records and its downloads.
 
 ## Intake
