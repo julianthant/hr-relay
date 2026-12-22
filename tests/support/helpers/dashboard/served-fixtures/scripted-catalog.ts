@@ -1,6 +1,5 @@
 import { DASHBOARD_CATALOG_MODULES, READABLE_WORKFLOW_MODULES } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import type { ArtifactRef } from "../../../../../src/models/artifacts/artifacts.js";
-import type { OcrReviewRecord } from "../../../../../src/models/ocr/review-record.js";
 import { type RegisteredTaskStore } from "../../../../../src/workflow-kit/task-registry.js";
 import type { TestClock } from "../../../../../src/rules/time/clock.js";
 import type { BrowserDriver } from "../../../../../src/workflow-kit/task.js";
@@ -34,7 +33,6 @@ export interface ScriptedWorkflow {
   stores?(world: ScriptWorld): readonly RegisteredTaskStore[];
 
   assertedEid?(answers: Readonly<Record<string, unknown>>): string | undefined;
-  readonly contactAddress?: OcrReviewRecord["contactAddress"];
 
   prepare?(world: ScriptWorld, subject: string): Promise<Record<string, unknown>>;
 
