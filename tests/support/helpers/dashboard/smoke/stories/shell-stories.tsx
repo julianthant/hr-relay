@@ -1,7 +1,9 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { EmptyState, FailureNotice, Notice, Panel, PanelBody, ReadOnlyTag, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { EmptyState, FailureNotice, Notice, PageHeading, Panel, PanelBody, ReadOnlyTag, Switch } from "../../../../../../src/dashboard/ds/ui.js";
 import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
+import { PageTagContext } from "../../../../../../src/dashboard/ds/primitives/page-notice-model.js";
+import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { KeptDayMark } from "../../../../../../src/dashboard/app/workspace-queue-column.js";
 import { QueueHeader } from "../../../../../../src/dashboard/surfaces/queue/queue-header.js";
@@ -75,7 +77,7 @@ const RAIL = {
   "start-focus": rail("The sidebar with keyboard focus on a workflow's Start run +", SHELL_STORY_COUNTS_IDLE, false, page => page.locator(".workflow-rail-start").first().focus()),
 } satisfies Record<RailState, Story>;
 
-type HeaderState = "read-only" | "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
+type HeaderState = "read-only" | "read-only-explorer" | "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
 const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark, tag }: { ready?: string; dayMark?: ReactNode; tag?: ReactNode } = {}): Story => ({
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><QueueHeader title="Person Lookup" tag={tag} ask={<AssistantLauncher />} startId="story-start-run" onStartRun={noop}
@@ -88,7 +90,9 @@ const openOptions: Story["play"] = async page => {
 };
 const HEADER = {
   "read-only": header("The queue header in a sample, the tag open from the keyboard", false,
-    async page => { await page.getByLabel("Read-only: sample dashboard").focus(); }, { ready: '[role="tooltip"]', tag: <ReadOnlyTag /> }),
+    async page => { await page.getByLabel("Read-only").focus(); }, { ready: '[role="tooltip"]', tag: <ReadOnlyTag /> }),
+  "read-only-explorer": { title: "The Explorer heading in a sample", ready: '[aria-label="Read-only"]',
+    render: () => <StoryFrame><div className="codex-text"><PageTagContext.Provider value={<ReadOnlyTag />}><PageHeading title="Explorer" /></PageTagContext.Provider></div></StoryFrame> },
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
   "options-open": header("The Options menu open: Date, Sort by, Status, Attention first, Reset", false, openOptions),

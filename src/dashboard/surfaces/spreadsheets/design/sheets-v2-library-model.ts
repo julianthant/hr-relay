@@ -94,10 +94,10 @@ async function addImport(adapter: Adapter, toasts: SheetToasts, { importId, docu
   return false;
 }
 
-export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { notice, canEdit }: SheetAccess) {
+export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly, canEdit }: SheetAccess) {
   const { draft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
   const [sharePoint, setSharePoint] = useState(false);
-  if (notice && sharePoint) setSharePoint(false);
+  if (readOnly && sharePoint) setSharePoint(false);
   const onFile = async (file: File) => {
     if (!canEdit()) return;
     const id = crypto.randomUUID();
@@ -133,9 +133,9 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { notice, 
     });
   };
   return {
-    importDraft: !notice && draft && { draft, adding: draft.adding === true, onChange: (next: typeof draft) => { if (canEdit()) setImportDraft(next); }, onDiscard, onAdd },
+    importDraft: !readOnly && draft && { draft, adding: draft.adding === true, onChange: (next: typeof draft) => { if (canEdit()) setImportDraft(next); }, onDiscard, onAdd },
     importMenu: { onFile: (file: File) => void onFile(file), canEdit, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
-    sharePoint: !notice && sharePoint && {
+    sharePoint: !readOnly && sharePoint && {
       onClose: () => setSharePoint(false),
       onAdd: (source: { url: string; name: string }, current: () => boolean) =>
         canEdit() ? addSharePoint(adapter, toasts, source, () => current() && canEdit()) : Promise.resolve(false),

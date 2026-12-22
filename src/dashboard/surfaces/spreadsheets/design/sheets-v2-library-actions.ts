@@ -20,9 +20,9 @@ function reportChange({ added, failed }: SheetToasts, result: LibraryChangeResul
   return false;
 }
 
-export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { notice, canChange } }: SheetNavigation, toasts: SheetToasts) {
+export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { readOnly, canChange } }: SheetNavigation, toasts: SheetToasts) {
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
-  if (notice && dialog) setDialog(undefined);
+  if (readOnly && dialog) setDialog(undefined);
   const send = (id: string, edit: Edit): Promise<LibraryChangeResult> =>
     canChange() ? writeLibrary(adapter, id, edit, canChange) : Promise.resolve(changesUnavailable);
   const change = async (id: string, edit: Edit, done?: string, failure = "Couldn't save the change") =>
@@ -58,5 +58,5 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
     remove: () => submit(target.id, { kind: 'remove' }, { after: () => setOpenId(current => current === target.id ? null : current) }),
   });
   return { menu, tags: (id: string, tags: readonly string[]) => void setTags(id, tags),
-    dialog: !notice && dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target), onClose: () => setDialog(current => current === dialog ? undefined : current) } };
+    dialog: !readOnly && dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target), onClose: () => setDialog(current => current === dialog ? undefined : current) } };
 }

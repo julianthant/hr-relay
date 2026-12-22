@@ -4,6 +4,7 @@ import { createPersonPreferences } from "../../../../../../src/dashboard/state/p
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../../../../src/models/config/person-preferences.js";
 import { useAssistantController } from "../../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
+import { DashboardAccessContext } from "../../../../../../src/dashboard/state/client-context-model.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { publishAssistantModelChoice } from "../../../../../../src/dashboard/surfaces/shell/assistant-approval-model.js";
 import { assistantOpen } from "../../../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
@@ -73,10 +74,10 @@ export function AssistantHost({ props }: { props: AssistantHostProps }) {
 }
 
 const SHELL_CLIENT = inertDashboardClient();
-export function ChatListHost({ chats }: { chats: readonly HubChat[] }) {
+export function ChatListHost({ chats, readOnly = false }: { chats: readonly HubChat[]; readOnly?: boolean }) {
   const port = useMemo(() => assistantChatsPort(chats), [chats]);
   useLayoutEffect(() => { assistantOpen.set(true); return () => { assistantOpen.set(false); }; }, []);
-  return <StoryFrame><DashboardClientProvider client={SHELL_CLIENT}>
+  return <StoryFrame><DashboardAccessContext.Provider value={readOnly ? "sample" : "installed"}><DashboardClientProvider client={SHELL_CLIENT}>
     <HubShell settingsOpen={false} chatsPort={port} />
-  </DashboardClientProvider></StoryFrame>;
+  </DashboardClientProvider></DashboardAccessContext.Provider></StoryFrame>;
 }
