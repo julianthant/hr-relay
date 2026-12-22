@@ -106,6 +106,8 @@ async function backDuringDuo(launch: boolean) {
       return control;
     });
     const workspace = host.querySelector(".dashboard-shell");
+    const mountedEntry: unknown = window.history.state;
+    assert.deepEqual(mountedEntry, { hrDashboardRouteCursor: 1, hrDashboardLaunchOwner: `${profileId}:1` });
     await act(async () => openSetup.click());
     assert.equal(host.querySelector("h1")?.textContent, "Set up Duo again");
     assert.ok(settings() === null, "Duo setup unmounts Settings");
@@ -116,7 +118,7 @@ async function backDuringDuo(launch: boolean) {
       await vi.waitFor(() => assert.equal(window.location.pathname + window.location.search, accountUrl));
       const [error] = errors;
       if (error !== undefined) throw error;
-      assert.deepEqual(window.history.state, accountEntry);
+      assert.deepEqual(window.history.state, mountedEntry);
       assert.equal(window.history.length, length);
       assert.ok(workspace);
       assert.equal(host.querySelector(".dashboard-shell") === workspace, true);
