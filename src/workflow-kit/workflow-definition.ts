@@ -25,7 +25,8 @@ import { REFERENCE_CHECK_STEP, referenceStages } from "./workflow-reference-stag
 import { definitionFingerprint, compileFlow, referenceBindings, compileTimeline, executionEntries } from "./workflow-graph-compiler.js";
 
 export { defineStepEntries } from "./workflow-entry-author.js";
-export { REFERENCE_CHECK_STEP, projectRunTimeline } from "./workflow-reference-stages.js";
+export { flattenEntries } from "./workflow-entry-graph.js";
+export { REFERENCE_CHECK_STEP, projectRunTimeline, referenceStageSource } from "./workflow-reference-stages.js";
 export type {
   WorkflowEntryKind, WorkflowTimelineGroup, WorkflowGroupOptions, WorkflowEntry, AnyWorkflowEntry,
   WorkflowEntryScope, TaskEntryIdentity, BranchEntryIdentity, GateEntryIdentity, TransactionEntryIdentity,

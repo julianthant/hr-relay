@@ -9,6 +9,10 @@ export function runViewSource(rows: RunRecord[]) {
     observe(table);
     return entries.filter(entry => entry.table === table).length;
   }
+  function observedEmpty(table: ChangeEntry["table"]) {
+    readTable(table);
+    return [];
+  }
   function observeReads<T>(record: (table: string) => void, read: () => T) {
     if (observe) throw new Error("fixture-observation-nested");
     observe = record;
@@ -28,10 +32,7 @@ export function runViewSource(rows: RunRecord[]) {
         admission: () => { return { state: readTable("commands") ? "draining" : "open" }; }, quitAdmission: () => undefined },
       runtimeConfig: { get: () => undefined }, artifactOutbox: { listPending: empty },
       notificationPublications: { list: empty },
-      notifications: { listByActor: () => {
-        readTable("notifications");
-        return [];
-      } },
+      notifications: { listByActor: () => observedEmpty("notifications") },
       notificationHealth: { get: () => undefined },
       workerPools: { list: empty }, workerSlots: { list: () => readTable("worker_slots") ? [{ state: "retired" }] : [] },
       runSessions: { list: () => readTable("run_batches") ? [{ grouping: "batch" }] : [] },
@@ -45,7 +46,7 @@ export function runViewSource(rows: RunRecord[]) {
         readTable("run_checkpoints");
         return [...checkpoints];
       } },
-      timelineEvents: { page: () => { readTable("run_evidence"); return []; } },
+      timelineEvents: { page: () => observedEmpty("run_evidence") },
     },
   } as unknown as AuthorityDatabase;
   return { database, readTable, gates, checkpoints, entries };

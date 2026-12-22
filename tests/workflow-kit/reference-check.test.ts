@@ -3,12 +3,10 @@ import { describe, it } from "vitest";
 import { CompareReferenceFields } from "../../src/models/processing/workbooks/reference-fields.js";
 import { evaluateNodeCondition } from "../../src/models/workflow/node-condition.js";
 import { compileWorkflow, projectRunTimeline } from "../../src/workflow-kit/workflow-definition.js";
-import { executionEntries } from "../../src/workflow-kit/workflow-graph-compiler.js";
 import { personLookupWorkflow } from "../../src/workflows/person-lookup/workflow.js";
 import { descriptorRuntimeNodes } from "../../src/workflow-kit/workflow.js";
 import { compareReferenceCapture, compareReferenceFields, defineReferenceCheck, newReferenceFields, referenceFieldsAt } from "../../src/workflow-kit/reference-check.js";
 import { onboardingWorkflow } from "../../src/workflows/onboarding/workflow.js";
-import { flattenEntries } from "../../src/workflow-kit/workflow-entry-graph.js";
 
 const captureInput = CompareReferenceFields.input.parse({ keyField: "eid", read: null, sheets: null, fields: [{ field: "fullName", value: "Jordan Smith" }], approved: [], last: true });
 
@@ -102,9 +100,9 @@ describe("shared reference comparisons", () => {
     const sample = generated[1][0];
     assert.ok(sample);
     const orphan = { ...sample, id: "reference-fields-undeclared-node" };
-    const definition = { ...personLookupWorkflow, steps: [[generated[0], [...generated[1], orphan]], ...rest] };
-    assert.equal(flattenEntries(definition.steps).some(entry => entry.id === orphan.id), true);
-    assert.throws(() => executionEntries(definition), /omitted generated stage "reference-fields-undeclared-node"/u);
+    const definition = { ...personLookupWorkflow, steps: [[generated[0], [...generated[1], orphan]], ...rest] as const };
+    assert.equal(definition.steps.some(([, entries]) => entries.some(entry => entry.id === orphan.id)), true);
+    assert.throws(() => compileWorkflow(definition), /omitted generated stage "reference-fields-undeclared-node"/u);
   });
 
   it("marks both hire branches terminal and opens the review on a live or dry-run mismatch", () => {

@@ -21,6 +21,7 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { checkpointOf, replayCheckpointOf } from "./timeline-evidence-fixture.js";
 import { referenceComparisonForGate } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 
 const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, CLAIM, cleanup } = createLogFoldedProjectionWorld();
 
@@ -265,7 +266,7 @@ async function seedChecklistPhase(phase: "running" | "failed" | "done", replay =
       taskEventsOf(w, 1, node.id, { outcome: "skipped", notRunReason: "condition-false" });
     }
     if (!replay) checkpointOf(w, { nodeId: "crm-dates", runSeed: 2, attempt: 4, claimGeneration: 2,
-      descriptor: { descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint } });
+      descriptor: { descriptorVersion: PositiveIntSchema.parse(descriptor.version), contractFingerprint: descriptor.contractFingerprint } });
   }
   if (replay) replayCheckpointOf(w, "crm-dates");
   if (phase !== "running") {
@@ -402,10 +403,10 @@ describe("settled run presentation retains skip reasons and measured timing", ()
 
   it("credits a running Retry from one checkpoint list and one replay-event read per checkpointed unspanned node", async () => {
     const { w, descriptors, runId } = await seedChecklistPhase("running", true);
-    const descriptor = descriptors.resolve("person-lookup");
+    const descriptor = descriptors.resolve();
     assert.ok(descriptor);
     const spanned = new Set(["searching", "matching", "cross-verify"]);
-    const checkpointed = new Set(w.authority.listCheckpoints("person-lookup", uuidOf(5001), runId).map(record => record.nodeId));
+    const checkpointed = new Set<string>(w.authority.listCheckpoints("person-lookup", uuidOf(5001)).map(record => record.nodeId));
     const expected = projectRunTimeline(descriptor).flatMap(category => category.nodes).filter(node =>
       !spanned.has(node.id) && referenceComparisonForGate(node.id) === undefined && checkpointed.has(node.id));
     const checkpoints = vi.spyOn(w.authority, "listCheckpoints");
@@ -445,7 +446,7 @@ describe("settled run presentation retains skip reasons and measured timing", ()
     queuedEventOf(w, { seed: 1, descriptor, attempt: 2 });
     const runId = uuidOf(1), endedAt = w.clock.now().toISOString();
     checkpointOf(w, { nodeId: "crm-dates", runSeed: 2, attempt: 1,
-      descriptor: { descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint } });
+      descriptor: { descriptorVersion: PositiveIntSchema.parse(descriptor.version), contractFingerprint: descriptor.contractFingerprint } });
     w.authority.put(runRecordOf({ seed: 1, descriptor, attempt: 2, version: 2, lifecycle: { state: "terminal", outcome: "cancelled", endedAt } }));
     const reads = vi.spyOn(w.authority, "readRunResult");
     const row = w.projection.queueSurface(runId);

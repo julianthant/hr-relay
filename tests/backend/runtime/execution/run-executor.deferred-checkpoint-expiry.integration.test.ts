@@ -44,7 +44,11 @@ const { descriptor } = compileWorkflow(defineWorkflow({
   },
 }));
 
-it.each([{ dryRun: true, conditionSkip: false }, { dryRun: false, conditionSkip: false }, { dryRun: true, conditionSkip: true }])("records deferred replay on a plain Start ($dryRun, conditionSkip=$conditionSkip)", async ({ dryRun, conditionSkip }) => {
+it.each([
+  { dryRun: true, conditionSkip: false },
+  { dryRun: false, conditionSkip: false },
+  { dryRun: true, conditionSkip: true },
+])("records deferred replay on a plain Start ($dryRun, conditionSkip=$conditionSkip)", async ({ dryRun, conditionSkip }) => {
   readText = "read";
   bindWorkflowDelegationTargets([plan1ExpiringLeaf.descriptor]);
   const driver = createWriteFixtureWorld();

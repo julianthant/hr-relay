@@ -142,7 +142,7 @@ function emitNode(builder: RuntimeFlowBuilder, entry: Exclude<RuntimeEntry, Para
   });
 }
 
-export class WorkflowExecutionOrderError extends Error {
+class WorkflowExecutionOrderError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "WorkflowExecutionOrderError";

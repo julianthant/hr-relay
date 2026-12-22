@@ -6,8 +6,7 @@ import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import { foldCategoryState, taskStateOf, type TaskSpanOutcome } from "../../../rules/runs/run-status.js";
 import { ProjectionDegradedError } from "../commands/refusals.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
-import type { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
-import { referenceStageSource } from "../../../workflow-kit/workflow-reference-stages.js";
+import { referenceStageSource, type projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
 
 export function spanDuration(span: Readonly<{ startedAt?: string; endedAt?: string }>): TimelineDuration {
   if (span.endedAt === undefined) {

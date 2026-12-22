@@ -5,6 +5,7 @@ import { afterEach, it } from "vitest";
 import { buildRunDetail, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import type { TimelineStepWire } from "../../../../src/models/dashboard/run-detail.js";
 import { HASH_A } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { makeWorld, queuedEventOf, runRecordOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { replayCheckpointOf } from "./timeline-evidence-fixture.js";
@@ -37,7 +38,7 @@ function creditBoundReplays(w: DashboardWorld): void {
   w.authority.put(runRecordOf({ seed: 1, attempt: 4, lifecycle: { state: "terminal", outcome: "done", endedAt: w.clock.now().toISOString() } }));
 }
 
-function assertBoundMembers(members: readonly { nodeId: string; state: string; replayedFrom?: { attempt: number; claimGeneration: number } }[] | undefined): void {
+function assertBoundMembers(members: readonly TimelineStepWire["members"][number][] | undefined): void {
   assert.equal(members?.length, 23);
   for (const member of members?.slice(0, 21) ?? []) {
     if (member.nodeId === "read-0" || member.nodeId === "read-1") {

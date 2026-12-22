@@ -1,12 +1,10 @@
 import { SearchPersonOrg } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { defineReferenceCheck } from "../../../src/workflow-kit/reference-check.js";
 import { workflowContractFingerprint } from "../../../src/workflow-kit/fingerprints.js";
-import { flattenEntries } from "../../../src/workflow-kit/workflow-entry-graph.js";
 import { z } from "zod";
-import type { WorkflowAuthor, WorkflowDefinitionSpec } from "../../../src/workflow-kit/workflow-definition.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../../src/models/workflow/presentation.js";
 import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-role.js";
-import { compileWorkflow, defineWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { compileWorkflow, defineWorkflow, flattenEntries, type WorkflowAuthor, type WorkflowDefinitionSpec } from "../../../src/workflow-kit/workflow-definition.js";
 import { PersonLookupCanonicalInput, PersonLookupInput } from "../../../src/workflows/person-lookup/workflow.js";
 import type { ChildVisibility } from "../../../src/models/workflow/delegation-policy.js";
 

@@ -5,14 +5,16 @@ import { z } from "zod";
 import { SearchPersonOrg } from "../../src/models/systems/ucpath/search-person-org.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../src/models/workflow/presentation.js";
 import { defineWorkflowRole } from "../../src/workflow-kit/validation/module-role.js";
-import { type AnyWorkflowEntry, type WorkflowAuthor, compileWorkflow, defineWorkflow, projectRunTimeline, workflowEntryKinds } from "../../src/workflow-kit/workflow-definition.js";
+import {
+  type AnyWorkflowEntry, type WorkflowAuthor, compileWorkflow, defineWorkflow, flattenEntries, projectRunTimeline, workflowEntryKinds,
+} from "../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowTerminalResultExecution } from "../../src/workflow-kit/workflow.js";
 import { PersonLookupCanonicalInput, PersonLookupInput, personLookupWorkflow } from "../../src/workflows/person-lookup/workflow.js";
 import { personLookupDescriptor } from "../support/helpers/registered-workflows.js";
 import { UcpathDeletePendingTerminations } from "../../src/models/systems/ucpath/delete-pending-terminations.js";
 import { UcpathReadPendingTerminationSet } from "../../src/models/systems/ucpath/read-pending-termination-set.js";
 import { UcpathStagePendingTerminationSweep } from "../../src/models/systems/ucpath/stage-pending-termination-sweep.js";
-import { ItemIdSchema, WorkflowIdSchema, EidSchema } from "../../src/rules/identity/ids.js";
+import { ItemIdSchema, WorkflowIdSchema, EidSchema, PositiveIntSchema } from "../../src/rules/identity/ids.js";
 import { compileFixtureWorkflow, everyEntryKindWorkflow } from "../support/fixtures/workflow-definition-fixtures.js";
 import { projectStartSteps } from "../../src/backend/runs/start/step-selection.js";
 import { CANONICAL_FIELDS } from "../../src/models/fields/registry.js";
@@ -21,7 +23,6 @@ import { defineCanonicalInput } from "../../src/models/workflow/canonical-input.
 import { loadCheckpoint, RunCheckpointRecordSchema } from "../../src/models/workflow/checkpoint.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
 import { workflowContractFingerprint, taskImplFingerprint } from "../../src/workflow-kit/fingerprints.js";
-import { flattenEntries } from "../../src/workflow-kit/workflow-entry-graph.js";
 import { QUEUED_RUN } from "../support/fixtures/phase1f-run-fixtures.js";
 
 const { lookupInput, fixtureWorkflow } = createSearchWorkflowDefinitionFixtures();
@@ -79,7 +80,9 @@ describe("workflow definition entry algebra", () => {
       runId: QUEUED_RUN.envelope.runId, nodeId: "first", attempt: 1, claimGeneration: 1,
       descriptorVersion: descriptor.version, contractFingerprint: legacy, implFingerprint,
       output: { schemaHash: outputSchemaHash, value: SearchPersonOrg.example }, provenance: [], writtenAt: QUEUED_RUN.envelope.enqueuedAt });
-    const expectation = { descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint, implFingerprint, outputSchemaHash };
+    const expectation = {
+      descriptorVersion: PositiveIntSchema.parse(descriptor.version), contractFingerprint: descriptor.contractFingerprint, implFingerprint, outputSchemaHash,
+    };
     expect(loadCheckpoint(checkpoint, expectation, SearchPersonOrg.output)).toMatchObject({ found: false, reason: "contract-fingerprint-mismatch" });
     expect(loadCheckpoint(checkpoint, { ...expectation, contractFingerprint: legacy }, SearchPersonOrg.output)).toMatchObject({ found: true });
   });

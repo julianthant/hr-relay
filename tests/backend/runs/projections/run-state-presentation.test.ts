@@ -31,14 +31,18 @@ it("requires a retained authenticated replay for the displayed run, even with an
   const laterClaim = runRecordOf({ seed: 1, attempt: 2, claimGeneration: run.claimGeneration + 1,
     lifecycle: { state: "terminal", outcome: "done", endedAt: at } });
   assert.equal(replayPresentation(laterClaim, { readReplayEvent: () => event }, checkpoints)("read"), undefined);
-  assert.equal(replayPresentation(run, { readReplayEvent: () => event }, () => [RunCheckpointRecordSchema.parse({ ...checkpoint, output: { schemaHash: HASH_B, value: { changed: true } } })])("read"), undefined);
+  const changed = RunCheckpointRecordSchema.parse({ ...checkpoint, output: { schemaHash: HASH_B, value: { changed: true } } });
+  assert.equal(replayPresentation(run, { readReplayEvent: () => event }, () => [changed])("read"), undefined);
 });
 
 it("credits a retained dependency only for its exact completed run", () => {
   const dependencies = [{ state: "resolved", nodeId: checkpoint.nodeId,
     checkpoint: { runId: checkpoint.runId, workflowId: checkpoint.workflowId, itemId: checkpoint.itemId, attempt: checkpoint.attempt, claimGeneration: checkpoint.claimGeneration },
     descriptorVersion: checkpoint.descriptorVersion, contractFingerprint: checkpoint.contractFingerprint, implFingerprint: checkpoint.implFingerprint,
-    outputSchemaHash: checkpoint.output.schemaHash, outputDigest: deriveCheckpointOutputDigest(checkpoint.output), provenanceDigest: deriveCheckpointProvenanceDigest(checkpoint.provenance) }] as const;
+    outputSchemaHash: checkpoint.output.schemaHash,
+    outputDigest: deriveCheckpointOutputDigest(checkpoint.output),
+    provenanceDigest: deriveCheckpointProvenanceDigest(checkpoint.provenance),
+  }] as const;
   const result = { schemaHash: HASH_B, value: {} };
   const record = RunResultRecordSchema.parse({ runId: envelope.runId, workflowId: envelope.workflow, attempt: envelope.attempt,
     descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint, configFingerprint: envelope.configFingerprint,

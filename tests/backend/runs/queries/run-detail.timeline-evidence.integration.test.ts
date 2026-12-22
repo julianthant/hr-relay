@@ -10,7 +10,10 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { timelineEventDuration } from "../../../../src/models/dashboard/run-detail.js";
 import { DAY } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
-import { descriptorWith, descriptorNamed, CATEGORIES, detailOf, spanBase, ranFor, seedRun, checkpointOf, replayCheckpointOf, terminal, SEED, NODE, deps, executeOnce } from "./timeline-evidence-fixture.js";
+import {
+  descriptorWith, descriptorNamed, CATEGORIES, detailOf, spanBase, ranFor, seedRun,
+  checkpointOf, replayCheckpointOf, terminal, SEED, NODE, deps, executeOnce,
+} from "./timeline-evidence-fixture.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());

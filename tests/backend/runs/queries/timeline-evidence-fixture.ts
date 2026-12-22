@@ -132,8 +132,13 @@ export function seedRun(w: DashboardWorld, seed = 1, replay = false): void {
 
 export function checkpointOf(
   w: DashboardWorld,
-  input: Readonly<{ nodeId: string; runSeed: number; attempt?: number; claimGeneration?: number;
-    descriptor?: Pick<RunCheckpointRecord, "descriptorVersion" | "contractFingerprint"> }>,
+  input: Readonly<{
+    nodeId: string;
+    runSeed: number;
+    attempt?: number;
+    claimGeneration?: number;
+    descriptor?: Pick<RunCheckpointRecord, "descriptorVersion" | "contractFingerprint">;
+  }>,
 ): void {
   w.authority.putCheckpoint(RunCheckpointRecordSchema.parse({
     workflowId: "person-lookup",
