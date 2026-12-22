@@ -300,11 +300,15 @@ value strip. Continue anyway answers the review. Cancel run uses the served queu
 
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
-`check-parked-write` read is served. Saved sends `recheck-write`: Relay reads the record and settles
-only when the contract's declared attempt attribution confirms it or, when the contract declares none,
-the read returns the exact termination transaction ID the operator entered. When a contract declares
-attribution and the operator names an ID, both must hold. Any other result, including a matching
-record, keeps the write parked. See [attempt attribution](write-safety.md#attempt-attribution). When the server's `acceptsTransactionId`
+`check-parked-write` read is served. Saved sends `answer-parked-write`; the server validates the
+served choice and derives `operatorConfirmedSaved` on `recheck-write`. Relay checks for one matching
+record and records the operator's confirmation when the contract declares complete stable membership.
+A declared attempt attribution must also confirm the write, and a write that takes a transaction ID
+needs the exact ID. Any other result keeps the write parked. Check again never settles a write.
+The Saved choice for an ineligible contract says that Relay cannot confirm it and that it stays parked.
+A write parked by an earlier build also stays parked. Logs shows every answered decision from
+`settledSaveDecisions` in settlement order with who answered, when and the served hint. See
+[attempt attribution](write-safety.md#attempt-attribution). When the server's `acceptsTransactionId`
 (the completion-contract predicate the runtime probe uses) is true, Saved requires the transaction
 number and sends it with the recheck. Not saved composes `resolve-write-absent`. No answer settles a
 write from the operator's statement alone. Every choice uses its served command confirmation and
@@ -911,8 +915,9 @@ run data is not deleted by that notice.
 UI catalog requests show UI catalog removed. Phone/mobile Capture Mode has no route or bundle.
 Diagnostic screenshots, OCR source PDFs, and spreadsheet intake remain distinct supported surfaces.
 
-`kit.html` is the design-system specimen, built alongside the dashboard. In a staging or development
-checkout, `npm run web` serves it at `/kit.html` on the Vite address. It renders actual primitives
+`kit.html` is the design-system specimen. The production build leaves it out, so the dashboard does
+not load components that only the specimen uses. In a staging or development checkout, `npm run web`
+serves it at `/kit.html` on the Vite address. It renders actual primitives
 without app/client/feature imports or registered workflow IDs as specimen values. It is not an
 operator service surface.
 

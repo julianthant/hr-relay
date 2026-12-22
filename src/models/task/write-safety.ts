@@ -3,7 +3,7 @@ import { NegativeSettlementPolicySchema, probeVerdictSchema } from "../../rules/
 import type { JsonValue } from "../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../failures/error-catalog.js";
-import { TaskIdSchema } from "../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, NodeIdSchema, TaskIdSchema, type NodeId } from "../../rules/identity/ids.js";
 
 type IsAny<Value> = 0 extends (1 & Value) ? true : false;
 export type CanonicalJsonSchema<Schema extends z.ZodType> =
@@ -69,6 +69,18 @@ export interface Idempotency<Input extends z.ZodType> {
   readonly recoveryAbsence: z.input<typeof NegativeSettlementPolicySchema>;
 }
 
+export const SavedRecordIdentitySchema = z.tuple([BrowserSystemIdSchema, z.string().min(1), z.string().min(1), z.string().min(1)]).readonly();
+export type SavedRecordIdentity = z.infer<typeof SavedRecordIdentitySchema>;
+
+type SavedObservationSource = Readonly<{
+  schema: z.ZodType;
+  identify: (value: unknown) => readonly SavedRecordIdentity[];
+}>;
+
+export function savedObservationSource<Schema extends z.ZodType>(schema: Schema, identify: (value: z.output<Schema>) => readonly SavedRecordIdentity[]): SavedObservationSource {
+  return { schema, identify: value => identify(schema.parse(value)) };
+}
+
 export interface WriteSafety<
   Input extends z.ZodType,
   Output extends z.ZodType,
@@ -81,6 +93,18 @@ export interface WriteSafety<
     proof: z.output<Proof>;
     attempt: Readonly<{ writeAttemptId: string; generation: number; fencedAt: string; bindingProofDigest: string }>;
   }>) => boolean;
+  readonly savedRecovery?: Readonly<{
+    membership: "complete-and-stable";
+    identify: (proof: z.output<Proof>) => SavedRecordIdentity;
+    observations?: readonly SavedObservationSource[];
+    competingWrite?: Readonly<{
+      sourceNode: NodeId;
+      businessKeyPrefix: (proof: z.output<Proof>) => string;
+      matches: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
+      missingSource: string;
+      conflict: string;
+    }>;
+  }>;
   readonly currentPresence?: Readonly<{
     scope: "every-reuse" | "prior-run";
     failureCode: ErrorCatalogCode;
@@ -130,6 +154,15 @@ export const WriteSafetyRuntimeSchema = z.strictObject({
   completion: CompletionCheckRuntimeSchema,
   matchesRetainedProof: RuntimeFunctionSchema.optional(),
   attemptAttribution: RuntimeFunctionSchema.optional(),
+  savedRecovery: z.strictObject({
+    membership: z.literal("complete-and-stable"),
+    identify: RuntimeFunctionSchema,
+    observations: z.array(z.strictObject({ schema: RuntimeZodTypeSchema, identify: RuntimeFunctionSchema })).readonly().optional(),
+    competingWrite: z.strictObject({
+      sourceNode: NodeIdSchema, businessKeyPrefix: RuntimeFunctionSchema, matches: RuntimeFunctionSchema,
+      missingSource: z.string().min(1), conflict: z.string().min(1),
+    }).optional(),
+  }).optional(),
   currentPresence: z.strictObject({
     scope: z.enum(["every-reuse", "prior-run"]),
     failureCode: ErrorCatalogCodeSchema,

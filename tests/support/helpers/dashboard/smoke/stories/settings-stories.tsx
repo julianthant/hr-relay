@@ -94,7 +94,7 @@ const RUNTIME = {
 } satisfies Record<RuntimeState, Story>;
 
 const CREDENTIALS = {
-  available: scene("Account with UCSD sign-in saved", { section: "account", story: { ready: 'text="UCSD sign-in"' } }),
+  available: scene("Account with UCSD sign-in saved", { section: "account", story: { ready: '[aria-label="UCSD sign-in"]' } }),
   unknown: scene("Account with the credential store unavailable", { section: "account", server: { credentials: "unavailable" }, story: { ready: 'text=/Credentials unavailable/' } }),
 } satisfies Record<CredentialStore, Story>;
 
@@ -182,7 +182,7 @@ const ACTION = {
 } satisfies Record<AccountAction, Story>;
 
 type DuoKeysStory = "loading" | "unavailable" | "one-key" | "several-keys" | "rename" | "confirm-removal" | "last-key-removed";
-const showSecurity = (page: Page): Promise<void> => page.getByRole("group", { name: "Security", exact: true }).scrollIntoViewIfNeeded();
+const showSecurity = (page: Page): Promise<void> => page.getByRole("group", { name: "Duo security keys", exact: true }).scrollIntoViewIfNeeded();
 const duoKeys = (title: string, keys: NonNullable<AccountStub["duoKeys"]>, ready: string, play?: Scene["play"]): Story =>
   onAccount(title, play === undefined ? showSecurity : then(showSecurity, play), ready, { host: { account: { duoKeys: keys } } });
 const WORK_KEY = [DUO_WORK_KEY];
@@ -197,7 +197,7 @@ const DUO_KEYS = {
   unavailable: duoKeys("Duo security keys unavailable", "unavailable", 'text="Duo keys unavailable"'),
   "one-key": duoKeys("One Duo security key", WORK_KEY, 'text="Work security key"'),
   "several-keys": duoKeys("Several Duo security keys", [...WORK_KEY, { id: "b".repeat(64), shortId: "bC34de56", addedAt: "2026-09-02T12:00:00.000Z" }], 'text="Key bC34de56"'),
-  rename: duoKeys("Rename a Duo security key", WORK_KEY, 'text="Rename security key"', then(click("Rename Work security key"), type("Timekeeper name", "Office security key"))),
+  rename: duoKeys("Rename a Duo security key", WORK_KEY, 'text="Rename security key"', then(click("Rename Work security key"), type("Name", "Office security key"))),
   "confirm-removal": duoKeys("Confirm removal of a Duo security key", WORK_KEY, 'text="Remove security key?"', click("Remove Work security key")),
   "last-key-removed": duoKeys("The last Duo security key was removed", WORK_KEY, 'role=button[name="Set up"s]', then(click("Remove Work security key"), finishDuoRemoval)),
 } satisfies Record<DuoKeysStory, Story>;

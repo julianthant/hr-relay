@@ -172,7 +172,7 @@ export const ProtectedSettingsCurrentRecordSchema = z.strictObject({
 export type ProtectedSettingsCurrentRecord = z.infer<typeof ProtectedSettingsCurrentRecordSchema>;
 
 export {
-  AuthorityUpgradePhaseSchema, AuthorityEvidenceSchemaUpgradeRecordSchema, AuthorityUpgradeRecordSchema,
+  AuthorityEvidenceSchemaUpgradeRecordSchema, AuthorityUpgradeRecordSchema,
   type AuthorityUpgradeRecord, type AuthorityForwardUpgradeRecord,
   type AuthorityEvidenceSchemaUpgradeRecord, RunExistenceSchema,
   type RunExistence, RunRecordRefusalSchema, type RunRecordRefusal,

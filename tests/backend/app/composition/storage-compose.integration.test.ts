@@ -551,7 +551,7 @@ try {
     const recheck = requested.recheck;
     newer.withAuthorityTransaction(() => {
       newer.writes.commitRecheckedParkedWrite({ commit, checkpoint: { ...checkpoint, claimGeneration: running.run.claimGeneration }, claim: recheckClaim,
-        expectedIntentVersion: requested.version, resolution: { commandId: command.commandId, auditId: recheck.auditId,
+        expectedIntentVersion: requested.version, observedRunVersion: running.run.version, resolution: { commandId: command.commandId, auditId: recheck.auditId,
           expectedRunVersion: before.version, writeIntentId: intent.writeIntentId, writeAttemptId: intent.currentAttemptId,
           generation: intent.generation, bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
           runId: before.runId, runAttempt: intent.runAttempt, decision: "present", resolvedAt: clock.now().toISOString() } });

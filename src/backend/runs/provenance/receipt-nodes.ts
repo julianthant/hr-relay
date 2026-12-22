@@ -213,7 +213,7 @@ function missingNode(context: NodeRow) {
   }
 }
 
-function recordObservations(context: TaskRow) {
+function recordObservations(context: TaskRow, confirmedAction: EvidenceEntryId | undefined) {
   const { node, record, run, envelope, entryId, id, evidence, declaredDetails, observations, composition, contract, byNode } = context;
   const scope = scopeOf(node);
   const replayed = record.runId !== envelope.runId || record.attempt !== envelope.attempt
@@ -239,6 +239,7 @@ function recordObservations(context: TaskRow) {
       leaf,
       scope,
       provenance,
+      confirmedAction,
       replayed,
       checkpointFingerprint,
       writtenAt: record.writtenAt,
@@ -254,11 +255,10 @@ function recordObservations(context: TaskRow) {
 
 function observedNode(context: TaskRow) {
   const { record, node, contract, actions, entryId, id, decisions, evidence, generatedAt, reuse, warnings, verification, terminalDependencies } = context;
-  const replayed = recordObservations(context);
   const occurredAt = record.writtenAt;
-  if (node.kind === "transaction") {
-    transactionAction(context, node);
-  } else {
+  const confirmedAction = node.kind === "transaction" ? transactionAction(context, node) : undefined;
+  const replayed = recordObservations(context, confirmedAction);
+  if (node.kind !== "transaction") {
     actions.push({
       id: entryId("action", `${id}.read`),
       taskId: contract.id,

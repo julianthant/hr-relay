@@ -37,7 +37,9 @@ export const isCancelOption = (option: DecisionOptionWire): boolean => option.se
 export const choiceOptions = (decision: RunDecisionWire): readonly DecisionOptionWire[] => decision.options.filter(option => !isCancelOption(option));
 export const recommendedOption = (decision: RunDecisionWire): DecisionOptionWire | undefined => {
   const choices = choiceOptions(decision);
-  return choices.find(option => option.recommended) ?? choices[0];
+  const recommendation = choices.find(option => option.recommended);
+  if (decision.type === "write-parked" || decision.type === "write-unknown" || decision.type === "read-back-failed") return recommendation;
+  return recommendation ?? choices[0];
 };
 
 export function typedPickRow(table: CandidateTableWire, typed: string): CandidateTableWire["rows"][number] | undefined {
