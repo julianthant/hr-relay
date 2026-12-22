@@ -30,24 +30,28 @@ function oathSaveSnapshot(button: Element, expected: OathSaveExpected) {
   const doc = button.ownerDocument, view = doc.defaultView;
   if (!view) throw new Error("commit control has no active window");
   return (submitForm?: HTMLFormElement | null): OathSaveVerdict => {
-    const value = (selector: string) => {
-      const [node, ...duplicates] = Array.from(doc.querySelectorAll(selector));
-      if (duplicates.length !== 0 || !(node instanceof HTMLElement) || node.hidden) return;
-      const style = view.getComputedStyle(node);
-      return ["none", "contents"].includes(style.display) || style.visibility === "hidden" || node.getClientRects().length === 0 ? undefined : node.innerText.trim() || undefined;
+    const fields = {
+      value(selector: string) {
+        const [node, ...duplicates] = Array.from(doc.querySelectorAll(selector));
+        if (duplicates.length !== 0 || !(node instanceof HTMLElement) || node.hidden) return;
+        const style = view.getComputedStyle(node);
+        return ["none", "contents"].includes(style.display) || style.visibility === "hidden" || node.getClientRects().length === 0 ? undefined : node.innerText.trim() || undefined;
+      },
+      postedValue(owner: HTMLFormElement, name: string) {
+        const [field, ...duplicates] = Array.from(owner.elements).filter(field => field.getAttribute("name") === name);
+        return duplicates.length === 0 && field instanceof HTMLInputElement && !field.matches(":disabled, datalist *")
+          && !["button", "reset", "submit", "image", "file"].includes(field.type)
+          && (!["checkbox", "radio"].includes(field.type) || field.checked) ? field.value : undefined;
+      },
     };
-    const postedValue = (owner: HTMLFormElement, name: string) => {
-      const [field, ...duplicates] = Array.from(owner.elements).filter(field => field.getAttribute("name") === name);
-      return duplicates.length === 0 && field instanceof HTMLInputElement && !field.matches(":disabled, datalist *")
-        && !["button", "reset", "submit", "image", "file"].includes(field.type)
-        && (!["checkbox", "radio"].includes(field.type) || field.checked) ? field.value : undefined;
-    };
-    const eid = value(expected.eidSelector), name = value(expected.nameSelector), forms = [...doc.querySelectorAll('input[name="emplId"]')];
+    const eid = fields.value(expected.eidSelector);
+    const name = fields.value(expected.nameSelector);
+    const forms = [...doc.querySelectorAll('input[name="emplId"]')];
     if ((eid && eid !== expected.emplId) || (name && name !== expected.displayedName)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
     if (!eid || !name || doc.querySelectorAll(expected.datesSelector).length !== 1) return { dispatch: "refused", refusal: "OATH_PROFILE_UNREADABLE" };
     if (forms.length > 1 || !forms.every(input => input instanceof HTMLInputElement && input.value === expected.emplId)
-      || (submitForm && postedValue(submitForm, "emplId") !== expected.emplId)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
-    const dates = [value(expected.dateSelector), ...(submitForm ? [postedValue(submitForm, "date")] : [])];
+      || (submitForm && fields.postedValue(submitForm, "emplId") !== expected.emplId)) return { dispatch: "refused", refusal: "OATH_IDENTITY_MISMATCH" };
+    const dates = [fields.value(expected.dateSelector), ...(submitForm ? [fields.postedValue(submitForm, "date")] : [])];
     const observedDate = dates.map(raw => raw?.replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u,
       (_date, month: string, day: string, year: string) => `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`) ?? "")
       .find(date => date !== expected.signatureDate);
@@ -62,29 +66,37 @@ function guardOathSave(button: Element, snapshot: ReturnType<typeof oathSaveSnap
   const form = control?.form, nativeSubmit = form != null && control?.type === "submit";
   let state = snapshot(), clickReady = false;
   const verdict = Promise.withResolvers<OathSaveVerdict>();
-  const eligible = (event: Event) => event instanceof SubmitEvent
-    ? clickReady && !event.defaultPrevented && event.target === form && event.submitter === button && control?.form === form : !clickReady;
-  const completesSave = (event: Event) => event.eventPhase === Event.BUBBLING_PHASE && (event.type === "submit" || (clickReady && !nativeSubmit));
-  const inspect = (event: Event) => {
-    if (event.type !== "submit" && !event.composedPath().includes(button)) return;
-    let accept = false;
-    try {
-      if (state.dispatch !== "pending" || !event.isTrusted || !eligible(event)) return;
-      state = snapshot(event.type === "submit" ? form : undefined);
-      accept = state.dispatch === "pending";
-      if (accept && event.type === "click" && event.eventPhase === Event.BUBBLING_PHASE) clickReady = true;
-      if (accept && completesSave(event)) state = { dispatch: "accepted" };
-    } finally {
-      if (!accept) {
-        if (state.dispatch === "pending") state = { dispatch: "refused", refusal: "OATH_PROFILE_UNREADABLE" };
-        event.preventDefault();
-        event.stopImmediatePropagation();
+  const guard = {
+    eligible(event: Event) {
+      return event instanceof SubmitEvent
+        ? clickReady && !event.defaultPrevented && event.target === form && event.submitter === button && control?.form === form : !clickReady;
+    },
+    completesSave(event: Event) {
+      return event.eventPhase === Event.BUBBLING_PHASE && (event.type === "submit" || (clickReady && !nativeSubmit));
+    },
+    inspect(event: Event) {
+      if (event.type !== "submit" && !event.composedPath().includes(button)) return;
+      let accept = false;
+      try {
+        if (state.dispatch !== "pending" || !event.isTrusted || !guard.eligible(event)) return;
+        state = snapshot(event.type === "submit" ? form : undefined);
+        accept = state.dispatch === "pending";
+        if (accept && event.type === "click" && event.eventPhase === Event.BUBBLING_PHASE) clickReady = true;
+        if (accept && guard.completesSave(event)) state = { dispatch: "accepted" };
+      } finally {
+        if (!accept) {
+          if (state.dispatch === "pending") state = { dispatch: "refused", refusal: "OATH_PROFILE_UNREADABLE" };
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        if (state.dispatch !== "pending") verdict.resolve(state);
       }
-      if (state.dispatch !== "pending") verdict.resolve(state);
-    }
+    },
   };
-  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "submit"]) view.addEventListener(type, inspect, { capture: true, signal: listen.signal });
-  for (const type of ["click", "submit"]) view.addEventListener(type, inspect, { signal: listen.signal });
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "submit"]) {
+    view.addEventListener(type, event => guard.inspect(event), { capture: true, signal: listen.signal });
+  }
+  for (const type of ["click", "submit"]) view.addEventListener(type, event => guard.inspect(event), { signal: listen.signal });
   return {
     verdict: verdict.promise,
     stop() {
