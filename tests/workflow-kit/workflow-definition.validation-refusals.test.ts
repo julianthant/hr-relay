@@ -105,6 +105,18 @@ it("projects the compiled Work-Study run timeline with reference comparisons and
             "label": "Plan work-study transaction",
           },
           {
+            "id": "active-status",
+            "label": "Verify active employment and PayPath date",
+          },
+          {
+            "id": "review-work-study-date",
+            "label": "Review the verified hire date",
+          },
+          {
+            "id": "kronos-clock-in",
+            "label": "Verify a current-month New Kronos In punch",
+          },
+          {
             "id": "save-transaction",
             "label": "Save and Submit the work-study transaction",
           },

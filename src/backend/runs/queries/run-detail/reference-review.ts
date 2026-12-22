@@ -24,9 +24,14 @@ import { currentWorkbookAtRevision } from "../../../workbooks/workbook-library-s
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 
 import { hireReviewCheckpoint, hireReviewFacts, hireReviewDecision, resolveHireAnswer } from "./hire-review.js";
+import { isWorkStudyDateGate, workStudyDateDetail, workStudyDateResult } from "./work-study-date-review.js";
 
 export function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecord, gateId: string): RunDecisionWire | undefined {
   const arms = findGateDecision(authority.envelope.workflow, gateId)?.arms;
+  if (isWorkStudyDateGate(gateId) && arms !== undefined) {
+    const detail = workStudyDateDetail(deps, authority);
+    return detail === undefined ? undefined : referenceReviewDecision(deps, authority, arms, { gateId, ...detail });
+  }
   const comparison = referenceComparisonForGate(gateId);
   if (comparison !== undefined && arms !== undefined) {
     return referenceDecision(deps, authority, { gateId, comparison, arms });
@@ -113,12 +118,18 @@ function resolveReferenceReviewAnswer(deps: RunDetailQueryDeps, answer: GateArmA
   if (authority.lifecycle.state !== "parked-gate" || authority.lifecycle.gateId !== gateId
     || authority.version !== answer.target.expectedVersion || answer.payload.arm !== "continue" || answer.payload.rowId !== undefined) return refused("invalid-state", REFERENCE_CHECK_REVIEW_TEXT.stale);
   const { commandId, requestedAt, requestedBy, source, target } = answer;
+  if (isWorkStudyDateGate(gateId)) {
+    const result = workStudyDateResult(deps, authority);
+    if (result === undefined) return refused("invalid-state", "The verified hire date is unavailable.");
+    return { state: "accepted", request: parseCommand({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate", target,
+      payload: { result } }) };
+  }
   return { state: "accepted", request: parseCommand({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate",
     target, payload: { result: { schemaHash: deriveSchemaHash(ReferenceReviewSchema, "output"), value: { decision: "continue" } } } }) };
 }
 
 export function resolveGateArmAnswer(deps: RunDetailQueryDeps, answer: GateArmAnswerRequest, journaled: CommandRequest | undefined): IdentityGateAnswerResolution {
-  if (referenceComparisonForGate(answer.target.gateId) !== undefined)
+  if (isWorkStudyDateGate(String(answer.target.gateId)) || referenceComparisonForGate(answer.target.gateId) !== undefined)
     return resolveReferenceReviewAnswer(deps, answer, journaled);
   return resolveHireAnswer(deps, answer, journaled);
 }

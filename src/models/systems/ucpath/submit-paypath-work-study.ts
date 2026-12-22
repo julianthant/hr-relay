@@ -1,4 +1,3 @@
-/** The COMMIT arm for the reviewed person, effective date and position. */
 import { z } from "zod";
 import { ContractFieldPathSchema, defineTaskContract } from "../../task/task-contract.js";
 import { TaskIdSchema, taskId } from "../../../rules/identity/ids.js";
@@ -7,7 +6,6 @@ import {
   UcpathWorkStudyTransactionProofSchema, ucpathWorkStudyIdempotencyKey, workStudyProofExample, type UcpathWorkStudyTransactionProof,
 } from "./match-paypath-work-study.js";
 
-/** The commit's own read-back of the transaction it filed: a claim the mandatory verifier re-reads independently. */
 export const UcpathSubmitPayPathWorkStudyOutputSchema = z.strictObject({ receipt: UcpathWorkStudyTransactionProofSchema });
 
 export const UcpathSubmitPayPathWorkStudy = defineTaskContract({
@@ -37,6 +35,10 @@ export const UcpathSubmitPayPathWorkStudy = defineTaskContract({
     idempotency: {
       probe: { taskId: TaskIdSchema.parse("ucpath/match-paypath-work-study"), effect: "read" },
       key: ucpathWorkStudyIdempotencyKey,
+      conflictingKeys: input => input.originalDate === undefined ? [] : [
+        ucpathWorkStudyIdempotencyKey({ ...input, effectiveDate: input.originalDate }),
+        ["ucpath:paypath-work-study", input.emplId, input.originalDate].join("|"),
+      ],
       retiredKeys: [{
         key: input => ["ucpath:paypath-work-study", input.emplId, input.effectiveDate].join("|"),
         reason: "the earlier employee and date key did not identify the reviewed position",

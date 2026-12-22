@@ -1,3 +1,4 @@
+import { workStudyDrivers } from "../../../fixtures/work-study-drivers.js";
 import { createDeterministicI9Driver } from "../../../../../src/backend/systems/i9/driver/fake.js";
 import { createDeterministicCrmOnboardingDriver } from "../../../../../src/backend/systems/crm/driver/fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../../src/backend/systems/ucpath/driver/fake.js";
@@ -46,6 +47,7 @@ export const WORK_STUDY_SCRIPT: ScriptedWorkflow = {
     const current = (): PayPathWorld => paypathOf(world.run().subject);
 
     const paypath: UcpathPayPathDriver & Pick<PayPathWorld, "readTransactionFindings" | "read"> = {
+      checkWorkStudyDate: async () => ({ emplRecord: "0", observedAt: "2026-08-03T18:00:00.000Z" }),
       readPayPathPosition: async (input) => { await world.hold(); return current().readPayPathPosition(input); },
       stagePayPathWorkStudy: async (target) => { await world.hold(); return current().stagePayPathWorkStudy(target); },
       readPayPathSubject: () => current().readPayPathSubject(),
@@ -58,7 +60,8 @@ export const WORK_STUDY_SCRIPT: ScriptedWorkflow = {
       readTransactionFindings: (input) => current().readTransactionFindings(input),
       read: (id) => current().read(id),
     };
-    return { ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) };
+    const drivers = () => workStudyDrivers(paypath, { emplId: world.run().subject });
+    return { ucpath: () => drivers().ucpath(), "new-kronos": () => drivers()["new-kronos"]() };
   },
 };
 

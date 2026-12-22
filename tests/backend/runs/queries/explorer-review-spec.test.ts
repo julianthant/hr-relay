@@ -7,6 +7,7 @@ import { ExplorerWorkflowWireSchema, type ExplorerWorkflowWire } from "../../../
 import { ExplorerReviewSpecSchema, type ExplorerReviewSpec } from "../../../../src/models/dashboard/explorer-review-spec.js";
 import { failureCodeFromTaskCode, operatorFailureSentence } from "../../../../src/models/failures/error-catalog.js";
 import { isUnlistedStorageFailure, operatorFailureLabel } from "../../../../src/models/failures/failure-labels.js";
+import { ReadWorkbookResult } from "../../../../src/models/processing/workbooks/read-result.js";
 import { contractSchemaLeaves } from "../../../../src/models/validation/contract-boundary.js";
 import { WorkflowStepReviewSchema } from "../../../../src/models/workflow/review-spec.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
@@ -47,6 +48,17 @@ it("serves every readable definition with its ordered steps and every declared t
     }
     assert.ok(decisions(review).every(block => block.outcomes.every(outcome => outcome.label !== "Anything else")), entry.id);
   }
+});
+
+it("leaves workbook storage failures to the shared unlisted failure line", () => {
+  const codes = ReadWorkbookResult.errorCodes;
+  const entries = workflows().filter(entry => entry.nodes.some(node => node.tasks.some(task => task.taskId === ReadWorkbookResult.id)));
+  assert.ok(entries.length > 0);
+  for (const entry of entries) {
+    assert.equal(entry.reviewSpec.unlistedFailure, "Anything not listed stops the run with a failure card.");
+    assert.ok(decisions(entry.reviewSpec).every(block => block.outcomes.every(outcome => !codes.some(code => code === outcome.value))));
+  }
+  assert.ok(codes.every(code => isUnlistedStorageFailure(code)));
 });
 
 it("derives run options from Start run declarations only", () => {

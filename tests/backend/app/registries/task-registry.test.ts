@@ -17,7 +17,6 @@ describe("Person Lookup task implementations", () => {
         "crm/search-document-records",
         "crm/search-onboarding-records",
         "crm/verify-onboarding-record",
-        // The extraction service store lands before any descriptor consumes it.
         "extraction/extract-pdf-pages",
         "extraction/extract-spreadsheet",
         "i9/create-profile",
@@ -29,8 +28,6 @@ describe("Person Lookup task implementations", () => {
         "i9/stage-remote-record",
         "i9/verify-profile",
         "i9/verify-remote-record",
-        // Separations chunk 5's finalization family shares the SAME driver
-        // declaration as the separation form read.
         "kuali/match-separation-finalization",
 
         "kuali/read-separation-document",
@@ -40,6 +37,7 @@ describe("Person Lookup task implementations", () => {
         "kuali/verify-separation-finalization",
 
         "new-kronos/read-separation-timecard",
+        "new-kronos/read-work-study-clock-in",
         "new-kronos/search-employee",
 
         "normalization/read-contact-advice",
@@ -74,6 +72,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/read-paypath-position",
         "ucpath/read-pending-termination-set",
         "ucpath/read-transaction-findings",
+        "ucpath/read-work-study-assignment",
         "ucpath/save-emergency-contact",
         "ucpath/search-person-match",
         "ucpath/search-person-org",

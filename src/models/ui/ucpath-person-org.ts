@@ -75,13 +75,11 @@ export type UcpathPersonOrgDriver = SystemDriver<
   UcpathPersonOrgFields,
   UcpathPersonOrgObservations
 > & Readonly<{
-    /* The semantic Person Org operation used by the task store; its implementation owns every navigation, result-grid, drill-in and selection detail. */
-  searchPersonMatch(input: z.output<typeof SearchPersonMatch.input>): Promise<z.output<typeof SearchPersonMatchOutputSchema>>;
+    searchPersonMatch(input: z.output<typeof SearchPersonMatch.input>): Promise<z.output<typeof SearchPersonMatchOutputSchema>>;
   searchPersonOrg(
     input: z.output<typeof SearchPersonOrgInputSchema>,
-    retainAssignments?: true,
+    retainAssignments?: true | "work-study",
   ): Promise<SearchPersonOrgOutput>;
-  /** Reads Workforce Job Summary, every employee record as of `asOf`. */
   readJobSummary(input: Readonly<{ emplId: Eid; asOf?: LocalDate }>): Promise<UcpathJobSummaryRead>;
 }>;
 

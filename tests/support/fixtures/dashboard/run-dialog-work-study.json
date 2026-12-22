@@ -4,7 +4,7 @@
   "label": "Work-Study",
   "icon": "ClipboardCheck",
   "categoryId": "operations",
-  "descriptorFingerprint": "2c836851f4b90a3b4aed86d3bcef56f2204d973458863dff4274f0b81834adef",
+  "descriptorFingerprint": "aa57559a843bd98a1ed395f66edca1664d91c849f2a7c94f051469b8bb7ca027",
   "availability": {
     "state": "available"
   },
@@ -16,7 +16,7 @@
       "scope": "workbook-sources",
       "state": "ready"
     },
-    "summary": "Opens UCPath PayPath Actions for each employee and files the work-study transaction: the supplied effective date, reason JRL and pool F, with matching comments. Dry run fills it and saves nothing.",
+    "summary": "Checks active employment and a New Kronos In punch this Pacific month before filing in PayPath with reason JRL and pool F. Review any verified hire-date correction first. Dry run fills the form and saves nothing.",
     "enqueue": "reject-active",
     "version": 1,
     "inputRun": {
@@ -184,7 +184,8 @@
         "label": "Submit work-study transaction",
         "includedByDefault": true,
         "systems": [
-          "ucpath"
+          "ucpath",
+          "new-kronos"
         ],
         "control": {
           "state": "omittable",

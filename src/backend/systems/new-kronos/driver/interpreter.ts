@@ -1,7 +1,8 @@
+import { formatTimecardDate } from "../../../../rules/time/timecard-period.js";
 import type { Page } from "playwright";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { IsoInstantSchema } from "../../../../rules/identity/ids.js";
-import { foldSeparationTimecard, formatRangeBound } from "../../../../rules/kronos/separation-timecard.js";
+import { foldSeparationTimecard, formatRangeBound, periodAlignedResolutionRange, timecardRangeCoverage } from "../../../../rules/kronos/separation-timecard.js";
 import { readGrid } from "./timecard-grid-reader.js";
 import {
   NEW_KRONOS_TIMECARD_DISPLAYED_EID,
@@ -13,11 +14,17 @@ import type { KronosVisit } from "./driver-controls.js";
 import { POLL_INTERVAL_MS, NewKronosDriverError, tick } from "./driver-controls.js";
 import { searchEmployee } from "./employee-panel.js";
 import type { TimecardInput } from "./timecard-visit.js";
-import { visitTimecard } from "./timecard-visit.js";
+import { readPeriodLabel, readSubject, visitTimecard } from "./timecard-visit.js";
 
 class NewKronosRowPairingError extends NewKronosDriverError {
   override name = "NewKronosRowPairingError";
   readonly code = "timecard-unreadable";
+}
+
+async function confirmTimecard(visit: KronosVisit, input: TimecardInput, observedDisplayName: string, label: string) {
+  const finalSubject = await readSubject(visit, input);
+  if (observedDisplayName !== finalSubject.observedDisplayName) throw new NewKronosRowPairingError("Timecard name changed during the read");
+  if (await readPeriodLabel(visit) !== label) throw new NewKronosRowPairingError("Timecard range changed during the read");
 }
 
 async function readSeparationTimecard(visit: KronosVisit, input: TimecardInput): Promise<NewKronosTimecardRead> {
@@ -28,7 +35,12 @@ async function readSeparationTimecard(visit: KronosVisit, input: TimecardInput):
     applied: applied.parsed, assertCurrent, page, tick, POLL_INTERVAL_MS, NewKronosDriverError, NewKronosRowPairingError,
   });
   const fold = foldSeparationTimecard(rows, applied.parsed);
-  const daysCovered = new Set(rows.map((row) => `${String(row.month)}/${String(row.day)}`)).size;
+  await confirmTimecard(visit, input, observedDisplayName, applied.label);
+  const resolution = periodAlignedResolutionRange(applied.parsed);
+  const inPunchDates = rows.filter(row => /^(?:0?[1-9]|1[0-2]):[0-5]\d\s*(?:AM|PM)$/iu.test(row.punchIn.trim()))
+    .map(row => formatTimecardDate(row.month, row.day, resolution)).filter(date => fold.punchDates.includes(date));
+  const coverage = timecardRangeCoverage(rows, applied.parsed);
+  const daysCovered = coverage.expected.filter(day => coverage.observed.has(day)).length;
   const populatedRows = rows.filter((row) =>
     row.punchIn !== "" || row.punchOut !== "" || row.payCode !== ""
     || row.amount !== "" || row.daily !== "" || row.absence !== "").length;
@@ -56,6 +68,7 @@ async function readSeparationTimecard(visit: KronosVisit, input: TimecardInput):
       daysCovered,
       populatedRows,
       lastPunchDate: fold.lastPunchDate,
+      inPunchDates,
       punchDates: fold.punchDates,
       sickDates: fold.sickDates,
       holidayDates: fold.holidayDates,

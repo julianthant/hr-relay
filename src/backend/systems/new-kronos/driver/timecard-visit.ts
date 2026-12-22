@@ -69,7 +69,7 @@ const setRangeField = async (visit: KronosVisit, id: ElementId, value: string, l
   assertCurrent();
 };
 
-const readPeriodLabel = async (visit: KronosVisit): Promise<string> => {
+export const readPeriodLabel = async (visit: KronosVisit): Promise<string> => {
   const { assertCurrent, clock, page } = visit;
   assertCurrent();
   const label = await exactlyOne(assertCurrent, clock, page, NEW_KRONOS_TIMECARD_PERIOD_LABEL);
@@ -154,7 +154,7 @@ async function waitForTimecard(visit: KronosVisit, input: TimecardInput) {
   await closeSearchPanel(visit);
 }
 
-async function readSubject(visit: KronosVisit, input: TimecardInput) {
+export async function readSubject(visit: KronosVisit, input: TimecardInput) {
   const { assertCurrent, clock, page } = visit;
   assertCurrent();
   const idNode = await exactlyOne(assertCurrent, clock, page, NEW_KRONOS_TIMECARD_EMPLOYEE_ID);

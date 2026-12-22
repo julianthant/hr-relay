@@ -2,6 +2,10 @@ import { deepFreeze } from "../../rules/validation/immutability.js";
 import { WORKSHEET_ROW_CHOICE_GATE } from "../processing/workbooks/reference-choice.js";
 
 export const gateDecisionEntries = deepFreeze([
+  ...["work-study", "work-study-transaction"].map(workflowId => ({
+    workflowId, gateId: "review-work-study-date", decisionPath: "decision", resolution: { source: "operator" },
+    arms: [{ value: "continue", outcome: "approved", label: "Use verified hire date", summary: "The operator approved the verified hire date before filing." }],
+  })),
   ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention"].map(workflowId => ({
     workflowId, gateId: WORKSHEET_ROW_CHOICE_GATE, decisionPath: "decision", boundEvidencePath: "referenceDigest",
     resolution: { source: "workbook-reference", boundNodeId: "read-reference", boundOutputPath: "referenceDigest" },

@@ -39,6 +39,7 @@ export function declareUcpathReadEvidence({
         "contacts.pageStateId", "contacts.observation", "contacts.viewAll", "contacts.rowCount", "contacts.observedAt"),
     ],
     search: ["ucpath/search-person-org", "ucpath/search-person-org-assignments"].map(taskOutput).flatMap(scope => [
+      ...privateHr(scope, "selection.selected.emplRecord", "selection.selected.positionNumber"),
       ...population(scope, "results", "selection.candidateEids"),
       ...person(scope, "selection.selected.emplId", "selection.selected.name", "selection.searchName"),
       ...open(scope, "selection.status", "selection.selected", "selection.selected.department",

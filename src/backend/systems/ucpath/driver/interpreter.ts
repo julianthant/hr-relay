@@ -41,7 +41,7 @@ export interface UcpathPersonOrgOperations {
     assertCurrent: () => void,
     page: Page,
     input: z.output<typeof SearchPersonOrgInputSchema>,
-    retainAssignments?: true,
+    retainAssignments?: true | "work-study",
   ) => Promise<SearchPersonOrgOutput>;
   readonly readJobSummary: (
     assertCurrent: () => void,

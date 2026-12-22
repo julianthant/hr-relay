@@ -11,7 +11,7 @@ import { assertMintedMutationCapability } from "../../../../workflow-kit/mutatio
 
 export function refusePayPathOperations(): UcpathPayPathDriver {
   const refuse = async (): Promise<never> => { throw new Error("This UCPath fixture has no PayPath surface"); };
-  return { readPayPathPosition: refuse, stagePayPathWorkStudy: refuse, readPayPathSubject: refuse, submitPayPathWorkStudy: refuse };
+  return { checkWorkStudyDate: refuse, readPayPathPosition: refuse, stagePayPathWorkStudy: refuse, readPayPathSubject: refuse, submitPayPathWorkStudy: refuse };
 }
 
 export type FakePayPathSubmit = "files" | "alert" | "answer-lost" | "nothing-filed";
@@ -19,12 +19,17 @@ export type FakePayPathSubmit = "files" | "alert" | "answer-lost" | "nothing-fil
 type PayPathOptions = Readonly<{
   read?: UcpathPayPathRead; refusal?: UcpathPayPathRefusalCode; alertText?: string; now?: string;
   rows?: readonly UcpathTransactionFinding[]; stagedValues?: Partial<UcpathPayPathStagedValues>; observedName?: string;
+  dateRecord?: string; dateAlert?: string; historyDate?: string;
   submit?: FakePayPathSubmit; findingsUnreadable?: boolean; stageRefusal?: UcpathPayPathRefusalCode; filedAction?: string;
 }>;
 
 function payPathActions(options: PayPathOptions, now: string, events: string[], rows: UcpathTransactionFinding[]) {
   let staged: UcpathPayPathWorkStudyTarget | undefined;
   const operations: UcpathPayPathDriver = {
+    async checkWorkStudyDate() {
+      return { emplRecord: options.dateRecord ?? "0", observedAt: now, ...(options.dateAlert === undefined ? {} : { alert: options.dateAlert }),
+        ...(options.historyDate === undefined ? {} : { historyDate: options.historyDate }) };
+    },
     async readPayPathPosition(input) {
       events.push(`read:paypath:${directIdentifierDisplay(input.emplId)}`);
       if (options.refusal !== undefined) throw new UcpathPayPathRefusedError(options.refusal, options.alertText);

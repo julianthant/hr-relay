@@ -6,11 +6,9 @@ import { UcpathUsDateSchema } from "./ucpath-smart-hr-termination.js";
 export const UCPATH_PAYPATH_POSITION_READY = PageStateIdSchema.parse("ucpath.paypath.position-data-ready");
 export const UCPATH_PAYPATH_WORK_STUDY_STAGED = PageStateIdSchema.parse("ucpath.paypath.work-study-staged");
 export const UcpathPayPathDisplayedNameSchema = z.literal("ucpath.paypath.displayed-name").brand<"ObservationId">();
-/** The name the PayPath employee header shows on the staged page; the write binds the subject to it before the fence. */
 export const UCPATH_PAYPATH_DISPLAYED_NAME = UcpathPayPathDisplayedNameSchema.parse("ucpath.paypath.displayed-name");
 export type UcpathPayPathObservations = Readonly<Record<typeof UCPATH_PAYPATH_DISPLAYED_NAME, string>>;
 
-/** Position Data values exactly as PayPath displays them before any change; blank is a real displayed value. */
 export const UcpathPayPathPositionSchema = z.strictObject({
   effectiveDate: z.string(),
   positionChangeReason: z.string(),
@@ -28,9 +26,11 @@ export const UcpathPayPathReadSchema = z.strictObject({
 });
 export type UcpathPayPathRead = z.infer<typeof UcpathPayPathReadSchema>;
 
-/** The work-study transaction and its reviewed PayPath person and position. */
 export const UcpathPayPathWorkStudyTargetSchema = z.strictObject({
   emplId: EidSchema,
+  emplRecord: z.string().regex(/^\d+$/u).optional(),
+  originalDate: UcpathUsDateSchema.optional(),
+  verifiedOn: UcpathUsDateSchema.optional(),
   expectedName: z.string().trim().min(1),
   positionNumber: z.string().trim().min(1),
   effectiveDate: UcpathUsDateSchema,
@@ -40,7 +40,6 @@ export const UcpathPayPathWorkStudyTargetSchema = z.strictObject({
 });
 export type UcpathPayPathWorkStudyTarget = z.infer<typeof UcpathPayPathWorkStudyTargetSchema>;
 
-/** Every value the staged PayPath page shows after filling, read back from the page rather than echoed from the fill. */
 export const UcpathPayPathStagedValuesSchema = z.strictObject({
   effectiveDate: z.string(),
   positionChangeReason: z.string(),
@@ -74,7 +73,6 @@ export const UCPATH_PAYPATH_REFUSAL_CODES = [
 ] as const;
 export type UcpathPayPathRefusalCode = (typeof UCPATH_PAYPATH_REFUSAL_CODES)[number];
 
-/** A typed refusal from the PayPath page; `alertText` is set only for `paypath-alert-shown`. */
 export class UcpathPayPathRefusedError extends Error {
   constructor(readonly code: UcpathPayPathRefusalCode, readonly alertText?: string, options?: ErrorOptions) {
     super(code, options);
@@ -82,7 +80,6 @@ export class UcpathPayPathRefusedError extends Error {
   }
 }
 
-/** PeopleSoft answered Save and Submit with an alert; the click happened, so the caller treats it as post-fence uncertainty. */
 export class UcpathPayPathSubmitRefusedError extends Error {
   constructor(readonly alertText: string) {
     super("paypath-submit-refused");
@@ -91,12 +88,9 @@ export class UcpathPayPathSubmitRefusedError extends Error {
 }
 
 export interface UcpathPayPathDriver {
-  /** Opens PayPath Actions for one Empl ID and reads its header and current Position Data without changing anything. */
+  checkWorkStudyDate(input: UcpathPayPathWorkStudyTarget): Promise<{ emplRecord: string; observedAt: string; alert?: string; historyDate?: string }>;
   readPayPathPosition(input: Readonly<{ emplId: z.output<typeof EidSchema> }>): Promise<UcpathPayPathRead>;
-  /** Opens PayPath Actions for the target, fills Position Data, Job Data comments and Initiator's comments, and reads every value back; saves nothing. */
   stagePayPathWorkStudy(input: UcpathPayPathWorkStudyTarget): Promise<UcpathPayPathStaged>;
-  /** Reads the employee name the PayPath header shows on the current page, for the subject binding before the fence. */
   readPayPathSubject(): Promise<string>;
-  /** Clicks Save and Submit once on the staged page under a minted capability and waits for PeopleSoft to settle. */
   submitPayPathWorkStudy(input: UcpathPayPathWorkStudyTarget, capability: MutationCapability): Promise<void>;
 }

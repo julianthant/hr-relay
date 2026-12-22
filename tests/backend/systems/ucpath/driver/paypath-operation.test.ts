@@ -75,7 +75,9 @@ describe("UCPath PayPath read on a fake page", () => {
     [{ outcome: "nothing" }, "unexpected-page-state"],
     [{ ambiguousPositionNumber: true }, "unexpected-page-state"],
   ])("refuses %j with %s", async (options, code) => {
-    assert.equal((await refusal(options)).error.code, code);
+    const { error } = await refusal(options);
+    assert.equal(error.code, code);
+    assert.equal(error.alertText, undefined);
   });
 
   it("clicks PayPath Actions once more, and only once, before refusing a search that never shows", async () => {
@@ -92,7 +94,7 @@ describe("UCPath PayPath read on a fake page", () => {
 
 const COMMENTS = "Updated pool id to F per work study award 08/03/2026";
 const target = UcpathPayPathWorkStudyTargetSchema.parse({
-  emplId: EMPL_ID, expectedName: "Lee, Jordan", positionNumber: "40012345", effectiveDate: "08/03/2026",
+  emplId: EMPL_ID, emplRecord: "0", verifiedOn: "08/03/2026", expectedName: "Lee, Jordan", positionNumber: "40012345", effectiveDate: "08/03/2026",
   positionChangeReason: "JRL", positionPool: "F", comments: COMMENTS,
 });
 const OPEN = ["click:category", "click:actions", "fill:empl-id-input=10000001", "click:search"];
@@ -111,6 +113,23 @@ function world(options: Parameters<typeof fakeUcpathPayPathPage>[0] = {}) {
 }
 
 describe("UCPath PayPath work-study staging on a fake page", () => {
+  it.each([undefined, "08/02/2026"])("refuses an absent or stale clock-in check dated %s before filling", async verifiedOn => {
+    const h = world();
+    await assert.rejects(h.driver.stagePayPathWorkStudy({ ...target, verifiedOn }), { message: "unexpected-page-state" });
+    assert.equal(h.actions.some(action => action.startsWith("fill:effective-date")), false);
+  });
+
+  it("captures the date rejection from the effective date postback without staging or submitting", async () => {
+    const alert = "Effective date precedes the most recent hire date of 08/04/2026.";
+    const h = world({ alertAfterFill: alert });
+    assert.deepEqual(await h.driver.checkWorkStudyDate(target), {
+      emplRecord: "0", observedAt: "2026-08-03T18:00:00.000Z", alert,
+    });
+    assert.deepEqual(h.actions, [...OPEN, ...filled("effective-date", target.effectiveDate)]);
+    await assert.rejects(h.driver.submitPayPathWorkStudy(target, capability()));
+    assert.equal(h.actions.includes("click:save"), false);
+  });
+
   it("fills Position Data and both comments in the legacy order, reads every value back and never clicks Save", async () => {
     const h = world();
     assert.deepEqual(await h.driver.stagePayPathWorkStudy(target), {
@@ -127,12 +146,19 @@ describe("UCPath PayPath work-study staging on a fake page", () => {
     assert.equal(error.alertText, undefined);
   });
 
-  it("reports the value a PeopleSoft postback cleared after the field settled, for the task to refuse", async () => {
-    const h = world({ postbackClears: "position-change-reason" });
-    assert.equal((await h.driver.stagePayPathWorkStudy(target)).values.positionChangeReason, "");
-    const tab = h.actions.indexOf("press:position-change-reason=Tab");
+  it.each([
+    ["effective-date", "effectiveDate", target.effectiveDate],
+    ["position-change-reason", "positionChangeReason", target.positionChangeReason],
+    ["position-pool", "positionPool", target.positionPool],
+    ["job-data-comments", "jobDataComments", target.comments],
+    ["initiator-comments", "initiatorComments", target.comments],
+  ] as const)("reports a cleared %s from the page after the postback", async (field, key, value) => {
+    const h = world({ postbackClears: field });
+    assert.equal((await h.driver.stagePayPathWorkStudy(target)).values[key], "");
+    const tab = h.actions.indexOf(`press:${field}=Tab`);
     assert.ok(tab > 0);
-    assert.deepEqual(h.actions.slice(tab - 1, tab + 2), filled("position-change-reason", "JRL"));
+    assert.deepEqual(h.actions.slice(tab - 1, tab + 2), filled(field, value));
+    assert.equal(h.actions.includes("click:save"), false);
   });
 
   it("reports the value the page kept when a fill does not stick, for the task to refuse", async () => {
@@ -169,6 +195,9 @@ describe("UCPath PayPath subject name before the fence", () => {
     const h = world();
     await h.driver.stagePayPathWorkStudy(target);
     assert.equal(await h.driver.readPayPathSubject(), "Lee, Jordan");
+    h.values.name = "Other, Person";
+    assert.equal(await h.driver.readPayPathSubject(), "Other, Person");
+    assert.equal(h.actions.includes("click:save"), false);
   });
 
   it("lets a revoked owner's error through when no record header is shown", async () => {

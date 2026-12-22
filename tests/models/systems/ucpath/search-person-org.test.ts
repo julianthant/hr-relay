@@ -1,9 +1,22 @@
 import { createSearchWorkflowDefinitionFixtures } from "../../../support/helpers/search-workflow-definition-fixtures.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { resolveFreshnessBound } from "../../../../src/models/workflow/checkpoint.js";
 import { SearchPersonOrg } from "../../../../src/models/systems/ucpath/search-person-org.js";
 
 const { lookupInput, fixtureWorkflow } = createSearchWorkflowDefinitionFixtures();
+
+it("admits name search without a known employee ID or subject binding", () => {
+  const input = { kind: "by-name", name: "Sampleworker, Casefixture", keepNonHdh: false };
+  expect(SearchPersonOrg.input.parse(input)).toEqual(input);
+  expect(SearchPersonOrg.subject.kind).toBe("none");
+});
+
+it("limits person search checkpoint freshness to four hours without override", () => {
+  expect(SearchPersonOrg.freshness).toMatchObject({ defaultMaxAgeMs: 14_400_000, defaultOverride: "forbidden" });
+  expect(resolveFreshnessBound(SearchPersonOrg.freshness, "selection.selected")).toEqual({ maxAgeMs: 14_400_000, override: "forbidden" });
+  expect(resolveFreshnessBound(SearchPersonOrg.freshness, "results")).toEqual({ maxAgeMs: 14_400_000, override: "forbidden" });
+});
 
 describe("workflow definition compiler", () => {
 

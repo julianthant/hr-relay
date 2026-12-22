@@ -13,6 +13,9 @@ const read = UcpathPayPathReadSchema.parse({
 describe("work-study plan", () => {
   it("formats the effective date and comments", () => {
     assert.equal(workStudyUsDate("2026-08-03"), "08/03/2026");
+    assert.equal(workStudyUsDate("2026-01-09"), "01/09/2026");
+    assert.equal(workStudyUsDate("2028-02-29"), "02/29/2028");
+    assert.equal(workStudyUsDate("2026-12-31"), "12/31/2026");
     assert.equal(workStudyComments("2026-08-03"), "Updated pool id to F per work study award 08/03/2026");
   });
 
