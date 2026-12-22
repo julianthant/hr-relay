@@ -146,9 +146,22 @@ describe("OnBase semantic import driver", () => {
 
   it("accepts a complete PDF whose Content-Length is the encoded size", async () => {
     const saved = [{ id: "1", eid: target.ucpathId, bytes }];
+    const other = [{ id: "1", eid: target.ucpathId, bytes: pdf("another form") }];
     const input = { emplId: target.ucpathId, pageSha256: target.pageSha256 };
     assert.deepEqual(await world({ saved, encodedPdf: true }).driver.lookupDocuments(input), { state: "exact-page-present", comparisonMode: "exact-page", matches: 1 });
     assert.equal((await world({ saved, encodedPdf: true }).driver.readSavedImport(target)).state, "present");
+    assert.deepEqual(await world({ saved: other, encodedPdf: true }).driver.lookupDocuments(input), { state: "exact-page-absent", comparisonMode: "exact-page" });
+    assert.equal((await world({ saved: other, encodedPdf: true }).driver.readSavedImport(target)).state, "absent");
+  });
+
+  it.each([
+    ["an empty body", Buffer.alloc(0)],
+    ["an error page", Buffer.from("<html>unavailable</html>")],
+  ] as const)("treats %s served as application/pdf with a matching Content-Length as unreadable", async (_label, body) => {
+    const saved = [{ id: "1", eid: target.ucpathId, bytes: body }];
+    const input = { emplId: target.ucpathId, pageSha256: target.pageSha256 };
+    assert.equal((await world({ saved }).driver.lookupDocuments(input)).state, "unknown");
+    await assert.rejects(world({ saved }).driver.readSavedImport(target), OnbaseImportError);
   });
 
   it("treats a digest match as complete and a length-matched non-match as a different page", async () => {

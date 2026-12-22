@@ -54,8 +54,8 @@ The [generated workflow facts](../../src/backend/assistant/plugins/workflows/fac
 live `describe_workflow` tool its input, start, step and rerun information.
 
 For OnBase Document Lookup, `read_run` returns `onbaseLookup` when the selected run has a verified
-result. The comparison mode is `document-presence` or `exact-page`. Presence search matches the
-employee and Emergency Contact document type. The state is `present` (documents found),
+result. The comparison mode is `document-presence` or `exact-page`. Presence mode searched by
+employee and document type, whatever the document name. The state is `present` (documents found),
 `exact-page-present`, `absent` (no Emergency Contact document of that type), `exact-page-absent` (no
 matching page), `ambiguous` or `unknown`. The result includes a match count for `present`,
 `exact-page-present` and `ambiguous`, or a fixed reason for `unknown`. The tool keeps employee details,

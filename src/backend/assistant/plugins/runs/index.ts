@@ -75,7 +75,7 @@ function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => s
   const indexed = (id: string) => deps.search({ q: id, scope: "run", facets: {}, limit: 1 }).results.find(result => result.runId === id);
   return [
     { kind: "read", tier: "read", name: "read_run",
-      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results. OnBase Document Lookup returns the comparison mode, document or exact-page state, match count or unavailable reason when settled.",
+      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results. OnBase Document Lookup returns the comparison mode, document or exact-page state, match count or unavailable reason when settled. Presence mode searched by employee and document type, whatever the document name.",
       parameters: runParameters, output: ReadRun,
       privacy: [{ path: "gate.label", origin: "repository-authored" }, { path: "gate.reason", origin: "repository-authored" },
         { path: "outcome.reason", origin: "repository-authored" }, { path: "failure.text", origin: "repository-authored" },

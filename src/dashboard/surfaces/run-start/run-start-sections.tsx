@@ -174,9 +174,9 @@ export function RunStartSections({ view, actions }: { view: RunDialogView; actio
         {currentStage === "Start" && <StartOptions view={view} actions={actions} />}
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
         {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
-        {onLastStage && <SkippedWorkbookRows view={view} />}
         {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
         {onLastStage && plan !== null && <PlanSection view={view} />}
+        {onLastStage && <SkippedWorkbookRows view={view} />}
       </div>
     </DialogBody>
   );

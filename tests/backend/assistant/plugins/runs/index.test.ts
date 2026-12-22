@@ -186,6 +186,7 @@ it("reads only the bounded OnBase lookup proof for the selected run revision", a
     attachment: unused, settings: unused, facts: unused,
   }, id => id).tools.find(candidate => candidate.name === "read_run");
   assert.ok(tool?.kind === "read");
+  assert.match(tool.description, /Presence mode searched by employee and document type, whatever the document name/u);
   const references = createAssistantReferenceTable(3);
   const run = references.issue("R", detail.runId, "selected run", { expand: detail.runId, version: detail.rowRevision });
   const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),

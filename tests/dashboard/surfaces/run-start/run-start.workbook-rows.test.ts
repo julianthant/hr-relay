@@ -249,6 +249,11 @@ it("keeps one valid saved row interactive and shows skipped rows at Start", asyn
   assert.doesNotMatch(dialog.text(), /Typed values fit one person; 2 are entered/u);
   assert.match(dialog.text(), /1 skipped/u);
   await dialog.press("Start live run");
+  const plan = document.body.querySelector("#run-start-plan");
+  const skipped = document.body.querySelector('[aria-label="Skipped spreadsheet rows"]');
+  assert.ok(plan); assert.ok(skipped);
+  assert.equal(Boolean(plan.compareDocumentPosition(skipped) & Node.DOCUMENT_POSITION_FOLLOWING), true);
+  assert.match(dialog.text(), /1 skipped/u);
   assert.equal(planned?.priority, "interactive");
   assert.equal(planned?.submissions.length, 1);
 });
