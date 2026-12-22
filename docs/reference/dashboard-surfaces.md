@@ -344,7 +344,8 @@ real `intake` session route.
 
 `inputRun.workbookRows: {typeId, inputField}` declares saved-row selection in Input. The field must be
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
-from every selected worksheet in workbook order. The Start request attaches each physical row to its owning
+from every selected worksheet in workbook order. A malformed saved row stays visible with its own
+problem, and the remaining valid rows still start. The Start request attaches each physical row to its owning
 worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
 choice, with no fresh text-entry alternative. [Run reference planning](frontend-backend-integration.md#run-reference-and-output-plans)

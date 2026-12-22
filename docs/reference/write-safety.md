@@ -449,10 +449,12 @@ required keywords, document type and single-page upload queue. The write sequenc
 Import action; dry runs stop after preparation.
 
 `onbase/match-import` and `onbase/verify-import` require exact retrieval filters, a fresh complete
-result census, matching employee/document metadata and the downloaded PDF digest. A success
-banner cannot prove completion. Uncertain submission stays parked with operator-only negative
-recovery; no indexing delay authorizes another Import. Retrieval selectors and the probe-to-fence
-budget still require live operator acceptance before activation.
+result census, matching employee/document metadata and the downloaded PDF digest. Only an HTTP 200
+response whose body matches its declared length and is a complete PDF may support a found or absent
+page. An incomplete PDF response stays unreadable. A success banner cannot prove completion.
+Uncertain submission stays parked with operator-only negative recovery; no indexing delay authorizes
+another Import. Retrieval selectors and the probe-to-fence budget still require live operator
+acceptance before activation.
 
 ## Verification ownership
 

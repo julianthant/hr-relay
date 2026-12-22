@@ -54,7 +54,8 @@ function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInp
   const referenceMissing = spreadsheets.requiredTypes.some(typeId => draft.referenceSelections[typeId] === undefined);
   if (pdfSurface !== undefined) return pdfBlockedReason(pdfInput, preview, referenceMissing);
   if (inputRun.state !== "present") return inputRun.reason;
-  if (preview.problem !== null) return preview.dateProblems === undefined ? "Fix the refused entry first." : "Fix the date first.";
+  if (preview.problem !== null && (savedRows.rowCapability === undefined || preview.submissions.length === 0))
+    return preview.dateProblems === undefined ? "Fix the refused entry first." : "Fix the date first.";
   if (preview.entries.length === 0) return savedRows.rowCapability === undefined ? "Type at least one value." : "Select at least one saved row.";
   return referenceMissing ? MISSING_REFERENCE_REASON : null;
 }

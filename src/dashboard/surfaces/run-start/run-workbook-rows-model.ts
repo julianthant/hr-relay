@@ -79,12 +79,33 @@ export function previewWorkbookRows(surface: InputRunSurface, rows: readonly Wor
     return { entries, submissions: [], problem: `Choose ${declaration.modeLabel} before previewing selected rows.` };
   const submissions: RunInputPreview["submissions"][number][] = [];
   const problems: string[] = [];
-  for (const row of rows) {
+  const refusedIndexes: number[] = [];
+  for (const [index, row] of rows.entries()) {
     const result = previewWorkbookRow(surface, surface.workbookRows.inputField, row, draft);
-    if (typeof result === "string") problems.push(`${row.sourceLabel}: ${result}`);
-    else submissions.push(result.submission);
+    if (typeof result === "string") {
+      problems.push(`${row.sourceLabel}: ${result}`);
+      refusedIndexes.push(index);
+    } else submissions.push(result.submission);
   }
-  return { entries, submissions: problems.length > 0 ? [] : submissions, problem: problems.length > 0 ? problems.join("\n") : null };
+  return { entries, submissions, problem: problems.length > 0 ? problems.join("\n") : null,
+    ...(refusedIndexes.length === 0 ? {} : { refusedIndexes }) };
+}
+
+export function runnableWorkbookRows(rows: readonly WorkbookRowChoice[], preview: RunInputPreview): readonly WorkbookRowChoice[] {
+  if (preview.submissions.length === 0) return [];
+  const refused = new Set(preview.refusedIndexes ?? []);
+  return rows.filter((_, index) => !refused.has(index));
+}
+
+export function workbookRowLookupText(choice: WorkbookRowChoice, preview: RunInputPreview): string {
+  if (choice.key.state === "unavailable") return `Skipped: ${WORKBOOK_ROW_UNAVAILABLE_TEXT[choice.key.reason]}`;
+  const line = preview.problem?.split("\n").find(item => item.startsWith(`${choice.sourceLabel}: `));
+  return line === undefined ? choice.key.value : `Skipped: ${line.slice(choice.sourceLabel.length + 2)}`;
+}
+
+export function workbookRowsRunCount(rows: readonly WorkbookRowChoice[], preview: RunInputPreview): number {
+  if (preview.submissions.length > 0 || preview.refusedIndexes !== undefined) return preview.submissions.length;
+  return rows.filter(choice => choice.key.state === "available").length;
 }
 
 

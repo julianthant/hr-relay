@@ -8,7 +8,8 @@ import { fakeOnbasePage } from "../../../../support/helpers/browser/fake-onbase-
 import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 
-const bytes = Buffer.from("one selected scanned page"), target = OnbaseTargetSchema.parse({ ...ONBASE_EXAMPLE_TARGET, pageSha256: createHash("sha256").update(bytes).digest("hex") });
+const pdf = (label: string) => Buffer.from(`%PDF-1.4\n${label}\n%%EOF\n`);
+const bytes = pdf("one selected scanned page"), target = OnbaseTargetSchema.parse({ ...ONBASE_EXAMPLE_TARGET, pageSha256: createHash("sha256").update(bytes).digest("hex") });
 const clock = manualClock(new Date("2026-11-02T12:00:00Z"));
 const capability = () => mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 30_000);
 const world = (options: Parameters<typeof fakeOnbasePage>[0] = {}) => {
@@ -73,7 +74,7 @@ describe("OnBase semantic import driver", () => {
   it("onbase/saved-effect — proves exact saved bytes, distinguishes complete absence, duplicate matches and incomplete retrieval", async () => {
     assert.equal((await world({ saved: [{ id: "1", eid: target.ucpathId, bytes }] }).driver.readSavedImport(target)).state, "present");
     assert.equal((await world().driver.readSavedImport(target)).state, "absent");
-    assert.equal((await world({ saved: [{ id: "1", eid: target.ucpathId, bytes: Buffer.from("another form") }] }).driver.readSavedImport(target)).state, "absent");
+    assert.equal((await world({ saved: [{ id: "1", eid: target.ucpathId, bytes: pdf("another form") }] }).driver.readSavedImport(target)).state, "absent");
     const saved = [{ id: "1", eid: target.ucpathId, bytes }, { id: "2", eid: target.ucpathId, bytes }];
     assert.equal((await world({ saved }).driver.readSavedImport(target)).state, "ambiguous");
     assert.equal((await world({ incomplete: true }).driver.readSavedImport(target)).state, "unknown");
@@ -97,7 +98,7 @@ describe("OnBase semantic import driver", () => {
     const saved = [first, { id: "2", eid: target.ucpathId, bytes }];
     assert.equal((await world({ saved }).driver.lookupDocuments(input)).state, "ambiguous");
     assert.deepEqual(await world({ saved: saved.slice(0, 1) }).driver.lookupDocuments(input), { state: "exact-page-present", comparisonMode: "exact-page", matches: 1 });
-    assert.deepEqual(await world({ saved: [{ ...first, bytes: Buffer.from("other page") }] }).driver.lookupDocuments(input), { state: "exact-page-absent", comparisonMode: "exact-page" });
+    assert.deepEqual(await world({ saved: [{ ...first, bytes: pdf("other page") }] }).driver.lookupDocuments(input), { state: "exact-page-absent", comparisonMode: "exact-page" });
     assert.equal((await world({ saved, unreadablePdf: true }).driver.lookupDocuments(input)).state, "unknown");
     assert.equal((await world({ saved, changeDuringDownload: true }).driver.lookupDocuments(input)).state, "unknown");
     assert.equal((await world({ saved: [{ ...first, eid: "10800001" }] }).driver.lookupDocuments(input)).state, "unknown");
@@ -105,6 +106,14 @@ describe("OnBase semantic import driver", () => {
     assert.equal((await world({ saved: [{ ...first, id: "malformed" }] }).driver.lookupDocuments(input)).state, "unknown");
     assert.equal((await world({ saved, incomplete: true }).driver.lookupDocuments(input)).state, "unknown");
     assert.equal((await world({ saved: [{ ...first, eid: "10800001" }] }).driver.lookupDocuments({ emplId: target.ucpathId })).state, "unknown");
+  });
+
+  it.each([{ partialPdf: true }, { shortPdf: true }, { truncatedPdf: true }])("treats an incomplete PDF response as unknown rather than a found or absent page: %j", async options => {
+    const saved = [{ id: "1", eid: target.ucpathId, bytes }];
+    const input = { emplId: target.ucpathId, pageSha256: target.pageSha256 };
+    assert.equal((await world({ saved, ...options }).driver.lookupDocuments(input)).state, "unknown");
+    await assert.rejects(world({ saved, ...options }).driver.readSavedImport(target), OnbaseImportError);
+    assert.equal((await world({ saved: [{ ...saved[0], bytes: pdf("other page") }], ...options }).driver.lookupDocuments(input)).state, "unknown");
   });
 
   it("fails revoked authority and foreign application routes before page actions", async () => {

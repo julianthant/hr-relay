@@ -746,6 +746,8 @@ logical capture ID, key, mode and writable outputs. The dashboard sends one expl
 per entry. The browser cannot supply lookup keys, fields or write authority. Keyed workflows
 declare `referenceKeys(input)`; planning derives the captured request from that callback and the
 frozen static declaration. Each selected worksheet must map every required field exactly once.
+Start refuses a missing mapping with `WORKBOOK_FIELDS_MISSING` and a repeated mapping with
+`WORKBOOK_FIELDS_DUPLICATE`.
 
 `selectedRow` binds to the selected spreadsheet, worksheet and content revision. It must match exactly one derived key.
 The descriptor's `inputRun.workbookRows` must declare that logical capture ID, and its input field must equal

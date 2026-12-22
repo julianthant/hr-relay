@@ -8,7 +8,8 @@ interface SavedOnbaseFixture { id: string; eid: string; bytes: Uint8Array; href?
 
 type OnbaseOptions = { eid?: string; noMatch?: boolean; stalled?: boolean; blankDepartment?: boolean;
   saved?: SavedOnbaseFixture[]; incomplete?: boolean; lostClick?: boolean; queue?: number; foreignRoute?: boolean;
-  ignoredFilter?: string; staleResults?: boolean; changeDuringDownload?: boolean; unreadablePdf?: boolean };
+  ignoredFilter?: string; staleResults?: boolean; changeDuringDownload?: boolean; unreadablePdf?: boolean;
+  partialPdf?: boolean; shortPdf?: boolean; truncatedPdf?: boolean };
 
 function onbaseState(options: OnbaseOptions, getPage: () => Page) {
   const actions: string[] = [], fields = new Map<string, string>(), queued: { name: string; buffer: Buffer }[] = [];
@@ -167,7 +168,11 @@ export function fakeOnbasePage(options: OnbaseOptions = {}) {
     context: () => ({ request: { async get(href: string) {
       const id = new URL(href).searchParams.get("id"), row = saved.find(value => value.id === id); assert.ok(row); actions.push(`download:${id}`);
       if (options.changeDuringDownload) fields.set("form:UCPath ID", "10800001");
-      return { ok: () => !options.unreadablePdf, headers: () => ({ "content-type": "application/pdf" }), body: async () => Buffer.from(row.bytes), dispose: async () => undefined };
+      const bytes = Buffer.from(row.bytes), body = options.truncatedPdf ? bytes.subarray(0, Math.max(0, bytes.length - 6)) : bytes;
+      const status = options.unreadablePdf ? 500 : options.partialPdf ? 206 : 200;
+      return { ok: () => status >= 200 && status < 300, status: () => status,
+        headers: () => ({ "content-type": "application/pdf", "content-length": String(options.shortPdf ? body.length + 8 : body.length) }),
+        body: async () => body, dispose: async () => undefined };
     } } }),
   } as unknown as Page;
   return { page, actions, fields, queued, saved };

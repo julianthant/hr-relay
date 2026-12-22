@@ -129,6 +129,18 @@ async function searchSaved({ page, run, open, selection }: Controls, target: Pic
   return { viewer, filters };
 }
 
+function completeSavedPdf(bytes: Uint8Array): boolean {
+  const body = Buffer.from(bytes);
+  return body.subarray(0, 5).equals(Buffer.from("%PDF-")) && body.includes(Buffer.from("%%EOF"));
+}
+
+function declaredPdfLength(headers: Record<string, string>): number | undefined {
+  const raw = headers["content-length"];
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw))) throw new OnbaseImportError("saved-pdf-unreadable");
+  return Number(raw);
+}
+
 async function matchesPdf({ page, run, requireApp }: Controls, row: Locator, target: Pick<OnbaseTarget, "pageSha256">) {
   const href = await run(() => ui.download(row).getAttribute("href"));
   if (href === null) throw new OnbaseImportError("saved-pdf-link-missing");
@@ -136,8 +148,10 @@ async function matchesPdf({ page, run, requireApp }: Controls, row: Locator, tar
   if (url.origin !== base.origin || !url.pathname.startsWith("/251ids/") || url.username !== "" || url.password !== "") throw new OnbaseImportError("saved-pdf-link-foreign");
   const response = await run(() => page.context().request.get(url.href, { maxRedirects: 0, timeout: CONTROL_MS }));
   try {
-    if (!response.ok() || response.headers()["content-type"]?.split(";")[0]?.trim() !== "application/pdf") throw new OnbaseImportError("saved-pdf-unreadable");
-    const bytes = await run(() => response.body());
+    const headers = response.headers();
+    if (response.status() !== 200 || headers["content-type"]?.split(";")[0]?.trim() !== "application/pdf") throw new OnbaseImportError("saved-pdf-unreadable");
+    const bytes = await run(() => response.body()), declared = declaredPdfLength(headers);
+    if ((declared !== undefined && declared !== bytes.length) || !completeSavedPdf(bytes)) throw new OnbaseImportError("saved-pdf-unreadable");
     return digest(bytes) === target.pageSha256;
   } finally { await response.dispose(); }
 }
