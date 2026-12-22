@@ -1,6 +1,6 @@
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { timelineCheckpointReference } from "../../../models/events/timeline.js";
-import { RunResultRecordSchema, type RunResultRecord } from "../../../models/run/result.js";
+import type { RunResultRecord } from "../../../models/run/result.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { SubjectCheckpointSource } from "./run-subject-title.js";
@@ -63,8 +63,7 @@ export class RunReplayResultError extends ProjectionDegradedError {}
 
 function readReplayResult(source: ReplayEvidenceSource, runId: string) {
   try {
-    const raw = source.readRunResult?.(runId);
-    return raw === undefined ? undefined : RunResultRecordSchema.parse(raw);
+    return source.readRunResult?.(runId);
   } catch (error) {
     if (!isStoredRecordIntegrityFailure(error)) throw error;
     throw new RunReplayResultError("run-replay-result-invalid", { cause: error });

@@ -51,4 +51,7 @@ it("credits a retained dependency only for its exact completed run", () => {
   assert.throws(() => replayPresentation(completed, { readRunResult: () => ({ ...record, runId: checkpoint.runId }) }, () => [])("read"), /run-replay-result-identity-mismatch/u);
   const corrupt = authorityIntegrityError("terminal-result-completion-mismatch");
   assert.throws(() => replayPresentation(completed, { readRunResult: () => { throw corrupt; } }, () => [])("read"), /run-replay-result-invalid/u);
+  const unread = { ...record, extra: true };
+  assert.throws(() => RunResultRecordSchema.parse(unread));
+  assert.deepEqual(replayPresentation(completed, { readRunResult: () => unread }, () => [])("read"), { attempt: 1, claimGeneration: 2 });
 });
