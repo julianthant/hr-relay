@@ -51,7 +51,8 @@ it.each([[true, ">Selected<"], [false, ">Not selected<"]] as const)("shows selec
     approval: { selectedCount: 1 }, cards: [{ name: "Example, Avery", pages: [], selectionHeld: true, record: { id: "synthetic-record", page: 1, kind: "emergency-contact", selected, warnings: [], fields: [] } }] };
   const markup = renderToStaticMarkup(createElement(RecordReview, view));
   expect(markup).toContain(text);
-  expect(markup).toContain("data-ocr-review-heading");
+  const described = /data-ocr-review-heading="true" aria-describedby="([^"]+)"/u.exec(markup)?.[1];
+  expect(markup).toContain(`Record 1 · <span id="${String(described)}"${text}/span>`);
   expect(markup).not.toContain('role="checkbox"');
 });
 
