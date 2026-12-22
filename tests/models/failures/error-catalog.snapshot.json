@@ -159,6 +159,7 @@
   {"code":"CRM_DOCUMENT_REFERENCE_UNAVAILABLE","text":"CRM people could not be matched to the spreadsheet. Check the rows.","parameterKeys":[]},
   {"code":"CRM_DOCUMENT_SOURCE_UNAVAILABLE","text":"CRM document records could not be verified. Check the requested people.","parameterKeys":[]},
   {"code":"CRM_SIGN_IN_FAILED","text":"Relay could not identify where CRM sign-in stopped.","parameterKeys":[]},
+  {"code":"DAILY_RECORDS_RUN_UNREADABLE","text":"Daily records could not read a run. Open that run's Logs.","parameterKeys":[]},
   {"code":"DASHBOARD_AUTHORITY_REPLACED","text":"The dashboard changed before the result could be confirmed.","parameterKeys":[]},
   {"code":"DASHBOARD_DAY_FUTURE","text":"A future work date cannot be selected.","parameterKeys":[]},
   {"code":"DASHBOARD_DAY_INVALID","text":"The work date is invalid. Choose a valid date.","parameterKeys":[]},

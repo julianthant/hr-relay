@@ -1,3 +1,5 @@
+import writeXlsxFile, { type Sheet } from "write-excel-file/node";
+
 const ZIP_LOCAL_FILE_HEADER = 0x0403_4b50;
 const ZIP_CENTRAL_DIRECTORY_HEADER = 0x0201_4b50;
 const ZIP_END_OF_CENTRAL_DIRECTORY = 0x0605_4b50;
@@ -32,7 +34,7 @@ function zipDirectory(output: Buffer) {
   return { directoryOffset, directorySize, entryCount, endOffset };
 }
 
-export function normalizeXlsxArchiveTimestamps(input: Buffer): Buffer {
+function normalizeXlsxArchiveTimestamps(input: Buffer): Buffer {
   const output = Buffer.from(input);
   const { directoryOffset, directorySize, entryCount, endOffset } = zipDirectory(output);
   let centralOffset = directoryOffset;
@@ -60,4 +62,10 @@ export function normalizeXlsxArchiveTimestamps(input: Buffer): Buffer {
     throw new Error("operator XLSX ZIP central directory size does not match its entries");
   }
   return output;
+}
+
+export async function writeOperatorXlsx(sheets: readonly Sheet<Buffer>[]): Promise<Buffer> {
+  const output: unknown = await writeXlsxFile([...sheets]).toBuffer();
+  if (!Buffer.isBuffer(output)) throw new Error("operator XLSX writer returned non-Buffer bytes");
+  return normalizeXlsxArchiveTimestamps(output);
 }
