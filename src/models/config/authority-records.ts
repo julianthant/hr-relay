@@ -1,6 +1,6 @@
 import { EvidenceSchemaConversionSchema } from "../storage/evidence-schema-admission.js";
 import { z } from "zod";
-import { EVIDENCE_SCHEMA_UPGRADE_VERSIONS, RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS } from "./authority-schema-versions.js";
+import { AuthorityUpgradePhaseSchema, EVIDENCE_SCHEMA_UPGRADE_VERSIONS, RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS } from "./authority-schema-versions.js";
 import { RunRecordSchema, RunStateSchema } from "../run/record.js";
 import { DeletedRunRecordSchema } from "../run/deleted-run.js";
 import { LogoutOperationSchema } from "../profiles/profile.js";
@@ -8,8 +8,6 @@ import {
   FingerprintSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID,
   NonNegativeIntSchema, PositiveIntSchema, RunIdSchema,
 } from "../../rules/identity/ids.js";
-
-export const AuthorityUpgradePhaseSchema = z.enum(["baseline", "settled"]);
 
 const AuthorityUpgradeRecordBaseSchema = z.strictObject({
   recordKey: z.uuid(),

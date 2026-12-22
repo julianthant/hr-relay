@@ -116,7 +116,7 @@ function FirstDuoSetup({ ready, begin }: { ready: boolean; begin: NonNullable<Ac
     finally { setOpening(false); }
   };
   return <span className="inline-flex items-center gap-3">
-    {failure && <span role="alert" tabIndex={-1} ref={focusDuoFailure}>{failure}</span>}
+    {failure && <span role="alert"><span tabIndex={-1} ref={focusDuoFailure}>{failure}</span></span>}
     <Button variant="secondary" size="sm" disabled={!ready || opening} onClick={event => void start(event.currentTarget)}>{opening ? "Opening…" : "Set up Duo"}</Button>
   </span>;
 }
