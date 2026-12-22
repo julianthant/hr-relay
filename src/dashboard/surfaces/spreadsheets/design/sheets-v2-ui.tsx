@@ -65,7 +65,9 @@ export function TagsFit({ sheet, after }: { sheet: Sheet; after?: ReactNode }) {
   </div>;
 }
 
-export function TagMenu({ name, tags, bank, onChange, text: buttonText }: { text?: string; name: string; tags: readonly string[]; bank: readonly string[]; onChange: (tags: readonly string[]) => void }) {
+export function TagMenu({ name, tags, bank, onChange, text: buttonText }: {
+  text?: string; name: string; tags: readonly string[]; bank: readonly string[]; onChange: (tags: readonly string[]) => void;
+}) {
   const [query, setQuery] = useState('');
   const text = query.trim(), all = [...new Set([...bank, ...tags])].toSorted((a, b) => a.localeCompare(b));
   const shown = all.filter(tag => tag.toLowerCase().includes(text.toLowerCase()));

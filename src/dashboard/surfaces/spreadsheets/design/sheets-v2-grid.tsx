@@ -238,7 +238,8 @@ function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, fie
     </> : <>
       <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
       {notice && <PanelNotice {...notice} />}
-      {[...fields, ...existing].filter(item => !notice?.compact || mapping[item.key]).map((item, index) => showFieldPickers ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
+      {[...fields, ...existing].filter(item => !notice?.compact || mapping[item.key]).map((item, index) => showFieldPickers
+        ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
         competing={competing} on={field === item.key} onOpen={() => onField(item.key)} onClear={index >= fields.length ? (trigger, popup) => rememberClear(item.key, trigger, popup) : undefined}
         onChange={notice ? undefined : header => onMap(item.key, header)} />
         : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key] ?? 'Not mapped'}</Grey></div>)}

@@ -180,7 +180,8 @@ function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewMode
   return <>
     <RecordsSummary value={value} stale={evidence.stale} />
     <div className="ds-table-list-frame ds-usage-table"><table aria-label="Daily record worksheet">
-      <thead><tr><th scope="col" className="ds-usage-chevron"><span className="sr-only">Evidence</span></th>{!grouped && <th scope="col" className="!pl-0">Person</th>}<th scope="col" className={grouped ? "!pl-0" : ""}>Job</th>{!selection.workflow && <th scope="col">Workflow</th>}{range && <th scope="col">Day</th>}<th scope="col">Result</th></tr></thead>
+      <thead><tr><th scope="col" className="ds-usage-chevron"><span className="sr-only">Evidence</span></th>{!grouped && <th scope="col" className="!pl-0">Person</th>}
+        <th scope="col" className={grouped ? "!pl-0" : ""}>Job</th>{!selection.workflow && <th scope="col">Workflow</th>}{range && <th scope="col">Day</th>}<th scope="col">Result</th></tr></thead>
       {groups.map(rows => <tbody key={rows[0]?.id}>
         {grouped && <GroupLine rows={rows} span={span} partial={value.totals.records > value.rows.length} />}
         {rows.map(row => <RecordRow key={row.id} row={row} evidence={evidence} columns={{ grouped, day: range,

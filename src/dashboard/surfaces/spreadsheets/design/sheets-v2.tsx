@@ -116,7 +116,8 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
   const shown = open ? 'sheet' : importDraft ? 'draft' : 'library';
   const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
-  return <PageNoticeContext.Provider value={accessNotice(access.unavailable && !records)}><section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={shown === 'sheet'}
+  return <PageNoticeContext.Provider value={accessNotice(access.unavailable && !records)}>
+    <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={shown === 'sheet'}
     aria-label={records ? undefined : "Spreadsheets"} className="hub-sheets-library settings-compact-page min-w-0">
     <SpreadsheetsTop records={records} shown={shown} views={views} action={libraryAction(status)} />
     <div hidden={records} inert={records}>
