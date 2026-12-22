@@ -184,5 +184,11 @@
     "title": "red-on-base workflow proof > runs the red-on-base proof only on fast task pushes on Ubuntu",
     "line": "expect(expression(condition, {}, taskPush, kind)).toBe(false);",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3256#issuecomment-7734169006"
+  },
+  {
+    "path": "tests/backend/runs/queries/activity-population.integration.test.ts",
+    "title": "selected Analytics population > keeps summary, workflow, population and export readback counts bound to verified receipts",
+    "line": "expect(rows.find(row => row[0] === \"Read back\")).toEqual([\"Read back\", \"1\"]);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3563#issuecomment-7942100636"
   }
 ]
