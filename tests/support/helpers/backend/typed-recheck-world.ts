@@ -6,7 +6,7 @@ import type { WriteSequencerContext } from "../../../../src/backend/runtime/exec
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
 import { createWriteSequencer, type TransactionSessionHost } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createDeterministicUcpathSmartHrWorldDriver } from "../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
-import type { RunRecord } from "../../../../src/models/run/record.js";
+import { runClaim, type RunRecord } from "../../../../src/models/run/record.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
 import { seedTerminationDependencies } from "../../fixtures/integration/separations-run-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
@@ -28,7 +28,7 @@ export const termination = (patch: Record<string, unknown> = {}) => ({ transacti
 interface ReadLease { readonly access: string; readonly owner: Readonly<{ taskId: string; nodeId: string; attempt: number }> | undefined }
 
 type TerminationRow = ReturnType<typeof termination>;
-type RecheckOptions = Readonly<{ ignoreTypedId?: boolean; captureFailure?: Error; answer?: Readonly<Record<string, unknown>>; attemptAttribution?: (() => boolean) | undefined }>;
+type RecheckOptions = Readonly<{ ignoreTypedId?: boolean; captureFailure?: Error; answer?: Readonly<Record<string, unknown>>; attemptAttribution?: (() => boolean) | undefined; renewDuringRead?: boolean }>;
 
 async function parkTermination(h: CompositionHarness) {
   const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), TERMINATION_NODE);
@@ -82,9 +82,17 @@ function recheckSessions(h: CompositionHarness, rows: readonly TerminationRow[],
   const closes: string[] = [];
   let captures = 0;
   const world = createDeterministicUcpathSmartHrWorldDriver(h.ucpath, () => h.clock.now());
-  const driver = options.ignoreTypedId === true
-    ? { ...world, scanTerminationTransactions: (input: Parameters<typeof world.scanTerminationTransactions>[0]) =>
-      world.scanTerminationTransactions({ ...input, transactionId: rows[0]?.transactionId ?? TYPED_ID }) }
+  const driver = options.ignoreTypedId === true || options.renewDuringRead === true
+    ? { ...world, scanTerminationTransactions: async (input: Parameters<typeof world.scanTerminationTransactions>[0]) => {
+      if (options.renewDuringRead === true) {
+        const run = h.database.authority.runs.listByWorkflow(separationsDescriptor.id).find(record => record.lifecycle.state === "running");
+        assert.ok(run);
+        const claim = runClaim(run);
+        assert.ok(claim);
+        assert.equal(h.database.authority.runs.renewClaim({ runId: run.envelope.runId, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: h.clock.now().toISOString() }).state, "renewed");
+      }
+      return world.scanTerminationTransactions(options.ignoreTypedId === true ? { ...input, transactionId: rows[0]?.transactionId ?? TYPED_ID } : input);
+    } }
     : world;
   const sessions: TransactionSessionHost = {
     async withDriver(need, _instance, _signal, { operation, screenshotOwner: owner }) {

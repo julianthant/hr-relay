@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
+import { runClaim } from "../../../../src/models/run/record.js";
 import { settledSaveDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
 import { savedObservationSource, type SavedRecordIdentity } from "../../../../src/models/task/write-safety.js";
@@ -114,6 +115,33 @@ describe("the operator's Saved answer", () => {
     assert.ok(command?.type === "recheck-write" && command.payload.operatorConfirmedSaved === true);
     assert.equal(authority.writeAttempts.listByIntent(original.writeIntentId)[0]?.outcome.state, "parked");
     assert.equal(h.world.events.some(event => event.startsWith("commit-click")), false);
+  });
+
+  it.each(["Saved", "Not saved"] as const)("settles %s when the worker renews its claim during the read", async answer => {
+    const { h, original, request } = await parkedWorld();
+    if (answer === "Saved") request();
+    else {
+      const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+      assert.ok(run);
+      assert.equal(h.kernel.execute(resolutionCommand("resolve-write-absent", { runId: run.envelope.runId,
+        expectedVersion: run.version, writeIntentId: original.writeIntentId, intentGeneration: original.generation }, {})).state, "applied");
+      delete h.world.commitThrows;
+      h.world.commitOutput = receipt;
+    }
+    h.world.events.length = 0;
+    h.world.onProbe = () => {
+      const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+      assert.ok(run);
+      const claim = runClaim(run);
+      assert.ok(claim);
+      assert.equal(h.database.authority.runs.renewClaim({ runId: run.envelope.runId, claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, now: h.clock.now().toISOString() }).state, "renewed");
+    };
+    h.world.probeResults.push(answer === "Saved" ? { state: "present", proof: receipt } : absentProbeEvidence(WRITE_FIXTURE_NOW));
+    assert.equal((await h.resume()).outcomes[0]?.state, "done");
+    const settled = parkedIntent(h.database);
+    assert.equal(settled.status, "committed");
+    assert.equal(settled.generation, answer === "Saved" ? 1 : 2);
+    assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, answer === "Saved" ? 0 : 1);
   });
 
   it("refuses an unproved retry settlement without changing the parked intent", async () => {

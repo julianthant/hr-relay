@@ -253,8 +253,8 @@ async function readOriginalAttempt(
       ? bindOriginalInput(repositories, input, run) : commitInput;
   const verdict = await probe.runLiveProbe({ context, commitContract, commitInput: boundInput,
     ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });
-  requireReadOwner(repositories, input);
-  return { verdict, observedRunVersion: run.version };
+  const observed = requireReadOwner(repositories, input);
+  return { verdict, observedRunVersion: observed.version };
 }
 
 export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoveryServices, input: InlineRecoveryInput) {
