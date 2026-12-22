@@ -44,7 +44,7 @@ async function shell(failed = false, isPackaged = false) {
     requestSingleInstanceLock: () => true, exit: vi.fn(), whenReady: () => Promise.resolve(),
   });
   const child = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(), pid: failed ? undefined : 12345, connected: true, send: vi.fn(), kill: vi.fn(),
+    stdout: new PassThrough(), stderr: new PassThrough(), pid: failed ? undefined : 12345, connected: true, send: vi.fn(), kill: vi.fn(),
   });
   const loadURL = vi.fn<(url: string) => void>();
   const question = vi.fn(async () => ({ response: 0 }));
@@ -103,6 +103,15 @@ it("replays a spawn failure raised before the backend watcher attaches", async (
   const { loadURL } = await shell(true);
   expect(loadURL).toHaveBeenCalledTimes(2);
   expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("The backend could not start: spawn refused");
+});
+
+it("says it is saving a backup while a start makes up the one the last quit missed", async () => {
+  const { child, loadURL } = await shell();
+  child.stderr.write("[dashboard] another line\n[dashboard] finishing the last quit-time backup.\n");
+  await vi.waitFor(() => { expect(loadURL).toHaveBeenCalledTimes(2); });
+  expect(decodeURIComponent(loadURL.mock.calls[0][0])).toContain("Relay is starting");
+  expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("Relay is saving a backup");
+  child.emit("exit", 1, null);
 });
 
 it("releases a failed spawn without waiting for an exit event", async () => {
