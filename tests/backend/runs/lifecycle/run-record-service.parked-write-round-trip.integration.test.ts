@@ -37,7 +37,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
       assert.match(result.message, /empty form/u);
       const section = parkedSection(harness, descriptor);
       assert.match(section.parkedMessage, /empty form/u);
-      assert.deepEqual(section.decision?.options.map(option => option.id), ["saved"]);
+      assert.deepEqual(section.decision?.options.map(option => option.id), ["saved", "mark-as-failed"]);
       assert.deepEqual(parkedIntent(database), intent);
       assert.deepEqual(database.authority.runs.get(WRITE_FIXTURE_RUN_ID), parked);
       assert.equal(kernel.execute(resolutionCommand("recheck-write", target, {})).state, "applied");

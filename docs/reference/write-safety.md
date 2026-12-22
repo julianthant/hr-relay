@@ -506,11 +506,13 @@ state `unknown` with the original authority reason. The command audit names the 
 
 Stop and any later answer are refused once the ending is recorded. A run the operator paused stays paused
 until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
-crash before the ending commits leaves the run queued with the ending recorded. A clean close accepts the
-unresolved intent only with this command, its audit and the matching failure record. A batch member that
-ends this way counts as failed for its batch. The run cannot be retried, recovered, rerun or deleted, and
-a later run for the same record still stops at the unresolved save. A run whose workflow is no longer
-registered cannot be marked as failed.
+crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
+claim, the clean-close proof is refused, as it is for a queued Saved or Not saved answer; the recorded
+ending stays and completes after the next start. Once the run has ended, a clean close accepts its
+unresolved intent only with this command, its audit and the matching failure record. Sign-out still
+requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
+failed for its batch. The run cannot be recovered, rerun or deleted. A retry or a later run for the same
+record stops at the unresolved save. A run whose workflow is no longer registered cannot be marked as failed.
 
 A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
 

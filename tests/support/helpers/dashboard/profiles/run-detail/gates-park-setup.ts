@@ -132,6 +132,13 @@ function parkedActions(PARKED_WRITE_TARGET: ReturnType<typeof parkedIntent>["PAR
       confirm: { title: "Confirm the transaction is absent", body: `Relay reads ${PARKED_WRITE_SYSTEM} again and files only if the write is absent.`,
         confirmLabel: "It is not there", tone: "destructive" },
     },
+    { key: "fail-read-back", label: "Mark as failed", intent: "destructive", icon: "resolve", placement: ["review"], kind: "command",
+      command: "fail-read-back", expectedVersion: PARKED_WRITE_REVISION,
+      confirm: { title: "Mark the run as failed",
+        body: `Ends the run as failed. Relay cannot save this record again, so finish it in ${PARKED_WRITE_SYSTEM}.`,
+        confirmLabel: "Mark as failed", tone: "destructive" },
+      writeTarget: PARKED_WRITE_TARGET,
+    },
   ] as const;
 }
 

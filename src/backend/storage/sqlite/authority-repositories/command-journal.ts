@@ -97,17 +97,18 @@ function listRunResumes(connection: CommandConnection, runId: string, expectedVe
 
 const WRITE_ANSWERS = ["recheck-write", "resolve-write-absent", "fail-read-back"] as const;
 
-function listRunCommands(connection: CommandConnection, type: "bump" | "pause" | (typeof WRITE_ANSWERS)[number], runId: string) {
-  return connection.prepare(`SELECT * FROM commands WHERE family='run'
+type RunCommandKind = Readonly<{ family: "run"; type: "bump" | "pause" | (typeof WRITE_ANSWERS)[number] }>
+  | Readonly<{ family: "worker-browser"; type: "check-parked-write" }>;
+
+function listRunCommands(connection: CommandConnection, { family, type }: RunCommandKind, runId: string) {
+  return connection.prepare(`SELECT * FROM commands WHERE family=?
           AND json_extract(request_json,'$.type')=? AND json_extract(request_json,'$.target.runId')=? ORDER BY id`)
-    .all(type, RunIdSchema.parse(runId)).map(row => parseCommand(commandFromRow(row)));
+    .all(family, type, RunIdSchema.parse(runId)).map(row => parseCommand(commandFromRow(row)));
 }
 
 function listUnsettledParkedChecks(connection: CommandConnection, runId: string) {
-  return connection.prepare(`SELECT * FROM commands WHERE family='worker-browser'
-          AND json_extract(request_json,'$.type')='check-parked-write' AND json_extract(request_json,'$.target.runId')=?
-          AND NOT EXISTS (SELECT 1 FROM command_audits WHERE command_id=commands.id) ORDER BY id`)
-    .all(RunIdSchema.parse(runId)).map(row => parseCommand(commandFromRow(row)));
+  return listRunCommands(connection, { family: "worker-browser", type: "check-parked-write" }, runId)
+    .filter(check => findAuditByCommand(connection, check.commandId) === undefined);
 }
 
 function insertCommand(connection: CommandConnection, input: unknown, parentCommandId?: string) {
@@ -238,9 +239,9 @@ export function createCommandJournalRepositories(connection: CommandConnection):
   return {
     commands: Object.freeze({
       listRunResumes: (runId: string, expectedVersion: number) => listRunResumes(connection, runId, expectedVersion),
-      listRunBumpCommands: (runId: string) => listRunCommands(connection, "bump", runId),
-      listRunPauses: (runId: string) => listRunCommands(connection, "pause", runId),
-      listRunWriteAnswers: (runId: string) => WRITE_ANSWERS.flatMap(type => listRunCommands(connection, type, runId)),
+      listRunBumpCommands: (runId: string) => listRunCommands(connection, { family: "run", type: "bump" }, runId),
+      listRunPauses: (runId: string) => listRunCommands(connection, { family: "run", type: "pause" }, runId),
+      listRunWriteAnswers: (runId: string) => WRITE_ANSWERS.flatMap(type => listRunCommands(connection, { family: "run", type }, runId)),
       listUnsettledParkedChecks: (runId: string) => listUnsettledParkedChecks(connection, runId),
       assertIdentity: (input: unknown, parentCommandId?: string) => { assertCommandIdentity(connection, AuthorityCommandRecordSchema.parse(input), parentCommandId); },
       insert: (input: unknown, parentCommandId?: string) => insertCommand(connection, input, parentCommandId),

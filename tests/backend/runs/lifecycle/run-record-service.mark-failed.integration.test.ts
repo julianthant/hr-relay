@@ -13,6 +13,7 @@ import {
   writeFixtureSaveDescriptorAfterUnrelatedEdit,
 } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
+import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
@@ -180,10 +181,10 @@ describe("Mark as failed on a waiting save", () => {
     assertEndedUnresolved(harness, intent, events);
   });
 
-  it("lets Relay close only when this exact save was marked as failed", async () => {
+  it("lets Relay close while the save waits and after its exact ending, but not between them", async () => {
     const { harness, intent, target, events } = await lostSave();
     const { custody } = harness.database;
-    assert.throws(() => assertShutdownResourcesClosed(custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
+    assert.doesNotThrow(() => assertShutdownResourcesClosed(custody.readProfileResourceCustody()));
     assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
     assert.throws(() => assertShutdownResourcesClosed(custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
     await harness.resume();
@@ -314,7 +315,9 @@ describe("a run without a recorded ending", () => {
       assert.equal(harness.kernel.execute(resolutionCommand(answer, waitingSave(harness).target, {})).state, "applied");
     }
     const events = [...harness.world.events];
-    await assert.rejects(harness.restart(writeFixtureDescriptorAfterUnrelatedEdit).resume(), /worker-execution-descriptor-unavailable/u);
+    const { database, resume } = harness.restart(writeFixtureDescriptorAfterUnrelatedEdit);
+    await assert.rejects(resume(), /worker-execution-descriptor-unavailable/u);
     assert.deepEqual(harness.world.events, events);
+    recoverInterruptedTestRun(database, harness.clock, WRITE_FIXTURE_RUN_ID, harness.profile.lifetime);
   });
 });

@@ -226,12 +226,12 @@ function requestResolution(deps: WriteResolutionDependencies, repositories: Auth
 
 function waitingSaveNode(repositories: AuthorityRepositories, { command, intent, run, now }: WriteResolutionContext): string {
   const { runId, traceId, workflow, itemId, attempt, dryRun } = run.envelope;
+  const refuse = () => rejectCommandRequest(command, "invalid-state", "This save is not waiting for an answer.");
+  if (intent.status !== "parked") return refuse();
   const node = NodeIdSchema.safeParse(intent.bindingProof.afterPrepareSpanPath.slice(traceId.length + 1, -"/prepare".length));
-  if (intent.status !== "parked" || repositories.writeAttempts.get(intent.currentAttemptId)?.outcome.state !== "parked" || dryRun || !node.success
+  if (repositories.writeAttempts.get(intent.currentAttemptId)?.outcome.state !== "parked" || dryRun || !node.success
     || intent.workflowId !== workflow || intent.itemId !== itemId || intent.runAttempt !== attempt
-    || intent.bindingProof.afterPrepareSpanPath !== `${traceId}/${node.data}/prepare`) {
-    rejectCommandRequest(command, "invalid-state", "This save is not waiting for an answer.");
-  }
+    || intent.bindingProof.afterPrepareSpanPath !== `${traceId}/${node.data}/prepare`) return refuse();
   if (command.source.startsWith("assistant")) rejectCommandRequest(command, "policy-refused", "Only you can mark a run as failed.");
   if (repositories.commands.listUnsettledParkedChecks(runId).some(check => isRunningParkedCheck(check, intent.currentAttemptId, now))) {
     rejectCommandRequest(command, "invalid-state", "A check is still running. Try again when it ends.");
