@@ -537,11 +537,11 @@ describe("selected Analytics population", () => {
     ]);
   });
 
-  it("counts clean operator confirmations with read-back completions and keeps their individual proof source", async () => {
+  it.each(["operator-confirmed", "partial"] as const)("counts warning-free operator confirmations with %s receipts in the combined completion bucket", async result => {
     const f = await fixture();
     f.add(1, { lifecycle: done(1000) });
     const receipt = RunEvidenceReceiptSchema.parse({ ...cleanReceiptOf({ seed: 1 }),
-      confidence: "partial", result: "operator-confirmed", actions: [{
+      confidence: result === "partial" ? "unknown" : "partial", result, actions: [{
         id: uuidOf(7001), taskId: "ucpath/submit-write-fixture", kind: "commit", writeState: "operator-confirmed", occurredAt: HISTORY_NOW,
         proved: { system: "ucpath", idempotencyKeyDigest: "a".repeat(64), completion: "receipt", proofSource: "operator-attestation", recordedAt: HISTORY_NOW,
           values: [{ key: "record", state: "allowed", classification: "safe-diagnostic", transform: "allow", value: "Synthetic record" }] },
@@ -554,7 +554,7 @@ describe("selected Analytics population", () => {
     const selected = f.service.read(range);
     expect(selected.report.completion).toEqual({ readBack: 1, warnings: 0, warningsUnknown: 0 });
     expect(selected.report.workflows[0]?.completion).toEqual(selected.report.completion);
-    expect(selected.population[0]).toMatchObject({ readback: false, receiptResult: "operator-confirmed", warningCount: 0 });
+    expect(selected.population[0]).toMatchObject({ readback: false, receiptResult: result, warningCount: 0 });
     expect(f.service.exportSelected(range, selected.snapshot.token).csv).toContain("Read back or operator-confirmed,1");
   });
 

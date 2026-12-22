@@ -119,11 +119,6 @@ function durationOf({ lifecycle, envelope: { runId, enqueuedAt } }: ActivityRun[
   return elapsed >= 0 ? elapsed : null;
 }
 
-function completionOf(warningCount: number | null, receiptResult: string | undefined): ActivityReportRow["completion"] {
-  return warningCount !== null && warningCount > 0 ? "warnings"
-    : warningCount === 0 && (receiptResult === "verified-done" || receiptResult === "operator-confirmed") ? "readBack" : "warningsUnknown";
-}
-
 function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: SummaryContext): ActivityReportRow {
   const { database, deps, evidence, visitTopLevel, durations } = context;
   const { lifecycle } = run;
@@ -142,7 +137,8 @@ function summaryRow({ run, localDay, delegationWait }: ActivityRun, context: Sum
       terminal: terminal !== undefined, durationMs, receiptResult: receipt?.result ?? null, warningCount,
       readback: receipt === undefined ? null : receipt.result === "verified-done" });
   }
-  const completion = completionOf(warningCount, receipt?.result);
+  const confirmed = receipt?.result === "verified-done" || receipt?.actions.some(action => action.proved?.proofSource === "operator-attestation") === true;
+  const completion = warningCount !== null && warningCount > 0 ? "warnings" : warningCount === 0 && confirmed ? "readBack" : "warningsUnknown";
   return { day: localDay, enqueuedAt, workflowId: availability.workflowId, runId, parentRunId, status, lifecycleState: lifecycle.state, durationMs, completion,
     ...(terminal === undefined ? {} : { terminal }), ...(step === undefined ? {} : { failureStep: step }) };
 }
