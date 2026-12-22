@@ -1,4 +1,3 @@
-/** A browser set to another language reads React Aria's English strings, with its own date formats. */
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 test.use({ scenario: "live-lifecycle", locale: "fr-FR" });
