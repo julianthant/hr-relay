@@ -1340,6 +1340,9 @@ logout, withdraws and opens the workspace. Startup records the decision only whe
 operation is readable, belongs to the intent, has no settlement or a `prepared` one, and no registry
 publication is pending. Otherwise it records nothing and the logout runs again.
 
+A logout that reached `commit-intent` cannot prove that nothing was committed. While the cause of
+that failure lasts, every startup refuses. When it ends, the next startup finishes the deletion.
+
 Startup settles the deletion before it makes up a noted quit-time backup, so a deleted person leaves
 that note and a withdrawn deletion gets its backup.
 
@@ -1352,7 +1355,7 @@ uses a new operation and removes the earlier notice.
 The command checks custody, retained archives and native process support before it stops work or
 records an intent. It then reports deletion only after journal removal. When it fails after the
 intent was recorded, its reply carries `deletionRecorded: true`. When Relay cannot read whether an
-intent exists, the reply carries `"unknown"`. Settings → Account
+intent exists, or the intent is gone after a failure, the reply carries `"unknown"`. Settings → Account
 issues the typed command once per confirmation.
 
 ### Private onboarding custody

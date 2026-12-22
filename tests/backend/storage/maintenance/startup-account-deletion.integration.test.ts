@@ -168,6 +168,33 @@ it("answers with the original refusal and an unknown request when the check for 
   assert.ok(existsSync(f.journal));
 });
 
+it("does not say that the account was kept when the last flush of a finished erasure fails", async () => {
+  const f = await deletionFixture(), base = await f.open(), original = await openWorkspace(base);
+  const { fsyncSync, unlinkSync } = nativeFs;
+  let erased = false, failures = 0;
+  const unlink = vi.spyOn(nativeFs, "unlinkSync").mockImplementation(path => {
+    unlinkSync(path);
+    if (String(path) === f.journal) erased = true;
+  });
+  const flush = vi.spyOn(nativeFs, "fsyncSync").mockImplementation(descriptor => {
+    if (erased && ++failures === 1) throw Object.assign(new Error("synthetic flush failure"), { code: "EIO" });
+    fsyncSync(descriptor);
+  });
+  syncBuiltinESMExports();
+  try {
+    const response = await erase(base, original);
+    assert.deepEqual(await response.json(), { state: "refused", code: "PROFILE_ACCOUNT_DELETION_REFUSED", deletionRecorded: "unknown" });
+  } finally {
+    unlink.mockRestore();
+    flush.mockRestore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(failures > 0);
+  assert.equal(existsSync(f.journal), false);
+  await f.restart();
+  assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
+});
+
 it("finishes at restart after planning failed once", async () => {
   const f = await deletionFixture(), base = await f.open(), original = await openWorkspace(base);
   planning.failure = diskFull();
@@ -416,7 +443,7 @@ async function startWithFailingLogout(f: Fixture, record: string, phase: LogoutP
   const { stop } = await startOwnedChild({ command: process.execPath, readyMs: scaledMs(20_000), stopMs: scaledMs(5_000),
     args: ["--import", testProcessImport(), "--input-type=module", "-e", failingStart, f.root, record, phase, phase === "prepared" ? "BEGIN IMMEDIATE" : "COMMIT"],
     env: credentialKeychainTestEnvironment(process.env), async ready(child, signal) {
-      [result] = await once(createInterface({ input: child.stdout }), "line", { signal });
+      result = (await once(createInterface({ input: child.stdout }), "line", { signal }))[0];
     } });
   await stop();
   return result;

@@ -72,9 +72,9 @@ function deletionRecorded(machine: ProfileContext["machine"]): boolean | "unknow
   } catch { return "unknown"; }
 }
 
-function answerRecordedFailure({ machine, publicFailure }: ProfileContext, c: Context, error: unknown) {
+function answerRecordedFailure({ machine, publicFailure }: ProfileContext, c: Context, { error, attempted }: { error: unknown; attempted: boolean }) {
   if (!(error instanceof Error)) throw error;
-  const recorded = deletionRecorded(machine);
+  const recorded = deletionRecorded(machine) || attempted && "unknown";
   if (!recorded) throw error;
   const failure = publicFailure(error);
   return c.json(PublicProfileStateSchema.parse({ ...failure.body, deletionRecorded: recorded }), failure.status);
@@ -118,7 +118,7 @@ export function eraseHandler(ctx: ProfileContext) {
 
       return c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: machine.readProfileRegistry().profiles.length === 0 }));
     } catch (error) {
-      return answerRecordedFailure(ctx, c, error);
+      return answerRecordedFailure(ctx, c, { error, attempted: deletionOwner.attempt !== undefined });
     } finally {
       deletionOwner.attempt?.release();
       sessions.transitioning = false;
