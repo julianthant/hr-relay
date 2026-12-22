@@ -64,7 +64,7 @@ function SheetLibrary({ status, filter, actions }: {
   return <div>
     <SheetCatalogStatus {...status} />
     {!status.loading && !status.empty && <div className="ds-table-list">
-      <div className="ds-toolbar-row mb-3 flex items-center gap-2">
+      <div className="ds-toolbar-row mb-3 [--ds-row-control-h:32px] flex items-center gap-2">
         <SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="w-[280px]" />
         <TagFilter {...tagFilter} />
       </div>

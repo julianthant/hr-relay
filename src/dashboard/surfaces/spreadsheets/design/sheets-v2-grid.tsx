@@ -143,7 +143,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     event.preventDefault();
     void copyCells();
   }}>
-    <div className="ds-toolbar-row mb-2 flex items-center gap-2">
+    <div className="ds-toolbar-row mb-3 flex items-center gap-2">
       <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, updateQuery)} className="w-[280px]" />
       {onMap && box && <V2Button onClick={() => void copyCells()}>Copy</V2Button>}
     </div>
@@ -225,8 +225,7 @@ function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, fie
   const current = worksheets?.items.find(item => item.name === worksheets.current);
   const close = () => { setListing(false); setQuery(''); };
   const existing = additionalMappedFields(fields, Object.keys(mapping));
-  const showControls = !notice || notice.keepFields;
-  const showFieldPickers = onMap && showControls;
+  const showControls = !notice || notice.keepFields, showFieldPickers = onMap && showControls;
   return <aside aria-label="Columns" tabIndex={panelTabIndex(showFieldPickers)} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`} onKeyDown={event => { if (event.key === 'Escape' && listing) { event.stopPropagation(); close(); } }}>
     {worksheets && worksheets.items.length > 1 && <div className="pb-2"><Picker aria-label="Worksheet" aria-expanded={listing} className="w-full" onClick={() => listing ? close() : setListing(true)}>
       {current && partial(current.matched) && <span aria-hidden className="mr-1.5 inline-block size-1.5 rounded-full align-middle bg-[var(--warning)]" />}{worksheets.current}</Picker></div>}
@@ -240,10 +239,11 @@ function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, fie
         <Grey className="ds-text-body">{notice.reason}</Grey>
         {notice.repair && <V2Button ref={keepPanelFocus} look="plain" onClick={notice.repair}>Set up column mapping</V2Button>}
       </div>}
-      {[...fields, ...existing].map((item, index) => showFieldPickers ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
+      {[...fields, ...existing].filter(item => showFieldPickers || mapping[item.key]).map((item, index) => showFieldPickers ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}
         competing={competing} on={field === item.key} onOpen={() => onField(item.key)} onClear={index >= fields.length ? (trigger, popup) => rememberClear(item.key, trigger, popup) : undefined}
         onChange={notice ? undefined : header => onMap(item.key, header)} />
-        : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key] ?? 'Not mapped'}</Grey></div>)}
+        : <div key={item.key} className={PANEL_ROW}><span>{item.label}</span><Grey>{mapping[item.key]}</Grey></div>)}
+      {!showFieldPickers && matched < fields.length && <Grey className="block px-2 py-1 ds-text-body">Not mapped: {fields.filter(item => !mapping[item.key]).map(item => item.label).join(', ')}</Grey>}
       {showControls && copy && copy.count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2"><V2Button look="plain" disabled={copy.busy} onClick={copy.onCopy}>Use for all {copy.count} worksheets</V2Button></div>}
     </>}
   </aside>;

@@ -11,7 +11,7 @@ export type DateText = { entry?: boolean; dateFormat?: TextDateFormat; valueForm
 export type DateCalendarOptions = {
   triggerLabel?: string; footer?: ReactNode | ((choose: (value: string) => void) => ReactNode); onOpenChange?: (open: boolean) => void;
 };
-export type DateRangeLabels = { from?: string; to?: string; group?: string; hideEndpoints?: boolean };
+export type DateRangeLabels = { from?: string; to?: string; group?: string; summary?: string };
 
 export function useSyncedRange(value: DateRangeValue) {
   const [draft, setDraft] = useState<DateRangeValue>(value);
