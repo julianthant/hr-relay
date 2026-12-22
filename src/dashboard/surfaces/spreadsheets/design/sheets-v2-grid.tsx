@@ -144,7 +144,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     void copyCells();
   }}>
     <div className="ds-toolbar-row mb-2 flex items-center gap-2">
-      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, updateQuery)} className="min-w-0 flex-1" />
+      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" {...searchProps(query, updateQuery)} className="w-[280px]" />
       {onMap && box && <V2Button onClick={() => void copyCells()}>Copy</V2Button>}
     </div>
     {headerReview?.invalid && <p role="status" className="mb-2 ds-text-body text-[color:var(--warning)]">{headerReview.invalid}</p>}
@@ -236,7 +236,7 @@ function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, fie
         <WorksheetItem key={item.name} item={item} current={worksheets.current} total={fields.length} onPick={() => { worksheets.onSelect(item.name); close(); }} />)}</ul>
     </> : <>
       <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
-      {notice && <div className="grid gap-1 px-1.5 pb-2">
+      {notice && (notice.reason || notice.repair) && <div className="grid gap-1 px-1.5 pb-2">
         <Grey className="ds-text-body">{notice.reason}</Grey>
         {notice.repair && <V2Button ref={keepPanelFocus} look="plain" onClick={notice.repair}>Set up column mapping</V2Button>}
       </div>}

@@ -1,6 +1,6 @@
 import { DateField, DatePicker as HeroDatePicker, I18nProvider, Label } from "@heroui/react";
 import { parseDate, type CalendarDate } from "@internationalized/date";
-import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Calendar, RangeCalendar } from "./primitives-calendar.js";
 import {
@@ -122,23 +122,23 @@ type EndpointPicker = {
   minValue: CalendarDate | undefined; maxValue: CalendarDate | undefined; onChange: (date: CalendarDate | null) => void;
 };
 
-function RangeEndpoint({ picker, label, toolbar, showPrefix, controls, onTriggerClick }: {
-  picker: EndpointPicker; label: string; toolbar: boolean; showPrefix: boolean; controls: string | undefined;
+function RangeEndpoint({ picker, label, toolbar, showPrefix, hasTrigger, controls, onTriggerClick }: {
+  picker: EndpointPicker; label: string; toolbar: boolean; showPrefix: boolean; hasTrigger: boolean; controls: string | undefined;
   onTriggerClick: NonNullable<ComponentProps<typeof HeroDatePicker.Trigger>["onClick"]>;
 }) {
-  return <HeroDatePicker className={cn("ds-date-picker min-w-0 flex-1", toolbar && "ds-date-picker--toolbar")} shouldForceLeadingZeros isRequired={toolbar} {...picker}>
+  return <HeroDatePicker className={cn("ds-date-picker min-w-0", toolbar ? "ds-date-picker--toolbar" : "flex-1")} shouldForceLeadingZeros isRequired={toolbar} {...picker}>
     <Label className={cn("ds-date-label", toolbar && "sr-only")}>{label}</Label>
-    <DateField.Group fullWidth>
+    <DateField.Group fullWidth={!toolbar}>
       {showPrefix && <DateField.Prefix><span className="text-ui-muted">{label}</span></DateField.Prefix>}
       <DateSegments />
-      <DateSuffixTrigger aria-label={`Choose ${label.toLowerCase()} date range`} aria-controls={controls} onClick={onTriggerClick} />
+      {hasTrigger && <DateSuffixTrigger aria-label={`Choose ${label.toLowerCase()} date range`} aria-controls={controls} onClick={onTriggerClick} />}
     </DateField.Group>
   </HeroDatePicker>;
 }
 
-export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, variant = "field", className, range, disabled = false }: {
+export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, variant = "field", className, range, disabled = false, footer }: {
   label: string; value: { from: string; to: string }; onChange: (value: { from: string; to: string }) => void; onEdit?: () => void;
-  labels?: DateRangeLabels; variant?: "field" | "toolbar"; className?: string; range?: DateBounds; disabled?: boolean;
+  labels?: DateRangeLabels; variant?: "field" | "toolbar"; className?: string; range?: DateBounds; disabled?: boolean; footer?: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState<"from" | "to" | null>(null);
   const [draft, setDraft] = useSyncedRange(value);
@@ -173,13 +173,15 @@ export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, va
   const onTriggerClick = (event: { currentTarget: unknown }) => { if (event.currentTarget instanceof HTMLButtonElement) opener.current = event.currentTarget; };
   const trigger = { controls: open !== null ? id : undefined, showPrefix: toolbar && !labels.hideEndpoints, toolbar, onTriggerClick };
   const selected = from && to && from.compare(to) <= 0 ? { start: from, end: to } : null;
-  return <I18nProvider locale="en-US"><Popover open={open !== null} onOpenChange={next => { if (!next) changeOpen(null); }}><PopoverAnchor asChild><div role="group" aria-label={labels.group ?? label} className={cn("ds-date-range flex min-w-0 items-end gap-2", className)}>
-      <RangeEndpoint key="from" picker={pickerFor("from", from)} label={labels.from ?? "Start"} {...trigger} />
-      <RangeEndpoint key="to" picker={pickerFor("to", to)} label={labels.to ?? "End"} {...trigger} />
+  return <I18nProvider locale="en-US"><Popover open={open !== null} onOpenChange={next => { if (!next) changeOpen(null); }}><PopoverAnchor asChild><div role="group" aria-label={labels.group ?? label} className={cn("ds-date-range flex min-w-0 gap-2", toolbar ? "ds-date-range--toolbar items-center" : "items-end", className)}>
+      <RangeEndpoint key="from" picker={pickerFor("from", from)} label={labels.from ?? "Start"} hasTrigger={!toolbar} {...trigger} />
+      {toolbar && <span aria-hidden className="text-ui-muted">–</span>}
+      <RangeEndpoint key="to" picker={pickerFor("to", to)} label={labels.to ?? "End"} hasTrigger {...trigger} />
     </div></PopoverAnchor>
     <PopoverContent id={id} title={label} hideTitle hideClose align="center" className={cn("date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)] !p-0")}>
       <RangeCalendar label={label} value={selected} focusedValue={from ?? to ?? undefined} minValue={minimum} maxValue={maximum} disabled={disabled}
         onChange={dates => { const next = { from: dates.start.toString(), to: dates.end.toString() }; setDraft(next); onChange(next); changeOpen(null); }} />
+      {footer?.(() => changeOpen(null))}
     </PopoverContent>
   </Popover></I18nProvider>;
 }

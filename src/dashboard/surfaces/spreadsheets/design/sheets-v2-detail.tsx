@@ -1,6 +1,6 @@
 import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
-import { PageBreadcrumbs, PageHeading, Skeleton } from '../../../ds/ui.js';
+import { ExternalLink } from 'lucide-react';
+import { PageHeading, Skeleton } from '../../../ds/ui.js';
 import { dsIcon, dsRadius } from '../../../ds/theme/tokens.js';
 import { useToasts } from '../../../ds/primitives/toast-model.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
@@ -12,10 +12,10 @@ import { sameHeaderWorksheets, spreadsheetHeaderDiagnostics } from '../../../../
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
 import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
-import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
+import { LibraryLink, PageTitle, PinButton, SheetChips, SheetMenu, type MenuAction } from './sheets-v2-ui.js';
 
 type SheetDetailProps = {
-  sheet: Sheet; notice?: ReactNode; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
+  sheet: Sheet; readOnly?: boolean; notice?: ReactNode; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
   focusRef: (element: HTMLElement | null) => void; mappingReadOnly: boolean;
 };
 
@@ -54,14 +54,10 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   }
 
   override render() {
-    const { sheet, notice, onBack, onMenu, children } = this.props;
+    const { sheet, readOnly, notice, onBack, onMenu, children } = this.props;
     return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
-      <div className="mb-3 flex min-w-0 items-center gap-2">
-        <V2Button look="plain" className="-ml-2 shrink-0" icon={<ArrowLeft aria-hidden className={dsIcon.sm} />}
-          onClick={onBack} onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Back</V2Button>
-        <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: onBack }, { label: sheet.name }]} />
-      </div>
-      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} notice={notice} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+      <LibraryLink onClick={onBack} />
+      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={<PageTitle readOnly={readOnly}>{sheet.name}</PageTitle>} notice={notice} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
         {sheet.sharePoint && onMenu
           ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>
@@ -102,7 +98,7 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
   const canMap = !readOnly && intent?.worksheetId === undefined;
   const needsRepair = canMap && repair?.missing.has(worksheet.id);
   const catalogReadFailed = mappingUnavailable?.catalogReadFailed;
-  const notice = readOnlyReason ? { reason: readOnlyReason } : needsRepair && !catalogReadFailed
+  const notice = readOnlyReason !== undefined ? { reason: readOnlyReason } : needsRepair && !catalogReadFailed
     ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
   return <MappingGrid saved={draft !== undefined} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
@@ -114,7 +110,7 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
 
 export function SheetDetailGrid({ sheet, draft, ...grid }: { sheet: Sheet; draft: SpreadsheetDraft } & Omit<Parameters<typeof WorkbookGrid>[0], 'document' | 'draft'>) {
   const { toast } = useToasts();
-  const readOnlyReason = useDashboardReadOnlyReason() ?? grid.readOnlyReason ?? (draft.document.hasFormulas || draft.document.unsupportedMetadata ? 'This spreadsheet contains formulas or formatting Relay cannot edit.' : undefined);
+  const readOnlyReason = useDashboardReadOnlyReason() ? '' : grid.readOnlyReason ?? (draft.document.hasFormulas || draft.document.unsupportedMetadata ? 'This spreadsheet contains formulas or formatting Relay cannot edit.' : undefined);
   const why = syncFailureWhy(sheet), failedAt = sheet.sync?.lastFinishedAt;
   useEffect(() => { if (why) toast({ tone: 'danger', key: `sheets-sync-${sheet.id}`, title: 'Sync failed', description: why }); }, [why, failedAt, sheet.id, toast]);
   return <WorkbookGrid {...grid} document={draft.document} draft={draft} readOnlyReason={readOnlyReason} />;
@@ -122,7 +118,7 @@ export function SheetDetailGrid({ sheet, draft, ...grid }: { sheet: Sheet; draft
 
 export function SheetDetailGridSkeleton({ name }: { name: string }) {
   return <LoadingRegion label={`Opening ${name}`}><div aria-hidden>
-    <div className="ds-toolbar-row mb-2 flex items-center gap-2"><Skeleton className="h-8 min-w-0 flex-1 rounded-full" /></div>
+    <div className="ds-toolbar-row mb-2 flex items-center gap-2"><Skeleton className="h-8 w-[280px] rounded-full" /></div>
     <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
       <div className="h-[min(70vh,640px)] overflow-hidden sv2-card border border-ui-stroke">
         <div className="bg-ui-table px-2.5 py-1.5 ds-text-meta"><SkeletonText className="w-2/5" /></div>

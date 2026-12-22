@@ -1,6 +1,6 @@
 import { forwardRef, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { Check, ChevronDown, Loader2, LogOut, MoreHorizontal, Pin, Plus, Search, UserPlus, Users, type LucideIcon } from 'lucide-react';
-import { Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
+import { ArrowLeft, Check, ChevronDown, Loader2, LogOut, MoreHorizontal, Pin, Plus, Search, UserPlus, Users, type LucideIcon } from 'lucide-react';
+import { Badge, Button, Chip, IconButton, SearchInput, Tooltip, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../../../ds/ui.js';
 import { dsFocus, dsIcon, dsRadius, dsText } from '../../../ds/theme/tokens.js';
 import { DropdownMenuCheckboxItem } from '../../../ds/primitives/dropdown-menu-selection.js';
 import { type Sheet, addTag, stamp, syncFailureWhy, tagsOf, MAX_TAG_LENGTH } from './sheets-v2-model.js';
@@ -11,6 +11,12 @@ export type Look = keyof typeof VARIANT;
 export const V2Button = forwardRef<HTMLButtonElement, Omit<ComponentProps<typeof Button>, 'variant'> & { look?: Look }>(function V2Button({ look = 'soft', ...props }, ref) {
   return <Button ref={ref} variant={VARIANT[look]} {...props} />;
 });
+export const PageTitle = ({ readOnly, children }: { readOnly?: boolean; children: string }) => readOnly
+  ? <span className="flex min-w-0 items-center gap-2.5"><span className="min-w-0 truncate">{children}</span><Badge>Read-only</Badge></span> : children;
+export const LibraryLink = ({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) => <nav aria-label="Breadcrumb" className="mb-2">
+  <V2Button look="plain" size="sm" className="-ml-2" disabled={disabled} icon={<ArrowLeft aria-hidden className={dsIcon.sm} />} onClick={onClick}
+    onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>Spreadsheets</V2Button>
+</nav>;
 const V2Icon = forwardRef<HTMLButtonElement, { label: string; children: ReactNode } & Omit<ComponentProps<typeof IconButton>, 'icon' | 'label' | 'children'>>(function V2Icon({ label, children, ...props }, ref) {
   return <IconButton ref={ref} label={label} icon={children} {...props} />;
 });
@@ -51,7 +57,7 @@ export function TagsFit({ sheet, after }: { sheet: Sheet; after?: ReactNode }) {
   </div>;
 }
 
-export function TagMenu({ name, tags, bank, onChange }: { name: string; tags: readonly string[]; bank: readonly string[]; onChange: (tags: readonly string[]) => void }) {
+export function TagMenu({ name, tags, bank, onChange, text: buttonText }: { text?: string; name: string; tags: readonly string[]; bank: readonly string[]; onChange: (tags: readonly string[]) => void }) {
   const [query, setQuery] = useState('');
   const text = query.trim(), all = [...new Set([...bank, ...tags])].toSorted((a, b) => a.localeCompare(b));
   const shown = all.filter(tag => tag.toLowerCase().includes(text.toLowerCase()));
@@ -59,7 +65,8 @@ export function TagMenu({ name, tags, bank, onChange }: { name: string; tags: re
   const create = () => { const next = addTag(tags, text); if (next) { onChange(next); setQuery(''); } };
   const toggle = (tag: string) => (checked: boolean) => { const next = checked ? addTag(tags, tag) : tags.filter(item => item !== tag); if (next) onChange(next); };
   return <DropdownMenu onOpenChange={open => { if (!open) setQuery(''); }}>
-    <DropdownMenuTrigger render={<IconButton variant="outline" size="xs" label={`Add a tag to ${name}`} icon={<Plus aria-hidden className={dsIcon.sm} />} onClick={event => event.stopPropagation()} />} />
+    <DropdownMenuTrigger render={buttonText ? <V2Button size="sm" className="-ml-2" look="plain" aria-label={`Add a tag to ${name}`} icon={<Plus aria-hidden className={dsIcon.sm} />}>{buttonText}</V2Button>
+      : <IconButton variant="outline" size="xs" label={`Add a tag to ${name}`} icon={<Plus aria-hidden className={dsIcon.sm} />} onClick={event => event.stopPropagation()} />} />
     <DropdownMenuContent align="start" className="flex w-[232px] flex-col overflow-hidden" onClick={event => event.stopPropagation()}>
       <div className="mb-1 shrink-0" onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); create(); } if (!['Escape', 'ArrowDown', 'ArrowUp'].includes(event.key)) event.stopPropagation(); }}>
         <SearchInput aria-label="Find or create a tag" placeholder="Find or create a tag" maxLength={MAX_TAG_LENGTH} value={query} onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} /></div>

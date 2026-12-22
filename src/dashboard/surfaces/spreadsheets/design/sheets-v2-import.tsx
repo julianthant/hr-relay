@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
-import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageBreadcrumbs, PageHeading } from '../../../ds/ui.js';
+import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -8,7 +8,7 @@ import { SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
 import { SpreadsheetDialog } from './sheets-v2-dialogs.js';
 import type { Field, ImportDraft } from './sheets-v2-model.js';
 import { withSheetMapping } from './sheets-v2-dataset-model.js';
-import { Grey, Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
+import { Grey, LibraryLink, Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
 import './sheets-v2.css';
 
 const Option = ({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note: string }) =>
@@ -38,13 +38,12 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
   };
   const edit = (next: EditableWorkbook) => onChange({ ...draft, document: next });
   return <div className="min-w-0">
-    <PageBreadcrumbs items={[{ label: 'Spreadsheets', onClick: adding ? undefined : discard }, { label: draft.name || 'New spreadsheet' }]} />
+    <LibraryLink disabled={adding} onClick={discard} />
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]"
       title={<input aria-label="Name" value={draft.name} placeholder="Name" onChange={event => onChange({ ...draft, name: event.target.value })} className="w-full min-w-0 rounded-sm border border-transparent bg-transparent font-[inherit] text-[length:inherit] leading-[inherit] outline-none placeholder:text-ui-muted focus-visible:border-[color:var(--ds-field-focus-edge)]" />}
       description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         {draft.tags.map(tag => <Tag key={tag} onRemove={() => onChange({ ...draft, tags: draft.tags.filter(item => item !== tag) })}>{tag}</Tag>)}
-        <TagMenu name={draft.name || 'the new spreadsheet'} tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} />
-        <span aria-hidden>·</span><span>Not in the library yet</span></span>}
+        <TagMenu name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} /></span>}
       actions={<><V2Button look="plain" disabled={adding} onClick={discard}>Discard</V2Button>
         <V2Button look="primary" disabled={!document || !draft.name.trim() || adding} onClick={onAdd}>Add to library</V2Button></>} />
     {document ? <WorkbookGrid document={document} fields={fields}

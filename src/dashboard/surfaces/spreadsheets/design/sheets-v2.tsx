@@ -1,6 +1,7 @@
 import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { DailyRecords } from './daily-records.js';
 import { useRef, type ComponentProps, type ReactNode } from 'react';
+import { PageTitle } from './sheets-v2-ui.js';
 import { Banner, ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput, SegmentedChoice } from '../../../ds/ui.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
@@ -14,9 +15,6 @@ import { useSheetView } from './sheets-v2-focus-model.js';
 import { useSheetFilter } from './sheets-v2-filter-model.js';
 import { useMappingReload, type Sheet } from './sheets-v2-model.js';
 import '../spreadsheet-library.css';
-
-const REFERENCES_HEADING = { title: 'Spreadsheets', description: 'Reference workbooks for your runs, and the files runs produce.' };
-const RECORDS_HEADING = { title: 'Records', description: 'What each workflow recorded, by Pacific day. Read-only.' };
 
 type Discard = ReturnType<typeof useMappingReload>['discard'];
 
@@ -47,12 +45,12 @@ function tableHeading(title: string, tableCount: number): string {
   return tableCount > 1 ? 'Other spreadsheets' : 'All spreadsheets';
 }
 
-function SpreadsheetsTop({ records, shown, notice, views, action }: {
-  records: boolean; shown: 'library' | 'draft' | 'sheet'; notice: ReactNode; views: ReactNode; action: ReactNode;
+function SpreadsheetsTop({ records, shown, readOnly, notice, views, action }: {
+  records: boolean; shown: 'library' | 'draft' | 'sheet'; readOnly: boolean; notice: ReactNode; views: ReactNode; action: ReactNode;
 }) {
-  if (!records && shown === 'sheet') return null;
+  if (!records && shown !== 'library') return null;
   return <PageTop>
-    {records ? <PageHeading {...RECORDS_HEADING} /> : shown === 'library' && <PageHeading {...REFERENCES_HEADING} actions={action} notice={notice} />}
+    <PageHeading title={<PageTitle readOnly={readOnly}>Spreadsheets</PageTitle>} actions={records ? undefined : action} notice={records ? undefined : notice} />
     {views}
   </PageTop>;
 }
@@ -66,8 +64,8 @@ function SheetLibrary({ status, filter, actions }: {
   return <div>
     <SheetCatalogStatus {...status} />
     {!status.loading && !status.empty && <div className="ds-table-list">
-      <div className="ds-toolbar-row mb-2 flex items-center gap-2">
-        <SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="min-w-0 flex-1" />
+      <div className="ds-toolbar-row mb-3 flex items-center gap-2">
+        <SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="w-[280px]" />
         <TagFilter {...tagFilter} />
       </div>
       {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title}
@@ -94,7 +92,7 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   const filter = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
   const bank = filter.tagFilter.groups.tags;
-  const readOnly = access.notice !== undefined;
+  const readOnly = access.readOnly;
   const columnSave = columnSavePresentation(draft?.phase, readOnly, () => {
     focus.hold();
     resetBack();
@@ -110,15 +108,15 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   };
   const open = sheets.find(sheet => sheet.id === openId);
 
-  const notice = access.notice && <Banner tone="info" title={access.notice.title}>{access.notice.description}</Banner>;
+  const notice = access.unavailable && <Banner tone="info" title="Dashboard environment is unavailable.">Changes are off until the environment check succeeds.</Banner>;
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
   const shown = open ? 'sheet' : importDraft ? 'draft' : 'library';
   const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
   return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={shown === 'sheet'}
     aria-label={records ? undefined : "Spreadsheets"} className="hub-sheets-library settings-compact-page min-w-0">
-    <SpreadsheetsTop records={records} shown={shown} notice={notice} views={views} action={libraryAction(status)} />
+    <SpreadsheetsTop records={records} shown={shown} readOnly={readOnly} notice={notice} views={views} action={libraryAction(status)} />
     <div hidden={records} inert={records}>
-    {open ? (<SheetDetail key={open.id} sheet={open} notice={notice} onBack={() => {
+    {open ? (<SheetDetail key={open.id} sheet={open} readOnly={readOnly} notice={notice} onBack={() => {
       focus.leave();
       recovery.leave();
       back();
