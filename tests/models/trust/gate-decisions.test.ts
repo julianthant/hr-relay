@@ -28,6 +28,12 @@ describe("gate resolution declarations", () => {
       assert.equal(GateDecisionDeclarationSchema.safeParse({ ...declaration, rowSelection: declaration.rowSelection === "crm-documents" ? "i9-retention" : "crm-documents" }).success, false);
     }
   });
+  it("limits a first row-choice version to the I-9 registrations and refuses one without a row selection", () => {
+    assert.deepEqual(GATE_DECISIONS.filter(value => value.rowSelectionFromVersion !== undefined).map(value => [value.workflowId, value.rowSelectionFromVersion]),
+      [["i9-check-start", 2], ["i9-check-start-roster-reference", 2], ["i9-check-start-retention", 2]]);
+    const unselected = { ...gateDecisionFor("separations", "identity-approval"), rowSelectionFromVersion: 2 };
+    assert.equal(GateDecisionDeclarationSchema.safeParse(unselected).success, false);
+  });
   it("binds every CRM row-choice gate to its retained resolution checkpoint", () => {
     for (const workflow of ["crm-doc-download", "crm-doc-download-reference", "crm-doc-download-package-worksheets"]) {
       assert.deepEqual(gateDecisionFor(workflow, "document-row-choice").resolution,

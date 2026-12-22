@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
-import { z } from "zod";
+import type { z } from "zod";
 import { requireLifecycleApplied } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { buildRunWorkbookSection } from "../../../src/backend/runs/workbooks.js";
 import { authenticateRecheckGate } from "../../../src/backend/runtime/execution/recheck-evidence.js";
@@ -10,13 +10,10 @@ import { RunRecordSchema } from "../../../src/models/run/record.js";
 import type { GateDecisionDeclarationSchema } from "../../../src/models/trust/gate-decisions.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { deriveGateResultCheckpointFingerprint } from "../../../src/models/workflow/gates.js";
-import { STANDARD_WORKFLOW_ACTIONS } from "../../../src/models/workflow/presentation.js";
-import { OcrCanonicalInput, OcrInputSchema } from "../../../src/models/workflows/ocr/input.js";
-import { flow } from "../../../src/workflow-kit/flow.js";
-import { defineWorkflowDescriptor, descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
+import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { createWorkflowDescriptorRegistry } from "../../../src/workflows/registry.js";
-import { workbookRowReviewFixture } from "../../support/fixtures/backend/workbook-row-review.js";
-import { HASH_A, NOW } from "../../support/fixtures/phase1c-contract-fixtures.js";
+import { RowReviewInputSchema, rowReviewDescriptor, workbookRowReviewFixture } from "../../support/fixtures/backend/workbook-row-review.js";
+import { NOW } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { testWorkerPorts } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { createCommandKernelTestWorld, type Harness } from "../../support/helpers/backend/command-kernel-harness.js";
 
@@ -27,7 +24,7 @@ vi.mock("../../../src/models/trust/gate-decision-entries.js", async (importOrigi
   const registration = {
     workflowId,
     gateId: "worksheet-row-choice",
-    rowSelection: "ocr-roster",
+    rowSelection: "roster",
     decisionPath: "decision",
     boundEvidencePath: "referenceDigest",
     resolution: { source: "workbook-reference", boundInputPath: "roster.referenceDigest",
@@ -37,42 +34,7 @@ vi.mock("../../../src/models/trust/gate-decision-entries.js", async (importOrigi
   return { gateDecisionEntries: [...gateDecisionEntries, registration] };
 });
 
-const descriptor = defineWorkflowDescriptor({
-  id: workflowId,
-  version: 1,
-  contractFingerprint: HASH_A,
-  code: "srr",
-  label: "Synthetic row review",
-  icon: "FileScan",
-  category: "documents",
-  canonicalInput: OcrCanonicalInput,
-  inputSubject: "document",
-  surface: { shape: "single" },
-  enqueue: "reject-active",
-  actions: STANDARD_WORKFLOW_ACTIONS,
-  surfaces: {},
-  details: [],
-  identity: { matchKey: input => input.document.sha256 },
-  presentation: { title: () => "Synthetic row review" },
-  scenarios: ["synthetic-row-review/conflicting-roster"],
-  flow: flow(OcrInputSchema)
-    .gate(WORKSHEET_ROW_CHOICE_GATE, {
-      dependsOn: [],
-      label: "Choose roster rows",
-      resolvedBy: "operator",
-      result: WorksheetRowChoiceSchema,
-      when: { kind: "equals", of: { from: "input", path: "rosterChoice" }, value: "required" },
-    })
-    .build({
-      schema: z.strictObject({ choice: WorksheetRowChoiceSchema.nullable() }),
-      dependsOn: [WORKSHEET_ROW_CHOICE_GATE],
-      derive: ({ input, outputs }) => ({
-        choice: input.rosterChoice === "required"
-          ? WorksheetRowChoiceSchema.parse(outputs[WORKSHEET_ROW_CHOICE_GATE]) : null,
-      }),
-    }),
-});
-
+const descriptor = rowReviewDescriptor;
 const { openDatabases, profiles, createHarness, nextCommandId } = createCommandKernelTestWorld();
 
 afterEach(async () => {
@@ -90,7 +52,7 @@ function parkFixture({ database, stateRoot, clock }: Harness) {
     contractFingerprint: descriptor.contractFingerprint, configFingerprint: active.configFingerprint,
     configSnapshotId: active.configSnapshotId, dryRun: true };
   const queued = RunRecordSchema.parse({ ...run, envelope, lifecycle: { state: "queued" }, input: { ...run.input,
-    raw: run.input.parsed.value, ingressSchemaHash: deriveSchemaHash(OcrInputSchema, "input") } });
+    raw: run.input.parsed.value, ingressSchemaHash: deriveSchemaHash(RowReviewInputSchema, "input") } });
   assert.equal(authority.runs.enqueue(queued).state, "inserted");
   const worker = testWorkerPorts(database, clock, { path: join(stateRoot, "state.db"), descriptor, poolIndex: 1 });
   const slot = authority.workerSlots.active(descriptor.id)[0];
