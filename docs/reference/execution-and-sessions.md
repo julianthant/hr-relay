@@ -188,7 +188,8 @@ refuses recovery through `STARTUP_CRASH_RECOVERY_REFUSED` or the underlying sour
 
 After recovery, the selected profile resumes eligible runs paused by shutdown or sign-out through
 the normal Resume lifecycle operation. Operator pauses and runs awaiting an operator-authorized
-delegation Resume stay paused. Parked writes and unfinished submission attempts retain their
+delegation Resume stay paused. A run with a parked write resumes here only to complete its recorded
+[Mark as failed](write-safety.md#41-parked-write-resolution). Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
 
@@ -515,7 +516,8 @@ Confirmed application quit and whole-runtime shutdown first hold new-work admiss
 pause on every nonterminal run except parked UNKNOWN writes. Active callbacks, including an in-flight
 submit, settle before claim release and worker drainage. Queued, gate and delegation holds retain
 their exact state. Shutdown closure proves stopped resources and unchanged browser and credential
-membership while retaining paused runs and their exact parked write intents. A failed profile
+membership while retaining paused runs and their exact parked write intents. A run ended by Mark as failed
+keeps its parked intent, and the proof accepts it only with the recorded command. A failed profile
 activation closes the same way. Credential-copy closure requires settled writes and terminal runs;
 logout closure requires settled writes and accepts paused runs. Settings saves cannot advance
 the runtime generation while update or shutdown admission is held. Startup recovery classifies an
@@ -748,10 +750,12 @@ records admission before those process effects. The worker card reflects observe
 
 During a run the worker polls the run row every `WORK_CONTROL_POLL_MS` (250 ms). A requested pause
 or a requested cancellation aborts the run's work signal; Stop is the reset's own run Cancel, so it
-arrives as a requested cancellation. Stop is admitted while the claimed run's write is `attempting`
-(a parked write still refuses it). The
+arrives as a requested cancellation. Stop is admitted while the claimed run's write is `attempting`.
+A parked write refuses it, unless the worker holds the run and is acting on
+[**Not saved** for exactly that save](write-safety.md#attempt-attribution). The
 executor settles the abort from the run row: a requested pause is acknowledged and the run requeues
-paused, a requested cancellation terminalizes, and any other abort abandons. The cancelled step has no
+paused, a requested cancellation terminalizes, and any other abort abandons. A run stopped while it acts
+on **Not saved** does not end: its save waits for another answer. The cancelled step has no
 checkpoint, so Resume replays completed checkpoints and runs it again under a new claim generation. A
 transaction step is restartable until its fence. After the fence its write finishes, and the run
 pauses or stops at the next boundary. A failure after the fence never becomes a pause: a settlement
