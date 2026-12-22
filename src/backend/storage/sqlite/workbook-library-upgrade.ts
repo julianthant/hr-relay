@@ -107,13 +107,15 @@ function readVersionWorkbook(database: DatabaseSync, libraryId: string, digest: 
   return { workbook: decodeEditableWorkbook(workbook.data), json: row.data.payload_json };
 }
 
-export function validateRunWorkbookVersions(database: DatabaseSync): number {
+export function validateRunWorkbookVersions(database: DatabaseSync, ids?: ReadonlySet<string>): number {
   const Row = z.strictObject({ id: z.string(), payload_json: z.string(), retained: z.literal(1) });
-  let count = 0;
-  for (const raw of database.prepare(`SELECT id,payload_json,EXISTS(SELECT 1 FROM workbook_payloads AS content
+  const select = database.prepare(`SELECT id,payload_json,EXISTS(SELECT 1 FROM workbook_payloads AS content
     WHERE content.digest=json_extract(workbook_run_versions.payload_json,'$.workbookDigest')
       AND json_extract(content.payload_json,'$.libraryId')=json_extract(workbook_run_versions.payload_json,'$.libraryId'))
-    AS retained FROM workbook_run_versions`).iterate()) {
+    AS retained FROM workbook_run_versions${ids === undefined ? "" : " WHERE id=?"}`);
+  const rows = ids === undefined ? select.iterate() : [...ids].map(id => select.get(id));
+  let count = 0;
+  for (const raw of rows) {
     const { id, payload_json } = Row.parse(raw);
     const { libraryId, versionId } = RunWorkbookVersionSchema.parse(JSON.parse(payload_json));
     if (id !== runWorkbookVersionId(libraryId, versionId)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
