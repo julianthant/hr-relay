@@ -1,7 +1,6 @@
 import { assertLoginMembership, registryWithoutLogin, ProfileVerifierDocumentSchema, StoppedRegistryV5Schema } from "../stopped-login-formats.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { readUnresolvedRestoreWrites } from "../sqlite/restore-write-fences.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -17,25 +16,11 @@ import { credentialKeyCustody } from "../configuration/credential-key-custody.js
 import { noSymlinkAncestry, numericFileIdentity, readPrivateFile, removeExactPath } from "../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects, replacePrivateFile, writePrivateStage } from "../private-path.js";
 import { FixedLayoutEntrySchema, fixedLayoutEntries } from "./fixed-layout.js";
-import { accountDeletionIntentMaxBytes, AccountDeletionIntentSchema } from "./interrupted-account-deletion.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
 
 export class AccountDeletionRefusedError extends Error {
   readonly code = "PROFILE_ACCOUNT_DELETION_REFUSED";
   constructor(cause: unknown) { super(ERROR_CATALOG.PROFILE_ACCOUNT_DELETION_REFUSED.text, { cause }); this.name = "AccountDeletionRefusedError"; }
-}
-export class AccountDeletionIntentUnresolvedError extends CatalogedError<"PROFILE_ACCOUNT_DELETION_REFUSED"> {
-  override readonly name = "AccountDeletionIntentUnresolvedError";
-  constructor() {
-    super("PROFILE_ACCOUNT_DELETION_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, "account-deletion-intent-unresolved");
-  }
-}
-export function assertAccountDeletionIntentResolved(path: string): void {
-  const size = lstatSync(path, { throwIfNoEntry: false })?.size;
-  if (size === undefined || size > accountDeletionIntentMaxBytes) return;
-  const source = readPrivateFile(path, { label: "lock", maxBytes: accountDeletionIntentMaxBytes });
-  if (source === undefined) throw new Error("account-deletion-journal-changed");
-  if (AccountDeletionIntentSchema.safeParse(decode(source.bytes)).success) throw new AccountDeletionIntentUnresolvedError();
 }
 const FileSchema = z.strictObject({ device: z.number().int().nonnegative(), inode: z.number().int().nonnegative(), digest: z.string().regex(/^[a-f0-9]{64}$/u) });
 const RelativePath = z.string().min(1).refine(path => !path.includes("\\") && path.split("/").every(part => part !== "" && part !== "." && part !== ".."));

@@ -46,7 +46,10 @@ async function deletionFixture() {
   const control = join(root, ".tracker", "control");
   return {
     control, journal: join(control, "account-deletion.json"),
-    get machine() { assert.ok(machine); return machine; },
+    get machine() {
+      assert.ok(machine);
+      return machine;
+    },
     async open() {
       assert.ok(machine && lifetime);
       app = await composeDashboardApplication({ lifetimeLock: lifetime, admission: machine, isolation: rebuildRuntimeIsolation,

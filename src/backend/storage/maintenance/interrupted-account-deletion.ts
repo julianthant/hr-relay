@@ -1,5 +1,7 @@
+import { lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { AccountDeletionNoticeReasonSchema, AssistantDisconnectSchema, type AssistantDisconnect } from "../../../models/profiles/account-deletion-notice.js";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -13,6 +15,20 @@ export const AccountDeletionIntentSchema = z.strictObject({
   confirmedEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 2), assistant: AssistantDisconnectSchema.optional(),
 });
 export const accountDeletionIntentMaxBytes = 1_048_576;
+
+export class AccountDeletionIntentUnresolvedError extends CatalogedError<"PROFILE_ACCOUNT_DELETION_REFUSED"> {
+  override readonly name = "AccountDeletionIntentUnresolvedError";
+  constructor() {
+    super("PROFILE_ACCOUNT_DELETION_REFUSED", { disposition: "refused", retryable: false, wireText: "catalog" }, "account-deletion-intent-unresolved");
+  }
+}
+export function assertAccountDeletionIntentResolved(path: string): void {
+  const size = lstatSync(path, { throwIfNoEntry: false })?.size;
+  if (size === undefined || size > accountDeletionIntentMaxBytes) return;
+  const source = readPrivateFile(path, { label: "lock", maxBytes: accountDeletionIntentMaxBytes });
+  if (source === undefined) throw new Error("account-deletion-journal-changed");
+  if (AccountDeletionIntentSchema.safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(source.bytes))).success) throw new AccountDeletionIntentUnresolvedError();
+}
 
 const noticeMaxBytes = 4_096;
 const AccountDeletionNoticeRecordSchema = z.strictObject({

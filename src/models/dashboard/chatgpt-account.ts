@@ -59,7 +59,6 @@ export const ChatGptCheckedConnectionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("refused"), checkedAt: IsoInstantSchema, failureCode: ChatGptAccountCodeSchema }),
   z.strictObject({ state: z.literal("uncertain"), checkedAt: IsoInstantSchema, failureCode: ChatGptAccountCodeSchema }),
 ]);
-/** `unchecked`: nothing has asked the provider about the account as it is stored now. */
 export const ChatGptConnectionStatusSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unchecked"), checkedAt: z.null(), failureCode: z.null() }),
   ...ChatGptCheckedConnectionSchema.options,
@@ -72,7 +71,6 @@ export const ChatGptUsageStatusSchema = z.discriminatedUnion("state", [
 export const ChatGptAccountStatusSchema = z.strictObject({
   account: ChatGptAccountViewSchema, connection: ChatGptConnectionStatusSchema, usage: ChatGptUsageStatusSchema,
   assistantAccess: AssistantAccessViewSchema.optional(),
-  /** Model evidence from a check that asked for OCR readiness. */
   ocrModelAvailable: z.boolean().optional(),
 });
 export type ChatGptAccountStatus = z.infer<typeof ChatGptAccountStatusSchema>;

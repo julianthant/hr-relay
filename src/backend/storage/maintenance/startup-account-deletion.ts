@@ -10,8 +10,8 @@ import type { RuntimeLifetimeLock } from "../admission/lifetime-lock.js";
 import { forgetRetiredChatGptCredentials } from "../configuration/chatgpt-credential-repository.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { assertCanonicalProfileBinding } from "../sqlite/profile-local-databases.js";
-import { AccountDeletionIntentUnresolvedError, AccountDeletionRefusedError, readAccountDeletionCredentials } from "./account-deletion.js";
-import { readAccountDeletionNotice, writeAccountDeletionNotice, type InterruptedAccountDeletion } from "./interrupted-account-deletion.js";
+import { AccountDeletionRefusedError, readAccountDeletionCredentials } from "./account-deletion.js";
+import { AccountDeletionIntentUnresolvedError, readAccountDeletionNotice, writeAccountDeletionNotice, type InterruptedAccountDeletion } from "./interrupted-account-deletion.js";
 
 type Failure = Readonly<{ error: unknown }>;
 type Settlement = Readonly<{ workspace: string; lifetime: RuntimeLifetimeLock; clock: Clock; interrupted: InterruptedAccountDeletion; failure?: Failure }>;

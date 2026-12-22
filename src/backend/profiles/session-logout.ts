@@ -9,8 +9,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 import { assertMaintenanceCustodyAvailable } from "../storage/maintenance/custody-availability.js";
-import { assertAccountDeletionIntentResolved } from "../storage/maintenance/account-deletion.js";
-import type { AccountDeletionAttempt } from "../storage/maintenance/interrupted-account-deletion.js";
+import { assertAccountDeletionIntentResolved, type AccountDeletionAttempt } from "../storage/maintenance/interrupted-account-deletion.js";
 
 export function assertErasureSettled(ctx: SessionContext): void {
   const installation = ctx.admission.readInstallationContext();
