@@ -4,10 +4,10 @@ Code owns store declarations and task behavior. This reference locates reusable 
 modules that bind them. The catalog describes registration, not live system readiness.
 
 Profile credential encryption keys belong to the OS credential store (`Relay`, installation/profile
-account), owned by `storage/configuration/credential-key-custody.ts`. Machine key files contain only
-binding metadata and digests. Backups copy that metadata and encrypted records, never new key bytes;
-restore requires the same machine entry. The [clock/config contract](clock-config-secrets.md) owns
-migration, historical backups and key deletion semantics.
+account), owned by `storage/configuration/credential-key-custody.ts`. Machine key files hold
+binding and custody evidence. Stopped person SQL backups are credential-free. A restored person
+database still depends on its canonical credential records and the same native key entry.
+See [credential authority and stopped conversion](clock-config-secrets.md#independent-private-credential-authority).
 
 ## 1 · How stores work
 
@@ -474,4 +474,4 @@ Start plans retain accepted run input and options without a worker count. Sessio
 additions to the standing pool.
 
 The startup flat-store backup and empty-profile migration are owned by storage admission; see
-[the backup contract](clock-config-secrets.md#private-onboarding-custody). No flat data is carried into sign-up.
+[the backup contract](clock-config-secrets.md#private-onboarding-custody). The first eligible state read opens the new workspace without importing flat data.

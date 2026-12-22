@@ -74,8 +74,8 @@ export function projectActivityPopulation(selection: ActivityPopulationSelection
     evidence: { verified: readbacks(true), unread: readbacks(false) },
     workflows, durationWorkflows: workflows.map(row => ({ ...row, completed: row.successfulTiming.measured + row.successfulTiming.unmeasured })),
     transactions: report.ledger.systems.flatMap(({ system, prod, test }) => ([
-      { id: `${system}:prod`, label: system, count: prod, environment: "production" as const },
-      { id: `${system}:test`, label: system, count: test, environment: "test" as const },
+      { id: `${system}:prod`, label: `${system} settlements including operator confirmations`, count: prod, environment: "production" as const },
+      { id: `${system}:test`, label: `${system} settlements including operator confirmations`, count: test, environment: "test" as const },
     ])),
     volume: report.volume, analytics: projectAnalytics(selection) };
 }

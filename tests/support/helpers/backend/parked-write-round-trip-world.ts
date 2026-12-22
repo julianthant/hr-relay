@@ -6,6 +6,7 @@ import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import type { StepOmissions } from "../../../../src/models/workflow/step-omission.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -37,7 +38,7 @@ interface RoundTrip {
   readonly clock: TestClock;
   readonly world: WriteFixtureWorld;
   readonly kernel: CommandKernel;
-  readonly enqueue: (runId?: string, attempt?: number) => void;
+  readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions) => void;
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
   readonly resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport>;
   readonly restart: () => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
@@ -80,7 +81,7 @@ function resolutionCommands(openDatabases: AuthorityDatabase[]) {
       family: "run",
       type,
       target: { ...target, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-      payload: { ...payload, occurrenceKeyDigest: intent.idempotencyKeyDigest },
+      payload: { ...(type === "recheck-write" ? { operatorConfirmedSaved: true } : {}), ...payload, occurrenceKeyDigest: intent.idempotencyKeyDigest },
     };
   }
   return { nextCommandId, resolutionCommand };
@@ -220,9 +221,10 @@ export function createParkedWriteRoundTripTestWorld() {
     commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
     const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
     const { profile, database, clock, active, world, kernel, recorded } = prepared;
-    const enqueue = (runId?: string, attempt = 1) => {
+    const enqueue = (runId?: string, attempt = 1, stepOmissions?: StepOmissions) => {
       const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId }));
       const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
+        ...(stepOmissions === undefined ? {} : { stepOmissions }),
         ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,
         configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
       assert.equal(database.authority.runs.enqueue(run).state, "inserted");

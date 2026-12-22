@@ -295,6 +295,31 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.ok(plan.warnings.some(warning => warning.nodeId === "file-termination"), JSON.stringify(plan.warnings));
   });
 
+  it("settles a saved Kuali finalization behind a committed UCPath termination", async () => {
+    const c = await composition({ beforeKualiFinalization: () => {
+      c.kuali.readBackThrows = new Error("Synthetic lost Kuali read-back");
+    } });
+    const started = c.begin([], false, [...OMIT_KRONOS, { step: "pending-termination", facts: {} }]);
+    const parked = await c.execute(started);
+    assert.ok(parked.lifecycle.state === "parked-write", JSON.stringify(parked.lifecycle));
+    const intents = c.writeIntents(parked);
+    assert.ok(intents.some(intent => intent.taskId === "ucpath/create-termination" && intent.status === "committed"));
+    const finalization = intents.find(intent => intent.taskId === "kuali/save-separation-finalization");
+    assert.ok(finalization?.status === "parked");
+    assert.ok(c.kuali.persistedFinalization);
+    const commits = c.commits();
+    assert.deepEqual(commits, ["commit:kuali.rrss-document.save-button", "commit:ucpath.smart-hr.save-and-submit-button"]);
+    delete c.kuali.readBackThrows;
+    const before = c.kuali.events.length;
+    assert.equal(c.answerSaved(parked).state, "applied");
+    const done = await c.execute(started);
+    assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done.lifecycle));
+    assert.deepEqual(c.commits(), commits);
+    assert.equal(c.kuali.events.slice(before).filter(event => event.startsWith("read-back-finalization:")).length, 1);
+    assert.equal(c.database.authority.writeIntents.getPublication(finalization.writeIntentId)?.ledger.proofSource, "operator-attestation");
+    assert.equal(c.database.authority.writeIntents.get(finalization.writeIntentId)?.generation, finalization.generation);
+  });
+
   it("reruns unfinished steps after an interruption with the pending sweep done by hand, without filing again", async () => {
     const abort = new AbortController();
     const c = await composition({ beforeKualiFinalization: () => abort.abort() });

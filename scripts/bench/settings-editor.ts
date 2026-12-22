@@ -48,8 +48,8 @@ async function measureProfile(deps: EditorDependencies, admission: ReturnType<Ed
   const environment = hostAwareResolutionEnvironment(probePrimaryDisplay), hostFacts = hostConfigFacts(environment);
   const owner = composeProfileRuntime({ admission, clock: systemClock, hostFacts });
   try {
-    const selected = owner.storage.session.resumeSignedInProfile({ at: systemClock.now().toISOString() });
-    if (selected.state !== "active") throw new Error("settings-editor-bench-copy-sign-in-required");
+    const selected = owner.storage.session.openInstallationPerson({ at: systemClock.now().toISOString() });
+    if (selected.state !== "active") throw new Error("settings-editor-bench-copy-workspace-required");
     const context = owner.storage.selectedContext(selected.token);
     const lanes = createComposedDashboardReadHost({ admission: context.admission, database: context.database, clock: systemClock });
     try {

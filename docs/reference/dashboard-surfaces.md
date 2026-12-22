@@ -1,7 +1,7 @@
 # Dashboard surfaces
 
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
-stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks the startup, sign-in or workspace screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
+stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
 and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
@@ -15,7 +15,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 
 | Surface | Mounted owner | Producer |
 | --- | --- | --- |
-| Startup | `app/dashboard-session-model.ts` uses `useStartupGate` | `state/use-bootstrap.ts` |
+| Startup | `app/dashboard-session-model.ts` selects the workspace, recovery or a startup refusal | Public profile state and `state/use-bootstrap.ts` |
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
@@ -309,8 +309,15 @@ value strip. Continue anyway answers the review. Cancel run uses the served queu
 
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
-`check-parked-write` read is served. Saved sends `recheck-write`: Relay reads the record and settles
-only on valid proof, otherwise the write stays parked. When the server's `acceptsTransactionId`
+`check-parked-write` read is served. Saved sends `answer-parked-write`; the server validates the
+served choice and derives `operatorConfirmedSaved` on `recheck-write`. Relay checks for one matching
+record and records the operator's confirmation when the contract declares complete stable membership.
+A declared attempt attribution must also confirm the write, and a write that takes a transaction ID
+needs the exact ID. Any other result keeps the write parked. Check again never settles a write.
+The Saved choice for an ineligible contract says that Relay cannot confirm it and that it stays parked.
+A write parked by an earlier build also stays parked. Logs shows every answered decision from
+`settledSaveDecisions` in settlement order with who answered, when and the served hint. See
+[attempt attribution](write-safety.md#attempt-attribution). When the server's `acceptsTransactionId`
 (the completion-contract predicate the runtime probe uses) is true, Saved requires the transaction
 number and sends it with the recheck. Not saved composes `resolve-write-absent`. No answer settles a
 write from the operator's statement alone. Every choice uses its served command confirmation and
@@ -339,6 +346,18 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
 When every check passes it announces All checks passed, and the visible row says Ready to start.
+When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
+once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
+inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control
+receives focus. After a page reload at review, only the failed check’s button opens Account. A direct link that already
+carries the Start stage counts as a reload. A new Start, a one-click Rerun and a workflow or source change each get their own first opening.
+A pending launch, its Account return and its focus target belong to one person’s workspace session. Relay clears them
+when the person or session changes, including after a page reload and from earlier Back entries. Each history entry names
+its owner only by profile ID and session epoch. An entry without an owner, such as a direct link, keeps its launch through sign-in. Closing Settings keeps the draft in the mounted workspace and reads readiness
+again. Even a one-click rerun now waits for an explicit launch. If setup is still missing, use
+the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
+confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
+
 Read-only sample readiness shows the served reason in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
@@ -552,7 +571,7 @@ A message that gets no reply shows the normal failure.
 
 Both setup commands are text-only. Recognized setup forms refuse attachments before file reading,
 registration or sending. A served `CHATGPT_USAGE_UNAVAILABLE` account resource (unreadable usage meter) counts as signed in.
-Action admission checks the signed-in account and the current profile.
+Action admission checks the connected ChatGPT account and the active workspace.
 
 Chat titles, drafts and settled replies use the profile-scoped history service. Imported browser transcripts display historical text and carry no executable authority. Attached spreadsheets use the typed attachment route and expose structure to the model without sending cell values. Supported spreadsheet actions include import, updating named versions and download. An attached PDF can prepare a supported document workflow proposal for typed confirmation.
 
@@ -569,7 +588,7 @@ are retained within the mounted page. Unsaved and uncertain settings drafts part
 
 | Group | Pages |
 | --- | --- |
-| Personal | `general` General, `account` Account |
+| Workspace | `general` General, `account` Account |
 | Data | `spreadsheets` Spreadsheets, `explorer` Explorer, `activity` Analytics |
 | Help | `keyboard` Keyboard |
 
@@ -582,15 +601,19 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates, with Delete account last. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a toast if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a toast if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
 
-Delete account uses the active ready profile's session owner and the typed delete client. Its confirmation
+**Erase Relay data** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
-atomically compares them with the authenticated selection before logout, detach or erasure, including
-pending deletion's original epoch. Rendering, navigation and Cancel dispatch nothing; confirmation
-dispatches once and disables deletion. Only the delete endpoint's final signed-out acknowledgment exits
-the profile. Refused, nonfinal and lost replies stay visible and locked across Settings navigation,
-without automatic retry or an erasure claim. A missing served profile keeps the control unavailable.
+atomically compares them with the authenticated selection before stopping work, detaching or erasing data. Rendering, navigation and Cancel dispatch nothing; confirmation
+dispatches once and disables deletion. Only the delete endpoint's final signed-out acknowledgment clears
+the session and triggers one fresh workspace read. Refused, nonfinal and lost replies stay visible and locked across Settings navigation,
+without automatic retry or an erasure claim. While held, the same client cannot reopen workspace authority
+or read protected Duo keys. Incomplete closure or an erasure refusal requiring restart tells the
+operator to quit Relay completely and reopen it. Reload checks the workspace through the ordinary
+startup read.
+The confirmation returns focus to the status or refusal when the erase button is disabled.
+A missing served profile keeps the control unavailable.
 
 Shared date controls display `MM/DD/YYYY` and preserve partial input during unrelated renders. The display settings edit `display.screenWidth` and `display.screenHeight`.
 
@@ -649,7 +672,9 @@ warnings, each with its title and a one-line description; when nothing needs att
 to start. The stage shows no fingerprint or checked time. A failed check with a known remedy has a
 Fix button named for the remedy that opens its Settings section; a warning has no button, and a
 failed check with no remedy shows Failed alone. Opening a Fix does not repair anything. Start stays
-off until every check was read and none failed.
+off until every check was read and none failed. An Account remedy follows the requested control
+if it loads later and the operator has left focus alone. Returning from Account reads readiness
+again and requires an explicit Start, with the current step selection and Rerun source retained.
 
 Test OCR and Clear run history have no dashboard control. Storage repairs itself at startup before
 ordinary runtime admission; Settings rendering performs no repair or backup, and automatic backup
@@ -1046,20 +1071,39 @@ Folders groups the document, download, and report pickers. Backup and Restore co
 backup picker are absent. The `fixed-backup` fixture demonstrates fixed paths, folder read failures,
 clipboard failures, and ordinary folder controls without file effects.
 
-### Duo sign-up presentation
+### Workspace startup and Duo
 
-Sign-up presents the Security key as the one required verified enrollment via the institutional sign-in page. Finish stays unavailable until it is verified. Finishing and cancellation stay pending until their owners settle.
+A clean installation opens the workspace directly. University credentials and Duo status live in
+**Settings → Account**. Old setup links open the current workspace when the server confirms access.
+Startup failures show the reason. A failed read offers **Reload**. Runtime start failure, incomplete
+closure, refused erasure and incomplete startup conversion require quitting Relay completely and
+reopening. If Relay reports multiple local workspace records, the operator can ask support to check
+which one to open.
+
+Interrupted legacy setup is handled by [startup recovery](frontend-backend-integration.md#workspace-startup-and-legacy-setup-recovery).
+In Account, **Set up Duo** requires a confirmed protected read of both UCSD fields. The installed
+provider cannot verify the UCSD identity for first-key registration, so Relay refuses enrollment.
+The operator can save and check the UCSD fields, cancel setup, and check Duo status in Account.
+Workflows that require a ready Duo key remain blocked until a ready key is available.
+
+After verified completion or cancellation, focus returns to the Duo row if the initiating Account
+view still owns the return and focus is free or on the Settings frame. A workflow link reveals
+Account before targeting the Duo row and showing the return to the run.
+
+If **Set up Duo** finds a first-key draft from an earlier session or a different protected Settings
+revision, the **Interrupted Duo setup** screen focuses its heading and offers **Cancel setup**.
+If cancellation cannot be verified, the recovery notice receives focus and directs the operator
+to reload and check Account.
+
 The Duo footer shows live setup-window status immediately above its actions. Show window
 focuses the existing owned normal Chromium window. Closed or failed status offers Reopen, including after the
 key is confirmed. Reopen stops only the browser Relay started, proves exit and native
 profile release, then opens one fresh normal window without retrying enrollment or changing Unknown
-readiness. Stop or file-proof failure stays specific and leaves Reopen offered. No whole-sign-up
-hold or Relay-restart instruction is used. The compact normal Chromium window keeps native
+readiness. A verified reopen returns focus to **Open Duo** if focus remains with the initiating
+control. Stop or file-proof failure stays specific and leaves **Reopen** offered. **Open Duo**
+distinguishes a refusal from a result Relay could not confirm. The compact normal Chromium window keeps native
 tab/address chrome visible and contains exactly the owned setup and portal tabs, with no extra window;
 its method cards keep icon, title, one-line subtitle and status chip, without progress tracks.
 Unknown enrollment is labelled Unknown, not failed or completed. Method chips stay on one line.
-The Duo footer confirms Cancel sign-up before calling the existing cancellation owner; returning to
-Details uses the same confirmation. Lost cancellation responses prevent another attempt for that
+The Duo footer confirms Cancel setup before closing the saved draft. Lost cancellation responses prevent another attempt for that
 draft.
-Live enrollment, closure and account publication need
-their runtime acceptance checks.

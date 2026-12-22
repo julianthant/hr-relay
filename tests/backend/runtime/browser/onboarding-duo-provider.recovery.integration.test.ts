@@ -1,10 +1,9 @@
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../src/backend/storage/source-closure.js";
-import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
+import { composeDashboardApplication, historicalDraft } from "../../../support/helpers/backend/public-profile-shell.js";
 import { PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
 import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
 import { DEFAULT_BROWSER_LAUNCHER, type OwnedBrowserProcess } from "../../../../src/backend/runtime/browser/native-browser.js";
 import { runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
-import { withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,9 +64,8 @@ for (const expire of [false, true]) it(`real public Reopen proves owned stop, na
   const post = (path: string, body: unknown, session = credential) => fetch(`${base}/api/v1/profile/${path}`, { method: "POST", headers: {
     origin: base, "content-type": "application/json", ...(session === undefined ? {} : { "x-relay-session": session }) }, body: JSON.stringify(body) });
   try {
-    const signup = await post("sign-up", withFixtureUcpath({ firstName: "Synthetic", lastName: "Reopen", email: "synthetic-reopen@ucsd.edu", password: "synthetic-reopen-password" }));
-    const draft = PublicProfileStateSchema.parse(await signup.json()); assert.equal(draft.state, "onboarding"); if (draft.state !== "onboarding") throw new Error("draft required");
-    credential = signup.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
+    const seeded = historicalDraft(base, "synthetic-reopen@ucsd.edu"), draft = seeded.draft;
+    credential = seeded.credential;
     const shown = PublicProfileStateSchema.parse(await (await post("onboarding/duo/browser", { operationId: draft.operationId })).json());
     assert.equal(shown.state, "onboarding"); if (shown.state !== "onboarding") throw new Error("open draft required");
     const request = { operationId: draft.operationId, generation: shown.browser.generation };
@@ -170,9 +168,8 @@ for (const phase of ["prelaunch", "clean-setup", "unproved-setup", "foreign"] as
   const post = (path: string, body: unknown, session = credential) => fetch(`${base}/api/v1/profile/${path}`, { method: "POST", headers: {
     origin: base, "content-type": "application/json", ...(session === undefined ? {} : { "x-relay-session": session }) }, body: JSON.stringify(body) });
   try {
-    const signup = await post("sign-up", withFixtureUcpath({ firstName: "Synthetic", lastName: "Recovery", email: "synthetic-recovery@ucsd.edu", password: "synthetic-recovery-password" }));
-    const draft = PublicProfileStateSchema.parse(await signup.json()); assert.equal(draft.state, "onboarding"); if (draft.state !== "onboarding") throw new Error("draft required");
-    credential = signup.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
+    const seeded = historicalDraft(base, "synthetic-recovery@ucsd.edu"), draft = seeded.draft;
+    credential = seeded.credential;
     const call = (action: string, extra = {}) => post(`onboarding/${action}`, { operationId: draft.operationId, ...extra });
     assert.equal((await call("duo/start", { method: "key" })).status, 200);
     const operationPath = join(machine.stateRoot, "machine", "operations", `${draft.operationId}.json`);
