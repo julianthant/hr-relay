@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe,expect,it } from "vitest";
 import { PRODUCT_WORKFLOW_COMPOSITION,WORKFLOW_SOURCES,workflowComposition,workflowSource } from "../../../../src/dashboard/app/workflow-sources.js";
+import { previewRunInput } from "../../../../src/dashboard/surfaces/run-start/run-start-input-preview.js";
 import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { RunWorkflowPicker } from "../../../../src/dashboard/surfaces/run-start/run-start-picker.js";
 import { parseWorkflows } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
@@ -47,9 +48,9 @@ describe("frontend workflow catalog", () => {
   it("lists only the served workflows the sources policy declares and hides child workflows", () => {
     expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual([
       "separations", "onboarding", "person-lookup", "ucpath-transaction-lookup",
-      "work-study", "emergency-contact", "oath-signature", "i9-check-start",
+      "work-study", "emergency-contact", "oath-signature", "onbase-lookup", "i9-check-start",
     ]);
-    expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "oath-signature", "onboarding", "person-lookup", "separations", "ucpath-transaction-lookup", "work-study"]);
+    expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "oath-signature", "onbase-lookup", "onboarding", "person-lookup", "separations", "ucpath-transaction-lookup", "work-study"]);
     expect(catalog.every(entry => entry.source === "served" && entry.served !== undefined)).toBe(true);
     expect(servedLaunchWorkflows(catalog).map(flow => flow.workflowId).sort()).toEqual(catalog.map(entry => entry.id).sort());
     expect(catalog.find(entry => entry.id === "onboarding")).toMatchObject({ launch: { state: "served" } });
@@ -137,7 +138,8 @@ describe("frontend workflow catalog", () => {
     expect(WORKFLOW_SOURCES.onbase).toBe("hidden");
     expect(catalog.find(entry => entry.id === "onbase")).toBeUndefined();
     const picker = renderToStaticMarkup(createElement(RunWorkflowPicker, { catalog, value: "", query: "", onQuery: noop, onChange: noop }));
-    expect(picker).not.toContain("OnBase");
+    expect(picker).not.toContain('aria-label="OnBase Emergency Contact"');
+    expect(picker).toContain('aria-label="OnBase Document Lookup"');
     expect(childWorkflowModuleOf("emergency-contact-member", "onbase").descriptor.id).toBe("onbase");
   });
 
@@ -164,6 +166,24 @@ describe("frontend workflow catalog", () => {
     const module = WORKFLOW_MODULES.find(entry => entry.descriptor.id === "i9-check-start");
     assert.ok(module);
     expect(workflowDryRunSupport(module.descriptor)).toEqual({ state: "supported", firstPublicationNodeId: "save-workbook" });
+  });
+
+  it("offers the registered OnBase lookup with an employee ID and mapped roster check", () => {
+    const module = WORKFLOW_MODULES.find(entry => entry.descriptor.id === "onbase-lookup");
+    assert.ok(module);
+    const { descriptor, role } = module;
+    const surface = descriptor.surfaces.inputRun;
+    assert.ok(surface);
+    const picker = buildWorkflowCatalog([{ workflowId: descriptor.id, label: descriptor.label, categoryId: descriptor.category,
+      code: descriptor.code, role, icon: descriptor.icon, version: descriptor.version, enqueue: descriptor.enqueue,
+      steps: projectWorkflowStartSteps(descriptor), requiredWorkbookFields: [], spreadsheetIntake: false,
+      inputRun: { state: "present", surface } }]);
+    expect(servedLaunchWorkflows(picker).map(flow => flow.workflowId)).toEqual(["onbase-lookup"]);
+    expect(WORKFLOW_SOURCES.onbase).toBe("hidden");
+    expect(descriptor.workbookCheck).toEqual({ id: "reference-check", keyFieldId: "eid" });
+    expect(previewRunInput(surface, "10000001", {}).submissions).toEqual([{ emplId: "10000001" }]);
+    expect(previewRunInput(surface, "Example Person", {}).submissions).toEqual([]);
+    expect(workflowDryRunSupport(descriptor)).toEqual({ state: "unsupported", reason: "no-transaction-node" });
   });
 
   it("uses served start refusals", () => {

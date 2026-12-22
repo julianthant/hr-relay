@@ -79,12 +79,18 @@ function rowsByKey(source: Source, keyFieldId: string) {
   return keyIndex;
 }
 
+function mappedFieldIds(sheet: SelectedSheet) {
+  return (sheet.columnBindings ?? []).flatMap(binding =>
+    binding.fieldId !== null && binding.basis !== "unmapped" ? [binding.fieldId] : []);
+}
+
 function snapshotOf(source: Source, request: Request) {
   const { sheet } = source;
   if (source.currentVersion !== request.expectedVersion) throw new WorkbookLibraryError("WORKBOOK_VERSION_CONFLICT");
-  if (workbookFieldCoverage(request.fields, (sheet.columnBindings ?? []).flatMap(binding =>
-    binding.fieldId !== null && binding.basis !== "unmapped" ? [binding.fieldId] : [])).status !== "compatible")
-    throw new WorkbookLibraryError("WORKBOOK_INVALID");
+  const mapped = mappedFieldIds(sheet), coverage = workbookFieldCoverage(request.fields, mapped);
+  const keyColumns = mapped.filter(field => field === request.keyFieldId).length;
+  if (coverage.reasonCode === "WORKBOOK_FIELDS_MISSING" || keyColumns === 0) throw new WorkbookLibraryError("WORKBOOK_FIELDS_MISSING");
+  if (coverage.reasonCode === "WORKBOOK_FIELDS_DUPLICATE" || keyColumns > 1) throw new WorkbookLibraryError("WORKBOOK_FIELDS_DUPLICATE");
   const columns = request.fields.map(field => ({ field,
     column: sheet.columnBindings?.findIndex(binding => binding.fieldId === field && binding.basis !== "unmapped") ?? -1 }));
   const values = (row: typeof sheet.rows[number]) => Object.fromEntries(columns.map(({ field, column }) => {

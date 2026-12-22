@@ -5,10 +5,12 @@ import { z } from "zod";
 import { CrossDateSearchStateFacetSchema, type CrossDateSearchResult } from "../../../../models/dashboard/search.js";
 import { QueueStatusSchema } from "../../../../models/dashboard/projection.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { OnbaseLookupResult } from "../../../../models/systems/onbase/read-documents.js";
 import { UcpathCheckResult } from "../../../../models/workflows/ucpath-check/input.js";
 import { ErrorCodeSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantToolContext } from "../plugin.js";
+import type { RunDetailWire } from "../../../../models/dashboard/run-detail.js";
 import type { AssistantPluginDeps } from "../registry.js";
 import { RunStepStateSchema } from "../../../../models/dashboard/primitives.js";
 import { OperatorGateResolutionSchema } from "../../../../models/workflow/gates.js";
@@ -53,10 +55,28 @@ const ReadRun = z.strictObject({
   ucpathCheck: UcpathCheckResult.nullable(),
   smartHrLookup: AssistantSmartHrLookupResult.nullable().optional(),
   payPathFiling: PayPathFilingResult.optional(),
+  onbaseLookup: OnbaseLookupResult.optional(),
 });
 const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.array(z.strictObject({
   at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: RunStepStateSchema,
   skipped: TerminalNotRunReasonSchema.nullable() })) });
+function runStatus({ gate, outcome }: RunDetailWire, privateSubject: boolean) {
+  return {
+    gate: { state: gate.state, label: gate.state === "absent" ? null : gate.label,
+      resolution: gate.state === "resolved" ? gate.resolution : null, reason: !privateSubject && gate.state === "absent" ? gate.reason : null },
+    outcome: { state: outcome.state, result: outcome.state === "terminal" ? outcome.result : null,
+      dryRunPreview: outcome.state === "terminal" && outcome.rehearsal === true,
+      completedAt: outcome.state === "terminal" ? outcome.completedAt : null, reason: !privateSubject && outcome.state === "absent" ? outcome.reason : null },
+  };
+}
+
+const OnbaseReadResult = OnbaseLookupResult.nullable();
+function lookupProof(deps: AssistantPluginDeps, id: string, revision: number) {
+  const proof = OnbaseReadResult.safeParse(deps.onbaseLookupResult?.(id, revision));
+  if (!proof.success) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
+  return proof.data === null ? {} : { onbaseLookup: proof.data };
+}
+
 const readRunPrivacy = [
   ...["gate.label", "gate.reason", "outcome.reason", "failure.text"].map(path => ({ path, origin: "repository-authored" as const })),
   ...["name", "relationship", "phone.number", "otherPhones[].type", "otherPhones[].number", "otherPhones[].extension",
@@ -87,6 +107,7 @@ function payPathFilingOf(deps: AssistantPluginDeps, input: z.output<typeof runPa
 
 const readRunDescription = "Read run status, attempt, gate, outcome and failure, plus Check in UCPath and Search Smart HR Transactions results. " +
   "A filtered no-match covers only those filters; excluded counts can overlap. " +
+  "OnBase lookup: Presence mode searched by employee and document type, whatever the document name. " +
   "Set payPath to null except to check an exact Work-Study run for a filing Relay recorded; use references verbatim. " +
   "not-established means a committed write this read cannot confirm. Nothing here proves approval or absence outside Relay or permits Save or Submit.";
 
@@ -107,16 +128,16 @@ function detailTools(deps: AssistantPluginDeps, workflowLabel: (id: string) => s
         const ucpathCheck = detail.header.workflowId === "ucpath-check" ? deps.ucpathCheckResult(id, detail.rowRevision) : null;
         const smartHrLookup = smartHrLookupOf(deps, id, detail);
         const payPathFiling = payPathFilingOf(deps, input, detail.rowRevision, context);
+        const isOnbaseLookup = detail.header.workflowId === "onbase-lookup";
+        const proof = isOnbaseLookup ? lookupProof(deps, id, detail.rowRevision) : {};
         context.assertCurrent();
-        const { gate, outcome } = detail, failureCode = result?.metadata.failureCode ?? null;
+        const failureCode = result?.metadata.failureCode ?? null;
         return JsonValueSchema.parse(ReadRun.parse({
-          run: input.run, person: result === undefined ? null : runReferences(result, context, workflowLabel).person,
+          run: input.run, person: isOnbaseLookup || result === undefined ? null : runReferences(result, context, workflowLabel).person,
           workflow: detail.header.workflowId, status: detail.header.status, attempt: detail.header.attempt, version: detail.rowRevision,
-          gate: { state: gate.state, label: gate.state === "absent" ? null : gate.label, resolution: gate.state === "resolved" ? gate.resolution : null, reason: gate.state === "absent" ? gate.reason : null },
-          outcome: { state: outcome.state, result: outcome.state === "terminal" ? outcome.result : null, dryRunPreview: outcome.state === "terminal" && outcome.rehearsal === true,
-            completedAt: outcome.state === "terminal" ? outcome.completedAt : null, reason: outcome.state === "absent" ? outcome.reason : null },
+          ...runStatus(detail, isOnbaseLookup),
           failure: failureCode === null ? null : { code: failureCode, text: operatorFailureSentence(failureCode) },
-          ucpathCheck, ...smartHrLookup, ...payPathFiling,
+          ucpathCheck, ...smartHrLookup, ...payPathFiling, ...proof,
         }));
       } },
     { kind: "read", tier: "read", name: "read_run_logs",
