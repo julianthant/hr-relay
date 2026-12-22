@@ -9,6 +9,8 @@ import type { AnyTaskContract } from "../models/task/task-contract.js";
 import type { BrowserSystemIdSchema } from "../rules/identity/ids.js";
 import type { Fingerprint, NodeId, ScenarioId, WorkflowId } from "../rules/identity/ids.js";
 import type { RunPreviewStep } from "../models/run/result.js";
+import type { ErrorCatalogCode } from "../models/failures/error-catalog.js";
+import type { OcrApprovedSnapshot } from "../models/ocr/review.js";
 import type { StartRowDeclaration, StepLockReason, StepOmissionSpec, StepOmissions } from "../models/workflow/step-omission.js";
 import type { CanonicalInputSchema } from "../models/workflow/canonical-input.js";
 import type { CompletionConsumptionSpec, CompletionProgram, CoordinatorPolicy, SealedCompletionProgram } from "../models/workflow/completion.js";
@@ -77,6 +79,8 @@ export interface DurableArtifactProjectionSpec<S> {
   readonly blocking: true;
 }
 
+type OcrApprovedRecord = OcrApprovedSnapshot["records"][number];
+
 export interface InputPreset<Input> {
   readonly id: string;
   readonly label: string;
@@ -109,6 +113,7 @@ export interface WorkflowDescriptor<
   readonly referenceKeys?: (input: z.output<InputSchema>) => readonly string[];
   readonly plannedOutputs?: (input: z.output<InputSchema>, references: readonly RunWorkbookReference[], omittedSteps?: readonly string[]) => readonly PlannedRunOutput[];
   readonly requiresOcrProvider?: (input: z.output<InputSchema>, omissions?: StepOmissions) => boolean;
+  readonly approvedOcrRecordsRefusal?: (records: readonly OcrApprovedRecord[]) => ErrorCatalogCode | undefined;
   readonly code: string;
   readonly label: string;
   readonly sessionLabel?: string;
@@ -163,6 +168,7 @@ export interface AnyWorkflowDescriptor {
   readonly workbookCheck?: WorkflowWorkbookRequirement["workbookCheck"];
   readonly referenceKeys?: (input: never) => readonly string[];
   readonly plannedOutputs?: (input: never, references: readonly RunWorkbookReference[], omittedSteps?: readonly string[]) => readonly PlannedRunOutput[];
+  readonly approvedOcrRecordsRefusal?: (records: readonly OcrApprovedRecord[]) => ErrorCatalogCode | undefined;
   readonly code: string;
   readonly label: string;
   readonly sessionLabel?: string;

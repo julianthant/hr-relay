@@ -110,6 +110,7 @@ it("exposes exactly the Assistant wire's supported value and type names", () => 
     "AssistantRunWatchEvent",
     "AssistantRunWatchEventSchema",
     "AssistantRunWatchStateSchema",
+    "AssistantScreen",
     "AssistantSessionClaim",
     "AssistantSessionClaimSchema",
     "AssistantSessionOutcome",

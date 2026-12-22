@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
@@ -159,5 +160,53 @@ export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_C
   constructor() {
     super("CREDENTIAL_CONTEXT_REQUIRED", { disposition: "failed", retryable: false, wireText: "catalog" });
     this.name = "CredentialContextRequiredError";
+  }
+}
+
+const storedRunFailures = new WeakMap<Error, { runId: string; workflow?: string }>();
+
+export function markStoredRunFailure(error: Error, table: string, row: Record<string, unknown>): Error {
+  const runId = RunIdSchema.safeParse(table === "runs" ? row.id : row.run_id);
+  const workflow = WorkflowIdSchema.safeParse(row.workflow);
+  if (runId.success) storedRunFailures.set(error, { runId: runId.data, ...(workflow.success ? { workflow: workflow.data } : {}) });
+  return error;
+}
+
+function resolveStoredRunWorkflow(detail: { runId: string; workflow?: string }, workflowOf: (runId: string) => string | undefined) {
+  try {
+    const workflow = workflowOf(detail.runId);
+    return workflow === undefined ? detail : { ...detail, workflow };
+  } catch {
+    return detail;
+  }
+}
+
+export function storedRunFailure(error: unknown, workflowOf?: (runId: string) => string | undefined) {
+  const seen = new Set<Error>();
+  while (error instanceof Error && !seen.has(error)) {
+    const detail = storedRunFailures.get(error);
+    if (detail !== undefined) return detail.workflow === undefined && workflowOf !== undefined ? resolveStoredRunWorkflow(detail, workflowOf) : detail;
+    seen.add(error);
+    error = error.cause;
+  }
+  return undefined;
+}
+
+export function namedRead<T>(daily: boolean, id: unknown, workflow: unknown, read: () => T): T {
+  try { return read(); }
+  catch (error) {
+    if (!daily || storedRunFailure(error) !== undefined) throw error;
+    const named = markStoredRunFailure(new Error("daily-records-run-unreadable", { cause: error }), "runs", { id, workflow });
+    throw storedRunFailures.has(named) ? named : error;
+  }
+}
+
+export function markedRunRead<T>(run: { runId: string; workflow: string } | undefined, read: () => T): T {
+  try { return read(); }
+  catch (error) {
+    if (run !== undefined && error instanceof Error && storedRunFailure(error) === undefined) {
+      markStoredRunFailure(error, "runs", { id: run.runId, workflow: run.workflow });
+    }
+    throw error;
   }
 }

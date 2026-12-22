@@ -15,11 +15,11 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       const current = dashboard.workflows.locator('button[aria-current="page"]');
       await expect(current).toHaveAccessibleName("Person Lookup");
       await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
-      await dashboard.openWorkflow("Separations");
+      await dashboard.openWorkflow("Search Smart HR Transactions");
       await page.keyboard.press("Shift+Tab");
       await expect(lookup).toBeFocused();
       await expect(lookup).toHaveCSS("content", "none", { pseudo: "before" });
-      await expect(current).toHaveAccessibleName("Separations");
+      await expect(current).toHaveAccessibleName("Search Smart HR Transactions");
       await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
       await expect(current).toHaveCSS("height", "14px", { pseudo: "before" });
     });

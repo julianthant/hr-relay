@@ -109,11 +109,46 @@ For a new operator workflow:
    presentation; retain a specialized proof schema through `StepProofSpec<Input, Result>` when
    the proof takes different inputs. Reference typed build results directly, never search the
    parent graph by group key or entry id. Declare proof result dependencies in the step module.
+   Add `records` when Records should name the person, as in [Records declaration](#records-declaration).
 3. Add one line to `src/workflows/registry.ts`: put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order. Use `ASSISTANT_ONLY_WORKFLOWS` with `surfaces.inputRun.assistantOnly: true` for Assistant-only entries and `CHILD_ONLY_WORKFLOWS` for workflows admitted through delegation. `src/backend/app/registries/workflow-registry.ts` composes each entry
    against the task-store inventory; a store or contract that does not bind fails at startup.
 4. Add the workflow's failure codes to `src/models/failures/error-catalog.ts`.
 5. Record copied source provenance, acceptance evidence and unfinished checks in the brief's
    evidence folder.
+
+### Records declaration
+
+`records` in `index.ts` is an optional `WorkflowRecordsDeclaration` from
+`src/workflow-kit/records-declaration.ts`. Dashboard composition passes `WORKFLOW_RECORDS` from
+`workflow-descriptors.ts` to the shared Records queries. The contract fingerprint comes from the
+workflow definition. A standalone run without `records` appears with its day and outcome and no
+person. A delegated child is left out unless it has a declared `members` edge or an
+operation-member relationship.
+
+```ts
+const records: WorkflowRecordsDeclaration = {
+  subject: (_run, _result, checkpoint) => {
+    const plan = checkpoint("example-plan", ExamplePlanSchema);
+    if (plan.state === "older-format") return { unavailableReason: "older-evidence-format" };
+    return plan.state === "available"
+      ? { eid: plan.value.emplId, name: plan.value.name, job: { kind: "position-number", number: plan.value.position } }
+      : {};
+  },
+  members: [{ workflow: "example-member", edge: "example-people" }],
+};
+```
+
+- `subject` reads the stored input, result or a named checkpoint. Records never calls it for a
+  protected subject. Establish identity through a verified lookup. A typed or corrected Employee
+  ID, including one supplied when a step is switched off, requires independent lookup evidence.
+  The fourth argument checks retained lookup evidence for a related record or filing.
+- `document` accepts only `Emergency Contact · page N` on the Records wire.
+  A workflow that needs a different label requires a wire change.
+- `members` names the child runs that stand for a batch. Set `group` when they belong under another workflow's worksheet.
+- `upload` names the commit task and system that prove an upload. Set `ownsSystem` when no other write to that system is valid.
+- `lookupIdentityVerified` declares which omitted identity steps prevent an OCR lookup from proving a person.
+- `reviewRecords` serves OCR review records through the OCR record service. The member's `representedRecord`
+  names the review record its run replaces.
 
 Harnesses derived from the step definitions in `index.ts` enter `STEP_PROOF_MODULES`.
 They do not enter the operator tuple or picker.
