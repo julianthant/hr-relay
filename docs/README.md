@@ -57,7 +57,7 @@ Steps for one task.
 | --- | --- |
 | [Running Relay locally](guides/running-locally.md) | How to start the dashboard, with the command list. |
 | [Running Relay on Windows](guides/windows.md) | The Windows launcher. |
-| [Workflow authoring](guides/workflow-authoring.md) | Write or change a workflow. |
+| [Workflow authoring](guides/workflow-authoring.md) | Write or change a workflow, with a worked example and the coding agents' skill. |
 
 ## Reference
 

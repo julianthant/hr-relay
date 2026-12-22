@@ -162,18 +162,18 @@ export function recheckInputs(context: RunExecutionContext, startIndex: number |
     const checkpoints = new Map<string, RunCheckpointRecord>();
     const { fencedAt } = boundary;
     const { observePark, recorded, verifyRead } = approvalHistory(context, boundary);
-    const matches = (payload: { runId: string; workflow: string; attempt: number }, writtenAt: string, occurredAt: string) =>
+    const matches = (payload: { runId: string; workflow: string; attempt: number }, writtenAt: string, times: Pick<TimelineEventRecord, "occurredAt" | "recordedAt">) =>
       payload.runId === runId && payload.workflow === descriptor.id && payload.attempt === envelope.attempt
-        && !(Date.parse(occurredAt) > fencedAt || Date.parse(writtenAt) > fencedAt);
+        && ![writtenAt, times.occurredAt, times.recordedAt].some(at => Date.parse(at) > fencedAt);
     const collect = (page: ReturnType<typeof repositories.timelineEvents.page>) => {
       for (const event of page) {
-        const { eventId, source, payload, occurredAt } = event;
+        const { eventId, source, payload } = event;
         if (source.kind !== "native") continue;
         if (boundary.stop(eventId, payload)) return true;
         observePark(event);
         if (payload.kind !== "checkpoint-recorded" && payload.kind !== "checkpoint-replayed") continue;
         const reference = payload.checkpoint;
-        if (!matches(payload, reference.writtenAt, occurredAt)
+        if (!matches(payload, reference.writtenAt, event)
           || payload.claimGeneration >= claim.claimGeneration
           || !ancestors.has(reference.nodeId)) continue;
         const expected = payload.kind === "checkpoint-recorded" ? deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(reference))

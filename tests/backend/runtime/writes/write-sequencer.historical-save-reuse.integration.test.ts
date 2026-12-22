@@ -124,3 +124,24 @@ it("probes again after losing the fence to a committed contact Save", async () =
   assert.equal(f.persistence.submissions.length, 1);
   assert.equal(f.database.authority.writeIntents.countDryRunEvidenceByRun(loser.envelope.runId).writeAttempts, 0);
 });
+
+it("refuses to file from a historical observed-present contact after its removal", async () => {
+  const seed = await world.memberFixture({ sourcePage: null });
+  const f = await world.memberFixture({ sourcePage: null, rows: seed.persistence.snapshot().rows });
+  const [saved] = seed.database.authority.writeIntents.listByRun(seed.run.envelope.runId);
+  assert.ok(saved?.status === "committed");
+  const intent = f.database.authority.writeIntents.findByPermanentKey(saved.system, saved.idempotencyKey);
+  assert.equal(intent?.status, "observed-present");
+  assert.equal(f.persistence.submissions.length, 0);
+
+  f.persistence.replacePersisted(UcpathContactPageSnapshotSchema.parse(fixture.page));
+  const fresh = f.execution.start(contactSaveMember.descriptor, f.member(`${"b".repeat(64)}#emergency-contact#2`, 1), { dryRun: false });
+  const result = await f.execution.execute(fresh, world.SIGNAL);
+
+  assert.ok(result.run?.lifecycle.state === "terminal" && result.run.lifecycle.outcome === "failed");
+  assert.deepEqual(f.database.authority.failures.listByRun(fresh.envelope.runId).map(failure => failure.code),
+    ["WRITE_COMMITTED_EFFECT_ABSENT"]);
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
+  assert.equal(f.persistence.submissions.length, 0);
+  assert.equal(f.filing.imports(), 0);
+});

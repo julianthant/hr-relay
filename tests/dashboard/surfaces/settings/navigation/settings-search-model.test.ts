@@ -21,6 +21,8 @@ describe("Settings field search", () => {
       ["job end date", "general", `annualDates.FY${document.currentFiscalYear}.jobEndDate`],
       ["OpenAI login", "general", "chatgpt.account"],
       ["UCPath username", "account", "protected.ucpathUserId"],
+      ["UCSD username", "account", "protected.ucpathUserId"],
+      ["UCSD password", "account", "protected.ucpathPassword"],
     ]) assert.ok(searchSettings(index, term).some(result => result.entry.id === section && result.target === target), term);
     assert.deepEqual(searchSettings(index, "runtime state folder"), []);
     assert.deepEqual(searchSettings(index, "CRM onboarding search"), []);

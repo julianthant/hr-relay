@@ -47,6 +47,10 @@ export const ViewRouteSchema = z.preprocess(decoded => {
 export const LAUNCH_CLEARED: Readonly<Partial<ViewRoute>> = Object.freeze({
   launchRerun: undefined, launchServed: undefined, launchWorkflow: undefined, launchSource: undefined, launchStage: undefined, launchCustomize: undefined,
 });
+export function routeWithoutLaunch(route: AppRouteState): AppRouteState {
+  const returning = route.settingsFrom === "run" ? { settings: undefined, settingsTarget: undefined, settingsFrom: undefined } : {};
+  return { ...route, ...returning, start: false, view: route.view === undefined ? undefined : { ...route.view, ...LAUNCH_CLEARED } };
+}
 export type RouteSetter = (next: AppRouteState | ((current: AppRouteState) => AppRouteState), mode?: "push" | "replace") => void;
 export interface ViewNavigation { readonly view: ViewRoute; readonly start: boolean; setStart(this: void, open: boolean): void; update(this: void, patch: Partial<ViewRoute>, mode?: "push" | "replace"): void }
 export const ViewNavigationContext = createContext<ViewNavigation | undefined>(undefined);

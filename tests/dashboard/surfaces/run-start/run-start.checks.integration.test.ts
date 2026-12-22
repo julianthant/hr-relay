@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { RunAssistantContext, type RunAssistant, type RunDialogShown } from "../../../../src/dashboard/surfaces/run-start/run-assistant-model.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-start.js";
-import { FIXTURE_EDITABLE_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
+import { FIXTURE_EDITABLE_SETTINGS, FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { healthyDashboardPreflightReport } from "../../../support/fixtures/preflight-seams.js";
 import { PreflightRerunCommandRequestSchema } from "../../../../src/models/preflight/preflight-contract.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
@@ -18,9 +19,9 @@ const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
 
 const PLAN_ID = "5a000000-0000-4000-8000-000000000001";
-const FIXABLE = { check: "secrets.ucpath-sso", status: "fail", summary: "The UCPath password is missing." } as const;
+const FIXABLE = { check: "fiscal.current", status: "fail", summary: "The fiscal dates are missing." } as const;
 const UNFIXABLE = { check: "browser.assets", status: "fail", summary: "Relay is missing files." } as const;
-const WARNING = { check: "fiscal.current", status: "warning", summary: "The fiscal year ends soon." } as const;
+const WARNING = { check: "provider.census", status: "warning", summary: "The address lookup is slow." } as const;
 const PASSING = { check: "config.valid", status: "pass" } as const;
 
 function served(...reports: ReturnType<typeof h.readiness>[]) {
@@ -46,14 +47,47 @@ describe("the Run dialog's Checks section", () => {
     assert.deepEqual(reads, [{ workflowId: h.WORKFLOW_ID }]);
   });
 
+  it("reports what the dialog draws and hands off focus to Assistant and back through the Checks action", async () => {
+    const { client } = served(h.readiness([PASSING]));
+    const shown: RunDialogShown[] = [];
+    let asked = 0, focused = 0, returning = false, closedFocus = 0;
+    const assistant: RunAssistant = {
+      ask: () => { asked += 1; },
+      focus: undefined,
+      returning: () => {
+        const next = returning;
+        returning = false;
+        return next;
+      },
+      report: next => { shown.push(next); },
+    };
+    const dialog = await h.openDialog(client, undefined, undefined, node => createElement(RunAssistantContext.Provider, { value: assistant }, node));
+    assert.equal(fixButton("Ask Assistant") === undefined, true, "Input stage has no Ask Assistant button");
+    assert.equal(shown.at(-1), "drawn");
+    await reachChecks(dialog);
+    assert.equal(shown.at(-1), "checks");
+    const askButton = fixButton("Ask Assistant");
+    assert.ok(askButton);
+    await dialog.press("Ask Assistant");
+    assert.equal(asked, 1);
+    const asideAssistant: RunAssistant = { ...assistant, focus: () => { focused += 1; } };
+    Object.assign(assistant, asideAssistant);
+    await dialog.rerender({ hidden: true, onCloseAutoFocus: () => { closedFocus += 1; } });
+    await vi.waitFor(() => assert.equal(focused, 1, "hiding for Assistant focuses Assistant even on the same render"));
+    assert.equal(closedFocus, 0);
+    returning = true;
+    await dialog.rerender({ hidden: false, onCloseAutoFocus: () => { closedFocus += 1; } });
+    await vi.waitFor(() => assert.equal(document.activeElement === fixButton("Ask Assistant"), true, "returning from Assistant restores focus to Ask Assistant"));
+  });
+
   it("lists only the checks that are not ready, problems first, in readable words and no check ids", async () => {
     const { client } = served(h.readiness([PASSING, WARNING, FIXABLE]));
     const dialog = await h.openDialog(client);
     await reachChecks(dialog);
     const rows = [...document.body.querySelectorAll('[aria-label="Check results"] .ds-run-row')].map(row => (row.textContent ?? "").trim());
     assert.equal(rows.length, 2, "the two problems only");
-    assert.match(rows[0] ?? "", /UCPath sign-in.*The UCPath password is missing\..*Add password/u);
-    assert.match(rows[1] ?? "", /Current fiscal year.*The fiscal year ends soon\..*Warning/u);
+    assert.match(rows[0] ?? "", /Current fiscal year.*The fiscal dates are missing\..*Set fiscal year/u);
+    assert.match(rows[1] ?? "", /Census.*The address lookup is slow\..*Warning/u);
     assert.ok(!dialog.text().includes("Relay settings"), "a ready check is not listed");
     assert.ok(!/\d of \d ready|checks? ready/u.test(dialog.text()), "no count of ready checks is drawn");
     assert.ok(!/secrets\.|config\.valid|fiscal\.current/u.test(dialog.text()), "no check id is drawn");
@@ -87,7 +121,7 @@ describe("the Run dialog's Checks section", () => {
     await h.cleanup();
     const down = await h.openDialog(h.stubClient({
       readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }),
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
       rerunPreflight: async request => {
         const command = PreflightRerunCommandRequestSchema.parse(request);
@@ -105,12 +139,12 @@ describe("the Run dialog's Checks section", () => {
     const fixes: (readonly [string, string | undefined])[] = [];
     const { client } = served(h.readiness([FIXABLE, UNFIXABLE, PASSING]));
     const dialog = await h.openDialog(client);
-    await dialog.rerender({ onFixCheck: (section, target) => fixes.push([section, target]) });
+    await dialog.rerender({ settingsFix: { open: (section, target) => fixes.push([section, target]) } });
     await reachChecks(dialog);
     assert.equal(dialog.text().includes("Failed"), true);
     assert.equal(h.buttons().filter(button => button.hasAttribute("data-run-check-fix")).length, 1, "only the fixable check has a button");
-    await dialog.press("Add password");
-    assert.deepEqual(fixes, [["account", "protected.ucpathPassword"]]);
+    await dialog.press("Set fiscal year");
+    assert.deepEqual(fixes, [["general", "annualDates.current"]]);
   });
 
   it("blocks Start for a missing Duo key and sends Fix to Account Security", async () => {
@@ -118,12 +152,17 @@ describe("the Run dialog's Checks section", () => {
     const { client } = served(h.readiness([PASSING, { check: "browser.duo-key", status: "fail",
       summary: "Duo isn't set up. Set it up in Settings." }]));
     const dialog = await h.openDialog(client);
-    await dialog.rerender({ onFixCheck: (section, target) => fixes.push([section, target]) });
+    const settingsFix = { duoNotSetUp: true, open: (section: string, target?: string) => fixes.push([section, target]) };
+    await dialog.rerender({ settingsFix });
     await reachChecks(dialog);
     assert.equal(dialog.disabled("Start run"), true);
     assert.match(dialog.text(), /Duo isn't set up\. Set it up in Settings\./u);
-    await dialog.press("Fix");
     assert.deepEqual(fixes, [["account", "security.duo"]]);
+    await dialog.rerender({ settingsFix, hidden: true });
+    await dialog.rerender({ settingsFix });
+    assert.deepEqual(fixes, [["account", "security.duo"]]);
+    await dialog.press("Fix");
+    assert.deepEqual(fixes, [["account", "security.duo"], ["account", "security.duo"]]);
   });
 
   it("checks again on return from Fix when the Duo evidence changed", async () => {
@@ -133,7 +172,7 @@ describe("the Run dialog's Checks section", () => {
     let reruns = 0;
     const client = h.stubClient({
       readPreflight: async () => evidence,
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
       rerunPreflight: async request => {
         evidence = ++reruns === 1 ? blocked : h.READY;
@@ -142,11 +181,10 @@ describe("the Run dialog's Checks section", () => {
       },
     });
     const dialog = await h.openDialog(client);
-    await dialog.rerender({ onFixCheck: () => undefined });
+    await dialog.rerender({ settingsFix: { duoNotSetUp: true, open: () => undefined } });
     await reachChecks(dialog);
     assert.equal(dialog.disabled("Start run"), true);
     assert.equal(reruns, 1);
-    await dialog.press("Fix");
     await dialog.rerender({ hidden: true });
     evidence = stale;
     await dialog.rerender({ hidden: false });
@@ -193,12 +231,12 @@ describe("the Run dialog's Checks section", () => {
   it("draws a failed check's fix as the row's one button, with its whole summary readable", async () => {
     const { client } = served(h.readiness([FIXABLE, PASSING]));
     const dialog = await h.openDialog(client);
-    await dialog.rerender({ onFixCheck: () => undefined });
+    await dialog.rerender({ settingsFix: { open: () => undefined } });
     await reachChecks(dialog);
     const row = document.body.querySelector('[aria-label="Check results"] .ds-run-row');
     assert.equal(row?.textContent?.includes("Failed"), false, "the button replaces the status");
     assert.match(dialog.text(), /1 check failed/u);
-    const fix = fixButton("Add password");
+    const fix = fixButton("Set fiscal year");
     assert.ok(fix && fix.tagName === "BUTTON" && fix.querySelector("svg") === null, "a plain button, not a status pill with an icon");
     const summary = [...(row?.querySelectorAll("div") ?? [])].find(node => node.textContent === FIXABLE.summary);
     assert.equal(summary?.getAttribute("title"), FIXABLE.summary);
@@ -208,14 +246,14 @@ describe("the Run dialog's Checks section", () => {
   it("keeps everything typed and the stage while Settings is open over it, and reads the checks again on return", async () => {
     const { reads, client } = served(h.readiness([FIXABLE, PASSING]), h.readiness([PASSING, { ...FIXABLE, status: "pass" }]));
     const dialog = await h.openDialog(client);
-    await dialog.rerender({ onFixCheck: () => undefined });
+    await dialog.rerender({ settingsFix: { open: () => undefined } });
     await reachChecks(dialog);
     assert.equal(reads.length, 1);
-    await dialog.press("Add password");
-    await dialog.rerender({ onFixCheck: () => undefined, hidden: true });
+    await dialog.press("Set fiscal year");
+    await dialog.rerender({ settingsFix: { open: () => undefined }, hidden: true });
     assert.equal(document.body.querySelector('[role="dialog"]') === null, true, "the dialog is not drawn behind Settings");
     assert.deepEqual(h.closed, [], "hiding is not closing");
-    await dialog.rerender({ onFixCheck: () => undefined, hidden: false });
+    await dialog.rerender({ settingsFix: { open: () => undefined }, hidden: false });
     assert.equal(reads.length, 2, "the checks run again after Settings");
     assert.equal(dialog.stage(), "Start");
     assert.equal(dialog.disabled("Start run"), false, "the fixed check no longer blocks Start");
@@ -227,12 +265,12 @@ describe("the Run dialog's Checks section", () => {
   it("moves focus back to the check's row once the checks are read again", async () => {
     const { client } = served(h.readiness([FIXABLE, PASSING]), h.readiness([FIXABLE, PASSING]));
     const dialog = await h.openDialog(client);
-    await dialog.rerender({ onFixCheck: () => undefined });
+    await dialog.rerender({ settingsFix: { open: () => undefined } });
     await reachChecks(dialog);
-    await dialog.press("Add password");
-    await dialog.rerender({ onFixCheck: () => undefined, hidden: true });
-    await dialog.rerender({ onFixCheck: () => undefined, hidden: false });
-    assert.equal(document.activeElement === fixButton("Add password"), true);
+    await dialog.press("Set fiscal year");
+    await dialog.rerender({ settingsFix: { open: () => undefined }, hidden: true });
+    await dialog.rerender({ settingsFix: { open: () => undefined }, hidden: false });
+    assert.equal(document.activeElement === fixButton("Set fiscal year"), true);
   });
 
   it("shows one Ready to start line when every check is ready", async () => {
@@ -263,7 +301,7 @@ describe("asking for a re-check", () => {
     let reruns = 0;
     const client = h.stubClient({
       readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }),
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
       rerunPreflight: async () => { reruns += 1; return rerun(); },
     });
@@ -291,7 +329,7 @@ describe("asking for a re-check", () => {
     const client = h.stubClient({
       readPreflight: async selection => selection !== undefined && prepared.has(selection.workflowId) ? ready
         : { state: "unavailable", code: "PREFLIGHT_EVIDENCE_MISSING", reason: "This workflow has no readiness report yet." },
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_START_PICKER_BOOTSTRAP.workflows),
       rerunPreflight: async request => {
         const command = PreflightRerunCommandRequestSchema.parse(request);
@@ -348,7 +386,7 @@ describe("asking for a re-check", () => {
     let reruns = 0;
     const dialog = await reachChecksWith(h.stubClient({
       readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_READ_FAILED", reason: "Protected settings presence could not be verified." }),
-      editableSettings: async () => FIXTURE_EDITABLE_SETTINGS,
+      launchSettings: async () => FIXTURE_LAUNCH_SETTINGS,
       preflightScopes: async () => WorkflowBootstrapPrimitiveSchema.array().parse(FIXTURE_BOOTSTRAP.workflows),
       rerunPreflight: async () => { reruns += 1; throw new Error("Readiness report could not be read"); },
     }));
@@ -377,7 +415,7 @@ describe("a refused re-check through the real client", () => {
         return Response.json({ state: "recorded" });
       }
       if (path === "/api/v1/preflight") return Response.json({ state: "unavailable", code: "PREFLIGHT_EVIDENCE_MISSING", reason: "Not checked yet." });
-      if (path === "/api/v1/settings/editable") return Response.json(FIXTURE_EDITABLE_SETTINGS);
+      if (path === "/api/v1/settings/editable" && new URL(url).searchParams.get("view") === "launch") return Response.json(FIXTURE_LAUNCH_SETTINGS);
       if (path === "/api/v1/bootstrap") return Response.json(FIXTURE_BOOTSTRAP);
       if (path === "/api/v1/preflight/rerun") {
         if (typeof rerunBody === "string") return new Response(rerunBody, { status: rerunStatus, headers: { "content-type": "application/json" } });
@@ -387,7 +425,7 @@ describe("a refused re-check through the real client", () => {
       throw new Error(`unexpected request ${path}`);
     } });
     await real.readProfileSession();
-    const client = h.stubClient({ readPreflight: real.readPreflight.bind(real), editableSettings: real.editableSettings.bind(real),
+    const client = h.stubClient({ readPreflight: real.readPreflight.bind(real), launchSettings: real.launchSettings.bind(real),
       preflightScopes: real.preflightScopes?.bind(real), rerunPreflight: real.rerunPreflight.bind(real) });
     return { reports, client };
   }

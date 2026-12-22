@@ -22,10 +22,11 @@ import {
 import { flattenEntries, validateSteps, entryNodeIds } from "./workflow-entry-graph.js";
 import { workflowAuthor } from "./workflow-entry-author.js";
 import { REFERENCE_CHECK_STEP, referenceStages } from "./workflow-reference-stages.js";
-import { definitionFingerprint, compileFlow, referenceBindings, compileTimeline } from "./workflow-graph-compiler.js";
+import { definitionFingerprint, compileFlow, referenceBindings, compileTimeline, executionEntries } from "./workflow-graph-compiler.js";
 
 export { defineStepEntries } from "./workflow-entry-author.js";
-export { REFERENCE_CHECK_STEP, projectRunTimeline } from "./workflow-reference-stages.js";
+export { flattenEntries } from "./workflow-entry-graph.js";
+export { REFERENCE_CHECK_STEP, projectRunTimeline, referenceStageSource } from "./workflow-reference-stages.js";
 export type {
   WorkflowEntryKind, WorkflowTimelineGroup, WorkflowGroupOptions, WorkflowEntry, AnyWorkflowEntry,
   WorkflowEntryScope, TaskEntryIdentity, BranchEntryIdentity, GateEntryIdentity, TransactionEntryIdentity,
@@ -275,13 +276,14 @@ export function compileWorkflow<
   void role;
   void intake;
   void result;
-  const dependencies = referenceBindings(steps, referenceCheck);
+  const order = executionEntries(definition);
+  const dependencies = referenceBindings(order, referenceCheck);
   const { timeline, usesDefaultTimeline } = compileTimeline(steps, referenceCheck);
   const contracts = Object.freeze(flattenEntries(steps).flatMap(({ contracts: owned }) => owned));
   const descriptor = defineWorkflowDescriptor({
     ...presentation,
-    contractFingerprint: precomputed === undefined ? definitionFingerprint(definition, dependencies, contracts) : precomputed.contractFingerprint,
-    flow: compileFlow(definition, dependencies),
+    contractFingerprint: precomputed === undefined ? definitionFingerprint(definition, order, dependencies, contracts) : precomputed.contractFingerprint,
+    flow: compileFlow(definition, order, dependencies),
     ...(usesDefaultTimeline ? {} : { timeline }),
   });
   assertCompiledWorkflowReview(descriptor, definition);

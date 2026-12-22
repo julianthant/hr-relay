@@ -35,7 +35,7 @@ async function restartAndResume(f: Fixture, parked: RunRecord, clock: ReturnType
     try {
       const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts });
       try {
-        const active = runtime.storage.session.resumeSignedInProfile({ at: clock.now().toISOString() });
+        const active = runtime.storage.session.openInstallationPerson({ at: clock.now().toISOString() });
         assert.equal(active.state, "active");
         assert.equal(active.profileId, profileId);
         const { database } = runtime.storage.selectedContext(active.token);

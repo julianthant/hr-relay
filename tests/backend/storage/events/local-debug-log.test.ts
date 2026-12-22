@@ -64,10 +64,11 @@ it("keeps closed, value-free profile transition evidence when the local spool tr
       assert.equal(record.payload.event.code, "PROFILE_SELECTION_CHANGED");
       assert.ok(record.payload.event.message);
       const parsed = ProfileSelectionChangeSchema.parse(JSON.parse(record.payload.event.message));
-      assert.deepEqual(parsed, { ...change, caller: "src/backend/profiles/profile-session.ts:logOut" });
+      assert.deepEqual(parsed, { ...change, caller: "src/backend/profiles/session-logout.ts:beginErasure" });
       assert.equal(ProfileSelectionChangeSchema.safeParse({ ...parsed, profileId: "private-value" }).success, false);
       assert.equal(ProfileSelectionChangeSchema.safeParse({ ...parsed, reason: "unknown" }).success, false);
       assert.equal(ProfileSelectionChangeSchema.safeParse({ ...parsed, caller: "src/backend/profiles/profile-session.ts:activate" }).success, false);
+      assert.equal(ProfileSelectionChangeSchema.safeParse({ ...parsed, caller: "src/backend/profiles/session-sign-up.ts:activate" }).success, false);
     }
     const { records, append } = fixture();
     await assert.rejects(importLocalDebugLogViaWriter(root, () => Promise.reject(new Error("log-writer-unavailable"))), /log-writer-unavailable/u);

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { inspectStoredData, isAuthorityInspectionIntegrityFailure, namedRead, storedRunFailure } from "../../../../src/backend/storage/sqlite/authority-errors.js";
+import { inspectStoredData, isAuthorityInspectionIntegrityFailure, isStoredRecordIntegrityFailure, namedRead, storedRunFailure } from "../../../../src/backend/storage/sqlite/authority-errors.js";
+import { TimelineRecordError } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 
 it.each([
   { kind: "busy", errcode: 5, corrupt: false },
@@ -38,4 +39,11 @@ it.each([
 ])("keeps the original error for $label", ({ daily, id }) => {
   const damage = new Error("damaged row");
   expect(() => namedRead(daily, id, "i9-check", () => { throw damage; })).toThrow(damage);
+});
+
+it("recognizes invalid timeline record diagnostics without classifying unrelated errors", () => {
+  expect(isStoredRecordIntegrityFailure(new TimelineRecordError("timeline-record-invalid"))).toBe(true);
+  expect(isStoredRecordIntegrityFailure(new TimelineRecordError("timeline-record-invalid: strict span schema at $"))).toBe(true);
+  expect(isStoredRecordIntegrityFailure(new TimelineRecordError("timeline-doctor-event-limit-exceeded"))).toBe(false);
+  expect(isStoredRecordIntegrityFailure(new Error("timeline-record-invalid: strict span schema at $"))).toBe(false);
 });
