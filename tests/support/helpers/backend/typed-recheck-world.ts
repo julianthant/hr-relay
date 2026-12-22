@@ -40,7 +40,8 @@ async function parkTermination(h: CompositionHarness) {
 }
 
 function requestRecheck(h: CompositionHarness, { run, parkedRun, parked }: Awaited<ReturnType<typeof parkTermination>>) {
-  const active = h.database.authority.runtimeConfig.get(); assert.ok(active);
+  const active = h.database.authority.runtimeConfig.get();
+  assert.ok(active);
   const descriptors = { resolve: (id: string) => id === separationsDescriptor.id ? separationsDescriptor : undefined };
   const kernel = createCommandKernel({
     lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("e"), publishQueued: () => undefined }),

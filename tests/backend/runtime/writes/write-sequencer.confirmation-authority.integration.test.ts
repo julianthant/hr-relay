@@ -1,17 +1,21 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, it } from "vitest";
 import { RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
-import { rebuildCommitInput } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
+import { rebuildCommitInput, WriteCommitInputRebuildError } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import { WriteParkedError } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_FOREIGN_RECEIPT, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WriteFixtureProbe } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { writeFixtureDescriptorWithDependencyAfterUnrelatedEdit as dependentDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import {
+  absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_FOREIGN_RECEIPT, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WriteFixtureProbe,
+} from "../../../support/fixtures/write-sequencer-contracts.js";
+import {
+  writeFixtureDescriptorWithDependencyAfterUnrelatedEdit as dependentDescriptor, writeFixtureQueuedRun, writeFixtureTransactionNode,
+} from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createTypedRecheckWorld, termination, TYPED_RECEIPT } from "../../../support/helpers/backend/typed-recheck-world.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
@@ -173,12 +177,12 @@ it("rebuilds an interrupted write only from the prerequisite checkpoint its atte
   const intent = WriteIntentRecordSchema.parse({ ...attemptingIntentFixture(WRITE_FIXTURE_RUN_ID).intent, fencedAt: recordedAt()[0] });
   const rebuild = (repositories: Parameters<typeof rebuildCommitInput>[0]) =>
     rebuildCommitInput(repositories, dependentDescriptor, writeFixtureTransactionNode(dependentDescriptor), { run, intent });
-  const refused = expect.objectContaining({ failure: expect.objectContaining({ category: "missing-evidence" }) });
+  const refused = (error: unknown) => error instanceof WriteCommitInputRebuildError && error.failure.category === "missing-evidence";
 
   assert.deepEqual(rebuild(authority), { eid: WRITE_FIXTURE_EID });
   const { runCheckpoints, gateResults, runs } = authority;
-  expect(() => rebuild({ runCheckpoints, gateResults, runs })).toThrow(refused);
+  assert.throws(() => rebuild({ runCheckpoints, gateResults, runs }), refused);
   assert.equal(checkpoint(run.claimGeneration + 1).state, "inserted");
   assert.equal(recordedAt().length, 2);
-  expect(() => rebuild(authority)).toThrow(refused);
+  assert.throws(() => rebuild(authority), refused);
 });

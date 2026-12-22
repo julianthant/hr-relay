@@ -495,7 +495,6 @@
     "src/models/systems/new-kronos/search-employee.ts": 1,
     "src/models/systems/ucpath/create-termination.ts": 1,
     "src/models/systems/ucpath/delete-pending-terminations.ts": 1,
-    "src/models/systems/ucpath/emergency-contacts.ts": 1,
     "src/models/systems/ucpath/read-job-summary.ts": 1,
     "src/models/systems/ucpath/stage-pending-termination-sweep.ts": 1,
     "src/models/task/task-contract.ts": 8,

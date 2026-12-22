@@ -82,6 +82,16 @@ type RebuildRepositories = WriteBindingRepositories & {
   readonly timelineEvents?: Pick<AuthorityRepositories["timelineEvents"], "page">;
 };
 
+function originalAttemptForRebuild(descriptor: AnyWorkflowDescriptor, run: RunRecord, intent: WriteIntentRecord, originalAttempt: boolean): OriginalAttempt | undefined {
+  if (intent.status === "attempting") {
+    if (!sameContractAndBuild(descriptor, run)) {
+      throw new WriteCommitInputRebuildError("schema-failure", "attempting-write-descriptor-or-build-moved");
+    }
+    return intent;
+  }
+  return intent.status === "parked" && originalAttempt ? intent : undefined;
+}
+
 export function rebuildCommitInput(
   repositories: RebuildRepositories,
   descriptor: AnyWorkflowDescriptor,
@@ -91,11 +101,8 @@ export function rebuildCommitInput(
   }
 ): unknown {
   try {
-    if (intent.status === "attempting" && !sameContractAndBuild(descriptor, run)) {
-      throw new WriteCommitInputRebuildError("schema-failure", "attempting-write-descriptor-or-build-moved");
-    }
-    const commitInput = rebuildCommitInputWithoutFence(repositories, descriptor, node, { run,
-      attempt: intent.status === "attempting" || intent.status === "parked" && originalAttempt ? intent : undefined });
+    const attempt = originalAttemptForRebuild(descriptor, run, intent, originalAttempt);
+    const commitInput = rebuildCommitInputWithoutFence(repositories, descriptor, node, { run, attempt });
     const policy = node.commit.uses.writeSafety.idempotency;
     const deriveKey = (rule: typeof policy.key) =>
       IdempotencyKeySchema.parse(Reflect.apply(rule, undefined, [commitInput]));
@@ -208,7 +215,7 @@ function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlow
 }
 
 function taskOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode, { kind: "task" }>, id: string, conditionSource: boolean): JsonValue | undefined {
-  const { run, descriptor } = context;
+  const { descriptor } = context;
   const checkpoint = taskCheckpoint(context, dependency, id, conditionSource);
   if (checkpoint === undefined) {
     if ((conditionSource || context.attempt?.status === "parked") && dependency.when !== undefined && !conditionHolds(context, dependency.when)) return undefined;

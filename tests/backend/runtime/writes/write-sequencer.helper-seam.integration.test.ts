@@ -443,7 +443,9 @@ describe("commit and committed settlement through the sequencer", () => {
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);
-      clicked = { intent, run: current, runInSettlement: true };
+      const attempt = h.database.authority.writeAttempts.get(intent.currentAttemptId);
+      assert.ok(attempt?.outcome.state === "attempting");
+      clicked = { intent, attempt, run: current, runInSettlement: true };
     };
     await h.execute(contextFor(run, claim));
     assert.ok(clicked && intentByKey(h.database)?.status === "committed");
@@ -471,7 +473,9 @@ describe("commit and committed settlement through the sequencer", () => {
     h.world.onCommitClick = () => {
       const intent = intentByKey(h.database), current = h.database.authority.runs.get(run.envelope.runId);
       assert.ok(intent?.status === "attempting" && current);
-      clicked = { intent, run: current, runInSettlement: false };
+      const attempt = h.database.authority.writeAttempts.get(intent.currentAttemptId);
+      assert.ok(attempt?.outcome.state === "attempting");
+      clicked = { intent, attempt, run: current, runInSettlement: false };
     };
     h.world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("browser crashed after the click"); };
     await assert.rejects(h.execute(contextFor(run, claim)));
