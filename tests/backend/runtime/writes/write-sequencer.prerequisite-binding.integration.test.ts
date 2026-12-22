@@ -50,7 +50,7 @@ async function parkedRetry(manual: boolean) {
   h.enqueue(undefined, 1, omitted);
   h.world.probeResults.push(new Error("Synthetic read failure before the first fence"));
   assert.equal((await h.resume()).outcomes[0]?.state, "failed");
-  const { runs, runCheckpoints, timelineEvents } = h.database.authority;
+  const { runs, runCheckpoints } = h.database.authority;
   const failed = runs.get(WRITE_FIXTURE_RUN_ID);
   assert.ok(failed?.lifecycle.state === "terminal");
   const { workflow, itemId, runId } = failed.envelope;
@@ -67,14 +67,20 @@ async function parkedRetry(manual: boolean) {
   assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
   delete h.world.afterCommitClickBeforeTaskSettlement;
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
-  const events = timelineEvents.page({ runId: next.envelope.runId, limit: 100 });
+  const nextRunId = next.envelope.runId;
+  assertRetryCheckpoint(h.database, { nextRunId, runId, manual });
+  return { h, request, runId: nextRunId };
+}
+
+function assertRetryCheckpoint(database: AuthorityDatabase, { nextRunId, runId, manual }: { nextRunId: string; runId: string; manual: boolean }) {
+  const { timelineEvents, runCheckpoints } = database.authority;
+  const events = timelineEvents.page({ runId: nextRunId, limit: 100 });
   const retained = events.find(({ payload }) => (payload.kind === "checkpoint-recorded" || payload.kind === "checkpoint-replayed")
     && payload.checkpoint.nodeId === "eligible")?.payload;
   assert.ok(retained?.kind === "checkpoint-recorded" || retained?.kind === "checkpoint-replayed");
   assert.equal(retained.kind, manual ? "checkpoint-recorded" : "checkpoint-replayed");
-  assert.equal(retained.checkpoint.runId, manual ? next.envelope.runId : runId);
+  assert.equal(retained.checkpoint.runId, manual ? nextRunId : runId);
   if (manual) assert.equal(runCheckpoints.get(retained.checkpoint)?.assertion?.step, "eligible");
-  return { h, request, runId: next.envelope.runId };
 }
 
 describe("a write keeps the prerequisites of its original attempt", () => {
