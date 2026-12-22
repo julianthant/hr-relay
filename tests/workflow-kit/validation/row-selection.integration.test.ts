@@ -114,7 +114,8 @@ it("parks a conflicting roster from Start and finishes with the row the operator
   const selected = choice.candidates.find(candidate => candidate.sheetId === "archive");
   assert.ok(selected);
   const settled = execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "resolve-workbook-reference-row", source: "run-detail",
-    requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: choice.target, payload: { sheetId: selected.sheetId, rowId: selected.rowId } });
+    requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: choice.target, payload: { sheetId: selected.sheetId, rowId: selected.rowId,
+      referenceDigest: selected.referenceDigest, workbookVersion: selected.workbookVersion } });
   assert.equal(settled.state, "applied", JSON.stringify(settled));
   const finished = await execution.execute(run, world.SIGNAL);
   assert.ok(finished.run?.lifecycle.state === "terminal" && finished.run.lifecycle.outcome === "done", JSON.stringify(finished.run?.lifecycle));
